@@ -26,6 +26,7 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
 
     private readonly object _gate = new();
     private Dictionary<string, string> _openChatOwners = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _chatCloseEpochs = new(StringComparer.Ordinal);
     private readonly CollabMcpServer _server;
     private readonly IBotService _bots;
     private readonly BotScheduler _scheduler;
@@ -46,21 +47,47 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
     public bool Start() => _server.Start();
 
     /// <summary>The MCP server entry for one open bot chat's ACP session, or null when the chat is closed, unowned, or shutting down.</summary>
-    public AcpMcpServerConfig? BuildAcpServerConfig(string chatId)
+    public AcpMcpServerConfig? BuildAcpServerConfig(string chatId) =>
+        BuildAcpServerConfigOnUi(chatId, CollabMcpServer.AcpDefaultLeaseId)?.Config;
+
+    internal Task<(AcpMcpServerConfig Config, IDisposable Lease)?> TryBuildAcpServerConfigLeaseAsync(
+        string chatId,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(chatId))
+        {
+            return Task.FromResult<(AcpMcpServerConfig Config, IDisposable Lease)?>(null);
+        }
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            return Task.FromResult(BuildAcpServerConfigOnUi(chatId, leaseId: null));
+        }
+        // Inspect IBotService on the UI thread so concurrent bot/chat list mutations cannot throw InvalidOperationException.
+        return Dispatcher.UIThread.InvokeAsync(() => BuildAcpServerConfigOnUi(chatId, leaseId: null)).GetTask().WaitAsync(cancellationToken);
+    }
+
+    private (AcpMcpServerConfig Config, IDisposable Lease)? BuildAcpServerConfigOnUi(string chatId, string? leaseId)
     {
         if (string.IsNullOrWhiteSpace(chatId)) return null;
         var forwarder = ItemLaunchService.ResolveForwarderPath();
         lock (_gate)
         {
-            if (_disposed || !_openChatOwners.ContainsKey(chatId))
+            if (_disposed || !_openChatOwners.ContainsKey(chatId)) return null;
+            var epochBefore = _chatCloseEpochs.GetValueOrDefault(chatId);
+            var issued = _server.TryBuildAcpServerConfigLease(chatId, forwarder, leaseId);
+            if (issued is null) return null;
+            if (_disposed
+                || _chatCloseEpochs.GetValueOrDefault(chatId) != epochBefore
+                || !_openChatOwners.ContainsKey(chatId))
             {
+                issued.Value.Lease.Dispose();
                 return null;
             }
-            return _server.BuildAcpServerConfig(chatId, forwarder);
+            return issued;
         }
     }
 
-    /// <summary>Revokes any schedule MCP bearer token bound to <paramref name="chatId"/>.</summary>
+    /// <summary>Revokes all schedule MCP bearer tokens bound to <paramref name="chatId"/>.</summary>
     public void RevokeToken(string chatId)
     {
         if (string.IsNullOrWhiteSpace(chatId)) return;
@@ -107,11 +134,13 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
                 if (!next.TryGetValue(chatId, out var currentOwner)
                     || !string.Equals(previousOwner, currentOwner, StringComparison.Ordinal))
                 {
+                    BumpChatCloseEpochLocked(chatId);
                     _server.RevokeToken(chatId);
                 }
             }
             if (!string.IsNullOrWhiteSpace(revokedChatId) && !next.ContainsKey(revokedChatId))
             {
+                BumpChatCloseEpochLocked(revokedChatId);
                 _server.RevokeToken(revokedChatId);
             }
             if (revokedBot is not null)
@@ -120,6 +149,7 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
                 {
                     if (!next.ContainsKey(chat.Id))
                     {
+                        BumpChatCloseEpochLocked(chat.Id);
                         _server.RevokeToken(chat.Id);
                     }
                 }
@@ -128,6 +158,8 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
         }
     }
 
+    private void BumpChatCloseEpochLocked(string chatId) =>
+        _chatCloseEpochs[chatId] = _chatCloseEpochs.GetValueOrDefault(chatId) + 1;
     private BotDefinition? FindOpenBotByChatId(string chatId)
     {
         if (string.IsNullOrWhiteSpace(chatId)) return null;
