@@ -332,7 +332,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     {
         var current = _sessions.Find(itemId);
         if (!_sessions.Unregister(itemId)) return;
-        _deliveryTracker.UnregisterExistingBridge(current);
+        var trackedDeliveries = _deliveryTracker.UnregisterExistingBridge(current);
         ClearChildApproval(itemId);
         // The session is gone, so whatever it was asked to answer will never be answered. No wake-up: this also runs
         // while the app shuts down, and the delegator learns the outcome from await_events or the persisted ledger.
@@ -341,7 +341,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             "The delegate session was closed before it answered.",
             failed: false,
             allOpenTasks: false,
-            wakeCaller: false);
+            wakeCaller: false,
+            onlyDeliveryIds: trackedDeliveries.Count > 0 ? trackedDeliveries : null);
         RaiseChanged(itemId);
     }
 
@@ -382,7 +383,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             failed: false,
             allOpenTasks: false,
             wakeCaller: false,
-            onlyDeliveryIds: null);
+            onlyDeliveryIds: scopedDeliveries);
         RaiseChanged(itemId);
     }
 
@@ -3060,6 +3061,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                         && ((turn.TaskId is not null && task.TaskId == turn.TaskId)
                             || (turn.ThreadId is not null && task.ThreadId == turn.ThreadId)));
                 if (!owed) continue;
+                if (scopedFilter && _ledger.HasUnsettledPendingFor(targetItemId, task.ThreadId, task.TaskId)) continue;
                 _ledger.SetTaskStatus(task, newStatus, failed ? "Failed" : "Stopped", reason);
                 settledTasks.Add((task.TaskId, task.UpdatedSeq, task.ThreadId));
             }
@@ -3084,6 +3086,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             foreach (var threadId in threadIds)
             {
                 if (!_ledger.Threads.TryGetValue(threadId, out var thread) || thread.IsClosed) continue;
+                if (scopedFilter && _ledger.HasUnsettledPendingFor(targetItemId, threadId, taskId: null)) continue;
                 var callerId = drained.FirstOrDefault(p => p.ThreadId == threadId)?.CallerItemId
                     ?? ResolveReplyRecipientLocked(thread, targetItemId);
                 thread.Status = threadStatus;
@@ -3166,7 +3169,6 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 CollabTaskRecord task;
                 bool interruptByLedgerOrder;
                 bool wasDeferred;
-                string? removedDeliveryId;
                 List<string> removedDeliveryIds;
                 List<string> nested;
                 lock (_ledger.Gate)
@@ -3177,7 +3179,6 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
                     var pendingRemoval = _ledger.RemovePendingForTask(task.TargetItemId, task.ThreadId, task.TaskId);
                     wasDeferred = pendingRemoval.WasDeferred;
-                    removedDeliveryId = pendingRemoval.RemovedDeliveryId;
                     removedDeliveryIds = pendingRemoval.RemovedDeliveryIds;
 
                     if (task.ThreadId is { } tid && _ledger.Threads.TryGetValue(tid, out var thread) && !thread.IsClosed)
@@ -3209,17 +3210,23 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 affectedItems.Add(task.CallerItemId);
                 affectedItems.Add(task.TargetItemId);
 
-                // Signal the specific in-flight delivery token BEFORE stopping/untracking so an unsubmitted PTY paste
+                // Signal each specific in-flight delivery token BEFORE stopping/untracking so an unsubmitted PTY paste
                 // cancels cleanly without sending submit (\r) or spurious Esc (\x1b).
-                var cancelledInFlight = removedDeliveryIds.Count > 0
-                    && _deliveryTracker.CancelInFlightDeliveries(removedDeliveryIds) > 0;
+                HashSet<string>? cancelledInFlightIds = null;
+                foreach (var id in removedDeliveryIds)
+                {
+                    if (_deliveryTracker.CancelInFlightDelivery(id))
+                    {
+                        (cancelledInFlightIds ??= new HashSet<string>(StringComparer.Ordinal)).Add(id);
+                    }
+                }
                 if (removedDeliveryIds.Count > 0)
                 {
                     _deliveryTracker.UntrackDeliveries(_sessions.Find(task.TargetItemId), removedDeliveryIds);
                 }
 
                 foreach (var id in nested) queue.Enqueue((id, "Its delegating task was cancelled."));
-                if (StopDelegate(task, interruptByLedgerOrder, wasDeferred, cancelledInFlight, removedDeliveryId, out var legacyHostName)
+                if (StopDelegate(task, interruptByLedgerOrder, wasDeferred, cancelledInFlightIds, removedDeliveryIds, out var legacyHostName)
                     && !string.IsNullOrWhiteSpace(legacyHostName)
                     && !unstoppedLegacyHosts.Contains(legacyHostName, StringComparer.Ordinal))
                 {
@@ -3247,8 +3254,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         CollabTaskRecord task,
         bool interruptByLedgerOrder,
         bool wasDeferred,
-        bool cancelledInFlight,
-        string? removedDeliveryId,
+        IReadOnlySet<string>? cancelledInFlightIds,
+        IReadOnlyList<string> removedDeliveryIds,
         out string? legacyHostName)
     {
         legacyHostName = null;
@@ -3265,50 +3272,88 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             return false;
         }
 
-        // Withdraw queued prompts using exact CollabTurnRef; never fall back to broad 2-arg deletion
+        // Build exact CollabTurnRef target(s) for each removed delivery ID so cancelling multiple expectations
+        // never widens to a thread-level wildcard that could withdraw unrelated one-way siblings.
+        List<CollabTurnRef> targets = [];
+        if (removedDeliveryIds.Count > 0)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var deliveryId in removedDeliveryIds)
+            {
+                if (!string.IsNullOrWhiteSpace(deliveryId) && seen.Add(deliveryId))
+                {
+                    targets.Add(new CollabTurnRef(task.ThreadId, task.TaskId, deliveryId));
+                }
+            }
+        }
+        if (targets.Count == 0)
+        {
+            targets.Add(new CollabTurnRef(task.ThreadId, task.TaskId));
+        }
+
+        // Withdraw queued prompts using exact CollabTurnRef(s); never fall back to broad 2-arg deletion
         // on bridges supporting exact delivery withdrawal.
-        var target = new CollabTurnRef(task.ThreadId, task.TaskId, removedDeliveryId);
-        var removedQueued = bridge.CancelQueuedCollabPrompts(target);
+        var removedQueued = 0;
+        foreach (var target in targets)
+        {
+            removedQueued += bridge.CancelQueuedCollabPrompts(target);
+        }
         if (removedQueued == 0
             && !bridge.SupportsExactDeliveryWithdrawal
-            && !string.IsNullOrWhiteSpace(removedDeliveryId)
+            && removedDeliveryIds.Count > 0
             && !string.IsNullOrWhiteSpace(task.TaskId))
         {
             removedQueued = bridge.CancelQueuedCollabPrompts(task.ThreadId, task.TaskId);
         }
 
-        // If this task's delivery was still in flight inside DeliverCollabPromptAsync and was just signalled via its
-        // per-delivery CancellationToken, do not interrupt an active turn (it had not been submitted yet).
-        if (cancelledInFlight)
+        // Skip active-turn cancellation for deliveries that were still in flight inside DeliverCollabPromptAsync
+        // and were just signalled via their per-delivery CancellationToken (not yet submitted).
+        var activeTargets = cancelledInFlightIds is { Count: > 0 }
+            ? targets.Where(t => string.IsNullOrWhiteSpace(t.DeliveryId) || !cancelledInFlightIds.Contains(t.DeliveryId)).ToList()
+            : targets;
+        if (activeTargets.Count == 0)
         {
             return false;
         }
 
-        bool interrupt;
+        List<CollabTurnRef> interruptTargets = [];
         if (wasDeferred)
         {
-            interrupt = false;
+            // Deferred turns have no active foreground work to stop.
         }
         else if (bridge.TracksActiveTurn)
         {
-            // Only interrupt a tracking bridge when its active turn actually matches this task.
-            // Idle, manual, or unrelated turns are NEVER interrupted even if removedQueued == 0.
-            interrupt = bridge.HasActiveTurn
-                && bridge.ActiveCollabTurn is { } active
-                && CollabDeliveryTracker.MatchesTurn(active, target);
+            // Only interrupt a tracking bridge when its active turn actually matches a removed delivery.
+            // Idle, manual, one-way sibling, or successor turns are NEVER interrupted even if removedQueued == 0.
+            if (bridge.HasActiveTurn && bridge.ActiveCollabTurn is { } active)
+            {
+                foreach (var target in activeTargets)
+                {
+                    if (CollabDeliveryTracker.MatchesTurn(active, target))
+                    {
+                        interruptTargets.Add(target);
+                        break;
+                    }
+                }
+            }
         }
         else if (bridge is RemoteCollabSession remote)
         {
             if (remote.SupportsScopedCancel)
             {
                 // Scoped remote host withdraws queued prompts and cancels active turn only when target matches on the host.
-                interrupt = interruptByLedgerOrder || !string.IsNullOrWhiteSpace(removedDeliveryId);
+                if (interruptByLedgerOrder || removedDeliveryIds.Count > 0)
+                {
+                    interruptTargets.AddRange(activeTargets);
+                }
             }
             else
             {
                 // Clear local mirror tracking without interrupting unrelated turns on a legacy remote host.
-                _ = remote.CancelActiveTurnAsync(target);
-                interrupt = false;
+                foreach (var target in activeTargets)
+                {
+                    _ = remote.CancelActiveTurnAsync(target);
+                }
                 if (interruptByLedgerOrder)
                 {
                     legacyHostName = remote.HostName;
@@ -3316,18 +3361,28 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 }
             }
         }
-        else
+        else if (interruptByLedgerOrder)
         {
-            interrupt = interruptByLedgerOrder;
+            if (bridge is Sessions.TerminalCollabSession)
+            {
+                interruptTargets.AddRange(activeTargets);
+            }
+            else
+            {
+                interruptTargets.Add(activeTargets[0]);
+            }
         }
 
-        if (!interrupt) return false;
+        if (interruptTargets.Count == 0) return false;
 
         // Don't wait out the agent's cancel grace period inside an MCP call.
         _ = Task.Run(async () =>
         {
-            try { await bridge.CancelActiveTurnAsync(target).ConfigureAwait(false); }
-            catch { /* best effort */ }
+            foreach (var target in interruptTargets)
+            {
+                try { await bridge.CancelActiveTurnAsync(target).ConfigureAwait(false); }
+                catch { /* best effort */ }
+            }
         }, CancellationToken.None);
         return false;
     }

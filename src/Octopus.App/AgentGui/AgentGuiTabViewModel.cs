@@ -1601,11 +1601,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     {
                         _initialPromptSent = true;
                         var firstPrompt = launch.Prompt.Trim();
-                        var initialThreadId = launch.CollabThreadId;
-                        var initialTaskId = launch.CollabTaskId;
+                        var parsedInitialCollab = CollabEnvelope.TryExtractCorrelation(firstPrompt);
+                        var initialThreadId = launch.CollabThreadId ?? parsedInitialCollab?.ThreadId;
+                        var initialTaskId = launch.CollabTaskId ?? parsedInitialCollab?.TaskId;
                         var initialDeliveryId = launch.CollabDeliveryId;
                         var initialTurn = new CollabTurnRef(initialThreadId, initialTaskId, initialDeliveryId);
                         var isInitialCollab = initialTurn.HasIdentity;
+                        var initialExpectReply = parsedInitialCollab?.ExpectsReply ?? isInitialCollab;
                         if (isInitialCollab && _collab?.IsInitialLaunchDeliveryCancelled(_item.Id, initialTurn) == true)
                         {
                             launch.Prompt = null;
@@ -1621,10 +1623,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         }
                         if (_isTurnActive || IsTurnActive)
                         {
-                            EnqueuePrompt(firstPrompt, [], initialThreadId, initialTaskId, initialDeliveryId, collabExpectReply: isInitialCollab);
+                            EnqueuePrompt(firstPrompt, [], initialThreadId, initialTaskId, initialDeliveryId, collabExpectReply: initialExpectReply);
                             return;
                         }
-                        pump = StartPumpAsync(CreateQueuedPrompt(firstPrompt, [], initialThreadId, initialTaskId, initialDeliveryId, collabExpectReply: isInitialCollab));
+                        pump = StartPumpAsync(CreateQueuedPrompt(firstPrompt, [], initialThreadId, initialTaskId, initialDeliveryId, collabExpectReply: initialExpectReply));
                     }
                     else if (QueuedPrompts.Count > 0 && !_isTurnActive && !IsTurnActive)
                     {
@@ -2178,7 +2180,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _activeOperationId = operationId;
         TurnStarted?.Invoke(_item.Id, operationId);
 
-        var correlation = BuildCollabCorrelation(text, collabTurn);
+        var correlation = BuildCollabCorrelation(text, collabTurn, collabExpectReply);
         var userTurn = new UserTurnItem(text, attached, ReusePrompt)
         {
             CollabCorrelation = correlation,
@@ -2291,9 +2293,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 keepOwnership = true;
             }
-            else
+            else if (_manualStopRequested)
             {
                 NotifyCollabTurnStopped(turnStartedAt, partialText: null, collabTurn);
+            }
+            else
+            {
+                keepOwnership = true;
             }
             TurnFinished?.Invoke(_item.Id, operationId, null, true, null);
         }
@@ -2310,9 +2316,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 keepOwnership = true;
             }
-            else
+            else if (_manualStopRequested)
             {
                 NotifyCollabTurnStopped(turnStartedAt, partialText: null, collabTurn);
+            }
+            else
+            {
+                keepOwnership = true;
             }
             TurnFinished?.Invoke(_item.Id, operationId, null, true, null);
         }
@@ -2373,7 +2383,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
     }
 
-    private static AcpCollabCorrelationMessage? BuildCollabCorrelation(string text, CollabTurnRef? turn)
+    private static AcpCollabCorrelationMessage? BuildCollabCorrelation(string text, CollabTurnRef? turn, bool collabExpectReply)
     {
         var parsed = CollabEnvelope.TryExtractCorrelation(text);
         var threadId = turn?.ThreadId ?? parsed?.ThreadId;
@@ -2383,11 +2393,15 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             return null;
         }
+        var expectsReply = turn is { HasIdentity: true }
+            ? collabExpectReply
+            : (parsed?.ExpectsReply ?? false);
         return new AcpCollabCorrelationMessage
         {
             ThreadId = threadId,
             TaskId = taskId,
             DeliveryId = deliveryId,
+            ExpectsReply = expectsReply,
         };
     }
 
@@ -2725,7 +2739,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             attached,
             collabThreadId: parsedCollab?.ThreadId,
             collabTaskId: parsedCollab?.TaskId,
-            collabDeliveryId: effectiveDeliveryId);
+            collabDeliveryId: effectiveDeliveryId,
+            collabExpectReply: parsedCollab?.ExpectsReply ?? false);
         if (_isTurnActive || IsTurnActive)
         {
             if (immediate)

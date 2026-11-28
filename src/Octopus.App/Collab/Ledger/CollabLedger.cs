@@ -1198,8 +1198,18 @@ internal sealed class CollabLedger : IDisposable
         }
         var wasDeferred = removedCount > 0 && !anyNonDeferred;
         var wasHead = !wasDeferred && !hasEarlier;
+        removedDeliveryIds.Reverse();
         PrunePending(targetItemId, list);
         return (true, wasHead, hasEarlier, wasDeferred, singleDeliveryId, removedDeliveryIds);
+    }
+
+    public bool HasUnsettledPendingFor(string targetItemId, string? threadId, string? taskId)
+    {
+        if (!Pending.TryGetValue(targetItemId, out var list) || list.Count == 0)
+        {
+            return false;
+        }
+        return list.Any(p => !p.SettledExplicitly && MatchesPendingForCancel(p, threadId, taskId));
     }
 
     private static bool MatchesPendingForCancel(PendingExpectation pending, string? threadId, string? taskId)

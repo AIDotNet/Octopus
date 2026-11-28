@@ -16,6 +16,7 @@ using Octopus.App.Workspace;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Core.Terminals;
+using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
 using Octopus.Terminal;
 using Octopus.Terminal.Avalonia;
@@ -1128,6 +1129,471 @@ public sealed class CollabDeliveryOwnershipTests
         {
             abortCascaded.TrySetResult();
             await registry.CloseAllAsync();
+            projects.RemoveProject(project.Id);
+        }
+    }
+
+    private sealed class InProcessHostConversationsWire(Project project, ProjectItem hostGui, HostConversations conversations) : ICollabRemoteHost
+    {
+        private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private long _sequence;
+
+        public bool SupportsAcpGui => true;
+        public bool SupportsScopedCancel => true;
+        public Task Completion => _closed.Task;
+        public event Action<AcpUpdateMessage>? AcpUpdated;
+        public IAcpAttachment? Attachment { get; private set; }
+        public List<AcpEntryMessage> ObservedUpserts { get; } = [];
+
+        public Task<ItemMessage> CreateItemAsync(CreateItemMessage request, CancellationToken ct) =>
+            throw new NotSupportedException();
+
+        public Task<AcpSnapshotMessage> AttachConversationAsync(string itemId, CancellationToken ct)
+        {
+            Attachment = conversations.Attach(project, hostGui, update =>
+            {
+                update.ItemId = itemId;
+                update.Sequence = Interlocked.Increment(ref _sequence);
+                lock (ObservedUpserts)
+                {
+                    ObservedUpserts.AddRange(update.Upserts);
+                }
+                AcpUpdated?.Invoke(update);
+            });
+            var snapshot = Attachment.Snapshot;
+            snapshot.ItemId = itemId;
+            snapshot.Sequence = Volatile.Read(ref _sequence);
+            return Task.FromResult(snapshot);
+        }
+
+        public Task DetachConversationAsync(string itemId, CancellationToken ct) => Task.CompletedTask;
+
+        public Task SendPromptAsync(string itemId, string text, CancellationToken ct) =>
+            conversations.PromptAsync(project, hostGui, text, []);
+
+        public Task SendPromptAsync(string itemId, string text, string? collabDeliveryId, CancellationToken ct) =>
+            conversations.PromptAsync(project, hostGui, text, [], collabDeliveryId: collabDeliveryId);
+
+        public Task CancelTurnAsync(string itemId, CancellationToken ct) =>
+            Dispatcher.UIThread.InvokeAsync(() => conversations.CancelAsync(project, hostGui));
+
+        public Task CancelTurnAsync(
+            string itemId,
+            string? collabThreadId,
+            string? collabTaskId,
+            string? collabDeliveryId,
+            CancellationToken ct) =>
+            Dispatcher.UIThread.InvokeAsync(() =>
+                conversations.CancelAsync(project, hostGui, collabThreadId, collabTaskId, collabDeliveryId));
+
+        public Task RespondAsync(AcpRespondMessage answer, CancellationToken ct) =>
+            throw new NotSupportedException();
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Reused_remote_gui_preserves_expects_reply_through_queue_turn_and_receipt_for_reply_and_one_way()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(Directory.CreateTempSubdirectory("octopus-slice5-remote-expects-").FullName);
+        var caller = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Caller", Surface = AgentSurface.Gui };
+        var mirror = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Remote Mirror", Surface = AgentSurface.Gui };
+        var hostGui = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Host GUI", Surface = AgentSurface.Gui };
+        projects.AddItem(project, caller);
+        projects.AddItem(project, mirror, activate: false);
+        projects.AddItem(project, hostGui, activate: false);
+
+        var tabs = AppHost.Get<ITabContentRegistry>();
+        var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
+        var manualStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var manualGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        AppHost.Get<FakeAcpSessionFactory>().ConfigureNext = fake =>
+        {
+            fake.PromptHandler = async (session, text, _, _) =>
+            {
+                if (text == "manual-blocker")
+                {
+                    manualStarted.TrySetResult();
+                    return await manualGate.Task;
+                }
+                if (text.Contains("one-way note", StringComparison.Ordinal))
+                {
+                    session.Emit(new AcpTextDeltaEvent("assistant", "one-way-ack", null));
+                    return new AcpPromptResult { StopReason = "end_turn" };
+                }
+                session.Emit(new AcpTextDeltaEvent("assistant", "review-answer", null));
+                return new AcpPromptResult { StopReason = "end_turn" };
+            };
+        };
+
+        var vm = Assert.IsType<AgentGuiTabViewModel>(tabs.GetOrCreate(project, hostGui).DataContext);
+        await vm.ConnectAsync();
+        Frames.Pump();
+
+        var conversations = new HostConversations(tabs);
+        var wire = new InProcessHostConversationsWire(project, hostGui, conversations);
+        using var remote = new RemoteCollabSession(
+            wire,
+            "review-host",
+            mirror.Id,
+            "claude",
+            mirror.Title,
+            project.Path,
+            caller.Id,
+            fresh: false,
+            coordinator,
+            _ => { });
+        coordinator.RegisterGuiSession(remote);
+        await remote.StartAsync(ct);
+
+        try
+        {
+            // Hold host GUI busy so both incoming remote envelopes enter the GUI queue first.
+            vm.InputText = "manual-blocker";
+            var manualTurn = vm.SendPromptAsync();
+            await manualStarted.Task.WaitAsync(TimeSpan.FromSeconds(4), ct);
+
+            // 1. Reply-required delegation to the reused remote GUI.
+            var delegationRes = await coordinator.CallToolAsync(
+                caller.Id,
+                "delegate_task",
+                new JsonObject { ["target"] = mirror.Id, ["goal"] = "describe a blue pencil" },
+                ct);
+            Assert.Null(delegationRes["isError"]);
+            var delegationBody = Body(delegationRes);
+            var taskId = delegationBody["task_id"]!.GetValue<string>();
+            var threadId = delegationBody["thread_id"]!.GetValue<string>();
+
+            // 2. One-way follow-up on the same thread (expect_reply = false).
+            var oneWayRes = await coordinator.CallToolAsync(
+                caller.Id,
+                "send_message",
+                new JsonObject
+                {
+                    ["target_session_id"] = mirror.Id,
+                    ["thread_id"] = threadId,
+                    ["message"] = "one-way note",
+                    ["expect_reply"] = false,
+                },
+                ct);
+            Assert.Null(oneWayRes["isError"]);
+
+            await WaitUntilAsync(() => vm.QueuedPrompts.Count == 2, ct);
+            var queuedDelegation = Assert.Single(vm.QueuedPrompts, q => q.Text.Contains("describe a blue pencil", StringComparison.Ordinal));
+            var queuedOneWay = Assert.Single(vm.QueuedPrompts, q => q.Text.Contains("one-way note", StringComparison.Ordinal));
+            Assert.True(queuedDelegation.CollabExpectReply);
+            Assert.False(string.IsNullOrWhiteSpace(queuedDelegation.CollabDeliveryId));
+            Assert.False(queuedOneWay.CollabExpectReply);
+
+            // Move the one-way prompt ahead of the delegation so it runs while the delegation is still pending.
+            vm.MoveQueuedPromptUp(queuedOneWay);
+            manualGate.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+            await manualTurn.WaitAsync(TimeSpan.FromSeconds(4), ct);
+
+            await WaitUntilAsync(
+                () => coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == taskId).Status == CollabTaskStatus.Completed,
+                ct);
+
+            var task = coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == taskId);
+            Assert.Equal(CollabTaskStatus.Completed, task.Status);
+            Assert.Equal("review-answer", task.ResultSummary);
+
+            List<AcpEntryMessage> upserts;
+            lock (wire.ObservedUpserts)
+            {
+                upserts = [.. wire.ObservedUpserts];
+            }
+
+            var oneWayAssistant = Assert.Single(
+                upserts.Where(e => e.Kind == AcpEntryKinds.Assistant && !e.IsStreaming && e.Text == "one-way-ack")
+                    .GroupBy(e => e.Id).Select(g => g.Last()));
+            Assert.NotNull(oneWayAssistant.Collab);
+            Assert.False(oneWayAssistant.Collab!.ExpectsReply);
+            Assert.Equal(threadId, oneWayAssistant.Collab.ThreadId);
+
+            var replyAssistant = Assert.Single(
+                upserts.Where(e => e.Kind == AcpEntryKinds.Assistant && !e.IsStreaming && e.Text == "review-answer")
+                    .GroupBy(e => e.Id).Select(g => g.Last()));
+            Assert.NotNull(replyAssistant.Collab);
+            Assert.True(replyAssistant.Collab!.ExpectsReply);
+            Assert.Equal(queuedDelegation.CollabDeliveryId, replyAssistant.Collab.DeliveryId);
+            Assert.Equal(taskId, replyAssistant.Collab.TaskId);
+            Assert.Equal(threadId, replyAssistant.Collab.ThreadId);
+        }
+        finally
+        {
+            manualGate.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+            wire.Attachment?.Dispose();
+            conversations.Dispose();
+            await tabs.ReleaseAsync(hostGui.Id);
+            projects.RemoveProject(project.Id);
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Cancel_task_with_multiple_removed_expectations_withdraws_only_removed_deliveries_and_preserves_one_way_sibling_human_and_successor()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(Directory.CreateTempSubdirectory("octopus-slice5-multi-cancel-").FullName);
+        var caller = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Caller", Surface = AgentSurface.Gui };
+        var gui = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Busy GUI", Surface = AgentSurface.Gui };
+        projects.AddItem(project, caller);
+        projects.AddItem(project, gui, activate: false);
+
+        var tabs = AppHost.Get<ITabContentRegistry>();
+        var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
+        var manualStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var manualGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        FakeAcpSession? acp = null;
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+        factory.ConfigureNext = fake =>
+        {
+            factory.ConfigureNext = null;
+            acp = fake;
+            fake.PromptHandler = async (session, text, _, _) =>
+            {
+                if (text == "manual")
+                {
+                    manualStarted.TrySetResult();
+                    return await manualGate.Task;
+                }
+                if (text.Contains("successor job", StringComparison.Ordinal))
+                {
+                    session.Emit(new AcpTextDeltaEvent("assistant", "successor-done", null));
+                }
+                return new AcpPromptResult { StopReason = "end_turn" };
+            };
+        };
+
+        var vm = Assert.IsType<AgentGuiTabViewModel>(tabs.GetOrCreate(project, gui).DataContext);
+        await vm.ConnectAsync();
+        Frames.Pump();
+
+        vm.InputText = "manual";
+        var manualTurn = vm.SendPromptAsync();
+        await manualStarted.Task.WaitAsync(TimeSpan.FromSeconds(4), ct);
+
+        try
+        {
+            var jobRes = await coordinator.CallToolAsync(
+                caller.Id,
+                "delegate_task",
+                new JsonObject { ["target"] = gui.Id, ["goal"] = "initial job" },
+                ct);
+            Assert.Null(jobRes["isError"]);
+            var jobBody = Body(jobRes);
+            var taskId = jobBody["task_id"]!.GetValue<string>();
+            var threadId = jobBody["thread_id"]!.GetValue<string>();
+
+            var followUpRes = await coordinator.CallToolAsync(
+                caller.Id,
+                "send_message",
+                new JsonObject
+                {
+                    ["target_session_id"] = gui.Id,
+                    ["thread_id"] = threadId,
+                    ["message"] = "clarifying question",
+                    ["expect_reply"] = true,
+                },
+                ct);
+            Assert.Null(followUpRes["isError"]);
+
+            var oneWayRes = await coordinator.CallToolAsync(
+                caller.Id,
+                "send_message",
+                new JsonObject
+                {
+                    ["target_session_id"] = gui.Id,
+                    ["thread_id"] = threadId,
+                    ["message"] = "one-way sibling",
+                    ["expect_reply"] = false,
+                },
+                ct);
+            Assert.Null(oneWayRes["isError"]);
+
+            var successorRes = await coordinator.CallToolAsync(
+                caller.Id,
+                "delegate_task",
+                new JsonObject { ["target"] = gui.Id, ["goal"] = "successor job" },
+                ct);
+            Assert.Null(successorRes["isError"]);
+            var successorTaskId = Body(successorRes)["task_id"]!.GetValue<string>();
+
+            Assert.Equal(4, vm.QueuedPrompts.Count);
+
+            var cancelRes = await coordinator.CallToolAsync(
+                caller.Id,
+                "cancel_task",
+                new JsonObject { ["task_id"] = taskId },
+                ct);
+            Assert.Null(cancelRes["isError"]);
+
+            Assert.Equal(0, acp!.CancelCount);
+            Assert.Equal(2, vm.QueuedPrompts.Count);
+            Assert.DoesNotContain(vm.QueuedPrompts, q => q.Text.Contains("initial job", StringComparison.Ordinal));
+            Assert.DoesNotContain(vm.QueuedPrompts, q => q.Text.Contains("clarifying question", StringComparison.Ordinal));
+            Assert.Contains(vm.QueuedPrompts, q => q.Text.Contains("one-way sibling", StringComparison.Ordinal));
+            Assert.Contains(vm.QueuedPrompts, q => q.Text.Contains("successor job", StringComparison.Ordinal));
+            Assert.Equal(CollabTaskStatus.Cancelled, coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == taskId).Status);
+            Assert.Equal(CollabTaskStatus.Running, coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == successorTaskId).Status);
+
+            manualGate.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+            await manualTurn.WaitAsync(TimeSpan.FromSeconds(4), ct);
+            await WaitUntilAsync(
+                () => coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == successorTaskId).Status == CollabTaskStatus.Completed,
+                ct);
+
+            Assert.Contains(acp.SentPrompts, p => p.Text.Contains("one-way sibling", StringComparison.Ordinal));
+            Assert.Equal("successor-done", coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == successorTaskId).ResultSummary);
+        }
+        finally
+        {
+            manualGate.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+            await manualTurn;
+            await tabs.ReleaseAsync(gui.Id);
+            projects.RemoveProject(project.Id);
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task TabContentRegistry_ReleaseAsync_drains_all_accepted_gui_deliveries_and_preserves_replacement_ownership()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(Directory.CreateTempSubdirectory("octopus-slice5-release-drain-").FullName);
+        var caller = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Caller", Surface = AgentSurface.Gui };
+        var gui = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Busy GUI", Surface = AgentSurface.Gui };
+        projects.AddItem(project, caller);
+        projects.AddItem(project, gui, activate: false);
+
+        var tabs = AppHost.Get<ITabContentRegistry>();
+        var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        AppHost.Get<FakeAcpSessionFactory>().ConfigureNext = fake =>
+        {
+            fake.PromptHandler = async (_, _, _, token) =>
+            {
+                started.TrySetResult();
+                await Task.Delay(Timeout.Infinite, token);
+                return new AcpPromptResult { StopReason = "cancelled" };
+            };
+        };
+
+        try
+        {
+            // Part 1: Ordinary ReleaseAsync on a busy GUI with three accepted delegated prompts queued.
+            var vm = Assert.IsType<AgentGuiTabViewModel>(tabs.GetOrCreate(project, gui).DataContext);
+            await vm.ConnectAsync();
+            Frames.Pump();
+
+            vm.InputText = "manual";
+            var manualTurn = vm.SendPromptAsync();
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(4), ct);
+
+            List<string> taskIds = [];
+            List<string> threadIds = [];
+            for (var i = 0; i < 3; i++)
+            {
+                var res = await coordinator.CallToolAsync(
+                    caller.Id,
+                    "delegate_task",
+                    new JsonObject { ["target"] = gui.Id, ["goal"] = "job " + i },
+                    ct);
+                Assert.Null(res["isError"]);
+                var body = Body(res);
+                taskIds.Add(body["task_id"]!.GetValue<string>());
+                threadIds.Add(body["thread_id"]!.GetValue<string>());
+            }
+            Assert.Equal(3, vm.QueuedPrompts.Count);
+
+            await tabs.ReleaseAsync(gui.Id);
+            await manualTurn.WaitAsync(TimeSpan.FromSeconds(4), ct);
+
+            foreach (var taskId in taskIds)
+            {
+                var task = coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == taskId);
+                Assert.Equal(CollabTaskStatus.Cancelled, task.Status);
+            }
+            foreach (var threadId in threadIds)
+            {
+                var thread = coordinator.GetThreadsForItem(caller.Id).Single(th => th.ThreadId == threadId);
+                Assert.Equal(CollabThreadStatus.Cancelled, thread.Status);
+            }
+            Assert.Equal(0, coordinator.TrackedDeliveryCount);
+
+            // Part 2: Retiring GUI drains its own deliveries without cancelling replacement GUI ownership.
+            var started2 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            AgentGuiTabViewModel? replacementVm = null;
+            AppHost.Get<FakeAcpSessionFactory>().ConfigureNext = fake =>
+            {
+                fake.PromptHandler = async (_, _, _, token) =>
+                {
+                    started2.TrySetResult();
+                    await Task.Delay(Timeout.Infinite, token);
+                    return new AcpPromptResult { StopReason = "cancelled" };
+                };
+                fake.DisposeHandler = _ =>
+                {
+                    // Simulate a replacement GUI tab opening for the same item before retiring vm1 finishes Dispose().
+                    AppHost.Get<FakeAcpSessionFactory>().ConfigureNext = nextFake =>
+                    {
+                        nextFake.PromptHandler = (session, _, _, _) =>
+                        {
+                            session.Emit(new AcpTextDeltaEvent("assistant", "replacement-answer", null));
+                            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+                        };
+                    };
+                    replacementVm = Assert.IsType<AgentGuiTabViewModel>(tabs.GetOrCreate(project, gui).DataContext);
+                };
+            };
+
+            var retiringVm = Assert.IsType<AgentGuiTabViewModel>(tabs.GetOrCreate(project, gui).DataContext);
+            await retiringVm.ConnectAsync();
+            Frames.Pump();
+
+            retiringVm.InputText = "manual-2";
+            var manualTurn2 = retiringVm.SendPromptAsync();
+            await started2.Task.WaitAsync(TimeSpan.FromSeconds(4), ct);
+
+            var retiringTask1 = Body(await coordinator.CallToolAsync(
+                caller.Id,
+                "delegate_task",
+                new JsonObject { ["target"] = gui.Id, ["goal"] = "retiring job 1" },
+                ct))["task_id"]!.GetValue<string>();
+            var retiringTask2 = Body(await coordinator.CallToolAsync(
+                caller.Id,
+                "delegate_task",
+                new JsonObject { ["target"] = gui.Id, ["goal"] = "retiring job 2" },
+                ct))["task_id"]!.GetValue<string>();
+            Assert.Equal(2, retiringVm.QueuedPrompts.Count);
+
+            await tabs.ReleaseAsync(gui.Id);
+            await manualTurn2.WaitAsync(TimeSpan.FromSeconds(4), ct);
+
+            Assert.NotNull(replacementVm);
+            Assert.Equal(CollabTaskStatus.Cancelled, coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == retiringTask1).Status);
+            Assert.Equal(CollabTaskStatus.Cancelled, coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == retiringTask2).Status);
+
+            await replacementVm!.ConnectAsync();
+            Frames.Pump();
+
+            var replacementRes = await coordinator.CallToolAsync(
+                caller.Id,
+                "delegate_task",
+                new JsonObject { ["target"] = gui.Id, ["goal"] = "replacement job" },
+                ct);
+            Assert.Null(replacementRes["isError"]);
+            var replacementTaskId = Body(replacementRes)["task_id"]!.GetValue<string>();
+
+            await WaitUntilAsync(
+                () => coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == replacementTaskId).Status == CollabTaskStatus.Completed,
+                ct);
+            Assert.Equal("replacement-answer", coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == replacementTaskId).ResultSummary);
+        }
+        finally
+        {
+            await tabs.ReleaseAsync(gui.Id);
             projects.RemoveProject(project.Id);
         }
     }
