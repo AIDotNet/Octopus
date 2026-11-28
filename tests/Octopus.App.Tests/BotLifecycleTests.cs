@@ -151,6 +151,7 @@ public sealed class BotLifecycleTests
         {
             AssertOpen(bots, bot.Id, guiChat.Id);
             Assert.NotNull(tabs.Find(guiChat.Id));
+            Assert.True(Frames.Until(() => acpFactory.Created.Count == 1, milliseconds: 5000));
         }
 
         // Close GUI chat again, then verify validated PromptAsync reopens and delivers.
