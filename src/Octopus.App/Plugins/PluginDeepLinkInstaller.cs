@@ -33,7 +33,8 @@ public sealed class PluginDeepLinkInstaller(
 
     public async Task HandleInstallUriAsync(Uri uri)
     {
-        if (!PluginInstallLink.TryParse(uri, out var request, out var parseError) || request is null)
+        var configuredRelayUrl = ConfiguredRelayUrl();
+        if (!PluginInstallLink.TryParse(uri, out var request, out var parseError, trustedServerUrl: configuredRelayUrl) || request is null)
         {
             await ShowErrorAsync(
                 PluginText.Get("无法解析插件安装链接", "Invalid plugin install link"),
@@ -48,11 +49,13 @@ public sealed class PluginDeepLinkInstaller(
 
         try
         {
-            var serverUrl = request.ServerUrl ?? ConfiguredServerUrl();
+            var serverUrl = request.ServerUrl ?? configuredRelayUrl ?? OfficialServerUrl();
+            var trustConfiguredServer = !string.IsNullOrWhiteSpace(configuredRelayUrl)
+                && MarketplaceEndpointPolicy.IsSameOriginUrl(serverUrl, configuredRelayUrl);
             MarketplacePluginDetail? detail;
             try
             {
-                detail = await marketplace.GetDetailAsync(serverUrl, request.PluginId);
+                detail = await marketplace.GetDetailAsync(serverUrl, request.PluginId, trustConfiguredServer: trustConfiguredServer);
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidOperationException)
             {
@@ -78,7 +81,7 @@ public sealed class PluginDeepLinkInstaller(
                 ? detail.Versions.FirstOrDefault(v => string.Equals(v.Version, request.Version, StringComparison.OrdinalIgnoreCase))
                 : null) ?? detail.Versions[0];
 
-            await Dispatcher.UIThread.InvokeAsync(() => ShowInstallDialogAsync(serverUrl, detail, targetVersion));
+            await Dispatcher.UIThread.InvokeAsync(() => ShowInstallDialogAsync(serverUrl, trustConfiguredServer, detail, targetVersion));
         }
         finally
         {
@@ -88,6 +91,7 @@ public sealed class PluginDeepLinkInstaller(
 
     private async Task ShowInstallDialogAsync(
         string serverUrl,
+        bool trustConfiguredServer,
         MarketplacePluginDetail detail,
         MarketplacePluginVersion targetVersion)
     {
@@ -111,7 +115,9 @@ public sealed class PluginDeepLinkInstaller(
         var detailView = new MarketplacePluginDetailView { DataContext = row };
         var statusAlert = new Alert
         {
-            IsVisible = false,
+            Tone = AlertTone.Danger,
+            Title = PluginStrings.MarketDetailMissingShaNote,
+            IsVisible = !row.CanInstall,
         };
         var body = new StackPanel
         {
@@ -140,6 +146,7 @@ public sealed class PluginDeepLinkInstaller(
             Content = installLabel,
             Variant = ButtonVariant.Primary,
             Size = ControlSize.Small,
+            IsEnabled = row.CanInstall,
         };
         var installedBadge = new TKCode.Arc.Badge
         {
@@ -188,7 +195,7 @@ public sealed class PluginDeepLinkInstaller(
             string? tempFile = null;
             try
             {
-                tempFile = await marketplace.DownloadVerifiedAsync(serverUrl, targetVersion);
+                tempFile = await marketplace.DownloadVerifiedAsync(serverUrl, targetVersion, trustConfiguredServer: trustConfiguredServer);
                 var staged = await Task.Run(() => installer.Stage(tempFile));
                 if (!staged.CanInstall || staged.Manifest is not { } manifest)
                 {
@@ -203,7 +210,19 @@ public sealed class PluginDeepLinkInstaller(
                         $"Package id ({manifest.Id}) does not match requested plugin ({detail.Plugin.Id})."));
                 }
 
-                await CommitStagedInstallAsync(manager, installer, state, staged);
+                var consent = PluginGrants.PlanInstall(manifest, state.Current.Find(manifest.Id), staged.IsUpgrade, staged.InstalledManifest);
+                if (staged.IsUpgrade || manifest.Permissions.Requests.Count > 0)
+                {
+                    var accepted = await PermissionText.ConfirmInstallAsync(owner, consent, staged.IsUpgrade);
+                    if (!accepted)
+                    {
+                        installer.Discard(staged);
+                        installBtn.IsEnabled = row.CanInstall;
+                        return;
+                    }
+                }
+
+                await CommitStagedInstallAsync(manager, installer, state, staged, consent);
                 row.UpdateInstalledState(manifest.Version);
                 installBtn.IsVisible = false;
                 installedBadge.IsVisible = true;
@@ -214,12 +233,12 @@ public sealed class PluginDeepLinkInstaller(
                     $"Installed and enabled {row.Name} v{manifest.Version}");
                 statusAlert.IsVisible = true;
             }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or PluginPackageException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or InvalidOperationException or PluginPackageException or UnauthorizedAccessException)
             {
                 statusAlert.Tone = AlertTone.Danger;
                 statusAlert.Title = PluginText.Get($"安装失败：{ex.Message}", $"Install failed: {ex.Message}");
                 statusAlert.IsVisible = true;
-                installBtn.IsEnabled = true;
+                installBtn.IsEnabled = row.CanInstall;
             }
             finally
             {
@@ -239,10 +258,15 @@ public sealed class PluginDeepLinkInstaller(
         PluginManager manager,
         PluginInstaller installer,
         IPluginStateStore state,
-        StagedPlugin staged)
+        StagedPlugin staged,
+        PluginInstallConsent? consent = null)
     {
         var manifest = staged.Manifest ?? throw new InvalidOperationException("Staged package has no manifest.");
-        var required = manifest.Permissions.Requests.Where(r => !r.Optional).ToList();
+        var resolvedConsent = consent ?? PluginGrants.PlanInstall(
+            manifest,
+            state.Current.Find(manifest.Id),
+            staged.IsUpgrade,
+            staged.InstalledManifest);
         await manager.SetEnabledAsync(manifest.Id, false);
         await Task.Run(() => installer.Install(staged));
         state.Update(d =>
@@ -250,21 +274,20 @@ public sealed class PluginDeepLinkInstaller(
             var record = d.Find(manifest.Id) ?? (d.Plugins[manifest.Id] = new PluginRecord { InstalledAt = DateTimeOffset.Now });
             record.Source = PluginSource.File;
             record.Version = manifest.Version;
-            foreach (var request in required)
-            {
-                record.Grants[request.Key] = request.Details.FirstOrDefault() ?? "granted";
-            }
+            PluginGrants.ApplyInstallGrants(record, resolvedConsent);
         });
         await manager.SetEnabledAsync(manifest.Id, true);
         return manifest;
     }
 
-    private string ConfiguredServerUrl()
+    private string? ConfiguredRelayUrl()
     {
         var configured = settings.Current.Remote.RelayUrl?.Trim().TrimEnd('/');
-        if (!string.IsNullOrWhiteSpace(configured)) return configured;
-        return ServiceEndpoints.OfficialServiceUrl ?? ServiceEndpoints.DefaultOfficialServiceUrl;
+        return string.IsNullOrWhiteSpace(configured) ? null : configured;
     }
+
+    private static string OfficialServerUrl() =>
+        ServiceEndpoints.OfficialServiceUrl ?? ServiceEndpoints.DefaultOfficialServiceUrl;
 
     private async Task ShowErrorAsync(string title, string message)
     {
@@ -277,7 +300,7 @@ public sealed class PluginDeepLinkInstaller(
 
     private static async Task OpenExternalUrlAsync(TopLevel owner, string? url)
     {
-        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var target)) return;
+        if (!MarketplaceEndpointPolicy.TryValidateExternalUrl(url, out var target) || target is null) return;
         await owner.Launcher.LaunchUriAsync(target);
     }
 }
