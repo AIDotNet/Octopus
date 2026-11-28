@@ -1939,4 +1939,6 @@ public enum AppLangResourceKind
     SettingsCacheClear,
     SettingsCacheClearing,
     SettingsCacheCleared,
+    TerminalCollabPasteCancelled,
+    TerminalCollabMarkInputClean,
 }

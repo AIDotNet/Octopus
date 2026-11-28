@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input.Platform;
@@ -40,6 +41,17 @@ public sealed class TerminalControl : Decorator
     public static readonly StyledProperty<string> ExitedMessageFormatProperty =
         AvaloniaProperty.Register<TerminalControl, string>(nameof(ExitedMessageFormat), "Process exited ({0}). Press Enter to restart.");
 
+    public static readonly StyledProperty<string> RecoveryMessageProperty =
+        AvaloniaProperty.Register<TerminalControl, string>(
+            nameof(RecoveryMessage),
+            "Collaboration paste was cancelled before submit. Clear the terminal prompt or restart, then confirm when input is clean.");
+
+    public static readonly StyledProperty<string> RecoveryConfirmLabelProperty =
+        AvaloniaProperty.Register<TerminalControl, string>(nameof(RecoveryConfirmLabel), "Input is clean");
+
+    public static readonly StyledProperty<string> RecoveryRestartLabelProperty =
+        AvaloniaProperty.Register<TerminalControl, string>(nameof(RecoveryRestartLabel), "Restart");
+
     public static readonly StyledProperty<bool> ConfirmMultilinePasteProperty =
         AvaloniaProperty.Register<TerminalControl, bool>(nameof(ConfirmMultilinePaste), true);
 
@@ -76,6 +88,13 @@ public sealed class TerminalControl : Decorator
     };
     private readonly Border _messageBar;
     private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly Border _recoveryBar;
+    private readonly TextBlock _recoveryText = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button _markCleanButton = new() { Name = "MarkInputCleanButton", Padding = new Thickness(10, 4), Focusable = true };
+    private readonly Button _restartRecoveryButton = new() { Name = "RestartTerminalRecoveryButton", Padding = new Thickness(10, 4), Focusable = true };
+    private TerminalSession? _displayedRecoverySession;
+    private TerminalPendingInputRecovery? _displayedRecovery;
+    private bool _restartingFromRecovery;
 
     private Func<string, TerminalLaunch?>? _launchFactory;
     private LaunchSpec? _spec;
@@ -121,13 +140,46 @@ public sealed class TerminalControl : Decorator
             IsHitTestVisible = false,
             Child = _message,
         };
+        var recoveryButtons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(12, 0, 0, 0),
+            Children = { _markCleanButton, _restartRecoveryButton },
+        };
+        var recoveryLayout = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(recoveryButtons, Dock.Right);
+        recoveryLayout.Children.Add(recoveryButtons);
+        recoveryLayout.Children.Add(_recoveryText);
+        _recoveryBar = new Border
+        {
+            Name = "PendingInputRecoveryBar",
+            Padding = new Thickness(12, 6),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            IsVisible = false,
+            Child = recoveryLayout,
+        };
+        _markCleanButton.Click += (_, _) => OnMarkCleanButtonClicked();
+        _restartRecoveryButton.Click += (_, _) => _ = OnRestartRecoveryButtonClickedAsync();
+        ApplyRecoveryText();
         var surface = new Grid { Children = { _view, _overlay, _dropOverlay, _messageBar, _searchHost } };
+        Grid.SetRow(surface, 0);
+        Grid.SetColumn(surface, 0);
+        Grid.SetRow(_scrollBar, 0);
         Grid.SetColumn(_scrollBar, 1);
+        Grid.SetRow(_recoveryBar, 1);
+        Grid.SetColumn(_recoveryBar, 0);
+        Grid.SetColumnSpan(_recoveryBar, 2);
+        Grid.SetRow(_background, 0);
+        Grid.SetColumn(_background, 0);
+        Grid.SetRowSpan(_background, 2);
         Grid.SetColumnSpan(_background, 2);
         Child = new Grid
         {
+            RowDefinitions = new RowDefinitions("*,Auto"),
             ColumnDefinitions = new ColumnDefinitions("*,12"),
-            Children = { _background, surface, _scrollBar },
+            Children = { _background, surface, _scrollBar, _recoveryBar },
         };
         _scrollBar.ValueChanged += (_, e) =>
         {
@@ -166,6 +218,15 @@ public sealed class TerminalControl : Decorator
 
     /// <summary>Text shown after the process exited. <c>{0}</c> is the exit code. Meant to be localised.</summary>
     public string ExitedMessageFormat { get => GetValue(ExitedMessageFormatProperty); set => SetValue(ExitedMessageFormatProperty, value); }
+
+    /// <summary>Message shown in the recovery strip when a collaboration paste was cancelled before submit. Meant to be localised.</summary>
+    public string RecoveryMessage { get => GetValue(RecoveryMessageProperty); set => SetValue(RecoveryMessageProperty, value); }
+
+    /// <summary>Label for the action that confirms terminal input is clean. Meant to be localised.</summary>
+    public string RecoveryConfirmLabel { get => GetValue(RecoveryConfirmLabelProperty); set => SetValue(RecoveryConfirmLabelProperty, value); }
+
+    /// <summary>Label for the action that restarts the terminal from the recovery strip. Meant to be localised.</summary>
+    public string RecoveryRestartLabel { get => GetValue(RecoveryRestartLabelProperty); set => SetValue(RecoveryRestartLabelProperty, value); }
 
     /// <summary>Ask before pasting text with more than one line (not needed when the program uses bracketed paste).</summary>
     public bool ConfirmMultilinePaste { get => GetValue(ConfirmMultilinePasteProperty); set => SetValue(ConfirmMultilinePasteProperty, value); }
@@ -240,6 +301,24 @@ public sealed class TerminalControl : Decorator
     public event EventHandler? FrameUpdated;
 
     /// <summary>
+    /// Active recovery state when a bracketed collaboration paste was cancelled before submit on the live link, or
+    /// null when input is clean or no link is running.
+    /// </summary>
+    public TerminalPendingInputRecovery? PendingInputRecovery => _session?.GetPendingInputRecovery();
+
+    /// <summary>Pending cancelled-paste recovery state changed (entered or cleared).</summary>
+    public event EventHandler? PendingInputRecoveryChanged;
+
+    /// <summary>Explicitly confirms terminal input is clean for the active session, unfencing collaboration.</summary>
+    public bool MarkInputClean()
+    {
+        if (_session is not { } session) return false;
+        var cleared = session.MarkInputClean();
+        if (Dispatcher.UIThread.CheckAccess()) UpdateRecoveryBar();
+        return cleared;
+    }
+
+    /// <summary>
     /// Runs <paramref name="spec"/>. Safe to call before the control has been laid out: the process starts once the
     /// control has a size, because a pty needs its initial rows and columns. A start failure is shown in the control.
     /// </summary>
@@ -302,6 +381,7 @@ public sealed class TerminalControl : Decorator
             {
                 _spec = session.Spec;
                 IsRunning = session.IsRunning;
+                UpdateRecoveryBar();
             }
         }
         catch (Exception ex)
@@ -310,6 +390,7 @@ public sealed class TerminalControl : Decorator
             {
                 ShowMessage(ex.Message);
                 IsRunning = false;
+                UpdateRecoveryBar();
             }
         }
     }
@@ -483,6 +564,12 @@ public sealed class TerminalControl : Decorator
         base.OnPropertyChanged(change);
         if (change.Property == IsVisibleProperty) _session?.SetVisible(IsOnScreen());
         if (change.Property == SearchBarProperty) _searchHost.Child = SearchBar;
+        if (change.Property == RecoveryMessageProperty
+            || change.Property == RecoveryConfirmLabelProperty
+            || change.Property == RecoveryRestartLabelProperty)
+        {
+            ApplyRecoveryText();
+        }
         if (change.Property == FontFamilyProperty)
         {
             _view.FontFamily = FontFamily;
@@ -615,9 +702,11 @@ public sealed class TerminalControl : Decorator
         session.Bell += OnBell;
         session.Exited += OnExited;
         session.SizeOwnerChanged += OnSizeOwnerChanged;
+        session.PendingInputRecoveryChanged += OnPendingInputRecoveryChanged;
         _session = session;
         _router = new TerminalInputRouter(session, () => Keymap, GetClipboardTextAsync, SaveClipboardImageAsync, SetClipboardTextAsync, AllowPasteAsync, OpenSearch);
         IsRunning = session.IsRunning;
+        UpdateRecoveryBar();
         if (!created)
         {
             // It ran before this control existed: take what it has (its program's title, how it ended) and give it this
@@ -640,11 +729,15 @@ public sealed class TerminalControl : Decorator
             session.Bell -= OnBell;
             session.Exited -= OnExited;
             session.SizeOwnerChanged -= OnSizeOwnerChanged;
+            session.PendingInputRecoveryChanged -= OnPendingInputRecoveryChanged;
             session.SetViewer(null);
         }
         _router?.Dispose();
         _router = null;
         _session = null;
+        _displayedRecoverySession = null;
+        _displayedRecovery = null;
+        _recoveryBar.IsVisible = false;
         _view.Snapshot = null;
         _frame = null;
         _scrollBar.IsVisible = false;
@@ -720,6 +813,93 @@ public sealed class TerminalControl : Decorator
     {
         if (_session is { SizeOwner: null }) RecomputeGrid();
     });
+
+    private void OnPendingInputRecoveryChanged() => Dispatcher.UIThread.Post(() =>
+    {
+        UpdateRecoveryBar();
+        PendingInputRecoveryChanged?.Invoke(this, EventArgs.Empty);
+    });
+
+    private void ApplyRecoveryText()
+    {
+        var message = RecoveryMessage;
+        var confirmLabel = RecoveryConfirmLabel;
+        var restartLabel = RecoveryRestartLabel;
+        _recoveryText.Text = message;
+        _markCleanButton.Content = confirmLabel;
+        _restartRecoveryButton.Content = restartLabel;
+        AutomationProperties.SetName(_recoveryBar, message);
+        AutomationProperties.SetName(_markCleanButton, confirmLabel);
+        AutomationProperties.SetName(_restartRecoveryButton, restartLabel);
+    }
+
+    private void UpdateRecoveryBar()
+    {
+        var session = _session;
+        var recovery = session?.GetPendingInputRecovery();
+        if (session is null || recovery is null)
+        {
+            _displayedRecoverySession = null;
+            _displayedRecovery = null;
+            _recoveryBar.IsVisible = false;
+            return;
+        }
+        _displayedRecoverySession = session;
+        _displayedRecovery = recovery;
+        _restartRecoveryButton.IsEnabled = !_restartingFromRecovery;
+        _recoveryBar.IsVisible = true;
+    }
+
+    private void OnMarkCleanButtonClicked()
+    {
+        var session = _session;
+        if (session is null
+            || !ReferenceEquals(_displayedRecoverySession, session)
+            || _displayedRecovery is not { } displayed)
+        {
+            UpdateRecoveryBar();
+            return;
+        }
+        if (session.MarkInputClean(displayed.RecoveryId))
+        {
+            UpdateRecoveryBar();
+            FocusTerminal();
+        }
+        else
+        {
+            UpdateRecoveryBar();
+        }
+    }
+
+    private async Task OnRestartRecoveryButtonClickedAsync()
+    {
+        if (_restartingFromRecovery) return;
+        var session = _session;
+        if (session is null
+            || !ReferenceEquals(_displayedRecoverySession, session)
+            || _displayedRecovery is not { } displayed
+            || session.GetPendingInputRecovery()?.RecoveryId != displayed.RecoveryId)
+        {
+            UpdateRecoveryBar();
+            return;
+        }
+        _restartingFromRecovery = true;
+        _restartRecoveryButton.IsEnabled = false;
+        try
+        {
+            await RestartAsync();
+            if (ReferenceEquals(_session, session) && IsRunning)
+            {
+                FocusTerminal();
+            }
+        }
+        finally
+        {
+            _restartingFromRecovery = false;
+            _restartRecoveryButton.IsEnabled = true;
+            UpdateRecoveryBar();
+        }
+    }
 
     /// <summary>
     /// The person is using this view: the terminal takes this view's size again if a view on another device had it
@@ -871,6 +1051,9 @@ public sealed class TerminalControl : Decorator
         _dropOverlay.BorderBrush = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(fg, 0.45);
         _messageBar.Background = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(fg, 0.14);
         _message.Foreground = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(fg);
+        _recoveryBar.Background = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(ToColor(palette.Background));
+        _recoveryBar.BorderBrush = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(fg, 0.35);
+        _recoveryText.Foreground = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(fg);
     }
 
     private void OnDragOver(object? sender, DragEventArgs e)
