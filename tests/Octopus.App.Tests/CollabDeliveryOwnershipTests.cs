@@ -214,6 +214,20 @@ public sealed class CollabDeliveryOwnershipTests
         public ITerminalConnection Start(LaunchSpec spec, int columns, int rows) => connection;
     }
 
+    private sealed class RecordingConnectionFactory(params ControlledTerminalConnection[] scripted) : ITerminalConnectionFactory
+    {
+        private int _next;
+        public List<ControlledTerminalConnection> Created { get; } = [];
+
+        public ITerminalConnection Start(LaunchSpec spec, int columns, int rows)
+        {
+            var index = Interlocked.Increment(ref _next) - 1;
+            var connection = index < scripted.Length ? scripted[index] : new ControlledTerminalConnection();
+            lock (Created) Created.Add(connection);
+            return connection;
+        }
+    }
+
     private static JsonObject Body(JsonObject toolResult) =>
         JsonNode.Parse(toolResult["content"]![0]!["text"]!.GetValue<string>())!.AsObject();
 
@@ -985,7 +999,7 @@ public sealed class CollabDeliveryOwnershipTests
         var registry = AppHost.Get<TerminalSessionRegistry>();
         var pasteObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var cancelReturned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var conn = new ControlledTerminalConnection
+        var firstConn = new ControlledTerminalConnection
         {
             WriteHandler = async (data, _) =>
             {
@@ -997,10 +1011,12 @@ public sealed class CollabDeliveryOwnershipTests
                 }
             },
         };
+        var freshConn = new ControlledTerminalConnection();
+        var connectionFactory = new RecordingConnectionFactory(firstConn, freshConn);
         var session = registry.GetOrStart(
             cli.Id,
             new LaunchSpec("sh", [], project.Path, new Dictionary<string, string>()),
-            new SingleConnectionFactory(conn),
+            connectionFactory,
             new TerminalSize(80, 24, 0, 0),
             TerminalPalettes.Dark,
             ColorScheme.Dark,
@@ -1009,7 +1025,7 @@ public sealed class CollabDeliveryOwnershipTests
 
         try
         {
-            conn.Emit("\x1b[?2004h");
+            firstConn.Emit("\x1b[?2004h");
             await WaitUntilAsync(() => session.CachedInputModes.BracketedPaste, ct);
 
             // Start delegation whose bracketed paste is held at the PTY while cancel_task executes.
@@ -1032,11 +1048,18 @@ public sealed class CollabDeliveryOwnershipTests
             Assert.Equal(0, coordinator.TrackedDeliveryCount);
 
             // PTY must have seen only the bracketed paste for the retired prompt: NO Enter (\r) and NO Esc (\x1b).
-            Assert.Contains(conn.Written, w => w.Contains("retired-pty-goal", StringComparison.Ordinal));
-            Assert.DoesNotContain("\r", conn.Written);
-            Assert.DoesNotContain("\x1b", conn.Written);
+            Assert.Contains(firstConn.Written, w => w.Contains("retired-pty-goal", StringComparison.Ordinal));
+            Assert.DoesNotContain("\r", firstConn.Written);
+            Assert.DoesNotContain("\x1b", firstConn.Written);
 
-            // A successor delegation to the same terminal must still deliver cleanly (paste + Enter) without being cancelled.
+            // Restart the same logical terminal onto a clean fresh connection before submitting a successor delegation.
+            await session.RestartAsync();
+            Assert.Equal(2, connectionFactory.Created.Count);
+            Assert.Same(freshConn, connectionFactory.Created[1]);
+            freshConn.Emit("\x1b[?2004h");
+            await WaitUntilAsync(() => session.CachedInputModes.BracketedPaste, ct);
+
+            // A successor delegation to the same logical terminal ID must deliver cleanly (paste + Enter) on the fresh connection.
             var successorRes = await coordinator.CallToolAsync(
                 caller.Id,
                 "delegate_task",
@@ -1044,8 +1067,10 @@ public sealed class CollabDeliveryOwnershipTests
                 ct);
             Assert.Null(successorRes["isError"]);
             var successorTaskId = Body(successorRes)["task_id"]!.GetValue<string>();
-            Assert.Contains(conn.Written, w => w.Contains("successor-pty-goal", StringComparison.Ordinal));
-            Assert.Contains("\r", conn.Written);
+            Assert.Contains(freshConn.Written, w => w.Contains("successor-pty-goal", StringComparison.Ordinal));
+            Assert.Contains("\r", freshConn.Written);
+            Assert.DoesNotContain("\r", firstConn.Written);
+            Assert.DoesNotContain("\x1b", firstConn.Written);
             Assert.Equal(CollabTaskStatus.Running, coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == successorTaskId).Status);
         }
         finally
@@ -1207,8 +1232,10 @@ public sealed class CollabDeliveryOwnershipTests
         var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
         var manualStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var manualGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        AppHost.Get<FakeAcpSessionFactory>().ConfigureNext = fake =>
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+        factory.ConfigureNext = fake =>
         {
+            factory.ConfigureNext = null;
             fake.PromptHandler = async (session, text, _, _) =>
             {
                 if (text == "manual-blocker")
@@ -1536,8 +1563,10 @@ public sealed class CollabDeliveryOwnershipTests
                 fake.DisposeHandler = _ =>
                 {
                     // Simulate a replacement GUI tab opening for the same item before retiring vm1 finishes Dispose().
-                    AppHost.Get<FakeAcpSessionFactory>().ConfigureNext = nextFake =>
+                    var nextFactory = AppHost.Get<FakeAcpSessionFactory>();
+                    nextFactory.ConfigureNext = nextFake =>
                     {
+                        nextFactory.ConfigureNext = null;
                         nextFake.PromptHandler = (session, _, _, _) =>
                         {
                             session.Emit(new AcpTextDeltaEvent("assistant", "replacement-answer", null));
@@ -1578,18 +1607,57 @@ public sealed class CollabDeliveryOwnershipTests
             await replacementVm!.ConnectAsync();
             Frames.Pump();
 
+            // Also verify a retiring bridge unregistering AFTER the replacement already accepted work
+            // drains only the retiring bridge's deliveries without touching the replacement's task or thread.
+            var replacementGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var replacementStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var replacementSession = AppHost.Get<FakeAcpSessionFactory>().Created.Last();
+            replacementSession.PromptHandler = async (session, _, _, _) =>
+            {
+                replacementStarted.TrySetResult();
+                var result = await replacementGate.Task;
+                session.Emit(new AcpTextDeltaEvent("assistant", "replacement-answer", null));
+                return result;
+            };
+
+            var priorBridge = new RecordingBridge(gui.Id, "claude", gui.Title, project.Path);
+            coordinator.RegisterGuiSession(priorBridge);
+            var priorTask1 = Body(await coordinator.CallToolAsync(
+                caller.Id,
+                "delegate_task",
+                new JsonObject { ["target"] = gui.Id, ["goal"] = "prior bridge job 1" },
+                ct))["task_id"]!.GetValue<string>();
+            var priorTask2 = Body(await coordinator.CallToolAsync(
+                caller.Id,
+                "delegate_task",
+                new JsonObject { ["target"] = gui.Id, ["goal"] = "prior bridge job 2" },
+                ct))["task_id"]!.GetValue<string>();
+
+            coordinator.RegisterGuiSession(replacementVm);
             var replacementRes = await coordinator.CallToolAsync(
                 caller.Id,
                 "delegate_task",
                 new JsonObject { ["target"] = gui.Id, ["goal"] = "replacement job" },
                 ct);
             Assert.Null(replacementRes["isError"]);
-            var replacementTaskId = Body(replacementRes)["task_id"]!.GetValue<string>();
+            var replacementBody = Body(replacementRes);
+            var replacementTaskId = replacementBody["task_id"]!.GetValue<string>();
+            var replacementThreadId = replacementBody["thread_id"]!.GetValue<string>();
+            await replacementStarted.Task.WaitAsync(TimeSpan.FromSeconds(4), ct);
 
+            coordinator.UnregisterGuiSession(priorBridge);
+
+            Assert.Equal(CollabTaskStatus.Cancelled, coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == priorTask1).Status);
+            Assert.Equal(CollabTaskStatus.Cancelled, coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == priorTask2).Status);
+            Assert.Equal(CollabTaskStatus.Running, coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == replacementTaskId).Status);
+            Assert.Equal(CollabThreadStatus.Active, coordinator.GetThreadsForItem(caller.Id).Single(th => th.ThreadId == replacementThreadId).Status);
+
+            replacementGate.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
             await WaitUntilAsync(
                 () => coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == replacementTaskId).Status == CollabTaskStatus.Completed,
                 ct);
             Assert.Equal("replacement-answer", coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == replacementTaskId).ResultSummary);
+            Assert.Equal(CollabThreadStatus.Agreed, coordinator.GetThreadsForItem(caller.Id).Single(th => th.ThreadId == replacementThreadId).Status);
         }
         finally
         {
