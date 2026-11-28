@@ -1408,7 +1408,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
             lock (_credentialLeaseGate)
             {
-                if (_disposed || Volatile.Read(ref _credentialSessionGeneration) != generation)
+                if (_disposed || ct.IsCancellationRequested || Volatile.Read(ref _credentialSessionGeneration) != generation)
                 {
                     return;
                 }
@@ -1423,6 +1423,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             session.EventReceived += createdHandler;
             _sessionEventHandler = createdHandler;
             _session = session;
+            AttachProcessExitCleanup(session, generation);
 
             // Set the replay flag before StartAsync: the session emits session/load history synchronously, and a
             // fire-and-forget UI post can run after those events and drop them (empty timeline on reopen).
@@ -5599,6 +5600,21 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     }
 
     public Task RestartAsync() => ConnectAsync();
+
+    private void AttachProcessExitCleanup(IAcpSession session, long sessionGeneration)
+    {
+        _ = session.ProcessExited.ContinueWith(
+            static (t, state) =>
+            {
+                _ = t.Exception;
+                var (vm, generation) = ((AgentGuiTabViewModel, long))state!;
+                vm.ReleaseActiveCredentialLeases(onlyGeneration: generation);
+            },
+            (this, sessionGeneration),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
 
     private void ReleaseActiveCredentialLeases(long? onlyGeneration = null)
     {

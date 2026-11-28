@@ -50,6 +50,54 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
     public AcpMcpServerConfig? BuildAcpServerConfig(string chatId) =>
         BuildAcpServerConfigOnUi(chatId, CollabMcpServer.AcpDefaultLeaseId)?.Config;
 
+    private sealed class PendingLeaseHandoff
+    {
+        private const int StatePending = 0;
+        private const int StateDelivered = 1;
+        private const int StateCanceled = 2;
+
+        private int _state = StatePending;
+        private readonly TaskCompletionSource<(AcpMcpServerConfig Config, IDisposable Lease)?> _tcs =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<(AcpMcpServerConfig Config, IDisposable Lease)?> Task => _tcs.Task;
+
+        public bool IsCanceled => Volatile.Read(ref _state) == StateCanceled;
+
+        public void Cancel(CancellationToken cancellationToken)
+        {
+            if (Interlocked.CompareExchange(ref _state, StateCanceled, StatePending) == StatePending)
+            {
+                _tcs.TrySetCanceled(cancellationToken);
+            }
+        }
+
+        public void Complete((AcpMcpServerConfig Config, IDisposable Lease)? issued)
+        {
+            if (Interlocked.CompareExchange(ref _state, StateDelivered, StatePending) == StatePending)
+            {
+                if (!_tcs.TrySetResult(issued))
+                {
+                    issued?.Lease.Dispose();
+                }
+            }
+            else
+            {
+                issued?.Lease.Dispose();
+            }
+        }
+
+        public void Fail(Exception exception)
+        {
+            if (Interlocked.CompareExchange(ref _state, StateDelivered, StatePending) == StatePending)
+            {
+                _tcs.TrySetException(exception);
+            }
+        }
+    }
+
+    internal int GetActiveLeaseCount(string chatId) => _server.GetActiveLeaseCount(chatId);
+
     internal Task<(AcpMcpServerConfig Config, IDisposable Lease)?> TryBuildAcpServerConfigLeaseAsync(
         string chatId,
         CancellationToken cancellationToken = default)
@@ -58,25 +106,125 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
         {
             return Task.FromResult<(AcpMcpServerConfig Config, IDisposable Lease)?>(null);
         }
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return Task.FromCanceled<(AcpMcpServerConfig Config, IDisposable Lease)?>(cancellationToken);
+        }
         if (Dispatcher.UIThread.CheckAccess())
         {
-            return Task.FromResult(BuildAcpServerConfigOnUi(chatId, leaseId: null));
+            var issued = BuildAcpServerConfigOnUi(chatId, leaseId: null, cancellationToken);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                issued?.Lease.Dispose();
+                return Task.FromCanceled<(AcpMcpServerConfig Config, IDisposable Lease)?>(cancellationToken);
+            }
+            return Task.FromResult(issued);
         }
         // Inspect IBotService on the UI thread so concurrent bot/chat list mutations cannot throw InvalidOperationException.
-        return Dispatcher.UIThread.InvokeAsync(() => BuildAcpServerConfigOnUi(chatId, leaseId: null)).GetTask().WaitAsync(cancellationToken);
+        return MarshalLeaseIssuanceAsync(
+            ct => BuildAcpServerConfigOnUi(chatId, leaseId: null, ct),
+            static (work, ct) => Dispatcher.UIThread.InvokeAsync(work, DispatcherPriority.Normal, ct).GetTask(),
+            cancellationToken);
     }
 
-    private (AcpMcpServerConfig Config, IDisposable Lease)? BuildAcpServerConfigOnUi(string chatId, string? leaseId)
+    internal static async Task<(AcpMcpServerConfig Config, IDisposable Lease)?> MarshalLeaseIssuanceAsync(
+        Func<CancellationToken, (AcpMcpServerConfig Config, IDisposable Lease)?> issueOnOwnerThread,
+        Func<Action, CancellationToken, Task> scheduleOnOwnerThread,
+        CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(chatId)) return null;
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var handoff = new PendingLeaseHandoff();
+        using var registration = cancellationToken.Register(
+            static state =>
+            {
+                var (h, ct) = ((PendingLeaseHandoff, CancellationToken))state!;
+                h.Cancel(ct);
+            },
+            (handoff, cancellationToken));
+
+        Task scheduled;
+        try
+        {
+            scheduled = scheduleOnOwnerThread(() =>
+            {
+                if (handoff.IsCanceled || cancellationToken.IsCancellationRequested)
+                {
+                    handoff.Cancel(cancellationToken);
+                    return;
+                }
+                try
+                {
+                    var issued = issueOnOwnerThread(cancellationToken);
+                    handoff.Complete(issued);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    handoff.Cancel(cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    handoff.Fail(ex);
+                }
+            }, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            handoff.Cancel(cancellationToken);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            handoff.Fail(ex);
+            throw;
+        }
+
+        _ = scheduled.ContinueWith(
+            static (t, state) =>
+            {
+                var (h, ct) = ((PendingLeaseHandoff, CancellationToken))state!;
+                if (t.IsCanceled)
+                {
+                    h.Cancel(ct);
+                }
+                else if (t.IsFaulted && t.Exception is { } agg)
+                {
+                    h.Fail(agg.InnerException ?? agg);
+                }
+                else
+                {
+                    h.Complete(null);
+                }
+            },
+            (handoff, cancellationToken),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+
+        var accepted = await handoff.Task.ConfigureAwait(false);
+        if (cancellationToken.IsCancellationRequested)
+        {
+            accepted?.Lease.Dispose();
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+        return accepted;
+    }
+
+    private (AcpMcpServerConfig Config, IDisposable Lease)? BuildAcpServerConfigOnUi(
+        string chatId,
+        string? leaseId,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(chatId) || cancellationToken.IsCancellationRequested) return null;
         var forwarder = ItemLaunchService.ResolveForwarderPath();
         lock (_gate)
         {
-            if (_disposed || !_openChatOwners.ContainsKey(chatId)) return null;
+            if (_disposed || cancellationToken.IsCancellationRequested || !_openChatOwners.ContainsKey(chatId)) return null;
             var epochBefore = _chatCloseEpochs.GetValueOrDefault(chatId);
             var issued = _server.TryBuildAcpServerConfigLease(chatId, forwarder, leaseId);
             if (issued is null) return null;
             if (_disposed
+                || cancellationToken.IsCancellationRequested
                 || _chatCloseEpochs.GetValueOrDefault(chatId) != epochBefore
                 || !_openChatOwners.ContainsKey(chatId))
             {

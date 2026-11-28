@@ -374,6 +374,105 @@ public class RelayHttpTests
         }
     }
 
+    [Fact]
+    public async Task Quic_tls_diagnostics_and_cache_key_normalize_endpoint_omit_userinfo_and_use_bounded_error_categories()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var previousDialer = RelaySockets.QuicTunnelDialer;
+        var previousDiagnostic = RelaySockets.QuicTlsDiagnostic;
+        RelaySockets.QuicTlsFailures.Clear();
+
+        try
+        {
+            const string userMarker = "synthetic-user-marker";
+            const string passMarker = "synthetic-pass-marker";
+            const string rawExceptionMarker = "synthetic-raw-exception-marker";
+
+            var endpointWithUserInfo = new Uri($"quic://{userMarker}:{passMarker}@RELAY-NORM.example.invalid:8443/ignored/path?q=1#frag");
+            var plainEndpoint = new Uri("quic://relay-norm.example.invalid:8443");
+            var ipv6WithUserInfo = new Uri($"quic://{userMarker}:{passMarker}@[2001:db8::1]:8443/path");
+
+            Assert.Equal("quic://relay-norm.example.invalid:8443", QuicTlsFailureCache.NormalizeEndpointKey(endpointWithUserInfo));
+            Assert.Equal("quic://relay-norm.example.invalid:8443", QuicTlsFailureCache.NormalizeEndpointKey(plainEndpoint));
+            Assert.Equal("quic://[2001:db8::1]:8443", QuicTlsFailureCache.NormalizeEndpointKey(ipv6WithUserInfo));
+
+            // RelayServerInfo.TryGetQuicUri strips user-info and path/query/fragment to normalized scheme/host/port.
+            var advertisedInfo = new RelayServerInfo(1, "self-hosted", "TestRelay", ["access_key"], ["quic", "ws"], QuicEndpoint: endpointWithUserInfo.AbsoluteUri);
+            var parsedQuicUri = advertisedInfo.TryGetQuicUri();
+            Assert.NotNull(parsedQuicUri);
+            Assert.Equal("quic://relay-norm.example.invalid:8443", parsedQuicUri!.AbsoluteUri.TrimEnd('/'));
+            Assert.Equal("", parsedQuicUri.UserInfo);
+
+            // ClassifyTlsFailure always maps to the bounded public category allowlist and never returns raw text.
+            var plainAuthCat = RelaySockets.ClassifyTlsFailure(new AuthenticationException(rawExceptionMarker));
+            var cryptoCat = RelaySockets.ClassifyTlsFailure(new AuthenticationException(rawExceptionMarker, new CryptographicException("inner-crypto")));
+            var aggregateCat = RelaySockets.ClassifyTlsFailure(new AggregateException(new AuthenticationException(rawExceptionMarker)));
+            var fallbackCat = RelaySockets.ClassifyTlsFailure(new IOException(rawExceptionMarker));
+            Assert.Equal(RelaySockets.TlsCategoryAuthenticationFailed, plainAuthCat);
+            Assert.Equal(RelaySockets.TlsCategoryCertificateError, cryptoCat);
+            Assert.Equal(RelaySockets.TlsCategoryAuthenticationFailed, aggregateCat);
+            Assert.Equal(RelaySockets.TlsCategoryVerificationFailed, fallbackCat);
+            foreach (var cat in new[] { plainAuthCat, cryptoCat, aggregateCat, fallbackCat })
+            {
+                Assert.Contains(cat, RelaySockets.AllowedTlsErrorCategories);
+                Assert.DoesNotContain(rawExceptionMarker, cat, StringComparison.OrdinalIgnoreCase);
+            }
+            if (OperatingSystem.IsLinux() || OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+            {
+                var callbackCat = RelaySockets.ClassifyTlsFailure(
+                    new AuthenticationException(rawExceptionMarker, new QuicException(QuicError.CallbackError, null, rawExceptionMarker)));
+                var handshakeCat = RelaySockets.ClassifyTlsFailure(
+                    new AuthenticationException(rawExceptionMarker, new QuicException(QuicError.InternalError, null, rawExceptionMarker)));
+                Assert.Equal(RelaySockets.TlsCategoryCallbackError, callbackCat);
+                Assert.Equal(RelaySockets.TlsCategoryHandshakeFailed, handshakeCat);
+                Assert.Contains(callbackCat, RelaySockets.AllowedTlsErrorCategories);
+                Assert.Contains(handshakeCat, RelaySockets.AllowedTlsErrorCategories);
+            }
+
+            var diagnostics = new List<string>();
+            RelaySockets.QuicTlsDiagnostic = msg => { lock (diagnostics) diagnostics.Add(msg); };
+
+            var attempts = 0;
+            RelaySockets.QuicTunnelDialer = (_, _, _, _, _) =>
+            {
+                Interlocked.Increment(ref attempts);
+                return Task.FromException<Octopus.Remote.Transport.IMessageTransport?>(
+                    new AuthenticationException(
+                        rawExceptionMarker,
+                        new CryptographicException("synthetic-inner-crypto-marker")));
+            };
+
+            Assert.Null(await RelaySockets.TryConnectQuicTunnelAsync(endpointWithUserInfo, "0123456789abcdef", "device", "tok", ct));
+            Assert.Equal(1, Volatile.Read(ref attempts));
+
+            // Plain normalized endpoint hits the same negative cache entry without a second dial.
+            Assert.Null(await RelaySockets.TryConnectQuicTunnelAsync(plainEndpoint, "0123456789abcdef", "device", "tok", ct));
+            Assert.Equal(1, Volatile.Read(ref attempts));
+
+            var emitted = Assert.Single(diagnostics);
+            Assert.True(RelaySockets.QuicTlsFailures.TryGetDiagnostic(plainEndpoint, out var retained));
+            Assert.Equal(emitted, retained);
+
+            foreach (var diag in new[] { emitted, retained })
+            {
+                Assert.Contains("quic://relay-norm.example.invalid:8443", diag, StringComparison.Ordinal);
+                Assert.Contains("WebSocket", diag, StringComparison.OrdinalIgnoreCase);
+                Assert.Contains("tls_certificate_error", diag, StringComparison.Ordinal);
+                Assert.DoesNotContain(userMarker, diag, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain(passMarker, diag, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("@", diag, StringComparison.Ordinal);
+                Assert.DoesNotContain(rawExceptionMarker, diag, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("synthetic-inner-crypto-marker", diag, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        finally
+        {
+            RelaySockets.QuicTunnelDialer = previousDialer;
+            RelaySockets.QuicTlsDiagnostic = previousDiagnostic;
+            RelaySockets.QuicTlsFailures.Clear();
+        }
+    }
+
     private static SslClientAuthenticationOptions GetQuicRelaySslOptions(Uri quicEndpoint)
     {
         if (OperatingSystem.IsLinux() || OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())

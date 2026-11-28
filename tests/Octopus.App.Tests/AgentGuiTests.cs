@@ -58,9 +58,13 @@ public sealed class FakeAcpSession : IAcpSession
     public Func<FakeAcpSession, string?, string?, CancellationToken, Task<AcpSessionStartResult>>? ForkSessionHandler { get; set; }
     public Func<string, AcpTerminalSnapshot?>? TerminalSnapshotHandler { get; set; }
 
+    private readonly TaskCompletionSource _processExited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     public event Action<AcpRuntimeEvent>? EventReceived;
 
     public bool IsConnected { get; set; } = true;
+    public Task ProcessExited => _processExited.Task;
+    public void SignalProcessExited() => _processExited.TrySetResult();
     public string? SessionId { get; set; } = "fake-acp-session-1";
     public AcpInitializeResult? Initialized { get; set; } = new()
     {
@@ -179,6 +183,7 @@ public sealed class FakeAcpSession : IAcpSession
     public ValueTask DisposeAsync()
     {
         IsConnected = false;
+        _processExited.TrySetResult();
         return ValueTask.CompletedTask;
     }
 }

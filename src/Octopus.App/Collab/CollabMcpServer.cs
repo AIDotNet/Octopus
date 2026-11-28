@@ -204,6 +204,15 @@ public sealed class CollabMcpServer : IDisposable
         }
     }
 
+    internal int GetActiveLeaseCount(string itemId)
+    {
+        if (string.IsNullOrWhiteSpace(itemId)) return 0;
+        lock (_gate)
+        {
+            return _leases.TryGetValue(itemId, out var map) ? map.Count : 0;
+        }
+    }
+
     private IssuedToken CreateTokenLocked()
     {
         var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));

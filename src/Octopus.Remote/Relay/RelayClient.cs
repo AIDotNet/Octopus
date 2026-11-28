@@ -210,7 +210,19 @@ internal sealed class QuicTlsFailureCache
     internal static string NormalizeEndpointKey(Uri quicEndpoint)
     {
         ArgumentNullException.ThrowIfNull(quicEndpoint);
-        return quicEndpoint.GetLeftPart(UriPartial.Authority);
+        if (!quicEndpoint.IsAbsoluteUri)
+        {
+            throw new ArgumentException("QUIC endpoint must be an absolute URI.", nameof(quicEndpoint));
+        }
+        var scheme = quicEndpoint.Scheme.ToLowerInvariant();
+        var host = quicEndpoint.Host.ToLowerInvariant();
+        if (quicEndpoint.HostNameType == UriHostNameType.IPv6 && !host.StartsWith('['))
+        {
+            host = $"[{host}]";
+        }
+        return quicEndpoint.Port > 0
+            ? $"{scheme}://{host}:{quicEndpoint.Port}"
+            : $"{scheme}://{host}";
     }
 
     public bool ShouldSkip(Uri quicEndpoint, RemoteCertificateValidationCallback? currentValidator)
@@ -376,6 +388,78 @@ internal static class RelaySockets
         return false;
     }
 
+    internal const string TlsCategoryCallbackError = "tls_callback_error";
+    internal const string TlsCategoryCertificateError = "tls_certificate_error";
+    internal const string TlsCategoryHandshakeFailed = "tls_handshake_failed";
+    internal const string TlsCategoryAuthenticationFailed = "tls_authentication_failed";
+    internal const string TlsCategoryVerificationFailed = "tls_verification_failed";
+
+    internal static readonly IReadOnlySet<string> AllowedTlsErrorCategories = new HashSet<string>(StringComparer.Ordinal)
+    {
+        TlsCategoryCallbackError,
+        TlsCategoryCertificateError,
+        TlsCategoryHandshakeFailed,
+        TlsCategoryAuthenticationFailed,
+        TlsCategoryVerificationFailed,
+    };
+
+    internal static string ClassifyTlsFailure(Exception exception)
+    {
+        var sawCertificateError = false;
+        var sawQuicError = false;
+        var sawAuthError = false;
+        InspectTlsFailure(exception, ref sawCertificateError, ref sawQuicError, ref sawAuthError, out var sawCallbackError);
+        if (sawCallbackError) return TlsCategoryCallbackError;
+        if (sawCertificateError) return TlsCategoryCertificateError;
+        if (sawQuicError && sawAuthError) return TlsCategoryHandshakeFailed;
+        if (sawAuthError) return TlsCategoryAuthenticationFailed;
+        return TlsCategoryVerificationFailed;
+    }
+
+    private static void InspectTlsFailure(
+        Exception? exception,
+        ref bool sawCertificateError,
+        ref bool sawQuicError,
+        ref bool sawAuthError,
+        out bool sawCallbackError)
+    {
+        sawCallbackError = false;
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is QuicException quic)
+            {
+                sawQuicError = true;
+                if ((OperatingSystem.IsLinux() || OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+                    && quic.QuicError == QuicError.CallbackError)
+                {
+                    sawCallbackError = true;
+                    return;
+                }
+            }
+            else if (current is CryptographicException)
+            {
+                sawCertificateError = true;
+            }
+            else if (current is AuthenticationException)
+            {
+                sawAuthError = true;
+            }
+
+            if (current is AggregateException aggregate)
+            {
+                foreach (var inner in aggregate.InnerExceptions)
+                {
+                    InspectTlsFailure(inner, ref sawCertificateError, ref sawQuicError, ref sawAuthError, out var innerCallback);
+                    if (innerCallback)
+                    {
+                        sawCallbackError = true;
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
     private static async Task<IMessageTransport?> TryConnectWithNegativeCacheAsync(
         Uri quicEndpoint,
         Func<CancellationToken, Task<IMessageTransport?>> connect,
@@ -395,7 +479,8 @@ internal static class RelaySockets
             if (IsTlsVerificationFailure(e))
             {
                 var endpointKey = QuicTlsFailureCache.NormalizeEndpointKey(quicEndpoint);
-                var diagnostic = $"QUIC relay TLS verification failed for {endpointKey}; falling back to WebSocket for {(int)QuicTlsFailures.Ttl.TotalMinutes}m: {RelayHttp.DescribeError(e)}";
+                var category = ClassifyTlsFailure(e);
+                var diagnostic = $"QUIC relay TLS verification failed for {endpointKey}; falling back to WebSocket for {(int)QuicTlsFailures.Ttl.TotalMinutes}m (category: {category}).";
                 QuicTlsFailures.RecordFailure(quicEndpoint, RelayHttp.WebSocketCertificateValidationCallback, diagnostic);
                 Trace.TraceWarning(diagnostic);
                 QuicTlsDiagnostic?.Invoke(diagnostic);

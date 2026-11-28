@@ -1,8 +1,12 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
 using Avalonia.Headless.XUnit;
+using Octopus.Acp.Dialects;
+using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
 using Octopus.Agents;
 using Octopus.App.AgentGui;
@@ -14,6 +18,7 @@ using Octopus.App.Workspace;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Platform;
+using Octopus.Storage;
 using Octopus.Terminal.Avalonia;
 using TKCode.Terminal.Core;
 using Xunit;
@@ -582,6 +587,386 @@ public sealed class CollabCredentialsTests
             Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, prevForwarder);
             try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
             try { Directory.Delete(fwdDir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    public class CountingBotServiceProxy : DispatchProxy
+    {
+        private IBotService _inner = null!;
+        private int _findBotByChatIdCalls;
+
+        public int FindBotByChatIdCalls => Volatile.Read(ref _findBotByChatIdCalls);
+
+        public static (IBotService Service, CountingBotServiceProxy Proxy) Create(IBotService inner)
+        {
+            var service = DispatchProxy.Create<IBotService, CountingBotServiceProxy>();
+            var proxy = (CountingBotServiceProxy)(object)service;
+            proxy._inner = inner;
+            return (service, proxy);
+        }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod?.Name == nameof(IBotService.FindBotByChatId))
+            {
+                Interlocked.Increment(ref _findBotByChatIdCalls);
+            }
+            return targetMethod!.Invoke(_inner, args);
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Canceled_bot_schedule_lease_issuance_does_not_mint_orphaned_lease_and_preserves_successor()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var bots = AppHost.Get<IBotService>();
+        var scheduler = AppHost.Get<BotScheduler>();
+        var (countingBots, proxy) = CountingBotServiceProxy.Create(bots);
+        using var botMcp = new BotScheduleMcpServer(countingBots, scheduler);
+        Assert.True(botMcp.Start());
+
+        var bot = bots.CreateBot(new NewBotRequest("CancelBot", "opencode", "#2f9e63", null, null));
+        var chat = bots.CreateChat(bot.Id, "opencode", "Cancel Race Chat")!;
+        var baselineCalls = proxy.FindBotByChatIdCalls;
+
+        using var cts = new CancellationTokenSource();
+        var canceledTask = Task.Run(() => botMcp.TryBuildAcpServerConfigLeaseAsync(chat.Id, cts.Token), ct);
+
+        // Hold the UI thread briefly so the background thread enqueues onto Dispatcher.UIThread before jobs pump.
+        Thread.Sleep(75);
+        Assert.False(canceledTask.IsCompleted);
+
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => canceledTask.WaitAsync(TimeSpan.FromSeconds(5), ct));
+
+        // Pump any queued UI work; the canceled operation must NOT run issuance or mint an orphaned lease.
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.Equal(baselineCalls, proxy.FindBotByChatIdCalls);
+        Assert.Equal(0, botMcp.GetActiveLeaseCount(chat.Id));
+
+        // Already-canceled token on the UI thread also refuses issuance cleanly.
+        using var preCanceled = new CancellationTokenSource();
+        preCanceled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => botMcp.TryBuildAcpServerConfigLeaseAsync(chat.Id, preCanceled.Token));
+        Assert.Equal(0, botMcp.GetActiveLeaseCount(chat.Id));
+
+        // A successor issuance for the same open chat still succeeds cleanly and can be revoked normally.
+        var successor = await botMcp.TryBuildAcpServerConfigLeaseAsync(chat.Id, ct);
+        Assert.NotNull(successor);
+        Assert.Equal(1, botMcp.GetActiveLeaseCount(chat.Id));
+        var successorToken = ExtractBearerToken(successor!.Value.Config);
+
+        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false });
+        Assert.Equal(HttpStatusCode.OK, await PostPingStatusAsync(http, successor.Value.Config.Url!, successorToken, ct));
+
+        successor.Value.Lease.Dispose();
+        Assert.Equal(0, botMcp.GetActiveLeaseCount(chat.Id));
+        Assert.Equal(HttpStatusCode.Unauthorized, await PostPingStatusAsync(http, successor.Value.Config.Url!, successorToken, ct));
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Midflight_canceled_bot_schedule_issuance_disposes_unclaimed_lease_and_preserves_successor()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var bots = AppHost.Get<IBotService>();
+        var botMcp = AppHost.Get<BotScheduleMcpServer>();
+        Assert.True(botMcp.Start());
+
+        var bot = bots.CreateBot(new NewBotRequest("RaceBot", "opencode", "#2f9e63", null, null));
+        var chat = bots.CreateChat(bot.Id, "opencode", "Midflight Race Chat")!;
+
+        // Establish an active successor lease for the same chat to verify unclaimed disposal never revokes successors.
+        var successor = await botMcp.TryBuildAcpServerConfigLeaseAsync(chat.Id, ct);
+        Assert.NotNull(successor);
+        var successorToken = ExtractBearerToken(successor!.Value.Config);
+        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false });
+        Assert.Equal(HttpStatusCode.OK, await PostPingStatusAsync(http, successor.Value.Config.Url!, successorToken, ct));
+        Assert.Equal(1, botMcp.GetActiveLeaseCount(chat.Id));
+
+        string? unclaimedToken = null;
+        string? unclaimedUrl = null;
+        using var cts = new CancellationTokenSource();
+
+        // Simulate cancellation winning after the owner-thread delegate has already minted a unique lease,
+        // before the caller accepts the result.
+        var marshaledTask = BotScheduleMcpServer.MarshalLeaseIssuanceAsync(
+            issueOnOwnerThread: _ =>
+            {
+                var minted = botMcp.TryBuildAcpServerConfigLeaseAsync(chat.Id, CancellationToken.None).GetAwaiter().GetResult();
+                Assert.NotNull(minted);
+                unclaimedToken = ExtractBearerToken(minted!.Value.Config);
+                unclaimedUrl = minted.Value.Config.Url!;
+                cts.Cancel();
+                return minted;
+            },
+            scheduleOnOwnerThread: (work, _) =>
+            {
+                work();
+                return Task.CompletedTask;
+            },
+            cts.Token);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => marshaledTask);
+        Assert.NotNull(unclaimedToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, await PostPingStatusAsync(http, unclaimedUrl!, unclaimedToken!, ct));
+
+        // The successor lease remains intact and active until disposed.
+        Assert.Equal(1, botMcp.GetActiveLeaseCount(chat.Id));
+        Assert.Equal(HttpStatusCode.OK, await PostPingStatusAsync(http, successor.Value.Config.Url!, successorToken, ct));
+
+        successor.Value.Lease.Dispose();
+        Assert.Equal(0, botMcp.GetActiveLeaseCount(chat.Id));
+        Assert.Equal(HttpStatusCode.Unauthorized, await PostPingStatusAsync(http, successor.Value.Config.Url!, successorToken, ct));
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Stale_acp_process_exit_does_not_revoke_replacement_generation_credentials()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("octopus-cred-acp-gen-").FullName;
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(dir);
+            var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "opencode", Title = "OpenCode Gen", Surface = AgentSurface.Gui };
+            projects.AddItem(project, item);
+
+            var coordinator = AppHost.Get<ICollabCoordinator>();
+            Assert.True(coordinator.Server.Start());
+
+            var tabs = AppHost.Get<ITabContentRegistry>();
+            var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+            var control = tabs.GetOrCreate(project, item);
+            var vm = Assert.IsType<AgentGuiTabViewModel>(control.DataContext);
+
+            await vm.ConnectAsync();
+            var session1 = Assert.Single(fakeFactory.Created);
+            var token1 = ExtractBearerToken(Assert.Single(session1.Callbacks.McpServers, s => s.Name == CollabMcpServer.ServerName));
+
+            using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false });
+            Assert.Equal(HttpStatusCode.OK, await PostPingStatusAsync(http, coordinator.Server.EndpointUrl!, token1, ct));
+
+            // Reconnect creates generation 2; late process exit from generation 1 must not revoke generation 2.
+            await vm.RestartAsync();
+            Assert.Equal(2, fakeFactory.Created.Count);
+            var session2 = fakeFactory.Created[1];
+            var token2 = ExtractBearerToken(Assert.Single(session2.Callbacks.McpServers, s => s.Name == CollabMcpServer.ServerName));
+            Assert.Equal(HttpStatusCode.Unauthorized, await PostPingStatusAsync(http, coordinator.Server.EndpointUrl!, token1, ct));
+            Assert.Equal(HttpStatusCode.OK, await PostPingStatusAsync(http, coordinator.Server.EndpointUrl!, token2, ct));
+
+            session1.SignalProcessExited();
+            await Task.Delay(30, ct);
+            Assert.Equal(HttpStatusCode.OK, await PostPingStatusAsync(http, coordinator.Server.EndpointUrl!, token2, ct));
+
+            // Generation 2 process exit revokes token2 even before AcpClosedEvent arrives.
+            session2.SignalProcessExited();
+            var status = HttpStatusCode.OK;
+            var deadline = Environment.TickCount64 + 1500;
+            while (Environment.TickCount64 < deadline)
+            {
+                status = await PostPingStatusAsync(http, coordinator.Server.EndpointUrl!, token2, ct);
+                if (status == HttpStatusCode.Unauthorized) break;
+                await Task.Delay(15, ct);
+            }
+            Assert.Equal(HttpStatusCode.Unauthorized, status);
+            Assert.Equal(AgentGuiState.Ready, vm.State);
+
+            // Subsequent AcpClosedEvent still transitions UI state cleanly.
+            session2.Emit(new AcpClosedEvent(new IOException("synthetic pipe eof")));
+            Assert.True(Frames.Until(() => vm.State == AgentGuiState.Disconnected, milliseconds: 2000));
+
+            await tabs.ReleaseAsync(item.Id);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    private sealed class ScriptedAcpProcessSessionFactory(string scriptPath, AcpDialectRegistry dialects) : IAcpSessionFactory
+    {
+        public AcpProcessSession? LastSession { get; private set; }
+        public AcpSessionCallbacks? LastCallbacks { get; private set; }
+
+        public IAcpSession Create(AcpLaunchPlan plan, AcpSessionCallbacks callbacks)
+        {
+            var scriptPlan = plan with
+            {
+                Executable = "/bin/sh",
+                Arguments = [scriptPath],
+                Environment = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["PATH"] = "/usr/bin:/bin",
+                },
+                UnsetEnvironment = [],
+                SourceLabel = "synthetic-local-acp-fixture",
+            };
+            var session = new AcpProcessSession(scriptPlan, dialects.Resolve(plan.DialectId), callbacks);
+            LastSession = session;
+            LastCallbacks = callbacks;
+            return session;
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Gui_acp_process_exit_revokes_credentials_before_pipe_close_while_preserving_output_drain_and_events()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var ct = TestContext.Current.CancellationToken;
+        var tmpDir = Directory.CreateTempSubdirectory("octopus-cred-acp-exit-").FullName;
+        var pidFile = Path.Combine(tmpDir, "adapter.pid");
+        var exitTrigger = Path.Combine(tmpDir, "trigger-exit");
+        var pipeRelease = Path.Combine(tmpDir, "release-pipe");
+        var scriptPath = Path.Combine(tmpDir, "mock-acp-adapter.sh");
+
+        var script = """
+            #!/bin/sh
+            printf '%s\n' "$$" > "__PID_FILE__"
+            IFS= read -r _init || exit 1
+            printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"synthetic-acp","version":"1.0.0"},"agentCapabilities":{}}}\n'
+            IFS= read -r _new || exit 1
+            printf '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"synthetic-acp-exit-session"}}\n'
+            while [ ! -f "__EXIT_TRIGGER__" ]; do
+                sleep 0.02
+            done
+            (
+                while [ ! -f "__PIPE_RELEASE__" ]; do
+                    sleep 0.02
+                done
+                printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"synthetic-acp-exit-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"trailing-after-exit"}}}}\n'
+            ) &
+            exit 0
+            """
+            .Replace("__PID_FILE__", pidFile, StringComparison.Ordinal)
+            .Replace("__EXIT_TRIGGER__", exitTrigger, StringComparison.Ordinal)
+            .Replace("__PIPE_RELEASE__", pipeRelease, StringComparison.Ordinal);
+        await File.WriteAllTextAsync(scriptPath, script, new UTF8Encoding(false), ct);
+
+        AgentGuiTabViewModel? vm = null;
+        try
+        {
+            var bots = AppHost.Get<IBotService>();
+            var coordinator = AppHost.Get<ICollabCoordinator>();
+            var botMcp = AppHost.Get<BotScheduleMcpServer>();
+            Assert.True(coordinator.Server.Start());
+            Assert.True(botMcp.Start());
+
+            var bot = bots.CreateBot(new NewBotRequest("ExitBot", "opencode", "#2f9e63", null, null));
+            var backing = bots.GetBackingProject(bots.Bots.First(b => b.Id == bot.Id));
+            var item = Assert.Single(backing.Items, i => i.Id == bot.HomeChatId);
+
+            var dialects = AppHost.Get<AcpDialectRegistry>();
+            var factory = new ScriptedAcpProcessSessionFactory(scriptPath, dialects);
+            var catalog = AppHost.Get<IAgentCatalog>();
+            var def = catalog.Find("opencode")!;
+
+            vm = new AgentGuiTabViewModel(
+                backing,
+                item,
+                def,
+                AppHost.Get<ISettingsStore>(),
+                AppHost.Get<IAgentScanner>(),
+                AppHost.Get<IAgentCommandCompiler>(),
+                AppHost.Get<AcpLaunchResolver>(),
+                factory,
+                dialects,
+                AppHost.Get<IProjectService>(),
+                AppHost.Get<IItemOpener>(),
+                bots: bots,
+                collab: coordinator,
+                botScheduleMcp: botMcp);
+
+            var trailingTexts = new List<string>();
+            var closedCount = 0;
+
+            await vm.ConnectAsync();
+            Assert.Equal(AgentGuiState.Ready, vm.State);
+            var session = Assert.IsType<AcpProcessSession>(factory.LastSession);
+            session.EventReceived += evt =>
+            {
+                if (evt is AcpTextDeltaEvent delta)
+                {
+                    lock (trailingTexts) trailingTexts.Add(delta.Text);
+                }
+                else if (evt is AcpClosedEvent)
+                {
+                    Interlocked.Increment(ref closedCount);
+                }
+            };
+
+            var collabCfg = Assert.Single(factory.LastCallbacks!.McpServers, s => s.Name == CollabMcpServer.ServerName);
+            var botCfg = Assert.Single(factory.LastCallbacks.McpServers, s => s.Name == BotScheduleMcpServer.ServerName);
+            var collabToken = ExtractBearerToken(collabCfg);
+            var botToken = ExtractBearerToken(botCfg);
+
+            using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false });
+            Assert.Equal(HttpStatusCode.OK, await PostPingStatusAsync(http, collabCfg.Url!, collabToken, ct));
+            Assert.Equal(HttpStatusCode.OK, await PostPingStatusAsync(http, botCfg.Url!, botToken, ct));
+
+            var pidText = (await File.ReadAllTextAsync(pidFile, ct)).Trim();
+            var adapterPid = int.Parse(pidText);
+
+            // Trigger adapter process exit while its background child keeps stdout open.
+            await File.WriteAllTextAsync(exitTrigger, "go", ct);
+            var exitDeadline = Environment.TickCount64 + 5000;
+            while (Environment.TickCount64 < exitDeadline)
+            {
+                try
+                {
+                    using var p = Process.GetProcessById(adapterPid);
+                    if (p.HasExited) break;
+                }
+                catch (ArgumentException)
+                {
+                    break;
+                }
+                await Task.Delay(20, ct);
+            }
+
+            // Wait briefly for ProcessExited cleanup to revoke both credentials while stdout is still open.
+            var collabStatus = HttpStatusCode.OK;
+            var botStatus = HttpStatusCode.OK;
+            var revokeDeadline = Environment.TickCount64 + 1500;
+            while (Environment.TickCount64 < revokeDeadline)
+            {
+                collabStatus = await PostPingStatusAsync(http, collabCfg.Url!, collabToken, ct);
+                botStatus = await PostPingStatusAsync(http, botCfg.Url!, botToken, ct);
+                if (collabStatus == HttpStatusCode.Unauthorized && botStatus == HttpStatusCode.Unauthorized)
+                {
+                    break;
+                }
+                await Task.Delay(25, ct);
+            }
+
+            Assert.Equal(HttpStatusCode.Unauthorized, collabStatus);
+            Assert.Equal(HttpStatusCode.Unauthorized, botStatus);
+            Assert.Equal(0, Volatile.Read(ref closedCount));
+
+            // Now let the child flush trailing output and close stdout; output drain and AcpClosedEvent must still work.
+            await File.WriteAllTextAsync(pipeRelease, "release", ct);
+            var closeDeadline = Environment.TickCount64 + 5000;
+            while (Volatile.Read(ref closedCount) == 0 && Environment.TickCount64 < closeDeadline)
+            {
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                await Task.Delay(20, ct);
+            }
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(1, Volatile.Read(ref closedCount));
+            Assert.Contains("trailing-after-exit", trailingTexts);
+            Assert.True(Frames.Until(() => vm.State == AgentGuiState.Disconnected, milliseconds: 2000));
+        }
+        finally
+        {
+            try { File.WriteAllText(exitTrigger, "stop"); } catch { }
+            try { File.WriteAllText(pipeRelease, "stop"); } catch { }
+            if (vm is not null)
+            {
+                await vm.CloseAsync();
+                vm.Dispose();
+            }
+            try { Directory.Delete(tmpDir, recursive: true); } catch (IOException) { }
         }
     }
 }
