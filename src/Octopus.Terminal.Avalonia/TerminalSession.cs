@@ -12,16 +12,93 @@ namespace Octopus.Terminal.Avalonia;
 /// </summary>
 public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
 {
+    private sealed class WriteItem
+    {
+        private const int StatePending = 0;
+        private const int StateStarted = 1;
+        private const int StateCancelled = 2;
+
+        private int _state;
+        private readonly CancellationTokenRegistration _cancelReg;
+
+        public byte[] Bytes { get; }
+        public TaskCompletionSource<bool>? Ack { get; }
+
+        public WriteItem(byte[] bytes, TaskCompletionSource<bool>? ack, CancellationToken callerCancellation)
+        {
+            Bytes = bytes;
+            Ack = ack;
+            if (ack is not null && callerCancellation.CanBeCanceled)
+            {
+                _cancelReg = callerCancellation.Register(static state => ((WriteItem)state!).TryCancelBeforeStart(), this);
+            }
+        }
+
+        public bool TryBeginWrite()
+        {
+            var won = Interlocked.CompareExchange(ref _state, StateStarted, StatePending) == StatePending;
+            _cancelReg.Dispose();
+            return won;
+        }
+
+        public void TryCancelBeforeStart()
+        {
+            if (Interlocked.CompareExchange(ref _state, StateCancelled, StatePending) == StatePending)
+            {
+                Ack?.TrySetResult(false);
+            }
+        }
+
+        public void CancelDropped()
+        {
+            _cancelReg.Dispose();
+            Ack?.TrySetResult(false);
+        }
+    }
+
     private sealed class Link
     {
+        public const int MaxTrackedManualTurns = 64;
+
+        public required long Generation { get; init; }
+        public required string LinkId { get; init; }
+        public required long StartedAtMs { get; init; }
         public required ITerminalConnection Connection { get; init; }
-        public Channel<byte[]> Writes { get; } = Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions { SingleReader = true });
+        public Channel<WriteItem> Writes { get; } = Channel.CreateUnbounded<WriteItem>(new UnboundedChannelOptions { SingleReader = true });
         public CancellationTokenSource Cancel { get; } = new();
+        public Task? WriteLoop { get; set; }
+        public object WriteGate { get; } = new();
+        public bool CollabSubmissionHeld;
+        public List<byte[]> DeferredManualWrites { get; } = [];
+        public bool HasManualInputSinceSubmit;
+        public long NextTurnOrder;
+        public Queue<long> PendingManualTurns { get; } = new();
+        public long EvictedManualTurns;
+        public volatile bool StopRequested;
+    }
+
+    private sealed class CollabSubmissionScope(TerminalSession session, Link link) : IDisposable
+    {
+        private TerminalSession? _session = session;
+        private Link? _link = link;
+
+        public void Dispose()
+        {
+            var session = Interlocked.Exchange(ref _session, null);
+            var link = Interlocked.Exchange(ref _link, null);
+            if (session is not null && link is not null)
+            {
+                session.EndCollabSubmission(link);
+            }
+        }
     }
 
     private readonly object _gate = new();
+    private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly LaunchSpec _spec;
     private readonly ITerminalConnectionFactory _factory;
+    private long _lifecycleEpoch;
+    private Task? _disposeTask;
     private Func<bool> _isVisible;
     private readonly List<ITerminalTap> _taps = [];
     private TerminalHistoryRing? _history;
@@ -48,7 +125,11 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     private readonly List<object> _claims = [];
     private TerminalCore? _core;
     private TerminalSize _size;
-    private Link? _link;
+    private volatile Link? _link;
+    private volatile bool _isRunning;
+    private long _generation;
+    private volatile string? _lastLinkId;
+    private readonly List<string> _startedLinkIds = [];
     private InputModes _cachedInputModes = InputModes.Defaults;
     private volatile bool _visible;
     private int _flushPending;
@@ -92,8 +173,39 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     /// <summary>The process ended and its output has been read to the end.</summary>
     public event Action<TerminalExit>? Exited;
 
+    /// <summary>The process for a specific link generation ended and its output has been read to the end.</summary>
+    public event Action<long, string, TerminalExit>? LinkExited;
+
+    /// <summary>A live link was explicitly stopped (for example by restart or disposal) before exiting on its own.</summary>
+    public event Action<long, string>? LinkStopped;
+
     /// <summary>True from <see cref="Start"/> until the process exits.</summary>
-    public bool IsRunning { get; private set; }
+    public bool IsRunning
+    {
+        get => _isRunning;
+        private set => _isRunning = value;
+    }
+
+    /// <summary>Monotonically increasing process start generation (incremented on initial start and each restart).</summary>
+    public long Generation => Volatile.Read(ref _generation);
+
+    /// <summary>Unique identifier of the current running link, or null when no link is active.</summary>
+    public string? CurrentLinkId => _link?.LinkId;
+
+    /// <summary>Unique identifier of the most recently started link on this session, retained across stop and disposal.</summary>
+    public string? LastLinkId => _lastLinkId;
+
+    /// <summary>Returns the identifiers of all process links started on this session, retained across restart, stop, and disposal.</summary>
+    public IReadOnlyList<string> SnapshotLinkIds()
+    {
+        lock (_gate)
+        {
+            return _startedLinkIds.Count == 0 ? [] : [.. _startedLinkIds];
+        }
+    }
+
+    /// <summary>UTC Unix millisecond timestamp when the current link started, or 0 when no link is active.</summary>
+    public long CurrentLinkStartedAtMs => _link?.StartedAtMs ?? 0;
 
     /// <summary>What runs.</summary>
     public LaunchSpec Spec => _spec;
@@ -238,20 +350,34 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     /// <summary>Ends the current process if any, clears the screen and starts the same command again.</summary>
     public async Task RestartAsync()
     {
-        await StopLinkAsync().ConfigureAwait(true);
-        lock (_gate)
+        var opEpoch = Interlocked.Increment(ref _lifecycleEpoch);
+        await _lifecycleGate.WaitAsync().ConfigureAwait(true);
+        try
         {
-            if (_disposed || _core is null) return;
-            _core.Reset();
-            _core.SetDefaultColors(_initialPalette, _initialScheme);
-            _cachedInputModes = _core.ReadInputModes();
-            _history?.AppendReset(_head);
-            foreach (var tap in _taps) tap.OnReset(_head);
-            _head++;
+            await StopLinkAsync().ConfigureAwait(true);
+            lock (_gate)
+            {
+                if (_disposed || _core is null || Volatile.Read(ref _lifecycleEpoch) != opEpoch) return;
+                _core.Reset();
+                _core.SetDefaultColors(_initialPalette, _initialScheme);
+                _cachedInputModes = _core.ReadInputModes();
+                _history?.AppendReset(_head);
+                foreach (var tap in _taps) tap.OnReset(_head);
+                _head++;
+            }
+            LastExit = null;
+            var started = StartLink(expectedEpoch: opEpoch, out var abortedConnection);
+            if (abortedConnection is not null)
+            {
+                try { await abortedConnection.DisposeAsync().ConfigureAwait(false); } catch { }
+            }
+            if (!started) return;
+            ForceFlush();
         }
-        LastExit = null;
-        StartLink();
-        ForceFlush();
+        finally
+        {
+            _lifecycleGate.Release();
+        }
     }
 
     /// <summary>Runs <paramref name="action"/> on the core under the lock. Must not be called from effect callbacks.</summary>
@@ -301,10 +427,243 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     public void SearchBackward() => Use(c => { if (c.ActiveSearch is { TotalMatches: > 0 } s) s.Next(); });
 
     /// <summary>Queues bytes for the process, in order with the terminal's own replies.</summary>
-    public void Send(ReadOnlySpan<byte> bytes) => _link?.Writes.Writer.TryWrite(bytes.ToArray());
+    public void Send(ReadOnlySpan<byte> bytes) => TrySend(bytes);
 
     /// <summary>Queues UTF-8 text for the process.</summary>
-    public void Send(string text) => _link?.Writes.Writer.TryWrite(System.Text.Encoding.UTF8.GetBytes(text));
+    public void Send(string text) => TrySend(text);
+
+    /// <summary>Queues manual user bytes for the process and reports whether the live write queue accepted them.</summary>
+    public bool TrySend(ReadOnlySpan<byte> bytes) => TrySendManual(bytes.ToArray());
+
+    /// <summary>Queues manual user UTF-8 text for the process and reports whether the live write queue accepted them.</summary>
+    public bool TrySend(string text) => TrySendManual(System.Text.Encoding.UTF8.GetBytes(text));
+
+    private bool TrySendManual(byte[] data)
+    {
+        var link = _link;
+        if (_disposed || !_isRunning || link is null || link.Connection.Exited.IsCompleted) return false;
+        lock (link.WriteGate)
+        {
+            if (_disposed || !_isRunning || !ReferenceEquals(_link, link) || link.Connection.Exited.IsCompleted) return false;
+            if (link.CollabSubmissionHeld)
+            {
+                link.DeferredManualWrites.Add(data);
+                return true;
+            }
+            if (!link.Writes.Writer.TryWrite(new WriteItem(data, null, CancellationToken.None)))
+            {
+                return false;
+            }
+            RecordManualInputLocked(link, data);
+            return true;
+        }
+    }
+
+    private bool TrySendProtocolReply(ReadOnlySpan<byte> bytes)
+    {
+        var link = _link;
+        if (_disposed || !_isRunning || link is null || link.Connection.Exited.IsCompleted) return false;
+        return link.Writes.Writer.TryWrite(new WriteItem(bytes.ToArray(), null, CancellationToken.None));
+    }
+
+    /// <summary>Sends a collaboration control sequence (such as Esc interrupt) without recording manual user input.</summary>
+    public bool TrySendCollabControl(string text, long expectedGeneration)
+    {
+        var link = _link;
+        if (_disposed || !_isRunning || link is null || link.Generation != expectedGeneration || link.Connection.Exited.IsCompleted) return false;
+        return link.Writes.Writer.TryWrite(new WriteItem(System.Text.Encoding.UTF8.GetBytes(text), null, CancellationToken.None));
+    }
+
+    /// <summary>
+    /// Acquires a brief exclusive submission scope on <paramref name="expectedGeneration"/> so concurrent manual bytes
+    /// arriving between a bracketed paste and its trailing Enter are flushed in order after the scope ends.
+    /// </summary>
+    public bool TryBeginCollabSubmission(long expectedGeneration, out IDisposable? scope)
+    {
+        var link = _link;
+        if (_disposed || !_isRunning || link is null || link.Generation != expectedGeneration || link.Connection.Exited.IsCompleted)
+        {
+            scope = null;
+            return false;
+        }
+        lock (link.WriteGate)
+        {
+            if (_disposed || !_isRunning || !ReferenceEquals(_link, link) || link.Generation != expectedGeneration || link.Connection.Exited.IsCompleted)
+            {
+                scope = null;
+                return false;
+            }
+            if (link.CollabSubmissionHeld)
+            {
+                scope = null;
+                return false;
+            }
+            link.CollabSubmissionHeld = true;
+            scope = new CollabSubmissionScope(this, link);
+            return true;
+        }
+    }
+
+    private void EndCollabSubmission(Link link)
+    {
+        lock (link.WriteGate)
+        {
+            if (!link.CollabSubmissionHeld) return;
+            link.CollabSubmissionHeld = false;
+            var live = !_disposed && _isRunning && ReferenceEquals(_link, link) && !link.Connection.Exited.IsCompleted;
+            if (live && link.DeferredManualWrites.Count > 0)
+            {
+                foreach (var data in link.DeferredManualWrites)
+                {
+                    if (link.Writes.Writer.TryWrite(new WriteItem(data, null, CancellationToken.None)))
+                    {
+                        RecordManualInputLocked(link, data);
+                    }
+                }
+            }
+            link.DeferredManualWrites.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Queues collaboration UTF-8 text on <paramref name="expectedGeneration"/> and outputs a task that resolves to
+    /// true only when the underlying PTY connection accepts the write on the same live link.
+    /// </summary>
+    public bool TryEnqueueCollabWrite(
+        string text,
+        long expectedGeneration,
+        CancellationToken callerCancellation,
+        bool assignTurnOrder,
+        out long turnOrder,
+        out Task<bool> completion)
+    {
+        var link = _link;
+        if (_disposed || !_isRunning || link is null || link.Generation != expectedGeneration || link.Connection.Exited.IsCompleted || callerCancellation.IsCancellationRequested)
+        {
+            turnOrder = 0;
+            completion = Task.FromResult(false);
+            return false;
+        }
+        lock (link.WriteGate)
+        {
+            if (_disposed || !_isRunning || !ReferenceEquals(_link, link) || link.Generation != expectedGeneration || link.Connection.Exited.IsCompleted || callerCancellation.IsCancellationRequested)
+            {
+                turnOrder = 0;
+                completion = Task.FromResult(false);
+                return false;
+            }
+            var ack = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var item = new WriteItem(System.Text.Encoding.UTF8.GetBytes(text), ack, callerCancellation);
+            if (!link.Writes.Writer.TryWrite(item))
+            {
+                item.CancelDropped();
+                turnOrder = 0;
+                completion = Task.FromResult(false);
+                return false;
+            }
+            turnOrder = assignTurnOrder ? ++link.NextTurnOrder : 0;
+            completion = ack.Task;
+            return true;
+        }
+    }
+
+    /// <summary>Drains pending manual turn sequence numbers recorded on <paramref name="expectedGeneration"/>.</summary>
+    public void DrainManualTurns(long expectedGeneration, ref List<long>? target, out long evictedCount)
+    {
+        var link = _link;
+        if (link is null || link.Generation != expectedGeneration)
+        {
+            evictedCount = 0;
+            return;
+        }
+        lock (link.WriteGate)
+        {
+            if (link.Generation != expectedGeneration)
+            {
+                evictedCount = 0;
+                return;
+            }
+            evictedCount = link.EvictedManualTurns;
+            link.EvictedManualTurns = 0;
+            if (link.PendingManualTurns.Count == 0) return;
+            target ??= new List<long>(link.PendingManualTurns.Count);
+            while (link.PendingManualTurns.Count > 0)
+            {
+                target.Add(link.PendingManualTurns.Dequeue());
+            }
+        }
+    }
+
+    /// <summary>Consumes one leading manual turn recorded on the current link when a Done signal arrives without a collab bridge.</summary>
+    public bool TryConsumeLeadingManualTurn(long? expectedGeneration = null)
+    {
+        var link = _link;
+        if (link is null || (expectedGeneration is { } gen && link.Generation != gen)) return false;
+        lock (link.WriteGate)
+        {
+            if (!ReferenceEquals(_link, link) || (expectedGeneration is { } g && link.Generation != g)) return false;
+            if (link.EvictedManualTurns > 0)
+            {
+                link.EvictedManualTurns--;
+                return true;
+            }
+            if (link.PendingManualTurns.Count > 0)
+            {
+                link.PendingManualTurns.Dequeue();
+                return true;
+            }
+            return false;
+        }
+    }
+
+    private static void RecordManualInputLocked(Link link, ReadOnlySpan<byte> bytes)
+    {
+        var i = 0;
+        while (i < bytes.Length)
+        {
+            var b = bytes[i];
+            if (b == 0x1B)
+            {
+                // Skip CSI escape sequences (focus reports, mouse events, arrows) without marking a prompt draft.
+                if (i + 1 < bytes.Length && bytes[i + 1] == (byte)'[')
+                {
+                    var end = i + 2;
+                    while (end < bytes.Length && (bytes[end] < 0x40 || bytes[end] > 0x7E)) end++;
+                    i = end < bytes.Length ? end + 1 : bytes.Length;
+                    continue;
+                }
+                i++;
+                continue;
+            }
+            if (b == (byte)'\r')
+            {
+                if (link.HasManualInputSinceSubmit)
+                {
+                    link.HasManualInputSinceSubmit = false;
+                    var order = ++link.NextTurnOrder;
+                    while (link.PendingManualTurns.Count >= Link.MaxTrackedManualTurns)
+                    {
+                        link.PendingManualTurns.Dequeue();
+                        link.EvictedManualTurns++;
+                    }
+                    link.PendingManualTurns.Enqueue(order);
+                }
+                i++;
+                continue;
+            }
+            if (b is 0x03 or 0x15)
+            {
+                link.HasManualInputSinceSubmit = false;
+                i++;
+                continue;
+            }
+            if (b >= 0x20 && b != 0x7F)
+            {
+                link.HasManualInputSinceSubmit = true;
+            }
+            i++;
+        }
+    }
 
     /// <summary>Changes the grid for this app's own view (see <see cref="Resize(TerminalSize, object?)"/>).</summary>
     public bool Resize(TerminalSize size) => Resize(size, null);
@@ -461,71 +820,212 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     }
 
     /// <summary>Sends hangup, waits up to two seconds, kills, and frees the core.</summary>
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        Timer? coalesce;
-        Timer? hold;
+        Task disposeTask;
         lock (_gate)
         {
-            if (_disposed) return;
+            if (_disposeTask is { } existing)
+            {
+                return new ValueTask(existing);
+            }
             _disposed = true;
-            coalesce = _coalesceTimer;
+            Interlocked.Increment(ref _lifecycleEpoch);
+            var coalesce = _coalesceTimer;
             _coalesceTimer = null;
-            hold = _renderHoldTimer;
+            var hold = _renderHoldTimer;
             _renderHoldTimer = null;
+            disposeTask = DisposeCoreAsync(coalesce, hold);
+            _disposeTask = disposeTask;
         }
+        return new ValueTask(disposeTask);
+    }
+
+    private async Task DisposeCoreAsync(Timer? coalesce, Timer? hold)
+    {
         coalesce?.Dispose();
         hold?.Dispose();
-        await StopLinkAsync().ConfigureAwait(false);
-        lock (_gate)
+        await _lifecycleGate.WaitAsync().ConfigureAwait(false);
+        try
         {
-            _core?.Dispose();
-            _core = null;
-            _history = null;
-            _taps.Clear();
-            _claims.Clear();
-            _sizeOwner = null;
+            await StopLinkAsync().ConfigureAwait(false);
+            lock (_gate)
+            {
+                _core?.Dispose();
+                _core = null;
+                _history = null;
+                _taps.Clear();
+                _claims.Clear();
+                _sizeOwner = null;
+            }
+        }
+        finally
+        {
+            _lifecycleGate.Release();
         }
         _isVisible = static () => false;
         FrameReady = null;
         TitleChanged = null;
         Bell = null;
         Exited = null;
+        LinkExited = null;
+        LinkStopped = null;
         SizeOwnerChanged = null;
     }
 
     private void StartLink()
     {
-        var connection = _factory.Start(_spec, _size.Columns, _size.Rows);
-        var link = new Link { Connection = connection };
-        _link = link;
-        IsRunning = true;
-        _ = Task.Run(() => WriteLoopAsync(link));
+        if (!StartLink(expectedEpoch: null, out var abortedConnection) && abortedConnection is not null)
+        {
+            _ = abortedConnection.DisposeAsync().AsTask();
+        }
+    }
+
+    private bool StartLink(long? expectedEpoch, out ITerminalConnection? abortedConnection)
+    {
+        abortedConnection = null;
+        TerminalSize size;
+        lock (_gate)
+        {
+            if (_disposed || _core is null || (expectedEpoch is { } ep && Volatile.Read(ref _lifecycleEpoch) != ep))
+            {
+                return false;
+            }
+            size = _size;
+        }
+
+        var generation = Interlocked.Increment(ref _generation);
+        var linkId = Guid.NewGuid().ToString("N");
+        var startedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var connection = _factory.Start(WithSignalLinkId(_spec, linkId), size.Columns, size.Rows);
+        var link = new Link
+        {
+            Generation = generation,
+            LinkId = linkId,
+            StartedAtMs = startedAtMs,
+            Connection = connection,
+        };
+
+        bool aborted;
+        lock (_gate)
+        {
+            aborted = _disposed
+                || _core is null
+                || _link is not null
+                || (expectedEpoch is { } ep && Volatile.Read(ref _lifecycleEpoch) != ep);
+            if (!aborted)
+            {
+                _link = link;
+                _lastLinkId = linkId;
+                _startedLinkIds.Add(linkId);
+                IsRunning = true;
+            }
+        }
+        if (aborted)
+        {
+            abortedConnection = connection;
+            return false;
+        }
+
+        link.WriteLoop = Task.Run(() => WriteLoopAsync(link));
         _ = Task.Run(() => PumpAsync(link));
-        _ = connection.ResizeAsync(_size.Columns, _size.Rows, _size.PixelWidth, _size.PixelHeight).AsTask();
+        _ = connection.ResizeAsync(size.Columns, size.Rows, size.PixelWidth, size.PixelHeight).AsTask();
+        return true;
+    }
+
+    private static LaunchSpec WithSignalLinkId(LaunchSpec spec, string linkId)
+    {
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var hasSignalEnv = false;
+        foreach (var key in spec.Environment.Keys)
+        {
+            if (comparer.Equals(key, "OCTOPUS_SIGNAL_ENDPOINT") || comparer.Equals(key, "OCTOPUS_ITEM_ID"))
+            {
+                hasSignalEnv = true;
+                break;
+            }
+        }
+        if (!hasSignalEnv)
+        {
+            return spec;
+        }
+        var env = new Dictionary<string, string>(spec.Environment, comparer)
+        {
+            ["OCTOPUS_SIGNAL_LINK_ID"] = linkId,
+        };
+        return spec with { Environment = env };
     }
 
     private async Task StopLinkAsync()
     {
-        var link = _link;
-        _link = null;
-        IsRunning = false;
+        Link? link;
+        lock (_gate)
+        {
+            link = _link;
+            _link = null;
+            IsRunning = false;
+        }
         if (link is null) return;
+        var wasAlreadyExited = link.Connection.Exited.IsCompleted;
+        link.StopRequested = !wasAlreadyExited;
+        lock (link.WriteGate)
+        {
+            link.DeferredManualWrites.Clear();
+        }
         link.Writes.Writer.TryComplete();
+        try { link.Cancel.Cancel(); } catch (ObjectDisposedException) { }
         try { await link.Connection.DisposeAsync().ConfigureAwait(false); } catch { }
-        link.Cancel.Cancel();
+        if (link.WriteLoop is { } writeLoop)
+        {
+            try { await writeLoop.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
+        }
         link.Cancel.Dispose();
+        if (!wasAlreadyExited)
+        {
+            LinkStopped?.Invoke(link.Generation, link.LinkId);
+        }
     }
 
     private async Task WriteLoopAsync(Link link)
     {
         try
         {
-            await foreach (var bytes in link.Writes.Reader.ReadAllAsync(link.Cancel.Token).ConfigureAwait(false))
-                await link.Connection.WriteAsync(bytes).ConfigureAwait(false);
+            await foreach (var item in link.Writes.Reader.ReadAllAsync(link.Cancel.Token).ConfigureAwait(false))
+            {
+                if (!item.TryBeginWrite())
+                {
+                    continue;
+                }
+                if (!ReferenceEquals(_link, link) || !_isRunning || link.Cancel.IsCancellationRequested || link.Connection.Exited.IsCompleted)
+                {
+                    item.Ack?.TrySetResult(false);
+                    break;
+                }
+                try
+                {
+                    await link.Connection.WriteAsync(item.Bytes, link.Cancel.Token).ConfigureAwait(false);
+                    var stillLive = ReferenceEquals(_link, link) && _isRunning && !link.Cancel.IsCancellationRequested;
+                    item.Ack?.TrySetResult(stillLive);
+                    if (!stillLive) break;
+                }
+                catch
+                {
+                    item.Ack?.TrySetResult(false);
+                    throw;
+                }
+            }
         }
         catch (OperationCanceledException) { }
+        catch (ObjectDisposedException) { }
         catch { /* the process is gone; its exit is reported by the pump */ }
+        finally
+        {
+            link.Writes.Writer.TryComplete();
+            while (link.Writes.Reader.TryRead(out var dropped))
+            {
+                dropped.CancelDropped();
+            }
+        }
     }
 
     private async Task PumpAsync(Link link)
@@ -558,15 +1058,32 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         try { exit = await link.Connection.Exited.ConfigureAwait(false); }
         catch { exit = new TerminalExit(null, null); }
         // Known at once, also where nothing runs the UI thread's queue (a session with no view).
+        link.Writes.Writer.TryComplete();
         lock (_gate)
         {
-            if (_link == link) _lastExit = exit;
+            if (_link == link)
+            {
+                _lastExit = exit;
+                IsRunning = false;
+            }
+        }
+        lock (link.WriteGate)
+        {
+            link.DeferredManualWrites.Clear();
         }
         Dispatcher.UIThread.Post(() =>
         {
-            if (_link != link) return; // replaced by a restart or closed
+            if (_link != link)
+            {
+                if (!link.StopRequested)
+                {
+                    LinkExited?.Invoke(link.Generation, link.LinkId, exit);
+                }
+                return;
+            }
             IsRunning = false;
             Exited?.Invoke(exit);
+            LinkExited?.Invoke(link.Generation, link.LinkId, exit);
         });
     }
 
@@ -678,7 +1195,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
 
     void ITerminalEffects.WriteToPty(ReadOnlySpan<byte> reply)
     {
-        if (!IsMirror) Send(reply);
+        if (!IsMirror) TrySendProtocolReply(reply);
     }
 
     void ITerminalEffects.TitleChanged(string title)

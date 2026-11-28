@@ -262,6 +262,7 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
                     Surface = requestedSurface,
                     TunnelProvider = tunnelSpec,
                     TunnelLoopbackBaseUrl = tunnelLoopback,
+                    CollabDeliveryId = Blank(request.CollabDeliveryId),
                 },
             };
         }
@@ -543,7 +544,7 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
             if (!File.Exists(full)) throw new RemoteException(RemoteMethods.NotFound, $"The file '{full}' does not exist on the host.");
             paths.Add(full);
         }
-        await OnUiAsync(() => _conversations.PromptAsync(project, item, prompt.Text, paths, prompt.Mentions, prompt.Immediate)).ConfigureAwait(false);
+        await OnUiAsync(() => _conversations.PromptAsync(project, item, prompt.Text, paths, prompt.Mentions, prompt.Immediate, prompt.CollabDeliveryId)).ConfigureAwait(false);
     }
 
     public Task<AcpMentionTargetsMessage> ListMentionTargetsAsync(AcpMentionTargetsRequestMessage request) => OnUi(() =>
@@ -556,6 +557,17 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
     {
         var (project, item) = await OnUi(() => FindConversation(itemId)).ConfigureAwait(false);
         await OnUiAsync(() => _conversations.CancelAsync(project, item)).ConfigureAwait(false);
+    }
+
+    public async Task CancelTurnAsync(AcpCancelMessage request)
+    {
+        var (project, item) = await OnUi(() => FindConversation(request.ItemId)).ConfigureAwait(false);
+        await OnUiAsync(() => _conversations.CancelAsync(
+            project,
+            item,
+            request.CollabThreadId,
+            request.CollabTaskId,
+            request.CollabDeliveryId)).ConfigureAwait(false);
     }
 
     public Task RespondAsync(AcpRespondMessage answer) => OnUi(() =>
