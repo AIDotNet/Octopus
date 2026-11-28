@@ -1,6 +1,9 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Octopus.Plugins.Runtime.Modules;
 
 namespace Octopus.Plugins.Marketplace;
@@ -341,6 +344,21 @@ public static class MarketplaceEndpointPolicy
             output.Write(buffer, 0, read);
         }
         return output.ToArray();
+    }
+
+    internal static async Task<T?> ReadBoundedJsonAsync<T>(
+        HttpResponseMessage response,
+        JsonTypeInfo<T> jsonTypeInfo,
+        long maxBytes,
+        CancellationToken cancellationToken)
+    {
+        var bytes = await ReadBoundedBytesAsync(response, maxBytes, cancellationToken).ConfigureAwait(false);
+        var span = bytes.AsSpan();
+        if (span.StartsWith(Encoding.UTF8.Preamble))
+        {
+            span = span[Encoding.UTF8.Preamble.Length..];
+        }
+        return JsonSerializer.Deserialize(span, jsonTypeInfo);
     }
 
     internal static async Task<string> DownloadBoundedToFileWithSha256Async(

@@ -232,7 +232,7 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
             UpdateCategoryChipCounts();
             ApplyMarketFilters();
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidOperationException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or InvalidOperationException)
         {
             MarketError = PluginText.Get($"无法连接插件市场（{ActiveServerUrl()}）：{ex.Message}", $"Could not reach marketplace ({ActiveServerUrl()}): {ex.Message}");
         }

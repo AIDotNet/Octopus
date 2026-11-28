@@ -404,6 +404,226 @@ public sealed class PluginMarketplaceSecurityTests
         await serverTask.WaitAsync(TimeSpan.FromSeconds(5), ct);
     }
 
+    [Fact]
+    public async Task Marketplace_client_accepts_utf8_bom_and_enforces_metadata_size_limit()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var catalogJson = """
+        {
+          "total": 1,
+          "page": 1,
+          "pageSize": 24,
+          "items": [
+            {
+              "plugin": {
+                "id": "acme.bom",
+                "publisherSlug": "acme",
+                "publisherName": "Acme",
+                "publisherVerified": true,
+                "name": "BOM Plugin",
+                "description": "Catalog with UTF-8 BOM",
+                "category": "utility",
+                "tags": ["bom"],
+                "downloads": 7,
+                "featured": false,
+                "latestVersion": "1.0.0",
+                "updatedAt": "2026-11-25T00:00:00Z"
+              },
+              "latest": {
+                "pluginId": "acme.bom",
+                "version": "1.0.0",
+                "apiVersion": 0,
+                "permissions": [],
+                "riskLevel": "low",
+                "packageSize": 128,
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "downloadUrl": "/plugins/download/acme.bom/1.0.0.octoplugin",
+                "reviewStatus": "approved",
+                "submittedAt": "2026-11-25T00:00:00Z",
+                "publishedAt": "2026-11-25T00:00:00Z"
+              }
+            }
+          ]
+        }
+        """;
+        var detailJson = """
+        {
+          "plugin": {
+            "id": "acme.bom",
+            "publisherSlug": "acme",
+            "publisherName": "Acme",
+            "publisherVerified": true,
+            "name": "BOM Plugin",
+            "description": "Detail with UTF-8 BOM",
+            "category": "utility",
+            "tags": ["bom"],
+            "downloads": 7,
+            "featured": false,
+            "latestVersion": "1.0.0",
+            "updatedAt": "2026-11-25T00:00:00Z"
+          },
+          "readmeMd": "# BOM Plugin",
+          "versions": [
+            {
+              "pluginId": "acme.bom",
+              "version": "1.0.0",
+              "apiVersion": 0,
+              "permissions": [],
+              "riskLevel": "low",
+              "packageSize": 128,
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "downloadUrl": "/plugins/download/acme.bom/1.0.0.octoplugin",
+              "reviewStatus": "approved",
+              "submittedAt": "2026-11-25T00:00:00Z",
+              "publishedAt": "2026-11-25T00:00:00Z"
+            }
+          ]
+        }
+        """;
+
+        using var bomHttp = new HttpClient(new StubHandler(req =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/v1/plugins/catalog")
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    RequestMessage = req,
+                    Content = new ByteArrayContent(WithUtf8Bom(catalogJson)),
+                };
+            }
+            if (req.RequestUri.AbsolutePath == "/api/plugins/acme.bom")
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    RequestMessage = req,
+                    Content = new ByteArrayContent(WithUtf8Bom(detailJson)),
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = req };
+        }));
+
+        var bomClient = new PluginMarketplaceClient(bomHttp);
+        var page = await bomClient.SearchAsync("https://example.test", cancellationToken: ct);
+        Assert.Equal(1, page.Total);
+        Assert.Equal("acme.bom", Assert.Single(page.Items).Plugin.Id);
+
+        var detail = await bomClient.GetDetailAsync("https://example.test", "acme.bom", ct);
+        Assert.NotNull(detail);
+        Assert.Equal("acme.bom", detail!.Plugin.Id);
+        Assert.Equal("1.0.0", Assert.Single(detail.Versions).Version);
+
+        // Oversize metadata responses remain bounded on both catalog and detail endpoints.
+        using var oversizeHttp = new HttpClient(new StubHandler(req => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            RequestMessage = req,
+            Content = new RepeatingStreamContent(totalBytes: MarketplaceEndpointPolicy.MaxMetadataBytes + 1),
+        }));
+        var oversizeClient = new PluginMarketplaceClient(oversizeHttp);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            oversizeClient.SearchAsync("https://example.test", cancellationToken: ct));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            oversizeClient.GetDetailAsync("https://example.test", "acme.bom", ct));
+    }
+
+    [Fact]
+    public async Task Skill_installer_accepts_utf8_bom_in_remote_manifest_and_enforces_metadata_limit()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Directory.CreateTempSubdirectory("octopus-skill-bom-").FullName;
+        try
+        {
+            var builtinDir = Path.Combine(root, "builtin", "octopus-plugin");
+            var fakeHome = Path.Combine(root, "home");
+            Directory.CreateDirectory(builtinDir);
+            Directory.CreateDirectory(fakeHome);
+            File.WriteAllText(Path.Combine(builtinDir, "SKILL.md"), "# Builtin");
+            File.WriteAllText(Path.Combine(builtinDir, ".skill-meta.json"), """{"name":"octopus-plugin","version":"1.0.0"}""");
+
+            var zipBytes = CreateSkillZip("2.6.0");
+            var zipSha = Convert.ToHexStringLower(SHA256.HashData(zipBytes));
+
+            using (var bomHttp = new HttpClient(new StubHandler(req =>
+            {
+                if (req.RequestUri!.AbsolutePath == "/api/skills/octopus-plugin/manifest")
+                {
+                    var manifest = $$"""
+                    {
+                      "name": "octopus-plugin",
+                      "version": "2.6.0",
+                      "pluginApiVersion": 0,
+                      "sha256": "{{zipSha}}",
+                      "bundleSize": {{zipBytes.Length}},
+                      "bundleUrl": "/api/skills/octopus-plugin/bundle.zip"
+                    }
+                    """;
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        RequestMessage = req,
+                        Content = new ByteArrayContent(WithUtf8Bom(manifest)),
+                    };
+                }
+                if (req.RequestUri.AbsolutePath == "/api/skills/octopus-plugin/bundle.zip")
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        RequestMessage = req,
+                        Content = new ByteArrayContent(zipBytes),
+                    };
+                }
+                return new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = req };
+            })))
+            {
+                var installer = new PluginSkillInstaller(builtinDir, bomHttp, fakeHome);
+                var result = await installer.InstallOverwriteAsync(
+                    ["agents"],
+                    SkillInstallScope.UserGlobal,
+                    serverBaseUrl: "https://example.test",
+                    cancellationToken: ct);
+                Assert.Equal("server", result.Source);
+                Assert.Equal("2.6.0", result.SkillVersion);
+            }
+
+            // Oversize remote manifest still hits the metadata cap and falls back to builtin without fetching bundle.
+            var bundleFetched = false;
+            using (var oversizeHttp = new HttpClient(new StubHandler(req =>
+            {
+                if (req.RequestUri!.AbsolutePath == "/api/skills/octopus-plugin/bundle.zip")
+                {
+                    bundleFetched = true;
+                }
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    RequestMessage = req,
+                    Content = new RepeatingStreamContent(totalBytes: MarketplaceEndpointPolicy.MaxMetadataBytes + 1),
+                };
+            })))
+            {
+                var installer = new PluginSkillInstaller(builtinDir, oversizeHttp, fakeHome);
+                var result = await installer.InstallOverwriteAsync(
+                    ["agents"],
+                    SkillInstallScope.UserGlobal,
+                    serverBaseUrl: "https://example.test",
+                    cancellationToken: ct);
+                Assert.Equal("builtin", result.Source);
+                Assert.False(bundleFetched);
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    private static byte[] WithUtf8Bom(string json)
+    {
+        var preamble = Encoding.UTF8.Preamble;
+        var payload = Encoding.UTF8.GetBytes(json);
+        var result = new byte[preamble.Length + payload.Length];
+        preamble.CopyTo(result);
+        payload.CopyTo(result.AsSpan(preamble.Length));
+        return result;
+    }
+
     private sealed class BypassAllProxy : IWebProxy
     {
         public ICredentials? Credentials { get; set; }

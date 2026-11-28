@@ -330,11 +330,11 @@ public sealed class PluginSkillInstaller
                         ct).ConfigureAwait(false);
                     if (manifestResp.IsSuccessStatusCode)
                     {
-                        var manifestBytes = await MarketplaceEndpointPolicy.ReadBoundedBytesAsync(
+                        var manifest = await MarketplaceEndpointPolicy.ReadBoundedJsonAsync(
                             manifestResp,
+                            SkillInstallerJson.Default.RemoteSkillManifest,
                             MarketplaceEndpointPolicy.MaxMetadataBytes,
                             ct).ConfigureAwait(false);
-                        var manifest = JsonSerializer.Deserialize(manifestBytes, SkillInstallerJson.Default.RemoteSkillManifest);
                         if (manifest is not null
                             && MarketplaceEndpointPolicy.IsValidSha256(manifest.Sha256)
                             && MarketplaceEndpointPolicy.TryResolveSameOriginUrl(

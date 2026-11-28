@@ -1,5 +1,4 @@
 using System.Net;
-using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Octopus.Plugins.Marketplace;
@@ -90,8 +89,11 @@ public sealed class PluginMarketplaceClient(HttpClient? httpClient = null)
             HttpCompletionOption.ResponseHeadersRead,
             cancellationToken).ConfigureAwait(false);
         resp.EnsureSuccessStatusCode();
-        var bytes = await MarketplaceEndpointPolicy.ReadBoundedBytesAsync(resp, MarketplaceEndpointPolicy.MaxMetadataBytes, cancellationToken).ConfigureAwait(false);
-        return JsonSerializer.Deserialize(bytes, MarketplaceClientJson.Default.MarketplaceCatalogPage)
+        return await MarketplaceEndpointPolicy.ReadBoundedJsonAsync(
+            resp,
+            MarketplaceClientJson.Default.MarketplaceCatalogPage,
+            MarketplaceEndpointPolicy.MaxMetadataBytes,
+            cancellationToken).ConfigureAwait(false)
             ?? new MarketplaceCatalogPage(0, 1, 24, []);
     }
 
@@ -114,8 +116,11 @@ public sealed class PluginMarketplaceClient(HttpClient? httpClient = null)
             cancellationToken).ConfigureAwait(false);
         if (resp.StatusCode == HttpStatusCode.NotFound) return null;
         resp.EnsureSuccessStatusCode();
-        var bytes = await MarketplaceEndpointPolicy.ReadBoundedBytesAsync(resp, MarketplaceEndpointPolicy.MaxMetadataBytes, cancellationToken).ConfigureAwait(false);
-        return JsonSerializer.Deserialize(bytes, MarketplaceClientJson.Default.MarketplacePluginDetail);
+        return await MarketplaceEndpointPolicy.ReadBoundedJsonAsync(
+            resp,
+            MarketplaceClientJson.Default.MarketplacePluginDetail,
+            MarketplaceEndpointPolicy.MaxMetadataBytes,
+            cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

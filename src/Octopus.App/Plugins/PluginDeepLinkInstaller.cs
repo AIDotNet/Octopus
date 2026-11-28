@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Octopus.App.Plugins.Settings;
 using Octopus.App.Services;
@@ -27,7 +28,8 @@ public sealed class PluginDeepLinkInstaller(
     IPluginStateStore state,
     PluginManager manager,
     IWindowAccessor windows,
-    ISettingsStore settings)
+    ISettingsStore settings,
+    ILauncher? launcher = null)
 {
     private readonly SemaphoreSlim _promptGate = new(1, 1);
 
@@ -57,7 +59,7 @@ public sealed class PluginDeepLinkInstaller(
             {
                 detail = await marketplace.GetDetailAsync(serverUrl, request.PluginId, trustConfiguredServer: trustConfiguredServer);
             }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidOperationException)
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or InvalidOperationException)
             {
                 await ShowErrorAsync(
                     PluginText.Get("无法获取插件信息", "Could not load plugin details"),
@@ -298,9 +300,9 @@ public sealed class PluginDeepLinkInstaller(
         });
     }
 
-    private static async Task OpenExternalUrlAsync(TopLevel owner, string? url)
+    private async Task OpenExternalUrlAsync(TopLevel owner, string? url)
     {
-        if (!MarketplaceEndpointPolicy.TryValidateExternalUrl(url, out var target) || target is null) return;
-        await owner.Launcher.LaunchUriAsync(target);
+        if (!MarketplaceEndpointPolicy.TryValidateExternalUrl(url, out var target, trustedServerUrl: ConfiguredRelayUrl()) || target is null) return;
+        await (launcher ?? owner.Launcher).LaunchUriAsync(target);
     }
 }
