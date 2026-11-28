@@ -1297,21 +1297,34 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 lock (_ledger.Gate)
                 {
-                    _ledger.RemoveTask(taskId);
-                    _ledger.RemoveThread(threadId);
+                    if (_ledger.Tasks.TryGetValue(taskId, out var existing) && !existing.IsFinished)
+                    {
+                        _ledger.RemoveTask(taskId);
+                        _ledger.RemoveThread(threadId);
+                    }
                 }
                 RaiseChanged(callerItemId);
                 throw;
             }
             if (!sent.Succeeded)
             {
+                var wasCancelled = false;
                 lock (_ledger.Gate)
                 {
-                    _ledger.RemoveTask(taskId);
-                    _ledger.RemoveThread(threadId);
+                    if (_ledger.Tasks.TryGetValue(taskId, out var existing) && existing.IsFinished)
+                    {
+                        wasCancelled = existing.Status == CollabTaskStatus.Cancelled;
+                    }
+                    else
+                    {
+                        _ledger.RemoveTask(taskId);
+                        _ledger.RemoveThread(threadId);
+                    }
                 }
                 RaiseChanged(callerItemId);
-                return ToolError(sent.Error ?? "Failed to deliver task to existing session.");
+                return ToolError(wasCancelled
+                    ? "Task was cancelled before delivery completed."
+                    : (sent.Error ?? "Failed to deliver task to existing session."));
             }
             CollabTaskStatus currentStatus;
             lock (_ledger.Gate)
@@ -1919,6 +1932,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
         foreach (var (threadId, deliveryId) in consumed)
         {
+            _deliveryTracker.CancelInFlightDelivery(deliveryId);
             _deliveryTracker.UntrackDelivery(bridge, deliveryId);
             bridge?.CancelQueuedCollabPrompts(new CollabTurnRef(threadId, TaskId: null, DeliveryId: deliveryId));
         }
@@ -2342,7 +2356,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
         var deliveryId = wakeup?.DeliveryId ?? _ledger.NextId("dlv");
         var lifetime = _deliveryTracker.GetOrCreateLifetime(bridge);
-        if (!_deliveryTracker.TryBeginDelivery(lifetime, targetItemId, deliveryId, out var capturedGen))
+        if (!_deliveryTracker.TryBeginDelivery(lifetime, targetItemId, deliveryId, ct, out var capturedGen, out var inFlight)
+            || inFlight is null)
         {
             return false;
         }
@@ -2354,9 +2369,17 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
         PendingExpectation? expectation = null;
         var shouldProceed = true;
+        var abortedBeforeDelivery = false;
         lock (_ledger.Gate)
         {
-            if (wakeup is not null)
+            if (!string.IsNullOrWhiteSpace(taskId)
+                && _ledger.Tasks.TryGetValue(taskId, out var existingTask)
+                && existingTask.IsFinished)
+            {
+                shouldProceed = false;
+                abortedBeforeDelivery = true;
+            }
+            else if (wakeup is not null)
             {
                 if (_ledger.IsWakeupReadConsumed(targetItemId, wakeup))
                 {
@@ -2390,14 +2413,14 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
         if (!shouldProceed)
         {
-            _deliveryTracker.EndInFlight(targetItemId, deliveryId);
+            _deliveryTracker.EndInFlight(targetItemId, deliveryId, inFlight);
             _deliveryTracker.UntrackDeliveryForOwner(lifetime, deliveryId);
-            return true; // Caller already read the update via await_events/read_session; no stale wakeup needed.
+            return !abortedBeforeDelivery; // Already read via await_events/read_session -> true; task cancelled before delivery -> false.
         }
 
         bool ShouldCommit()
         {
-            if (!lifetime.IsActive(capturedGen)) return false;
+            if (inFlight.IsCancelled || !lifetime.IsActive(capturedGen)) return false;
             if (wakeup is not null && wakeup.Revoked) return false;
             return true;
         }
@@ -2411,9 +2434,15 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             ShouldCommit: ShouldCommit);
 
         var delivered = false;
+        var cancelledByDeliverySignal = false;
         try
         {
-            delivered = await bridge.DeliverCollabPromptAsync(request, ct).ConfigureAwait(false);
+            delivered = await bridge.DeliverCollabPromptAsync(request, inFlight.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (inFlight.IsCancelled && !ct.IsCancellationRequested)
+        {
+            cancelledByDeliverySignal = true;
+            delivered = false;
         }
         catch
         {
@@ -2427,7 +2456,18 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         }
         finally
         {
-            _deliveryTracker.EndInFlight(targetItemId, deliveryId);
+            _deliveryTracker.EndInFlight(targetItemId, deliveryId, inFlight);
+        }
+
+        if (cancelledByDeliverySignal)
+        {
+            lock (_ledger.Gate)
+            {
+                if (expectation is not null) _ledger.RemovePending(targetItemId, expectation);
+                if (wakeup is not null) _ledger.RemoveActiveWakeup(targetItemId, wakeup);
+            }
+            _deliveryTracker.UntrackDeliveryForOwner(lifetime, deliveryId);
+            return false;
         }
 
         var callerTerminalAfter = !string.IsNullOrWhiteSpace(callerItemId) && callerItemId != "user"
@@ -3073,6 +3113,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
         if (removedDeliveryIds.Count > 0)
         {
+            _deliveryTracker.CancelInFlightDeliveries(removedDeliveryIds);
             _deliveryTracker.UntrackDeliveries(_sessions.Find(targetItemId), removedDeliveryIds);
         }
 
@@ -3168,14 +3209,17 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 affectedItems.Add(task.CallerItemId);
                 affectedItems.Add(task.TargetItemId);
 
-                // Release delivery ownership tracking for every cancelled delivery.
+                // Signal the specific in-flight delivery token BEFORE stopping/untracking so an unsubmitted PTY paste
+                // cancels cleanly without sending submit (\r) or spurious Esc (\x1b).
+                var cancelledInFlight = removedDeliveryIds.Count > 0
+                    && _deliveryTracker.CancelInFlightDeliveries(removedDeliveryIds) > 0;
                 if (removedDeliveryIds.Count > 0)
                 {
                     _deliveryTracker.UntrackDeliveries(_sessions.Find(task.TargetItemId), removedDeliveryIds);
                 }
 
                 foreach (var id in nested) queue.Enqueue((id, "Its delegating task was cancelled."));
-                if (StopDelegate(task, interruptByLedgerOrder, wasDeferred, removedDeliveryId, out var legacyHostName)
+                if (StopDelegate(task, interruptByLedgerOrder, wasDeferred, cancelledInFlight, removedDeliveryId, out var legacyHostName)
                     && !string.IsNullOrWhiteSpace(legacyHostName)
                     && !unstoppedLegacyHosts.Contains(legacyHostName, StringComparer.Ordinal))
                 {
@@ -3203,6 +3247,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         CollabTaskRecord task,
         bool interruptByLedgerOrder,
         bool wasDeferred,
+        bool cancelledInFlight,
         string? removedDeliveryId,
         out string? legacyHostName)
     {
@@ -3230,6 +3275,13 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             && !string.IsNullOrWhiteSpace(task.TaskId))
         {
             removedQueued = bridge.CancelQueuedCollabPrompts(task.ThreadId, task.TaskId);
+        }
+
+        // If this task's delivery was still in flight inside DeliverCollabPromptAsync and was just signalled via its
+        // per-delivery CancellationToken, do not interrupt an active turn (it had not been submitted yet).
+        if (cancelledInFlight)
+        {
+            return false;
         }
 
         bool interrupt;

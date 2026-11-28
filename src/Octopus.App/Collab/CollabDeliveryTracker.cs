@@ -76,10 +76,56 @@ internal sealed class CollabDeliveryTracker
         }
     }
 
+    internal sealed class InFlightDelivery : IDisposable
+    {
+        private readonly object _ctsGate = new();
+        private readonly CancellationTokenSource _cts;
+        private bool _cancelled;
+        private bool _disposed;
+
+        public InFlightDelivery(CancellationToken callerToken)
+        {
+            _cts = CancellationTokenSource.CreateLinkedTokenSource(callerToken);
+        }
+
+        public CancellationToken Token => _cts.Token;
+
+        public bool IsCancelled
+        {
+            get
+            {
+                lock (_ctsGate) return _cancelled;
+            }
+        }
+
+        public bool TryCancel()
+        {
+            lock (_ctsGate)
+            {
+                if (_cancelled) return false;
+                _cancelled = true;
+                if (_disposed) return false;
+                try { _cts.Cancel(); } catch (ObjectDisposedException) { }
+                return true;
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_ctsGate)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                _cts.Dispose();
+            }
+        }
+    }
+
     private readonly ConditionalWeakTable<ICollabSessionBridge, BridgeLifetime> _bridgeLifetimes = new();
     private readonly object _gate = new();
     private readonly Dictionary<string, BridgeLifetime> _deliveryLifetimeById = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<string>> _inFlightByTarget = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, InFlightDelivery> _inFlightByDeliveryId = new(StringComparer.Ordinal);
     private readonly HashSet<string> _dispatchedDeliveryIds = new(StringComparer.Ordinal);
 
     public BridgeLifetime GetOrCreateLifetime(ICollabSessionBridge bridge) =>
@@ -93,17 +139,26 @@ internal sealed class CollabDeliveryTracker
         }
     }
 
-    public bool TryBeginDelivery(BridgeLifetime lifetime, string targetItemId, string? deliveryId, out long capturedGeneration)
+    public bool TryBeginDelivery(
+        BridgeLifetime lifetime,
+        string targetItemId,
+        string? deliveryId,
+        CancellationToken callerToken,
+        out long capturedGeneration,
+        out InFlightDelivery? inFlight)
     {
         lock (_gate)
         {
             if (!lifetime.TryBeginDelivery(deliveryId, out capturedGeneration))
             {
+                inFlight = null;
                 return false;
             }
+            inFlight = new InFlightDelivery(callerToken);
             if (!string.IsNullOrWhiteSpace(deliveryId))
             {
                 _deliveryLifetimeById[deliveryId] = lifetime;
+                _inFlightByDeliveryId[deliveryId] = inFlight;
                 if (!_inFlightByTarget.TryGetValue(targetItemId, out var set))
                 {
                     set = new HashSet<string>(StringComparer.Ordinal);
@@ -115,17 +170,47 @@ internal sealed class CollabDeliveryTracker
         }
     }
 
-    public void EndInFlight(string targetItemId, string? deliveryId)
+    public void EndInFlight(string targetItemId, string? deliveryId, InFlightDelivery? inFlight)
     {
-        if (string.IsNullOrWhiteSpace(deliveryId)) return;
         lock (_gate)
         {
-            if (_inFlightByTarget.TryGetValue(targetItemId, out var set))
+            if (!string.IsNullOrWhiteSpace(deliveryId))
             {
-                set.Remove(deliveryId);
-                if (set.Count == 0) _inFlightByTarget.Remove(targetItemId);
+                if (_inFlightByTarget.TryGetValue(targetItemId, out var set))
+                {
+                    set.Remove(deliveryId);
+                    if (set.Count == 0) _inFlightByTarget.Remove(targetItemId);
+                }
+                if (inFlight is not null
+                    && _inFlightByDeliveryId.TryGetValue(deliveryId, out var mapped)
+                    && ReferenceEquals(mapped, inFlight))
+                {
+                    _inFlightByDeliveryId.Remove(deliveryId);
+                }
             }
         }
+        inFlight?.Dispose();
+    }
+
+    public bool CancelInFlightDelivery(string? deliveryId)
+    {
+        if (string.IsNullOrWhiteSpace(deliveryId)) return false;
+        InFlightDelivery? inFlight;
+        lock (_gate)
+        {
+            _inFlightByDeliveryId.TryGetValue(deliveryId, out inFlight);
+        }
+        return inFlight is not null && inFlight.TryCancel();
+    }
+
+    public int CancelInFlightDeliveries(IEnumerable<string?> deliveryIds)
+    {
+        var cancelled = 0;
+        foreach (var id in deliveryIds)
+        {
+            if (CancelInFlightDelivery(id)) cancelled++;
+        }
+        return cancelled;
     }
 
     public bool HasInFlight(string targetItemId, string? deliveryId)
@@ -184,19 +269,29 @@ internal sealed class CollabDeliveryTracker
 
     private HashSet<string> UnregisterLifetime(BridgeLifetime lifetime)
     {
+        List<InFlightDelivery>? toCancel = null;
+        HashSet<string> deliveries;
         lock (_gate)
         {
-            var deliveries = lifetime.MarkUnregisteredAndTakeDeliveries();
+            deliveries = lifetime.MarkUnregisteredAndTakeDeliveries();
             foreach (var id in deliveries)
             {
                 if (_deliveryLifetimeById.TryGetValue(id, out var mapped) && ReferenceEquals(mapped, lifetime))
                 {
                     _deliveryLifetimeById.Remove(id);
                 }
+                if (_inFlightByDeliveryId.TryGetValue(id, out var inFlight))
+                {
+                    (toCancel ??= []).Add(inFlight);
+                }
                 _dispatchedDeliveryIds.Remove(id);
             }
-            return deliveries;
         }
+        if (toCancel is not null)
+        {
+            foreach (var inFlight in toCancel) inFlight.TryCancel();
+        }
+        return deliveries;
     }
 
     public void UntrackDeliveryForOwner(BridgeLifetime ownerLifetime, string? deliveryId)

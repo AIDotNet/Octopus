@@ -220,6 +220,7 @@ internal sealed class TerminalCollabSession(
                         }
                         return false;
                     }
+                    linkedToken.ThrowIfCancellationRequested();
                     await Task.Delay(60, linkedToken).ConfigureAwait(false);
                     linkedToken.ThrowIfCancellationRequested();
                     commitPayload = "\r";

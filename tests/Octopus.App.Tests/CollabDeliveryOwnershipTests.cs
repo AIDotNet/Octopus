@@ -968,4 +968,167 @@ public sealed class CollabDeliveryOwnershipTests
         Assert.Contains(parentEvents, e => e.ItemId == parent.Id && e.Kind == CollabChangeKind.Title);
         Assert.Empty(unrelatedEvents);
     }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Cancel_task_during_in_flight_terminal_paste_cancels_delivery_without_submit_or_affecting_successor()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(Directory.CreateTempSubdirectory("octopus-slice5-pty-cancel-").FullName);
+        var caller = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Caller", Surface = AgentSurface.Gui };
+        var cli = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "CLI Worker", Surface = AgentSurface.Terminal };
+        projects.AddItem(project, caller);
+        projects.AddItem(project, cli, activate: false);
+
+        var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
+        var registry = AppHost.Get<TerminalSessionRegistry>();
+        var pasteObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelReturned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var conn = new ControlledTerminalConnection
+        {
+            WriteHandler = async (data, _) =>
+            {
+                var text = Encoding.UTF8.GetString(data.Span);
+                if (text.Contains("retired-pty-goal", StringComparison.Ordinal))
+                {
+                    pasteObserved.TrySetResult();
+                    await cancelReturned.Task.WaitAsync(TimeSpan.FromSeconds(4), ct);
+                }
+            },
+        };
+        var session = registry.GetOrStart(
+            cli.Id,
+            new LaunchSpec("sh", [], project.Path, new Dictionary<string, string>()),
+            new SingleConnectionFactory(conn),
+            new TerminalSize(80, 24, 0, 0),
+            TerminalPalettes.Dark,
+            ColorScheme.Dark,
+            1000,
+            out _);
+
+        try
+        {
+            conn.Emit("\x1b[?2004h");
+            await WaitUntilAsync(() => session.CachedInputModes.BracketedPaste, ct);
+
+            // Start delegation whose bracketed paste is held at the PTY while cancel_task executes.
+            var delegation = coordinator.CallToolAsync(
+                caller.Id,
+                "delegate_task",
+                new JsonObject { ["target"] = cli.Id, ["goal"] = "retired-pty-goal" },
+                ct);
+            await pasteObserved.Task.WaitAsync(TimeSpan.FromSeconds(4), ct);
+
+            var taskId = Assert.Single(coordinator.GetTasksForItem(caller.Id)).TaskId;
+            var cancelRes = await coordinator.CallToolAsync(caller.Id, "cancel_task", new JsonObject { ["task_id"] = taskId }, ct);
+            Assert.Null(cancelRes["isError"]);
+            Assert.Equal(CollabTaskStatus.Cancelled, coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == taskId).Status);
+
+            cancelReturned.TrySetResult();
+            var delegationRes = await delegation.WaitAsync(TimeSpan.FromSeconds(4), ct);
+            Assert.True(delegationRes["isError"]?.GetValue<bool>());
+            Assert.Equal(CollabTaskStatus.Cancelled, coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == taskId).Status);
+            Assert.Equal(0, coordinator.TrackedDeliveryCount);
+
+            // PTY must have seen only the bracketed paste for the retired prompt: NO Enter (\r) and NO Esc (\x1b).
+            Assert.Contains(conn.Written, w => w.Contains("retired-pty-goal", StringComparison.Ordinal));
+            Assert.DoesNotContain("\r", conn.Written);
+            Assert.DoesNotContain("\x1b", conn.Written);
+
+            // A successor delegation to the same terminal must still deliver cleanly (paste + Enter) without being cancelled.
+            var successorRes = await coordinator.CallToolAsync(
+                caller.Id,
+                "delegate_task",
+                new JsonObject { ["target"] = cli.Id, ["goal"] = "successor-pty-goal" },
+                ct);
+            Assert.Null(successorRes["isError"]);
+            var successorTaskId = Body(successorRes)["task_id"]!.GetValue<string>();
+            Assert.Contains(conn.Written, w => w.Contains("successor-pty-goal", StringComparison.Ordinal));
+            Assert.Contains("\r", conn.Written);
+            Assert.Equal(CollabTaskStatus.Running, coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == successorTaskId).Status);
+        }
+        finally
+        {
+            cancelReturned.TrySetResult();
+            await registry.CloseAllAsync();
+            projects.RemoveProject(project.Id);
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Gui_turn_abort_during_in_flight_terminal_paste_cancels_child_delivery_without_submit_or_affecting_older_task()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (project, caller, _, olderWorker, _, coordinator) = await SetUpPairAsync("octopus-slice5-gui-abort-pty-");
+        var projects = AppHost.Get<IProjectService>();
+        var cli = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "CLI Target", Surface = AgentSurface.Terminal };
+        projects.AddItem(project, cli, activate: false);
+
+        var olderRes = await coordinator.CallToolAsync(
+            caller.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = olderWorker.Id, ["goal"] = "older-untouched-goal" },
+            ct);
+        var olderTaskId = Body(olderRes)["task_id"]!.GetValue<string>();
+
+        var turnStartedAt = DateTimeOffset.UtcNow;
+        await Task.Delay(5, ct);
+
+        var registry = AppHost.Get<TerminalSessionRegistry>();
+        var pasteObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var abortCascaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var conn = new ControlledTerminalConnection
+        {
+            WriteHandler = async (data, _) =>
+            {
+                var text = Encoding.UTF8.GetString(data.Span);
+                if (text.Contains("aborted-turn-pty-goal", StringComparison.Ordinal))
+                {
+                    pasteObserved.TrySetResult();
+                    await abortCascaded.Task.WaitAsync(TimeSpan.FromSeconds(4), ct);
+                }
+            },
+        };
+        var session = registry.GetOrStart(
+            cli.Id,
+            new LaunchSpec("sh", [], project.Path, new Dictionary<string, string>()),
+            new SingleConnectionFactory(conn),
+            new TerminalSize(80, 24, 0, 0),
+            TerminalPalettes.Dark,
+            ColorScheme.Dark,
+            1000,
+            out _);
+
+        try
+        {
+            conn.Emit("\x1b[?2004h");
+            await WaitUntilAsync(() => session.CachedInputModes.BracketedPaste, ct);
+
+            var delegation = coordinator.CallToolAsync(
+                caller.Id,
+                "delegate_task",
+                new JsonObject { ["target"] = cli.Id, ["goal"] = "aborted-turn-pty-goal" },
+                ct);
+            await pasteObserved.Task.WaitAsync(TimeSpan.FromSeconds(4), ct);
+
+            var newerTaskId = coordinator.GetTasksForItem(caller.Id).Single(t => t.TargetItemId == cli.Id).TaskId;
+            coordinator.NotifyTurnAborted(caller.Id, "The user stopped this session before it finished.", failed: false, cancelDelegationsSince: turnStartedAt);
+            await WaitUntilAsync(() => coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == newerTaskId).Status == CollabTaskStatus.Cancelled, ct);
+
+            abortCascaded.TrySetResult();
+            var delegationRes = await delegation.WaitAsync(TimeSpan.FromSeconds(4), ct);
+            Assert.True(delegationRes["isError"]?.GetValue<bool>());
+
+            // Retired PTY delivery must NOT receive Enter (\r) or Esc (\x1b), and the older task stays Running.
+            Assert.DoesNotContain("\r", conn.Written);
+            Assert.DoesNotContain("\x1b", conn.Written);
+            Assert.Equal(CollabTaskStatus.Running, coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == olderTaskId).Status);
+        }
+        finally
+        {
+            abortCascaded.TrySetResult();
+            await registry.CloseAllAsync();
+            projects.RemoveProject(project.Id);
+        }
+    }
 }
