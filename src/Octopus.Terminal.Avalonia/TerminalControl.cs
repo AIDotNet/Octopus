@@ -14,6 +14,9 @@ using Cursor = Avalonia.Input.Cursor;
 using DragDrop = Avalonia.Input.DragDrop;
 using DragDropEffects = Avalonia.Input.DragDropEffects;
 using DragEventArgs = Avalonia.Input.DragEventArgs;
+using Key = Avalonia.Input.Key;
+using KeyEventArgs = Avalonia.Input.KeyEventArgs;
+using RoutingStrategies = Avalonia.Interactivity.RoutingStrategies;
 using StandardCursorType = Avalonia.Input.StandardCursorType;
 
 namespace Octopus.Terminal.Avalonia;
@@ -45,6 +48,11 @@ public sealed class TerminalControl : Decorator
         AvaloniaProperty.Register<TerminalControl, string>(
             nameof(RecoveryMessage),
             "Collaboration paste was cancelled before submit. Clear the terminal prompt or restart, then confirm when input is clean.");
+
+    public static readonly StyledProperty<string> RecoveryFocusHintFormatProperty =
+        AvaloniaProperty.Register<TerminalControl, string>(
+            nameof(RecoveryFocusHintFormat),
+            "Press {0} to focus actions.");
 
     public static readonly StyledProperty<string> RecoveryConfirmLabelProperty =
         AvaloniaProperty.Register<TerminalControl, string>(nameof(RecoveryConfirmLabel), "Input is clean");
@@ -162,6 +170,7 @@ public sealed class TerminalControl : Decorator
         };
         _markCleanButton.Click += (_, _) => OnMarkCleanButtonClicked();
         _restartRecoveryButton.Click += (_, _) => _ = OnRestartRecoveryButtonClickedAsync();
+        _recoveryBar.AddHandler(KeyDownEvent, OnRecoveryBarKeyDown, RoutingStrategies.Tunnel);
         ApplyRecoveryText();
         var surface = new Grid { Children = { _view, _overlay, _dropOverlay, _messageBar, _searchHost } };
         Grid.SetRow(surface, 0);
@@ -221,6 +230,9 @@ public sealed class TerminalControl : Decorator
 
     /// <summary>Message shown in the recovery strip when a collaboration paste was cancelled before submit. Meant to be localised.</summary>
     public string RecoveryMessage { get => GetValue(RecoveryMessageProperty); set => SetValue(RecoveryMessageProperty, value); }
+
+    /// <summary>Shortcut hint format appended to <see cref="RecoveryMessage"/> (<c>{0}</c> is the focus-recovery shortcut). Meant to be localised.</summary>
+    public string RecoveryFocusHintFormat { get => GetValue(RecoveryFocusHintFormatProperty); set => SetValue(RecoveryFocusHintFormatProperty, value); }
 
     /// <summary>Label for the action that confirms terminal input is clean. Meant to be localised.</summary>
     public string RecoveryConfirmLabel { get => GetValue(RecoveryConfirmLabelProperty); set => SetValue(RecoveryConfirmLabelProperty, value); }
@@ -452,6 +464,15 @@ public sealed class TerminalControl : Decorator
     /// <summary>Gives the keyboard focus to the terminal.</summary>
     public void FocusTerminal() => _view.Focus();
 
+    /// <summary>Moves keyboard focus to the recovery strip's primary action when the strip is visible.</summary>
+    public bool FocusRecovery()
+    {
+        if (!_recoveryBar.IsVisible) return false;
+        if (_markCleanButton.IsEffectivelyEnabled && _markCleanButton.Focus()) return true;
+        if (_restartRecoveryButton.IsEffectivelyEnabled && _restartRecoveryButton.Focus()) return true;
+        return false;
+    }
+
     /// <summary>True when the foreground process in the terminal is not the shell itself (ask before closing).</summary>
     public Task<bool> HasRunningChildAsync() => _session?.HasRunningChildAsync() ?? Task.FromResult(false);
 
@@ -565,8 +586,10 @@ public sealed class TerminalControl : Decorator
         if (change.Property == IsVisibleProperty) _session?.SetVisible(IsOnScreen());
         if (change.Property == SearchBarProperty) _searchHost.Child = SearchBar;
         if (change.Property == RecoveryMessageProperty
+            || change.Property == RecoveryFocusHintFormatProperty
             || change.Property == RecoveryConfirmLabelProperty
-            || change.Property == RecoveryRestartLabelProperty)
+            || change.Property == RecoveryRestartLabelProperty
+            || change.Property == KeymapProperty)
         {
             ApplyRecoveryText();
         }
@@ -704,7 +727,7 @@ public sealed class TerminalControl : Decorator
         session.SizeOwnerChanged += OnSizeOwnerChanged;
         session.PendingInputRecoveryChanged += OnPendingInputRecoveryChanged;
         _session = session;
-        _router = new TerminalInputRouter(session, () => Keymap, GetClipboardTextAsync, SaveClipboardImageAsync, SetClipboardTextAsync, AllowPasteAsync, OpenSearch);
+        _router = new TerminalInputRouter(session, () => Keymap, GetClipboardTextAsync, SaveClipboardImageAsync, SetClipboardTextAsync, AllowPasteAsync, OpenSearch, FocusRecovery);
         IsRunning = session.IsRunning;
         UpdateRecoveryBar();
         if (!created)
@@ -822,7 +845,9 @@ public sealed class TerminalControl : Decorator
 
     private void ApplyRecoveryText()
     {
-        var message = RecoveryMessage;
+        var shortcut = Keymap?.FormatShortcut(TerminalShortcut.FocusRecovery);
+        var hint = FormatRecoveryFocusHint(RecoveryFocusHintFormat, shortcut);
+        var message = CombineRecoveryMessage(RecoveryMessage, hint);
         var confirmLabel = RecoveryConfirmLabel;
         var restartLabel = RecoveryRestartLabel;
         _recoveryText.Text = message;
@@ -831,6 +856,31 @@ public sealed class TerminalControl : Decorator
         AutomationProperties.SetName(_recoveryBar, message);
         AutomationProperties.SetName(_markCleanButton, confirmLabel);
         AutomationProperties.SetName(_restartRecoveryButton, restartLabel);
+        ToolTip.SetTip(_markCleanButton, hint);
+    }
+
+    private static string? FormatRecoveryFocusHint(string? format, string? shortcut)
+    {
+        if (string.IsNullOrWhiteSpace(format) || string.IsNullOrWhiteSpace(shortcut)) return null;
+        return format.Contains("{0}", StringComparison.Ordinal)
+            ? string.Format(format, shortcut)
+            : format;
+    }
+
+    private static string CombineRecoveryMessage(string? message, string? hint)
+    {
+        if (string.IsNullOrWhiteSpace(hint)) return message ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(message)) return hint;
+        return message.EndsWith('。') ? message + hint : $"{message} {hint}";
+    }
+
+    private void OnRecoveryBarKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            FocusTerminal();
+        }
     }
 
     private void UpdateRecoveryBar()

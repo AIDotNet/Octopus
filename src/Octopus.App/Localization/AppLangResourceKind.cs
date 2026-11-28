@@ -1941,4 +1941,5 @@ public enum AppLangResourceKind
     SettingsCacheCleared,
     TerminalCollabPasteCancelled,
     TerminalCollabMarkInputClean,
+    TerminalCollabRecoveryFocusHint,
 }

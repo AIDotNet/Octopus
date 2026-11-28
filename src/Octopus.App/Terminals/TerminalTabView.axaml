@@ -65,6 +65,7 @@
                               ScrollbackLines="{Binding ScrollbackLines}"
                               ConfirmMultilinePaste="{Binding ConfirmMultilinePaste}"
                               RecoveryMessage="{l:AppLangResource TerminalCollabPasteCancelled}"
+                              RecoveryFocusHintFormat="{l:AppLangResource TerminalCollabRecoveryFocusHint}"
                               RecoveryConfirmLabel="{l:AppLangResource TerminalCollabMarkInputClean}"
                               RecoveryRestartLabel="{l:AppLangResource Restart}" />
         <!-- The connection of a terminal on an SSH host: its steps and the protocol lines, while it is made or when it failed. -->

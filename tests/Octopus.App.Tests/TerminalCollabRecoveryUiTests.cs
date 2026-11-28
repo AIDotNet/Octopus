@@ -218,25 +218,65 @@ public class TerminalCollabRecoveryUiTests
             Assert.True(recoveryBar.Bounds.Top >= terminalView.Bounds.Bottom - 0.5);
             Assert.True(terminalView.Bounds.Height < heightBefore);
 
-            // Localized and keyboard-accessible actions.
+            var expectedShortcut = OperatingSystem.IsMacOS() ? "⌘R" : "Ctrl+Shift+R";
+            var focusMods = OperatingSystem.IsMacOS()
+                ? RawInputModifiers.Meta
+                : RawInputModifiers.Control | RawInputModifiers.Shift;
+
+            // Localized, discoverable, and keyboard-accessible actions.
             Assert.True(cleanButton.Focusable);
             Assert.True(restartButton.Focusable);
+            var recoveryText = recoveryBar.GetVisualDescendants().OfType<TextBlock>().Single(t => t.FindAncestorOfType<Button>() is null);
+            Assert.Contains(expectedShortcut, recoveryText.Text);
+            Assert.Contains(expectedShortcut, AutomationProperties.GetName(recoveryBar));
             Assert.Equal(AppLangResources.Get(AppLangResourceKind.TerminalCollabMarkInputClean), cleanButton.Content);
             Assert.Equal(AppLangResources.Get(AppLangResourceKind.TerminalCollabMarkInputClean), AutomationProperties.GetName(cleanButton));
             Assert.Equal(AppLangResources.Get(AppLangResourceKind.Restart), restartButton.Content);
             Assert.Equal(AppLangResources.Get(AppLangResourceKind.Restart), AutomationProperties.GetName(restartButton));
 
-            // Dynamic language switching updates localized labels live.
+            // Dynamic language switching updates localized labels and shortcut guidance live.
             ArcLanguage.Set(LanguageTags.ZhCN);
             Frames.Pump();
+            Assert.Contains("聚焦", recoveryText.Text);
+            Assert.Contains(expectedShortcut, recoveryText.Text);
+            Assert.Contains(expectedShortcut, AutomationProperties.GetName(recoveryBar));
             Assert.Equal(AppLangResources.Get(AppLangResourceKind.TerminalCollabMarkInputClean), cleanButton.Content);
             Assert.Equal("输入已清空", cleanButton.Content);
             Assert.Equal("重新启动", restartButton.Content);
 
-            // Keyboard activation (focus + Enter) clears recovery non-blockingly and returns focus to TerminalView.
-            Assert.True(cleanButton.Focus());
+            // Plain Tab with TerminalView focused still goes to the PTY and keeps terminal focus.
+            terminalControl.FocusTerminal();
             Frames.Pump();
+            Assert.True(terminalView.IsFocused);
+            window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+            window.KeyRelease(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+            Assert.True(Frames.Until(() => { lock (conn.Writes) return conn.Writes.Contains("\t"); }));
+            Assert.True(terminalView.IsFocused);
+
+            // Recovery-focus gesture moves focus from TerminalView to the recovery bar without writing to the PTY.
+            int writesBeforeGesture;
+            lock (conn.Writes) writesBeforeGesture = conn.Writes.Count;
+            window.KeyPress(Key.R, focusMods, PhysicalKey.R, null);
+            window.KeyRelease(Key.R, focusMods, PhysicalKey.R, null);
+            Frames.Pump();
+            Assert.True(cleanButton.IsFocused);
+            lock (conn.Writes) Assert.Equal(writesBeforeGesture, conn.Writes.Count);
+
+            // Escape on the recovery bar returns focus to TerminalView without dismissing recovery or writing to the PTY.
+            window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            window.KeyRelease(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            Frames.Pump();
+            Assert.True(terminalView.IsFocused);
+            Assert.True(recoveryBar.IsVisible);
+            lock (conn.Writes) Assert.Equal(writesBeforeGesture, conn.Writes.Count);
+
+            // Re-enter via keyboard gesture and activate with Enter (no programmatic button focus).
+            window.KeyPress(Key.R, focusMods, PhysicalKey.R, null);
+            window.KeyRelease(Key.R, focusMods, PhysicalKey.R, null);
+            Frames.Pump();
+            Assert.True(cleanButton.IsFocused);
             window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
 
             Assert.True(Frames.Until(() => !recoveryBar.IsVisible && session.GetPendingInputRecovery() is null));
             Assert.Equal(heightBefore, terminalView.Bounds.Height, precision: 1);
@@ -273,16 +313,122 @@ public class TerminalCollabRecoveryUiTests
             scope!.MarkPasteLanded();
             scope.Dispose();
 
+            var terminalView = terminal.GetVisualDescendants().OfType<TerminalView>().Single();
             var recoveryBar = terminal.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PendingInputRecoveryBar");
+            var cleanButton = terminal.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "MarkInputCleanButton");
             var restartButton = terminal.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "RestartTerminalRecoveryButton");
             Assert.True(Frames.Until(() => recoveryBar.IsVisible));
 
-            Assert.True(restartButton.Focus());
+            var focusMods = OperatingSystem.IsMacOS()
+                ? RawInputModifiers.Meta
+                : RawInputModifiers.Control | RawInputModifiers.Shift;
+            terminal.FocusTerminal();
             Frames.Pump();
+            Assert.True(terminalView.IsFocused);
+
+            window.KeyPress(Key.R, focusMods, PhysicalKey.R, null);
+            window.KeyRelease(Key.R, focusMods, PhysicalKey.R, null);
+            Frames.Pump();
+            Assert.True(cleanButton.IsFocused);
+
+            window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+            window.KeyRelease(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+            Frames.Pump();
+            Assert.True(restartButton.IsFocused);
+
             window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
 
             Assert.True(Frames.Until(() => !recoveryBar.IsVisible && session.Generation > initialGen && terminal.IsRunning));
             Assert.Null(terminal.PendingInputRecovery);
+            Assert.True(terminalView.IsFocused);
+        }
+        finally
+        {
+            await terminal.CloseAsync();
+            await registry.CloseAllAsync();
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Recovery_focus_gesture_works_with_default_keymap_and_is_inactive_when_bar_is_hidden()
+    {
+        var conn = new ScriptedConnection();
+        var terminal = new TerminalControl
+        {
+            FontSize = 13,
+            Keymap = new DefaultTerminalKeymap(),
+        };
+        var registry = new TerminalSessionRegistry();
+        var window = new Window { Width = 720, Height = 360, Content = terminal };
+        window.Show();
+        terminal.Start(new LaunchSpec("sh", [], null, new Dictionary<string, string>()), conn, registry, "default-keymap-item");
+
+        try
+        {
+            Assert.True(Frames.Until(() => terminal.IsRunning && registry.Find("default-keymap-item") is not null));
+            var session = registry.Find("default-keymap-item")!;
+            var terminalView = terminal.GetVisualDescendants().OfType<TerminalView>().Single();
+            var recoveryBar = terminal.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PendingInputRecoveryBar");
+            var recoveryText = recoveryBar.GetVisualDescendants().OfType<TextBlock>().Single(t => t.FindAncestorOfType<Button>() is null);
+            var cleanButton = terminal.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "MarkInputCleanButton");
+            var restartButton = terminal.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "RestartTerminalRecoveryButton");
+
+            // Normal control: when recovery bar is hidden, Ctrl+Shift+R does not steal focus from TerminalView.
+            Assert.False(recoveryBar.IsVisible);
+            terminal.FocusTerminal();
+            Frames.Pump();
+            Assert.True(terminalView.IsFocused);
+
+            window.KeyPress(Key.R, RawInputModifiers.Control | RawInputModifiers.Shift, PhysicalKey.R, null);
+            window.KeyRelease(Key.R, RawInputModifiers.Control | RawInputModifiers.Shift, PhysicalKey.R, null);
+            Frames.Pump();
+            Assert.True(terminalView.IsFocused);
+            Assert.False(cleanButton.IsFocused);
+
+            // Enter pending recovery state.
+            Assert.True(session.TryBeginCollabSubmission(session.Generation, out var scope));
+            scope!.MarkPasteLanded();
+            scope.Dispose();
+            Assert.True(Frames.Until(() => recoveryBar.IsVisible));
+            Assert.Contains("Ctrl+Shift+R", recoveryText.Text);
+
+            // Plain Ctrl+R and plain Tab remain terminal input while the recovery bar is visible.
+            window.KeyPress(Key.R, RawInputModifiers.Control, PhysicalKey.R, null);
+            window.KeyRelease(Key.R, RawInputModifiers.Control, PhysicalKey.R, null);
+            Assert.True(Frames.Until(() => { lock (conn.Writes) return conn.Writes.Contains("\u0012"); }));
+            Assert.True(terminalView.IsFocused);
+
+            window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+            window.KeyRelease(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+            Assert.True(Frames.Until(() => { lock (conn.Writes) return conn.Writes.Contains("\t"); }));
+            Assert.True(terminalView.IsFocused);
+
+            // Ctrl+Shift+R focuses the primary recovery button without writing to the PTY.
+            int writesBeforeGesture;
+            lock (conn.Writes) writesBeforeGesture = conn.Writes.Count;
+            window.KeyPress(Key.R, RawInputModifiers.Control | RawInputModifiers.Shift, PhysicalKey.R, null);
+            window.KeyRelease(Key.R, RawInputModifiers.Control | RawInputModifiers.Shift, PhysicalKey.R, null);
+            Frames.Pump();
+            Assert.True(cleanButton.IsFocused);
+            lock (conn.Writes) Assert.Equal(writesBeforeGesture, conn.Writes.Count);
+
+            // Tab / Shift+Tab traverse between recovery actions; Enter confirms clean and returns focus.
+            window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+            window.KeyRelease(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+            Frames.Pump();
+            Assert.True(restartButton.IsFocused);
+
+            window.KeyPress(Key.Tab, RawInputModifiers.Shift, PhysicalKey.Tab, null);
+            window.KeyRelease(Key.Tab, RawInputModifiers.Shift, PhysicalKey.Tab, null);
+            Frames.Pump();
+            Assert.True(cleanButton.IsFocused);
+
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            Assert.True(Frames.Until(() => !recoveryBar.IsVisible && session.GetPendingInputRecovery() is null));
+            Assert.True(terminalView.IsFocused);
         }
         finally
         {
