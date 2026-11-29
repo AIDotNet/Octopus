@@ -289,7 +289,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             NotifyTerminalSessionClosed,
             NotifyTerminalSessionRetired,
             NotifyTerminalLinkStopped,
-            NotifyTerminalDeliveryAccepted);
+            NotifyTerminalDeliveryAccepted,
+            ReleaseCollabDelivery);
         _sessions.AddProvider(_terminalProvider);
 
         _server.AttachHandler(this);
@@ -312,6 +313,20 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
     /// <summary>Number of tracked active deliveries in <see cref="CollabDeliveryTracker"/> (diagnostics and tests).</summary>
     internal int TrackedDeliveryCount => _deliveryTracker.TrackedDeliveryCount;
+
+    /// <summary>Number of queued wakeups still waiting for their recipient to finish a turn (diagnostics and tests).</summary>
+    internal int ActiveWakeupCount
+    {
+        get
+        {
+            lock (_ledger.Gate)
+            {
+                var count = 0;
+                foreach (var list in _ledger.ActiveWakeups.Values) count += list.Count;
+                return count;
+            }
+        }
+    }
 
     public bool IsEnabled => _settings.Current.Agents.Collab.Enabled && _server.IsRunning;
 

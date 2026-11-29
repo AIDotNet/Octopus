@@ -2266,6 +2266,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     {
                         keepOwnership = true;
                         _collab.NotifyTurnDeferred(_item.Id, collabTurn);
+                        SetUi(assistantTurn.MarkCollabDeferred);
                     }
                     else
                     {

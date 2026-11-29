@@ -32,6 +32,7 @@ internal sealed class TerminalSessionProvider : ICollabSessionProvider
     private readonly Action<string, IReadOnlySet<string>?, IReadOnlySet<string>?>? _sessionRetired;
     private readonly Action<string, string>? _linkStopped;
     private readonly Action<string, string, string>? _deliveryAccepted;
+    private readonly Action<string, string>? _deliveryConsumed;
     private readonly IDisposable? _signalSub;
     private readonly object _trackGate = new();
     private readonly ConcurrentDictionary<string, byte> _consumedInitialLaunches = new(StringComparer.Ordinal);
@@ -52,7 +53,8 @@ internal sealed class TerminalSessionProvider : ICollabSessionProvider
         Action<string, TerminalSession?>? sessionClosed = null,
         Action<string, IReadOnlySet<string>?, IReadOnlySet<string>?>? sessionRetired = null,
         Action<string, string>? linkStopped = null,
-        Action<string, string, string>? deliveryAccepted = null)
+        Action<string, string, string>? deliveryAccepted = null,
+        Action<string, string>? deliveryConsumed = null)
     {
         _sessions = sessions;
         _index = index;
@@ -67,6 +69,7 @@ internal sealed class TerminalSessionProvider : ICollabSessionProvider
         _sessionRetired = sessionRetired;
         _linkStopped = linkStopped;
         _deliveryAccepted = deliveryAccepted;
+        _deliveryConsumed = deliveryConsumed;
         _signalSub = signals?.Subscribe(null, null, OnSignal);
         if (_terminals is not null)
         {
@@ -328,7 +331,14 @@ internal sealed class TerminalSessionProvider : ICollabSessionProvider
         }
         if (terminal.TakeAnswer(MaxAnswerChars, signal, linkReplaced) is { } answer)
         {
-            _turnEnded(signal.ItemId, answer.Text, new CollabTurnRef(answer.ThreadId, answer.TaskId));
+            if (answer.ExpectsReply)
+            {
+                _turnEnded(signal.ItemId, answer.Text, new CollabTurnRef(answer.ThreadId, answer.TaskId, answer.DeliveryId));
+            }
+            else if (!string.IsNullOrWhiteSpace(answer.DeliveryId))
+            {
+                _deliveryConsumed?.Invoke(signal.ItemId, answer.DeliveryId);
+            }
         }
     }
 

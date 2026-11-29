@@ -5,7 +5,7 @@ using Octopus.Terminal.Avalonia;
 
 namespace Octopus.App.Collab.Sessions;
 
-internal readonly record struct TerminalTurnAnswer(string Text, string? ThreadId, string? TaskId);
+internal readonly record struct TerminalTurnAnswer(string Text, string? ThreadId, string? TaskId, string? DeliveryId, bool ExpectsReply);
 
 /// <summary>
 /// A native terminal (a CLI agent such as Claude Code or Codex, or a shell) as a collaboration peer: prompts are pasted
@@ -489,11 +489,16 @@ internal sealed class TerminalCollabSession(
         }
 
         if (initialConsumed) onInitialTurnConsumed?.Invoke();
-        if (!hasTurn || turn.IsManual || !turn.ExpectReply) return null;
+        if (!hasTurn || turn.IsManual) return null;
+        if (!turn.ExpectReply)
+        {
+            // One-way wakeups are consumed by the turn completing; the provider releases their exact delivery.
+            return new TerminalTurnAnswer("", turn.ThreadId, turn.TaskId, turn.DeliveryId, ExpectsReply: false);
+        }
         var delta = (turn.Baseline < text.Length ? text[turn.Baseline..] : text).Trim();
         if (delta.Length > maxChars) delta = "…\n" + delta[^maxChars..];
         var answer = delta.Length == 0 ? "Terminal session reported turn completion." : delta;
-        return new TerminalTurnAnswer(answer, turn.ThreadId, turn.TaskId);
+        return new TerminalTurnAnswer(answer, turn.ThreadId, turn.TaskId, turn.DeliveryId, ExpectsReply: true);
     }
 
     internal static bool IsSignalValidForLink(TerminalSession current, AgentSignal signal, bool linkReplaced)

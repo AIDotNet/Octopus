@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Octopus.Acp.Protocol;
+using Octopus.Agents.Signals;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui;
 using Octopus.App.Collab;
@@ -143,6 +144,14 @@ public sealed class CollabDeliveryOwnershipTests
 
         public Task DetachConversationAsync(string itemId, CancellationToken ct) => Task.CompletedTask;
         public Task SendPromptAsync(string itemId, string text, CancellationToken ct) => Task.CompletedTask;
+        public List<(string Text, string? DeliveryId)> Prompts { get; } = [];
+
+        public Task SendPromptAsync(string itemId, string text, string? collabDeliveryId, CancellationToken ct)
+        {
+            Prompts.Add((text, collabDeliveryId));
+            return Task.CompletedTask;
+        }
+
         public Task CancelTurnAsync(string itemId, CancellationToken ct)
         {
             Cancels.Add(itemId);
@@ -1664,5 +1673,356 @@ public sealed class CollabDeliveryOwnershipTests
             await tabs.ReleaseAsync(gui.Id);
             projects.RemoveProject(project.Id);
         }
+    }
+
+    [Fact]
+    public void Retirement_handoff_token_outlives_the_cancellation_status_and_ends_when_the_task_reopens()
+    {
+        using var ledger = new CollabLedger(store: null);
+        var task = new CollabTaskRecord
+        {
+            TaskId = "task-retired",
+            CallerItemId = "caller",
+            TargetItemId = "worker",
+            TargetAgentId = "codex",
+            Title = "Retired work",
+            Goal = "Retired work",
+            Isolation = CollabIsolationMode.Shared,
+        };
+        ledger.Add(task);
+
+        ledger.MarkCancelledByCallerTerminalRetirement(task.TaskId, "link-old");
+        ledger.SetTaskStatus(task, CollabTaskStatus.Cancelled, "Cancelled", "The delegating terminal session restarted.");
+
+        Assert.True(ledger.CanReopenFromCallerTerminalRetirement(task.TaskId, "link-new"));
+        Assert.False(ledger.CanReopenFromCallerTerminalRetirement(task.TaskId, "link-old"));
+
+        ledger.SetTaskStatus(task, CollabTaskStatus.Running, "Follow-up accepted");
+
+        Assert.False(ledger.CanReopenFromCallerTerminalRetirement(task.TaskId, "link-new"));
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Remote_one_way_wakeup_is_released_after_the_mirror_finishes_the_wake_turn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (_, caller, _, worker, _, coordinator) = await SetUpPairAsync("octopus-slice5-remote-wake-");
+        coordinator.UnregisterGuiSession(caller.Id);
+
+        var host = new FakeRemoteHost
+        {
+            InitialSnapshot = new AcpSnapshotMessage
+            {
+                ItemId = caller.Id,
+                Sequence = 1,
+                State = AcpStates.Ready,
+                Entries = [],
+            },
+        };
+        using var remote = new RemoteCollabSession(
+            host,
+            "RemoteBox",
+            caller.Id,
+            "claude",
+            caller.Title,
+            "RemoteBox:/repo",
+            parentItemId: null,
+            fresh: false,
+            coordinator,
+            _ => { });
+        coordinator.RegisterGuiSession(remote);
+        await remote.StartAsync(ct);
+
+        var delegated = await coordinator.CallToolAsync(
+            caller.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = worker.Id, ["title"] = "Remote wake", ["goal"] = "Remote wake" },
+            ct);
+        var threadId = Body(delegated)["thread_id"]!.GetValue<string>();
+
+        var reply = await coordinator.CallToolAsync(
+            worker.Id,
+            "reply_thread",
+            new JsonObject { ["thread_id"] = threadId, ["message"] = "Done", ["status"] = "agreed" },
+            ct);
+        Assert.Null(reply["isError"]);
+
+        var wakePrompt = Assert.Single(host.Prompts);
+        host.PushUpdate(
+            caller.Id,
+            AcpStates.Ready,
+            new AcpEntryMessage
+            {
+                Id = "a-wake",
+                Kind = AcpEntryKinds.Assistant,
+                Text = "Acknowledged",
+                IsStreaming = false,
+                Collab = new AcpCollabCorrelationMessage
+                {
+                    ThreadId = threadId,
+                    DeliveryId = wakePrompt.DeliveryId,
+                    ExpectsReply = false,
+                },
+            });
+
+        await WaitUntilAsync(() => coordinator.TrackedDeliveryCount == 0 && coordinator.ActiveWakeupCount == 0, ct);
+
+        Assert.Equal(0, coordinator.TrackedDeliveryCount);
+        Assert.Equal(0, coordinator.ActiveWakeupCount);
+        Assert.False(string.IsNullOrWhiteSpace(wakePrompt.DeliveryId));
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Terminal_one_way_wakeup_is_released_after_the_cli_finishes_the_wake_turn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(Directory.CreateTempSubdirectory("octopus-slice5-terminal-wake-").FullName);
+        var caller = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "CLI Caller", Surface = AgentSurface.Terminal };
+        var worker = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Worker", Surface = AgentSurface.Gui };
+        projects.AddItem(project, caller);
+        projects.AddItem(project, worker, activate: false);
+
+        var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
+        coordinator.RegisterGuiSession(new RecordingBridge(worker.Id, "claude", worker.Title, project.Path));
+
+        var conn = new ControlledTerminalConnection();
+        var registry = AppHost.Get<TerminalSessionRegistry>();
+        registry.GetOrStart(
+            caller.Id,
+            new LaunchSpec("sh", [], project.Path, new Dictionary<string, string>()),
+            new SingleConnectionFactory(conn),
+            new TerminalSize(80, 24, 0, 0),
+            TerminalPalettes.Dark,
+            ColorScheme.Dark,
+            1000,
+            out _);
+
+        try
+        {
+            var delegated = await coordinator.CallToolAsync(
+                caller.Id,
+                "delegate_task",
+                new JsonObject { ["target"] = worker.Id, ["title"] = "CLI wake", ["goal"] = "CLI wake" },
+                ct);
+            var threadId = Body(delegated)["thread_id"]!.GetValue<string>();
+
+            var reply = await coordinator.CallToolAsync(
+                worker.Id,
+                "reply_thread",
+                new JsonObject { ["thread_id"] = threadId, ["message"] = "Done", ["status"] = "agreed" },
+                ct);
+            Assert.Null(reply["isError"]);
+
+            await WaitUntilAsync(
+                () => conn.Written.Any(w => w.Contains("Collab Reply", StringComparison.Ordinal)),
+                ct);
+            await Task.Delay(60, ct);
+            Assert.Equal(1, coordinator.TrackedDeliveryCount);
+            Assert.Equal(1, coordinator.ActiveWakeupCount);
+
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            AppHost.Get<ISignalHub>().Publish(new AgentSignal("codex", "turn-complete", caller.Id, "", now, now, "{}"));
+
+            await WaitUntilAsync(() => coordinator.TrackedDeliveryCount == 0 && coordinator.ActiveWakeupCount == 0, ct);
+
+            Assert.Equal(0, coordinator.TrackedDeliveryCount);
+            Assert.Equal(0, coordinator.ActiveWakeupCount);
+        }
+        finally
+        {
+            await registry.CloseAllAsync();
+            projects.RemoveProject(project.Id);
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Terminal_answer_carries_the_exact_delivery_id_of_its_reserved_turn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var conn = new ControlledTerminalConnection();
+        var registry = new TerminalSessionRegistry();
+        registry.GetOrStart(
+            "term-exact",
+            new LaunchSpec("sh", [], Path.GetTempPath(), new Dictionary<string, string>()),
+            new SingleConnectionFactory(conn),
+            new TerminalSize(80, 24, 0, 0),
+            TerminalPalettes.Dark,
+            ColorScheme.Dark,
+            100,
+            out _);
+
+        try
+        {
+            var bridge = new TerminalCollabSession("term-exact", "codex", "CLI", Path.GetTempPath(), registry, activity: null);
+            var delivered = await bridge.DeliverCollabPromptAsync(
+                new CollabDeliveryRequest("exact delivery goal", "t-exact", "task-exact", "dlv-exact", ExpectReply: true),
+                ct);
+            Assert.True(delivered);
+
+            conn.Emit("the exact answer\r\n");
+            await Task.Delay(60, ct);
+
+            var answer = bridge.TakeAnswer(4000);
+            Assert.NotNull(answer);
+            Assert.Equal("dlv-exact", answer!.Value.DeliveryId);
+            Assert.Equal("t-exact", answer.Value.ThreadId);
+            Assert.Equal("task-exact", answer.Value.TaskId);
+        }
+        finally
+        {
+            await registry.CloseAllAsync();
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Remote_host_publishes_deferred_correlation_when_a_child_delegation_outlives_the_turn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(Directory.CreateTempSubdirectory("octopus-slice5-deferred-push-").FullName);
+        var caller = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Caller", Surface = AgentSurface.Gui };
+        var mirror = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Remote Mirror", Surface = AgentSurface.Gui };
+        var hostGui = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Host GUI", Surface = AgentSurface.Gui };
+        var child = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Child", Surface = AgentSurface.Gui };
+        projects.AddItem(project, caller);
+        projects.AddItem(project, mirror, activate: false);
+        projects.AddItem(project, hostGui, activate: false);
+        projects.AddItem(project, child, activate: false);
+
+        var tabs = AppHost.Get<ITabContentRegistry>();
+        var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
+        coordinator.RegisterGuiSession(new RecordingBridge(caller.Id, "claude", caller.Title, project.Path));
+        coordinator.RegisterGuiSession(new RecordingBridge(child.Id, "codex", child.Title, project.Path));
+
+        var manualStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var manualGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+        factory.ConfigureNext = fake =>
+        {
+            factory.ConfigureNext = null;
+            fake.PromptHandler = async (session, text, _, _) =>
+            {
+                if (text == "hold")
+                {
+                    manualStarted.TrySetResult();
+                    return await manualGate.Task;
+                }
+                if (text.Contains("coordinate child", StringComparison.Ordinal))
+                {
+                    var childRes = await coordinator.CallToolAsync(
+                        hostGui.Id,
+                        "delegate_task",
+                        new JsonObject { ["target"] = child.Id, ["goal"] = "child work" },
+                        CancellationToken.None);
+                    Assert.Null(childRes["isError"]);
+                }
+                session.Emit(new AcpTextDeltaEvent("assistant", "coordination underway", null));
+                return new AcpPromptResult { StopReason = "end_turn" };
+            };
+        };
+
+        var vm = Assert.IsType<AgentGuiTabViewModel>(tabs.GetOrCreate(project, hostGui).DataContext);
+        await vm.ConnectAsync();
+        Frames.Pump();
+
+        vm.InputText = "hold";
+        var manualTurn = vm.SendPromptAsync();
+        await manualStarted.Task.WaitAsync(TimeSpan.FromSeconds(4), ct);
+
+        var conversations = new HostConversations(tabs);
+        var wire = new InProcessHostConversationsWire(project, hostGui, conversations);
+        using var remote = new RemoteCollabSession(
+            wire,
+            "deferred-host",
+            mirror.Id,
+            "claude",
+            mirror.Title,
+            project.Path,
+            caller.Id,
+            fresh: false,
+            coordinator,
+            _ => { });
+        coordinator.RegisterGuiSession(remote);
+        await remote.StartAsync(ct);
+
+        try
+        {
+            var delegated = await coordinator.CallToolAsync(
+                caller.Id,
+                "delegate_task",
+                new JsonObject { ["target"] = mirror.Id, ["goal"] = "coordinate child" },
+                ct);
+            Assert.True(delegated["isError"] is null, delegated["content"]?[0]?["text"]?.GetValue<string>());
+            var taskId = Body(delegated)["task_id"]!.GetValue<string>();
+
+            manualGate.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+            await manualTurn.WaitAsync(TimeSpan.FromSeconds(4), ct);
+
+            await WaitUntilAsync(
+                () =>
+                {
+                    lock (wire.ObservedUpserts)
+                    {
+                        return wire.ObservedUpserts.Any(e =>
+                            e.Kind == AcpEntryKinds.Assistant
+                            && !e.IsStreaming
+                            && e.Text == "coordination underway"
+                            && e.Collab?.Deferred == true);
+                    }
+                },
+                ct);
+
+            List<AcpEntryMessage> upserts;
+            lock (wire.ObservedUpserts)
+            {
+                upserts = [.. wire.ObservedUpserts];
+            }
+            var final = Assert.Single(
+                upserts.Where(e => e.Kind == AcpEntryKinds.Assistant && e.Text == "coordination underway")
+                    .GroupBy(e => e.Id).Select(g => g.Last()));
+            Assert.NotNull(final.Collab);
+            Assert.True(final.Collab!.Deferred);
+            Assert.Equal(CollabTaskStatus.Running, coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == taskId).Status);
+        }
+        finally
+        {
+            manualGate.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+            wire.Attachment?.Dispose();
+            conversations.Dispose();
+            await tabs.ReleaseAsync(hostGui.Id);
+            projects.RemoveProject(project.Id);
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Reply_thread_documents_every_delivery_variant_it_returns()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (_, parent, _, worker, _, coordinator) = await SetUpPairAsync("octopus-slice5-reply-variants-");
+        var settings = AppHost.Get<Octopus.Storage.ISettingsStore>();
+        settings.Update(s => s.Agents.Collab.AutoWakeupCaller = false);
+
+        var delegated = await coordinator.CallToolAsync(
+            parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = worker.Id, ["title"] = "Skipped wake", ["goal"] = "Skipped wake" },
+            ct);
+        var threadId = Body(delegated)["thread_id"]!.GetValue<string>();
+
+        var reply = await coordinator.CallToolAsync(
+            worker.Id,
+            "reply_thread",
+            new JsonObject { ["thread_id"] = threadId, ["message"] = "Done", ["status"] = "agreed" },
+            ct);
+        var body = Body(reply);
+        Assert.Equal("skipped", body["delivery"]?.GetValue<string>());
+
+        var description = new Octopus.App.Collab.Tools.ReplyThreadTool().Description;
+        foreach (var variant in new[] { "delivered", "delivered_via_await", "failed", "skipped" })
+        {
+            Assert.Contains($"'{variant}'", description, StringComparison.Ordinal);
+        }
+        Assert.DoesNotContain("await_events_signaled", description, StringComparison.Ordinal);
     }
 }

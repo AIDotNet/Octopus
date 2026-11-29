@@ -297,7 +297,8 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
         }
         try
         {
-            await _host.SendPromptAsync(ItemId, request.PromptText, request.ExpectReply ? request.DeliveryId : null, cancellationToken).ConfigureAwait(false);
+            // The delivery id travels with one-way wakeups too, so the mirror can release the exact delivery it consumed.
+            await _host.SendPromptAsync(ItemId, request.PromptText, request.DeliveryId, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception e) when (e is IOException or RemoteException or InvalidOperationException or ObjectDisposedException)
         {
@@ -817,6 +818,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
         List<RemoteTurnOutcome> outcomes = [];
         List<AcpEntryMessage> raise = [];
         List<string> clear = [];
+        List<string> consumedOneWayDeliveries = [];
 
         lock (_gate)
         {
@@ -864,7 +866,15 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
                 bool outcomeDeferred;
                 if (correlation is { } resolved)
                 {
-                    if (!resolved.ExpectsReply) continue;
+                    if (!resolved.ExpectsReply)
+                    {
+                        // A one-way wakeup is consumed by this finished turn; release it outside the lock below.
+                        if (!string.IsNullOrWhiteSpace(resolved.DeliveryId))
+                        {
+                            consumedOneWayDeliveries.Add(resolved.DeliveryId);
+                        }
+                        continue;
+                    }
                     if (_freshLaunchPending && MatchesInitialLaunch(resolved.ThreadId, resolved.TaskId, resolved.DeliveryId))
                     {
                         _freshLaunchPending = false;
@@ -978,6 +988,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
         }
 
         foreach (var id in clear) _coordinator.ClearChildApproval(ItemId, id);
+        foreach (var deliveryId in consumedOneWayDeliveries) _coordinator.ReleaseCollabDelivery(ItemId, deliveryId);
         foreach (var entry in raise) RaiseApproval(entry);
         foreach (var outcome in outcomes)
         {

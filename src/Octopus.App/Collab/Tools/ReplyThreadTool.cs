@@ -9,8 +9,10 @@ public sealed class ReplyThreadTool : ICollabTool
 
     public string Description =>
         "Reply explicitly to an active cross-session collaboration thread. Records the reply ('recorded': true) and reports wakeup delivery separately in 'delivery' "
-        + "('delivered', 'await_events_signaled', 'await_events_consumed', 'wakeup_disabled', 'no_recipient', or 'failed'). 'delivered_to' is included only when a wakeup prompt is accepted; "
-        + "otherwise 'recipient_session_id' (when applicable), 'delivery_error' (on failure), and 'note' report status (do not resend a duplicate).";
+        + "('delivered', 'delivered_via_await', 'failed', or 'skipped'). 'delivered' means the recipient accepted a wakeup prompt; 'delivered_via_await' means it was already "
+        + "blocked in await_events and received the reply inline; 'failed' means no wakeup prompt could be accepted; 'skipped' means no wakeup was attempted or policy "
+        + "disabled it. 'delivered_to' is included only when a wakeup prompt is accepted; otherwise 'recipient_session_id' (when applicable), 'delivery_error' (on failure), "
+        + "and 'note' report status (do not resend a duplicate).";
 
     public JsonObject InputSchema => new()
     {

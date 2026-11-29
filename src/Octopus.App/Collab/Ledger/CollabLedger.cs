@@ -394,7 +394,12 @@ internal sealed class CollabLedger : IDisposable
     {
         var wasFinished = task.IsFinished;
         task.Status = status;
-        _terminalCallerRetiredLinkByTask.Remove(task.TaskId);
+        // The retirement handoff must outlive the cancellation it triggers: a successor terminal link may still
+        // accept work queued for the retired one. Only a transition back out of a terminal state ends the window.
+        if (wasFinished && !task.IsFinished)
+        {
+            _terminalCallerRetiredLinkByTask.Remove(task.TaskId);
+        }
         if (activity is not null) task.LatestActivity = activity;
         if (result is not null) task.ResultSummary = result;
         task.CompletedAt = task.IsFinished ? DateTimeOffset.UtcNow : null;
