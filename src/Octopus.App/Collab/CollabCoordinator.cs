@@ -783,6 +783,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 return true;
             }
+            if (_ledger.HasUnfinishedDeferredTurnChild(turn))
+            {
+                return true;
+            }
             if (!string.IsNullOrWhiteSpace(turn.ThreadId))
             {
                 var pending = _ledger.FindPendingForDelivery(itemId, turn.ThreadId, turn.TaskId, turn.DeliveryId);
@@ -801,6 +805,23 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         lock (_ledger.Gate)
         {
             _ledger.MarkPendingDeferred(itemId, turn.ThreadId, turn.TaskId, turn.DeliveryId);
+        }
+    }
+
+    /// <summary>Asks the host turn's own session to publish its final answer once its last child task finished.</summary>
+    private void FlushReadyDeferredTurns()
+    {
+        List<DeferredTurnOwner> ready;
+        lock (_ledger.Gate)
+        {
+            ready = _ledger.TakeReadyDeferredTurns();
+        }
+        foreach (var owner in ready)
+        {
+            if (_sessions.Find(owner.CallerItemId) is { } bridge)
+            {
+                bridge.NotifyDeferredTurnReady(owner.Turn);
+            }
         }
     }
 
@@ -854,7 +875,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
         if (pending.ReopenCompletedTask && pending.TaskId is { Length: > 0 } reopenTaskId
             && _ledger.Tasks.TryGetValue(reopenTaskId, out var taskToReopen)
-            && taskToReopen.Status == CollabTaskStatus.Completed)
+            && CanReopenSettledTask(taskToReopen, pending))
         {
             _ledger.SetTaskStatus(taskToReopen, CollabTaskStatus.Running, "Follow-up accepted");
         }
@@ -862,7 +883,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             foreach (var t in _ledger.Tasks.Values)
             {
-                if (t.ThreadId == reopenThreadId && t.TargetItemId == targetItemId && t.Status == CollabTaskStatus.Completed)
+                if (t.ThreadId == reopenThreadId && t.TargetItemId == targetItemId && CanReopenSettledTask(t, pending))
                 {
                     _ledger.SetTaskStatus(t, CollabTaskStatus.Running, "Follow-up accepted");
                 }
@@ -878,6 +899,12 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
         return true;
     }
+
+    /// <summary>A follow-up reopens a completed task, or one its caller's terminal retirement cancelled for a successor link.</summary>
+    private bool CanReopenSettledTask(CollabTaskRecord task, PendingExpectation pending) =>
+        task.Status == CollabTaskStatus.Completed
+        || (task.Status == CollabTaskStatus.Cancelled
+            && _ledger.CanReopenFromCallerTerminalRetirement(task.TaskId, pending.CallerTerminalLinkId));
 
     private bool IsStaleUnacceptedDeliveryLocked(
         string targetItemId,
@@ -2021,6 +2048,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var callerLabel = isDirectUserRelay ? $"User (via {FormatCallerLabel(callerItem)})" : FormatCallerLabel(callerItem);
         var targetLabel = FormatCallerLabel(targetItem);
         var defaultMaxHops = _policy.DefaultMaxHops;
+        var callerTerminalLinkId = _terminalSessions?.Find(callerItemId)?.CurrentLinkId;
 
         CollabThreadRecord thread;
         int round;
@@ -2075,7 +2103,12 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
             foreach (var task in _ledger.Tasks.Values)
             {
-                if (task.ThreadId == thread.ThreadId && task.TargetItemId == targetItemId && task.Status == CollabTaskStatus.Completed)
+                if (task.ThreadId != thread.ThreadId || task.TargetItemId != targetItemId) continue;
+                // A successor terminal link may take over work its predecessor's retirement cancelled; a user
+                // cancellation has no retirement marker and stays final.
+                if (task.Status == CollabTaskStatus.Completed
+                    || (task.Status == CollabTaskStatus.Cancelled
+                        && _ledger.CanReopenFromCallerTerminalRetirement(task.TaskId, callerTerminalLinkId)))
                 {
                     reopenCompletedTask = true;
                     break;
@@ -2199,6 +2232,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     !w.IsCancelled && w.CallerItemId == recipientId && w.Matches(threadId, taskIds));
             }
         }
+        FlushReadyDeferredTurns();
 
         if (!string.IsNullOrWhiteSpace(settledDeliveryId))
         {
@@ -2332,6 +2366,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     _ledger.SetTaskStatus(task, CollabTaskStatus.Completed, "Completed", summary);
                 }
             }
+            FlushReadyDeferredTurns();
             _ledger.SignalWaiters();
             RaiseChangedForItems(CollabChangeKind.Topology, pending.CallerItemId, itemId);
         }
@@ -2593,6 +2628,9 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             _ledger.SetExternalTurnOwner(childTaskId, callerActiveTurn.ExternalTurnKey);
         }
+
+        // The parent task may exist only on the origin computer; the child still belongs to this host turn.
+        _ledger.SetDeferredTurnOwner(childTaskId, callerItemId, callerActiveTurn);
 
         if (!string.IsNullOrWhiteSpace(callerActiveTurn.TaskId)
             && _ledger.Tasks.TryGetValue(callerActiveTurn.TaskId, out var explicitParent)
@@ -3135,6 +3173,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             _deliveryTracker.UntrackDeliveries(_sessions.Find(targetItemId), removedDeliveryIds);
         }
 
+        FlushReadyDeferredTurns();
         _ledger.SignalWaiters();
         var affectedItems = new HashSet<string>(StringComparer.Ordinal) { targetItemId };
         foreach (var n in notify) affectedItems.Add(n.CallerId);
@@ -3258,6 +3297,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             }
         }
 
+        FlushReadyDeferredTurns();
         return new CancelTreeResult(count, unstoppedLegacyHosts);
     }
 

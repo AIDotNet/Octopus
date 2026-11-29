@@ -33,6 +33,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
     private readonly List<TrackedDelivery> _trackedDeliveries = [];
     private readonly HashSet<string> _bubbled = new(StringComparer.Ordinal);
     private readonly HashSet<string> _reportedAssistantIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _deferredAssistantIds = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _disposeCts = new();
     private long _sequence;
     private long _deliveryEpoch;
@@ -454,6 +455,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
         {
             _entries.RemoveAll(e => e.Id == id);
             _reportedAssistantIds.Remove(id);
+            _deferredAssistantIds.Remove(id);
         }
         foreach (var entry in update.Upserts)
         {
@@ -541,10 +543,11 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
 
     private void PruneReportedAssistantsToLiveEntriesLocked()
     {
-        if (_reportedAssistantIds.Count == 0) return;
+        if (_reportedAssistantIds.Count == 0 && _deferredAssistantIds.Count == 0) return;
         if (_entries.Count == 0)
         {
             _reportedAssistantIds.Clear();
+            _deferredAssistantIds.Clear();
             return;
         }
         var liveIds = new HashSet<string>(StringComparer.Ordinal);
@@ -553,6 +556,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
             if (entry.Kind == AcpEntryKinds.Assistant) liveIds.Add(entry.Id);
         }
         _reportedAssistantIds.IntersectWith(liveIds);
+        _deferredAssistantIds.IntersectWith(liveIds);
     }
 
     private void TrimRetainedEntriesLocked()
@@ -569,7 +573,11 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
                 continue;
             }
             _entries.RemoveAt(index);
-            if (entry.Kind == AcpEntryKinds.Assistant) _reportedAssistantIds.Remove(entry.Id);
+            if (entry.Kind == AcpEntryKinds.Assistant)
+            {
+                _reportedAssistantIds.Remove(entry.Id);
+                _deferredAssistantIds.Remove(entry.Id);
+            }
             excess--;
         }
     }
@@ -602,16 +610,17 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
         {
             var entry = _entries[i];
             if (entry.Kind != AcpEntryKinds.Assistant) continue;
-            if (preserveTrackedDeliveries && _trackedDeliveries.Count > 0)
+            var userIndex = FindPrecedingUserIndexLocked(i);
+            var userEntry = userIndex >= 0 ? _entries[userIndex] : null;
+            var resolved = ResolveEntryCorrelation(entry, userEntry);
+            if (preserveTrackedDeliveries && _trackedDeliveries.Count > 0
+                && resolved is { ExpectsReply: true } tracked
+                && _trackedDeliveries.Any(t => MatchesTrackedDelivery(t, tracked.ThreadId, tracked.TaskId, tracked.DeliveryId)))
             {
-                var userIndex = FindPrecedingUserIndexLocked(i);
-                var userEntry = userIndex >= 0 ? _entries[userIndex] : null;
-                if (ResolveEntryCorrelation(entry, userEntry) is { ExpectsReply: true } resolved
-                    && _trackedDeliveries.Any(t => MatchesTrackedDelivery(t, resolved.ThreadId, resolved.TaskId, resolved.DeliveryId)))
-                {
-                    continue;
-                }
+                continue;
             }
+            // A deferred historical turn still owes its final answer, so it must stay visible to Evaluate.
+            if (resolved is { ExpectsReply: true, Deferred: true }) continue;
             _reportedAssistantIds.Add(entry.Id);
         }
     }
@@ -857,7 +866,16 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
                 }
                 if (_state != AcpStates.Ready && !hasLaterUser) continue;
 
-                _reportedAssistantIds.Add(finished.Id);
+                // A deferred turn is not final yet: keep it un-reported so its later Deferred=false update can settle it.
+                if (correlation is { ExpectsReply: true, Deferred: true })
+                {
+                    if (!_deferredAssistantIds.Add(finished.Id)) continue;
+                }
+                else
+                {
+                    _deferredAssistantIds.Remove(finished.Id);
+                    _reportedAssistantIds.Add(finished.Id);
+                }
 
                 string? outcomeThreadId;
                 string? outcomeTaskId;
@@ -930,6 +948,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
             {
                 _freshLaunchPending = false;
                 _trackedDeliveries.Clear();
+                _deferredAssistantIds.Clear();
                 MarkPreExistingAssistantsSeenLocked(preserveTrackedDeliveries: false);
             }
             else if (_state == AcpStates.Ready

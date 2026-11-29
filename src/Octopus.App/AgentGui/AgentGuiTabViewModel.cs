@@ -461,6 +461,22 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     CollabTurnRef? ICollabSessionBridge.ActiveCollabTurn => Volatile.Read(ref _isTurnActive) ? Volatile.Read(ref _activeCollabTurn) : null;
     bool ICollabSessionBridge.SupportsExactDeliveryWithdrawal => true;
 
+    void ICollabSessionBridge.NotifyDeferredTurnReady(CollabTurnRef turn) => SetUi(() =>
+    {
+        foreach (var item in Timeline.OfType<AssistantTurnItem>())
+        {
+            var correlation = item.CollabCorrelation;
+            if (correlation is not { Deferred: true }) continue;
+            if (!CollabDeliveryTracker.MatchesIdentity(
+                    correlation.ThreadId, correlation.TaskId, correlation.DeliveryId,
+                    turn.ThreadId, turn.TaskId, turn.DeliveryId))
+            {
+                continue;
+            }
+            item.SetCollabDeferred(false);
+        }
+    });
+
     private string? _activeOperationId;
     private readonly List<AgentGuiPendingApproval> _pendingApprovals = [];
 
@@ -2266,7 +2282,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     {
                         keepOwnership = true;
                         _collab.NotifyTurnDeferred(_item.Id, collabTurn);
-                        SetUi(assistantTurn.MarkCollabDeferred);
+                        SetUi(() => assistantTurn.SetCollabDeferred(true));
                     }
                     else
                     {

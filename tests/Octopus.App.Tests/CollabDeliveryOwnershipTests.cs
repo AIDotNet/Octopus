@@ -1897,6 +1897,7 @@ public sealed class CollabDeliveryOwnershipTests
 
         var manualStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var manualGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? childThreadId = null;
         var factory = AppHost.Get<FakeAcpSessionFactory>();
         factory.ConfigureNext = fake =>
         {
@@ -1916,8 +1917,13 @@ public sealed class CollabDeliveryOwnershipTests
                         new JsonObject { ["target"] = child.Id, ["goal"] = "child work" },
                         CancellationToken.None);
                     Assert.Null(childRes["isError"]);
+                    childThreadId = Body(childRes)["thread_id"]!.GetValue<string>();
+                    session.Emit(new AcpTextDeltaEvent("assistant", "coordination underway", null));
                 }
-                session.Emit(new AcpTextDeltaEvent("assistant", "coordination underway", null));
+                else
+                {
+                    session.Emit(new AcpTextDeltaEvent("assistant", "child result acknowledged", null));
+                }
                 return new AcpPromptResult { StopReason = "end_turn" };
             };
         };
@@ -1984,6 +1990,22 @@ public sealed class CollabDeliveryOwnershipTests
             Assert.NotNull(final.Collab);
             Assert.True(final.Collab!.Deferred);
             Assert.Equal(CollabTaskStatus.Running, coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == taskId).Status);
+
+            Assert.NotNull(childThreadId);
+            var childReply = await coordinator.CallToolAsync(
+                child.Id,
+                "reply_thread",
+                new JsonObject { ["thread_id"] = childThreadId, ["message"] = "child done", ["status"] = "agreed" },
+                ct);
+            Assert.Null(childReply["isError"]);
+
+            await WaitUntilAsync(
+                () => coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == taskId).Status == CollabTaskStatus.Completed,
+                ct);
+
+            var settled = coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == taskId);
+            Assert.Equal(CollabTaskStatus.Completed, settled.Status);
+            Assert.Equal("coordination underway", settled.ResultSummary);
         }
         finally
         {
@@ -2024,5 +2046,203 @@ public sealed class CollabDeliveryOwnershipTests
             Assert.Contains($"'{variant}'", description, StringComparison.Ordinal);
         }
         Assert.DoesNotContain("await_events_signaled", description, StringComparison.Ordinal);
+        Assert.Contains("await_events waiter", description, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Retired_terminal_caller_successor_restores_its_task_and_explicit_cancellation_stays_final()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(Directory.CreateTempSubdirectory("octopus-slice5-terminal-handoff-").FullName);
+        var caller = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "CLI Caller", Surface = AgentSurface.Terminal };
+        var worker = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Worker", Surface = AgentSurface.Gui };
+        projects.AddItem(project, caller);
+        projects.AddItem(project, worker, activate: false);
+
+        var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
+        coordinator.RegisterGuiSession(new RecordingBridge(worker.Id, "claude", worker.Title, project.Path));
+
+        var registry = AppHost.Get<TerminalSessionRegistry>();
+        var terminal = registry.GetOrStart(
+            caller.Id,
+            new LaunchSpec("sh", [], project.Path, new Dictionary<string, string>()),
+            new RecordingConnectionFactory(new ControlledTerminalConnection(), new ControlledTerminalConnection()),
+            new TerminalSize(80, 24, 0, 0),
+            TerminalPalettes.Dark,
+            ColorScheme.Dark,
+            1000,
+            out _);
+
+        try
+        {
+            var retired = Body(await coordinator.CallToolAsync(
+                caller.Id,
+                "delegate_task",
+                new JsonObject { ["target"] = worker.Id, ["title"] = "Retired work", ["goal"] = "Retired work" },
+                ct));
+            var retiredTaskId = retired["task_id"]!.GetValue<string>();
+            var retiredThreadId = retired["thread_id"]!.GetValue<string>();
+
+            var explicitTask = Body(await coordinator.CallToolAsync(
+                caller.Id,
+                "delegate_task",
+                new JsonObject { ["target"] = worker.Id, ["title"] = "Explicit", ["goal"] = "Explicit" },
+                ct));
+            var explicitTaskId = explicitTask["task_id"]!.GetValue<string>();
+            var explicitThreadId = explicitTask["thread_id"]!.GetValue<string>();
+            Assert.Null((await coordinator.CallToolAsync(
+                caller.Id, "cancel_task", new JsonObject { ["task_id"] = explicitTaskId }, ct))["isError"]);
+
+            var previousLink = terminal.CurrentLinkId;
+            await terminal.RestartAsync();
+            Assert.NotEqual(previousLink, terminal.CurrentLinkId);
+
+            CollabTaskStatus Status(string id) => coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == id).Status;
+            await WaitUntilAsync(() => Status(retiredTaskId) == CollabTaskStatus.Cancelled, ct);
+            Assert.Equal(CollabTaskStatus.Cancelled, Status(retiredTaskId));
+
+            var explicitSend = await coordinator.CallToolAsync(
+                caller.Id,
+                "send_message",
+                new JsonObject { ["target_session_id"] = worker.Id, ["message"] = "resume explicit", ["thread_id"] = explicitThreadId },
+                ct);
+            Assert.Equal("delivered", Body(explicitSend)["status"]!.GetValue<string>());
+            Assert.Equal(CollabTaskStatus.Cancelled, Status(explicitTaskId));
+
+            var retiredSend = await coordinator.CallToolAsync(
+                caller.Id,
+                "send_message",
+                new JsonObject { ["target_session_id"] = worker.Id, ["message"] = "resume retired", ["thread_id"] = retiredThreadId },
+                ct);
+            Assert.Equal("delivered", Body(retiredSend)["status"]!.GetValue<string>());
+            await WaitUntilAsync(() => Status(retiredTaskId) == CollabTaskStatus.Running, ct);
+
+            Assert.Equal(CollabTaskStatus.Running, Status(retiredTaskId));
+            Assert.Equal(CollabTaskStatus.Cancelled, Status(explicitTaskId));
+        }
+        finally
+        {
+            await registry.CloseAllAsync();
+            projects.RemoveProject(project.Id);
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Foreign_parent_host_turn_stays_deferred_until_its_local_child_finishes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(Directory.CreateTempSubdirectory("octopus-slice5-foreign-deferred-").FullName);
+        var hostGui = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Host GUI", Surface = AgentSurface.Gui };
+        var child = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Child", Surface = AgentSurface.Gui };
+        projects.AddItem(project, hostGui);
+        projects.AddItem(project, child, activate: false);
+
+        var tabs = AppHost.Get<ITabContentRegistry>();
+        var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
+        coordinator.RegisterGuiSession(new RecordingBridge(child.Id, "codex", child.Title, project.Path));
+
+        var manualStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var manualGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? childThreadId = null;
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+        factory.ConfigureNext = fake =>
+        {
+            factory.ConfigureNext = null;
+            fake.PromptHandler = async (session, text, _, _) =>
+            {
+                if (text == "hold")
+                {
+                    manualStarted.TrySetResult();
+                    return await manualGate.Task;
+                }
+                if (text.Contains("coordinate child", StringComparison.Ordinal))
+                {
+                    var childRes = await coordinator.CallToolAsync(
+                        hostGui.Id,
+                        "delegate_task",
+                        new JsonObject { ["target"] = child.Id, ["goal"] = "child work" },
+                        CancellationToken.None);
+                    Assert.Null(childRes["isError"]);
+                    childThreadId = Body(childRes)["thread_id"]!.GetValue<string>();
+                    session.Emit(new AcpTextDeltaEvent("assistant", "coordination underway", null));
+                }
+                else
+                {
+                    session.Emit(new AcpTextDeltaEvent("assistant", "child result acknowledged", null));
+                }
+                return new AcpPromptResult { StopReason = "end_turn" };
+            };
+        };
+
+        var vm = Assert.IsType<AgentGuiTabViewModel>(tabs.GetOrCreate(project, hostGui).DataContext);
+        await vm.ConnectAsync();
+        Frames.Pump();
+
+        vm.InputText = "hold";
+        var manualTurn = vm.SendPromptAsync();
+        await manualStarted.Task.WaitAsync(TimeSpan.FromSeconds(4), ct);
+
+        var observed = new List<AcpEntryMessage>();
+        var conversations = new HostConversations(tabs);
+        using var attachment = conversations.Attach(project, hostGui, update =>
+        {
+            lock (observed) observed.AddRange(update.Upserts);
+        });
+        try
+        {
+            var envelope = CollabEnvelope.Message("foreign-thread", "other computer", 1, 6,
+                CollabEnvelope.TaskBody("foreign-parent", "coordinate child", []), true, toRemote: true);
+            await conversations.PromptAsync(project, hostGui, envelope, [], collabDeliveryId: "foreign-delivery");
+            manualGate.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+            await manualTurn.WaitAsync(TimeSpan.FromSeconds(4), ct);
+            Assert.Contains(coordinator.GetTasksForItem(hostGui.Id), t => t.Goal == "child work" && t.Status == CollabTaskStatus.Running);
+
+            using var during = conversations.Attach(project, hostGui, _ => { });
+            var deferred = Assert.Single(
+                during.Snapshot.Entries.Where(e => e.Kind == AcpEntryKinds.Assistant && e.Text == "coordination underway")
+                    .GroupBy(e => e.Id).Select(g => g.Last()));
+            Assert.False(deferred.IsStreaming);
+            Assert.Equal("foreign-delivery", deferred.Collab!.DeliveryId);
+            Assert.True(deferred.Collab.ExpectsReply);
+            Assert.True(deferred.Collab.Deferred);
+
+            Assert.NotNull(childThreadId);
+            var childReply = await coordinator.CallToolAsync(
+                child.Id,
+                "reply_thread",
+                new JsonObject { ["thread_id"] = childThreadId, ["message"] = "child done", ["status"] = "agreed" },
+                ct);
+            Assert.Null(childReply["isError"]);
+
+            await WaitUntilAsync(
+                () =>
+                {
+                    lock (observed)
+                    {
+                        return observed.Any(e =>
+                            e.Kind == AcpEntryKinds.Assistant
+                            && e.Text == "coordination underway"
+                            && e.Collab?.Deferred == false);
+                    }
+                },
+                ct);
+
+            using var after = conversations.Attach(project, hostGui, _ => { });
+            var final = Assert.Single(
+                after.Snapshot.Entries.Where(e => e.Kind == AcpEntryKinds.Assistant && e.Text == "coordination underway")
+                    .GroupBy(e => e.Id).Select(g => g.Last()));
+            Assert.False(final.Collab!.Deferred);
+            Assert.Equal("foreign-delivery", final.Collab.DeliveryId);
+        }
+        finally
+        {
+            manualGate.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+            attachment.Dispose();
+            conversations.Dispose();
+            await tabs.ReleaseAsync(hostGui.Id);
+            projects.RemoveProject(project.Id);
+        }
     }
 }

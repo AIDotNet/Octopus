@@ -202,6 +202,9 @@ public interface ICollabSessionBridge
     /// <summary>True when a bridge without active-turn tracking may safely infer delegation ownership from the head pending task.</summary>
     bool CanInferPendingOwnership => true;
 
+    /// <summary>Called when the last child task that deferred a finished turn is done, so mirrors can receive its answer.</summary>
+    void NotifyDeferredTurnReady(CollabTurnRef turn) { }
+
     /// <summary>True while a turn is actively running on this bridge (when <see cref="TracksActiveTurn"/> is true).</summary>
     bool HasActiveTurn => false;
 

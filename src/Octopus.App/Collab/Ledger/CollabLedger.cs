@@ -41,6 +41,9 @@ internal sealed class PendingExpectation(
     public string? OwningTerminalLinkId { get; set; }
 }
 
+/// <summary>A child task delegated during a turn whose parent task lives only on another computer.</summary>
+internal sealed record DeferredTurnOwner(string CallerItemId, CollabTurnRef Turn);
+
 /// <summary>An active reply wakeup delivery tracked by its delivery id and triggering ledger sequence.</summary>
 internal sealed class QueuedWakeup(
     string deliveryId,
@@ -118,6 +121,8 @@ internal sealed class CollabLedger : IDisposable
 
     private readonly Dictionary<string, string> _parentTaskByChildTask = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _externalTurnByChildTask = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DeferredTurnOwner> _deferredTurnByChildTask = new(StringComparer.Ordinal);
+    private List<DeferredTurnOwner>? _readyDeferredTurns;
     private readonly Dictionary<string, string> _callerTerminalLinkByTask = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _terminalCallerRetiredLinkByTask = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _taskOwnershipEpoch = new(StringComparer.Ordinal);
@@ -192,6 +197,7 @@ internal sealed class CollabLedger : IDisposable
         _parentTaskByChildTask.Remove(taskId);
         _externalTurnByChildTask.Remove(taskId);
         _callerTerminalLinkByTask.Remove(taskId);
+        PruneDeferredTurnOwnerLocked(taskId);
         _terminalCallerRetiredLinkByTask.Remove(taskId);
         _taskOwnershipEpoch.Remove(taskId);
         _taskOwningDelivery.Remove(taskId);
@@ -462,6 +468,54 @@ internal sealed class CollabLedger : IDisposable
         return false;
     }
 
+    /// <summary>
+    /// Remembers that <paramref name="childTaskId"/> was delegated during <paramref name="turn"/>, so the host turn stays
+    /// deferred when the parent task exists only on the origin computer.
+    /// </summary>
+    public void SetDeferredTurnOwner(string childTaskId, string callerItemId, CollabTurnRef turn)
+    {
+        if (string.IsNullOrWhiteSpace(childTaskId) || string.IsNullOrWhiteSpace(callerItemId) || !turn.HasIdentity) return;
+        _deferredTurnByChildTask[childTaskId] = new DeferredTurnOwner(callerItemId, turn);
+    }
+
+    public bool HasUnfinishedDeferredTurnChild(CollabTurnRef turn)
+    {
+        foreach (var (childId, owner) in _deferredTurnByChildTask)
+        {
+            if (MatchesTurn(owner.Turn, turn)
+                && Tasks.TryGetValue(childId, out var child)
+                && !child.IsFinished)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Turns whose last unfinished child finished since the previous call; the caller tells their bridges to publish the final answer.</summary>
+    public List<DeferredTurnOwner> TakeReadyDeferredTurns()
+    {
+        var ready = _readyDeferredTurns;
+        _readyDeferredTurns = null;
+        return ready ?? [];
+    }
+
+    private static bool MatchesTurn(CollabTurnRef candidate, CollabTurnRef target)
+    {
+        if (!string.IsNullOrWhiteSpace(candidate.DeliveryId) || !string.IsNullOrWhiteSpace(target.DeliveryId))
+        {
+            return !string.IsNullOrWhiteSpace(candidate.DeliveryId)
+                && string.Equals(candidate.DeliveryId, target.DeliveryId, StringComparison.Ordinal);
+        }
+        if (!string.IsNullOrWhiteSpace(candidate.TaskId) || !string.IsNullOrWhiteSpace(target.TaskId))
+        {
+            return !string.IsNullOrWhiteSpace(candidate.TaskId)
+                && string.Equals(candidate.TaskId, target.TaskId, StringComparison.Ordinal);
+        }
+        return !string.IsNullOrWhiteSpace(candidate.ThreadId)
+            && string.Equals(candidate.ThreadId, target.ThreadId, StringComparison.Ordinal);
+    }
+
     public string? GetParentTaskId(string childTaskId) => _parentTaskByChildTask.GetValueOrDefault(childTaskId);
 
     public bool HasUnfinishedChildTask(string parentTaskId)
@@ -508,7 +562,7 @@ internal sealed class CollabLedger : IDisposable
         _terminalCallerRetiredLinkByTask[taskId] = retiredCallerLinkId ?? string.Empty;
     }
 
-    public bool CanReopenFromCallerTerminalRetirement(string taskId, string callerTerminalLinkId) =>
+    public bool CanReopenFromCallerTerminalRetirement(string taskId, string? callerTerminalLinkId) =>
         !string.IsNullOrWhiteSpace(taskId)
         && !string.IsNullOrWhiteSpace(callerTerminalLinkId)
         && _terminalCallerRetiredLinkByTask.TryGetValue(taskId, out var retiredLinkId)
@@ -580,6 +634,7 @@ internal sealed class CollabLedger : IDisposable
     {
         _externalTurnByChildTask.Remove(finishedTaskId);
         _callerTerminalLinkByTask.Remove(finishedTaskId);
+        PruneDeferredTurnOwnerLocked(finishedTaskId);
         if (_parentTaskByChildTask.TryGetValue(finishedTaskId, out var parentId)
             && (!Tasks.TryGetValue(parentId, out var parent) || parent.IsFinished))
         {
@@ -598,6 +653,16 @@ internal sealed class CollabLedger : IDisposable
         {
             foreach (var childId in removableChildren) _parentTaskByChildTask.Remove(childId);
         }
+    }
+
+    private void PruneDeferredTurnOwnerLocked(string finishedTaskId)
+    {
+        if (!_deferredTurnByChildTask.Remove(finishedTaskId, out var owner)) return;
+        foreach (var remaining in _deferredTurnByChildTask.Values)
+        {
+            if (MatchesTurn(remaining.Turn, owner.Turn)) return;
+        }
+        (_readyDeferredTurns ??= []).Add(owner);
     }
 
     public long GetThreadTurnRevision(string threadId) => _threadTurnRevision.GetValueOrDefault(threadId);

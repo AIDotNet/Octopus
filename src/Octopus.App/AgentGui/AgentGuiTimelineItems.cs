@@ -2108,11 +2108,11 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     /// <summary>Structured collaboration attribution preserved for remote mirrors independently of display text or snapshot truncation.</summary>
     public Octopus.Remote.Protocol.AcpCollabCorrelationMessage? CollabCorrelation { get; set; }
 
-    /// <summary>Tells remote mirrors this turn is waiting on child delegations, so they do not settle it early.</summary>
-    public void MarkCollabDeferred()
+    /// <summary>Tells remote mirrors whether this turn is still waiting on child delegations.</summary>
+    public void SetCollabDeferred(bool deferred)
     {
-        if (CollabCorrelation is null) return;
-        CollabCorrelation.Deferred = true;
+        if (CollabCorrelation is null || CollabCorrelation.Deferred == deferred) return;
+        CollabCorrelation.Deferred = deferred;
         OnPropertyChanged(nameof(CollabCorrelation));
     }
 
