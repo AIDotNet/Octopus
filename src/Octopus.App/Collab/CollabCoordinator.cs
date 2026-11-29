@@ -239,6 +239,9 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     // Item-scoped observers for targeted UI ribbon invalidation (PERF-01).
     private readonly object _observerGate = new();
     private readonly Dictionary<string, List<Action<string?, CollabChangeKind>>> _itemObservers = new(StringComparer.Ordinal);
+    private const int MaxStructuredReferences = 64;
+    private const int MaxStructuredReferenceChars = 512;
+    private const int MaxIdempotencyKeyChars = 128;
     private bool _disposed;
 
     public CollabCoordinator(
@@ -1666,6 +1669,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             WorktreeBranch = worktreeBranch,
             WorktreePath = worktreeBranch is not null ? targetCwd : null,
             ThreadId = threadIdNew,
+            DeliveryId = initialDeliveryId,
             Status = CollabTaskStatus.Running,
             LatestActivity = $"Starting {definition.Name} ({resolvedSurface})",
         };
@@ -1712,6 +1716,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             ["task_id"] = taskIdNew,
             ["session_id"] = childItem.Id,
             ["thread_id"] = threadIdNew,
+            ["delivery_id"] = initialDeliveryId,
             ["agent_id"] = definition.Id,
             ["title"] = taskTitle,
             ["surface"] = resolvedSurface == AgentSurface.Gui ? "gui" : "terminal",
@@ -1756,15 +1761,48 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         });
     }
 
-    public async Task<JsonObject> ReplyThreadAsync(string callerItemId, string threadId, string message, string status, CancellationToken ct)
+    public async Task<JsonObject> ReplyThreadAsync(string callerItemId, CollabReplyRequest request, CancellationToken ct)
     {
+        var threadId = request.ThreadId;
+        var message = request.Message;
         if (string.IsNullOrWhiteSpace(threadId) || string.IsNullOrWhiteSpace(message))
         {
             return ToolError("Both 'thread_id' and 'message' are required.");
         }
-        if (status is not ("continue" or "agreed" or "blocked")) status = "continue";
 
-        var result = await RecordReplyAndWakeAsync(callerItemId, threadId, message.Trim(), status, isImplicitFallback: false, ct: ct).ConfigureAwait(false);
+        var status = CollabResults.NormalizeStatus(request.Status);
+        // An unrecognised legacy status keeps its old meaning: continue.
+        var outcome = CollabResults.NormalizeOutcome(request.Outcome);
+        if (!string.IsNullOrWhiteSpace(request.Outcome) && outcome is null)
+        {
+            return ToolError($"Invalid outcome '{request.Outcome}'. Use 'agreed', 'continue', 'blocked' or 'needs_input'.");
+        }
+        if (status is null && outcome is null) status = "continue";
+        outcome ??= CollabResults.OutcomeFromStatus(status!);
+        var expectedStatus = CollabResults.StatusFromOutcome(outcome);
+        if (status is not null && !string.Equals(status, expectedStatus, StringComparison.Ordinal))
+        {
+            return ToolError($"outcome '{outcome}' is not compatible with status '{status}'; omit one or send '{expectedStatus}'.");
+        }
+        status = expectedStatus;
+
+        var summary = string.IsNullOrWhiteSpace(request.Summary) ? message.Trim() : request.Summary.Trim();
+        var artifacts = CleanStructuredReferences(request.Artifacts);
+        var modifiedFiles = CleanStructuredReferences(request.ModifiedFiles);
+
+        var result = await RecordReplyAndWakeAsync(
+            callerItemId,
+            threadId,
+            message.Trim(),
+            status,
+            isImplicitFallback: false,
+            outcome: outcome,
+            summary: summary,
+            artifacts: artifacts,
+            modifiedFiles: modifiedFiles,
+            explicitDeliveryId: request.DeliveryId,
+            idempotencyKey: request.IdempotencyKey,
+            ct: ct).ConfigureAwait(false);
         if (!result.Succeeded)
         {
             return ToolError(result.Error ?? "Failed to reply to thread.");
@@ -1788,14 +1826,27 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             ["delivered_to"] = delivered ? result.RecipientItemId : null,
             ["recipient_session_id"] = result.RecipientItemId,
             ["wakeup_delivered"] = delivered,
+            ["reply_id"] = result.MessageId,
+            ["delivery_id"] = result.BoundDeliveryId,
+            ["outcome"] = result.Outcome,
+            ["summary"] = result.Summary,
+            ["artifacts"] = ToJsonArray(result.Artifacts),
+            ["modified_files"] = ToJsonArray(result.ModifiedFiles),
+            ["exit_reason"] = result.ExitReason,
+            ["deduplicated"] = result.Deduplicated,
+            ["structured_result"] = StructuredResultJson(result.Outcome, result.Summary, result.Artifacts, result.ModifiedFiles),
         };
-        if (result.DeliveryOutcome == ReplyDeliveryOutcome.Failed)
+        if (result.Deduplicated)
+        {
+            payload["note"] = "A reply with this idempotency_key was already recorded; no new reply or wakeup was attempted.";
+        }
+        else if (result.DeliveryOutcome == ReplyDeliveryOutcome.Failed)
         {
             payload["recipient_id"] = result.RecipientItemId;
             payload["delivery_error"] = result.DeliveryError ?? "Wakeup prompt could not be delivered to the recipient session.";
             payload["note"] = "Reply recorded in thread, but wakeup prompt could not be delivered to the recipient session.";
         }
-        else if (result.DeliveryOutcome == ReplyDeliveryOutcome.Skipped && result.RecipientItemId is not null)
+        else if (result.DeliveryOutcome == ReplyDeliveryOutcome.Skipped && result.RecipientItemId is not null && result.ExitReason is null)
         {
             payload["note"] = "Reply recorded in thread; recipient wake-up was skipped by policy.";
         }
@@ -1917,7 +1968,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             if (!explicitlyNamed && t.IsFinished && !isNew) continue;
 
             reported.Add((t.TaskId, t.UpdatedSeq));
-            tasksArr.Add((JsonNode)new JsonObject
+            var taskPayload = new JsonObject
             {
                 ["task_id"] = t.TaskId,
                 ["session_id"] = t.TargetItemId,
@@ -1927,7 +1978,19 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 ["new"] = isNew,
                 ["latest_activity"] = t.LatestActivity,
                 ["result"] = t.ResultSummary,
-            });
+                ["delivery_id"] = t.DeliveryId,
+                ["outcome"] = t.Outcome,
+                ["exit_reason"] = t.ExitReason,
+            };
+            if (t.Outcome is not null || t.ExitReason is not null || t.Artifacts.Count > 0 || t.ModifiedFiles.Count > 0)
+            {
+                taskPayload["structured_result"] = StructuredResultJson(
+                    t.Outcome,
+                    t.ResultSummary ?? "",
+                    t.Artifacts,
+                    t.ModifiedFiles);
+            }
+            tasksArr.Add((JsonNode)taskPayload);
         }
 
         foreach (var th in _ledger.Threads.Values.OrderBy(th => th.UpdatedAt))
@@ -1949,7 +2012,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             if (!explicitlyNamed && !isNew && (th.IsClosed || latest?.FromItemId != callerItemId)) continue;
 
             reported.Add((th.ThreadId, th.UpdatedSeq));
-            threadsArr.Add((JsonNode)new JsonObject
+            var threadPayload = new JsonObject
             {
                 ["thread_id"] = th.ThreadId,
                 ["title"] = th.Title,
@@ -1959,7 +2022,18 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 ["max_hops"] = th.MaxHops,
                 ["latest_from"] = latest?.FromLabel,
                 ["latest_message"] = latest?.Text,
-            });
+                ["delivery_id"] = latest?.DeliveryId,
+                ["exit_reason"] = latest?.ExitReason,
+            };
+            if (latest is not null && (latest.Outcome is not null || latest.ExitReason is not null))
+            {
+                threadPayload["structured_result"] = StructuredResultJson(
+                    latest.Outcome,
+                    latest.Summary ?? latest.Text,
+                    latest.Artifacts,
+                    latest.ModifiedFiles);
+            }
+            threadsArr.Add((JsonNode)threadPayload);
         }
 
         var payload = new JsonObject
@@ -2205,22 +2279,101 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         return (true, thread, null);
     }
 
-    private async Task<(bool Succeeded, int Round, string? RecipientItemId, ReplyDeliveryOutcome DeliveryOutcome, string? DeliveryError, string? Error)> RecordReplyAndWakeAsync(
+    private sealed record ReplyRecord(
+        bool Succeeded,
+        string? Error,
+        int Round,
+        string? RecipientItemId,
+        ReplyDeliveryOutcome DeliveryOutcome,
+        string? DeliveryError,
+        string? MessageId,
+        string? BoundDeliveryId,
+        string? Outcome,
+        string Summary,
+        IReadOnlyList<string> Artifacts,
+        IReadOnlyList<string> ModifiedFiles,
+        string? ExitReason,
+        bool Deduplicated)
+    {
+        public static ReplyRecord Fail(string error) =>
+            new(false, error, 0, null, ReplyDeliveryOutcome.Failed, null, null, null, null, "", [], [], null, false);
+    }
+
+    private static JsonArray ToJsonArray(IReadOnlyList<string> values)
+    {
+        var arr = new JsonArray();
+        foreach (var value in values) arr.Add((JsonNode)JsonValue.Create(value));
+        return arr;
+    }
+
+    private static JsonObject StructuredResultJson(
+        string? outcome,
+        string summary,
+        IReadOnlyList<string> artifacts,
+        IReadOnlyList<string> modifiedFiles) => new()
+        {
+            ["outcome"] = outcome,
+            ["summary"] = summary,
+            ["artifacts"] = ToJsonArray(artifacts),
+            ["modified_files"] = ToJsonArray(modifiedFiles),
+        };
+
+    /// <summary>Keeps reported references inert: trimmed, unique, bounded, never opened.</summary>
+    private static IReadOnlyList<string> CleanStructuredReferences(IEnumerable<string>? values)
+    {
+        if (values is null) return [];
+        var cleaned = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var value in values)
+        {
+            if (string.IsNullOrWhiteSpace(value)) continue;
+            var trimmed = value.Trim();
+            if (trimmed.Length > MaxStructuredReferenceChars) trimmed = trimmed[..MaxStructuredReferenceChars];
+            if (seen.Add(trimmed)) cleaned.Add(trimmed);
+            if (cleaned.Count >= MaxStructuredReferences) break;
+        }
+        return cleaned;
+    }
+
+    private static string? NormalizeIdempotencyKey(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return null;
+        var trimmed = key.Trim();
+        return trimmed.Length <= MaxIdempotencyKeyChars ? trimmed : trimmed[..MaxIdempotencyKeyChars];
+    }
+
+    private async Task<ReplyRecord> RecordReplyAndWakeAsync(
         string responderItemId,
         string threadId,
         string message,
         string status,
         bool isImplicitFallback,
+        string? outcome = null,
+        string? summary = null,
+        IReadOnlyList<string>? artifacts = null,
+        IReadOnlyList<string>? modifiedFiles = null,
         string? explicitDeliveryId = null,
+        string? idempotencyKey = null,
         CancellationToken ct = default)
     {
         var responderItem = _index.FindItem(responderItemId);
         var responderLabel = responderItem is not null ? FormatCallerLabel(responderItem) : responderItemId;
+        var canReportStructured = _sessions.Find(responderItemId)?.CanReportStructuredResult ?? true;
+        var recordOutcome = isImplicitFallback ? null : outcome;
+        var exitReason = isImplicitFallback
+            ? (canReportStructured ? CollabResults.TentativeImplicitReport : CollabResults.AmbiguousTerminalOutput)
+            : CollabResults.ExitReasonForOutcome(outcome);
+        var recordArtifacts = CleanStructuredReferences(artifacts);
+        var recordModifiedFiles = CleanStructuredReferences(modifiedFiles);
+        var recordSummary = TruncateBody(string.IsNullOrWhiteSpace(summary) ? message : summary.Trim(), _policy.MaxReplyChars);
+        var dedupeKey = isImplicitFallback ? null : NormalizeIdempotencyKey(idempotencyKey);
+
         string? recipientId = null;
         int round;
         int maxHops;
         string threadTitle;
         long replySeq;
+        string? messageId = null;
         List<(string TaskId, long Seq)> matchingTasks = [];
         string? settledDeliveryId = null;
         var callerActivelyAwaiting = false;
@@ -2229,15 +2382,55 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             if (!_ledger.Threads.TryGetValue(threadId, out var thread))
             {
-                return (false, 0, null, ReplyDeliveryOutcome.Failed, null, $"Unknown collaboration thread '{threadId}'.");
+                return ReplyRecord.Fail($"Unknown collaboration thread '{threadId}'.");
             }
             if (!thread.ParticipantItemIds.Contains(responderItemId, StringComparer.Ordinal))
             {
-                return (false, 0, null, ReplyDeliveryOutcome.Failed, null, $"You are not a participant of thread '{threadId}'.");
+                return ReplyRecord.Fail($"You are not a participant of thread '{threadId}'.");
             }
+
+            if (dedupeKey is not null)
+            {
+                var usedElsewhere = _ledger.Threads.Values.FirstOrDefault(other =>
+                    !string.Equals(other.ThreadId, threadId, StringComparison.Ordinal)
+                    && other.Messages.Any(m =>
+                        string.Equals(m.FromItemId, responderItemId, StringComparison.Ordinal)
+                        && string.Equals(m.IdempotencyKey, dedupeKey, StringComparison.Ordinal)));
+                if (usedElsewhere is not null)
+                {
+                    return ReplyRecord.Fail($"idempotency_key '{dedupeKey}' was already used for thread '{usedElsewhere.ThreadId}'.");
+                }
+
+                var duplicate = thread.Messages.LastOrDefault(m =>
+                    string.Equals(m.FromItemId, responderItemId, StringComparison.Ordinal)
+                    && string.Equals(m.IdempotencyKey, dedupeKey, StringComparison.Ordinal));
+                if (duplicate is not null)
+                {
+                    return new ReplyRecord(
+                        true,
+                        null,
+                        duplicate.Round,
+                        duplicate.ToItemId ?? ResolveReplyRecipientLocked(thread, responderItemId),
+                        ReplyDeliveryOutcome.Skipped,
+                        null,
+                        duplicate.MessageId,
+                        duplicate.DeliveryId,
+                        duplicate.Outcome,
+                        duplicate.Summary ?? duplicate.Text,
+                        duplicate.Artifacts,
+                        duplicate.ModifiedFiles,
+                        duplicate.ExitReason,
+                        Deduplicated: true);
+                }
+            }
+
             // Mark matching pending expectation settled so an explicit reply_thread won't fire again at end_turn
             // while preserving queued follow-ups for other threads/tasks on the same worker.
-            if (!isImplicitFallback)
+            if (isImplicitFallback)
+            {
+                settledDeliveryId = string.IsNullOrWhiteSpace(explicitDeliveryId) ? null : explicitDeliveryId;
+            }
+            else
             {
                 var settled = _ledger.FindPendingForExplicitSettlement(responderItemId, threadId, explicitDeliveryId);
                 if (settled is not null)
@@ -2262,9 +2455,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             threadTitle = thread.Title;
             recipientId = ResolveReplyRecipientLocked(thread, responderItemId);
 
+            messageId = _ledger.NextId("msg");
             _ledger.AppendMessage(thread, new CollabMessageRecord
             {
-                MessageId = _ledger.NextId("msg"),
+                MessageId = messageId,
                 ThreadId = threadId,
                 FromItemId = responderItemId,
                 FromLabel = responderLabel,
@@ -2274,6 +2468,13 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 Round = round,
                 Text = TruncateBody(message, _policy.MaxReplyChars),
                 Status = status,
+                Outcome = recordOutcome,
+                Summary = recordSummary,
+                Artifacts = [.. recordArtifacts],
+                ModifiedFiles = [.. recordModifiedFiles],
+                DeliveryId = settledDeliveryId,
+                IdempotencyKey = dedupeKey,
+                ExitReason = exitReason,
             });
             replySeq = thread.UpdatedSeq;
 
@@ -2281,11 +2482,24 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 if (task.ThreadId == threadId && task.TargetItemId == responderItemId && !task.IsFinished)
                 {
-                    _ledger.SetTaskStatus(
-                        task,
-                        status == "blocked" ? CollabTaskStatus.Failed : CollabTaskStatus.Completed,
-                        isImplicitFallback ? "Turn ended (reported automatically)" : status == "agreed" ? "Agreed & completed" : "Replied to parent",
-                        TruncateBody(message, _policy.MaxReplyChars));
+                    if (recordOutcome == CollabResults.NeedsInput)
+                    {
+                        task.LatestActivity = "Waiting for caller input";
+                        task.ResultSummary = recordSummary;
+                    }
+                    else
+                    {
+                        _ledger.SetTaskStatus(
+                            task,
+                            status == "blocked" ? CollabTaskStatus.Failed : CollabTaskStatus.Completed,
+                            isImplicitFallback ? "Turn ended (reported automatically)" : status == "agreed" ? "Agreed & completed" : "Replied to parent",
+                            recordSummary);
+                    }
+                    task.Outcome = recordOutcome;
+                    task.ExitReason = exitReason;
+                    task.Artifacts = [.. recordArtifacts];
+                    task.ModifiedFiles = [.. recordModifiedFiles];
+                    _ledger.Touch(task);
                     matchingTasks.Add((task.TaskId, task.UpdatedSeq));
                 }
             }
@@ -2310,13 +2524,13 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         _ledger.SignalWaiters(threadId, settledTaskIds);
         RaiseChangedForItems(CollabChangeKind.Topology, responderItemId, recipientId);
 
-        var outcome = ReplyDeliveryOutcome.Skipped;
+        var deliveryOutcome = ReplyDeliveryOutcome.Skipped;
         string? deliveryError = null;
         if (recipientId is not null)
         {
             if (callerActivelyAwaiting)
             {
-                outcome = ReplyDeliveryOutcome.DeliveredViaAwait;
+                deliveryOutcome = ReplyDeliveryOutcome.DeliveredViaAwait;
             }
             else if (_policy.WakeCallerOnReply)
             {
@@ -2343,17 +2557,31 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     ct: ct).ConfigureAwait(false);
                 if (delivered)
                 {
-                    outcome = ReplyDeliveryOutcome.Delivered;
+                    deliveryOutcome = ReplyDeliveryOutcome.Delivered;
                 }
                 else
                 {
-                    outcome = ReplyDeliveryOutcome.Failed;
+                    deliveryOutcome = ReplyDeliveryOutcome.Failed;
                     deliveryError = "wakeup_not_accepted";
                 }
             }
         }
 
-        return (true, round, recipientId, outcome, deliveryError, null);
+        return new ReplyRecord(
+            true,
+            null,
+            round,
+            recipientId,
+            deliveryOutcome,
+            deliveryError,
+            messageId,
+            settledDeliveryId,
+            recordOutcome,
+            recordSummary,
+            recordArtifacts,
+            recordModifiedFiles,
+            exitReason,
+            Deduplicated: false);
     }
 
     public void NotifyTurnCompleted(string itemId, string? finalAssistantText) =>

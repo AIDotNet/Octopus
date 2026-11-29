@@ -55,6 +55,55 @@ public static class CollabThreadStatusKeys
     };
 }
 
+/// <summary>The typed reply vocabulary (PRIM-03) and its mapping to the legacy thread status.</summary>
+public static class CollabResults
+{
+    public const string Agreed = "agreed";
+    public const string Continue = "continue";
+    public const string Blocked = "blocked";
+    public const string NeedsInput = "needs_input";
+    /// <summary>A turn ended without reply_thread: attributed, but not a definite outcome.</summary>
+    public const string TentativeImplicitReport = "tentative_implicit_report";
+    /// <summary>A PTY finished without a typed result: screen text cannot prove the task outcome.</summary>
+    public const string AmbiguousTerminalOutput = "ambiguous_terminal_output";
+
+    public static string? NormalizeOutcome(string? value)
+    {
+        var key = value?.Trim().ToLowerInvariant();
+        return key is Agreed or Continue or Blocked or NeedsInput ? key : null;
+    }
+
+    public static string? NormalizeStatus(string? value)
+    {
+        var key = value?.Trim().ToLowerInvariant();
+        return key is Continue or Agreed or Blocked ? key : null;
+    }
+
+    public static string? OutcomeFromStatus(string status) => status switch
+    {
+        Agreed => Agreed,
+        Blocked => Blocked,
+        _ => Continue,
+    };
+
+    /// <summary><c>needs_input</c> keeps the thread open, so it uses the legacy <c>continue</c> status.</summary>
+    public static string StatusFromOutcome(string? outcome) => outcome switch
+    {
+        Agreed => Agreed,
+        Blocked => Blocked,
+        _ => Continue,
+    };
+
+    /// <summary>A terminal reason only when the report ends this attempt; <c>continue</c> keeps it open.</summary>
+    public static string? ExitReasonForOutcome(string? outcome) => outcome switch
+    {
+        Agreed => Agreed,
+        Blocked => Blocked,
+        NeedsInput => NeedsInput,
+        _ => null,
+    };
+}
+
 public sealed class CollabTaskRecord
 {
     public required string TaskId { get; init; }
@@ -70,6 +119,16 @@ public sealed class CollabTaskRecord
     public CollabTaskStatus Status { get; set; } = CollabTaskStatus.Running;
     public string? LatestActivity { get; set; }
     public string? ResultSummary { get; set; }
+    /// <summary>The delegation delivery this task was created for; null when it reused an existing session.</summary>
+    public string? DeliveryId { get; init; }
+    /// <summary>The typed outcome of the latest explicit report (agreed, continue, blocked, needs_input); null when unreported.</summary>
+    public string? Outcome { get; set; }
+    /// <summary>Why the reported attempt ended; null while it can still progress.</summary>
+    public string? ExitReason { get; set; }
+    /// <summary>References reported by the delegate (stored verbatim; never read by the host).</summary>
+    public List<string> Artifacts { get; set; } = [];
+    /// <summary>Files the delegate said it changed (stored verbatim; never read by the host).</summary>
+    public List<string> ModifiedFiles { get; set; } = [];
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? CompletedAt { get; set; }
 
@@ -91,6 +150,18 @@ public sealed class CollabMessageRecord
     public int Round { get; init; }
     public required string Text { get; init; }
     public string Status { get; init; } = "continue";
+    /// <summary>The typed outcome this reply reported; null for a delegation message or an implicit turn-end report.</summary>
+    public string? Outcome { get; init; }
+    /// <summary>A concise result summary distinct from the reply text; null for legacy messages.</summary>
+    public string? Summary { get; init; }
+    public List<string> Artifacts { get; init; } = [];
+    public List<string> ModifiedFiles { get; init; } = [];
+    /// <summary>The pending delivery this reply settled, when the caller identified one.</summary>
+    public string? DeliveryId { get; init; }
+    /// <summary>Caller-supplied key that makes the reply record idempotent.</summary>
+    public string? IdempotencyKey { get; init; }
+    /// <summary>Why the reported attempt ended (agreed, blocked, needs_input, tentative_implicit_report, ambiguous_terminal_output).</summary>
+    public string? ExitReason { get; init; }
     public bool IsUserInterjection { get; init; }
     public DateTimeOffset Timestamp { get; init; } = DateTimeOffset.UtcNow;
 }
@@ -201,6 +272,12 @@ public interface ICollabSessionBridge
 
     /// <summary>True when a bridge without active-turn tracking may safely infer delegation ownership from the head pending task.</summary>
     bool CanInferPendingOwnership => true;
+
+    /// <summary>
+    /// True when an end-of-turn answer can become a definite structured result. PTY bridges read screen text rather than
+    /// typed tool arguments, so they report false and their unattributed results stay ambiguous.
+    /// </summary>
+    bool CanReportStructuredResult => true;
 
     /// <summary>Called when the last child task that deferred a finished turn is done, so mirrors can receive its answer.</summary>
     void NotifyDeferredTurnReady(CollabTurnRef turn) { }

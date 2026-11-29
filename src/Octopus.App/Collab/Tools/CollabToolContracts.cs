@@ -36,7 +36,7 @@ public interface ICollabOperations
     Task<JsonObject> ReadSessionAsync(string callerItemId, string targetSessionId, int maxTurns, CancellationToken ct);
     Task<JsonObject> DelegateTaskAsync(string callerItemId, CollabDelegateRequest request, CancellationToken ct);
     Task<JsonObject> SendMessageAsync(string callerItemId, CollabSendRequest request, CancellationToken ct);
-    Task<JsonObject> ReplyThreadAsync(string callerItemId, string threadId, string message, string status, CancellationToken ct);
+    Task<JsonObject> ReplyThreadAsync(string callerItemId, CollabReplyRequest request, CancellationToken ct);
     Task<JsonObject> AwaitEventsAsync(string callerItemId, IReadOnlyCollection<string> ids, int timeoutSeconds, CancellationToken ct);
     Task<JsonObject> CancelDelegatedTaskAsync(string callerItemId, string taskId, string? reason, CancellationToken ct);
     /// <summary>Read-only report of the orchestration guarantees this bus provides (one boolean, pinned by tests).</summary>
@@ -65,6 +65,26 @@ public sealed record CollabSendRequest(string TargetSessionId, string Message)
     public string? Title { get; init; }
     public bool ExpectReply { get; init; } = true;
     public int? MaxTurns { get; init; }
+}
+
+/// <summary>
+/// What <c>reply_thread</c> asks for. <see cref="Status"/> is the legacy field; <see cref="Outcome"/> is the typed
+/// result. Artifact and file references are stored as sent and never read by the host.
+/// </summary>
+public sealed record CollabReplyRequest(string ThreadId, string Message)
+{
+    /// <summary><c>continue</c>, <c>agreed</c> or <c>blocked</c>; null derives it from <see cref="Outcome"/>.</summary>
+    public string? Status { get; init; }
+    /// <summary><c>agreed</c>, <c>continue</c>, <c>blocked</c> or <c>needs_input</c>; null derives it from <see cref="Status"/>.</summary>
+    public string? Outcome { get; init; }
+    /// <summary>A concise result summary; defaults to the reply text.</summary>
+    public string? Summary { get; init; }
+    public IReadOnlyList<string> Artifacts { get; init; } = [];
+    public IReadOnlyList<string> ModifiedFiles { get; init; } = [];
+    /// <summary>The pending delivery this reply answers, when the caller knows it.</summary>
+    public string? DeliveryId { get; init; }
+    /// <summary>Makes the record idempotent: the same caller and key record one reply, also after a restart.</summary>
+    public string? IdempotencyKey { get; init; }
 }
 
 /// <summary>A project of a paired computer, as <c>list_peers</c> reports it.</summary>

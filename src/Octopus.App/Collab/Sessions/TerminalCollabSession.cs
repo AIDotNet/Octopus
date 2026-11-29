@@ -105,6 +105,7 @@ internal sealed class TerminalCollabSession(
     public bool IsConnected => !_disposed && terminals.Find(itemId)?.IsRunning == true;
     public string? CurrentStatusDetail => null;
     public bool CanInferPendingOwnership => false;
+    public bool CanReportStructuredResult => false;
 
     internal bool ReserveInitialTurn(TerminalSession term, string? threadId, string? taskId, bool expectReply, string? deliveryId = null)
     {
