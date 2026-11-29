@@ -491,7 +491,7 @@ public sealed class CollabStructuredResultTests
     }
 
     [AvaloniaFact, FreshApp]
-    public async Task Continue_then_parent_reply_reopens_and_final_agreed_updates_task_and_thread()
+    public async Task Continue_stays_running_and_parent_reply_then_final_agreed_updates_task_and_thread()
     {
         var ct = TestContext.Current.CancellationToken;
         using var pair = await SetUpPairAsync("octopus-prim03-continue-");
@@ -510,7 +510,9 @@ public sealed class CollabStructuredResultTests
             new JsonObject { ["thread_id"] = threadId, ["message"] = "First half.", ["outcome"] = "continue", ["summary"] = "First half." },
             ct));
         Assert.Equal("continue", first["outcome"]!.GetValue<string>());
-        Assert.Equal(CollabTaskStatus.Completed, pair.Coordinator.GetTasksForItem(pair.Parent.Id).Single().Status);
+        var continuing = pair.Coordinator.GetTasksForItem(pair.Parent.Id).Single();
+        Assert.Equal(CollabTaskStatus.Running, continuing.Status);
+        Assert.Equal("Continuing", continuing.LatestActivity);
 
         var answer = Body(await pair.Coordinator.CallToolAsync(
             pair.Parent.Id,
@@ -593,6 +595,101 @@ public sealed class CollabStructuredResultTests
         Assert.Equal(initialDeliveryId, task["delivery_id"]!.GetValue<string>());
         Assert.Equal(finalDeliveryId, task["result_delivery_id"]!.GetValue<string>());
         Assert.Equal(finalDeliveryId, thread["delivery_id"]!.GetValue<string>());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Reply_thread_continue_keeps_the_task_open_until_a_later_agreed_report()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var pair = await SetUpPairAsync("octopus-prim03-continue-open-");
+        var delegated = Body(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = pair.Worker.Id, ["title"] = "Inspect", ["goal"] = "Inspect the repository." },
+            ct));
+        var taskId = delegated["task_id"]!.GetValue<string>();
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+
+        var reply = Body(await pair.Coordinator.CallToolAsync(
+            pair.Worker.Id,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["message"] = "Still inspecting.",
+                ["outcome"] = "continue",
+                ["summary"] = "First pass done; continuing.",
+            },
+            ct));
+        Assert.Equal("continue", reply["outcome"]!.GetValue<string>());
+        Assert.Equal("continue", reply["status"]!.GetValue<string>());
+        Assert.Equal(CollabTaskStatus.Running, pair.Coordinator.GetTasksForItem(pair.Parent.Id).Single().Status);
+
+        var read = Body(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "await_events",
+            new JsonObject { ["ids"] = new JsonArray(taskId, threadId), ["timeout_seconds"] = 2 },
+            ct));
+        var task = read["tasks"]!.AsArray().Single(t => t!["task_id"]!.GetValue<string>() == taskId)!;
+        Assert.Equal("running", task["status"]!.GetValue<string>());
+        Assert.Equal("continue", task["structured_result"]!["outcome"]!.GetValue<string>());
+
+        var final = Body(await pair.Coordinator.CallToolAsync(
+            pair.Worker.Id,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["message"] = "Inspection complete.",
+                ["outcome"] = "agreed",
+                ["summary"] = "Repository inspected.",
+            },
+            ct));
+        Assert.Equal("agreed", final["outcome"]!.GetValue<string>());
+        var completed = pair.Coordinator.GetTasksForItem(pair.Parent.Id).Single();
+        Assert.Equal(CollabTaskStatus.Completed, completed.Status);
+        Assert.Equal("agreed", completed.Outcome);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Parent_reply_thread_answer_clears_the_needs_input_activity()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var pair = await SetUpPairAsync("octopus-prim03-input-reply-");
+        var delegated = Body(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = pair.Worker.Id, ["title"] = "Ask", ["goal"] = "Ask before continuing." },
+            ct));
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+
+        var question = Body(await pair.Coordinator.CallToolAsync(
+            pair.Worker.Id,
+            "reply_thread",
+            new JsonObject { ["thread_id"] = threadId, ["message"] = "Which target?", ["outcome"] = "needs_input", ["summary"] = "Waiting for the target." },
+            ct));
+        Assert.Equal("needs_input", question["outcome"]!.GetValue<string>());
+        var waiting = pair.Coordinator.GetTasksForItem(pair.Parent.Id).Single();
+        Assert.Equal("Waiting for caller input", waiting.LatestActivity);
+
+        var answer = Body(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "reply_thread",
+            new JsonObject { ["thread_id"] = threadId, ["message"] = "Use staging.", ["status"] = "continue" },
+            ct));
+        Assert.Equal("delivered", answer["delivery"]!.GetValue<string>());
+        var answered = pair.Coordinator.GetTasksForItem(pair.Parent.Id).Single();
+        Assert.Equal(CollabTaskStatus.Running, answered.Status);
+        Assert.DoesNotContain("waiting for caller input", answered.LatestActivity, StringComparison.OrdinalIgnoreCase);
+        Assert.False(string.IsNullOrWhiteSpace(answered.LatestActivity));
+
+        var final = Body(await pair.Coordinator.CallToolAsync(
+            pair.Worker.Id,
+            "reply_thread",
+            new JsonObject { ["thread_id"] = threadId, ["message"] = "Done with staging.", ["outcome"] = "agreed", ["summary"] = "Staging configured." },
+            ct));
+        Assert.Equal("agreed", final["outcome"]!.GetValue<string>());
+        Assert.Equal(CollabTaskStatus.Completed, pair.Coordinator.GetTasksForItem(pair.Parent.Id).Single().Status);
     }
 
     [AvaloniaFact, FreshApp]

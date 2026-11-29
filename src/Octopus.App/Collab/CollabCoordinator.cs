@@ -1996,6 +1996,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 ["result_delivery_id"] = t.ResultDeliveryId,
                 ["outcome"] = t.Outcome,
                 ["exit_reason"] = t.ExitReason,
+                ["artifacts"] = t.Artifacts.Count > 0 ? ToJsonArray(t.Artifacts) : null,
+                ["modified_files"] = t.ModifiedFiles.Count > 0 ? ToJsonArray(t.ModifiedFiles) : null,
             };
             if (t.Outcome is not null || t.ExitReason is not null || t.Artifacts.Count > 0 || t.ModifiedFiles.Count > 0)
             {
@@ -2492,9 +2494,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 if (task.ThreadId == threadId && task.TargetItemId == responderItemId && !task.IsFinished)
                 {
-                    if (recordOutcome == CollabResults.NeedsInput)
+                    if (recordOutcome is CollabResults.NeedsInput or CollabResults.Continue)
                     {
-                        task.LatestActivity = "Waiting for caller input";
+                        task.LatestActivity = recordOutcome == CollabResults.NeedsInput
+                            ? "Waiting for caller input"
+                            : "Continuing";
                         task.ResultSummary = recordSummary;
                     }
                     else
@@ -2569,6 +2573,12 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 if (delivered)
                 {
                     deliveryOutcome = ReplyDeliveryOutcome.Delivered;
+                    lock (_ledger.Gate)
+                    {
+                        MarkNeedsInputAnsweredLocked(threadId, recipientId);
+                    }
+                    _ledger.SignalWaiters();
+                    RaiseChangedForItems(CollabChangeKind.Topology, responderItemId, recipientId);
                 }
                 else
                 {
