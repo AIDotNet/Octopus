@@ -147,6 +147,23 @@ public class CatalogTests
         Assert.NotNull(catalog.Find("codex"));
     }
 
+    [Fact]
+    public void Built_in_definition_stays_available_after_a_user_override()
+    {
+        using var dir = new TempDir();
+        var agents = Path.Combine(dir.Path, "data", "agents");
+        Directory.CreateDirectory(agents);
+        File.WriteAllText(Path.Combine(agents, "claude.json"),
+            """{ "id": "claude", "name": "Personal Claude", "detect": { "executables": ["claude"] } }""");
+
+        var catalog = new AgentCatalog(new TestPaths(dir.Path));
+
+        Assert.True(catalog.Find("claude")!.IsCustom);
+        Assert.Null(catalog.Find("claude")!.CliMcp);
+        Assert.Equal(AgentCliMcpModes.ClaudeConfig, catalog.FindBuiltIn("claude")?.CliMcp?.Mode);
+        Assert.Null(catalog.FindBuiltIn("my-custom"));
+    }
+
     private sealed class FakeSource : IAgentDefinitionSource
     {
         public List<AgentDefinitionFile> List { get; } = [];
