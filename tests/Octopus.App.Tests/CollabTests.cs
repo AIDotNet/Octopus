@@ -366,6 +366,7 @@ public sealed class CollabTests
         public string Name => name;
         public bool SupportsAcpGui { get; set; } = true;
         public bool SupportsScopedCancel { get; set; } = true;
+        public bool SupportsCollabRemote { get; set; }
         public Task Completion => _closed.Task;
         public event Action<Octopus.Remote.Protocol.AcpUpdateMessage>? AcpUpdated;
         public List<Octopus.Remote.Protocol.CreateItemMessage> Created { get; } = [];
@@ -523,6 +524,71 @@ public sealed class CollabTests
         Assert.Equal("All 212 tests passed.", coordinator.GetTasksForItem(parent.Id).Single().ResultSummary);
         await WaitUntilAsync(() => parentBridge.DeliveredPrompts.Any(p => p.Contains("All 212 tests passed.", StringComparison.Ordinal)), ct);
         Assert.Contains(parentBridge.DeliveredPrompts, p => p.Contains("@ Build Server", StringComparison.Ordinal));
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task A_remote_delegate_that_requires_collaboration_guarantees_is_refused_before_remote_work_starts()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, _, remote, host) = await SetUpRemoteAsync("octopus-collab-remote-required-");
+        using var _ = coordinator;
+
+        async Task<(bool IsError, string Text)> Delegate(params string[] guarantees)
+        {
+            var args = new JsonObject
+            {
+                ["target"] = "codex",
+                ["goal"] = "Check the build",
+                ["project_id"] = remote.Id,
+                ["remote_guarantees"] = new JsonArray([.. guarantees.Select(g => (JsonNode)JsonValue.Create(g))]),
+            };
+            var res = await coordinator.CallToolAsync(parent.Id, "delegate_task", args, ct);
+            var text = res["content"]![0]!["text"]!.GetValue<string>();
+            return (res["isError"]?.GetValue<bool>() == true, text);
+        }
+
+        // A guarantee this bus does not know is refused with its name.
+        var unknown = await Delegate("telepathy");
+        Assert.True(unknown.IsError);
+        Assert.Contains("telepathy", unknown.Text, StringComparison.Ordinal);
+
+        // This host speaks the phone protocol only: it cannot promise collaboration correlation a caller needs.
+        var refused = await Delegate("reply_correlation");
+        Assert.True(refused.IsError);
+        Assert.Contains("reply_correlation", refused.Text, StringComparison.Ordinal);
+        Assert.Contains("Build Server", refused.Text, StringComparison.Ordinal);
+
+        // Nothing was started on the host for either refusal.
+        Assert.Empty(host.Created);
+
+        // Callers that require nothing keep the best-effort path, including on an older host.
+        var bestEffort = await coordinator.CallToolAsync(parent.Id, "delegate_task",
+            new JsonObject { ["target"] = "codex", ["goal"] = "Check the build", ["project_id"] = remote.Id }, ct);
+        Assert.Null(bestEffort["isError"]);
+        Assert.Single(host.Created);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task A_remote_delegate_requiring_reply_correlation_starts_when_the_host_advertises_it()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, _, remote, host) = await SetUpRemoteAsync("octopus-collab-remote-guaranteed-");
+        using var _ = coordinator;
+        host.SupportsCollabRemote = true;
+
+        var res = await coordinator.CallToolAsync(parent.Id, "delegate_task",
+            new JsonObject
+            {
+                ["target"] = "codex",
+                ["goal"] = "Check the build",
+                ["project_id"] = remote.Id,
+                ["remote_guarantees"] = new JsonArray("reply_correlation"),
+            }, ct);
+
+        Assert.Null(res["isError"]);
+        var body = Body(res);
+        Assert.Equal(["reply_correlation"], body["guarantees"]!.AsArray().Select(g => g!.GetValue<string>()));
+        Assert.Single(host.Created);
     }
 
     [AvaloniaFact, FreshApp]

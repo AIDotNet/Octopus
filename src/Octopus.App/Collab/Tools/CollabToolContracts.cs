@@ -56,6 +56,11 @@ public sealed record CollabDelegateRequest(string Target, string Goal)
     public IReadOnlyList<string> ContextFiles { get; init; } = [];
     /// <summary>A remote project to start the agent in (another computer); null for the caller's own project.</summary>
     public string? ProjectId { get; init; }
+    /// <summary>
+    /// Guarantees a remote delegate must have, checked against the host's hello before any work starts there
+    /// (<c>reply_correlation</c>). Empty means best effort: an older host still runs the task with the text fallback.
+    /// </summary>
+    public IReadOnlyList<string> RemoteGuarantees { get; init; } = [];
 }
 
 /// <summary>What <c>send_message</c> asks for.</summary>

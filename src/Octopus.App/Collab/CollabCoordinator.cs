@@ -1367,6 +1367,32 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 return ToolError("Cannot delegate a task to yourself.");
             }
+            var targetProject = _index.FindProjectOf(existingItem.Id);
+            if (request.RemoteGuarantees is { Count: > 0 })
+            {
+                if (targetProject is null || !ProjectLocation.IsOnRemoteHost(targetProject))
+                {
+                    return ToolError("'remote_guarantees' applies only to a delegate running on another computer; omit it for local sessions.");
+                }
+                if (RemoteHosts is not { } targetRemotes)
+                {
+                    return ToolError("Delegating to other computers is turned off in Octopus settings (Agents → collaboration).");
+                }
+                var targetHostId = targetProject.RemoteHost!;
+                ICollabRemoteHost targetHost;
+                try
+                {
+                    targetHost = await targetRemotes.ConnectAsync(targetHostId, ct).ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    return ToolError($"{targetRemotes.HostName(targetHostId)} cannot be reached right now ({e.Message}).");
+                }
+                if (CheckRemoteGuarantees(targetHost, targetRemotes.HostName(targetHostId), request.RemoteGuarantees) is { } guaranteeError)
+                {
+                    return ToolError(guaranteeError);
+                }
+            }
             var title = request.Title ?? TruncateTitle(goal);
             var taskId = _ledger.NextId("task");
             var threadId = _ledger.NextId("t");
@@ -1470,6 +1496,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 return ToolError($"project_id '{projectId}' is neither a remote project from list_peers nor your own project.");
             }
+        }
+        if (request.RemoteGuarantees is { Count: > 0 })
+        {
+            return ToolError("'remote_guarantees' applies only to a delegate running on another computer; omit it for local work.");
         }
 
         var callerProject = _index.FindProjectOf(callerItemId);
@@ -2723,6 +2753,36 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
     /* ==================== Remote Hosts ==================== */
 
+    /// <summary>The caller needs the mirror to follow its delivery through the host's structured turn attribution.</summary>
+    private const string RemoteGuaranteeReplyCorrelation = "reply_correlation";
+
+    /// <summary>
+    /// Checks what a remote delegate needs against what the host advertised in hello. Null when every guarantee is
+    /// available (or none was asked for); otherwise a message naming the missing guarantees and the capability.
+    /// </summary>
+    private static string? CheckRemoteGuarantees(ICollabRemoteHost host, string hostName, IReadOnlyList<string>? guarantees)
+    {
+        if (guarantees is not { Count: > 0 }) return null;
+        List<string> missing = [];
+        foreach (var raw in guarantees)
+        {
+            var key = raw.Trim().ToLowerInvariant();
+            switch (key)
+            {
+                case RemoteGuaranteeReplyCorrelation:
+                    if (!host.SupportsCollabRemote) missing.Add(key);
+                    break;
+                case "":
+                    break;
+                default:
+                    return $"Unknown remote guarantee '{raw}'. Supported guarantees: {RemoteGuaranteeReplyCorrelation}.";
+            }
+        }
+        return missing.Count == 0
+            ? null
+            : $"{hostName} cannot promise {string.Join(", ", missing)}: Octopus there does not advertise {RemoteMethods.CapabilityCollabRemote}. Update Octopus on that computer, or omit remote_guarantees.";
+    }
+
     /// <summary>
     /// Starts <paramref name="definition"/> in a project of a paired host and follows it like a spawned child: same task,
     /// thread and wake-up, its permission cards raised here, its answer taken from the host's timeline.
@@ -2768,6 +2828,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         if (!host.SupportsAcpGui)
         {
             return ToolError($"{hostName} runs an Octopus version without GUI conversations, so a delegate there cannot be followed. Update Octopus on that computer.");
+        }
+        if (CheckRemoteGuarantees(host, hostName, request.RemoteGuarantees) is { } guaranteeError)
+        {
+            return ToolError(guaranteeError);
         }
 
         var taskId = _ledger.NextId("task");
@@ -2928,6 +2992,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             ["working_directory"] = project.Path,
             ["status"] = followed ? "running" : "failed",
         };
+        if (request.RemoteGuarantees is { Count: > 0 } confirmedGuarantees)
+        {
+            response["guarantees"] = new JsonArray([.. confirmedGuarantees.Select(g => (JsonNode)JsonValue.Create(g.Trim().ToLowerInvariant()))]);
+        }
         if (requestedIsolation is null && _settings.Current.Agents.Collab.DefaultIsolation != CollabIsolationMode.Shared)
         {
             response["note"] = $"Your default isolation does not apply on {hostName}; the delegate works directly in {project.Path} there.";
