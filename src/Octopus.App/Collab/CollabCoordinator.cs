@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Octopus.Agents;
+using Octopus.Agents.Accounts;
 using Octopus.Agents.Signals;
 using Octopus.App.Activity;
 using Octopus.App.Collab.Ledger;
@@ -236,6 +237,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     private readonly ICollabPolicy _policy;
     private readonly Func<ICollabRemoteHosts?>? _remoteHostsFactory;
     private readonly Octopus.Core.Usage.IUsageBudgetGuard? _budgetGuard;
+    private readonly IAgentAccountService? _accounts;
     // Item-scoped observers for targeted UI ribbon invalidation (PERF-01).
     private readonly object _observerGate = new();
     private readonly Dictionary<string, List<Action<string?, CollabChangeKind>>> _itemObservers = new(StringComparer.Ordinal);
@@ -257,7 +259,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         Func<ICollabRemoteHosts?>? remoteHostsFactory = null,
         IEnumerable<ICollabTool>? tools = null,
         ICollabPolicy? policy = null,
-        Octopus.Core.Usage.IUsageBudgetGuard? budgetGuard = null)
+        Octopus.Core.Usage.IUsageBudgetGuard? budgetGuard = null,
+        IAgentAccountService? accounts = null)
     {
         _projects = projects;
         // Subscribed before this coordinator's own handler, so that handler already sees the new snapshot.
@@ -273,6 +276,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         _workspaceManagerFactory = workspaceManagerFactory;
         _remoteHostsFactory = remoteHostsFactory;
         _budgetGuard = budgetGuard;
+        _accounts = accounts;
         _tools = new CollabToolRegistry(tools ?? CollabToolRegistry.BuiltIn);
         _policy = policy ?? new DefaultCollabPolicy(settings);
         _ledger = new CollabLedger(store);
@@ -1367,6 +1371,28 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 return ToolError("Cannot delegate a task to yourself.");
             }
+            AgentAccountRecord? existingAccount = null;
+            if (!string.IsNullOrWhiteSpace(request.Account))
+            {
+                if (existingItem.AgentId is not { } existingAgentId || _catalog.Find(existingAgentId) is not { } existingDefinition)
+                {
+                    return ToolError("Account selection is unavailable for this existing session.");
+                }
+                var currentAccountId = existingItem.Launch?.AccountId;
+                if (string.IsNullOrWhiteSpace(currentAccountId) && _accounts is not null && existingDefinition.Accounts is not null)
+                {
+                    currentAccountId = _accounts.ResolvePreferredAccountId(
+                        existingDefinition,
+                        _settings.Current.Agents.ProfileOf(existingDefinition.Id),
+                        _index.FindProjectOf(existingItem.Id));
+                }
+                var (account, error) = ResolveDelegationAccount(
+                    existingDefinition,
+                    request.Account,
+                    currentAccountId ?? AgentAccountRecord.DefaultId);
+                if (error is not null) return ToolError(error);
+                existingAccount = account;
+            }
             var title = request.Title ?? TruncateTitle(goal);
             var taskId = _ledger.NextId("task");
             var threadId = _ledger.NextId("t");
@@ -1442,14 +1468,20 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 currentStatus = _ledger.Tasks.TryGetValue(taskId, out var current) ? current.Status : taskRecord.Status;
             }
             RaiseChangedForItems(CollabChangeKind.Topology, callerItemId, existingItem.Id);
-            return ToolOk(new JsonObject
+            var existingResponse = new JsonObject
             {
                 ["task_id"] = taskId,
                 ["session_id"] = existingItem.Id,
                 ["thread_id"] = sent.Thread?.ThreadId ?? threadId,
                 ["reused_existing_session"] = true,
                 ["status"] = currentStatus.ToString().ToLowerInvariant(),
-            });
+            };
+            if (existingAccount is not null)
+            {
+                existingResponse["account_id"] = existingAccount.Id;
+                existingResponse["account_label"] = existingAccount.Label;
+            }
+            return ToolOk(existingResponse);
         }
 
         // Case 2: Spawn a new child agent session nested under callerItemId.
@@ -1458,12 +1490,24 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             return ToolError($"Unknown target session or agent '{target}'. Call list_peers to see valid session_ids and available agents.");
         }
+        if (!string.IsNullOrWhiteSpace(request.Account) && definition.Accounts is null)
+        {
+            return ToolError($"Agent '{definition.Name}' does not support account selection.");
+        }
+        if (!string.IsNullOrWhiteSpace(request.Account) && _accounts is null)
+        {
+            return ToolError("Account selection is unavailable on this computer.");
+        }
 
         if (request.ProjectId is { Length: > 0 } projectId)
         {
             var remoteProject = VisibleRemoteProjects().FirstOrDefault(p => p.Id == projectId);
             if (remoteProject is not null)
             {
+                if (!string.IsNullOrWhiteSpace(request.Account))
+                {
+                    return ToolError("Account selection applies to agents started on this computer; a remote project uses the remote host's accounts.");
+                }
                 return await DelegateToRemoteAsync(callerItemId, remoteProject, definition, request, callerActiveTurn, callerTerminalLinkId, ct).ConfigureAwait(false);
             }
             if (_index.FindProjectOf(callerItemId)?.Id != projectId)
@@ -1483,6 +1527,26 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             return ToolError("Agents cannot be spawned inside this remote/SSH project.");
         }
 
+        AgentAccountRecord? selectedAccount = null;
+        if (!string.IsNullOrWhiteSpace(request.Account))
+        {
+            var (account, error) = ResolveDelegationAccount(definition, request.Account);
+            if (error is not null) return ToolError(error);
+            var chosenAccount = account!;
+            selectedAccount = chosenAccount;
+            if (definition.Accounts is { Mode: AccountModes.GlobalKeyring })
+            {
+                try
+                {
+                    await _accounts!.SwitchGlobalKeyringAsync(definition, chosenAccount.Id, ct).ConfigureAwait(false);
+                }
+                catch
+                {
+                    return ToolError($"Could not switch to account '{chosenAccount.Id}' before launch; the delegation was not started.");
+                }
+            }
+        }
+
         var isolation = ParseIsolation(request.Isolation) ?? collabCfg.DefaultIsolation;
         var isolationKey = IsolationToKey(isolation);
         var requestedSurface = ParseSurface(request.Surface);
@@ -1498,15 +1562,19 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         }
 
         var trimmedGoal = goal.Trim();
-        CollabTaskRecord? dup;
-        lock (_ledger.Gate)
+        CollabTaskRecord? dup = null;
+        // An explicit account is part of the delegation identity: never fold it into a task on another account.
+        if (string.IsNullOrWhiteSpace(request.Account))
         {
-            dup = _ledger.Tasks.Values.FirstOrDefault(t =>
-                !t.IsFinished
-                && t.CallerItemId == callerItemId
-                && string.Equals(t.TargetAgentId, definition.Id, StringComparison.OrdinalIgnoreCase)
-                && t.Isolation == isolation
-                && string.Equals(t.Goal.Trim(), trimmedGoal, StringComparison.Ordinal));
+            lock (_ledger.Gate)
+            {
+                dup = _ledger.Tasks.Values.FirstOrDefault(t =>
+                    !t.IsFinished
+                    && t.CallerItemId == callerItemId
+                    && string.Equals(t.TargetAgentId, definition.Id, StringComparison.OrdinalIgnoreCase)
+                    && t.Isolation == isolation
+                    && string.Equals(t.Goal.Trim(), trimmedGoal, StringComparison.Ordinal));
+            }
         }
         if (dup is not null
             && _index.FindItem(dup.TargetItemId) is { } dupItem
@@ -1620,6 +1688,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 Model = request.Model,
                 Effort = request.Effort,
+                AccountId = selectedAccount?.Id,
                 Permission = isolation == CollabIsolationMode.ReadOnly ? PermissionModes.Plan : null,
                 Surface = resolvedSurface,
                 Prompt = initialPrompt,
@@ -1721,6 +1790,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         };
         if (worktreeBranch is not null) response["worktree_branch"] = worktreeBranch;
         if (worktreeNote is not null) response["note"] = worktreeNote;
+        if (selectedAccount is not null)
+        {
+            response["account_id"] = selectedAccount.Id;
+            response["account_label"] = selectedAccount.Label;
+        }
         return ToolOk(response);
     }
 
@@ -3830,6 +3904,43 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         "terminal" or "cli" => AgentSurface.Terminal,
         _ => null,
     };
+
+    /// <summary>
+    /// Resolves a requested account id through the agent catalog and account service. Only non-secret metadata is used;
+    /// a running session keeps the identity it started with.
+    /// </summary>
+    private (AgentAccountRecord? Account, string? Error) ResolveDelegationAccount(
+        AgentDefinition definition,
+        string? requestedId,
+        string? currentAccountId = null)
+    {
+        if (string.IsNullOrWhiteSpace(requestedId)) return (null, null);
+        if (definition.Accounts is null)
+        {
+            return (null, $"Agent '{definition.Name}' does not support account selection.");
+        }
+        if (_accounts is null)
+        {
+            return (null, "Account selection is unavailable on this computer.");
+        }
+
+        var available = _accounts.GetAccounts(definition);
+        if (available.Count == 0)
+        {
+            return (null, $"Agent '{definition.Id}' has no configured accounts to select.");
+        }
+        var account = available.FirstOrDefault(a => string.Equals(a.Id, requestedId.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (account is null)
+        {
+            return (null, $"Unknown account '{requestedId}' for agent '{definition.Id}'. Known account ids: {string.Join(", ", available.Select(a => a.Id))}.");
+        }
+        if (!string.IsNullOrWhiteSpace(currentAccountId)
+            && !string.Equals(currentAccountId, account.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            return (null, $"This session already uses account '{currentAccountId}'; a running session keeps its identity. Delegate a new session to use '{account.Id}'.");
+        }
+        return (account, null);
+    }
 
     private static string TruncateTitle(string text, int max = 32)
     {

@@ -56,6 +56,8 @@ public sealed record CollabDelegateRequest(string Target, string Goal)
     public IReadOnlyList<string> ContextFiles { get; init; } = [];
     /// <summary>A remote project to start the agent in (another computer); null for the caller's own project.</summary>
     public string? ProjectId { get; init; }
+    /// <summary>An account id from the agent's configured accounts; null keeps the user's default selection.</summary>
+    public string? Account { get; init; }
 }
 
 /// <summary>What <c>send_message</c> asks for.</summary>

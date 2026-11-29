@@ -33,6 +33,12 @@ public sealed class DelegateTaskTool : ICollabTool
             ["model"] = new JsonObject { ["type"] = "string", ["description"] = "Optional model id override for the target agent." },
             ["effort"] = new JsonObject { ["type"] = "string", ["description"] = "Optional reasoning effort override." },
             ["project_id"] = new JsonObject { ["type"] = "string", ["description"] = "Optional remote project id from list_peers.remote_projects: starts the agent on that other computer (isolation 'shared' only)." },
+            ["account"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["description"] = "Optional account id configured for the target agent (Settings → Agents → Accounts). "
+                    + "Only a newly spawned session can select one; an existing session keeps the account it started with. Omit to use the user's default.",
+            },
             ["context_files"] = new JsonObject
             {
                 ["type"] = "array",
@@ -53,6 +59,7 @@ public sealed class DelegateTaskTool : ICollabTool
             Effort = args.Str("effort"),
             ContextFiles = args.StringList("context_files"),
             ProjectId = args.Str("project_id"),
+            Account = args.Str("account"),
         }, ct);
     }
 }
