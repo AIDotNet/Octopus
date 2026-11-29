@@ -814,10 +814,14 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
     {
         if (result is null) return null;
         var claimed = result.DeliveryId?.Trim();
-        if (string.IsNullOrEmpty(claimed)) return result;
-        return !string.IsNullOrEmpty(expectedDeliveryId) && string.Equals(claimed, expectedDeliveryId, StringComparison.Ordinal)
-            ? result
-            : null;
+        // A correlated turn requires an exact claim: a blank claim cannot override the work it was not proven to belong to.
+        if (!string.IsNullOrEmpty(expectedDeliveryId))
+        {
+            return !string.IsNullOrEmpty(claimed) && string.Equals(claimed, expectedDeliveryId, StringComparison.Ordinal)
+                ? result
+                : null;
+        }
+        return string.IsNullOrEmpty(claimed) ? result : null;
     }
 
     private static ResolvedCorrelation? ResolveEntryCorrelation(AcpEntryMessage assistant, AcpEntryMessage? user)
@@ -983,6 +987,13 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
                         ? tentativeSummary
                         : $"{DisplayTitle} on {_hostName} ended its turn without a definite result.";
                     exitReason = structured.ExitReason ?? reportedOutcome;
+                }
+                else if (finished.StopKind is AcpStopKinds.Refusal or AcpStopKinds.MaxTokens or AcpStopKinds.MaxTurnRequests)
+                {
+                    // A known unsuccessful stop is never agreement: keep the typed reason and fail the task.
+                    abortReason = $"{DisplayTitle} on {_hostName} stopped before finishing ({finished.StopKind}).";
+                    failed = true;
+                    exitReason = finished.StopKind;
                 }
                 else if (string.Equals(finished.StopKind, AcpStopKinds.ManualStop, StringComparison.Ordinal))
                 {

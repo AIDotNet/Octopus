@@ -809,11 +809,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 }
                 return false;
             }
-            if (!string.IsNullOrWhiteSpace(turn.DeliveryId))
-            {
-                return !_ledger.HasActivePendingDelivery(itemId, turn.DeliveryId, turn.ThreadId, turn.TaskId)
-                    && !_ledger.HasActiveWakeupByDeliveryId(itemId, turn.DeliveryId);
-            }
+            // No task of this computer owns the turn. That is the normal state of a fresh delivery created by another
+            // computer's ledger: it is unknown here, not cancelled. Only a known pending/task can prove cancellation.
             return false;
         }
     }
@@ -1394,7 +1391,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                         && existingItem.Launch?.CollabDeliveryId is not null);
                 if (!effectiveGui)
                 {
-                    return ToolError($"'{existingItem.Id}' on {RemoteHosts?.HostName(targetProject.RemoteHost!) ?? targetProject.RemoteHost} is a terminal session, so reply_correlation is unavailable there; delegate to a new GUI agent on that computer, or omit remote_guarantees.");
+                    return ToolError($"'{existingItem.Id}' on {RemoteHosts?.HostName(targetProject.RemoteHost!) ?? targetProject.RemoteHost} is a terminal session, so {string.Join(", ", request.RemoteGuarantees)} cannot be guaranteed there; delegate to a new GUI agent on that computer, or omit remote_guarantees.");
                 }
                 if (RemoteHosts is not { } targetRemotes)
                 {
@@ -2886,6 +2883,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         if (!host.SupportsAcpGui)
         {
             return ToolError($"{hostName} runs an Octopus version without GUI conversations, so a delegate there cannot be followed. Update Octopus on that computer.");
+        }
+        if (ParseSurface(request.Surface) == AgentSurface.Terminal && request.RemoteGuarantees is { Count: > 0 } terminalGuarantees)
+        {
+            return ToolError($"A terminal delegate on {hostName} cannot provide {string.Join(", ", terminalGuarantees)} over the remote protocol; request a GUI delegate or omit remote_guarantees.");
         }
         if (CheckRemoteGuarantees(host, hostName, request.RemoteGuarantees) is { } guaranteeError)
         {

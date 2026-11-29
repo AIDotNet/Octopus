@@ -648,6 +648,92 @@ public sealed class CollabTests
     }
 
     [AvaloniaFact, FreshApp]
+    public async Task A_fresh_remote_terminal_with_required_guarantees_is_refused_before_create()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, _, remote, host) = await SetUpRemoteAsync("octopus-collab-remote-terminal-");
+        using var _ = coordinator;
+        var refused = await coordinator.CallToolAsync(parent.Id, "delegate_task",
+            new JsonObject
+            {
+                ["target"] = "codex",
+                ["goal"] = "Check the build",
+                ["project_id"] = remote.Id,
+                ["surface"] = "terminal",
+                ["remote_guarantees"] = new JsonArray("reply_correlation"),
+            }, ct);
+        Assert.True(refused["isError"]?.GetValue<bool>());
+        var text = refused["content"]![0]!["text"]!.GetValue<string>();
+        Assert.Contains("terminal", text, StringComparison.Ordinal);
+        Assert.Contains("reply_correlation", text, StringComparison.Ordinal);
+        Assert.Empty(host.Created);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Known_unsuccessful_remote_stops_fail_with_their_typed_reason()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, _, remote, host) = await SetUpRemoteAsync("octopus-collab-remote-stopfail-");
+        using var _ = coordinator;
+        foreach (var kind in new[] { "refusal", "max_tokens", "max_turn_requests" })
+        {
+            var res = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task",
+                new JsonObject { ["target"] = "codex", ["goal"] = kind, ["project_id"] = remote.Id }, ct));
+            var childId = res["session_id"]!.GetValue<string>();
+            var taskId = res["task_id"]!.GetValue<string>();
+            host.Push(childId, Octopus.Remote.Protocol.AcpStates.Working, UserEntry("u-" + kind, host.Created[^1].Prompt!));
+            host.Push(childId, Octopus.Remote.Protocol.AcpStates.Ready, AnswerEntryWithStopKind("a-" + kind, "partial", kind));
+            await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == taskId).Status == CollabTaskStatus.Failed, ct);
+            var task = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == taskId);
+            Assert.Equal(kind, task.ExitReason);
+            Assert.Equal(CollabTaskStatus.Failed, task.Status);
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task A_structured_result_without_a_delivery_claim_cannot_override_correlated_work()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, _, remote, host) = await SetUpRemoteAsync("octopus-collab-remote-unclaimed-");
+        using var _ = coordinator;
+        var res = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task",
+            new JsonObject { ["target"] = "codex", ["goal"] = "Build the app", ["project_id"] = remote.Id }, ct));
+        var childId = res["session_id"]!.GetValue<string>();
+        var taskId = res["task_id"]!.GetValue<string>();
+        var threadId = res["thread_id"]!.GetValue<string>();
+        var deliveryId = host.Created[^1].CollabDeliveryId!;
+
+        host.Push(childId, Octopus.Remote.Protocol.AcpStates.Working, UserEntry("u1", host.Created[^1].Prompt!));
+        host.Push(childId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a1", "display fallback", threadId, taskId, deliveryId, "",
+                outcome: "blocked", summary: "unclaimed failure", artifacts: ["opaque://unclaimed"]));
+
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == taskId).Status == CollabTaskStatus.Completed, ct);
+        var task = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == taskId);
+        Assert.Equal("display fallback", task.ResultSummary);
+        Assert.Null(task.Outcome);
+        Assert.Empty(task.Artifacts);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task A_host_turn_unknown_to_this_ledger_is_not_mistaken_for_a_cancelled_initial_delivery()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (parent, _, coordinator, _) = await SetUpParentAsync("octopus-collab-remote-unknown-");
+        var child = await DelegateAsync(coordinator, parent.Id, "Check the build", ct);
+        var childId = child["session_id"]!.GetValue<string>();
+        var threadId = child["thread_id"]!.GetValue<string>();
+        var taskId = child["task_id"]!.GetValue<string>();
+
+        // A delivery created only in the caller's ledger is unknown here, not cancelled.
+        Assert.False(coordinator.IsInitialLaunchDeliveryCancelled(childId, new CollabTurnRef("t_foreign", "task_foreign", "dlv_foreign")));
+
+        // A task this ledger knows to be cancelled keeps the local cancellation guard.
+        Assert.True(await coordinator.CancelTaskAsync(taskId, "test"));
+        Assert.True(coordinator.IsInitialLaunchDeliveryCancelled(childId, new CollabTurnRef(threadId, taskId, null)));
+    }
+
+    [AvaloniaFact, FreshApp]
     public async Task A_remote_explicit_structured_result_keeps_its_delivery_summary_and_opaque_references()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -906,6 +992,18 @@ public sealed class CollabTests
             }, ct);
         Assert.True(refused["isError"]?.GetValue<bool>());
         Assert.Contains("terminal session", refused["content"]![0]!["text"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Contains("reply_correlation", refused["content"]![0]!["text"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.DoesNotContain(host.Prompts, p => p.ItemId == terminalId);
+
+        var refusedStops = await coordinator.CallToolAsync(parent.Id, "delegate_task",
+            new JsonObject
+            {
+                ["target"] = terminalId,
+                ["goal"] = "Check the build",
+                ["remote_guarantees"] = new JsonArray("stop_reasons"),
+            }, ct);
+        Assert.True(refusedStops["isError"]?.GetValue<bool>());
+        Assert.Contains("stop_reasons", refusedStops["content"]![0]!["text"]!.GetValue<string>(), StringComparison.Ordinal);
         Assert.DoesNotContain(host.Prompts, p => p.ItemId == terminalId);
 
         const string guiId = "ops-gui";
