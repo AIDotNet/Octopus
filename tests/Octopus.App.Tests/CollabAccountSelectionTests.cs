@@ -208,24 +208,33 @@ public sealed class CollabAccountSelectionTests
     }
 
     [AvaloniaFact, FreshApp]
-    public async Task Selected_global_keyring_account_is_switched_before_the_delegate_starts()
+    public async Task Global_keyring_selection_is_refused_when_it_would_change_the_machine_wide_account()
     {
         var ct = TestContext.Current.CancellationToken;
         using var fixture = CreateFixture("octopus-c4-account-agy-", withAgy: true);
-        await fixture.Secrets.SetAsync("Octopus/accounts/agy", "work", "cred-agy-work");
 
-        var response = Body(await fixture.Coordinator.CallToolAsync(
+        // The live keychain slot is shared by every agy session. Delegating must not change it behind other tabs.
+        var refused = await fixture.Coordinator.CallToolAsync(
             fixture.Parent.Id,
             "delegate_task",
             new JsonObject { ["target"] = "agy", ["goal"] = "Check the UI.", ["surface"] = "gui", ["account"] = "work" },
-            ct));
-        Assert.Null(response["isError"]);
-        Assert.Equal("work", response["account_id"]!.GetValue<string>());
-        Assert.Equal("work", fixture.Accounts.GetActiveGlobalAccountId("agy"));
+            ct);
+        Assert.True(refused["isError"]?.GetValue<bool>());
+        Assert.Contains("machine-wide", refused["content"]![0]!["text"]!.GetValue<string>(), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("personal", fixture.Accounts.GetActiveGlobalAccountId("agy"));
+        Assert.Empty(fixture.Coordinator.GetTasksForItem(fixture.Parent.Id));
 
-        var child = AppHost.Get<IProjectService>().FindItem(response["session_id"]!.GetValue<string>())!;
-        Assert.Equal("work", child.Launch?.AccountId);
-        Assert.DoesNotContain("cred-agy-work", response.ToJsonString(), StringComparison.Ordinal);
+        // The account already active on this machine is the only one a delegation may name.
+        var accepted = Body(await fixture.Coordinator.CallToolAsync(
+            fixture.Parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = "agy", ["goal"] = "Check the terminal.", ["surface"] = "gui", ["account"] = "personal" },
+            ct));
+        Assert.Null(accepted["isError"]);
+        Assert.Equal("personal", accepted["account_id"]!.GetValue<string>());
+        Assert.Equal("personal", fixture.Accounts.GetActiveGlobalAccountId("agy"));
+        var child = AppHost.Get<IProjectService>().FindItem(accepted["session_id"]!.GetValue<string>())!;
+        Assert.Equal("personal", child.Launch?.AccountId);
     }
 
     [AvaloniaFact, FreshApp]
@@ -262,6 +271,79 @@ public sealed class CollabAccountSelectionTests
         Assert.True(different["isError"]?.GetValue<bool>());
         Assert.Contains("already", different["content"]![0]!["text"]!.GetValue<string>(), StringComparison.OrdinalIgnoreCase);
         Assert.Single(fixture.Coordinator.GetTasksForItem(fixture.Parent.Id));
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Existing_default_session_is_not_claimed_as_todays_preferred_account()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = CreateFixture("octopus-c4-account-preference-");
+        var projects = AppHost.Get<IProjectService>();
+        var worker = new ProjectItem
+        {
+            Kind = ProjectItemKind.Agent,
+            AgentId = "claude",
+            Title = "Started without an explicit account",
+            Surface = AgentSurface.Gui,
+            // A null AccountId is the launch default, but it does not record which account that was.
+            Launch = new AgentLaunchOptions(),
+        };
+        projects.AddItem(fixture.Project, worker, activate: false);
+        fixture.Coordinator.RegisterGuiSession(new RecordingBridge(worker.Id, "claude", worker.Title, fixture.Project.Path));
+
+        // The user changes the profile preference after the session started; that must not rewrite its identity.
+        AppHost.Get<ISettingsStore>().Update(s => s.Agents.ProfileOf("claude").DefaultAccountId = "work");
+
+        var refused = await fixture.Coordinator.CallToolAsync(
+            fixture.Parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = worker.Id, ["goal"] = "Claim the new preference.", ["account"] = "work" },
+            ct);
+        Assert.True(refused["isError"]?.GetValue<bool>());
+        Assert.Contains("explicit", refused["content"]![0]!["text"]!.GetValue<string>(), StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(fixture.Coordinator.GetTasksForItem(fixture.Parent.Id));
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Account_is_part_of_delegation_dedup_identity()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = CreateFixture("octopus-c4-account-dedup-");
+        var projects = AppHost.Get<IProjectService>();
+        var goal = "Review the same change.";
+        JsonObject Args(string? account)
+        {
+            var args = new JsonObject { ["target"] = "claude", ["goal"] = goal, ["surface"] = "gui" };
+            if (account is not null) args["account"] = account;
+            return args;
+        }
+
+        var first = Body(await fixture.Coordinator.CallToolAsync(fixture.Parent.Id, "delegate_task", Args("work"), ct));
+        Assert.False(first["deduplicated"]?.GetValue<bool>() ?? false);
+
+        // Repeating the exact explicit-account delegation reuses one task and one child.
+        var repeated = Body(await fixture.Coordinator.CallToolAsync(fixture.Parent.Id, "delegate_task", Args("work"), ct));
+        Assert.True(repeated["deduplicated"]!.GetValue<bool>());
+        Assert.Equal(first["task_id"]!.GetValue<string>(), repeated["task_id"]!.GetValue<string>());
+        Assert.Equal("work", repeated["account_id"]!.GetValue<string>());
+
+        // A different account is a different delegation, not the work child.
+        var other = Body(await fixture.Coordinator.CallToolAsync(fixture.Parent.Id, "delegate_task", Args("default"), ct));
+        Assert.False(other["deduplicated"]?.GetValue<bool>() ?? false);
+        Assert.NotEqual(first["task_id"]!.GetValue<string>(), other["task_id"]!.GetValue<string>());
+
+        // Omitting the option after an explicit one must not reuse the explicit child either.
+        var defaulted = Body(await fixture.Coordinator.CallToolAsync(fixture.Parent.Id, "delegate_task", Args(null), ct));
+        Assert.False(defaulted["deduplicated"]?.GetValue<bool>() ?? false);
+        Assert.NotEqual(first["session_id"]!.GetValue<string>(), defaulted["session_id"]!.GetValue<string>());
+
+        // The omitted variant has its own stable identity.
+        var defaultedAgain = Body(await fixture.Coordinator.CallToolAsync(fixture.Parent.Id, "delegate_task", Args(null), ct));
+        Assert.True(defaultedAgain["deduplicated"]!.GetValue<bool>());
+        Assert.Equal(defaulted["task_id"]!.GetValue<string>(), defaultedAgain["task_id"]!.GetValue<string>());
+
+        Assert.Equal(3, fixture.Coordinator.GetTasksForItem(fixture.Parent.Id).Count);
+        Assert.Equal(3, fixture.Coordinator.GetSpawnedChildren(fixture.Parent.Id).Count);
     }
 
     [AvaloniaFact, FreshApp]

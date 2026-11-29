@@ -1379,17 +1379,16 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     return ToolError("Account selection is unavailable for this existing session.");
                 }
                 var currentAccountId = existingItem.Launch?.AccountId;
-                if (string.IsNullOrWhiteSpace(currentAccountId) && _accounts is not null && existingDefinition.Accounts is not null)
+                if (string.IsNullOrWhiteSpace(currentAccountId))
                 {
-                    currentAccountId = _accounts.ResolvePreferredAccountId(
-                        existingDefinition,
-                        _settings.Current.Agents.ProfileOf(existingDefinition.Id),
-                        _index.FindProjectOf(existingItem.Id));
+                    // A null launch account is the user's default, but it does not record which account that was. Resolving
+                    // today's preference here would claim an identity the running session may never have used.
+                    return ToolError($"Session '{existingItem.Id}' started without an explicit account; its running identity cannot be verified. Delegate a new session to select an account.");
                 }
                 var (account, error) = ResolveDelegationAccount(
                     existingDefinition,
                     request.Account,
-                    currentAccountId ?? AgentAccountRecord.DefaultId);
+                    currentAccountId);
                 if (error is not null) return ToolError(error);
                 existingAccount = account;
             }
@@ -1406,6 +1405,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 Goal = goal,
                 Isolation = CollabIsolationMode.Shared,
                 ThreadId = threadId,
+                AccountId = existingAccount?.Id ?? existingItem.Launch?.AccountId,
                 Status = CollabTaskStatus.Running,
                 LatestActivity = "Dispatched to existing session",
             };
@@ -1536,13 +1536,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             selectedAccount = chosenAccount;
             if (definition.Accounts is { Mode: AccountModes.GlobalKeyring })
             {
-                try
+                var active = _accounts!.GetActiveGlobalAccountId(definition.Id);
+                if (!string.Equals(active, chosenAccount.Id, StringComparison.OrdinalIgnoreCase))
                 {
-                    await _accounts!.SwitchGlobalKeyringAsync(definition, chosenAccount.Id, ct).ConfigureAwait(false);
-                }
-                catch
-                {
-                    return ToolError($"Could not switch to account '{chosenAccount.Id}' before launch; the delegation was not started.");
+                    return ToolError($"Account '{chosenAccount.Id}' is a machine-wide keychain account for '{definition.Name}'. Delegating would change the active account used by other sessions; switch it in Settings first.");
                 }
             }
         }
@@ -1562,19 +1559,16 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         }
 
         var trimmedGoal = goal.Trim();
-        CollabTaskRecord? dup = null;
-        // An explicit account is part of the delegation identity: never fold it into a task on another account.
-        if (string.IsNullOrWhiteSpace(request.Account))
+        CollabTaskRecord? dup;
+        lock (_ledger.Gate)
         {
-            lock (_ledger.Gate)
-            {
-                dup = _ledger.Tasks.Values.FirstOrDefault(t =>
-                    !t.IsFinished
-                    && t.CallerItemId == callerItemId
-                    && string.Equals(t.TargetAgentId, definition.Id, StringComparison.OrdinalIgnoreCase)
-                    && t.Isolation == isolation
-                    && string.Equals(t.Goal.Trim(), trimmedGoal, StringComparison.Ordinal));
-            }
+            dup = _ledger.Tasks.Values.FirstOrDefault(t =>
+                !t.IsFinished
+                && t.CallerItemId == callerItemId
+                && string.Equals(t.TargetAgentId, definition.Id, StringComparison.OrdinalIgnoreCase)
+                && t.Isolation == isolation
+                && string.Equals(t.AccountId, selectedAccount?.Id, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(t.Goal.Trim(), trimmedGoal, StringComparison.Ordinal));
         }
         if (dup is not null
             && _index.FindItem(dup.TargetItemId) is { } dupItem
@@ -1592,7 +1586,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     termView.EnsureStarted(startWhenHidden: true);
                 }
             }).ConfigureAwait(false);
-            return ToolOk(new JsonObject
+            var dupResponse = new JsonObject
             {
                 ["task_id"] = dup.TaskId,
                 ["session_id"] = dup.TargetItemId,
@@ -1602,7 +1596,9 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 ["status"] = dup.Status.ToString().ToLowerInvariant(),
                 ["deduplicated"] = true,
                 ["note"] = "An identical task is already running on this agent; wait for it with await_events or cancel it with cancel_task before re-delegating.",
-            });
+            };
+            if (dup.AccountId is not null) dupResponse["account_id"] = dup.AccountId;
+            return ToolOk(dupResponse);
         }
 
         var taskIdNew = _ledger.NextId("task");
@@ -1735,6 +1731,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             WorktreeBranch = worktreeBranch,
             WorktreePath = worktreeBranch is not null ? targetCwd : null,
             ThreadId = threadIdNew,
+            AccountId = selectedAccount?.Id,
             Status = CollabTaskStatus.Running,
             LatestActivity = $"Starting {definition.Name} ({resolvedSurface})",
         };
@@ -2001,6 +1998,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 ["new"] = isNew,
                 ["latest_activity"] = t.LatestActivity,
                 ["result"] = t.ResultSummary,
+                ["account_id"] = t.AccountId,
             });
         }
 

@@ -70,6 +70,8 @@ public sealed class CollabTaskRecord
     public CollabTaskStatus Status { get; set; } = CollabTaskStatus.Running;
     public string? LatestActivity { get; set; }
     public string? ResultSummary { get; set; }
+    /// <summary>The account this delegation was launched under; null means the launch default was not named.</summary>
+    public string? AccountId { get; init; }
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? CompletedAt { get; set; }
 
