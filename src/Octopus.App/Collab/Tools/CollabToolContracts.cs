@@ -100,6 +100,34 @@ public readonly struct CollabToolArgs(JsonObject? args)
         }
         return list;
     }
+
+    /// <summary>
+    /// Reads an optional string array strictly: absent means no value, a present non-array, null entry or blank entry is
+    /// an error. Used where silently dropping a malformed value would weaken a guarantee.
+    /// </summary>
+    public bool TryStringList(string key, out IReadOnlyList<string> list, out string? error)
+    {
+        list = [];
+        error = null;
+        if (args is null || !args.TryGetPropertyValue(key, out var node)) return true;
+        if (node is not JsonArray arr)
+        {
+            error = "must be an array of strings";
+            return false;
+        }
+        var values = new List<string>(arr.Count);
+        for (var i = 0; i < arr.Count; i++)
+        {
+            if (arr[i] is not JsonValue v || !v.TryGetValue<string>(out var value) || string.IsNullOrWhiteSpace(value))
+            {
+                error = $"entry {i} must be a non-empty string";
+                return false;
+            }
+            values.Add(value.Trim());
+        }
+        list = values;
+        return true;
+    }
 }
 
 /// <summary>MCP tool results: a JSON payload as text, or an error message.</summary>

@@ -1383,6 +1383,15 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 {
                     return ToolError("'remote_guarantees' applies only to a delegate running on another computer; omit it for local sessions.");
                 }
+                // The host-wide capability is not enough: a reused terminal item has no attributed GUI turns.
+                var effectiveGui = existingItem.Surface == AgentSurface.Gui
+                    || (existingItem.Surface is null
+                        && existingItem.Kind == ProjectItemKind.Agent
+                        && existingItem.Launch?.CollabDeliveryId is not null);
+                if (!effectiveGui)
+                {
+                    return ToolError($"'{existingItem.Id}' on {RemoteHosts?.HostName(targetProject.RemoteHost!) ?? targetProject.RemoteHost} is a terminal session, so reply_correlation is unavailable there; delegate to a new GUI agent on that computer, or omit remote_guarantees.");
+                }
                 if (RemoteHosts is not { } targetRemotes)
                 {
                     return ToolError("Delegating to other computers is turned off in Octopus settings (Agents → collaboration).");
@@ -2890,6 +2899,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 mirrored.ParentItemId = callerItemId;
                 mirrored.CollabIsolation = "shared";
+                if (mirrored.Surface is null) mirrored.Surface = SurfaceOf(created.Surface);
             }
             else
             {
@@ -2899,6 +2909,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     Kind = ProjectItemKind.Agent,
                     AgentId = definition.Id,
                     Title = title,
+                    Surface = SurfaceOf(created.Surface),
                     ParentItemId = callerItemId,
                     CollabIsolation = "shared",
                     Launch = new AgentLaunchOptions
@@ -3901,6 +3912,13 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     private static JsonObject ToolOk(JsonObject payload) => CollabToolResult.Ok(payload);
 
     private static JsonObject ToolError(string message) => CollabToolResult.Error(message);
+
+    private static AgentSurface? SurfaceOf(string? surface) => surface switch
+    {
+        ItemSurfaces.Gui => AgentSurface.Gui,
+        ItemSurfaces.Terminal => AgentSurface.Terminal,
+        _ => null,
+    };
 
     internal static CollabIsolationMode? ParseIsolation(string? raw) => raw?.Trim().ToLowerInvariant() switch
     {

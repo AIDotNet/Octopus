@@ -689,6 +689,123 @@ public sealed class CollabTests
     }
 
     [AvaloniaFact, FreshApp]
+    public async Task Malformed_remote_guarantees_are_refused_before_any_remote_work_starts()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, _, remote, host) = await SetUpRemoteAsync("octopus-collab-remote-malformed-");
+        using var _ = coordinator;
+
+        async Task<(bool IsError, string Text)> DelegateAsync(Action<JsonObject> setGuarantees)
+        {
+            var args = new JsonObject { ["target"] = "codex", ["goal"] = "Check the build", ["project_id"] = remote.Id };
+            setGuarantees(args);
+            var res = await coordinator.CallToolAsync(parent.Id, "delegate_task", args, ct);
+            return (res["isError"]?.GetValue<bool>() == true, res["content"]![0]!["text"]!.GetValue<string>());
+        }
+
+        // A scalar is not an array and must not silently become "no requirement".
+        var scalar = await DelegateAsync(a => a["remote_guarantees"] = JsonValue.Create("reply_correlation"));
+        Assert.True(scalar.IsError);
+        Assert.Contains("array of strings", scalar.Text, StringComparison.Ordinal);
+        Assert.Empty(host.Created);
+
+        // Explicit null is a present malformed value, unlike an omitted property.
+        var explicitNull = await DelegateAsync(a => a["remote_guarantees"] = null);
+        Assert.True(explicitNull.IsError);
+        Assert.Contains("array of strings", explicitNull.Text, StringComparison.Ordinal);
+        Assert.Empty(host.Created);
+
+        // Null, blank and non-string entries are malformed too.
+        var arrayWithNull = await DelegateAsync(a => a["remote_guarantees"] = new JsonArray(JsonValue.Create((string?)null)));
+        Assert.True(arrayWithNull.IsError);
+        Assert.Contains("entry 0", arrayWithNull.Text, StringComparison.Ordinal);
+        var arrayWithBlank = await DelegateAsync(a => a["remote_guarantees"] = new JsonArray(JsonValue.Create("")));
+        Assert.True(arrayWithBlank.IsError);
+        Assert.Contains("entry 0", arrayWithBlank.Text, StringComparison.Ordinal);
+        Assert.Empty(host.Created);
+
+        // An empty array is an explicit "no requirements" and keeps the best-effort path.
+        var empty = await DelegateAsync(a => a["remote_guarantees"] = new JsonArray());
+        Assert.False(empty.IsError);
+        Assert.Single(host.Created);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task An_authenticated_delegate_call_refuses_a_scalar_remote_guarantee_before_dispatch()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, _, remote, host) = await SetUpRemoteAsync("octopus-collab-remote-auth-");
+        using var _ = coordinator;
+        Assert.True(coordinator.Server.Start());
+        var token = coordinator.Server.IssueToken(parent.Id);
+        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false });
+
+        var body = new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = 1,
+            ["method"] = "tools/call",
+            ["params"] = new JsonObject
+            {
+                ["name"] = "delegate_task",
+                ["arguments"] = new JsonObject
+                {
+                    ["target"] = "codex",
+                    ["goal"] = "Check the build",
+                    ["project_id"] = remote.Id,
+                    ["remote_guarantees"] = "reply_correlation",
+                },
+            },
+        }.ToJsonString();
+        var response = await PostMcpAsync(http, coordinator.Server.EndpointUrl!, token, body, ct);
+        Assert.True(response["result"]!["isError"]?.GetValue<bool>());
+        Assert.Contains("array of strings",
+            response["result"]!["content"]![0]!["text"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Empty(host.Created);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task A_reused_remote_terminal_session_cannot_promise_reply_correlation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, _, remote, host) = await SetUpRemoteAsync("octopus-collab-remote-reuse-");
+        using var _ = coordinator;
+        var projects = AppHost.Get<IProjectService>();
+        host.SupportsCollabRemote = true;
+
+        const string terminalId = "ops-terminal";
+        projects.AddItem(remote, new ProjectItem { Id = terminalId, Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Ops terminal", Surface = AgentSurface.Terminal }, activate: false);
+        var refused = await coordinator.CallToolAsync(parent.Id, "delegate_task",
+            new JsonObject
+            {
+                ["target"] = terminalId,
+                ["goal"] = "Check the build",
+                ["remote_guarantees"] = new JsonArray("reply_correlation"),
+            }, ct);
+        Assert.True(refused["isError"]?.GetValue<bool>());
+        Assert.Contains("terminal session", refused["content"]![0]!["text"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.DoesNotContain(host.Prompts, p => p.ItemId == terminalId);
+
+        const string guiId = "ops-gui";
+        projects.AddItem(remote, new ProjectItem { Id = guiId, Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Ops GUI", Surface = AgentSurface.Gui }, activate: false);
+        host.Snapshots[guiId] = new Octopus.Remote.Protocol.AcpSnapshotMessage
+        {
+            ItemId = guiId,
+            Sequence = 1,
+            State = Octopus.Remote.Protocol.AcpStates.Ready,
+        };
+        var accepted = await coordinator.CallToolAsync(parent.Id, "delegate_task",
+            new JsonObject
+            {
+                ["target"] = guiId,
+                ["goal"] = "Check the build",
+                ["remote_guarantees"] = new JsonArray("reply_correlation"),
+            }, ct);
+        Assert.Null(accepted["isError"]);
+        await WaitUntilAsync(() => host.Prompts.Any(p => p.ItemId == guiId), ct);
+    }
+
+    [AvaloniaFact, FreshApp]
     public async Task A_remote_delegate_requiring_reply_correlation_starts_when_the_host_advertises_it()
     {
         var ct = TestContext.Current.CancellationToken;
