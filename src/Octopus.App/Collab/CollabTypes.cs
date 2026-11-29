@@ -158,8 +158,6 @@ public sealed class CollabMessageRecord
     public List<string> ModifiedFiles { get; init; } = [];
     /// <summary>The pending delivery this reply settled, when the caller identified one.</summary>
     public string? DeliveryId { get; init; }
-    /// <summary>Caller-supplied key that makes the reply record idempotent.</summary>
-    public string? IdempotencyKey { get; init; }
     /// <summary>Why the reported attempt ended (agreed, blocked, needs_input, tentative_implicit_report, ambiguous_terminal_output).</summary>
     public string? ExitReason { get; init; }
     public bool IsUserInterjection { get; init; }

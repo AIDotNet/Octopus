@@ -14,7 +14,7 @@ public sealed class ReplyThreadTool : ICollabTool
         + "disabled it. 'delivered_to' names the recipient whenever the reply reached it, through an accepted wakeup prompt or an active await_events waiter; otherwise "
         + "'recipient_session_id' (when applicable), 'delivery_error' (on failure), and 'note' report status (do not resend a duplicate). "
         + "Also returns the typed result: 'outcome' (agreed|continue|blocked|needs_input), 'summary', 'artifacts', 'modified_files', 'exit_reason', 'reply_id', "
-        + "the settled 'delivery_id', and 'structured_result'. A repeated call with the same 'idempotency_key' is deduplicated and wakes nobody.";
+        + "the settled 'delivery_id', and 'structured_result'. An explicit 'delivery_id' must name an open delivery on this thread.";
 
     public JsonObject InputSchema => new()
     {
@@ -49,12 +49,7 @@ public sealed class ReplyThreadTool : ICollabTool
                 ["items"] = new JsonObject { ["type"] = "string" },
                 ["description"] = "Optional files you changed. Stored as sent; Octopus does not open them.",
             },
-            ["delivery_id"] = new JsonObject { ["type"] = "string", ["description"] = "Optional pending delivery id this reply settles (from delegate_task)." },
-            ["idempotency_key"] = new JsonObject
-            {
-                ["type"] = "string",
-                ["description"] = "Optional caller key: the same key records one reply and is deduplicated, including after a restart.",
-            },
+            ["delivery_id"] = new JsonObject { ["type"] = "string", ["description"] = "Optional pending delivery id this reply settles (from delegate_task). It must be open on this thread." },
         },
     };
 
@@ -67,6 +62,5 @@ public sealed class ReplyThreadTool : ICollabTool
             Artifacts = args.StringList("artifacts"),
             ModifiedFiles = args.StringList("modified_files"),
             DeliveryId = args.Str("delivery_id"),
-            IdempotencyKey = args.Str("idempotency_key"),
         }, ct);
 }

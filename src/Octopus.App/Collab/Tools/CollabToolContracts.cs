@@ -83,8 +83,6 @@ public sealed record CollabReplyRequest(string ThreadId, string Message)
     public IReadOnlyList<string> ModifiedFiles { get; init; } = [];
     /// <summary>The pending delivery this reply answers, when the caller knows it.</summary>
     public string? DeliveryId { get; init; }
-    /// <summary>Makes the record idempotent: the same caller and key record one reply, also after a restart.</summary>
-    public string? IdempotencyKey { get; init; }
 }
 
 /// <summary>A project of a paired computer, as <c>list_peers</c> reports it.</summary>

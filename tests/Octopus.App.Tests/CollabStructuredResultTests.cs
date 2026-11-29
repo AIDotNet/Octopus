@@ -107,7 +107,6 @@ public sealed class CollabStructuredResultTests
                 ["artifacts"] = new JsonArray("reports/unit.xml", "https://example.test/artifacts/1"),
                 ["modified_files"] = new JsonArray("src/Feature.cs"),
                 ["delivery_id"] = deliveryId,
-                ["idempotency_key"] = "reply-implement-1",
             },
             ct));
 
@@ -121,7 +120,7 @@ public sealed class CollabStructuredResultTests
         Assert.Equal("All tests pass; report attached.", reply["summary"]!.GetValue<string>());
         Assert.Equal(deliveryId, reply["delivery_id"]!.GetValue<string>());
         Assert.False(string.IsNullOrWhiteSpace(reply["reply_id"]!.GetValue<string>()));
-        Assert.False(reply["deduplicated"]!.GetValue<bool>());
+        Assert.False(reply.ContainsKey("deduplicated"));
         var structured = reply["structured_result"]!.AsObject();
         Assert.Equal("agreed", structured["outcome"]!.GetValue<string>());
         Assert.Equal("All tests pass; report attached.", structured["summary"]!.GetValue<string>());
@@ -151,10 +150,10 @@ public sealed class CollabStructuredResultTests
     }
 
     [AvaloniaFact, FreshApp]
-    public async Task Reply_thread_idempotency_key_records_once_and_survives_restart()
+    public async Task Structured_result_read_survives_restart()
     {
         var ct = TestContext.Current.CancellationToken;
-        var pair = await SetUpPairAsync("octopus-prim03-idem-");
+        var pair = await SetUpPairAsync("octopus-prim03-restart-");
         var delegated = Body(await pair.Coordinator.CallToolAsync(
             pair.Parent.Id,
             "delegate_task",
@@ -164,24 +163,21 @@ public sealed class CollabStructuredResultTests
         var taskId = delegated["task_id"]!.GetValue<string>();
         var threadId = delegated["thread_id"]!.GetValue<string>();
 
-        var replyArgs = new JsonObject
-        {
-            ["thread_id"] = threadId,
-            ["message"] = "Audit complete.",
-            ["outcome"] = "agreed",
-            ["summary"] = "No findings.",
-            ["idempotency_key"] = "audit-once",
-        };
-        var first = Body(await pair.Coordinator.CallToolAsync(childId, "reply_thread", replyArgs.DeepClone().AsObject(), ct));
-        Assert.False(first["deduplicated"]!.GetValue<bool>());
+        var reply = Body(await pair.Coordinator.CallToolAsync(
+            childId,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["message"] = "Audit complete.",
+                ["outcome"] = "agreed",
+                ["summary"] = "No findings.",
+                ["artifacts"] = new JsonArray("reports/audit.json"),
+                ["modified_files"] = new JsonArray("src/Audited.cs"),
+            },
+            ct));
+        Assert.Null(reply["isError"]);
         var messageCount = pair.Coordinator.FindThread(threadId)!.Messages.Count;
-        Assert.Equal(2, messageCount); // delegation + reply
-
-        var repeated = Body(await pair.Coordinator.CallToolAsync(childId, "reply_thread", replyArgs.DeepClone().AsObject(), ct));
-        Assert.True(repeated["deduplicated"]!.GetValue<bool>());
-        Assert.Equal("skipped", repeated["delivery"]!.GetValue<string>());
-        Assert.Equal(first["reply_id"]!.GetValue<string>(), repeated["reply_id"]!.GetValue<string>());
-        Assert.Equal(messageCount, pair.Coordinator.FindThread(threadId)!.Messages.Count);
 
         var store = AppHost.Get<CollabStateStore>();
         pair.Coordinator.Dispose(); // flushes the ledger
@@ -193,9 +189,6 @@ public sealed class CollabStructuredResultTests
             AppHost.Get<ISettingsStore>(),
             new CollabMcpServer(),
             store: store);
-
-        var afterRestart = Body(await restored.CallToolAsync(childId, "reply_thread", replyArgs.DeepClone().AsObject(), ct));
-        Assert.True(afterRestart["deduplicated"]!.GetValue<bool>());
         Assert.Equal(messageCount, restored.FindThread(threadId)!.Messages.Count);
 
         var read = Body(await restored.CallToolAsync(
@@ -206,7 +199,87 @@ public sealed class CollabStructuredResultTests
         var thread = read["threads"]!.AsArray().Single(t => t!["thread_id"]!.GetValue<string>() == threadId)!;
         Assert.Equal("No findings.", thread["structured_result"]!["summary"]!.GetValue<string>());
         Assert.Equal("agreed", thread["exit_reason"]!.GetValue<string>());
+        Assert.Equal("src/Audited.cs", Assert.Single(thread["structured_result"]!["modified_files"]!.AsArray())!.GetValue<string>());
         Assert.Equal(taskId, read["tasks"]!.AsArray().Single()!["task_id"]!.GetValue<string>());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Reply_thread_rejects_a_delivery_id_that_is_not_an_open_turn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var pair = await SetUpPairAsync("octopus-prim03-binding-");
+        var delegated = Body(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = "codex", ["title"] = "Binding", ["goal"] = "Bind the reply.", ["surface"] = "gui" },
+            ct));
+        var childId = delegated["session_id"]!.GetValue<string>();
+        var taskId = delegated["task_id"]!.GetValue<string>();
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+        var deliveryId = delegated["delivery_id"]!.GetValue<string>();
+        var messagesBefore = pair.Coordinator.FindThread(threadId)!.Messages.Count;
+
+        var rejected = await pair.Coordinator.CallToolAsync(
+            childId,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["message"] = "This must not be recorded.",
+                ["outcome"] = "agreed",
+                ["delivery_id"] = "dlv_not_an_open_turn",
+            },
+            ct);
+        Assert.True(rejected["isError"]?.GetValue<bool>());
+        Assert.Contains("delivery_id", rejected["content"]![0]!["text"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Equal(messagesBefore, pair.Coordinator.FindThread(threadId)!.Messages.Count);
+        Assert.Equal(CollabTaskStatus.Running, pair.Coordinator.GetTasksForItem(pair.Parent.Id).Single().Status);
+
+        // A foreign thread's delivery id is no more valid than a made-up one.
+        var other = Body(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = "codex", ["title"] = "Other", ["goal"] = "Another task.", ["surface"] = "gui" },
+            ct));
+        var foreignDeliveryId = other["delivery_id"]!.GetValue<string>();
+        var wrongThread = await pair.Coordinator.CallToolAsync(
+            childId,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["message"] = "Wrong thread.",
+                ["outcome"] = "agreed",
+                ["delivery_id"] = foreignDeliveryId,
+            },
+            ct);
+        Assert.True(wrongThread["isError"]?.GetValue<bool>());
+        Assert.Equal(messagesBefore, pair.Coordinator.FindThread(threadId)!.Messages.Count);
+
+        // The actual open delivery still works.
+        var accepted = Body(await pair.Coordinator.CallToolAsync(
+            childId,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["message"] = "Bound correctly.",
+                ["outcome"] = "agreed",
+                ["delivery_id"] = deliveryId,
+            },
+            ct));
+        Assert.Null(accepted["isError"]);
+        Assert.Equal(deliveryId, accepted["delivery_id"]!.GetValue<string>());
+        Assert.Equal(taskId, pair.Coordinator.GetTasksForItem(pair.Parent.Id).First(t => t.TaskId == taskId).TaskId);
+    }
+
+    [Fact]
+    public void Final_reply_contract_has_no_keyed_promise()
+    {
+        var tool = new Octopus.App.Collab.Tools.ReplyThreadTool();
+        Assert.False(tool.InputSchema["properties"]!.AsObject().ContainsKey("idempotency_key"));
+        Assert.DoesNotContain("idempotency_key", tool.Description, StringComparison.Ordinal);
+        Assert.True(tool.InputSchema["properties"]!.AsObject().ContainsKey("delivery_id"));
     }
 
     [AvaloniaFact, FreshApp]
@@ -247,6 +320,34 @@ public sealed class CollabStructuredResultTests
         Assert.Equal("running", task["status"]!.GetValue<string>());
         Assert.Equal("needs_input", task["exit_reason"]!.GetValue<string>());
         Assert.Equal("needs_input", task["structured_result"]!["outcome"]!.GetValue<string>());
+
+        // The parent can answer on the same thread; the next explicit report settles the still-running task.
+        var answer = Body(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "send_message",
+            new JsonObject { ["target_session_id"] = pair.Worker.Id, ["thread_id"] = threadId, ["message"] = "Use SQLite." },
+            ct));
+        Assert.Null(answer["isError"]);
+
+        var followUp = Body(await pair.Coordinator.CallToolAsync(
+            pair.Worker.Id,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["message"] = "Done with SQLite.",
+                ["outcome"] = "agreed",
+                ["summary"] = "Schema migrated to SQLite.",
+            },
+            ct));
+        Assert.Null(followUp["isError"]);
+        Assert.Equal("agreed", followUp["outcome"]!.GetValue<string>());
+
+        var completed = pair.Coordinator.GetTasksForItem(pair.Parent.Id).Single();
+        Assert.Equal(CollabTaskStatus.Completed, completed.Status);
+        Assert.Equal("agreed", completed.Outcome);
+        Assert.Equal("agreed", completed.ExitReason);
+        Assert.Equal("agreed", pair.Coordinator.FindThread(threadId)!.Messages.Last().Outcome);
     }
 
     [AvaloniaFact, FreshApp]

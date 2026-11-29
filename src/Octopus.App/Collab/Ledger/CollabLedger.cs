@@ -1086,6 +1086,16 @@ internal sealed class CollabLedger : IDisposable
         return idx >= 0 ? list[idx] : null;
     }
 
+    /// <summary>The exact open delivery on this thread, or null. Unlike the settlement fallback, it never substitutes another turn.</summary>
+    public PendingExpectation? FindPendingByDelivery(string targetItemId, string threadId, string deliveryId)
+    {
+        if (string.IsNullOrWhiteSpace(deliveryId) || !Pending.TryGetValue(targetItemId, out var list)) return null;
+        return list.FirstOrDefault(p =>
+            !p.SettledExplicitly
+            && string.Equals(p.DeliveryId, deliveryId, StringComparison.Ordinal)
+            && string.Equals(p.ThreadId, threadId, StringComparison.Ordinal));
+    }
+
     public PendingExpectation? MarkPendingDeferred(string targetItemId, string? threadId, string? taskId, string? deliveryId = null)
     {
         if (!Pending.TryGetValue(targetItemId, out var list) || list.Count == 0) return null;
@@ -1627,7 +1637,6 @@ internal sealed class CollabLedger : IDisposable
                     Artifacts = m.Artifacts.Count > 0 ? [.. m.Artifacts] : null,
                     ModifiedFiles = m.ModifiedFiles.Count > 0 ? [.. m.ModifiedFiles] : null,
                     DeliveryId = m.DeliveryId,
-                    IdempotencyKey = m.IdempotencyKey,
                     ExitReason = m.ExitReason,
                     User = m.IsUserInterjection,
                     At = m.Timestamp,
@@ -1711,7 +1720,6 @@ internal sealed class CollabLedger : IDisposable
                     Artifacts = m.Artifacts is { Count: > 0 } ma ? [.. ma] : [],
                     ModifiedFiles = m.ModifiedFiles is { Count: > 0 } mm ? [.. mm] : [],
                     DeliveryId = m.DeliveryId,
-                    IdempotencyKey = m.IdempotencyKey,
                     ExitReason = m.ExitReason,
                     IsUserInterjection = m.User,
                     Timestamp = m.At ?? DateTimeOffset.UtcNow,

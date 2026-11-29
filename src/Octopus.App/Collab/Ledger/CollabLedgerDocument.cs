@@ -74,7 +74,6 @@ internal sealed class CollabMessageDocument
     [JsonPropertyName("artifacts")] public List<string>? Artifacts { get; set; }
     [JsonPropertyName("modified_files")] public List<string>? ModifiedFiles { get; set; }
     [JsonPropertyName("delivery_id")] public string? DeliveryId { get; set; }
-    [JsonPropertyName("idempotency_key")] public string? IdempotencyKey { get; set; }
     [JsonPropertyName("exit_reason")] public string? ExitReason { get; set; }
     [JsonPropertyName("user")] public bool User { get; set; }
     [JsonPropertyName("at")] public DateTimeOffset? At { get; set; }
