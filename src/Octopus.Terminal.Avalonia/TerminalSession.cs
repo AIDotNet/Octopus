@@ -58,12 +58,15 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
 
     private sealed class Link
     {
+        private TerminalLaunch? _launch;
+
         public const int MaxTrackedManualTurns = 64;
 
         public required long Generation { get; init; }
         public required string LinkId { get; init; }
         public required long StartedAtMs { get; init; }
         public required ITerminalConnection Connection { get; init; }
+        public TerminalLaunch? Launch { init => _launch = value; }
         public Channel<WriteItem> Writes { get; } = Channel.CreateUnbounded<WriteItem>(new UnboundedChannelOptions { SingleReader = true });
         public CancellationTokenSource Cancel { get; } = new();
         public Task? WriteLoop { get; set; }
@@ -75,6 +78,8 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         public Queue<long> PendingManualTurns { get; } = new();
         public long EvictedManualTurns;
         public volatile bool StopRequested;
+
+        public void ReleaseLaunch() => Interlocked.Exchange(ref _launch, null)?.Dispose();
     }
 
     private sealed class CollabSubmissionScope(TerminalSession session, Link link) : IDisposable
@@ -95,7 +100,8 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
 
     private readonly object _gate = new();
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
-    private readonly LaunchSpec _spec;
+    private readonly Func<string, TerminalLaunch?> _launchFactory;
+    private LaunchSpec _spec;
     private readonly ITerminalConnectionFactory _factory;
     private long _lifecycleEpoch;
     private Task? _disposeTask;
@@ -150,8 +156,21 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     /// <param name="isVisible">Whether the view is on screen; frames are only taken then.</param>
     public TerminalSession(LaunchSpec spec, ITerminalConnectionFactory factory, TerminalSize size,
         TerminalPalette palette, ColorScheme scheme, int scrollbackLines, Func<bool> isVisible)
+        : this(_ => new TerminalLaunch(spec), spec, factory, size, palette, scheme, scrollbackLines, isVisible)
     {
-        _spec = spec;
+    }
+
+    public TerminalSession(Func<string, TerminalLaunch?> launchFactory, ITerminalConnectionFactory factory, TerminalSize size,
+        TerminalPalette palette, ColorScheme scheme, int scrollbackLines, Func<bool> isVisible)
+        : this(launchFactory, new LaunchSpec("", [], null, new Dictionary<string, string>()), factory, size, palette, scheme, scrollbackLines, isVisible)
+    {
+    }
+
+    private TerminalSession(Func<string, TerminalLaunch?> launchFactory, LaunchSpec initialSpec, ITerminalConnectionFactory factory, TerminalSize size,
+        TerminalPalette palette, ColorScheme scheme, int scrollbackLines, Func<bool> isVisible)
+    {
+        _launchFactory = launchFactory;
+        _spec = initialSpec;
         _factory = factory;
         _size = size;
         _initialPalette = palette;
@@ -331,6 +350,15 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     /// <summary>Creates the core and starts the process. Throws when the process cannot start.</summary>
     public void Start()
     {
+        if (!TryStart())
+        {
+            throw new InvalidOperationException("Terminal launch could not be planned.");
+        }
+    }
+
+    /// <summary>Creates the core and starts the process, returning false without throwing when the launch factory returns null.</summary>
+    public bool TryStart()
+    {
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -339,7 +367,19 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
             _cachedInputModes = _core.ReadInputModes();
             _requested = _size;
         }
-        try { StartLink(); }
+        try
+        {
+            if (StartLink(expectedEpoch: null, allowNullLaunch: true, out var abortedConnection))
+            {
+                return true;
+            }
+            if (abortedConnection is not null)
+            {
+                _ = abortedConnection.DisposeAsync().AsTask();
+            }
+            lock (_gate) { _core?.Dispose(); _core = null; }
+            return false;
+        }
         catch
         {
             lock (_gate) { _core?.Dispose(); _core = null; }
@@ -366,7 +406,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
                 _head++;
             }
             LastExit = null;
-            var started = StartLink(expectedEpoch: opEpoch, out var abortedConnection);
+            var started = StartLink(expectedEpoch: opEpoch, allowNullLaunch: false, out var abortedConnection);
             if (abortedConnection is not null)
             {
                 try { await abortedConnection.DisposeAsync().ConfigureAwait(false); } catch { }
@@ -873,37 +913,60 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         SizeOwnerChanged = null;
     }
 
-    private void StartLink()
-    {
-        if (!StartLink(expectedEpoch: null, out var abortedConnection) && abortedConnection is not null)
-        {
-            _ = abortedConnection.DisposeAsync().AsTask();
-        }
-    }
-
-    private bool StartLink(long? expectedEpoch, out ITerminalConnection? abortedConnection)
+    private bool StartLink(long? expectedEpoch, bool allowNullLaunch, out ITerminalConnection? abortedConnection)
     {
         abortedConnection = null;
         TerminalSize size;
         lock (_gate)
         {
-            if (_disposed || _core is null || (expectedEpoch is { } ep && Volatile.Read(ref _lifecycleEpoch) != ep))
+            if (_disposed || _core is null || (expectedEpoch is { } epoch && Volatile.Read(ref _lifecycleEpoch) != epoch))
             {
                 return false;
             }
             size = _size;
         }
 
-        var generation = Interlocked.Increment(ref _generation);
         var linkId = Guid.NewGuid().ToString("N");
+        var launch = _launchFactory(linkId);
+        if (launch is null)
+        {
+            if (allowNullLaunch) return false;
+            throw new InvalidOperationException("Terminal launch could not be planned.");
+        }
+
+        lock (_gate)
+        {
+            if (_disposed
+                || _core is null
+                || _link is not null
+                || (expectedEpoch is { } epoch && Volatile.Read(ref _lifecycleEpoch) != epoch))
+            {
+                launch.Dispose();
+                return false;
+            }
+        }
+
+        var spec = WithSignalLinkId(launch.Spec, linkId);
+        ITerminalConnection connection;
+        try
+        {
+            connection = _factory.Start(spec, size.Columns, size.Rows);
+        }
+        catch
+        {
+            launch.Dispose();
+            throw;
+        }
+
+        var generation = Interlocked.Increment(ref _generation);
         var startedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var connection = _factory.Start(WithSignalLinkId(_spec, linkId), size.Columns, size.Rows);
         var link = new Link
         {
             Generation = generation,
             LinkId = linkId,
             StartedAtMs = startedAtMs,
             Connection = connection,
+            Launch = launch,
         };
 
         bool aborted;
@@ -912,9 +975,10 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
             aborted = _disposed
                 || _core is null
                 || _link is not null
-                || (expectedEpoch is { } ep && Volatile.Read(ref _lifecycleEpoch) != ep);
+                || (expectedEpoch is { } epoch && Volatile.Read(ref _lifecycleEpoch) != epoch);
             if (!aborted)
             {
+                _spec = spec;
                 _link = link;
                 _lastLinkId = linkId;
                 _startedLinkIds.Add(linkId);
@@ -923,10 +987,22 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         }
         if (aborted)
         {
+            link.ReleaseLaunch();
             abortedConnection = connection;
             return false;
         }
 
+        // Release this process generation's lease as soon as the native process exits, independently of output drain.
+        _ = connection.ProcessExited.ContinueWith(
+            static (t, state) =>
+            {
+                _ = t.Exception;
+                ((Link)state!).ReleaseLaunch();
+            },
+            link,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
         link.WriteLoop = Task.Run(() => WriteLoopAsync(link));
         _ = Task.Run(() => PumpAsync(link));
         _ = connection.ResizeAsync(size.Columns, size.Rows, size.PixelWidth, size.PixelHeight).AsTask();
@@ -968,6 +1044,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         if (link is null) return;
         var wasAlreadyExited = link.Connection.Exited.IsCompleted;
         link.StopRequested = !wasAlreadyExited;
+        link.ReleaseLaunch();
         lock (link.WriteGate)
         {
             link.DeferredManualWrites.Clear();
@@ -1057,6 +1134,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         TerminalExit exit;
         try { exit = await link.Connection.Exited.ConfigureAwait(false); }
         catch { exit = new TerminalExit(null, null); }
+        link.ReleaseLaunch();
         // Known at once, also where nothing runs the UI thread's queue (a session with no view).
         link.Writes.Writer.TryComplete();
         lock (_gate)

@@ -91,18 +91,27 @@ public partial class TerminalTabView : UserControl, ITabContent
             // The files of a terminal on another machine are not on this computer: its paths are not links.
             Terminal.PathLinksEnabled = model.Connect is null && !model.IsMirror;
             Terminal.IsMirror = model.IsMirror;
-            if (model.TryCreateSpec() is { } spec)
-            {
-                _startedAt = Environment.TickCount64;
-                Terminal.Start(spec, model.Factory, model.Sessions, model.Item.Id, _startWhenHidden);
-            }
-            else
-            {
-                var err = model.Error is { Length: > 0 } message
-                    ? $"Terminal failed to start: {message}"
-                    : "Terminal failed to start.";
-                NotifyCollabAborted(model.Item.Id, err);
-            }
+            Terminal.Start(
+                leaseId =>
+                {
+                    var launch = model.TryCreateLaunch(leaseId: leaseId);
+                    if (launch is not null)
+                    {
+                        _startedAt = Environment.TickCount64;
+                    }
+                    else
+                    {
+                        var err = model.Error is { Length: > 0 } message
+                            ? $"Terminal failed to start: {message}"
+                            : "Terminal failed to start.";
+                        NotifyCollabAborted(model.Item.Id, err);
+                    }
+                    return launch;
+                },
+                model.Factory,
+                model.Sessions,
+                model.Item.Id,
+                _startWhenHidden);
             return;
         }
         if (startWhenHidden && Model is { Started: true } existing && !Terminal.IsRunning && existing.Sessions?.Find(existing.Item.Id) is null)
@@ -162,18 +171,27 @@ public partial class TerminalTabView : UserControl, ITabContent
             {
                 AppHost.Get<Services.IProjectService>().SetItemSessionId(model.Item.Id, null, isAcp: false);
             }
-            if (model.TryCreateSpec(allowResume: false) is { } fresh)
-            {
-                _startedAt = Environment.TickCount64;
-                Terminal.Start(fresh, model.Factory, model.Sessions, model.Item.Id, _startWhenHidden);
-            }
-            else
-            {
-                var err = model.Error is { Length: > 0 } message
-                    ? $"Terminal failed to start: {message}"
-                    : "Terminal failed to start.";
-                NotifyCollabAborted(model.Item.Id, err);
-            }
+            Terminal.Start(
+                leaseId =>
+                {
+                    var launch = model.TryCreateLaunch(allowResume: false, leaseId: leaseId);
+                    if (launch is not null)
+                    {
+                        _startedAt = Environment.TickCount64;
+                    }
+                    else
+                    {
+                        var err = model.Error is { Length: > 0 } message
+                            ? $"Terminal failed to start: {message}"
+                            : "Terminal failed to start.";
+                        NotifyCollabAborted(model.Item.Id, err);
+                    }
+                    return launch;
+                },
+                model.Factory,
+                model.Sessions,
+                model.Item.Id,
+                _startWhenHidden);
             return;
         }
         if (Model is { } ended)
