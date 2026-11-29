@@ -1406,23 +1406,32 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 OnUrlElicitationRequest = HandleUrlElicitationRequestAsync,
             };
 
-            lock (_credentialLeaseGate)
-            {
-                if (_disposed || ct.IsCancellationRequested || Volatile.Read(ref _credentialSessionGeneration) != generation)
-                {
-                    return;
-                }
-                _activeCollabLease = collabLease;
-                _activeBotScheduleLease = botScheduleLease;
-                leasesCommitted = true;
-            }
-
             var session = _sessionFactory.Create(plan, callbacks);
             createdSession = session;
             createdHandler = evt => OnSessionEvent(evt, generation);
             session.EventReceived += createdHandler;
-            _sessionEventHandler = createdHandler;
-            _session = session;
+
+            // Validate and publish under the lease gate so a concurrent close or reconnect cannot replace this session.
+            var published = false;
+            lock (_credentialLeaseGate)
+            {
+                if (!_disposed
+                    && !ct.IsCancellationRequested
+                    && Volatile.Read(ref _credentialSessionGeneration) == generation)
+                {
+                    _activeCollabLease = collabLease;
+                    _activeBotScheduleLease = botScheduleLease;
+                    leasesCommitted = true;
+                    _sessionEventHandler = createdHandler;
+                    _session = session;
+                    published = true;
+                }
+            }
+            if (!published)
+            {
+                await CleanupFailedSessionAsync(session, createdHandler).ConfigureAwait(false);
+                return;
+            }
             AttachProcessExitCleanup(session, generation);
 
             // Set the replay flag before StartAsync: the session emits session/load history synchronously, and a
@@ -1623,11 +1632,15 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             session.EventReceived -= handler;
         }
-        if (ReferenceEquals(Interlocked.CompareExchange(ref _session, null, session), session))
+        lock (_credentialLeaseGate)
         {
-            _sessionEventHandler = null;
-            try { await session.DisposeAsync().ConfigureAwait(false); } catch { }
+            if (ReferenceEquals(_session, session))
+            {
+                _session = null;
+                _sessionEventHandler = null;
+            }
         }
+        try { await session.DisposeAsync().ConfigureAwait(false); } catch { }
     }
 
     private QueuedPrompt CreateQueuedPrompt(
@@ -5637,8 +5650,24 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private async Task DisconnectInternalAsync()
     {
-        Interlocked.Increment(ref _credentialSessionGeneration);
-        ReleaseActiveCredentialLeases();
+        IDisposable? collabLease;
+        IDisposable? botLease;
+        IAcpSession? old;
+        Action<AcpRuntimeEvent>? oldHandler;
+        lock (_credentialLeaseGate)
+        {
+            Interlocked.Increment(ref _credentialSessionGeneration);
+            collabLease = _activeCollabLease;
+            botLease = _activeBotScheduleLease;
+            _activeCollabLease = null;
+            _activeBotScheduleLease = null;
+            old = _session;
+            oldHandler = _sessionEventHandler;
+            _session = null;
+            _sessionEventHandler = null;
+        }
+        collabLease?.Dispose();
+        botLease?.Dispose();
         ClearPendingTextDeltas();
         ClearReplayBuffer();
         _activeTurn?.Complete();
@@ -5655,8 +5684,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _turnCts?.Dispose();
         _turnCts = null;
 
-        var old = Interlocked.Exchange(ref _session, null);
-        var oldHandler = Interlocked.Exchange(ref _sessionEventHandler, null);
         if (old is not null)
         {
             if (oldHandler is not null) old.EventReceived -= oldHandler;
@@ -5667,15 +5694,32 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public void Dispose()
     {
         if (_disposed) return;
-        _disposed = true;
+        IDisposable? collabLease;
+        IDisposable? botLease;
+        IAcpSession? old;
+        Action<AcpRuntimeEvent>? oldHandler;
+        lock (_credentialLeaseGate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            Interlocked.Increment(ref _credentialSessionGeneration);
+            collabLease = _activeCollabLease;
+            botLease = _activeBotScheduleLease;
+            _activeCollabLease = null;
+            _activeBotScheduleLease = null;
+            old = _session;
+            oldHandler = _sessionEventHandler;
+            _session = null;
+            _sessionEventHandler = null;
+        }
+        collabLease?.Dispose();
+        botLease?.Dispose();
         if (ActiveTabModels.TryGetValue(_item.Id, out var existingRef)
             && existingRef.TryGetTarget(out var existingTarget)
             && ReferenceEquals(existingTarget, this))
         {
             ActiveTabModels.TryRemove(_item.Id, out _);
         }
-        Interlocked.Increment(ref _credentialSessionGeneration);
-        ReleaseActiveCredentialLeases();
         if (_collab is not null)
         {
             _collab.Changed -= OnCollabChanged;
@@ -5691,8 +5735,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _activeTurn = null;
         _connectCts?.Cancel();
         _turnCts?.Cancel();
-        var old = Interlocked.Exchange(ref _session, null);
-        var oldHandler = Interlocked.Exchange(ref _sessionEventHandler, null);
         if (old is not null)
         {
             if (oldHandler is not null) old.EventReceived -= oldHandler;

@@ -19,6 +19,7 @@ using Octopus.App.Settings.Agents;
 using Octopus.App.Terminals;
 using Octopus.App.Workspace;
 using Octopus.Core.Agents;
+using Octopus.Core.Projects;
 using Octopus.Platform;
 using Octopus.Storage;
 using Octopus.Ticker;
@@ -59,8 +60,13 @@ public sealed class FakeAcpSession : IAcpSession
     public Func<string, AcpTerminalSnapshot?>? TerminalSnapshotHandler { get; set; }
 
     private readonly TaskCompletionSource _processExited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _startCount;
+    private int _disposeCount;
 
     public event Action<AcpRuntimeEvent>? EventReceived;
+
+    public int StartCount => Volatile.Read(ref _startCount);
+    public int DisposeCount => Volatile.Read(ref _disposeCount);
 
     public bool IsConnected { get; set; } = true;
     public Task ProcessExited => _processExited.Task;
@@ -94,6 +100,7 @@ public sealed class FakeAcpSession : IAcpSession
         string? resumeSessionId = null,
         CancellationToken cancellationToken = default)
     {
+        Interlocked.Increment(ref _startCount);
         LastAdditionalDirectories = additionalDirectories;
         StartHandler?.Invoke(this, resumeSessionId);
         return Task.FromResult(new AcpSessionStartResult
@@ -182,6 +189,7 @@ public sealed class FakeAcpSession : IAcpSession
 
     public ValueTask DisposeAsync()
     {
+        Interlocked.Increment(ref _disposeCount);
         IsConnected = false;
         _processExited.TrySetResult();
         return ValueTask.CompletedTask;
@@ -3276,6 +3284,144 @@ public class AgentGuiTests
             try { Directory.Delete(dirA, true); } catch (IOException) { }
             try { Directory.Delete(dirB, true); } catch (IOException) { }
         }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Closing_while_a_session_is_being_created_disposes_the_unpublished_session()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-acp-stale-create-").FullName;
+        var tabs = AppHost.Get<ITabContentRegistry>();
+        using var createEntered = new ManualResetEventSlim();
+        using var releaseCreate = new ManualResetEventSlim();
+        AgentGuiTabViewModel? vm = null;
+        ProjectItem? item = null;
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(dir, "stale-create");
+            item = new ProjectItem
+            {
+                Kind = ProjectItemKind.Agent,
+                AgentId = "opencode",
+                Title = "Stale Create",
+                Surface = AgentSurface.Gui,
+            };
+            projects.AddItem(project, item, activate: false);
+
+            FakeAcpSession? created = null;
+            var blocks = 1;
+            AppHost.Get<FakeAcpSessionFactory>().ConfigureNext = session =>
+            {
+                if (Interlocked.Exchange(ref blocks, 0) != 1) return;
+                created = session;
+                createEntered.Set();
+                if (!releaseCreate.Wait(TimeSpan.FromSeconds(10)))
+                {
+                    throw new TimeoutException("The test did not release session creation.");
+                }
+            };
+
+            var control = tabs.GetOrCreate(project, item);
+            vm = Assert.IsType<AgentGuiTabViewModel>(control.DataContext);
+            var connect = Task.Run(() => vm.ConnectAsync());
+            Assert.True(createEntered.Wait(TimeSpan.FromSeconds(10)));
+
+            // The tab closes while the factory is still building the ACP session.
+            vm.Dispose();
+            releaseCreate.Set();
+            await PumpUntilAsync(connect);
+
+            var session = Assert.IsType<FakeAcpSession>(created);
+            Assert.Equal(0, session.StartCount);
+            Assert.Equal(1, session.DisposeCount);
+        }
+        finally
+        {
+            releaseCreate.Set();
+            vm?.Dispose();
+            if (item is not null) await tabs.ReleaseAsync(item.Id);
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task A_superseding_connect_disposes_the_stale_session_and_keeps_the_latest_session()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-acp-superseded-connect-").FullName;
+        var tabs = AppHost.Get<ITabContentRegistry>();
+        using var firstCreateEntered = new ManualResetEventSlim();
+        using var secondCreateEntered = new ManualResetEventSlim();
+        using var releaseFirstCreate = new ManualResetEventSlim();
+        AgentGuiTabViewModel? vm = null;
+        ProjectItem? item = null;
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(dir, "superseded-connect");
+            item = new ProjectItem
+            {
+                Kind = ProjectItemKind.Agent,
+                AgentId = "opencode",
+                Title = "Superseded Connect",
+                Surface = AgentSurface.Gui,
+            };
+            projects.AddItem(project, item, activate: false);
+
+            FakeAcpSession? stale = null;
+            var creates = 0;
+            AppHost.Get<FakeAcpSessionFactory>().ConfigureNext = session =>
+            {
+                if (Interlocked.Increment(ref creates) == 1)
+                {
+                    stale = session;
+                    firstCreateEntered.Set();
+                    if (!releaseFirstCreate.Wait(TimeSpan.FromSeconds(10)))
+                    {
+                        throw new TimeoutException("The test did not release the first session creation.");
+                    }
+                    return;
+                }
+                secondCreateEntered.Set();
+            };
+
+            var control = tabs.GetOrCreate(project, item);
+            vm = Assert.IsType<AgentGuiTabViewModel>(control.DataContext);
+            var first = Task.Run(() => vm.ConnectAsync());
+            Assert.True(firstCreateEntered.Wait(TimeSpan.FromSeconds(10)));
+
+            var second = Task.Run(() => vm.ConnectAsync());
+            Assert.True(secondCreateEntered.Wait(TimeSpan.FromSeconds(10)));
+            releaseFirstCreate.Set();
+
+            await PumpUntilAsync(first);
+            await PumpUntilAsync(second);
+
+            var staleSession = Assert.IsType<FakeAcpSession>(stale);
+            var latest = Assert.Single(AppHost.Get<FakeAcpSessionFactory>().Created, s => !ReferenceEquals(s, staleSession));
+            Assert.Equal(0, staleSession.StartCount);
+            Assert.Equal(1, staleSession.DisposeCount);
+            Assert.Equal(1, latest.StartCount);
+            Assert.Equal(0, latest.DisposeCount);
+            Assert.Equal(AgentGuiState.Ready, vm.State);
+        }
+        finally
+        {
+            releaseFirstCreate.Set();
+            vm?.Dispose();
+            if (item is not null) await tabs.ReleaseAsync(item.Id);
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
+
+    private static async Task PumpUntilAsync(Task task, int timeoutMs = 10000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (!task.IsCompleted && DateTime.UtcNow < deadline)
+        {
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            await Task.Delay(10);
+        }
+        await task.WaitAsync(TimeSpan.FromSeconds(2));
     }
 
     private static void PumpLayout(Window window)
