@@ -213,6 +213,88 @@ public sealed class CollabCredentialsTests
     }
 
     [AvaloniaFact, FreshApp]
+    public void Cli_mcp_route_follows_the_catalog_capability_not_the_agent_id()
+    {
+        var server = AppHost.Get<CollabMcpServer>();
+        Assert.True(server.Start());
+        var injector = AppHost.Get<CollabCliMcpInjector>();
+
+        var tmpDir = Directory.CreateTempSubdirectory("octopus-cred-route-").FullName;
+        try
+        {
+            var fakeForwarder = Path.Combine(tmpDir, "octopus-signal");
+            File.WriteAllText(fakeForwarder, "");
+
+            // An id that used to select the Claude route, with a definition that declares the Codex route.
+            var codexRoute = new AgentDefinition
+            {
+                Id = "claude",
+                Name = "Claude id with a Codex route",
+                CliMcp = new AgentCliMcpCapability { Mode = AgentCliMcpModes.CodexConfig },
+            };
+            var codexItem = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Codex route" };
+            var codex = injector.Plan(codexRoute, codexItem, fakeForwarder);
+            Assert.NotNull(codex);
+            Assert.Contains(codex!.Arguments, a => a == "mcp_servers.octopus_collab.args=[\"--mcp\"]");
+            Assert.DoesNotContain("--mcp-config", codex.Arguments);
+            injector.CleanupItem(codexItem.Id);
+
+            // And the other way around: the definition, not the id, chooses the private file.
+            var claudeRoute = new AgentDefinition
+            {
+                Id = "codex",
+                Name = "Codex id with a Claude route",
+                CliMcp = new AgentCliMcpCapability { Mode = AgentCliMcpModes.ClaudeConfig },
+            };
+            var claudeItem = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Claude route" };
+            var claude = injector.Plan(claudeRoute, claudeItem, fakeForwarder);
+            Assert.NotNull(claude);
+            Assert.Equal("--mcp-config", claude!.Arguments[0]);
+            Assert.True(File.Exists(claude.Arguments[1]));
+            injector.CleanupItem(claudeItem.Id);
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Unknown_cli_mcp_mode_fails_closed_without_issuing_a_credential()
+    {
+        var server = AppHost.Get<CollabMcpServer>();
+        Assert.True(server.Start());
+        var injector = AppHost.Get<CollabCliMcpInjector>();
+        var paths = AppHost.Get<IAppPaths>();
+
+        var tmpDir = Directory.CreateTempSubdirectory("octopus-cred-unknown-").FullName;
+        try
+        {
+            var fakeForwarder = Path.Combine(tmpDir, "octopus-signal");
+            File.WriteAllText(fakeForwarder, "");
+
+            var definition = new AgentDefinition
+            {
+                Id = "claude",
+                Name = "Unknown route",
+                CliMcp = new AgentCliMcpCapability { Mode = "runArbitraryShell" },
+            };
+            var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Unknown route" };
+
+            Assert.Equal(0, server.GetActiveLeaseCount(item.Id));
+            Assert.Null(injector.Plan(definition, item, fakeForwarder));
+
+            // An unsupported mode must not mint a lease or leave a config file behind.
+            Assert.Equal(0, server.GetActiveLeaseCount(item.Id));
+            Assert.False(File.Exists(Path.Combine(paths.CacheDirectory, "collab-mcp", $"{item.Id}.json")));
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
     public async Task Gui_session_rotates_token_on_reconnect_keeps_while_detached_and_revokes_on_release()
     {
         var ct = TestContext.Current.CancellationToken;

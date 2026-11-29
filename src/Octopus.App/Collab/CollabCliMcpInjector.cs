@@ -8,16 +8,17 @@ using Octopus.Platform;
 namespace Octopus.App.Collab;
 
 /// <summary>
-/// Prepares per-session MCP configuration arguments and environment variables so native terminal CLI tabs
-/// (Claude Code, Codex CLI) can invoke Octopus's local collaboration MCP gateway without exposing bearer tokens in
-/// process launch arguments or plaintext config files. Agents lacking a supported private CLI mechanism fail closed.
+/// Prepares per-session MCP configuration arguments and environment variables so native terminal CLI tabs can invoke
+/// Octopus's local collaboration MCP gateway without exposing bearer tokens in process launch arguments or plaintext
+/// config files. The route comes from the agent definition's <see cref="AgentDefinition.CliMcp"/> capability; agents
+/// without a known private route fail closed without a token.
 /// </summary>
 public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths) : IDisposable
 {
     private const string FolderName = "collab-mcp";
     internal const string DefaultCliLeaseId = "cli";
 
-    private sealed record TrackedLease(long Generation, string? ConfigPath);
+    private sealed record TrackedLease(long Generation, string? ArtifactPath);
 
     private sealed class LeaseHandle(CollabCliMcpInjector injector, string itemId, string leaseId, long generation) : IDisposable
     {
@@ -82,47 +83,42 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
             return null;
         }
 
-        var args = new List<string>();
-        var id = definition.Id.Trim().ToLowerInvariant();
-        string? configPath = null;
-
-        if (id == "claude")
+        var mode = definition.CliMcp?.Mode;
+        if (!AgentCliMcpModes.IsSupported(mode))
         {
-            configPath = WriteClaudeMcpConfig(item.Id, perLeaseFilename ? leaseId : null, forwarderExecutable!);
-            if (configPath is null)
-            {
-                return null;
-            }
-            args.Add("--mcp-config");
-            args.Add(configPath);
-        }
-        else if (id == "codex")
-        {
-            // Codex CLI forwards listed environment variables from the child process environment via env_vars,
-            // keeping the collaboration bearer token out of argv.
-            var escapedCmd = EscapeTomlString(forwarderExecutable!);
-            args.Add("-c");
-            args.Add($"mcp_servers.octopus_collab.command=\"{escapedCmd}\"");
-            args.Add("-c");
-            args.Add("mcp_servers.octopus_collab.args=[\"--mcp\"]");
-            args.Add("-c");
-            args.Add($"mcp_servers.octopus_collab.env_vars=[\"{CollabMcpServer.UrlEnvVariable}\",\"{CollabMcpServer.TokenEnvVariable}\",\"{CollabMcpServer.ItemIdEnvVariable}\"]");
-        }
-        else
-        {
-            // Fail closed: agents without a supported private CLI MCP mechanism do not receive a live token.
+            // Fail closed: agents without a supported private route get no config file and no live token.
             return null;
+        }
+
+        var args = new List<string>();
+        string? artifactPath = null;
+        switch (mode)
+        {
+            case AgentCliMcpModes.ClaudeConfig:
+                artifactPath = WriteClaudeMcpConfig(item.Id, perLeaseFilename ? leaseId : null, forwarderExecutable!);
+                if (artifactPath is null)
+                {
+                    return null;
+                }
+                args.Add("--mcp-config");
+                args.Add(artifactPath);
+                break;
+            case AgentCliMcpModes.CodexConfig:
+                AppendCodexArguments(args, forwarderExecutable!);
+                break;
+            default:
+                return null;
         }
 
         string token;
         string endpointUrl;
         long generation;
-        string? replacedConfigPath = null;
+        string? replacedArtifactPath = null;
         lock (_gate)
         {
             if (_disposed || !server.TryIssueLease(item.Id, leaseId, out token, out endpointUrl, out generation))
             {
-                if (configPath is not null) DeleteConfigPath(configPath);
+                if (artifactPath is not null) DeleteArtifact(artifactPath);
                 return null;
             }
             if (!_trackedLeases.TryGetValue(item.Id, out var map))
@@ -131,17 +127,17 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
                 _trackedLeases[item.Id] = map;
             }
             if (map.TryGetValue(leaseId, out var previous)
-                && !string.IsNullOrWhiteSpace(previous.ConfigPath)
-                && !string.Equals(previous.ConfigPath, configPath, StringComparison.Ordinal))
+                && !string.IsNullOrWhiteSpace(previous.ArtifactPath)
+                && !string.Equals(previous.ArtifactPath, artifactPath, StringComparison.Ordinal))
             {
-                replacedConfigPath = previous.ConfigPath;
+                replacedArtifactPath = previous.ArtifactPath;
             }
-            map[leaseId] = new TrackedLease(generation, configPath);
+            map[leaseId] = new TrackedLease(generation, artifactPath);
         }
 
-        if (replacedConfigPath is not null)
+        if (replacedArtifactPath is not null)
         {
-            DeleteConfigPath(replacedConfigPath);
+            DeleteArtifact(replacedArtifactPath);
         }
 
         var env = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -160,7 +156,7 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
     internal void ReleaseLease(string itemId, string? leaseId, long? expectedGeneration = null)
     {
         if (string.IsNullOrWhiteSpace(itemId) || string.IsNullOrWhiteSpace(leaseId)) return;
-        string? configPath = null;
+        string? artifactPath = null;
         var shouldRevoke = true;
         lock (_gate)
         {
@@ -173,7 +169,7 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
                 else
                 {
                     map.Remove(leaseId);
-                    configPath = current.ConfigPath;
+                    artifactPath = current.ArtifactPath;
                     if (map.Count == 0)
                     {
                         _trackedLeases.Remove(itemId);
@@ -184,9 +180,9 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
         if (shouldRevoke)
         {
             server.RevokeLease(itemId, leaseId, expectedGeneration);
-            if (!string.IsNullOrWhiteSpace(configPath))
+            if (!string.IsNullOrWhiteSpace(artifactPath))
             {
-                DeleteConfigPath(configPath);
+                DeleteArtifact(artifactPath);
             }
         }
     }
@@ -203,9 +199,9 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
             {
                 foreach (var entry in map.Values)
                 {
-                    if (!string.IsNullOrWhiteSpace(entry.ConfigPath))
+                    if (!string.IsNullOrWhiteSpace(entry.ArtifactPath))
                     {
-                        pathsToDelete.Add(entry.ConfigPath);
+                        pathsToDelete.Add(entry.ArtifactPath);
                     }
                 }
             }
@@ -213,14 +209,14 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
         server.RevokeToken(itemId);
         foreach (var path in pathsToDelete)
         {
-            DeleteConfigPath(path);
+            DeleteArtifact(path);
         }
         DeleteConfigFile(itemId);
     }
 
     public void Dispose()
     {
-        List<(string ItemId, string LeaseId, long Generation, string? ConfigPath)> snapshot = [];
+        List<(string ItemId, string LeaseId, long Generation, string? ArtifactPath)> snapshot = [];
         lock (_gate)
         {
             if (_disposed) return;
@@ -229,7 +225,7 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
             {
                 foreach (var (leaseId, entry) in map)
                 {
-                    snapshot.Add((itemId, leaseId, entry.Generation, entry.ConfigPath));
+                    snapshot.Add((itemId, leaseId, entry.Generation, entry.ArtifactPath));
                 }
             }
             _trackedLeases.Clear();
@@ -239,9 +235,22 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
             server.RevokeLease(itemId, leaseId, generation);
             if (!string.IsNullOrWhiteSpace(path))
             {
-                DeleteConfigPath(path);
+                DeleteArtifact(path);
             }
         }
+    }
+
+    private static void AppendCodexArguments(List<string> args, string forwarderPath)
+    {
+        // Codex CLI forwards listed environment variables from the child process environment via env_vars,
+        // keeping the collaboration bearer token out of argv.
+        var escapedCmd = EscapeTomlString(forwarderPath);
+        args.Add("-c");
+        args.Add($"mcp_servers.octopus_collab.command=\"{escapedCmd}\"");
+        args.Add("-c");
+        args.Add("mcp_servers.octopus_collab.args=[\"--mcp\"]");
+        args.Add("-c");
+        args.Add($"mcp_servers.octopus_collab.env_vars=[\"{CollabMcpServer.UrlEnvVariable}\",\"{CollabMcpServer.TokenEnvVariable}\",\"{CollabMcpServer.ItemIdEnvVariable}\"]");
     }
 
     private string? WriteClaudeMcpConfig(string itemId, string? leaseId, string forwarderPath)
@@ -352,18 +361,27 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
     {
         var dir = Path.Combine(paths.CacheDirectory, FolderName);
         if (IsSymlinkOrReparsePoint(dir)) return;
-        DeleteConfigPath(Path.Combine(dir, $"{Sanitize(itemId)}.json"));
+        DeleteArtifact(Path.Combine(dir, $"{Sanitize(itemId)}.json"));
     }
 
-    private void DeleteConfigPath(string file)
+    private void DeleteArtifact(string path)
     {
         try
         {
             var dir = Path.Combine(paths.CacheDirectory, FolderName);
             if (IsSymlinkOrReparsePoint(dir)) return;
-            if (!IsSymlinkOrReparsePoint(file) && File.Exists(file))
+            if (IsSymlinkOrReparsePoint(path))
             {
-                File.Delete(file);
+                // Delete the link itself, never the target.
+                File.Delete(path);
+            }
+            else if (Directory.Exists(path))
+            {
+                Directory.Delete(path, recursive: true);
+            }
+            else if (File.Exists(path))
+            {
+                File.Delete(path);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
