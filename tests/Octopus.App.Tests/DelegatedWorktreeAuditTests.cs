@@ -472,6 +472,9 @@ public sealed class DelegatedWorktreeAuditTests
             var audit = await cleanup.AuditDelegatedWorktreeAsync(project, workspace.Path, workspace.Branch);
             Assert.True(audit.IsUncertain);
             Assert.Equal("identity_mismatch", audit.Reason);
+            await AppHost.Get<IWorkspaceManager>().SyncAsync(project, TestContext.Current.CancellationToken);
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(
+                () => { }, Avalonia.Threading.DispatcherPriority.Background);
             var registered = Assert.Single(project.Workspaces);
             Assert.Equal(workspace.Id, registered.Id);
             Assert.Equal(workspace.Branch, registered.Branch);

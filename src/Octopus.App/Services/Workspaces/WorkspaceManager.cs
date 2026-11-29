@@ -151,7 +151,8 @@ public sealed class WorkspaceManager(
         {
             if (actualByPath.TryGetValue(NormalizeReal(ws.Path), out var matched) || actualByPath.TryGetValue(ws.Path, out matched))
             {
-                if (!string.IsNullOrWhiteSpace(matched.Branch) && ws.Branch != matched.Branch)
+                // Cleanup uses the registered delegation branch to detect a different worktree at the same path.
+                if (!ws.IsDelegated && !string.IsNullOrWhiteSpace(matched.Branch) && ws.Branch != matched.Branch)
                 {
                     var updated = new ProjectWorkspace
                     {
