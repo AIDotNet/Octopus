@@ -440,4 +440,248 @@ public sealed class CollabStructuredResultTests
         Assert.Equal("completed", task["status"]!.GetValue<string>());
         Assert.Equal("ambiguous_terminal_output", task["exit_reason"]!.GetValue<string>());
     }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Task_only_waiter_gets_needs_input_promptly_and_the_answer_updates_activity()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var pair = await SetUpPairAsync("octopus-prim03-task-wait-");
+        var delegated = Body(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = pair.Worker.Id, ["title"] = "Wait", ["goal"] = "Wait for input." },
+            ct));
+        var taskId = delegated["task_id"]!.GetValue<string>();
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+
+        var wait = pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "await_events",
+            new JsonObject { ["ids"] = new JsonArray(taskId), ["timeout_seconds"] = 3 },
+            ct);
+        await WaitUntilAsync(() => pair.Coordinator.PendingAwaitCount == 1, ct);
+
+        var started = DateTimeOffset.UtcNow;
+        var reply = Body(await pair.Coordinator.CallToolAsync(
+            pair.Worker.Id,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["message"] = "Which target?",
+                ["outcome"] = "needs_input",
+                ["summary"] = "Waiting for the target.",
+            },
+            ct));
+        var read = Body(await wait);
+        Assert.True(DateTimeOffset.UtcNow - started < TimeSpan.FromSeconds(2));
+        Assert.Equal("delivered_via_await", reply["delivery"]!.GetValue<string>());
+        var task = read["tasks"]!.AsArray().Single(t => t!["task_id"]!.GetValue<string>() == taskId)!;
+        Assert.Equal("needs_input", task["outcome"]!.GetValue<string>());
+        Assert.Equal("Waiting for caller input", task["latest_activity"]!.GetValue<string>());
+
+        var answer = Body(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "send_message",
+            new JsonObject { ["target_session_id"] = pair.Worker.Id, ["thread_id"] = threadId, ["message"] = "Use staging." },
+            ct));
+        Assert.Null(answer["isError"]);
+        var answered = pair.Coordinator.GetTasksForItem(pair.Parent.Id).Single(t => t.TaskId == taskId);
+        Assert.Contains("answered", answered.LatestActivity, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Continue_then_parent_reply_reopens_and_final_agreed_updates_task_and_thread()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var pair = await SetUpPairAsync("octopus-prim03-continue-");
+        var delegated = Body(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = pair.Worker.Id, ["title"] = "Continue", ["goal"] = "Continue the work." },
+            ct));
+        var taskId = delegated["task_id"]!.GetValue<string>();
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+        var initialDeliveryId = delegated["delivery_id"]!.GetValue<string>();
+
+        var first = Body(await pair.Coordinator.CallToolAsync(
+            pair.Worker.Id,
+            "reply_thread",
+            new JsonObject { ["thread_id"] = threadId, ["message"] = "First half.", ["outcome"] = "continue", ["summary"] = "First half." },
+            ct));
+        Assert.Equal("continue", first["outcome"]!.GetValue<string>());
+        Assert.Equal(CollabTaskStatus.Completed, pair.Coordinator.GetTasksForItem(pair.Parent.Id).Single().Status);
+
+        var answer = Body(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "reply_thread",
+            new JsonObject { ["thread_id"] = threadId, ["message"] = "Please continue.", ["status"] = "continue" },
+            ct));
+        Assert.Equal("delivered", answer["delivery"]!.GetValue<string>());
+        Assert.Equal(CollabTaskStatus.Running, pair.Coordinator.GetTasksForItem(pair.Parent.Id).Single().Status);
+
+        var final = Body(await pair.Coordinator.CallToolAsync(
+            pair.Worker.Id,
+            "reply_thread",
+            new JsonObject { ["thread_id"] = threadId, ["message"] = "Finished.", ["outcome"] = "agreed", ["summary"] = "Final result." },
+            ct));
+        Assert.False(string.IsNullOrWhiteSpace(final["delivery_id"]?.GetValue<string>()));
+        var task = pair.Coordinator.GetTasksForItem(pair.Parent.Id).Single(t => t.TaskId == taskId);
+        Assert.Equal(CollabTaskStatus.Completed, task.Status);
+        Assert.Equal("agreed", task.Outcome);
+        Assert.Equal("agreed", task.ExitReason);
+
+        var read = Body(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "await_events",
+            new JsonObject { ["ids"] = new JsonArray(taskId, threadId), ["timeout_seconds"] = 2 },
+            ct));
+        var taskJson = read["tasks"]!.AsArray().Single(t => t!["task_id"]!.GetValue<string>() == taskId)!;
+        var threadJson = read["threads"]!.AsArray().Single(t => t!["thread_id"]!.GetValue<string>() == threadId)!;
+        Assert.Equal("agreed", taskJson["structured_result"]!["outcome"]!.GetValue<string>());
+        Assert.Equal("agreed", threadJson["structured_result"]!["outcome"]!.GetValue<string>());
+        Assert.Equal(final["delivery_id"]!.GetValue<string>(), taskJson["result_delivery_id"]?.GetValue<string>());
+        Assert.Equal(threadJson["delivery_id"]?.GetValue<string>(), taskJson["result_delivery_id"]?.GetValue<string>());
+        Assert.NotEqual(initialDeliveryId, taskJson["result_delivery_id"]?.GetValue<string>());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Reused_delegation_exposes_its_delivery_id_and_follow_up_updates_the_result_id()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var pair = await SetUpPairAsync("octopus-prim03-reuse-");
+        var delegated = Body(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = pair.Worker.Id, ["title"] = "Reuse", ["goal"] = "Reuse this session." },
+            ct));
+        var taskId = delegated["task_id"]!.GetValue<string>();
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+        var initialDeliveryId = delegated["delivery_id"]?.GetValue<string>();
+        Assert.False(string.IsNullOrWhiteSpace(initialDeliveryId));
+        Assert.Equal(initialDeliveryId, pair.Coordinator.GetTasksForItem(pair.Parent.Id).Single().DeliveryId);
+
+        var first = Body(await pair.Coordinator.CallToolAsync(
+            pair.Worker.Id,
+            "reply_thread",
+            new JsonObject { ["thread_id"] = threadId, ["message"] = "First half.", ["outcome"] = "continue", ["summary"] = "First half." },
+            ct));
+        Assert.Equal(initialDeliveryId, first["delivery_id"]!.GetValue<string>());
+
+        var follow = Body(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "send_message",
+            new JsonObject { ["target_session_id"] = pair.Worker.Id, ["thread_id"] = threadId, ["message"] = "Continue." },
+            ct));
+        Assert.Null(follow["isError"]);
+        var final = Body(await pair.Coordinator.CallToolAsync(
+            pair.Worker.Id,
+            "reply_thread",
+            new JsonObject { ["thread_id"] = threadId, ["message"] = "Finished.", ["outcome"] = "agreed", ["summary"] = "Final." },
+            ct));
+        var finalDeliveryId = final["delivery_id"]!.GetValue<string>();
+        Assert.False(string.IsNullOrWhiteSpace(finalDeliveryId));
+        Assert.NotEqual(initialDeliveryId, finalDeliveryId);
+
+        var read = Body(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "await_events",
+            new JsonObject { ["ids"] = new JsonArray(taskId, threadId), ["timeout_seconds"] = 2 },
+            ct));
+        var task = read["tasks"]!.AsArray().Single(t => t!["task_id"]!.GetValue<string>() == taskId)!;
+        var thread = read["threads"]!.AsArray().Single(t => t!["thread_id"]!.GetValue<string>() == threadId)!;
+        Assert.Equal(initialDeliveryId, task["delivery_id"]!.GetValue<string>());
+        Assert.Equal(finalDeliveryId, task["result_delivery_id"]!.GetValue<string>());
+        Assert.Equal(finalDeliveryId, thread["delivery_id"]!.GetValue<string>());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Over_limit_references_are_refused_before_mutation_and_accepted_values_are_exact()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var pair = await SetUpPairAsync("octopus-prim03-refs-");
+        var delegated = Body(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = pair.Worker.Id, ["title"] = "Refs", ["goal"] = "Check references." },
+            ct));
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+        var firstPath = string.Join("/", Enumerable.Repeat("ordinary-reports-build-results", 18)) + "/unit.xml";
+        var secondPath = string.Join("/", Enumerable.Repeat("ordinary-reports-build-results", 18)) + "/lint.xml";
+        Assert.True(firstPath.Length > 512 && secondPath.Length > 512);
+        var messagesBefore = pair.Coordinator.FindThread(threadId)!.Messages.Count;
+
+        var refused = await pair.Coordinator.CallToolAsync(
+            pair.Worker.Id,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["message"] = "Too long.",
+                ["outcome"] = "agreed",
+                ["artifacts"] = new JsonArray(firstPath, secondPath),
+            },
+            ct);
+        Assert.True(refused["isError"]?.GetValue<bool>());
+        Assert.Contains("512", refused["content"]![0]!["text"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Equal(messagesBefore, pair.Coordinator.FindThread(threadId)!.Messages.Count);
+
+        var exactA = "  reports/with space #1.json  ";
+        var exactB = "urn:example:report#case";
+        var accepted = Body(await pair.Coordinator.CallToolAsync(
+            pair.Worker.Id,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["message"] = "Exact reports.",
+                ["outcome"] = "agreed",
+                ["artifacts"] = new JsonArray(exactA, exactB, exactA),
+                ["modified_files"] = new JsonArray(exactA),
+            },
+            ct));
+        Assert.Null(accepted["isError"]);
+        var artifacts = accepted["structured_result"]!["artifacts"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
+        Assert.Equal(new[] { exactA, exactB, exactA }, artifacts);
+        Assert.Equal(exactA, Assert.Single(accepted["structured_result"]!["modified_files"]!.AsArray())!.GetValue<string>());
+
+        var read = Body(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "await_events",
+            new JsonObject { ["ids"] = new JsonArray(threadId), ["timeout_seconds"] = 2 },
+            ct));
+        var thread = read["threads"]!.AsArray().Single(t => t!["thread_id"]!.GetValue<string>() == threadId)!;
+        Assert.Equal(new[] { exactA, exactB, exactA }, thread["structured_result"]!["artifacts"]!.AsArray().Select(n => n!.GetValue<string>()).ToList());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Explicit_blank_delivery_id_is_rejected_while_omission_infers_the_open_turn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var pair = await SetUpPairAsync("octopus-prim03-blank-");
+        var delegated = Body(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = pair.Worker.Id, ["title"] = "Blank", ["goal"] = "Blank delivery check." },
+            ct));
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+        var messagesBefore = pair.Coordinator.FindThread(threadId)!.Messages.Count;
+
+        var blank = await pair.Coordinator.CallToolAsync(
+            pair.Worker.Id,
+            "reply_thread",
+            new JsonObject { ["thread_id"] = threadId, ["message"] = "Blank id.", ["outcome"] = "agreed", ["delivery_id"] = "" },
+            ct);
+        Assert.True(blank["isError"]?.GetValue<bool>());
+        Assert.Contains("delivery_id", blank["content"]![0]!["text"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Equal(messagesBefore, pair.Coordinator.FindThread(threadId)!.Messages.Count);
+
+        var omitted = Body(await pair.Coordinator.CallToolAsync(
+            pair.Worker.Id,
+            "reply_thread",
+            new JsonObject { ["thread_id"] = threadId, ["message"] = "Omitted id.", ["outcome"] = "agreed" },
+            ct));
+        Assert.Null(omitted["isError"]);
+        Assert.False(string.IsNullOrWhiteSpace(omitted["delivery_id"]!.GetValue<string>()));
+    }
 }

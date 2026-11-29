@@ -113,6 +113,20 @@ public readonly struct CollabToolArgs(JsonObject? args)
         }
         return list;
     }
+
+    /// <summary>The non-blank strings of an array argument exactly as sent (opaque references).</summary>
+    public IReadOnlyList<string> RawStringList(string key)
+    {
+        var list = new List<string>();
+        if (args is not null && args.TryGetPropertyValue(key, out var node) && node is JsonArray arr)
+        {
+            foreach (var item in arr)
+            {
+                if (item is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s)) list.Add(s);
+            }
+        }
+        return list;
+    }
 }
 
 /// <summary>MCP tool results: a JSON payload as text, or an error message.</summary>

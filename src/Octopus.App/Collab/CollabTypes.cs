@@ -121,6 +121,8 @@ public sealed class CollabTaskRecord
     public string? ResultSummary { get; set; }
     /// <summary>The delegation delivery this task was created for; null when it reused an existing session.</summary>
     public string? DeliveryId { get; init; }
+    /// <summary>The delivery of the latest explicit report, including follow-ups; null before any report.</summary>
+    public string? ResultDeliveryId { get; set; }
     /// <summary>The typed outcome of the latest explicit report (agreed, continue, blocked, needs_input); null when unreported.</summary>
     public string? Outcome { get; set; }
     /// <summary>Why the reported attempt ended; null while it can still progress.</summary>

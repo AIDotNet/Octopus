@@ -41,15 +41,19 @@ public sealed class ReplyThreadTool : ICollabTool
             {
                 ["type"] = "array",
                 ["items"] = new JsonObject { ["type"] = "string" },
-                ["description"] = "Optional artifact references (paths or URLs). Stored as sent; Octopus does not open them.",
+                ["description"] = "Optional artifact references (paths or URLs), stored exactly as sent and never opened. At most 64 entries of 512 characters each; a larger submission is rejected.",
             },
             ["modified_files"] = new JsonObject
             {
                 ["type"] = "array",
                 ["items"] = new JsonObject { ["type"] = "string" },
-                ["description"] = "Optional files you changed. Stored as sent; Octopus does not open them.",
+                ["description"] = "Optional files you changed, stored exactly as sent and never opened. At most 64 entries of 512 characters each; a larger submission is rejected.",
             },
-            ["delivery_id"] = new JsonObject { ["type"] = "string", ["description"] = "Optional pending delivery id this reply settles (from delegate_task). It must be open on this thread." },
+            ["delivery_id"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["description"] = "Optional open delivery id this reply settles (from delegate_task). Omit it to infer the open turn; an explicitly blank value is rejected.",
+            },
         },
     };
 
@@ -59,8 +63,8 @@ public sealed class ReplyThreadTool : ICollabTool
             Status = args.Str("status"),
             Outcome = args.Str("outcome"),
             Summary = args.Str("summary"),
-            Artifacts = args.StringList("artifacts"),
-            ModifiedFiles = args.StringList("modified_files"),
+            Artifacts = args.RawStringList("artifacts"),
+            ModifiedFiles = args.RawStringList("modified_files"),
             DeliveryId = args.Str("delivery_id"),
         }, ct);
 }

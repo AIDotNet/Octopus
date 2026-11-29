@@ -35,6 +35,7 @@ internal sealed class CollabTaskDocument
     [JsonPropertyName("activity")] public string? Activity { get; set; }
     [JsonPropertyName("result")] public string? Result { get; set; }
     [JsonPropertyName("delivery_id")] public string? DeliveryId { get; set; }
+    [JsonPropertyName("result_delivery_id")] public string? ResultDeliveryId { get; set; }
     [JsonPropertyName("outcome")] public string? Outcome { get; set; }
     [JsonPropertyName("exit_reason")] public string? ExitReason { get; set; }
     [JsonPropertyName("artifacts")] public List<string>? Artifacts { get; set; }

@@ -1372,6 +1372,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             var title = request.Title ?? TruncateTitle(goal);
             var taskId = _ledger.NextId("task");
             var threadId = _ledger.NextId("t");
+            var reusedDeliveryId = _ledger.NextId("dlv");
             var taskRecord = new CollabTaskRecord
             {
                 TaskId = taskId,
@@ -1382,6 +1383,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 Goal = goal,
                 Isolation = CollabIsolationMode.Shared,
                 ThreadId = threadId,
+                DeliveryId = reusedDeliveryId,
                 Status = CollabTaskStatus.Running,
                 LatestActivity = "Dispatched to existing session",
             };
@@ -1403,6 +1405,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     maxTurnsOverride: null,
                     isDirectUserRelay: false,
                     taskId: taskId,
+                    deliveryId: reusedDeliveryId,
                     ct: ct).ConfigureAwait(false);
             }
             catch
@@ -1449,6 +1452,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 ["task_id"] = taskId,
                 ["session_id"] = existingItem.Id,
                 ["thread_id"] = sent.Thread?.ThreadId ?? threadId,
+                ["delivery_id"] = reusedDeliveryId,
                 ["reused_existing_session"] = true,
                 ["status"] = currentStatus.ToString().ToLowerInvariant(),
             });
@@ -1768,6 +1772,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             return ToolError("Both 'thread_id' and 'message' are required.");
         }
+        if (request.DeliveryId is not null && string.IsNullOrWhiteSpace(request.DeliveryId))
+        {
+            return ToolError("'delivery_id' must not be blank; omit it to use the open turn or pass an open delivery id.");
+        }
 
         var status = CollabResults.NormalizeStatus(request.Status);
         // An unrecognised legacy status keeps its old meaning: continue.
@@ -1786,8 +1794,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         status = expectedStatus;
 
         var summary = string.IsNullOrWhiteSpace(request.Summary) ? message.Trim() : request.Summary.Trim();
-        var artifacts = CleanStructuredReferences(request.Artifacts);
-        var modifiedFiles = CleanStructuredReferences(request.ModifiedFiles);
+        var referenceError = ValidateStructuredReferences(request.Artifacts, "artifacts")
+            ?? ValidateStructuredReferences(request.ModifiedFiles, "modified_files");
+        if (referenceError is not null) return ToolError(referenceError);
+        var artifacts = ExactStructuredReferences(request.Artifacts);
+        var modifiedFiles = ExactStructuredReferences(request.ModifiedFiles);
 
         var result = await RecordReplyAndWakeAsync(
             callerItemId,
@@ -1948,6 +1959,16 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             if (!t.IsFinished)
             {
                 hasPending = true;
+                // An explicit needs_input report keeps the task open; a task-only waiter must still see it now.
+                if (isNew && t.Outcome is not null)
+                {
+                    hasUpdate = true;
+                    observedTasks[t.TaskId] = t.UpdatedSeq;
+                    if (t.ThreadId is { Length: > 0 } pendingTid && _ledger.Threads.TryGetValue(pendingTid, out var pendingThread))
+                    {
+                        observedThreads[pendingTid] = Math.Max(observedThreads.GetValueOrDefault(pendingTid), pendingThread.UpdatedSeq);
+                    }
+                }
             }
             else if (isNew)
             {
@@ -1972,6 +1993,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 ["latest_activity"] = t.LatestActivity,
                 ["result"] = t.ResultSummary,
                 ["delivery_id"] = t.DeliveryId,
+                ["result_delivery_id"] = t.ResultDeliveryId,
                 ["outcome"] = t.Outcome,
                 ["exit_reason"] = t.ExitReason,
             };
@@ -2161,6 +2183,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         int? maxTurnsOverride,
         bool isDirectUserRelay,
         string? taskId = null,
+        string? deliveryId = null,
         CancellationToken ct = default)
     {
         if (callerItemId == targetItemId)
@@ -2261,15 +2284,36 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             callerItemId: callerItemId,
             wakeup: null,
             reopenCompletedTask: reopenCompletedTask,
+            reservedDeliveryId: deliveryId,
             ct: ct).ConfigureAwait(false);
         if (!delivered)
         {
             return (false, thread, $"Could not deliver message to '{targetLabel}' (session not running).");
         }
 
+        lock (_ledger.Gate)
+        {
+            MarkNeedsInputAnsweredLocked(thread.ThreadId, targetItemId);
+        }
         _ledger.SignalWaiters();
         RaiseChangedForItems(CollabChangeKind.Topology, callerItemId, targetItemId);
         return (true, thread, null);
+    }
+
+    /// <summary>The caller's answer reached the child: stop showing it as still waiting for that answer.</summary>
+    private void MarkNeedsInputAnsweredLocked(string threadId, string targetItemId)
+    {
+        foreach (var task in _ledger.Tasks.Values)
+        {
+            if (task.ThreadId == threadId
+                && task.TargetItemId == targetItemId
+                && !task.IsFinished
+                && task.Outcome == CollabResults.NeedsInput)
+            {
+                task.LatestActivity = "Caller answered; waiting for delegate response";
+                _ledger.Touch(task);
+            }
+        }
     }
 
     private sealed record ReplyRecord(
@@ -2310,21 +2354,35 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             ["modified_files"] = ToJsonArray(modifiedFiles),
         };
 
-    /// <summary>Keeps reported references inert: trimmed, unique, bounded, never opened.</summary>
-    private static IReadOnlyList<string> CleanStructuredReferences(IEnumerable<string>? values)
+    /// <summary>Opaque references are stored exactly as sent: no trimming, truncation, or deduplication.</summary>
+    private static IReadOnlyList<string> ExactStructuredReferences(IEnumerable<string>? values)
     {
         if (values is null) return [];
-        var cleaned = new List<string>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var exact = new List<string>();
+        foreach (var value in values)
+        {
+            if (!string.IsNullOrWhiteSpace(value)) exact.Add(value);
+        }
+        return exact;
+    }
+
+    /// <summary>Rejects over-limit submissions before any state changes; accepted values are never altered.</summary>
+    private static string? ValidateStructuredReferences(IEnumerable<string>? values, string field)
+    {
+        if (values is null) return null;
+        var count = 0;
         foreach (var value in values)
         {
             if (string.IsNullOrWhiteSpace(value)) continue;
-            var trimmed = value.Trim();
-            if (trimmed.Length > MaxStructuredReferenceChars) trimmed = trimmed[..MaxStructuredReferenceChars];
-            if (seen.Add(trimmed)) cleaned.Add(trimmed);
-            if (cleaned.Count >= MaxStructuredReferences) break;
+            count++;
+            if (value.Length > MaxStructuredReferenceChars)
+            {
+                return $"'{field}' entry is longer than {MaxStructuredReferenceChars} characters; nothing was recorded.";
+            }
         }
-        return cleaned;
+        return count > MaxStructuredReferences
+            ? $"'{field}' has more than {MaxStructuredReferences} entries; nothing was recorded."
+            : null;
     }
 
     private async Task<ReplyRecord> RecordReplyAndWakeAsync(
@@ -2347,8 +2405,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var exitReason = isImplicitFallback
             ? (canReportStructured ? CollabResults.TentativeImplicitReport : CollabResults.AmbiguousTerminalOutput)
             : CollabResults.ExitReasonForOutcome(outcome);
-        var recordArtifacts = CleanStructuredReferences(artifacts);
-        var recordModifiedFiles = CleanStructuredReferences(modifiedFiles);
+        var recordArtifacts = ExactStructuredReferences(artifacts);
+        var recordModifiedFiles = ExactStructuredReferences(modifiedFiles);
         var recordSummary = TruncateBody(string.IsNullOrWhiteSpace(summary) ? message : summary.Trim(), _policy.MaxReplyChars);
 
         string? recipientId = null;
@@ -2449,6 +2507,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     }
                     task.Outcome = recordOutcome;
                     task.ExitReason = exitReason;
+                    task.ResultDeliveryId = settledDeliveryId;
                     task.Artifacts = [.. recordArtifacts];
                     task.ModifiedFiles = [.. recordModifiedFiles];
                     _ledger.Touch(task);
@@ -2505,7 +2564,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     expectReply: shouldExpectFollowUp,
                     callerItemId: responderItemId,
                     wakeup: queuedWakeup,
-                    reopenCompletedTask: false,
+                    reopenCompletedTask: shouldExpectFollowUp,
                     ct: ct).ConfigureAwait(false);
                 if (delivered)
                 {
@@ -2647,12 +2706,13 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         string callerItemId,
         QueuedWakeup? wakeup,
         bool reopenCompletedTask,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? reservedDeliveryId = null)
     {
         if (_index.FindItem(targetItemId) is not { } targetItem || _index.FindProjectOf(targetItemId) is not { } targetProject) return false;
         if (await _sessions.EnsureAsync(targetProject, targetItem, ct).ConfigureAwait(false) is not { } bridge) return false;
 
-        var deliveryId = wakeup?.DeliveryId ?? _ledger.NextId("dlv");
+        var deliveryId = wakeup?.DeliveryId ?? reservedDeliveryId ?? _ledger.NextId("dlv");
         var lifetime = _deliveryTracker.GetOrCreateLifetime(bridge);
         if (!_deliveryTracker.TryBeginDelivery(lifetime, targetItemId, deliveryId, ct, out var capturedGen, out var inFlight)
             || inFlight is null)
