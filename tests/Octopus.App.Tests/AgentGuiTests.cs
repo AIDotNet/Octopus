@@ -13,6 +13,7 @@ using Octopus.Agents;
 using Octopus.Agents.Sessions;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui;
+using Octopus.App.Bots;
 using Octopus.App.Collab;
 using Octopus.App.Composition;
 using Octopus.App.Launcher;
@@ -3618,6 +3619,56 @@ public class AgentGuiTests
             vm?.Dispose();
             if (item is not null) await tabs.ReleaseAsync(item.Id);
             try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Current_reconnect_delayed_authentication_updates_tab() =>
+        await AssertCurrentDelayedFailureAsync(auth: true);
+
+    [AvaloniaFact, FreshApp]
+    public async Task Current_reconnect_delayed_error_updates_tab() =>
+        await AssertCurrentDelayedFailureAsync(auth: false);
+
+    private async Task AssertCurrentDelayedFailureAsync(bool auth)
+    {
+        var bots = AppHost.Get<IBotService>();
+        var bot = bots.CreateBot(new NewBotRequest("DelayedFailure", "opencode", "#2f9e63", null, null));
+        var project = bots.GetBackingProject(bots.Bots.Single(b => b.Id == bot.Id));
+        var item = project.Items.Single(i => i.Id == bot.HomeChatId);
+        item.Surface = AgentSurface.Gui;
+        var tabs = AppHost.Get<ITabContentRegistry>();
+        var vm = Assert.IsType<AgentGuiTabViewModel>(tabs.GetOrCreate(project, item).DataContext);
+        using var entered = new ManualResetEventSlim();
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            await vm.ConnectAsync();
+            Assert.Equal(AgentGuiState.Ready, vm.State);
+            AppHost.Get<FakeAcpSessionFactory>().ConfigureNext = session =>
+            {
+                session.StartEntered = entered;
+                session.StartGate = finish;
+                session.StartException = auth
+                    ? new AcpAuthRequiredException("synthetic auth required")
+                    : new InvalidOperationException("synthetic start failure");
+            };
+
+            var current = vm.ReconnectAsync();
+            Assert.True(Frames.Until(() => entered.IsSet, milliseconds: 10000));
+            finish.SetResult();
+            await current;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(auth ? AgentGuiState.Disconnected : AgentGuiState.Error, vm.State);
+            if (auth) Assert.True(vm.IsAuthRequired);
+            else Assert.Equal("synthetic start failure", vm.ErrorBanner);
+        }
+        finally
+        {
+            finish.TrySetResult();
+            vm.Dispose();
+            await tabs.ReleaseAsync(item.Id);
         }
     }
 

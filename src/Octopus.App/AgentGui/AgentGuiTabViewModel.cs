@@ -1611,7 +1611,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 await CleanupFailedSessionAsync(createdSession, createdHandler).ConfigureAwait(false);
                 return;
             }
-            SetUi(() =>
+            await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
                 PopulateAuthMethods(authEx.AuthMethods.Count > 0 ? authEx.AuthMethods : _session?.Initialized?.AuthMethods);
@@ -1627,7 +1627,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             var stderrSnapshot = createdSession?.GetStderrSnapshot();
             await CleanupFailedSessionAsync(createdSession, createdHandler).ConfigureAwait(false);
             if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
-            SetUi(() =>
+            await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
                 ErrorBanner = ex.Message;
