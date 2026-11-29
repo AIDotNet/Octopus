@@ -380,7 +380,9 @@ public sealed class BotService : IBotService
             var oldHome = target.Chats.FirstOrDefault(c => c.Id == target.HomeChatId);
             if (!agentChanged || oldHome is null
                 || string.Equals(oldHome.AgentId, target.AgentId, StringComparison.OrdinalIgnoreCase))
+            {
                 return;
+            }
 
             // A provider-native/ACP session belongs to its original harness. Keep the old
             // Home visible as normal history and start a clean Home for the new harness.
@@ -388,7 +390,9 @@ public sealed class BotService : IBotService
                 chat.AgentId = previousAgent;
             if (string.IsNullOrWhiteSpace(oldHome.Model)
                 && string.Equals(oldHome.AgentId, previousAgent, StringComparison.OrdinalIgnoreCase))
+            {
                 oldHome.Model = previousModel;
+            }
             oldHome.Kind = BotChatKind.Chat;
             var now = DateTimeOffset.UtcNow;
             newHome = new BotChat
