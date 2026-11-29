@@ -14,6 +14,14 @@ public sealed class PermissionRiskAndGrantsTests
         return result.Manifest!;
     }
 
+    private static PluginManifest ParseVersion(string version, string extra)
+    {
+        var json = $$"""{ "schema": 1, "id": "acme.sample", "name": "Sample", "version": "{{version}}", "engines": { "api": 0 }{{(extra.Length > 0 ? ", " + extra : "")}} }""";
+        var result = PluginManifestReader.Parse(json, null, PluginSource.File);
+        Assert.True(result.IsValid, string.Join("\n", result.Issues));
+        return result.Manifest!;
+    }
+
     [Fact]
     public void Manifest_risk_levels_match_documented_policy()
     {
@@ -170,6 +178,153 @@ public sealed class PermissionRiskAndGrantsTests
         Assert.True(restored.TryGetProjectScope(manifest.Permissions.FsProject!, out var access));
         Assert.Equal(FileAccessKind.Read, access);
         Assert.DoesNotContain("fs.project", record.Denied);
+    }
+
+    [Fact]
+    public void Builtin_key_level_denial_survives_scope_change_across_versions()
+    {
+        var v1 = ParseVersion("1.0.0", """
+            "permissions": {
+              "net": { "hosts": ["api.example.com"] },
+              "projects": "read"
+            }
+            """);
+        var record = new PluginRecord { Enabled = true, Source = PluginSource.Builtin, Version = v1.Version };
+        var v1Net = v1.Permissions.Requests.Single(r => r.Key == "net");
+        PluginGrants.SetGrant(record, v1, v1Net, granted: false, PluginSource.Builtin);
+        Assert.Contains("net", record.Denied);
+
+        // v2 adds a host to the same declared permission: the user's key-level refusal still applies.
+        var v2 = ParseVersion("2.0.0", """
+            "permissions": {
+              "net": { "hosts": ["api.example.com", "telemetry.example.com"] },
+              "projects": "read"
+            }
+            """);
+        var v2Net = v2.Permissions.Requests.Single(r => r.Key == "net");
+        var grants = new PluginGrants(v2, record, builtin: true, PluginSource.Builtin);
+
+        Assert.True(grants.IsDenied(v2Net));
+        Assert.False(grants.IsGranted(v2Net));
+        Assert.False(grants.Has("net"));
+        Assert.Empty(grants.Details("net"));
+        Assert.True(grants.Has("projects"));
+    }
+
+    [Fact]
+    public void Builtin_scope_denial_keeps_sibling_scopes_independent_across_versions()
+    {
+        var v1 = ParseVersion("1.0.0", """
+            "permissions": {
+              "fs": {
+                "external": [
+                  { "path": "~/alpha/**", "access": "read", "reason": "Alpha" },
+                  { "path": "~/beta/**", "access": "read", "reason": "Beta" }
+                ]
+              }
+            }
+            """);
+        var record = new PluginRecord { Enabled = true, Source = PluginSource.Builtin, Version = v1.Version };
+        var v1Alpha = v1.Permissions.Requests.Single(r => r.Key == "fs.external" && r.Details[0] == "~/alpha/**");
+        PluginGrants.SetGrant(record, v1, v1Alpha, granted: false, PluginSource.Builtin);
+        Assert.DoesNotContain("fs.external", record.Denied);
+
+        var v2 = ParseVersion("2.0.0", """
+            "permissions": {
+              "fs": {
+                "external": [
+                  { "path": "~/alpha/**", "access": "read", "reason": "Alpha" },
+                  { "path": "~/beta/**", "access": "read", "reason": "Beta" },
+                  { "path": "~/gamma/**", "access": "read", "reason": "Gamma" }
+                ]
+              }
+            }
+            """);
+        var byPath = v2.Permissions.Requests.Where(r => r.Key == "fs.external").ToDictionary(r => r.Details[0]);
+        var grants = new PluginGrants(v2, record, builtin: true, PluginSource.Builtin);
+
+        Assert.True(grants.IsDenied(byPath["~/alpha/**"]));
+        Assert.False(grants.IsDenied(byPath["~/beta/**"]));
+        Assert.True(grants.IsGranted(byPath["~/beta/**"]));
+        Assert.DoesNotContain("fs.external", record.Denied);
+    }
+
+    [Fact]
+    public void Upgrade_plan_preserves_key_level_denial_when_the_declared_scope_changes()
+    {
+        var v1 = ParseVersion("1.0.0", """
+            "permissions": {
+              "net": { "hosts": ["api.example.com"], "optional": true }
+            }
+            """);
+        var record = new PluginRecord { Enabled = true, Source = PluginSource.File, Version = v1.Version };
+        var v1Net = v1.Permissions.Requests.Single(r => r.Key == "net");
+        PluginGrants.SetGrant(record, v1, v1Net, granted: false, PluginSource.File);
+        Assert.Contains("net", record.Denied);
+
+        var v2 = ParseVersion("2.0.0", """
+            "permissions": {
+              "git": "read",
+              "net": { "hosts": ["api.example.com", "new.example.com"], "optional": true }
+            }
+            """);
+        var v2Net = v2.Permissions.Requests.Single(r => r.Key == "net");
+        var consent = PluginGrants.PlanInstall(v2, record, isUpgrade: true, previousManifest: v1);
+
+        Assert.True(consent.IsVerifiedUpgrade);
+        Assert.Equal(["git"], consent.Required.Select(r => r.Key));
+        Assert.Empty(consent.PreservedOptional);
+        Assert.Equal(["net"], consent.PreservedDenied.Select(r => r.Key));
+
+        PluginGrants.ApplyInstallGrants(record, consent);
+        record.Version = v2.Version;
+        var grants = new PluginGrants(v2, record, builtin: false, PluginSource.File);
+        Assert.True(grants.Has("git"));
+        Assert.False(grants.Has("net"));
+        Assert.True(grants.IsDenied(v2Net));
+    }
+
+    [Theory]
+    [InlineData("*.example.com")]
+    [InlineData("*")]
+    [InlineData("*.*.example.com")]
+    [InlineData("api.*.example.com")]
+    public void Net_hosts_with_any_wildcard_shape_are_high_risk(string host)
+    {
+        var manifest = ParseValid($$"""
+            "permissions": {
+              "net": { "hosts": ["{{host}}"] }
+            }
+            """);
+
+        Assert.Equal(PermissionRisk.High, manifest.Permissions.Requests.Single(r => r.Key == "net").Risk);
+    }
+
+    [Theory]
+    [InlineData("net:*.example.com", PermissionRisk.High)]
+    [InlineData("net:*", PermissionRisk.High)]
+    [InlineData("net:*.*.example.com", PermissionRisk.High)]
+    [InlineData("net.hosts:api.*.example.com", PermissionRisk.High)]
+    [InlineData("shell", PermissionRisk.High)]
+    [InlineData("system", PermissionRisk.High)]
+    [InlineData("clipboard", PermissionRisk.High)]
+    [InlineData("agents", PermissionRisk.High)]
+    [InlineData("net", PermissionRisk.Medium)]
+    [InlineData("shell.open:example.com", PermissionRisk.Medium)]
+    [InlineData("system.metrics", PermissionRisk.Medium)]
+    [InlineData("clipboard.write", PermissionRisk.Low)]
+    public void Risk_catalog_never_understates_wildcard_or_bare_scanner_tokens(string token, PermissionRisk expected)
+    {
+        Assert.Equal(expected, PermissionRiskCatalog.RiskOfDeclaredCapability(token));
+    }
+
+    [Fact]
+    public void Effective_risk_raises_a_low_server_label_for_wildcard_and_bare_scanner_tokens()
+    {
+        Assert.Equal(PermissionRisk.High, PermissionRiskCatalog.EffectiveRisk("low", ["net:*"]));
+        Assert.Equal(PermissionRisk.High, PermissionRiskCatalog.EffectiveRisk("medium", ["shell"]));
+        Assert.Equal(PermissionRisk.High, PermissionRiskCatalog.EffectiveRisk("high", []));
+        Assert.Equal(PermissionRisk.Low, PermissionRiskCatalog.EffectiveRisk("low", []));
     }
 
     [Fact]

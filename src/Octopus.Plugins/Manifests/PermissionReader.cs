@@ -151,12 +151,9 @@ internal static class PermissionReader
 
     internal static bool IsWildcardHostPattern(string? pattern)
     {
+        // The marketplace scanner treats any host containing a wildcard as high risk; mirror it for every shape.
         if (string.IsNullOrWhiteSpace(pattern)) return false;
-        var trimmed = pattern.Trim();
-        return trimmed.StartsWith("*.", StringComparison.Ordinal)
-            && trimmed.Length > 2
-            && trimmed[2] != '.'
-            && !trimmed[2..].Contains('*', StringComparison.Ordinal);
+        return pattern.Contains('*', StringComparison.Ordinal);
     }
 
     // ---------------------------------------------------------------- files
@@ -352,6 +349,10 @@ public static class PermissionRiskCatalog
     {
         if (string.IsNullOrWhiteSpace(capability)) return PermissionRisk.Low;
         var token = capability.Trim().ToLowerInvariant();
+
+        // The marketplace scanner can emit the bare block name when a manifest value is not an object; grade it at the
+        // highest level so an unparsed block never understates the label.
+        if (token is "shell" or "system" or "clipboard" or "agents") return PermissionRisk.High;
 
         if (token is "secrets" or "unsafeeval" or "fs.external" or "fs.agentdata" or "terminal" or "process.run" or "process.run.devices" or "system.process.signal" or "agents.launch" or "clipboard.read" or "clipboard:read"
             || token.StartsWith("fs.external:", StringComparison.Ordinal)

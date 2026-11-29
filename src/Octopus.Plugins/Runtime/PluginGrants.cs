@@ -89,12 +89,14 @@ public sealed class PluginGrants
     /// <summary>True when this specific declared permission request (including its scope and mode) was explicitly declined.</summary>
     public bool IsDenied(PermissionRequest request)
     {
+        // A key-level refusal covers every declared scope of that key, including scopes a newer manifest adds.
+        if (_denied.Contains(request.Key)) return true;
         if (_scopedDeniedByKey.TryGetValue(request.Key, out var scopedDenied))
         {
             var target = FromRequest(request);
             return scopedDenied.Any(d => SameGrant(d, target));
         }
-        return _denied.Contains(request.Key);
+        return false;
     }
 
     /// <summary>True when this specific declared permission request (including its scope and mode) is currently granted.</summary>
@@ -523,6 +525,8 @@ public sealed class PluginGrants
 
     private static bool IsRecordDenied(PluginRecord record, PermissionRequest request)
     {
+        // A key-level refusal covers every declared scope of that key, including scopes a newer manifest adds.
+        if (record.Denied.Contains(request.Key, StringComparer.Ordinal)) return true;
         var scopedForKey = record.ScopedDenied
             .Where(d => d is not null && string.Equals(d.Key, request.Key, StringComparison.Ordinal))
             .ToList();
@@ -531,7 +535,7 @@ public sealed class PluginGrants
             var target = FromRequest(request);
             return scopedForKey.Any(d => SameGrant(d, target));
         }
-        return record.Denied.Contains(request.Key, StringComparer.Ordinal);
+        return false;
     }
 
     private static void EnsureMaterialized(PluginRecord record, PluginManifest? manifest, PluginSource? packageSource)
