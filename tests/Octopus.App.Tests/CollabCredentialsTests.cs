@@ -295,6 +295,141 @@ public sealed class CollabCredentialsTests
     }
 
     [AvaloniaFact, FreshApp]
+    public void Cursor_cli_attachment_uses_a_private_plugin_with_environment_references()
+    {
+        var server = AppHost.Get<CollabMcpServer>();
+        Assert.True(server.Start());
+        var injector = AppHost.Get<CollabCliMcpInjector>();
+        var catalog = AppHost.Get<IAgentCatalog>();
+
+        var tmpDir = Directory.CreateTempSubdirectory("octopus-cred-cursor-").FullName;
+        try
+        {
+            var fakeForwarder = Path.Combine(tmpDir, "octopus-signal");
+            File.WriteAllText(fakeForwarder, "");
+
+            var definition = catalog.Find("cursor")!;
+            Assert.Equal(AgentCliMcpModes.CursorPlugin, definition.CliMcp?.Mode);
+            var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "cursor", Title = "Cursor CLI" };
+
+            var attach = injector.Plan(definition, item, fakeForwarder);
+            Assert.NotNull(attach);
+            Assert.Equal(2, attach!.Arguments.Count);
+            Assert.Equal("--plugin-dir", attach.Arguments[0]);
+
+            var pluginDir = attach.Arguments[1];
+            Assert.True(Directory.Exists(pluginDir));
+            var manifestPath = Path.Combine(pluginDir, ".cursor-plugin", "plugin.json");
+            var mcpPath = Path.Combine(pluginDir, "mcp.json");
+            Assert.True(File.Exists(manifestPath));
+            Assert.True(File.Exists(mcpPath));
+
+            var manifest = JsonNode.Parse(File.ReadAllText(manifestPath))!.AsObject();
+            Assert.Equal("./mcp.json", manifest["mcpServers"]!.GetValue<string>());
+
+            var mcp = JsonNode.Parse(File.ReadAllText(mcpPath))!.AsObject();
+            var serverEntry = mcp["mcpServers"]![CollabMcpServer.ServerName]!.AsObject();
+            Assert.Equal("stdio", serverEntry["type"]!.GetValue<string>());
+            Assert.Equal(fakeForwarder, serverEntry["command"]!.GetValue<string>());
+            Assert.Equal("--mcp", serverEntry["args"]![0]!.GetValue<string>());
+
+            var envObj = serverEntry["env"]!.AsObject();
+            Assert.Equal($"${{env:{CollabMcpServer.UrlEnvVariable}}}", envObj[CollabMcpServer.UrlEnvVariable]!.GetValue<string>());
+            Assert.Equal($"${{env:{CollabMcpServer.TokenEnvVariable}}}", envObj[CollabMcpServer.TokenEnvVariable]!.GetValue<string>());
+            Assert.Equal($"${{env:{CollabMcpServer.ItemIdEnvVariable}}}", envObj[CollabMcpServer.ItemIdEnvVariable]!.GetValue<string>());
+
+            var token = attach.Environment[CollabMcpServer.TokenEnvVariable];
+            Assert.False(string.IsNullOrWhiteSpace(token));
+            Assert.DoesNotContain(token, File.ReadAllText(manifestPath), StringComparison.Ordinal);
+            Assert.DoesNotContain(token, File.ReadAllText(mcpPath), StringComparison.Ordinal);
+            Assert.DoesNotContain(attach.Arguments, a => a.Contains(token, StringComparison.Ordinal));
+            Assert.True(server.TryAuthenticateBearer($"Bearer {token}", out var caller));
+            Assert.Equal(item.Id, caller);
+
+            if (!OperatingSystem.IsWindows())
+            {
+                const UnixFileMode groupOther = UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute
+                    | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
+                Assert.Equal(UnixFileMode.None, File.GetUnixFileMode(pluginDir) & groupOther);
+                Assert.Equal(UnixFileMode.None, File.GetUnixFileMode(Path.Combine(pluginDir, ".cursor-plugin")) & groupOther);
+                Assert.Equal(UnixFileMode.None, File.GetUnixFileMode(manifestPath) & groupOther);
+                Assert.Equal(UnixFileMode.None, File.GetUnixFileMode(mcpPath) & groupOther);
+            }
+
+            // A per-process lease gets its own plugin directory; releasing it leaves the default attachment alone.
+            var leased = injector.PlanLease(definition, item, fakeForwarder, "cursor-lease");
+            Assert.NotNull(leased);
+            var leasedDir = leased!.Arguments[1];
+            Assert.NotEqual(pluginDir, leasedDir);
+            Assert.True(Directory.Exists(leasedDir));
+            leased.Lease!.Dispose();
+            Assert.False(Directory.Exists(leasedDir));
+            Assert.True(Directory.Exists(pluginDir));
+
+            injector.CleanupItem(item.Id);
+            Assert.False(Directory.Exists(pluginDir));
+            Assert.False(server.TryAuthenticateBearer($"Bearer {token}", out _));
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Cursor_launch_planner_attaches_the_private_plugin_and_its_environment()
+    {
+        var prevForwarder = Environment.GetEnvironmentVariable(ItemLaunchService.ForwarderVariable);
+        var dir = Directory.CreateTempSubdirectory("octopus-cred-cursor-launch-").FullName;
+        var fwdDir = Directory.CreateTempSubdirectory("octopus-cred-cursor-fwd-").FullName;
+        try
+        {
+            var fakeForwarder = Path.Combine(fwdDir, "octopus-signal");
+            File.WriteAllText(fakeForwarder, "");
+            Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, fakeForwarder);
+
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(dir);
+            var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "cursor", Title = "Cursor Term", Surface = AgentSurface.Terminal };
+            projects.AddItem(project, item);
+
+            var coordinator = AppHost.Get<ICollabCoordinator>();
+            Assert.True(coordinator.Server.Start());
+
+            var launcher = AppHost.Get<IItemLaunchService>();
+            using var launch = launcher.PlanLaunch(project, item, allowResume: false, leaseId: "cursor-launch");
+            var args = launch.Spec.Arguments.ToList();
+            var commandLine = string.Join(" ", args);
+            var pluginDirs = new List<string>();
+            var marker = "--plugin-dir ";
+            for (var i = commandLine.IndexOf(marker, StringComparison.Ordinal); i >= 0;
+                 i = commandLine.IndexOf(marker, i + marker.Length, StringComparison.Ordinal))
+            {
+                var start = i + marker.Length;
+                var end = commandLine.IndexOf(' ', start);
+                var path = (end < 0 ? commandLine[start..] : commandLine[start..end]).Trim('\'', '"');
+                pluginDirs.Add(path);
+            }
+
+            Assert.True(pluginDirs.Count > 0, $"No --plugin-dir in: {commandLine}");
+            Assert.Contains(pluginDirs, d =>
+                File.Exists(Path.Combine(d, ".cursor-plugin", "plugin.json"))
+                && File.Exists(Path.Combine(d, "mcp.json")));
+            var token = launch.Spec.Environment[CollabMcpServer.TokenEnvVariable];
+            Assert.False(string.IsNullOrWhiteSpace(token));
+            Assert.DoesNotContain(args, a => a.Contains(token, StringComparison.Ordinal));
+            Assert.True(coordinator.Server.TryAuthenticateBearer($"Bearer {token}", out var caller));
+            Assert.Equal(item.Id, caller);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, prevForwarder);
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+            try { Directory.Delete(fwdDir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
     public async Task Gui_session_rotates_token_on_reconnect_keeps_while_detached_and_revokes_on_release()
     {
         var ct = TestContext.Current.CancellationToken;

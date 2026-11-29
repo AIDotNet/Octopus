@@ -84,6 +84,7 @@ public class CatalogTests
     {
         Assert.Equal(AgentCliMcpModes.ClaudeConfig, Builtins.Get("claude").CliMcp?.Mode);
         Assert.Equal(AgentCliMcpModes.CodexConfig, Builtins.Get("codex").CliMcp?.Mode);
+        Assert.Equal(AgentCliMcpModes.CursorPlugin, Builtins.Get("cursor").CliMcp?.Mode);
 
         var gemini = Builtins.Get("gemini").CliMcp;
         var agy = Builtins.Get("agy").CliMcp;
@@ -94,9 +95,9 @@ public class CatalogTests
         Assert.False(string.IsNullOrWhiteSpace(gemini.Note));
         Assert.False(string.IsNullOrWhiteSpace(agy.Note));
 
-        var json = JsonSerializer.Serialize(Builtins.Get("claude"), AgentJsonContext.Default.AgentDefinition);
+        var json = JsonSerializer.Serialize(Builtins.Get("cursor"), AgentJsonContext.Default.AgentDefinition);
         var back = JsonSerializer.Deserialize(json, AgentJsonContext.Default.AgentDefinition)!;
-        Assert.Equal(AgentCliMcpModes.ClaudeConfig, back.CliMcp?.Mode);
+        Assert.Equal(AgentCliMcpModes.CursorPlugin, back.CliMcp?.Mode);
         Assert.False(string.IsNullOrWhiteSpace(back.CliMcp?.Note));
     }
 

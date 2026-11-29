@@ -75,6 +75,12 @@
       "minIntervalSec": 86400
     }
   },
+  // A private --plugin-dir plugin: .cursor-plugin/plugin.json points at mcp.json, whose ${env:...} references are
+  // resolved from the CLI process environment. cursor-agent --help (2026.11.22) and cursor.com/docs/reference/plugins.
+  "cliMcp": {
+    "mode": "cursorPlugin",
+    "note": "Private --plugin-dir plugin with mcp.json and ${env:...}; documented (cursor-agent --help 2026.11.22; cursor.com/docs/reference/plugins#mcp-servers). Not yet run in a real collab session."
+  },
   "acp": {
     "mode": "native",
     "args": [

@@ -3,7 +3,7 @@ namespace Octopus.Core.Agents;
 /// <summary>
 /// How a terminal CLI accepts a private, per-session MCP server definition. Data, not code: the host supports a
 /// fixed set of routes and fails closed for anything else. Null on <see cref="AgentDefinition.CliMcp"/> means the CLI
-/// has no route Octopus can use without writing the user's global or project configuration. See design/05 §agents.
+/// has no route Octopus can use without writing the user's global or project configuration.
 /// </summary>
 public sealed class AgentCliMcpCapability
 {
@@ -23,9 +23,12 @@ public static class AgentCliMcpModes
     /// <summary><c>-c mcp_servers.*</c> overrides, with environment variables forwarded through <c>env_vars</c>.</summary>
     public const string CodexConfig = "codexConfig";
 
+    /// <summary>A private <c>--plugin-dir</c> plugin whose <c>mcp.json</c> reads the runtime environment.</summary>
+    public const string CursorPlugin = "cursorPlugin";
+
     /// <summary>Declared so an unsupported route can explain itself; never injected.</summary>
     public const string Unsupported = "unsupported";
 
     public static bool IsSupported(string? mode) =>
-        mode is ClaudeConfig or CodexConfig;
+        mode is ClaudeConfig or CodexConfig or CursorPlugin;
 }

@@ -36,17 +36,17 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
 
     /// <summary>
     /// Computes extra CLI arguments and environment variables that wire <c>octopus-collab</c> into a terminal agent.
-    /// Does not modify any of the user's own config files; per-session JSON files live under a private directory inside
-    /// the Octopus cache directory and reference runtime environment variables rather than literal bearer tokens.
-    /// Returns null (fail-closed, without issuing a token) when the server is stopped, shutting down, the forwarder is
-    /// absent, or the agent lacks a supported private attachment mechanism.
+    /// Does not modify any of the user's own config files; per-session files or a plugin directory live under a private
+    /// directory inside the Octopus cache directory and reference runtime environment variables rather than literal
+    /// bearer tokens. Returns null (fail-closed, without issuing a token) when the server is stopped, shutting down, the
+    /// forwarder is absent, or the agent lacks a supported private attachment mechanism.
     /// </summary>
     public CollabCliAttachment? Plan(AgentDefinition definition, ProjectItem item, string? forwarderExecutable) =>
         PlanCore(definition, item, forwarderExecutable, DefaultCliLeaseId, perLeaseFilename: false);
 
     /// <summary>
-    /// Plans a CLI collaboration attachment bound to a dedicated per-process credential lease and per-lease config file.
-    /// Disposing <see cref="CollabCliAttachment.Lease"/> revokes only that lease generation and removes only its config file.
+    /// Plans a CLI collaboration attachment bound to a dedicated per-process credential lease and per-lease artifact.
+    /// Disposing <see cref="CollabCliAttachment.Lease"/> revokes only that lease generation and removes only its artifact.
     /// </summary>
     internal CollabCliAttachment? PlanLease(
         AgentDefinition definition,
@@ -105,6 +105,15 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
                 break;
             case AgentCliMcpModes.CodexConfig:
                 AppendCodexArguments(args, forwarderExecutable!);
+                break;
+            case AgentCliMcpModes.CursorPlugin:
+                artifactPath = WriteCursorPlugin(item.Id, perLeaseFilename ? leaseId : null, forwarderExecutable!);
+                if (artifactPath is null)
+                {
+                    return null;
+                }
+                args.Add("--plugin-dir");
+                args.Add(artifactPath);
                 break;
             default:
                 return null;
@@ -264,9 +273,7 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
                 return null;
             }
 
-            var fileStem = string.IsNullOrWhiteSpace(leaseId)
-                ? Sanitize(itemId)
-                : $"{Sanitize(itemId)}-{Sanitize(leaseId)}";
+            var fileStem = ArtifactStem(itemId, leaseId);
             var path = Path.Combine(dir, $"{fileStem}.json");
             if (IsSymlinkOrReparsePoint(path))
             {
@@ -309,6 +316,106 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
         }
     }
 
+    private string? WriteCursorPlugin(string itemId, string? leaseId, string forwarderPath)
+    {
+        string? pluginDir = null;
+        try
+        {
+            var root = EnsurePrivateDirectory();
+            if (root is null)
+            {
+                return null;
+            }
+
+            // Cursor loads a local plugin from --plugin-dir and reads .cursor-plugin/plugin.json plus mcp.json.
+            // ${env:...} references are resolved from the process environment, so no token is written to disk.
+            pluginDir = EnsurePrivateSubdirectory(root, $"{ArtifactStem(itemId, leaseId)}-plugin");
+            if (pluginDir is null)
+            {
+                return null;
+            }
+            var manifestDir = EnsurePrivateSubdirectory(pluginDir, ".cursor-plugin");
+            if (manifestDir is null)
+            {
+                return null;
+            }
+
+            var manifestPath = Path.Combine(manifestDir, "plugin.json");
+            var mcpPath = Path.Combine(pluginDir, "mcp.json");
+            if (IsSymlinkOrReparsePoint(manifestPath) || IsSymlinkOrReparsePoint(mcpPath))
+            {
+                return null;
+            }
+
+            var manifest = new JsonObject
+            {
+                ["name"] = "octopus-collab",
+                ["version"] = "1.0.0",
+                ["mcpServers"] = "./mcp.json",
+            };
+            var mcp = new JsonObject
+            {
+                ["mcpServers"] = new JsonObject
+                {
+                    [CollabMcpServer.ServerName] = new JsonObject
+                    {
+                        ["type"] = "stdio",
+                        ["command"] = forwarderPath,
+                        ["args"] = new JsonArray("--mcp"),
+                        ["env"] = new JsonObject
+                        {
+                            [CollabMcpServer.UrlEnvVariable] = $"${{env:{CollabMcpServer.UrlEnvVariable}}}",
+                            [CollabMcpServer.TokenEnvVariable] = $"${{env:{CollabMcpServer.TokenEnvVariable}}}",
+                            [CollabMcpServer.ItemIdEnvVariable] = $"${{env:{CollabMcpServer.ItemIdEnvVariable}}}",
+                        },
+                    },
+                },
+            };
+
+            var options = new JsonSerializerOptions { WriteIndented = true };
+            WritePrivateAtomic(
+                Path.Combine(manifestDir, $".plugin.{Guid.NewGuid():N}.tmp"),
+                manifestPath,
+                Encoding.UTF8.GetBytes(manifest.ToJsonString(options)));
+            WritePrivateAtomic(
+                Path.Combine(pluginDir, $".mcp.{Guid.NewGuid():N}.tmp"),
+                mcpPath,
+                Encoding.UTF8.GetBytes(mcp.ToJsonString(options)));
+            return pluginDir;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            if (pluginDir is not null)
+            {
+                DeleteArtifact(pluginDir);
+            }
+            return null;
+        }
+    }
+
+    private static string? EnsurePrivateSubdirectory(string parent, string name)
+    {
+        var dir = Path.Combine(parent, name);
+        if (IsSymlinkOrReparsePoint(dir))
+        {
+            return null;
+        }
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(dir);
+            return IsSymlinkOrReparsePoint(dir) ? null : dir;
+        }
+
+        const UnixFileMode privateDirMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        Directory.CreateDirectory(dir, privateDirMode);
+        if (IsSymlinkOrReparsePoint(dir))
+        {
+            return null;
+        }
+        File.SetUnixFileMode(dir, privateDirMode);
+        return dir;
+    }
+
     private string? EnsurePrivateDirectory()
     {
         var dir = Path.Combine(paths.CacheDirectory, FolderName);
@@ -334,27 +441,43 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
 
     private static void WritePrivateAtomic(string tempPath, string destinationPath, byte[] content)
     {
-        var options = new FileStreamOptions
+        try
         {
-            Mode = FileMode.CreateNew,
-            Access = FileAccess.Write,
-            Share = FileShare.None,
-        };
-        if (!OperatingSystem.IsWindows())
-        {
-            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        }
+            var options = new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+            };
+            if (!OperatingSystem.IsWindows())
+            {
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            }
 
-        using (var fs = new FileStream(tempPath, options))
-        {
-            fs.Write(content);
-            fs.Flush();
+            using (var fs = new FileStream(tempPath, options))
+            {
+                fs.Write(content);
+                fs.Flush();
+            }
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(tempPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+            File.Move(tempPath, destinationPath, overwrite: true);
         }
-        if (!OperatingSystem.IsWindows())
+        finally
         {
-            File.SetUnixFileMode(tempPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            try
+            {
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
         }
-        File.Move(tempPath, destinationPath, overwrite: true);
     }
 
     private void DeleteConfigFile(string itemId)
@@ -362,6 +485,7 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
         var dir = Path.Combine(paths.CacheDirectory, FolderName);
         if (IsSymlinkOrReparsePoint(dir)) return;
         DeleteArtifact(Path.Combine(dir, $"{Sanitize(itemId)}.json"));
+        DeleteArtifact(Path.Combine(dir, $"{Sanitize(itemId)}-plugin"));
     }
 
     private void DeleteArtifact(string path)
@@ -417,6 +541,11 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
 
     private static string EscapeTomlString(string value) =>
         value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
+
+    private static string ArtifactStem(string itemId, string? leaseId) =>
+        string.IsNullOrWhiteSpace(leaseId)
+            ? Sanitize(itemId)
+            : $"{Sanitize(itemId)}-{Sanitize(leaseId)}";
 
     private static string Sanitize(string itemId)
     {
