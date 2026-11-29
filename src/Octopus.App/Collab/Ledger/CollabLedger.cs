@@ -119,6 +119,12 @@ internal sealed class CollabLedger : IDisposable
     public List<EventWaiter> Waiters { get; } = [];
     public Dictionary<string, Dictionary<string, long>> Seen { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// Raised under <see cref="Gate"/> when a task enters a terminal state. Handlers must not re-enter the ledger; the
+    /// coordinator uses it to schedule a worktree audit off-thread.
+    /// </summary>
+    public event Action<CollabTaskRecord>? TaskSettled;
+
     private readonly Dictionary<string, string> _parentTaskByChildTask = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _externalTurnByChildTask = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DeferredTurnOwner> _deferredTurnByChildTask = new(StringComparer.Ordinal);
@@ -434,6 +440,10 @@ internal sealed class CollabLedger : IDisposable
             BumpTaskOwnershipEpoch(task.TaskId);
         }
         Touch(task);
+        if (!wasFinished && task.IsFinished)
+        {
+            TaskSettled?.Invoke(task);
+        }
     }
 
     public void SetParentTask(string childTaskId, string parentTaskId)

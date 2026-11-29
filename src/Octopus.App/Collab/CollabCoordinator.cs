@@ -221,6 +221,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     private readonly TerminalSessionRegistry? _terminalSessions;
     private readonly Func<ITabContentRegistry?>? _tabRegistryFactory;
     private readonly Func<IWorkspaceManager?>? _workspaceManagerFactory;
+    private readonly Func<IWorkspaceCleanupService?>? _workspaceCleanupFactory;
 
     // Every session the bus talks to (GUI tabs, terminals, conversations on other computers), reached through providers.
     private readonly CollabSessions _sessions = new();
@@ -257,7 +258,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         Func<ICollabRemoteHosts?>? remoteHostsFactory = null,
         IEnumerable<ICollabTool>? tools = null,
         ICollabPolicy? policy = null,
-        Octopus.Core.Usage.IUsageBudgetGuard? budgetGuard = null)
+        Octopus.Core.Usage.IUsageBudgetGuard? budgetGuard = null,
+        Func<IWorkspaceCleanupService?>? workspaceCleanupFactory = null)
     {
         _projects = projects;
         // Subscribed before this coordinator's own handler, so that handler already sees the new snapshot.
@@ -273,6 +275,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         _workspaceManagerFactory = workspaceManagerFactory;
         _remoteHostsFactory = remoteHostsFactory;
         _budgetGuard = budgetGuard;
+        _workspaceCleanupFactory = workspaceCleanupFactory;
         _tools = new CollabToolRegistry(tools ?? CollabToolRegistry.BuiltIn);
         _policy = policy ?? new DefaultCollabPolicy(settings);
         _ledger = new CollabLedger(store);
@@ -304,6 +307,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         _projects.Changed += OnProjectsChanged;
         _activity?.Changed += OnActivityChanged;
         _budgetGuard?.Tripped += OnBudgetTripped;
+        _ledger.TaskSettled += OnTaskSettled;
     }
 
     private void OnBudgetTripped(object? sender, Octopus.Core.Usage.UsageBudgetStatus status)
@@ -356,6 +360,35 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     }
 
     public bool IsEnabled => _settings.Current.Agents.Collab.Enabled && _server.IsRunning;
+
+    /// <summary>The most recent end-of-delegation worktree audit, for diagnostics and tests.</summary>
+    internal Task? LastWorktreeAudit { get; private set; }
+
+    /// <summary>
+    /// Runs the worktree lifecycle audit after a delegated task settles. Dirty, ahead, untracked or uncertain work is
+    /// retained by the cleanup service; clean work follows the user's existing cleanup settings. Never merges or removes.
+    /// </summary>
+    private void OnTaskSettled(CollabTaskRecord task)
+    {
+        if (string.IsNullOrWhiteSpace(task.WorktreePath)) return;
+        if (_workspaceCleanupFactory?.Invoke() is not { } cleanup) return;
+        var project = _index.FindProjectOf(task.TargetItemId) ?? _index.FindProjectOf(task.CallerItemId);
+        if (project is null) return;
+
+        var path = task.WorktreePath;
+        var branch = task.WorktreeBranch;
+        LastWorktreeAudit = Task.Run(async () =>
+        {
+            try
+            {
+                await cleanup.AuditDelegatedWorktreeAsync(project, path, branch, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                // The audit is advisory; a git or UI failure must never fail the settled delegation.
+            }
+        });
+    }
 
     public AcpMcpServerConfig? BuildAcpMcpServer(string itemId)
     {
@@ -3865,6 +3898,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         _projects.Changed -= OnProjectsChanged;
         _activity?.Changed -= OnActivityChanged;
         _budgetGuard?.Tripped -= OnBudgetTripped;
+        _ledger.TaskSettled -= OnTaskSettled;
         lock (_observerGate)
         {
             _itemObservers.Clear();

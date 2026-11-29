@@ -32,6 +32,19 @@ public interface IWorkspaceCleanupService : IDisposable
     /// immediately before removing each workspace.
     /// </summary>
     Task<WorkspaceCleanupRunSummary> CleanSelectedAsync(IReadOnlyList<WorkspaceCleanupSelection> selections, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Audits a delegated worktree when its delegation ends. The audit verifies the path is a linked worktree of the
+    /// project, registers it with this service when missing, and inspects it read-only (IGitService runs git with
+    /// <c>GIT_OPTIONAL_LOCKS=0</c>). Dirty, ahead, untracked or uncertain work is retained; only clean work covered by
+    /// the user's enabled cleanup rules is marked eligible for later scheduled cleanup. Nothing is removed, merged or
+    /// discarded here.
+    /// </summary>
+    Task<DelegatedWorktreeAudit> AuditDelegatedWorktreeAsync(
+        Project project,
+        string worktreePath,
+        string? branch,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -420,6 +433,135 @@ public sealed class WorkspaceCleanupService : IWorkspaceCleanupService
             RunningItemCount: runningItems,
             MergedPullRequest: prMergedComplete ? matchedPr : null,
             DefaultBranch: probe.DefaultBranch);
+    }
+
+    public async Task<DelegatedWorktreeAudit> AuditDelegatedWorktreeAsync(
+        Project project,
+        string worktreePath,
+        string? branch,
+        CancellationToken cancellationToken = default)
+    {
+        DelegatedWorktreeAudit Retained(string reason, bool uncertain, bool dirty = false, bool untracked = false,
+            bool ahead = false, int uncommitted = 0, int untrackedCount = 0, int commitsAhead = 0, bool registered = false,
+            string? workspaceId = null, string? path = null, WorkspaceCleanupReason matched = WorkspaceCleanupReason.None,
+            WorkspaceProtectionReason protections = WorkspaceProtectionReason.None) =>
+            new(workspaceId ?? "", path ?? worktreePath, branch, DelegatedWorktreeAuditState.Retained,
+                dirty, untracked, ahead, uncertain, registered, uncommitted, untrackedCount, commitsAhead, matched, protections, reason);
+
+        if (string.IsNullOrWhiteSpace(worktreePath) || !Directory.Exists(worktreePath))
+        {
+            return Retained("path_missing", uncertain: true);
+        }
+
+        var fullPath = NormalizeRealPath(worktreePath);
+        var repoRoot = await _git.FindRepositoryRootAsync(project.Path, cancellationToken).ConfigureAwait(false);
+        if (repoRoot is null)
+        {
+            return Retained("not_a_repository", uncertain: true, path: fullPath);
+        }
+
+        var worktrees = await _git.GetWorktreesAsync(repoRoot, cancellationToken).ConfigureAwait(false);
+        var match = worktrees.FirstOrDefault(w =>
+            !w.IsMain && !w.IsBare && !w.IsPrunable && SamePath(w.Path, fullPath));
+        if (match is null)
+        {
+            return Retained("not_a_worktree", uncertain: true, path: fullPath);
+        }
+
+        var existing = await RunOnUiAsync(() =>
+            project.Workspaces.FirstOrDefault(w => SamePath(w.Path, fullPath))).ConfigureAwait(false);
+        var registered = false;
+        var workspace = existing;
+        if (workspace is null)
+        {
+            var now = _time.GetUtcNow();
+            var effectiveBranch = branch ?? match.Branch;
+            workspace = new ProjectWorkspace
+            {
+                Name = string.IsNullOrWhiteSpace(effectiveBranch) ? Path.GetFileName(fullPath.TrimEnd('/', '\\')) : effectiveBranch,
+                Branch = effectiveBranch ?? "",
+                Path = fullPath,
+                InitialHead = match.Head,
+                CreatedAt = now,
+                LastActivityAt = now,
+            };
+            await RunOnUiAsync(() => _projects.AddWorkspace(project, workspace)).ConfigureAwait(false);
+            registered = true;
+        }
+
+        var status = await _git.GetStatusAsync(fullPath, cancellationToken).ConfigureAwait(false);
+        if (status is null)
+        {
+            return Retained("status_unavailable", uncertain: true, registered: registered,
+                workspaceId: workspace.Id, path: fullPath);
+        }
+
+        var probe = await _git.ProbeWorkspaceCleanupAsync(repoRoot, fullPath, workspace.BaseRef, cancellationToken).ConfigureAwait(false);
+        if (probe.StatusUnavailable)
+        {
+            return Retained("status_unavailable", uncertain: true, registered: registered,
+                workspaceId: workspace.Id, path: fullPath);
+        }
+
+        var untrackedCount = status.Changes.Count(c => c.Kind == GitChangeKind.Untracked);
+        var dirtyCount = status.Changes.Count(c => c.Kind != GitChangeKind.Untracked);
+        var commitsAhead = Math.Max(Math.Max(probe.CommitsAheadOfDefault, probe.UnpushedCommitCount), status.Ahead);
+        var dirty = dirtyCount > 0;
+        var untracked = untrackedCount > 0;
+        var ahead = commitsAhead > 0;
+
+        if (dirty || untracked || ahead)
+        {
+            var reasons = new List<string>();
+            if (dirty) reasons.Add("dirty");
+            if (untracked) reasons.Add("untracked");
+            if (ahead) reasons.Add("ahead");
+            return Retained(string.Join('+', reasons), uncertain: false, dirty: dirty, untracked: untracked,
+                ahead: ahead, uncommitted: probe.UncommittedChangeCount, untrackedCount: untrackedCount,
+                commitsAhead: commitsAhead, registered: registered, workspaceId: workspace.Id, path: fullPath);
+        }
+
+        var cfg = _settings.Current.WorkspaceCleanup;
+        if (!cfg.HasAutoRulesEnabled())
+        {
+            return Retained("cleanup_disabled", uncertain: false, registered: registered,
+                workspaceId: workspace.Id, path: fullPath);
+        }
+
+        var candidate = await EvaluateWorkspaceAsync(
+            project, workspace, repoRoot, [], _time.GetUtcNow(), cfg, cancellationToken).ConfigureAwait(false);
+        var state = candidate.CanAutoClean
+            ? DelegatedWorktreeAuditState.EligibleForCleanup
+            : DelegatedWorktreeAuditState.Retained;
+        var reason = candidate.CanAutoClean
+            ? "matches_enabled_cleanup_rules"
+            : candidate.IsProtected ? "protected" : "no_enabled_rule_matches";
+        return new DelegatedWorktreeAudit(
+            workspace.Id,
+            fullPath,
+            workspace.Branch,
+            state,
+            IsDirty: false,
+            HasUntracked: false,
+            IsAhead: false,
+            IsUncertain: false,
+            Registered: registered,
+            UncommittedChangeCount: 0,
+            UntrackedCount: 0,
+            CommitsAhead: 0,
+            candidate.MatchedReasons,
+            candidate.Protections,
+            reason);
+    }
+
+    private static bool SamePath(string? left, string? right)
+    {
+        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right)) return false;
+        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        return string.Equals(
+            NormalizeRealPath(left).TrimEnd('/', '\\'),
+            NormalizeRealPath(right).TrimEnd('/', '\\'),
+            comparison);
     }
 
     private async Task<(int OpenItems, int RunningItems, bool HasUnsavedEditor)> InspectUiStateAsync(Project project, ProjectWorkspace workspace)
