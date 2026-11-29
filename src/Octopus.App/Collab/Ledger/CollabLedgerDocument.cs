@@ -8,7 +8,7 @@ namespace Octopus.App.Collab.Ledger;
 
 internal sealed class CollabLedgerDocument
 {
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
 
     [JsonPropertyName("version")] public int Version { get; set; } = CurrentVersion;
     [JsonPropertyName("id_seq")] public int IdSeq { get; set; }
@@ -17,6 +17,10 @@ internal sealed class CollabLedgerDocument
     [JsonPropertyName("threads")] public List<CollabThreadDocument> Threads { get; set; } = [];
     /// <summary>Per caller: task/thread id → the sequence number await_events last reported.</summary>
     [JsonPropertyName("seen")] public Dictionary<string, Dictionary<string, long>> Seen { get; set; } = [];
+    /// <summary>Durable, owner-scoped events (reports and other transitions) read by await_events(after_seq).</summary>
+    [JsonPropertyName("inbox")] public List<CollabEventDocument> Inbox { get; set; } = [];
+    /// <summary>Applied idempotency keys: caller + tool + key → the event they produced.</summary>
+    [JsonPropertyName("idempotency")] public List<CollabIdempotencyDocument> Idempotency { get; set; } = [];
 }
 
 internal sealed class CollabTaskDocument
@@ -66,6 +70,37 @@ internal sealed class CollabMessageDocument
     [JsonPropertyName("status")] public string? Status { get; set; }
     [JsonPropertyName("user")] public bool User { get; set; }
     [JsonPropertyName("at")] public DateTimeOffset? At { get; set; }
+}
+
+/// <summary>
+/// One durable inbox event. <see cref="Owner"/> is the only session allowed to read it through await_events(after_seq);
+/// <see cref="Seq"/> is the ledger's monotonic sequence and <see cref="EventId"/> stays the same across retries and restarts.
+/// </summary>
+internal sealed class CollabEventDocument
+{
+    [JsonPropertyName("event_id")] public string EventId { get; set; } = "";
+    [JsonPropertyName("seq")] public long Seq { get; set; }
+    [JsonPropertyName("owner")] public string Owner { get; set; } = "";
+    [JsonPropertyName("actor")] public string? Actor { get; set; }
+    [JsonPropertyName("kind")] public string Kind { get; set; } = "";
+    [JsonPropertyName("thread_id")] public string? ThreadId { get; set; }
+    [JsonPropertyName("task_id")] public string? TaskId { get; set; }
+    [JsonPropertyName("delivery_id")] public string? DeliveryId { get; set; }
+    /// <summary><c>recorded</c>, <c>dispatching</c>, <c>delivered</c>, <c>skipped</c>, <c>failed</c>, or <c>ambiguous</c>.</summary>
+    [JsonPropertyName("state")] public string State { get; set; } = "";
+    /// <summary>The event payload as a JSON object string (kept as text so the source-generated context stays reflection-free).</summary>
+    [JsonPropertyName("payload")] public string? Payload { get; set; }
+    [JsonPropertyName("at")] public DateTimeOffset? At { get; set; }
+}
+
+/// <summary>An applied idempotency key: <see cref="Caller"/> + <see cref="Tool"/> + <see cref="Key"/> produced <see cref="EventId"/>.</summary>
+internal sealed class CollabIdempotencyDocument
+{
+    [JsonPropertyName("caller")] public string Caller { get; set; } = "";
+    [JsonPropertyName("tool")] public string Tool { get; set; } = "";
+    [JsonPropertyName("key")] public string Key { get; set; } = "";
+    [JsonPropertyName("event_id")] public string EventId { get; set; } = "";
+    [JsonPropertyName("seq")] public long Seq { get; set; }
 }
 
 [JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]

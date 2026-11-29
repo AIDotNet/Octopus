@@ -75,6 +75,31 @@ internal sealed record EventWaiter(
         FilterIds.Count == 0 || FilterIds.Contains(threadId) || taskIds.Any(FilterIds.Contains);
 }
 
+/// <summary>A durable inbox event for one owner (see <see cref="CollabEventDocument"/>).</summary>
+internal sealed class CollabInboxEvent(
+    string eventId,
+    long seq,
+    string ownerItemId,
+    string? actorItemId,
+    string kind,
+    string? threadId,
+    string? taskId,
+    string? deliveryId,
+    DateTimeOffset at)
+{
+    public string EventId { get; } = eventId;
+    public long Seq { get; } = seq;
+    public string OwnerItemId { get; } = ownerItemId;
+    public string? ActorItemId { get; } = actorItemId;
+    public string Kind { get; } = kind;
+    public string? ThreadId { get; } = threadId;
+    public string? TaskId { get; } = taskId;
+    public string? DeliveryId { get; } = deliveryId;
+    public DateTimeOffset At { get; } = at;
+    public string State { get; set; } = "recorded";
+    public string? Payload { get; set; }
+}
+
 /// <summary>
 /// The state of the collaboration bus: tasks, negotiation threads, open child approvals, pending turn expectations,
 /// blocked await_events waiters, and what each caller has already read. One lock (<see cref="Gate"/>) guards the lot;
@@ -89,6 +114,8 @@ internal sealed class CollabLedger : IDisposable
     private const int MaxPersistedTasks = 500;
     private const int MaxPersistedThreads = 300;
     private const int MaxPersistedMessagesPerThread = 40;
+    private const int MaxPersistedEvents = 500;
+    private const int MaxPersistedIdempotencyEntries = 500;
     private static readonly TimeSpan PersistRetention = TimeSpan.FromDays(14);
 
     private static readonly CollabLedgerJsonContext Json = new(new JsonSerializerOptions
@@ -118,6 +145,10 @@ internal sealed class CollabLedger : IDisposable
     public Dictionary<string, List<QueuedWakeup>> ActiveWakeups { get; } = new(StringComparer.Ordinal);
     public List<EventWaiter> Waiters { get; } = [];
     public Dictionary<string, Dictionary<string, long>> Seen { get; } = new(StringComparer.Ordinal);
+    /// <summary>Durable events, oldest first, with a monotonic <see cref="CollabInboxEvent.Seq"/>.</summary>
+    public List<CollabInboxEvent> Inbox { get; } = [];
+
+    private readonly Dictionary<(string Caller, string Tool, string Key), string> _idempotency = new();
 
     private readonly Dictionary<string, string> _parentTaskByChildTask = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _externalTurnByChildTask = new(StringComparer.Ordinal);
@@ -716,6 +747,125 @@ internal sealed class CollabLedger : IDisposable
             if (seq > map.GetValueOrDefault(id)) map[id] = seq;
         }
         _dirtyVersion++;
+    }
+
+    /* ---------- durable inbox (hold Gate) ---------- */
+
+    public long LatestEventSeq => _eventSeq;
+
+    /// <summary>The event a caller already produced with this tool + key, or null when the key is new.</summary>
+    public CollabInboxEvent? FindIdempotentEvent(string callerItemId, string tool, string key)
+    {
+        if (string.IsNullOrWhiteSpace(callerItemId) || string.IsNullOrWhiteSpace(tool) || string.IsNullOrWhiteSpace(key)) return null;
+        return _idempotency.TryGetValue((callerItemId, tool, key), out var eventId) ? FindEvent(eventId) : null;
+    }
+
+    public CollabInboxEvent? FindEvent(string eventId) =>
+        Inbox.Find(e => string.Equals(e.EventId, eventId, StringComparison.Ordinal));
+
+    /// <summary>
+    /// Appends an owner-scoped event with the next monotonic sequence and a stable id. When a tool + key is supplied and
+    /// that key already produced an event, that existing event is returned instead (no new event, no new sequence).
+    /// </summary>
+    public CollabInboxEvent AppendEvent(
+        string ownerItemId,
+        string? actorItemId,
+        string kind,
+        string? threadId,
+        string? taskId,
+        string? deliveryId,
+        string state,
+        string? payload,
+        string? tool = null,
+        string? idempotencyKey = null)
+    {
+        if (!string.IsNullOrWhiteSpace(tool)
+            && !string.IsNullOrWhiteSpace(idempotencyKey)
+            && !string.IsNullOrWhiteSpace(actorItemId)
+            && FindIdempotentEvent(actorItemId, tool, idempotencyKey) is { } existing)
+        {
+            return existing;
+        }
+
+        var seq = ++_eventSeq;
+        var created = new CollabInboxEvent(
+            $"evt_{seq}_{Guid.NewGuid().ToString("N")[..4]}",
+            seq,
+            ownerItemId,
+            actorItemId,
+            kind,
+            threadId,
+            taskId,
+            deliveryId,
+            DateTimeOffset.UtcNow)
+        {
+            State = state,
+            Payload = payload,
+        };
+        Inbox.Add(created);
+        if (!string.IsNullOrWhiteSpace(tool) && !string.IsNullOrWhiteSpace(idempotencyKey) && !string.IsNullOrWhiteSpace(actorItemId))
+        {
+            _idempotency[(actorItemId, tool, idempotencyKey)] = created.EventId;
+        }
+        _dirtyVersion++;
+        return created;
+    }
+
+    /// <summary>Removes an event and every idempotency key that points at it (rollback when a durable write failed).</summary>
+    public bool RemoveEvent(string eventId)
+    {
+        var index = Inbox.FindIndex(e => string.Equals(e.EventId, eventId, StringComparison.Ordinal));
+        if (index < 0) return false;
+        Inbox.RemoveAt(index);
+        var keys = _idempotency.Where(kv => string.Equals(kv.Value, eventId, StringComparison.Ordinal)).Select(kv => kv.Key).ToList();
+        foreach (var key in keys) _idempotency.Remove(key);
+        _dirtyVersion++;
+        return true;
+    }
+
+    public bool TrySetEventState(string eventId, string state, string? payload = null)
+    {
+        var found = FindEvent(eventId);
+        if (found is null) return false;
+        found.State = state;
+        if (payload is not null) found.Payload = payload;
+        _dirtyVersion++;
+        return true;
+    }
+
+    /// <summary>Events this owner may read after <paramref name="afterSeq"/>, oldest first.</summary>
+    public List<CollabInboxEvent> ReadEventsAfter(string ownerItemId, long afterSeq, int limit)
+    {
+        List<CollabInboxEvent> result = [];
+        if (string.IsNullOrWhiteSpace(ownerItemId) || limit <= 0) return result;
+        foreach (var e in Inbox)
+        {
+            if (e.Seq > afterSeq && string.Equals(e.OwnerItemId, ownerItemId, StringComparison.Ordinal))
+            {
+                result.Add(e);
+                if (result.Count >= limit) break;
+            }
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Marks events that were durably recorded as being dispatched but never reached a confirmed outcome as
+    /// <c>ambiguous</c>. No prompt is replayed; a retried call must not send a second wake.
+    /// </summary>
+    public int MarkUnconfirmedDispatchesAmbiguous()
+    {
+        var changed = 0;
+        foreach (var e in Inbox)
+        {
+            if (string.Equals(e.State, "dispatching", StringComparison.Ordinal))
+            {
+                e.State = "ambiguous";
+                changed++;
+            }
+        }
+        if (changed > 0) _dirtyVersion++;
+        return changed;
     }
 
     /* ---------- pending turn expectations & wakeups (hold Gate) ---------- */
@@ -1398,24 +1548,25 @@ internal sealed class CollabLedger : IDisposable
         }
     }
 
-    public void Flush() => FlushCore(isDisposing: false);
+    /// <summary>Writes dirty state synchronously. Returns false when the store rejected the write.</summary>
+    public bool Flush() => FlushCore(isDisposing: false);
 
-    private void FlushCore(bool isDisposing)
+    private bool FlushCore(bool isDisposing)
     {
-        if (_store is null) return;
+        if (_store is null) return true;
         lock (_persistGate)
         {
             string json;
             long snapshotVersion;
             lock (Gate)
             {
-                if (_disposed && !isDisposing) return;
+                if (_disposed && !isDisposing) return false;
                 if (_dirtyVersion <= _persistedVersion)
                 {
                     _consecutivePersistFailures = 0;
                     _failedRetryVersion = 0;
                     if (!_disposed) _persistTimer?.Change(Timeout.Infinite, Timeout.Infinite);
-                    return;
+                    return true;
                 }
                 snapshotVersion = _dirtyVersion;
                 json = JsonSerializer.Serialize(ToDocument(), Json.CollabLedgerDocument);
@@ -1461,6 +1612,8 @@ internal sealed class CollabLedger : IDisposable
                     }
                 }
             }
+
+            return saved;
         }
     }
 
@@ -1491,10 +1644,13 @@ internal sealed class CollabLedger : IDisposable
         }
         if (doc is null || doc.Version > CollabLedgerDocument.CurrentVersion) return;
 
+        var recovered = 0;
         lock (Gate)
         {
             FromDocument(doc);
+            recovered = MarkUnconfirmedDispatchesAmbiguous();
         }
+        if (recovered > 0) Flush();
         SchedulePersist();
     }
 
@@ -1566,6 +1722,38 @@ internal sealed class CollabLedger : IDisposable
                 .Select(kv => (kv.Key, Entries: kv.Value.Where(e => kept.Contains(e.Key)).ToDictionary(e => e.Key, e => e.Value, StringComparer.Ordinal)))
                 .Where(x => x.Entries.Count > 0)
                 .ToDictionary(x => x.Key, x => x.Entries, StringComparer.Ordinal),
+            Inbox = [.. Inbox
+                .OrderByDescending(e => e.Seq)
+                .Take(MaxPersistedEvents)
+                .OrderBy(e => e.Seq)
+                .Select(e => new CollabEventDocument
+                {
+                    EventId = e.EventId,
+                    Seq = e.Seq,
+                    Owner = e.OwnerItemId,
+                    Actor = e.ActorItemId,
+                    Kind = e.Kind,
+                    ThreadId = e.ThreadId,
+                    TaskId = e.TaskId,
+                    DeliveryId = e.DeliveryId,
+                    State = e.State,
+                    Payload = e.Payload,
+                    At = e.At,
+                })],
+            Idempotency = [.. _idempotency
+                .Select(kv => (kv.Key.Caller, kv.Key.Tool, kv.Key.Key, Event: FindEvent(kv.Value)))
+                .Where(x => x.Event is not null)
+                .OrderByDescending(x => x.Event!.Seq)
+                .Take(MaxPersistedIdempotencyEntries)
+                .OrderBy(x => x.Event!.Seq)
+                .Select(x => new CollabIdempotencyDocument
+                {
+                    Caller = x.Caller,
+                    Tool = x.Tool,
+                    Key = x.Key,
+                    EventId = x.Event!.EventId,
+                    Seq = x.Event.Seq,
+                })],
         };
     }
 
@@ -1647,6 +1835,37 @@ internal sealed class CollabLedger : IDisposable
         {
             Seen[caller] = new Dictionary<string, long>(entries, StringComparer.Ordinal);
         }
+
+        foreach (var e in doc.Inbox ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(e.EventId) || string.IsNullOrWhiteSpace(e.Owner)) continue;
+            if (FindEvent(e.EventId) is not null) continue;
+            Inbox.Add(new CollabInboxEvent(
+                e.EventId,
+                e.Seq,
+                e.Owner,
+                e.Actor,
+                e.Kind,
+                e.ThreadId,
+                e.TaskId,
+                e.DeliveryId,
+                e.At ?? DateTimeOffset.UtcNow)
+            {
+                State = e.State,
+                Payload = e.Payload,
+            });
+            _eventSeq = Math.Max(_eventSeq, e.Seq);
+        }
+
+        foreach (var key in doc.Idempotency ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(key.Caller) || string.IsNullOrWhiteSpace(key.Tool) || string.IsNullOrWhiteSpace(key.Key)) continue;
+            if (FindEvent(key.EventId) is null) continue;
+            _idempotency[(key.Caller, key.Tool, key.Key)] = key.EventId;
+        }
+
+        // A crash between "dispatching" being written and the bridge confirming it is not evidence of delivery.
+        // Restore marks it ambiguous so a later retry never silently turns it into a second prompt.
     }
 
     public void Dispose()
