@@ -220,6 +220,8 @@ internal sealed class TerminalCollabSession(
                         }
                         return false;
                     }
+                    // The paste reached the PTY: if the submit never does, the link is left fenced for explicit recovery.
+                    submissionScope!.MarkPasteLanded();
                     linkedToken.ThrowIfCancellationRequested();
                     await Task.Delay(60, linkedToken).ConfigureAwait(false);
                     linkedToken.ThrowIfCancellationRequested();
@@ -288,6 +290,7 @@ internal sealed class TerminalCollabSession(
                 try
                 {
                     accepted = await commitCompletion.ConfigureAwait(false);
+                    if (accepted) submissionScope!.MarkCommitted();
                 }
                 finally
                 {

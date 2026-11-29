@@ -6,6 +6,26 @@ using TKCode.Terminal.Core;
 namespace Octopus.Terminal.Avalonia;
 
 /// <summary>
+/// Tracks an exclusive collaboration submission on one live terminal link so disposal knows whether a bracketed
+/// paste was accepted by the PTY without a matching submit write.
+/// </summary>
+public interface ICollabSubmissionScope : IDisposable
+{
+    /// <summary>Records that a bracketed paste payload was accepted by the PTY before the final submit.</summary>
+    void MarkPasteLanded();
+
+    /// <summary>Records that the final submit write was accepted by the PTY.</summary>
+    void MarkCommitted();
+}
+
+/// <summary>
+/// Active recovery state on a live terminal link after a bracketed collaboration paste was cancelled or aborted
+/// before submit. Automated collaboration submissions stay paused on this link until the user explicitly confirms
+/// the terminal input is clean or the process restarts/exits.
+/// </summary>
+public sealed record TerminalPendingInputRecovery(long RecoveryId, long Generation);
+
+/// <summary>
 /// One terminal: a <see cref="TerminalCore"/> fed by a connection's output. One lock serialises every access to the
 /// core. Events are raised on the UI thread. Effect callbacks run inside <c>Write</c>/<c>Resize</c> under that lock,
 /// so they only queue work and never touch the core again.
@@ -72,20 +92,28 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         public Task? WriteLoop { get; set; }
         public object WriteGate { get; } = new();
         public bool CollabSubmissionHeld;
+        public long RecoveryId;
         public List<byte[]> DeferredManualWrites { get; } = [];
         public bool HasManualInputSinceSubmit;
         public long NextTurnOrder;
         public Queue<long> PendingManualTurns { get; } = new();
         public long EvictedManualTurns;
         public volatile bool StopRequested;
+        public TaskCompletionSource ReadFinished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public void ReleaseLaunch() => Interlocked.Exchange(ref _launch, null)?.Dispose();
     }
 
-    private sealed class CollabSubmissionScope(TerminalSession session, Link link) : IDisposable
+    private sealed class CollabSubmissionScope(TerminalSession session, Link link) : ICollabSubmissionScope
     {
         private TerminalSession? _session = session;
         private Link? _link = link;
+        private int _pasteLanded;
+        private int _committed;
+
+        public void MarkPasteLanded() => Volatile.Write(ref _pasteLanded, 1);
+
+        public void MarkCommitted() => Volatile.Write(ref _committed, 1);
 
         public void Dispose()
         {
@@ -93,10 +121,12 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
             var link = Interlocked.Exchange(ref _link, null);
             if (session is not null && link is not null)
             {
-                session.EndCollabSubmission(link);
+                session.EndCollabSubmission(link, Volatile.Read(ref _pasteLanded) != 0, Volatile.Read(ref _committed) != 0);
             }
         }
     }
+
+    private static long s_nextRecoveryId;
 
     private readonly object _gate = new();
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
@@ -197,6 +227,9 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
 
     /// <summary>A live link was explicitly stopped (for example by restart or disposal) before exiting on its own.</summary>
     public event Action<long, string>? LinkStopped;
+
+    /// <summary>Pending cancelled-paste recovery state changed (entered or cleared). Raised on the thread that caused it.</summary>
+    public event Action? PendingInputRecoveryChanged;
 
     /// <summary>True from <see cref="Start"/> until the process exits.</summary>
     public bool IsRunning
@@ -515,10 +548,11 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     }
 
     /// <summary>
-    /// Acquires a brief exclusive submission scope on <paramref name="expectedGeneration"/> so concurrent manual bytes
-    /// arriving between a bracketed paste and its trailing Enter are flushed in order after the scope ends.
+    /// Acquires an exclusive collaboration submission scope on <paramref name="expectedGeneration"/>. Refuses when
+    /// another collaboration submission is in flight or an unresolved cancelled collaboration paste is active on the
+    /// live link, and defers concurrent manual writes until the scope ends.
     /// </summary>
-    public bool TryBeginCollabSubmission(long expectedGeneration, out IDisposable? scope)
+    public bool TryBeginCollabSubmission(long expectedGeneration, out ICollabSubmissionScope? scope)
     {
         var link = _link;
         if (_disposed || !_isRunning || link is null || link.Generation != expectedGeneration || link.Connection.Exited.IsCompleted)
@@ -533,7 +567,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
                 scope = null;
                 return false;
             }
-            if (link.CollabSubmissionHeld)
+            if (link.CollabSubmissionHeld || link.RecoveryId != 0)
             {
                 scope = null;
                 return false;
@@ -544,13 +578,19 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         }
     }
 
-    private void EndCollabSubmission(Link link)
+    private void EndCollabSubmission(Link link, bool pasteLanded, bool committed)
     {
+        var recoveryChanged = false;
         lock (link.WriteGate)
         {
             if (!link.CollabSubmissionHeld) return;
             link.CollabSubmissionHeld = false;
             var live = !_disposed && _isRunning && ReferenceEquals(_link, link) && !link.Connection.Exited.IsCompleted;
+            if (live && pasteLanded && !committed)
+            {
+                link.RecoveryId = Interlocked.Increment(ref s_nextRecoveryId);
+                recoveryChanged = true;
+            }
             if (live && link.DeferredManualWrites.Count > 0)
             {
                 foreach (var data in link.DeferredManualWrites)
@@ -563,7 +603,22 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
             }
             link.DeferredManualWrites.Clear();
         }
+        if (recoveryChanged)
+        {
+            PendingInputRecoveryChanged?.Invoke();
+        }
     }
+
+    /// <summary>
+    /// Queues UTF-8 collaboration text on <paramref name="expectedGeneration"/> and outputs a task that resolves to
+    /// true only when the underlying PTY connection accepts the write on the same live link.
+    /// </summary>
+    public bool TryEnqueueCollabWrite(
+        string text,
+        long expectedGeneration,
+        CancellationToken callerCancellation,
+        out Task<bool> completion) =>
+        TryEnqueueCollabWrite(text, expectedGeneration, callerCancellation, assignTurnOrder: false, out _, out completion);
 
     /// <summary>
     /// Queues collaboration UTF-8 text on <paramref name="expectedGeneration"/> and outputs a task that resolves to
@@ -592,6 +647,12 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
                 completion = Task.FromResult(false);
                 return false;
             }
+            if (link.RecoveryId != 0)
+            {
+                turnOrder = 0;
+                completion = Task.FromResult(false);
+                return false;
+            }
             var ack = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var item = new WriteItem(System.Text.Encoding.UTF8.GetBytes(text), ack, callerCancellation);
             if (!link.Writes.Writer.TryWrite(item))
@@ -603,6 +664,58 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
             }
             turnOrder = assignTurnOrder ? ++link.NextTurnOrder : 0;
             completion = ack.Task;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Returns the active recovery state when a bracketed collaboration paste was cancelled before submit on the live
+    /// link, or null when input is clean or no link is running.
+    /// </summary>
+    public TerminalPendingInputRecovery? GetPendingInputRecovery()
+    {
+        var link = _link;
+        if (_disposed || !_isRunning || link is null || link.Connection.Exited.IsCompleted) return null;
+        lock (link.WriteGate)
+        {
+            if (_disposed || !_isRunning || !ReferenceEquals(_link, link) || link.Connection.Exited.IsCompleted) return null;
+            return link.RecoveryId == 0 ? null : new TerminalPendingInputRecovery(link.RecoveryId, link.Generation);
+        }
+    }
+
+    /// <summary>Explicitly clears the cancelled-paste fence on the live link so collaboration submissions can resume.</summary>
+    public bool MarkInputClean() => MarkInputCleanCore(expectedRecoveryId: null);
+
+    /// <summary>
+    /// Clears the cancelled-paste fence only if it still matches <paramref name="expectedRecoveryId"/>, so a stale UI
+    /// action cannot clear a newer recovery episode.
+    /// </summary>
+    public bool MarkInputClean(long expectedRecoveryId) => MarkInputCleanCore(expectedRecoveryId);
+
+    private bool MarkInputCleanCore(long? expectedRecoveryId)
+    {
+        var link = _link;
+        if (_disposed || !_isRunning || link is null || link.Connection.Exited.IsCompleted) return false;
+        var changed = false;
+        lock (link.WriteGate)
+        {
+            if (_disposed || !_isRunning || !ReferenceEquals(_link, link) || link.Connection.Exited.IsCompleted) return false;
+            if (link.RecoveryId == 0) return false;
+            if (expectedRecoveryId is { } id && link.RecoveryId != id) return false;
+            link.RecoveryId = 0;
+            changed = true;
+        }
+        if (changed) PendingInputRecoveryChanged?.Invoke();
+        return changed;
+    }
+
+    private static bool ClearRecoveryState(Link link)
+    {
+        lock (link.WriteGate)
+        {
+            link.DeferredManualWrites.Clear();
+            if (link.RecoveryId == 0) return false;
+            link.RecoveryId = 0;
             return true;
         }
     }
@@ -911,6 +1024,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         LinkExited = null;
         LinkStopped = null;
         SizeOwnerChanged = null;
+        PendingInputRecoveryChanged = null;
     }
 
     private bool StartLink(long? expectedEpoch, bool allowNullLaunch, out ITerminalConnection? abortedConnection)
@@ -1045,10 +1159,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         var wasAlreadyExited = link.Connection.Exited.IsCompleted;
         link.StopRequested = !wasAlreadyExited;
         link.ReleaseLaunch();
-        lock (link.WriteGate)
-        {
-            link.DeferredManualWrites.Clear();
-        }
+        if (ClearRecoveryState(link)) PendingInputRecoveryChanged?.Invoke();
         link.Writes.Writer.TryComplete();
         try { link.Cancel.Cancel(); } catch (ObjectDisposedException) { }
         try { await link.Connection.DisposeAsync().ConfigureAwait(false); } catch { }
@@ -1056,11 +1167,26 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         {
             try { await writeLoop.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
         }
-        link.Cancel.Dispose();
+        DisposeLinkCancelWhenIdle(link);
         if (!wasAlreadyExited)
         {
             LinkStopped?.Invoke(link.Generation, link.LinkId);
         }
+    }
+
+    private static void DisposeLinkCancelWhenIdle(Link link)
+    {
+        if (link.ReadFinished.Task.IsCompleted)
+        {
+            link.Cancel.Dispose();
+            return;
+        }
+        _ = link.ReadFinished.Task.ContinueWith(
+            static (_, state) => ((CancellationTokenSource)state!).Dispose(),
+            link.Cancel,
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private async Task WriteLoopAsync(Link link)
@@ -1130,6 +1256,10 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         }
         catch (OperationCanceledException) { }
         catch { }
+        finally
+        {
+            link.ReadFinished.TrySetResult();
+        }
 
         TerminalExit exit;
         try { exit = await link.Connection.Exited.ConfigureAwait(false); }
@@ -1145,10 +1275,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
                 IsRunning = false;
             }
         }
-        lock (link.WriteGate)
-        {
-            link.DeferredManualWrites.Clear();
-        }
+        if (ClearRecoveryState(link)) PendingInputRecoveryChanged?.Invoke();
         Dispatcher.UIThread.Post(() =>
         {
             if (_link != link)
