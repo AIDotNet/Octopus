@@ -1,12 +1,16 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Voice;
 using Octopus.Mobile.Workspace;
 using TKCode.Arc.Mobile;
+using Page = TKCode.Arc.Mobile.Page;
 
 namespace Octopus.Mobile.Conversations;
 
@@ -20,6 +24,8 @@ public partial class ConversationPage : Page, IClosablePage
     private readonly ConversationViewModel _viewModel;
     private bool _pinnedToBottom = true;
     private bool _scrollQueued;
+    private bool _pointerPressedInTimeline;
+    private bool _adjustingScroll;
     private Point _holdOrigin;
     private bool _holding;
 
@@ -36,6 +42,10 @@ public partial class ConversationPage : Page, IClosablePage
         viewModel.TimelineChanged += OnTimelineChanged;
         viewModel.ScrollToBottomRequested += ScrollToBottomOnEntry;
         TimelineScroll.ScrollChanged += OnTimelineScrollChanged;
+        TimelineScroll.AddHandler(PointerPressedEvent, OnTimelinePointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        TimelineScroll.AddHandler(PointerReleasedEvent, OnTimelinePointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
+        TimelineScroll.AddHandler(PointerCaptureLostEvent, OnTimelinePointerCaptureLost, RoutingStrategies.Tunnel, handledEventsToo: true);
+        _ = new LongPress(TimelineScroll, OnTimelineLongPress);
         PromptField.AddHandler(KeyDownEvent, OnPromptKeyDown, RoutingStrategies.Tunnel);
         PromptField.GotFocus += OnPromptGotFocus;
         HoldToTalkBar.PointerPressed += OnHoldPressed;
@@ -58,6 +68,9 @@ public partial class ConversationPage : Page, IClosablePage
         _viewModel.TimelineChanged -= OnTimelineChanged;
         _viewModel.ScrollToBottomRequested -= ScrollToBottomOnEntry;
         TimelineScroll.ScrollChanged -= OnTimelineScrollChanged;
+        TimelineScroll.RemoveHandler(PointerPressedEvent, OnTimelinePointerPressed);
+        TimelineScroll.RemoveHandler(PointerReleasedEvent, OnTimelinePointerReleased);
+        TimelineScroll.RemoveHandler(PointerCaptureLostEvent, OnTimelinePointerCaptureLost);
         PromptField.RemoveHandler(KeyDownEvent, OnPromptKeyDown);
         PromptField.GotFocus -= OnPromptGotFocus;
         HoldToTalkBar.PointerPressed -= OnHoldPressed;
@@ -115,13 +128,77 @@ public partial class ConversationPage : Page, IClosablePage
         OptionSheet.IsOpen = true;
     }
 
+    private void OnTimelinePointerPressed(object? sender, PointerPressedEventArgs e) => _pointerPressedInTimeline = true;
+
+    private void OnTimelinePointerReleased(object? sender, PointerReleasedEventArgs e) => _pointerPressedInTimeline = false;
+
+    private void OnTimelinePointerCaptureLost(object? sender, PointerCaptureLostEventArgs e) => _pointerPressedInTimeline = false;
+
+    private bool OnTimelineLongPress(StyledElement pressed)
+    {
+        var text = ExtractCopyableText(pressed);
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        _ = CopyTextAsync(text);
+        return true;
+    }
+
+    private string? ExtractCopyableText(StyledElement pressed)
+    {
+        for (var element = pressed; element is not null && !ReferenceEquals(element, TimelineScroll); element = element.Parent)
+        {
+            switch (element.DataContext)
+            {
+                case ConversationMarkdownSegment segment when !string.IsNullOrWhiteSpace(segment.Text):
+                    return segment.Text;
+                case ConversationNoticeSegment notice when !string.IsNullOrWhiteSpace(notice.Text):
+                    return notice.Text;
+                case ConversationUserEntry user when !string.IsNullOrWhiteSpace(user.DisplayText):
+                    return user.DisplayText;
+                case ConversationAssistantEntry assistant:
+                {
+                    if (assistant.UsesInterleavedSegments)
+                    {
+                        var parts = assistant.Segments
+                            .OfType<ConversationMarkdownSegment>()
+                            .Select(s => s.Text)
+                            .Where(t => !string.IsNullOrWhiteSpace(t))
+                            .ToList();
+                        if (parts.Count > 0) return string.Join("\n\n", parts);
+                    }
+                    if (!string.IsNullOrWhiteSpace(assistant.Text)) return assistant.Text;
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    private async Task CopyTextAsync(string text)
+    {
+        try
+        {
+            if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+            {
+                await clipboard.SetTextAsync(text);
+                CopyToast.Show(MobileLangResources.Get(MobileLangResourceKind.DiagnosticsCopiedShort));
+                return;
+            }
+        }
+        catch
+        {
+            // Clipboard may be unavailable on headless or restricted environments.
+        }
+        CopyToast.Show(MobileLangResources.Get(MobileLangResourceKind.DiagnosticsCopyUnavailable));
+    }
+
     private void OnTimelineChanged()
     {
-        if (_pinnedToBottom) PostScrollToBottom();
+        if (_pinnedToBottom && !_pointerPressedInTimeline) PostScrollToBottom();
     }
 
     private void OnTimelineScrollChanged(object? sender, Avalonia.Controls.ScrollChangedEventArgs e)
     {
+        if (_adjustingScroll) return;
         var extentY = TimelineScroll.Extent.Height;
         var viewportY = TimelineScroll.Viewport.Height;
         if (extentY <= viewportY + 1)
@@ -149,7 +226,12 @@ public partial class ConversationPage : Page, IClosablePage
 
         if (Math.Abs(e.ExtentDelta.Y) > 0.5 || Math.Abs(e.ViewportDelta.Y) > 0.5)
         {
-            if (_pinnedToBottom && distanceFromBottom > 0.5) TimelineScroll.ScrollToEnd();
+            if (_pinnedToBottom && !_pointerPressedInTimeline && distanceFromBottom > 0.5)
+            {
+                _adjustingScroll = true;
+                try { TimelineScroll.ScrollToEnd(); }
+                finally { _adjustingScroll = false; }
+            }
             return;
         }
 
@@ -161,12 +243,15 @@ public partial class ConversationPage : Page, IClosablePage
 
     private void PostScrollToBottom()
     {
-        if (_scrollQueued) return;
+        if (_scrollQueued || _pointerPressedInTimeline) return;
         _scrollQueued = true;
         Dispatcher.UIThread.Post(() =>
         {
             _scrollQueued = false;
-            if (_pinnedToBottom) TimelineScroll.ScrollToEnd();
+            if (!_pinnedToBottom || _pointerPressedInTimeline) return;
+            _adjustingScroll = true;
+            try { TimelineScroll.ScrollToEnd(); }
+            finally { _adjustingScroll = false; }
         }, DispatcherPriority.Background);
     }
 

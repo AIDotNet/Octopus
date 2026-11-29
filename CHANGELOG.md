@@ -2,6 +2,38 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3001 — 2026-11-29
+
+### 修复
+
+- **鸿蒙 / 小米 MIUI 14（Android 12）等设备登录报 `Trust anchor for certification path not found`**：
+  - 清理 Android 内置根证书包 `ca_roots.pem` 中的空行，修复旧版 Conscrypt 在解析多证书 PEM 时遇到空行后静默截断、导致 `ISRG Root X1/X2` 等 176 张根证书未生效的问题。
+  - 新增 Android TLS 兜底信任管理（`AndroidTlsTrust` / `BundledRootsAndroidMessageHandler`），优先使用系统、用户及 `NetworkSecurityConfig` 信任链，仅在系统链校验失败时回退至逐张 DER 加载的内置根证书库（保持 OkHttp 连接池复用且不绕过主机名校验），并将移动端 CoWork HTTP 客户端统一接入共享处理器。
+
+### 新功能与改进
+
+- **桌面端与移动端 Markdown 图片缓存与存储管理**：移动端升级至 `TKCode.Arc.Markdown` 渲染并支持跨主机远程图片加载；桌面端与移动端新增 Markdown 与跨机器远程图片的本地磁盘/内存 LRU 缓存，并在「设置 → 通用」（桌面端）与「设置 → 存储与缓存」（移动端）提供缓存用量统计、容量上限设置与一键清理。
+- **Claude Code 托管服务商 Auto Mode 开关**：服务商设置新增“启用 Claude Code 服务端 Auto Mode 分类器”选项（默认关闭并注入 `CLAUDE_CODE_AUTO_MODE_SERVER=0`，避免不兼容网关触发告警），同步透传至远程加密隧道。
+- **移动端云主机 CoWork 绑定提示**：开通 Octopus Cloud 云主机前若未绑定 CoWork 账号，面板直接提示并支持一键跳转绑定。
+
+## 1.0.3000 — 2026-11-29
+
+### 🌟 Octopus Cloud 免费云主机
+
+登录账号即可免费开通一台属于你的云主机（2 核 · 4G 内存 · 20G 磁盘 · 每月 100G 流量），不需要自己的电脑一直开着：手机上就能开终端、跑 Claude Code / Codex 等智能体、管理项目文件和 Git。支持一键开通、唤醒 / 休眠（休眠不丢数据，唤醒即用）、查看本月流量与磁盘用量；桌面端也能看到云端主机并自动连接。在移动端和桌面端的账号 / 设备页面点"免费开通云主机"即可使用。
+
+### 新功能
+
+- **移动端 2.0（平台与云端工作区）**：移动端新增主机/项目中心（Project Hub）、远程桌面设置、隧道管理、用量查看、CoWork 协作与云端工作区支持；新增文件下载（Android / iOS 原生保存与分享）、手势缩放图片画布与优化后的离线二维码扫描（基于 ML Kit）。
+- **无头云主机（Octopus.Host）与平台协议**：新增可独立部署的无头托管端 `Octopus.Host` 及云主机 Docker 部署配置，支持云端注册、账号设备信任、活动上报与扩展的远程平台 / ACP / 工作区协议——免费云主机正是由它承载的，你也可以用同样的方式自建。
+- **桌面端远程智能体 GUI 与协作体验**：桌面端新增远程智能体图形界面、CoWork 提示词、云端自动启动与可搜索下拉选择器（SearchableSelect），并同步多项界面与布局优化。
+- **模型能力筛选与服务商更新**：新增模型能力过滤器（`ModelCapabilityFilter`），更新内置服务商预设与第三方模型发现，并扩展 Bot 群组与设置模型。
+
+### 修复
+
+- **Bot 会话生命周期**：修复关闭 Bot 时未正确退役已捕获对话会话、以及关闭状态未保留的问题（#56）。
+- **构建与依赖**：Release 构建固定要求 .NET SDK 10.0.403（#54），升级 `TKCode.Arc` 至 `1.3.2-preview.6` 并补齐 `ZXing.Net` 中央包版本声明。
+
 ## 1.0.1128 — 2026-11-23
 
 ### 新功能

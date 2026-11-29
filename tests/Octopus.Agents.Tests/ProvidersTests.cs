@@ -133,6 +133,47 @@ public sealed class ProvidersTests : IDisposable
         Assert.True(result.Environment.TryGetValue("CLAUDE_CONFIG_DIR", out var isolatedDir));
         Assert.True(Directory.Exists(isolatedDir));
         Assert.StartsWith(_tempDir, isolatedDir);
+        Assert.Equal("0", result.Environment[ProviderMaterializer.ClaudeAutoModeServerEnvName]);
+    }
+
+    [Fact]
+    public void Materialize_claude_auto_mode_server_defaults_disabled_and_can_be_enabled_per_provider()
+    {
+        var claude = _catalog.Find("claude")!;
+        var provider = new ModelProviderRecord
+        {
+            Id = "custom-anthropic",
+            Name = "Custom Anthropic",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "https://gateway.example",
+            EnableAutoModeServer = true,
+        };
+
+        var enabledResult = _materializer.Materialize(claude, provider, "sk-test");
+        Assert.False(enabledResult.Environment.ContainsKey(ProviderMaterializer.ClaudeAutoModeServerEnvName));
+        Assert.DoesNotContain(ProviderMaterializer.ClaudeAutoModeServerEnvName, ProviderMaterializer.BuildPreviewText(provider));
+
+        provider.EnableAutoModeServer = false;
+        var disabledResult = _materializer.Materialize(claude, provider, "sk-test");
+        Assert.Equal("0", disabledResult.Environment[ProviderMaterializer.ClaudeAutoModeServerEnvName]);
+        Assert.Contains($"{ProviderMaterializer.ClaudeAutoModeServerEnvName}=\"0\"", ProviderMaterializer.BuildPreviewText(provider));
+
+        var tunnelDefault = _materializer.MaterializeTunnel(claude, new RemoteTunnelProviderSpec
+        {
+            GrantToken = "grant_12345678",
+            DisplayName = "Remote GW",
+            Protocol = ProviderProtocol.Anthropic,
+        }, "http://127.0.0.1:49602/t/grant_12345678");
+        Assert.Equal("0", tunnelDefault.Environment[ProviderMaterializer.ClaudeAutoModeServerEnvName]);
+
+        var tunnelEnabled = _materializer.MaterializeTunnel(claude, new RemoteTunnelProviderSpec
+        {
+            GrantToken = "grant_87654321",
+            DisplayName = "Remote GW",
+            Protocol = ProviderProtocol.Anthropic,
+            EnableAutoModeServer = true,
+        }, "http://127.0.0.1:49602/t/grant_87654321");
+        Assert.False(tunnelEnabled.Environment.ContainsKey(ProviderMaterializer.ClaudeAutoModeServerEnvName));
     }
 
     [Fact]
@@ -163,13 +204,19 @@ public sealed class ProvidersTests : IDisposable
         Assert.StartsWith(_tempDir, codexHome);
         Assert.Equal("sk-codex-key", result.Environment[ProviderMaterializer.ProviderKeyEnvName]);
 
-        var toml = File.ReadAllText(Path.Combine(codexHome, "config.toml"));
+        var configPath = Path.Combine(codexHome, "config.toml");
+        var tomlBytes = File.ReadAllBytes(configPath);
+        Assert.False(tomlBytes is [0xEF, 0xBB, 0xBF, ..], "config.toml must be written without a UTF-8 BOM.");
+        var toml = File.ReadAllText(configPath);
         Assert.Contains("model_provider = \"octopus\"", toml);
         Assert.Contains("base_url = \"https://proxy.example/v1\"", toml);
         Assert.Contains($"env_key = \"{ProviderMaterializer.ProviderKeyEnvName}\"", toml);
         Assert.Contains("wire_api = \"responses\"", toml);
 
-        var catalogJson = File.ReadAllText(Path.Combine(codexHome, "catalog.json"));
+        var catalogPath = Path.Combine(codexHome, "catalog.json");
+        var catalogBytes = File.ReadAllBytes(catalogPath);
+        Assert.False(catalogBytes is [0xEF, 0xBB, 0xBF, ..], "catalog.json must be written without a UTF-8 BOM for Codex CLI serde_json.");
+        var catalogJson = File.ReadAllText(catalogPath);
         using var doc = JsonDocument.Parse(catalogJson);
         Assert.Equal("gpt-5.4", doc.RootElement.GetProperty("models")[0].GetProperty("slug").GetString());
     }
@@ -263,6 +310,54 @@ public sealed class ProvidersTests : IDisposable
         _service.SetEnabled(pProfile.Id, false);
         var r4 = await resolver.ResolveAsync(claude, profile, project: null, launch: null);
         Assert.False(r4.IsProvider);
+    }
+
+    [Fact]
+    public void ParseModels_filters_non_chat_models_for_openai_and_gemini_protocols()
+    {
+        const string geminiJson = """
+            {
+              "models": [
+                {
+                  "name": "models/gemini-2.5-pro",
+                  "displayName": "Gemini 2.5 Pro",
+                  "supportedGenerationMethods": ["generateContent", "countTokens"]
+                },
+                {
+                  "name": "models/text-embedding-004",
+                  "displayName": "Text Embedding 004",
+                  "supportedGenerationMethods": ["embedContent"]
+                },
+                {
+                  "name": "models/imagen-3.0-generate-002",
+                  "displayName": "Imagen 3",
+                  "supportedGenerationMethods": ["predict"]
+                },
+                {
+                  "name": "models/gemini-2.5-flash-image",
+                  "displayName": "Gemini 2.5 Flash Image",
+                  "supportedGenerationMethods": ["generateContent"]
+                }
+              ]
+            }
+            """;
+
+        var gemini = ModelProviderService.ParseModels(ProviderProtocol.Gemini, geminiJson);
+        Assert.Equal(["gemini-2.5-pro"], gemini.Select(m => m.Id));
+
+        const string openAiJson = """
+            {
+              "data": [
+                { "id": "gpt-5.5", "display_name": "GPT-5.5" },
+                { "id": "gpt-image-2.5-flare", "display_name": "GPT Image 2.5 Flare" },
+                { "id": "doubao-seedance-2-0-260128", "display_name": "Seedance 2.0" },
+                { "id": "seed-tts-2.0", "display_name": "Doubao 语音合成 2.0" }
+              ]
+            }
+            """;
+
+        var openAi = ModelProviderService.ParseModels(ProviderProtocol.OpenAIChat, openAiJson);
+        Assert.Equal(["gpt-5.5"], openAi.Select(m => m.Id));
     }
 
     private sealed class TestAppPaths(string dir) : IAppPaths

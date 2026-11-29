@@ -1039,11 +1039,19 @@ public class ConversationTests
         });
         Phone.Pump();
 
-        // The assistant message renders through MobileMarkdownView with a real table card in the visual tree.
+        // The assistant message renders through Arc's native Markdown control with a real StreamMark table and inline image.
         var mdView = page.GetVisualDescendants().OfType<MobileMarkdownView>().First(v => v.Name == "AssistantMarkdown");
         Assert.Contains(mdView.Blocks, b => b.Kind == MarkdownBlockKind.Table);
         Assert.Contains(mdView.Blocks, b => b.Kind == MarkdownBlockKind.Image);
-        Assert.Contains(mdView.GetVisualDescendants().OfType<Border>(), b => b.Classes.Contains("mdTableCard"));
+        Assert.True(Phone.Until(() => mdView.ArcMarkdown.IsDocumentReady));
+        Assert.Contains(mdView.GetVisualDescendants().OfType<StreamMark.Avalonia.Rendering.TableBlockView>(), _ => true);
+        var expectedImgUrl = MobileMarkdownImageUri.BuildHostUri(session.Project.Host.Id, session.Project.Path + "/assets/logo.png")!;
+        var pipeline = MobileMarkdownImagePipeline.Resolve(phone.Workspace);
+        Assert.True(Phone.Until(() =>
+        {
+            using var lease = pipeline.Images.TryGetCached(expectedImgUrl, 0);
+            return lease is not null;
+        }));
 
         // 1) Web link opens browser.
         vm.OpenLinkCommand.Execute("https://octopus.example/docs");
@@ -1170,7 +1178,7 @@ public class ConversationTests
     }
 
     [AvaloniaFact]
-    public void Merged_right_button_switches_between_stop_and_send_with_immediate_send_and_multiline_input()
+    public void Merged_right_button_switches_between_stop_and_send_without_inline_send_now_and_manages_queue_tray()
     {
         using var phone = new Phone();
         var (page, vm, session) = OpenDemoConversation(phone);
@@ -1178,51 +1186,94 @@ public class ConversationTests
         var field = page.FindControl<TextField>("PromptField")!;
         var stopButton = page.FindControl<Control>("StopButton")!;
         var sendButton = page.FindControl<Control>("SendButton")!;
-        var sendNowButton = page.FindControl<Control>("SendNowButton")!;
+        var queueTray = page.FindControl<Control>("QueuedPromptsTray")!;
+        var queueBody = page.FindControl<Control>("QueuedPromptsBody")!;
 
-        // Multi-line input is enabled.
+        // Multi-line input is enabled, and no inline SendNowButton clutters the composer row.
         Assert.True(field.AcceptsReturn);
         Assert.Null(page.FindControl<Control>("MentionButton"));
+        Assert.Null(page.FindControl<Control>("SendNowButton"));
 
         // While active (Waiting) and input is empty: only Stop is shown (never both Stop and Send).
         Assert.True(vm.CanStop);
         Assert.True(vm.ShowComposerStop);
         Assert.False(vm.ShowComposerSend);
-        Assert.False(vm.CanSendNow);
         Assert.True(stopButton.IsVisible);
         Assert.False(sendButton.IsVisible);
-        Assert.False(sendNowButton.IsVisible);
+        Assert.False(queueTray.IsVisible);
 
-        // Typing multi-line text flips the single right button to Send (default queue) and exposes Send Now.
+        // Typing multi-line text flips the single Stop button to Send without showing a separate inline Send Now button.
         vm.PromptText = "第一行\n第二行";
         Phone.Pump();
         Assert.False(vm.ShowComposerStop);
         Assert.True(vm.ShowComposerSend);
-        Assert.True(vm.CanSendNow);
         Assert.False(stopButton.IsVisible);
         Assert.True(sendButton.IsVisible);
-        Assert.True(sendNowButton.IsVisible);
 
-        // Default Send queues while active.
+        // Sending while active queues the prompt and exposes the collapsible queue tray.
         vm.SendCommand.Execute(null);
-        Assert.True(Phone.Until(() => vm.QueuedCount == 1));
+        Assert.True(Phone.Until(() => vm.QueuedCount == 1 && vm.QueuedPrompts.Count == 1));
         var demo = phone.Workspace.Conversations[session.Id];
         Assert.Equal("第一行\n第二行", demo.Sent[^1]);
         Assert.False(demo.SentImmediate[^1]);
+        Phone.Pump();
+        Assert.True(queueTray.IsVisible);
+        Assert.False(vm.IsQueueExpanded);
+        Assert.False(queueBody.IsVisible);
+        Assert.Equal("第一行 第二行", vm.FirstQueuedPreview);
 
         // Clearing back to empty while still active flips back to Stop.
         Assert.True(vm.ShowComposerStop);
         Assert.True(stopButton.IsVisible);
         Assert.False(sendButton.IsVisible);
 
-        // SendNow interrupts immediately instead of queueing.
-        vm.PromptText = "紧急插队消息";
+        // Queue a second and third prompt, then expand the queue tray to manage them.
+        vm.PromptText = "第二条排队消息";
+        vm.SendCommand.Execute(null);
+        Assert.True(Phone.Until(() => vm.QueuedPrompts.Count == 2));
+        vm.PromptText = "第三条排队消息";
+        vm.SendCommand.Execute(null);
+        Assert.True(Phone.Until(() => vm.QueuedPrompts.Count == 3));
+
+        vm.ToggleQueueExpandedCommand.Execute(null);
         Phone.Pump();
-        Assert.True(vm.CanSendNow);
-        vm.SendNowCommand.Execute(null);
-        Assert.True(Phone.Until(() => demo.Sent.Count >= 2 && demo.SentImmediate[^1]));
-        Assert.Equal("紧急插队消息", demo.Sent[^1]);
-        Assert.Contains(vm.Entries.OfType<ConversationUserEntry>(), u => u.Text == "紧急插队消息");
+        Assert.True(vm.IsQueueExpanded);
+        Assert.True(queueBody.IsVisible);
+
+        // Move the second item up to position 1.
+        vm.MoveQueuedUpCommand.Execute(vm.QueuedPrompts[1]);
+        Assert.True(Phone.Until(() => vm.QueuedPrompts[0].Text == "第二条排队消息"));
+        Assert.True(vm.QueuedPrompts[0].IsNext);
+        Assert.False(vm.QueuedPrompts[0].CanMoveUp);
+        Assert.True(vm.QueuedPrompts[0].CanMoveDown);
+
+        // Move it back down to position 2.
+        vm.MoveQueuedDownCommand.Execute(vm.QueuedPrompts[0]);
+        Assert.True(Phone.Until(() => vm.QueuedPrompts[1].Text == "第二条排队消息"));
+
+        // Edit moves the queued item back into the composer and removes it from the queue.
+        vm.EditQueuedCommand.Execute(vm.QueuedPrompts[1]);
+        Assert.True(Phone.Until(() => vm.QueuedPrompts.Count == 2));
+        Assert.Equal("第二条排队消息", vm.PromptText);
+        Assert.False(vm.IsQueueExpanded);
+        vm.PromptText = "";
+        Phone.Pump();
+
+        // Send a specific queued item immediately from the queue tray.
+        vm.ToggleQueueExpandedCommand.Execute(null);
+        Phone.Pump();
+        var urgent = vm.QueuedPrompts[1];
+        Assert.Equal("第三条排队消息", urgent.Text);
+        vm.SendQueuedNowCommand.Execute(urgent);
+        Assert.True(Phone.Until(() => vm.QueuedPrompts.Count == 1 && demo.SentImmediate[^1]));
+        Assert.Equal("第三条排队消息", demo.Sent[^1]);
+        Assert.Contains(vm.Entries.OfType<ConversationUserEntry>(), u => u.Text == "第三条排队消息");
+
+        // Clear remaining queued items hides the tray.
+        vm.ClearQueuedCommand.Execute(null);
+        Assert.True(Phone.Until(() => vm.QueuedCount == 0 && vm.QueuedPrompts.Count == 0));
+        Phone.Pump();
+        Assert.False(queueTray.IsVisible);
     }
 
     [AvaloniaFact]
@@ -1266,13 +1317,13 @@ public class ConversationTests
             Assert.True(vm.HasPendingAttachments);
             Assert.True(vm.CanSend);
             Assert.False(vm.ShowComposerStop);
-            Assert.True(vm.CanSendNow);
+            Assert.True(vm.ShowComposerSend);
 
-            // Remove one attachment and send the remaining one immediately.
+            // Remove one attachment and send the remaining one.
             vm.RemoveAttachmentCommand.Execute(vm.PendingAttachments[0]);
             Assert.Single(vm.PendingAttachments);
 
-            vm.SendNowCommand.Execute(null);
+            vm.SendCommand.Execute(null);
             var demo = phone.Workspace.Conversations[session.Id];
             Assert.True(Phone.Until(() => demo.SentAttachments.Count > 0 && demo.SentAttachments[^1].Count == 1));
             Assert.Empty(vm.PendingAttachments);
