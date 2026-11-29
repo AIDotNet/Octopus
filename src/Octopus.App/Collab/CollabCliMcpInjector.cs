@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Octopus.Agents;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Platform;
@@ -13,7 +14,7 @@ namespace Octopus.App.Collab;
 /// config files. The route comes from the agent definition's <see cref="AgentDefinition.CliMcp"/> capability; agents
 /// without a known private route fail closed without a token.
 /// </summary>
-public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths) : IDisposable
+public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths, IAgentCatalog catalog) : IDisposable
 {
     private const string FolderName = "collab-mcp";
     internal const string DefaultCliLeaseId = "cli";
@@ -39,10 +40,15 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
     /// Does not modify any of the user's own config files; per-session files or a plugin directory live under a private
     /// directory inside the Octopus cache directory and reference runtime environment variables rather than literal
     /// bearer tokens. Returns null (fail-closed, without issuing a token) when the server is stopped, shutting down, the
-    /// forwarder is absent, or the agent lacks a supported private attachment mechanism.
+    /// forwarder is absent, the effective command is not the agent's recognized executable, or the agent lacks a
+    /// supported private attachment mechanism.
     /// </summary>
-    public CollabCliAttachment? Plan(AgentDefinition definition, ProjectItem item, string? forwarderExecutable) =>
-        PlanCore(definition, item, forwarderExecutable, DefaultCliLeaseId, perLeaseFilename: false);
+    public CollabCliAttachment? Plan(
+        AgentDefinition definition,
+        ProjectItem item,
+        string? forwarderExecutable,
+        string? effectiveExecutable) =>
+        PlanCore(definition, item, forwarderExecutable, effectiveExecutable, DefaultCliLeaseId, perLeaseFilename: false);
 
     /// <summary>
     /// Plans a CLI collaboration attachment bound to a dedicated per-process credential lease and per-lease artifact.
@@ -52,11 +58,13 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
         AgentDefinition definition,
         ProjectItem item,
         string? forwarderExecutable,
+        string? effectiveExecutable,
         string? leaseId = null) =>
         PlanCore(
             definition,
             item,
             forwarderExecutable,
+            effectiveExecutable,
             string.IsNullOrWhiteSpace(leaseId) ? CollabMcpServer.NewLeaseId() : leaseId,
             perLeaseFilename: true);
 
@@ -64,6 +72,7 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
         AgentDefinition definition,
         ProjectItem item,
         string? forwarderExecutable,
+        string? effectiveExecutable,
         string leaseId,
         bool perLeaseFilename)
     {
@@ -83,10 +92,11 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
             return null;
         }
 
-        var mode = definition.CliMcp?.Mode;
-        if (!AgentCliMcpModes.IsSupported(mode))
+        var mode = ResolveMode(definition, effectiveExecutable);
+        if (mode is null)
         {
-            // Fail closed: agents without a supported private route get no config file and no live token.
+            // Fail closed: an unknown declaration, an explicit unsupported route, or a replaced executable gets no
+            // config file and no live token.
             return null;
         }
 
@@ -160,6 +170,29 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
         {
             Lease = new LeaseHandle(this, item.Id, leaseId, generation),
         };
+    }
+
+    /// <summary>
+    /// Resolves the route from what the definition declares, falling back to the original built-in definition only
+    /// when the declaration is absent (a user file written before this metadata existed). An explicit unknown or
+    /// unsupported declaration wins and disables attachment. In both cases the compiled executable must still be one
+    /// of the built-in definition's recognized names, so a profile that starts another program gets nothing.
+    /// </summary>
+    private string? ResolveMode(AgentDefinition definition, string? effectiveExecutable)
+    {
+        var builtIn = catalog.FindBuiltIn(definition.Id);
+        var identity = builtIn ?? definition;
+        if (!AgentExecutables.IsRecognized(identity, effectiveExecutable))
+        {
+            return null;
+        }
+        if (definition.CliMcp is { } declared)
+        {
+            return AgentCliMcpModes.IsSupported(declared.Mode) ? declared.Mode : null;
+        }
+        return builtIn?.CliMcp is { } inherited && AgentCliMcpModes.IsSupported(inherited.Mode)
+            ? inherited.Mode
+            : null;
     }
 
     internal void ReleaseLease(string itemId, string? leaseId, long? expectedGeneration = null)

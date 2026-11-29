@@ -1169,7 +1169,7 @@ public sealed class CollabTests
         File.WriteAllText(fakeForwarder, "");
 
         var claudeItem = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Claude CLI" };
-        var claudeAttach = injector.Plan(catalog.Find("claude")!, claudeItem, fakeForwarder);
+        var claudeAttach = injector.Plan(catalog.Find("claude")!, claudeItem, fakeForwarder, "claude");
         Assert.NotNull(claudeAttach);
         Assert.Equal(2, claudeAttach!.Arguments.Count);
         Assert.Equal("--mcp-config", claudeAttach.Arguments[0]);
@@ -1179,7 +1179,7 @@ public sealed class CollabTests
         Assert.Contains("--mcp", writtenJson, StringComparison.Ordinal);
 
         var codexItem = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Codex CLI" };
-        var codexAttach = injector.Plan(catalog.Find("codex")!, codexItem, fakeForwarder);
+        var codexAttach = injector.Plan(catalog.Find("codex")!, codexItem, fakeForwarder, "codex");
         Assert.NotNull(codexAttach);
         Assert.Contains(codexAttach!.Arguments, a => a.Contains("mcp_servers.octopus_collab.command=", StringComparison.Ordinal));
         Assert.True(codexAttach.Environment.ContainsKey(CollabMcpServer.TokenEnvVariable));

@@ -233,8 +233,8 @@ public sealed class ItemLaunchService(
         var signal = Attach(definition, item, cwd, command);
         var collab = current.Agents.Collab is { Enabled: true, EnableTerminalBridge: true }
             ? (useLease
-                ? collabInjector?.PlanLease(definition, item, ResolveForwarderPath(), leaseId)
-                : collabInjector?.Plan(definition, item, ResolveForwarderPath()))
+                ? collabInjector?.PlanLease(definition, item, ResolveForwarderPath(), command.Executable, leaseId)
+                : collabInjector?.Plan(definition, item, ResolveForwarderPath(), command.Executable))
             : null;
         var userMcp = current.Agents.McpServers.Count > 0 && appPaths is not null
             ? (mcpInjector ?? new Octopus.Agents.Mcp.McpConfigInjector()).PlanCliAttachment(
