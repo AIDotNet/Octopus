@@ -873,11 +873,13 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             pending.BridgeOwner = bridgeOwner;
         }
 
+        List<string>? reopenedTaskIds = null;
         if (pending.ReopenCompletedTask && pending.TaskId is { Length: > 0 } reopenTaskId
             && _ledger.Tasks.TryGetValue(reopenTaskId, out var taskToReopen)
             && CanReopenSettledTask(taskToReopen, pending))
         {
             _ledger.SetTaskStatus(taskToReopen, CollabTaskStatus.Running, "Follow-up accepted");
+            (reopenedTaskIds ??= []).Add(taskToReopen.TaskId);
         }
         else if (pending.ReopenCompletedTask && pending.ThreadId is { Length: > 0 } reopenThreadId)
         {
@@ -886,15 +888,25 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 if (t.ThreadId == reopenThreadId && t.TargetItemId == targetItemId && CanReopenSettledTask(t, pending))
                 {
                     _ledger.SetTaskStatus(t, CollabTaskStatus.Running, "Follow-up accepted");
+                    (reopenedTaskIds ??= []).Add(t.TaskId);
                 }
             }
         }
 
-        if (pending.TransferCallerTerminalOwnership
-            && pending.TaskId is { Length: > 0 } ownedTaskId
-            && !string.IsNullOrWhiteSpace(pending.CallerTerminalLinkId))
+        if (!string.IsNullOrWhiteSpace(pending.CallerTerminalLinkId))
         {
-            _ledger.SetCallerTerminalLink(ownedTaskId, pending.CallerTerminalLinkId);
+            if (pending.TransferCallerTerminalOwnership && pending.TaskId is { Length: > 0 } ownedTaskId)
+            {
+                _ledger.SetCallerTerminalLink(ownedTaskId, pending.CallerTerminalLinkId);
+            }
+            if (reopenedTaskIds is not null)
+            {
+                // The accepted successor now owns the task it reopened, so closing that link cancels it too.
+                foreach (var reopenedTaskId in reopenedTaskIds)
+                {
+                    _ledger.SetCallerTerminalLink(reopenedTaskId, pending.CallerTerminalLinkId);
+                }
+            }
         }
 
         return true;

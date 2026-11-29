@@ -2120,6 +2120,25 @@ public sealed class CollabDeliveryOwnershipTests
 
             Assert.Equal(CollabTaskStatus.Running, Status(retiredTaskId));
             Assert.Equal(CollabTaskStatus.Cancelled, Status(explicitTaskId));
+
+            var fresh = Body(await coordinator.CallToolAsync(
+                caller.Id,
+                "delegate_task",
+                new JsonObject { ["target"] = worker.Id, ["goal"] = "fresh successor task" },
+                ct));
+            var freshTaskId = fresh["task_id"]!.GetValue<string>();
+            Assert.Equal(CollabTaskStatus.Running, Status(freshTaskId));
+
+            await registry.CloseAsync(caller.Id);
+            await WaitUntilAsync(
+                () => Status(retiredTaskId) == CollabTaskStatus.Cancelled
+                    && Status(freshTaskId) == CollabTaskStatus.Cancelled
+                    && Status(explicitTaskId) == CollabTaskStatus.Cancelled,
+                ct);
+
+            Assert.Equal(CollabTaskStatus.Cancelled, Status(retiredTaskId));
+            Assert.Equal(CollabTaskStatus.Cancelled, Status(freshTaskId));
+            Assert.Equal(CollabTaskStatus.Cancelled, Status(explicitTaskId));
         }
         finally
         {
