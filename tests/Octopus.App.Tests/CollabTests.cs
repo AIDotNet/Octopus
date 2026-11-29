@@ -367,6 +367,7 @@ public sealed class CollabTests
         public bool SupportsAcpGui { get; set; } = true;
         public bool SupportsScopedCancel { get; set; } = true;
         public bool SupportsCollabRemote { get; set; }
+        public bool SupportsCollabStopReasons { get; set; }
         public Task Completion => _closed.Task;
         public event Action<Octopus.Remote.Protocol.AcpUpdateMessage>? AcpUpdated;
         public List<Octopus.Remote.Protocol.CreateItemMessage> Created { get; } = [];
@@ -431,6 +432,26 @@ public sealed class CollabTests
 
     private static Octopus.Remote.Protocol.AcpEntryMessage AnswerEntry(string id, string text, bool streaming = false) =>
         new() { Id = id, Kind = Octopus.Remote.Protocol.AcpEntryKinds.Assistant, Text = text, IsStreaming = streaming };
+
+    /// <summary>An assistant entry as a host wire payload: parsed so an older client and the typed field stay honest.</summary>
+    private static Octopus.Remote.Protocol.AcpEntryMessage AnswerEntryWithStopKind(string id, string text, string stopKind)
+    {
+        var json = new JsonObject
+        {
+            ["id"] = id,
+            ["kind"] = Octopus.Remote.Protocol.AcpEntryKinds.Assistant,
+            ["text"] = text,
+            ["stopKind"] = stopKind,
+        }.ToJsonString();
+        return System.Text.Json.JsonSerializer.Deserialize(json, Octopus.Remote.Protocol.RemoteJsonContext.Default.AcpEntryMessage)!;
+    }
+
+    private static async Task<JsonObject> AwaitTaskAsync(CollabCoordinator coordinator, string callerId, string taskId, CancellationToken ct)
+    {
+        var events = Body(await coordinator.CallToolAsync(callerId, "await_events",
+            new JsonObject { ["ids"] = new JsonArray(taskId), ["timeout_seconds"] = 1 }, ct));
+        return Assert.Single(events["tasks"]!.AsArray())!.AsObject();
+    }
 
     private static async Task<(CollabCoordinator Coordinator, ProjectItem Parent, FakeGuiBridge ParentBridge, Project Remote, FakeRemoteHost Host)> SetUpRemoteAsync(string prefix)
     {
@@ -527,6 +548,105 @@ public sealed class CollabTests
     }
 
     [AvaloniaFact, FreshApp]
+    public async Task A_remote_manual_stop_reports_cancelled_by_user_once()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, _, remote, host) = await SetUpRemoteAsync("octopus-collab-remote-manual-");
+        using var _ = coordinator;
+        var res = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task",
+            new JsonObject { ["target"] = "codex", ["goal"] = "Long job", ["project_id"] = remote.Id }, ct));
+        var childId = res["session_id"]!.GetValue<string>();
+        var taskId = res["task_id"]!.GetValue<string>();
+
+        host.Push(childId, Octopus.Remote.Protocol.AcpStates.Working, UserEntry("u1", host.Created[^1].Prompt!));
+        host.Push(childId, Octopus.Remote.Protocol.AcpStates.Ready, AnswerEntryWithStopKind("a1", "partial output", "manual_stop"));
+
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single().Status == CollabTaskStatus.Cancelled, ct);
+        var task = await AwaitTaskAsync(coordinator, parent.Id, taskId, ct);
+        Assert.Equal("cancelled", task["status"]!.GetValue<string>());
+        Assert.Equal("cancelled_by_user", task["exit_reason"]?.GetValue<string>());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task A_remote_ordinary_end_turn_reports_agreed_and_an_old_payload_keeps_the_conservative_fallback()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, _, remote, host) = await SetUpRemoteAsync("octopus-collab-remote-end-");
+        using var _ = coordinator;
+
+        async Task<(string ChildId, string TaskId)> StartAsync(string goal)
+        {
+            var res = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task",
+                new JsonObject { ["target"] = "codex", ["goal"] = goal, ["project_id"] = remote.Id }, ct));
+            var childId = res["session_id"]!.GetValue<string>();
+            host.Push(childId, Octopus.Remote.Protocol.AcpStates.Working, UserEntry("u-" + childId, host.Created[^1].Prompt!));
+            return (childId, res["task_id"]!.GetValue<string>());
+        }
+
+        var normal = await StartAsync("Ordinary job");
+        host.Push(normal.ChildId, Octopus.Remote.Protocol.AcpStates.Ready, AnswerEntryWithStopKind("a-" + normal.ChildId, "done", "end_turn"));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == normal.TaskId).Status == CollabTaskStatus.Completed, ct);
+        var normalTask = await AwaitTaskAsync(coordinator, parent.Id, normal.TaskId, ct);
+        Assert.Equal("completed", normalTask["status"]!.GetValue<string>());
+        Assert.Equal("agreed", normalTask["exit_reason"]?.GetValue<string>());
+
+        // An older host only has the raw stop reason: the task is still stopped, but no typed reason is invented.
+        var legacy = await StartAsync("Legacy job");
+        host.Push(legacy.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            new Octopus.Remote.Protocol.AcpEntryMessage
+            {
+                Id = "a-" + legacy.ChildId,
+                Kind = Octopus.Remote.Protocol.AcpEntryKinds.Assistant,
+                Text = "partial",
+                StopReason = "cancelled",
+            });
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == legacy.TaskId).Status == CollabTaskStatus.Cancelled, ct);
+        var legacyTask = await AwaitTaskAsync(coordinator, parent.Id, legacy.TaskId, ct);
+        Assert.Equal("cancelled", legacyTask["status"]!.GetValue<string>());
+        Assert.Null(legacyTask["exit_reason"]);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task A_lost_remote_host_reports_connect_failed()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, _, remote, host) = await SetUpRemoteAsync("octopus-collab-remote-lost-");
+        using var _ = coordinator;
+
+        var lost = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task",
+            new JsonObject { ["target"] = "codex", ["goal"] = "Long job", ["project_id"] = remote.Id }, ct));
+        var lostId = lost["task_id"]!.GetValue<string>();
+        host.Disconnect();
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == lostId).Status == CollabTaskStatus.Failed, ct);
+        var lostTask = await AwaitTaskAsync(coordinator, parent.Id, lostId, ct);
+        Assert.Equal("failed", lostTask["status"]!.GetValue<string>());
+        Assert.Equal("connect_failed", lostTask["exit_reason"]?.GetValue<string>());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task A_remote_session_error_does_not_also_complete_the_turn_as_an_older_answer()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, parentBridge, remote, host) = await SetUpRemoteAsync("octopus-collab-remote-error-");
+        using var _ = coordinator;
+
+        var errored = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task",
+            new JsonObject { ["target"] = "codex", ["goal"] = "Error job", ["project_id"] = remote.Id }, ct));
+        var erroredChild = errored["session_id"]!.GetValue<string>();
+        var erroredId = errored["task_id"]!.GetValue<string>();
+        host.Push(erroredChild, Octopus.Remote.Protocol.AcpStates.Error,
+            UserEntry("u-" + erroredChild, host.Created[^1].Prompt!),
+            AnswerEntry("a-" + erroredChild, "a stale answer"),
+            UserEntry("u2-" + erroredChild, "a queued follow-up"));
+
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == erroredId).Status == CollabTaskStatus.Failed, ct);
+        var erroredTask = await AwaitTaskAsync(coordinator, parent.Id, erroredId, ct);
+        Assert.Equal("failed", erroredTask["status"]!.GetValue<string>());
+        Assert.Equal("process_exited", erroredTask["exit_reason"]?.GetValue<string>());
+        Assert.DoesNotContain(parentBridge.DeliveredPrompts, p => p.Contains("a stale answer", StringComparison.Ordinal));
+    }
+
+    [AvaloniaFact, FreshApp]
     public async Task A_remote_delegate_that_requires_collaboration_guarantees_is_refused_before_remote_work_starts()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -588,6 +708,39 @@ public sealed class CollabTests
         Assert.Null(res["isError"]);
         var body = Body(res);
         Assert.Equal(["reply_correlation"], body["guarantees"]!.AsArray().Select(g => g!.GetValue<string>()));
+        Assert.Single(host.Created);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task A_remote_delegate_requiring_typed_stop_reasons_is_refused_on_an_old_host_and_starts_on_a_new_one()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, _, remote, host) = await SetUpRemoteAsync("octopus-collab-remote-stops-");
+        using var _ = coordinator;
+
+        async Task<JsonObject> DelegateAsync()
+        {
+            return await coordinator.CallToolAsync(parent.Id, "delegate_task",
+                new JsonObject
+                {
+                    ["target"] = "codex",
+                    ["goal"] = "Check the build",
+                    ["project_id"] = remote.Id,
+                    ["remote_guarantees"] = new JsonArray("stop_reasons"),
+                }, ct);
+        }
+
+        var refused = await DelegateAsync();
+        Assert.True(refused["isError"]?.GetValue<bool>());
+        Assert.Contains(Octopus.Remote.Protocol.RemoteMethods.CapabilityCollabStopReasons,
+            refused["content"]![0]!["text"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Empty(host.Created);
+
+        host.SupportsCollabRemote = true;
+        host.SupportsCollabStopReasons = true;
+        var accepted = await DelegateAsync();
+        Assert.Null(accepted["isError"]);
+        Assert.Equal(["stop_reasons"], Body(accepted)["guarantees"]!.AsArray().Select(g => g!.GetValue<string>()));
         Assert.Single(host.Created);
     }
 

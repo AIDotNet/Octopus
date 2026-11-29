@@ -165,6 +165,7 @@ public class RemoteEndToEndTests
         // The name is a wire contract: both sides advertise it in hello and share it only when both lists contain it.
         const string collab = "collab.remote";
         Assert.Contains(collab, RemoteHostRuntime.Hello.Capabilities);
+        Assert.Contains("collab.stopReasons", RemoteHostRuntime.Hello.Capabilities);
 
         static HelloMessage With(string terminalBuild, bool collab) => new()
         {

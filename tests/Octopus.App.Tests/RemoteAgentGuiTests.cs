@@ -233,6 +233,61 @@ public class RemoteAgentGuiTests
     }
 
     [AvaloniaFact]
+    public async Task Host_marks_ordinary_completion_and_a_manual_stop_on_the_wire()
+    {
+        var fakes = AppHost.Get<FakeAcpSessionFactory>();
+        var prompts = 0;
+        var secondStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fakes.ConfigureNext = session =>
+        {
+            session.PromptHandler = async (_, _, _, token) =>
+            {
+                if (Interlocked.Increment(ref prompts) == 1) return new AcpPromptResult { StopReason = "end_turn" };
+                secondStarted.TrySetResult();
+                await Task.Delay(Timeout.Infinite, token);
+                return new AcpPromptResult { StopReason = "cancelled" };
+            };
+        };
+
+        await using var host = new RemoteHostFixture();
+        var project = host.Projects.AddProject(Directory.CreateTempSubdirectory("octopus-host-stop-wire-").FullName);
+        var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Host GUI", Surface = AgentSurface.Gui };
+        host.Projects.AddItem(project, item);
+
+        var vm = Assert.IsType<AgentGuiTabViewModel>(host.HostTabs.GetOrCreate(project, item).DataContext);
+        await vm.ConnectAsync();
+        await Until(() => vm.State == AgentGuiState.Ready, "host GUI connects to the fake agent");
+        Frames.Pump();
+
+        static string Wire(AcpEntryMessage entry) =>
+            System.Text.Json.JsonSerializer.Serialize(entry, RemoteJsonContext.Default.AcpEntryMessage);
+        static AcpEntryMessage LastAnswer(IAcpAttachment attachment) =>
+            attachment.Snapshot.Entries.Last(e => e.Kind == AcpEntryKinds.Assistant);
+
+        // An ordinary turn ends with end_turn, and its delivery identity stays on the wire beside the stop kind.
+        await host.Workspace.PromptAsync(new AcpPromptMessage { ItemId = item.Id, Text = "ordinary", CollabDeliveryId = "dlv-wire-1" });
+        await Until(() => vm.Timeline.OfType<AssistantTurnItem>().Any(t => !t.IsStreaming), "the ordinary turn finishes");
+        using (var attachment = await Wait(host.Workspace.AttachConversationAsync(item.Id, _ => { })))
+        {
+            var wire = Wire(LastAnswer(attachment));
+            Assert.Contains("\"stopKind\":\"end_turn\"", wire, StringComparison.Ordinal);
+            Assert.Contains("\"deliveryId\":\"dlv-wire-1\"", wire, StringComparison.Ordinal);
+        }
+
+        vm.CancelGraceTimeout = TimeSpan.FromMilliseconds(80);
+        await host.Workspace.PromptAsync(new AcpPromptMessage { ItemId = item.Id, Text = "manual stop", CollabDeliveryId = "dlv-wire-2" });
+        await Wait(secondStarted.Task);
+        await Wait(vm.CancelTurnAsync());
+        await Until(() => vm.Timeline.OfType<AssistantTurnItem>().Count(t => !t.IsStreaming) == 2, "the stopped turn finishes");
+        using (var attachment = await Wait(host.Workspace.AttachConversationAsync(item.Id, _ => { })))
+        {
+            var wire = Wire(LastAnswer(attachment));
+            Assert.Contains("\"stopKind\":\"manual_stop\"", wire, StringComparison.Ordinal);
+            Assert.Contains("\"deliveryId\":\"dlv-wire-2\"", wire, StringComparison.Ordinal);
+        }
+    }
+
+    [AvaloniaFact]
     public void Remote_gui_view_model_applies_snapshots_updates_and_detects_sequence_gaps()
     {
         var runtime = AppHost.Get<RemoteClientRuntime>();

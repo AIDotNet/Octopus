@@ -885,7 +885,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             _item.Id,
             reason,
             failed: true,
-            onlyDeliveryIds: discardedOwnedIds.Count > 0 ? discardedOwnedIds : null);
+            onlyDeliveryIds: discardedOwnedIds.Count > 0 ? discardedOwnedIds : null,
+            exitReason: CollabExitReasons.ConnectFailed);
     }
 
     private void AbandonDraftCollabTurn(string reason)
@@ -2622,6 +2623,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
             var promptResult = await session.PromptAsync(promptToSend, acpAttachments, _turnCts.Token);
             var stopNotice = FormatStopReasonNotice(promptResult.StopReason);
+            var stopKind = ClassifyStopKind(promptResult.StopReason, _manualStopRequested);
             string? finalMarkdown = null;
             await RunOnUiAsync(() =>
             {
@@ -2640,11 +2642,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 var closingTurn = _activeTurn ?? assistantTurn;
                 if (closingTurn.IsStreaming)
                 {
-                    closingTurn.Complete(stopReasonNotice: stopNotice, stopReason: promptResult.StopReason);
+                    closingTurn.Complete(stopReasonNotice: stopNotice, stopReason: promptResult.StopReason, stopKind: stopKind);
                 }
-                else if (!string.IsNullOrWhiteSpace(stopNotice))
+                else if (!string.IsNullOrWhiteSpace(stopNotice) || stopKind is not null)
                 {
-                    closingTurn.Complete(showDuration: false, stopReasonNotice: stopNotice, stopReason: promptResult.StopReason);
+                    closingTurn.Complete(showDuration: false, stopReasonNotice: stopNotice, stopReason: promptResult.StopReason, stopKind: stopKind);
                 }
                 finalMarkdown = !string.IsNullOrEmpty(closingTurn.MarkdownText)
                     ? closingTurn.MarkdownText
@@ -2705,7 +2707,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 DrainEventQueue();
                 var closingTurn = _activeTurn ?? assistantTurn;
-                if (closingTurn.IsStreaming) closingTurn.Complete(stopReason: "cancelled");
+                if (closingTurn.IsStreaming) closingTurn.Complete(stopReason: "cancelled", stopKind: _manualStopRequested ? AcpStopKinds.ManualStop : AcpStopKinds.Cancelled);
                 if (_uiActiveTurnEpoch == myEpoch)
                 {
                     _activeTurn = null;
@@ -2737,7 +2739,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 DrainEventQueue();
                 var closingTurn = _activeTurn ?? assistantTurn;
-                if (closingTurn.IsStreaming) closingTurn.Complete(stopReason: "cancelled");
+                if (closingTurn.IsStreaming) closingTurn.Complete(stopReason: "cancelled", stopKind: _manualStopRequested ? AcpStopKinds.ManualStop : AcpStopKinds.Cancelled);
                 if (_uiActiveTurnEpoch == myEpoch)
                 {
                     _activeTurn = null;
@@ -2768,7 +2770,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 DrainEventQueue();
                 PopulateAuthMethods(authEx.AuthMethods.Count > 0 ? authEx.AuthMethods : _session?.Initialized?.AuthMethods);
                 var closingTurn = _activeTurn ?? assistantTurn;
-                closingTurn.Complete(AppLangResources.Get(AppLangResourceKind.AgentGuiAuthRequiredTitle));
+                closingTurn.Complete(AppLangResources.Get(AppLangResourceKind.AgentGuiAuthRequiredTitle), stopKind: AcpStopKinds.Error);
                 if (_uiActiveTurnEpoch == myEpoch)
                 {
                     _activeTurn = null;
@@ -2780,7 +2782,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 EnsureLiveTickTimer();
             });
             var authMsg = $"{AgentName} needs to be signed in again before it can continue.";
-            _collab?.NotifyTurnAborted(_item.Id, authMsg, failed: true, collabTurn ?? new CollabTurnRef());
+            _collab?.NotifyTurnAborted(_item.Id, authMsg, failed: true, collabTurn ?? new CollabTurnRef(), CollabExitReasons.ProcessExited);
             TurnFinished?.Invoke(_item.Id, operationId, null, false, authMsg);
         }
         catch (Exception ex)
@@ -2789,7 +2791,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 DrainEventQueue();
                 var closingTurn = _activeTurn ?? assistantTurn;
-                closingTurn.Complete(ex.Message);
+                closingTurn.Complete(ex.Message, stopKind: AcpStopKinds.Error);
                 if (_uiActiveTurnEpoch == myEpoch)
                 {
                     _activeTurn = null;
@@ -2800,7 +2802,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 EnsureLiveTickTimer();
             });
             var errMsg = $"{AgentName} stopped with an error: {ex.Message}";
-            _collab?.NotifyTurnAborted(_item.Id, errMsg, failed: true, collabTurn ?? new CollabTurnRef());
+            _collab?.NotifyTurnAborted(_item.Id, errMsg, failed: true, collabTurn ?? new CollabTurnRef(), CollabExitReasons.ProcessExited);
             TurnFinished?.Invoke(_item.Id, operationId, null, false, errMsg);
         }
         finally
@@ -3050,7 +3052,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var reason = string.IsNullOrWhiteSpace(partialText)
             ? "The user stopped this session before it finished."
             : "The user stopped this session before it finished. Partial output:\n" + (partialText.Length > 1500 ? partialText[..1500] + "…" : partialText);
-        _collab.NotifyTurnAborted(_item.Id, reason, failed: false, collabTurn ?? new CollabTurnRef(), cancelDelegationsSince: turnStartedAt);
+        _collab.NotifyTurnAborted(_item.Id, reason, failed: false, collabTurn ?? new CollabTurnRef(), CollabExitReasons.CancelledByUser, cancelDelegationsSince: turnStartedAt);
     }
 
     private async Task RequestCancelActiveTurnAsync(bool isManualStop)
@@ -4174,7 +4176,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 return false;
 
             case AcpClosedEvent closed:
-                _activeTurn?.Complete();
+                _activeTurn?.Complete(stopKind: AcpStopKinds.TransportLost);
                 _activeTurn = null;
                 _uiActiveTurnEpoch = 0;
                 State = AgentGuiState.Disconnected;
@@ -6246,6 +6248,17 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         "max_tokens" => AppLangResources.Get(AppLangResourceKind.AgentGuiStopReasonMaxTokens),
         "max_turn_requests" => AppLangResources.Get(AppLangResourceKind.AgentGuiStopReasonMaxTurnRequests),
         "refusal" => AppLangResources.Get(AppLangResourceKind.AgentGuiStopReasonRefusal),
+        _ => null,
+    };
+
+    /// <summary>The typed stop kind sent to remote mirrors; null when the reason is unknown or absent.</summary>
+    private static string? ClassifyStopKind(string? stopReason, bool manualStop) => stopReason switch
+    {
+        "end_turn" => AcpStopKinds.EndTurn,
+        "cancelled" => manualStop ? AcpStopKinds.ManualStop : AcpStopKinds.Cancelled,
+        "max_tokens" => AcpStopKinds.MaxTokens,
+        "max_turn_requests" => AcpStopKinds.MaxTurnRequests,
+        "refusal" => AcpStopKinds.Refusal,
         _ => null,
     };
 

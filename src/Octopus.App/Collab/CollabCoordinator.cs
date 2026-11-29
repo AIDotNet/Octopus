@@ -78,15 +78,24 @@ public interface ICollabCoordinator
         NotifyTurnAborted(itemId, reason, failed, cancelDelegationsSince);
 
     /// <summary>
+    /// Correlated variant that also carries the surface's typed terminal reason (<see cref="CollabExitReasons"/>).
+    /// A null reason means the surface could not classify the stop; callers stay conservative.
+    /// </summary>
+    void NotifyTurnAborted(string itemId, string reason, bool failed, CollabTurnRef? turn, string? exitReason, DateTimeOffset? cancelDelegationsSince = null) =>
+        NotifyTurnAborted(itemId, reason, failed, turn, cancelDelegationsSince);
+
+    /// <summary>
     /// Called when an entire session disconnects, fails to connect, or exits unexpectedly.
     /// Optional <paramref name="onlyDeliveryIds"/> / <paramref name="onlyOwnerLinkIds"/> restrict settlement to specific deliveries or terminal links.
+    /// <paramref name="exitReason"/> is the surface's typed terminal reason (<see cref="CollabExitReasons"/>), when it knows one.
     /// </summary>
     void NotifySessionAborted(
         string itemId,
         string reason,
         bool failed,
         IReadOnlySet<string>? onlyDeliveryIds = null,
-        IReadOnlySet<string>? onlyOwnerLinkIds = null) =>
+        IReadOnlySet<string>? onlyOwnerLinkIds = null,
+        string? exitReason = null) =>
         NotifyTurnAborted(itemId, reason, failed);
 
     /// <summary>Atomically checks freshness and marks a pending collaboration delivery accepted by <paramref name="itemId"/>.</summary>
@@ -292,7 +301,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             signals,
             activity,
             NotifyTurnCompleted,
-            NotifySessionAborted,
+            (itemId, reason, failed, deliveryIds, ownerLinkIds) => NotifySessionAborted(itemId, reason, failed, deliveryIds, ownerLinkIds),
             NotifyTerminalSessionClosed,
             NotifyTerminalSessionRetired,
             NotifyTerminalLinkStopped,
@@ -1957,6 +1966,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 ["new"] = isNew,
                 ["latest_activity"] = t.LatestActivity,
                 ["result"] = t.ResultSummary,
+                ["exit_reason"] = t.ExitReason,
             });
         }
 
@@ -2315,7 +2325,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                         task,
                         status == "blocked" ? CollabTaskStatus.Failed : CollabTaskStatus.Completed,
                         isImplicitFallback ? "Turn ended (reported automatically)" : status == "agreed" ? "Agreed & completed" : "Replied to parent",
-                        TruncateBody(message, _policy.MaxReplyChars));
+                        TruncateBody(message, _policy.MaxReplyChars),
+                        status == "blocked" ? CollabExitReasons.Blocked : CollabExitReasons.Agreed);
                     matchingTasks.Add((task.TaskId, task.UpdatedSeq));
                 }
             }
@@ -2461,7 +2472,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 if (_ledger.Tasks.TryGetValue(taskId, out var task) && !task.IsFinished)
                 {
-                    _ledger.SetTaskStatus(task, CollabTaskStatus.Completed, "Completed", summary);
+                    _ledger.SetTaskStatus(task, CollabTaskStatus.Completed, "Completed", summary, CollabExitReasons.Agreed);
                 }
             }
             FlushReadyDeferredTurns();
@@ -2755,6 +2766,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
     /// <summary>The caller needs the mirror to follow its delivery through the host's structured turn attribution.</summary>
     private const string RemoteGuaranteeReplyCorrelation = "reply_correlation";
+    /// <summary>The caller needs a typed stop kind so a manual stop, ordinary end and lost agent stay distinct.</summary>
+    private const string RemoteGuaranteeStopReasons = "stop_reasons";
 
     /// <summary>
     /// Checks what a remote delegate needs against what the host advertised in hello. Null when every guarantee is
@@ -2772,15 +2785,20 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 case RemoteGuaranteeReplyCorrelation:
                     if (!host.SupportsCollabRemote) missing.Add(key);
                     break;
+                case RemoteGuaranteeStopReasons:
+                    if (!host.SupportsCollabStopReasons) missing.Add(key);
+                    break;
                 case "":
                     break;
                 default:
-                    return $"Unknown remote guarantee '{raw}'. Supported guarantees: {RemoteGuaranteeReplyCorrelation}.";
+                    return $"Unknown remote guarantee '{raw}'. Supported guarantees: {RemoteGuaranteeReplyCorrelation}, {RemoteGuaranteeStopReasons}.";
             }
         }
-        return missing.Count == 0
-            ? null
-            : $"{hostName} cannot promise {string.Join(", ", missing)}: Octopus there does not advertise {RemoteMethods.CapabilityCollabRemote}. Update Octopus on that computer, or omit remote_guarantees.";
+        if (missing.Count == 0) return null;
+        var capability = missing.Contains(RemoteGuaranteeStopReasons, StringComparer.Ordinal)
+            ? RemoteMethods.CapabilityCollabStopReasons
+            : RemoteMethods.CapabilityCollabRemote;
+        return $"{hostName} cannot promise {string.Join(", ", missing)}: Octopus there does not advertise {capability}. Update Octopus on that computer, or omit remote_guarantees.";
     }
 
     /// <summary>
@@ -3006,12 +3024,15 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     /* ==================== Cancellation, Terminal Lifecycle & Aborted Turns ==================== */
 
     public void NotifyTurnAborted(string itemId, string reason, bool failed, DateTimeOffset? cancelDelegationsSince = null) =>
-        NotifyTurnAbortedCore(itemId, reason, failed, turn: null, cancelDelegationsSince);
+        NotifyTurnAbortedCore(itemId, reason, failed, turn: null, cancelDelegationsSince, exitReason: null);
 
     public void NotifyTurnAborted(string itemId, string reason, bool failed, CollabTurnRef? turn, DateTimeOffset? cancelDelegationsSince = null) =>
-        NotifyTurnAbortedCore(itemId, reason, failed, turn, cancelDelegationsSince);
+        NotifyTurnAbortedCore(itemId, reason, failed, turn, cancelDelegationsSince, exitReason: null);
 
-    private void NotifyTurnAbortedCore(string itemId, string reason, bool failed, CollabTurnRef? turn, DateTimeOffset? cancelDelegationsSince)
+    public void NotifyTurnAborted(string itemId, string reason, bool failed, CollabTurnRef? turn, string? exitReason, DateTimeOffset? cancelDelegationsSince = null) =>
+        NotifyTurnAbortedCore(itemId, reason, failed, turn, cancelDelegationsSince, exitReason);
+
+    private void NotifyTurnAbortedCore(string itemId, string reason, bool failed, CollabTurnRef? turn, DateTimeOffset? cancelDelegationsSince, string? exitReason)
     {
         var hasTurnIdentity = turn is not null;
         if (!hasTurnIdentity || turn!.HasIdentity)
@@ -3022,7 +3043,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 failed,
                 allOpenTasks: false,
                 wakeCaller: true,
-                turn: turn);
+                turn: turn,
+                exitReason: exitReason);
         }
 
         if (!_policy.CancelDelegationsWhenStopped) return;
@@ -3072,7 +3094,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         string reason,
         bool failed,
         IReadOnlySet<string>? onlyDeliveryIds = null,
-        IReadOnlySet<string>? onlyOwnerLinkIds = null)
+        IReadOnlySet<string>? onlyOwnerLinkIds = null,
+        string? exitReason = null)
     {
         AbortTasksForTarget(
             itemId,
@@ -3081,7 +3104,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             allOpenTasks: onlyDeliveryIds is null && onlyOwnerLinkIds is null,
             wakeCaller: true,
             onlyDeliveryIds: onlyDeliveryIds,
-            onlyOwnerLinkIds: onlyOwnerLinkIds);
+            onlyOwnerLinkIds: onlyOwnerLinkIds,
+            exitReason: exitReason);
 
         if (onlyOwnerLinkIds is { Count: > 0 } && _policy.CancelDelegationsWhenStopped)
         {
@@ -3202,7 +3226,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         bool wakeCaller,
         CollabTurnRef? turn = null,
         IReadOnlySet<string>? onlyDeliveryIds = null,
-        IReadOnlySet<string>? onlyOwnerLinkIds = null)
+        IReadOnlySet<string>? onlyOwnerLinkIds = null,
+        string? exitReason = null)
     {
         var newStatus = failed ? CollabTaskStatus.Failed : CollabTaskStatus.Cancelled;
         var threadStatus = failed ? CollabThreadStatus.Blocked : CollabThreadStatus.Cancelled;
@@ -3251,7 +3276,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                             || (turn.ThreadId is not null && task.ThreadId == turn.ThreadId)));
                 if (!owed) continue;
                 if (scopedFilter && _ledger.HasUnsettledPendingFor(targetItemId, task.ThreadId, task.TaskId)) continue;
-                _ledger.SetTaskStatus(task, newStatus, failed ? "Failed" : "Stopped", reason);
+                _ledger.SetTaskStatus(task, newStatus, failed ? "Failed" : "Stopped", reason, exitReason);
                 settledTasks.Add((task.TaskId, task.UpdatedSeq, task.ThreadId));
             }
 

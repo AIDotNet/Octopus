@@ -34,6 +34,8 @@ internal sealed class CollabTaskDocument
     [JsonPropertyName("status")] public string? Status { get; set; }
     [JsonPropertyName("activity")] public string? Activity { get; set; }
     [JsonPropertyName("result")] public string? Result { get; set; }
+    /// <summary>Typed terminal reason; absent in documents written before it existed.</summary>
+    [JsonPropertyName("exit_reason")] public string? ExitReason { get; set; }
     [JsonPropertyName("created")] public DateTimeOffset? Created { get; set; }
     [JsonPropertyName("completed")] public DateTimeOffset? Completed { get; set; }
     [JsonPropertyName("seq")] public long Seq { get; set; }

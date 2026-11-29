@@ -396,10 +396,12 @@ internal sealed class CollabLedger : IDisposable
         }
     }
 
-    public void SetTaskStatus(CollabTaskRecord task, CollabTaskStatus status, string? activity = null, string? result = null)
+    public void SetTaskStatus(CollabTaskRecord task, CollabTaskStatus status, string? activity = null, string? result = null, string? exitReason = null)
     {
         var wasFinished = task.IsFinished;
         task.Status = status;
+        if (!task.IsFinished) task.ExitReason = null;
+        else if (exitReason is not null) task.ExitReason = exitReason;
         // The retirement handoff must outlive the cancellation it triggers: a successor terminal link may still
         // accept work queued for the retired one. Only a transition back out of a terminal state ends the window.
         if (wasFinished && !task.IsFinished)
@@ -1591,6 +1593,7 @@ internal sealed class CollabLedger : IDisposable
                 Status = t.Status.ToString(),
                 Activity = t.LatestActivity,
                 Result = t.ResultSummary,
+                ExitReason = t.ExitReason,
                 Created = t.CreatedAt,
                 Completed = t.CompletedAt,
                 Seq = t.UpdatedSeq,
@@ -1651,6 +1654,7 @@ internal sealed class CollabLedger : IDisposable
                 Status = Enum.TryParse<CollabTaskStatus>(t.Status, out var status) ? status : CollabTaskStatus.Cancelled,
                 LatestActivity = t.Activity,
                 ResultSummary = t.Result,
+                ExitReason = t.ExitReason,
                 CreatedAt = t.Created ?? DateTimeOffset.UtcNow,
                 CompletedAt = t.Completed,
                 UpdatedSeq = t.Seq,

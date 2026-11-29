@@ -42,8 +42,8 @@ public sealed class DelegateTaskTool : ICollabTool
             ["remote_guarantees"] = new JsonObject
             {
                 ["type"] = "array",
-                ["items"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("reply_correlation") },
-                ["description"] = "Optional guarantees a delegate on another computer must have. Checked against that host before any work starts; omitted means best effort, which older hosts still serve. 'reply_correlation': the mirror follows this delivery through the host's structured turn attribution instead of the prompt text.",
+                ["items"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("reply_correlation", "stop_reasons") },
+                ["description"] = "Optional guarantees a delegate on another computer must have. Checked against that host before any work starts; omitted means best effort, which older hosts still serve. 'reply_correlation': the mirror follows this delivery through the host's structured turn attribution instead of the prompt text. 'stop_reasons': the host sends a typed stop kind so a manual stop, an ordinary end and a lost agent stay distinct.",
             },
         },
     };

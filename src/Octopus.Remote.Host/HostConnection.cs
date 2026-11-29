@@ -669,6 +669,8 @@ internal sealed class HostConnection : IAsyncDisposable
             Thought = entry.Thought,
             IsStreaming = entry.IsStreaming,
             ErrorText = entry.ErrorText,
+            StopReason = entry.StopReason,
+            StopKind = entry.StopKind,
             Duration = entry.Duration,
             Attachments = entry.Attachments,
             Tools = entry.Tools,
@@ -676,6 +678,7 @@ internal sealed class HostConnection : IAsyncDisposable
             Plan = entry.Plan,
             Permission = entry.Permission,
             Question = entry.Question,
+            Collab = entry.Collab,
         };
     }
 

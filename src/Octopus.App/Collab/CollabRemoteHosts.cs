@@ -35,6 +35,12 @@ public interface ICollabRemoteHost
     /// </summary>
     bool SupportsCollabRemote => false;
 
+    /// <summary>
+    /// True when the host sends typed stop kinds on assistant turns (<c>collab.stopReasons</c>). Older hosts leave it
+    /// false and the mirror falls back to the raw stop reason, inventing no exit reason it cannot prove.
+    /// </summary>
+    bool SupportsCollabStopReasons => false;
+
     /// <summary>Completes when the connection ends.</summary>
     Task Completion { get; }
 
@@ -89,6 +95,7 @@ public sealed class RuntimeCollabRemoteHosts(RemoteClientRuntime runtime, Remote
         public bool SupportsAcpGui => _client.SupportsAcpGui;
         public bool SupportsScopedCancel => _client.SupportsAcpCollabCancel;
         public bool SupportsCollabRemote => _client.SupportsCollabRemote;
+        public bool SupportsCollabStopReasons => _client.SupportsCollabStopReasons;
         public Task Completion => _client.Completion;
         public event Action<AcpUpdateMessage>? AcpUpdated;
 

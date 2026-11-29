@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Security;
@@ -131,6 +132,19 @@ public class ProtocolTests
         await device.Completion.WaitAsync(Limit);
         await Assert.ThrowsAnyAsync<IOException>(() => Echo(device, "slow", new EchoMessage()));
         await device.DisposeAsync();
+    }
+
+    [Fact]
+    public void An_acp_entry_carries_an_optional_typed_stop_kind_and_ignores_an_absent_one()
+    {
+        const string newer = """{"id":"a1","kind":"assistant","text":"partial","stopReason":"cancelled","stopKind":"manual_stop"}""";
+        var entry = JsonSerializer.Deserialize(newer, RemoteJsonContext.Default.AcpEntryMessage)!;
+        Assert.Contains("\"stopKind\":\"manual_stop\"", JsonSerializer.Serialize(entry, RemoteJsonContext.Default.AcpEntryMessage));
+
+        // An older host sends no stopKind: it stays absent, so the mirror keeps its conservative fallback.
+        const string older = """{"id":"a1","kind":"assistant","text":"partial","stopReason":"cancelled"}""";
+        var legacy = JsonSerializer.Deserialize(older, RemoteJsonContext.Default.AcpEntryMessage)!;
+        Assert.DoesNotContain("stopKind", JsonSerializer.Serialize(legacy, RemoteJsonContext.Default.AcpEntryMessage));
     }
 
     [Fact]

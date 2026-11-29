@@ -165,6 +165,10 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public bool SupportsCollabRemote =>
         SupportsAcpGui && RemoteHello.Shared(OwnHello, HostHello).Contains(RemoteMethods.CapabilityCollabRemote);
 
+    /// <summary>The host sends a typed stop kind on assistant turns (<see cref="RemoteMethods.CapabilityCollabStopReasons"/>).</summary>
+    public bool SupportsCollabStopReasons =>
+        SupportsCollabRemote && RemoteHello.Shared(OwnHello, HostHello).Contains(RemoteMethods.CapabilityCollabStopReasons);
+
     /// <summary>Both sides support ACP 2.0 chronological block streams and incremental block deltas (<see cref="RemoteMethods.CapabilityAcpV2"/>).</summary>
     public bool SupportsAcpV2 =>
         SupportsAcpGui && RemoteHello.Shared(OwnHello, HostHello).Contains(RemoteMethods.CapabilityAcpV2);

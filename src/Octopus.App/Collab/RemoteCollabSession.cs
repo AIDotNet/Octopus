@@ -781,7 +781,8 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
         string? TaskId,
         string? DeliveryId,
         bool HasTurnIdentity,
-        bool Deferred);
+        bool Deferred,
+        string? ExitReason);
 
     private bool MatchesInitialLaunch(string? threadId, string? taskId, string? deliveryId)
     {
@@ -848,6 +849,9 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
 
             for (var i = 0; i < _entries.Count; i++)
             {
+                // A session that failed or disconnected settles every open delivery once; an older finished answer
+                // in the same timeline must not also be reported as this task's result.
+                if (sessionFailure is not null) break;
                 if (_entries[i] is not { Kind: AcpEntryKinds.Assistant, IsStreaming: false } finished) continue;
                 if (_reportedAssistantIds.Contains(finished.Id)) continue;
                 var userIndex = FindPrecedingUserIndexLocked(i);
@@ -924,13 +928,35 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
                 string? answer = null;
                 string? abortReason = null;
                 var failed = false;
+                string? exitReason = null;
                 if (!string.IsNullOrWhiteSpace(finished.ErrorText))
                 {
                     abortReason = $"{DisplayTitle} on {_hostName} failed: {finished.ErrorText}";
                     failed = true;
+                    exitReason = CollabExitReasons.ProcessExited;
                 }
-                else if (string.Equals(finished.StopReason, "cancelled", StringComparison.Ordinal))
+                else if (string.Equals(finished.StopKind, AcpStopKinds.ManualStop, StringComparison.Ordinal))
                 {
+                    abortReason = FormatStoppedReason(finished.Text);
+                    exitReason = CollabExitReasons.CancelledByUser;
+                }
+                else if (string.Equals(finished.StopKind, AcpStopKinds.TransportLost, StringComparison.Ordinal))
+                {
+                    abortReason = $"{DisplayTitle} on {_hostName} lost its agent before it finished.";
+                    failed = true;
+                    exitReason = CollabExitReasons.ConnectFailed;
+                }
+                else if (string.Equals(finished.StopKind, AcpStopKinds.Error, StringComparison.Ordinal))
+                {
+                    abortReason = $"{DisplayTitle} on {_hostName} failed before it finished.";
+                    failed = true;
+                    exitReason = CollabExitReasons.ProcessExited;
+                }
+                else if (string.Equals(finished.StopReason, "cancelled", StringComparison.Ordinal)
+                    || string.Equals(finished.StopKind, AcpStopKinds.Cancelled, StringComparison.Ordinal))
+                {
+                    // The host (or an older one) saw a cancel but could not say who stopped it: stop the task,
+                    // yet do not invent a typed exit reason.
                     abortReason = FormatStoppedReason(finished.Text);
                     failed = false;
                 }
@@ -939,9 +965,10 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
                     answer = !string.IsNullOrWhiteSpace(finished.Text)
                         ? finished.Text
                         : "(The remote session finished its turn with no text output.)";
+                    exitReason = CollabExitReasons.Agreed;
                 }
 
-                outcomes.Add(new RemoteTurnOutcome(answer, abortReason, failed, outcomeThreadId, outcomeTaskId, outcomeDeliveryId, hasTurnIdentity, outcomeDeferred));
+                outcomes.Add(new RemoteTurnOutcome(answer, abortReason, failed, outcomeThreadId, outcomeTaskId, outcomeDeliveryId, hasTurnIdentity, outcomeDeferred, exitReason));
             }
 
             if (sessionFailure is not null)
@@ -978,7 +1005,8 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
                         tracked.TaskId,
                         tracked.DeliveryId,
                         HasTurnIdentity: true,
-                        Deferred: false));
+                        Deferred: false,
+                        ExitReason: CollabExitReasons.Ambiguous));
                 }
             }
 
@@ -1014,7 +1042,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
             var turn = outcome.HasTurnIdentity ? new CollabTurnRef(outcome.ThreadId, outcome.TaskId, outcome.DeliveryId) : null;
             if (outcome.AbortReason is not null)
             {
-                if (turn is not null) _coordinator.NotifyTurnAborted(ItemId, outcome.AbortReason, failed: outcome.Failed, turn);
+                if (turn is not null) _coordinator.NotifyTurnAborted(ItemId, outcome.AbortReason, failed: outcome.Failed, turn, outcome.ExitReason);
                 else _coordinator.NotifyTurnAborted(ItemId, outcome.AbortReason, failed: outcome.Failed);
             }
             else if (outcome.Deferred)
@@ -1029,7 +1057,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
         }
         if (sessionFailure is not null)
         {
-            _coordinator.NotifySessionAborted(ItemId, sessionFailure, failed: true);
+            _coordinator.NotifySessionAborted(ItemId, sessionFailure, failed: true, exitReason: CollabExitReasons.ProcessExited);
         }
     }
 
@@ -1180,7 +1208,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
         }
         try { _disposeCts.Cancel(); } catch (ObjectDisposedException) { }
         foreach (var id in clear) _coordinator.ClearChildApproval(ItemId, id);
-        _coordinator.NotifySessionAborted(ItemId, reason, failed: true, onlyDeliveryIds);
+        _coordinator.NotifySessionAborted(ItemId, reason, failed: true, onlyDeliveryIds, exitReason: CollabExitReasons.ConnectFailed);
         _closed(this);
     }
 

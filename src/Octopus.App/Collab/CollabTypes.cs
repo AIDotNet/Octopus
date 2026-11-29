@@ -55,6 +55,26 @@ public static class CollabThreadStatusKeys
     };
 }
 
+/// <summary>
+/// Typed reasons a delegated task reached a terminal state, as reported by the surface that saw it. Null means the
+/// path could not say; callers must not infer more than the surface proved.
+/// </summary>
+public static class CollabExitReasons
+{
+    /// <summary>The delegate reported or ended its turn normally.</summary>
+    public const string Agreed = "agreed";
+    /// <summary>A person stopped the delegate (locally or through a scoped collaboration cancel).</summary>
+    public const string CancelledByUser = "cancelled_by_user";
+    /// <summary>The agent's process or session failed or went away mid-task.</summary>
+    public const string ProcessExited = "process_exited";
+    /// <summary>The connection to the other computer was lost.</summary>
+    public const string ConnectFailed = "connect_failed";
+    /// <summary>The delegate replied blocked.</summary>
+    public const string Blocked = "blocked";
+    /// <summary>The result could not be attributed or recovered; a person should check the session.</summary>
+    public const string Ambiguous = "ambiguous_terminal_output";
+}
+
 public sealed class CollabTaskRecord
 {
     public required string TaskId { get; init; }
@@ -77,6 +97,9 @@ public sealed class CollabTaskRecord
     public long UpdatedSeq { get; set; }
 
     public bool IsFinished => Status is CollabTaskStatus.Completed or CollabTaskStatus.Failed or CollabTaskStatus.Cancelled;
+
+    /// <summary>Typed terminal reason (<see cref="CollabExitReasons"/>); null when the path could not say.</summary>
+    public string? ExitReason { get; set; }
 }
 
 public sealed class CollabMessageRecord

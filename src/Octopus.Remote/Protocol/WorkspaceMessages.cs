@@ -165,6 +165,11 @@ public static class RemoteMethods
     /// text limits and snapshot truncation. Requires <see cref="CapabilityAcpGui"/>; older hosts leave it out.
     /// </summary>
     public const string CapabilityCollabRemote = "collab.remote";
+    /// <summary>
+    /// The host sets <see cref="AcpEntryMessage.StopKind"/> on assistant turns, so a mirror can distinguish an ordinary
+    /// end, a manual stop and a lost agent without guessing from display text. Implies <see cref="CapabilityCollabRemote"/>.
+    /// </summary>
+    public const string CapabilityCollabStopReasons = "collab.stopReasons";
     /// <summary>The host exposes branch workspaces (<see cref="WorkspaceOptions"/>, <see cref="WorkspaceCreate"/>, and workspace ids on items).</summary>
     public const string CapabilityWorkspaces = "workspaces";
     /// <summary>The host takes pictures for its sessions (<see cref="FsUpload"/>).</summary>
