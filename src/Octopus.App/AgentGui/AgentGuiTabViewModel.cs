@@ -318,6 +318,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private readonly IItemActivityService? _activity;
     private readonly IAgentAccountService? _accounts;
     private readonly Octopus.Agents.Providers.IAgentBackendResolver? _backends;
+    private string? _launchedAccountDirectory;
     private readonly Func<IWorkspaceCommands?>? _workspaceCommands;
     private readonly ISubagentService? _subagents;
     private readonly IModelDiscovery? _modelDiscovery;
@@ -631,6 +632,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     string ICollabSessionBridge.DisplayTitle => _item.DisplayTitle;
     bool ICollabSessionBridge.IsConnected => _session?.IsConnected == true;
     string? ICollabSessionBridge.CurrentStatusDetail => StatusDetail;
+    string? ICollabSessionBridge.LaunchedAccountDirectory =>
+        _session?.IsConnected == true ? Volatile.Read(ref _launchedAccountDirectory) : null;
     bool ICollabSessionBridge.TracksActiveTurn => true;
     bool ICollabSessionBridge.HasActiveTurn => Volatile.Read(ref _isTurnActive);
     CollabTurnRef? ICollabSessionBridge.ActiveCollabTurn => Volatile.Read(ref _isTurnActive) ? Volatile.Read(ref _activeCollabTurn) : null;
@@ -1649,10 +1652,22 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _ = ConnectAsync();
     }
 
+    private string? CaptureLaunchedAccountDirectory(IReadOnlyDictionary<string, string> environment)
+    {
+        if (_definition.Accounts is not { Mode: AccountModes.EnvDir, Env: { Length: > 0 } envName })
+        {
+            return null;
+        }
+        return environment.TryGetValue(envName, out var directory) && !string.IsNullOrWhiteSpace(directory)
+            ? directory
+            : null;
+    }
+
     /// <summary>Starts or reconnects the underlying ACP child session.</summary>
     public async Task ConnectAsync()
     {
         if (_disposed) return;
+        Interlocked.Exchange(ref _launchedAccountDirectory, null);
         HasStarted = true;
         SetUi(() =>
         {
@@ -1882,6 +1897,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 await CleanupFailedSessionAsync(session, createdHandler).ConfigureAwait(false);
                 return;
             }
+            // Evidence is per successful connection. A reconnect clears it first and writes its own plan; a later
+            // profile edit does not rewrite what the live child process was actually started with.
+            Interlocked.Exchange(ref _launchedAccountDirectory, CaptureLaunchedAccountDirectory(plan.Environment));
 
             // Feed managed provider models immediately into the GUI model picker; otherwise fall back to third-party discovery.
             if (resolvedProvider is not null)

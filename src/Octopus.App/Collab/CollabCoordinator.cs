@@ -1411,6 +1411,15 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                         }
                     }
                 }
+                else if (existingDefinition.Accounts is { Mode: AccountModes.EnvDir, Env: { Length: > 0 } envName }
+                    && !string.IsNullOrWhiteSpace(chosenExistingAccount.Directory))
+                {
+                    var launched = LaunchedAccountDirectory(existingItem, envName);
+                    if (string.IsNullOrWhiteSpace(launched) || !SameDirectory(launched, chosenExistingAccount.Directory))
+                    {
+                        return ToolError($"Session '{existingItem.Id}' was launched with a different configuration directory than account '{chosenExistingAccount.Id}'; the running account cannot be verified. Delegate a new session to use that account.");
+                    }
+                }
             }
             var title = request.Title ?? TruncateTitle(goal);
             var taskId = _ledger.NextId("task");
@@ -4014,6 +4023,24 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             return _sessions.Find(item.Id) is { IsConnected: true };
         }
         return _terminalSessions?.Find(item.Id)?.IsRunning == true;
+    }
+
+    /// <summary>
+    /// The config directory the live connection actually launched with. GUI tabs keep it per successful ACP
+    /// connection; a terminal exposes the spec of its running process. Null means the identity is unknown.
+    /// </summary>
+    private string? LaunchedAccountDirectory(ProjectItem item, string envName)
+    {
+        if (item.Surface == AgentSurface.Gui)
+        {
+            return _sessions.Find(item.Id)?.LaunchedAccountDirectory;
+        }
+        var terminal = _terminalSessions?.Find(item.Id);
+        return terminal is { IsRunning: true }
+            && terminal.Spec.Environment.TryGetValue(envName, out var directory)
+            && !string.IsNullOrWhiteSpace(directory)
+                ? directory
+                : null;
     }
 
     /// <summary>

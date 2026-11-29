@@ -198,6 +198,13 @@ public interface ICollabSessionBridge
     bool IsConnected { get; }
     string? CurrentStatusDetail { get; }
 
+    /// <summary>
+    /// For env-directory accounts: the config directory the live connection actually launched with, captured from
+    /// its effective launch plan at successful start and scoped to that connection/generation. Null when unknown.
+    /// Used only for an internal identity check; never copied into a task, response or other receipt.
+    /// </summary>
+    string? LaunchedAccountDirectory => null;
+
     /// <summary>True when this bridge tracks which turn is currently running (for example, a live ACP GUI tab).</summary>
     bool TracksActiveTurn => false;
 

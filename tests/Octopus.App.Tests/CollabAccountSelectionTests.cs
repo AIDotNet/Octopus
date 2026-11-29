@@ -34,9 +34,14 @@ public sealed class CollabAccountSelectionTests
         public bool IsBusy => false;
         public bool IsConnected => true;
         public string? CurrentStatusDetail => null;
+        public string? LaunchedAccountDirectory { get; init; }
+        public List<string> Prompts { get; } = [];
 
-        public Task<bool> DeliverCollabPromptAsync(string promptText, string? threadId = null, string? taskId = null, CancellationToken cancellationToken = default) =>
-            Task.FromResult(true);
+        public Task<bool> DeliverCollabPromptAsync(string promptText, string? threadId = null, string? taskId = null, CancellationToken cancellationToken = default)
+        {
+            Prompts.Add(promptText);
+            return Task.FromResult(true);
+        }
 
         public string ReadRecentSummary(int maxTurns = 5) => "(fake summary)";
     }
@@ -252,7 +257,7 @@ public sealed class CollabAccountSelectionTests
             Launch = new AgentLaunchOptions { AccountId = "work" },
         };
         projects.AddItem(fixture.Project, worker, activate: false);
-        fixture.Coordinator.RegisterGuiSession(new RecordingBridge(worker.Id, "claude", worker.Title, fixture.Project.Path));
+        fixture.Coordinator.RegisterGuiSession(new RecordingBridge(worker.Id, "claude", worker.Title, fixture.Project.Path) { LaunchedAccountDirectory = fixture.WorkDir });
 
         var own = Body(await fixture.Coordinator.CallToolAsync(
             fixture.Parent.Id,
@@ -356,6 +361,78 @@ public sealed class CollabAccountSelectionTests
     }
 
     [AvaloniaFact, FreshApp]
+    public async Task Running_session_with_a_different_launched_directory_is_refused()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = CreateFixture("octopus-c4-account-warm-mismatch-");
+        var projects = AppHost.Get<IProjectService>();
+        var worker = new ProjectItem
+        {
+            Kind = ProjectItemKind.Agent,
+            AgentId = "claude",
+            Title = "Started with personal",
+            Surface = AgentSurface.Gui,
+            Launch = new AgentLaunchOptions { AccountId = "work" },
+        };
+        projects.AddItem(fixture.Project, worker, activate: false);
+        var bridge = new RecordingBridge(worker.Id, "claude", worker.Title, fixture.Project.Path)
+        {
+            LaunchedAccountDirectory = fixture.DefaultDir,
+        };
+        fixture.Coordinator.RegisterGuiSession(bridge);
+
+        var response = await fixture.Coordinator.CallToolAsync(
+            fixture.Parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = worker.Id, ["goal"] = "Use the saved work identity.", ["account"] = "work" },
+            ct);
+
+        Assert.True(response["isError"]?.GetValue<bool>());
+        Assert.Contains("configuration directory", response["content"]![0]!["text"]!.GetValue<string>(), StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(fixture.Coordinator.GetTasksForItem(fixture.Parent.Id));
+        Assert.Empty(bridge.Prompts);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Running_session_keeps_its_launch_evidence_when_the_profile_changes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = CreateFixture("octopus-c4-account-warm-match-");
+        var projects = AppHost.Get<IProjectService>();
+        var worker = new ProjectItem
+        {
+            Kind = ProjectItemKind.Agent,
+            AgentId = "claude",
+            Title = "Started with work",
+            Surface = AgentSurface.Gui,
+            Launch = new AgentLaunchOptions { AccountId = "work" },
+        };
+        projects.AddItem(fixture.Project, worker, activate: false);
+        var bridge = new RecordingBridge(worker.Id, "claude", worker.Title, fixture.Project.Path)
+        {
+            LaunchedAccountDirectory = fixture.WorkDir,
+        };
+        fixture.Coordinator.RegisterGuiSession(bridge);
+
+        // The profile is edited after the process started; the running process keeps its work directory.
+        var profile = new AgentProfile();
+        profile.Env["CLAUDE_CONFIG_DIR"] = fixture.DefaultDir;
+        AppHost.Get<ISettingsStore>().Current.Agents.Profiles["claude"] = profile;
+
+        var response = await fixture.Coordinator.CallToolAsync(
+            fixture.Parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = worker.Id, ["goal"] = "Keep the original identity.", ["account"] = "work" },
+            ct);
+        var body = Body(response);
+
+        Assert.Null(response["isError"]);
+        Assert.True(body["reused_existing_session"]!.GetValue<bool>());
+        Assert.Equal("work", body["account_id"]!.GetValue<string>());
+        Assert.Single(bridge.Prompts);
+    }
+
+    [AvaloniaFact, FreshApp]
     public async Task Existing_default_session_is_not_claimed_as_todays_preferred_account()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -371,7 +448,7 @@ public sealed class CollabAccountSelectionTests
             Launch = new AgentLaunchOptions(),
         };
         projects.AddItem(fixture.Project, worker, activate: false);
-        fixture.Coordinator.RegisterGuiSession(new RecordingBridge(worker.Id, "claude", worker.Title, fixture.Project.Path));
+        fixture.Coordinator.RegisterGuiSession(new RecordingBridge(worker.Id, "claude", worker.Title, fixture.Project.Path) { LaunchedAccountDirectory = fixture.WorkDir });
 
         // The user changes the profile preference after the session started; that must not rewrite its identity.
         AppHost.Get<ISettingsStore>().Update(s => s.Agents.ProfileOf("claude").DefaultAccountId = "work");
