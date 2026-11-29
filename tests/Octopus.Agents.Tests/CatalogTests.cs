@@ -80,6 +80,40 @@ public class CatalogTests
     }
 
     [Fact]
+    public void Cli_mcp_routes_are_declared_only_where_a_private_mechanism_exists()
+    {
+        Assert.Equal(AgentCliMcpModes.ClaudeConfig, Builtins.Get("claude").CliMcp?.Mode);
+        Assert.Equal(AgentCliMcpModes.CodexConfig, Builtins.Get("codex").CliMcp?.Mode);
+
+        var gemini = Builtins.Get("gemini").CliMcp;
+        var agy = Builtins.Get("agy").CliMcp;
+        Assert.NotNull(gemini);
+        Assert.NotNull(agy);
+        Assert.False(AgentCliMcpModes.IsSupported(gemini!.Mode));
+        Assert.False(AgentCliMcpModes.IsSupported(agy!.Mode));
+        Assert.False(string.IsNullOrWhiteSpace(gemini.Note));
+        Assert.False(string.IsNullOrWhiteSpace(agy.Note));
+
+        var json = JsonSerializer.Serialize(Builtins.Get("claude"), AgentJsonContext.Default.AgentDefinition);
+        var back = JsonSerializer.Deserialize(json, AgentJsonContext.Default.AgentDefinition)!;
+        Assert.Equal(AgentCliMcpModes.ClaudeConfig, back.CliMcp?.Mode);
+        Assert.False(string.IsNullOrWhiteSpace(back.CliMcp?.Note));
+    }
+
+    [Fact]
+    public void Every_declared_cli_mcp_route_is_known_or_explained()
+    {
+        foreach (var definition in Builtins.All.Definitions.Where(d => d.CliMcp is not null))
+        {
+            if (AgentCliMcpModes.IsSupported(definition.CliMcp!.Mode))
+            {
+                continue;
+            }
+            Assert.False(string.IsNullOrWhiteSpace(definition.CliMcp.Note), definition.Id);
+        }
+    }
+
+    [Fact]
     public void Round_trip_through_the_json_context()
     {
         var claude = Builtins.Get("claude");

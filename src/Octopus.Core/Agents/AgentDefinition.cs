@@ -27,6 +27,8 @@ public sealed class AgentDefinition
     public AgentProviderCapability? ProviderSupport { get; set; }
     /// <summary>How this agent runs via the Agent Client Protocol (ACP) for GUI mode; null when unsupported (terminal only).</summary>
     public AgentAcpDefinition? Acp { get; set; }
+    /// <summary>How this CLI accepts a private per-session MCP server; null when it has no such route.</summary>
+    public AgentCliMcpCapability? CliMcp { get; set; }
     /// <summary>Probe name to the fixed query Octopus may run with the agent's executable; null when there are none.</summary>
     public Dictionary<string, AgentProbe>? Probes { get; set; }
 
