@@ -83,6 +83,8 @@ public sealed class DelegatedWorktreeAuditTests
         return r.StandardOutput;
     }
 
+    private static void Log(string line) => TestContext.Current.TestOutputHelper?.WriteLine(line);
+
     private static (string Root, string Repo) CreateGitRepo(string name = "AuditDemo")
     {
         var root = Directory.CreateTempSubdirectory("octopus-audit-test-").FullName;
@@ -411,6 +413,93 @@ public sealed class DelegatedWorktreeAuditTests
             Assert.Equal(0, summary.RemovedCount);
             Assert.True(Directory.Exists(originalPath));
             Assert.True(Directory.Exists(movedPath));
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Scheduled_cleanup_retains_a_registered_replacement_at_a_stale_delegated_path()
+    {
+        if (FindGit() is null) return;
+        var (root, repo) = CreateGitRepo();
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(repo, "AuditDemo");
+            var parent = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Main", Surface = AgentSurface.Gui };
+            projects.AddItem(project, parent);
+            var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
+            AppHost.Get<FakeAcpSessionFactory>().ConfigureNext = session =>
+            {
+                session.PromptHandler = async (_, _, _, token) =>
+                {
+                    await Task.Delay(Timeout.Infinite, token);
+                    return new Octopus.Acp.Protocol.AcpPromptResult { StopReason = "cancelled" };
+                };
+            };
+
+            var result = await coordinator.CallToolAsync(parent.Id, "delegate_task", new System.Text.Json.Nodes.JsonObject
+            {
+                ["target"] = "codex",
+                ["goal"] = "Edit",
+                ["isolation"] = "worktree",
+                ["surface"] = "gui",
+            }, TestContext.Current.CancellationToken);
+            Assert.Null(result["isError"]);
+            var body = System.Text.Json.Nodes.JsonNode.Parse(result["content"]![0]!["text"]!.GetValue<string>())!.AsObject();
+            var childId = body["session_id"]!.GetValue<string>();
+            var workspace = Assert.Single(project.Workspaces);
+            Assert.True(workspace.IsDelegated);
+
+            var moved = Path.Combine(root, "real-delegated-moved");
+            Git(repo, "worktree", "move", workspace.Path, moved);
+            Git(repo, "worktree", "add", "-qb", "user/replacement", workspace.Path, "main");
+            Assert.Equal(workspace.Branch, GitOutput(moved, "branch", "--show-current").Trim());
+            Assert.Equal("user/replacement", GitOutput(workspace.Path, "branch", "--show-current").Trim());
+            Assert.Equal(workspace.Id, Assert.Single(project.Workspaces).Id);
+
+            coordinator.NotifyTurnCompleted(childId, "Done.");
+            for (var i = 0; i < 100 && coordinator.LastWorktreeAudit is null; i++)
+                await Task.Delay(25, TestContext.Current.CancellationToken);
+            Assert.NotNull(coordinator.LastWorktreeAudit);
+            await coordinator.LastWorktreeAudit!;
+            projects.RemoveItem(childId);
+
+            using var cleanup = CreateAuditService();
+            var audit = await cleanup.AuditDelegatedWorktreeAsync(project, workspace.Path, workspace.Branch);
+            Assert.True(audit.IsUncertain);
+            Assert.Equal("identity_mismatch", audit.Reason);
+            var registered = Assert.Single(project.Workspaces);
+            Assert.Equal(workspace.Id, registered.Id);
+            Assert.Equal(workspace.Branch, registered.Branch);
+            Assert.True(registered.IsDelegated);
+
+            AppHost.Get<ISettingsStore>().Update(s =>
+            {
+                s.WorkspaceCleanup.DeleteMerged = false;
+                s.WorkspaceCleanup.DeleteUnchanged = true;
+                s.WorkspaceCleanup.DeleteInactive = false;
+                s.WorkspaceCleanup.UnchangedGraceHours = 0;
+                s.WorkspaceCleanup.FetchBeforeCheck = false;
+            });
+
+            var candidate = Assert.Single(await cleanup.InspectAllAsync(false));
+            var pass = await cleanup.RunAutoCleanupAsync(isAutomatic: true);
+            var replacementExists = Directory.Exists(workspace.Path);
+            var movedExists = Directory.Exists(moved);
+            var registeredAfter = project.Workspaces.Any(w => w.Id == workspace.Id);
+            Log($"registered branch={registered.Branch}; observed branch=user/replacement; settle state={audit.State}/{audit.Reason}");
+            Log($"eligible={candidate.CanAutoClean}; protections={candidate.Protections}; removed={pass.RemovedCount}; replacement exists={replacementExists}; moved exists={movedExists}; registered after={registeredAfter}");
+
+            Assert.False(candidate.CanAutoClean);
+            Assert.True(candidate.Protections.HasFlag(WorkspaceProtectionReason.DelegatedWorktreeIdentityMismatch));
+            Assert.Equal(0, pass.RemovedCount);
+            Assert.True(replacementExists);
+            Assert.True(movedExists);
+            Assert.True(registeredAfter);
         }
         finally
         {

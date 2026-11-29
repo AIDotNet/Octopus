@@ -359,6 +359,13 @@ public sealed class WorkspaceCleanupService : IWorkspaceCleanupService
         {
             protections |= WorkspaceProtectionReason.GitStatusUnavailable;
         }
+        // A registered delegated path may now hold unrelated work (for example after a manual worktree move and a new
+        // branch at the old path). Retain it unless the observed repository, linked worktree and branch still match.
+        if (workspace.IsDelegated
+            && !await DelegatedRegistrationMatchesAsync(repoRoot, workspace, cancellationToken).ConfigureAwait(false))
+        {
+            protections |= WorkspaceProtectionReason.DelegatedWorktreeIdentityMismatch;
+        }
         if (probe.HasUncommittedChanges)
         {
             protections |= WorkspaceProtectionReason.UncommittedChanges;
@@ -611,6 +618,23 @@ public sealed class WorkspaceCleanupService : IWorkspaceCleanupService
             candidate.MatchedReasons,
             candidate.Protections,
             reason);
+    }
+
+    private async Task<bool> DelegatedRegistrationMatchesAsync(
+        string repoRoot,
+        ProjectWorkspace workspace,
+        CancellationToken cancellationToken)
+    {
+        if (!Directory.Exists(workspace.Path)) return false;
+
+        // Membership in this repository's linked-worktree list proves the observed repository and worktree; the
+        // branch check then proves the registration still names the work submitted for this delegated path.
+        var worktrees = await _git.GetWorktreesAsync(repoRoot, cancellationToken).ConfigureAwait(false);
+        var match = worktrees.FirstOrDefault(w =>
+            !w.IsMain && !w.IsBare && !w.IsPrunable && SamePath(w.Path, workspace.Path));
+        if (match is null) return false;
+        if (string.IsNullOrWhiteSpace(match.Branch) || string.IsNullOrWhiteSpace(workspace.Branch)) return false;
+        return string.Equals(match.Branch, workspace.Branch, StringComparison.Ordinal);
     }
 
     private static bool SamePath(string? left, string? right)

@@ -30,6 +30,11 @@ public enum WorkspaceProtectionReason
     /// It is retained even in repositories without a remote, where the ordinary unpushed check cannot see the work.
     /// </summary>
     DelegatedWorkUnmerged = 1 << 7,
+    /// <summary>
+    /// The delegated workspace registration no longer matches the worktree at its path (different repository, missing
+    /// linked worktree, or different branch). The path may now hold unrelated user work, so cleanup must retain it.
+    /// </summary>
+    DelegatedWorktreeIdentityMismatch = 1 << 8,
 }
 
 /// <summary>Evaluation snapshot of one branch workspace for manual inspection or automatic cleanup.</summary>
