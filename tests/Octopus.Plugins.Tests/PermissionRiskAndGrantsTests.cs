@@ -250,6 +250,53 @@ public sealed class PermissionRiskAndGrantsTests
     }
 
     [Fact]
+    public void Builtin_individual_consent_after_scope_growth_keeps_every_sibling_refusal()
+    {
+        var v1 = ParseVersion("1.0.0", """
+            "permissions": {
+              "fs": {
+                "external": [
+                  { "path": "~/alpha/**", "access": "read", "reason": "Alpha" },
+                  { "path": "~/beta/**", "access": "read", "reason": "Beta" }
+                ]
+              }
+            }
+            """);
+        var record = new PluginRecord { Enabled = true, Source = PluginSource.Builtin, Version = v1.Version };
+        foreach (var row in v1.Permissions.Requests)
+        {
+            PluginGrants.SetGrant(record, v1, row, granted: false, PluginSource.Builtin);
+        }
+        Assert.Contains("fs.external", record.Denied);
+
+        var v2 = ParseVersion("2.0.0", """
+            "permissions": {
+              "fs": {
+                "external": [
+                  { "path": "~/alpha/**", "access": "read", "reason": "Alpha" },
+                  { "path": "~/beta/**", "access": "read", "reason": "Beta" },
+                  { "path": "~/gamma/**", "access": "read", "reason": "Gamma" }
+                ]
+              }
+            }
+            """);
+        var byPath = v2.Permissions.Requests.ToDictionary(r => r.Details[0]);
+
+        // The key-wide refusal still covers the newly declared row.
+        var before = new PluginGrants(v2, record, builtin: true, PluginSource.Builtin);
+        Assert.All(byPath.Values, r => Assert.True(before.IsDenied(r)));
+
+        // Switching one row back on converts the refusal to per-row consent and must not release its siblings.
+        PluginGrants.SetGrant(record, v2, byPath["~/alpha/**"], granted: true, PluginSource.Builtin);
+
+        var after = new PluginGrants(v2, record, builtin: true, PluginSource.Builtin);
+        Assert.False(after.IsDenied(byPath["~/alpha/**"]));
+        Assert.True(after.IsGranted(byPath["~/alpha/**"]));
+        Assert.True(after.IsDenied(byPath["~/beta/**"]));
+        Assert.True(after.IsDenied(byPath["~/gamma/**"]));
+    }
+
+    [Fact]
     public void Upgrade_plan_preserves_key_level_denial_when_the_declared_scope_changes()
     {
         var v1 = ParseVersion("1.0.0", """

@@ -512,8 +512,9 @@ public sealed class PluginGrants
     private static void MaterializeLegacyDeniedForKey(PluginRecord record, PluginManifest? manifest, string key)
     {
         if (!record.Denied.Contains(key, StringComparer.Ordinal)) return;
-        var hasScopedDeniedForKey = record.ScopedDenied.Any(d => d is not null && string.Equals(d.Key, key, StringComparison.Ordinal));
-        if (!hasScopedDeniedForKey && manifest is not null)
+        // Converting a key-wide refusal to per-row consent must keep every currently declared row refused,
+        // including rows added since the refusal was recorded.
+        if (manifest is not null)
         {
             foreach (var declared in manifest.Permissions.Requests.Where(r => r.Key == key))
             {
