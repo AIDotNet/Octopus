@@ -1461,6 +1461,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 ["thread_id"] = sent.Thread?.ThreadId ?? threadId,
                 ["reused_existing_session"] = true,
                 ["status"] = currentStatus.ToString().ToLowerInvariant(),
+                // Strict confinement is never substantiated here; this receipt is a best-effort delegation.
+                ["isolation_enforced"] = false,
             });
         }
 
@@ -1545,6 +1547,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 ["title"] = dup.Title,
                 ["status"] = dup.Status.ToString().ToLowerInvariant(),
                 ["deduplicated"] = true,
+                ["isolation_enforced"] = false,
                 ["note"] = "An identical task is already running on this agent; wait for it with await_events or cancel it with cancel_task before re-delegating.",
             });
         }
@@ -1730,6 +1733,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             ["isolation"] = isolationKey,
             ["working_directory"] = targetCwd,
             ["status"] = "running",
+            // Spawned worktree/read_only/shared work is best-effort; strict confinement is refused before this point.
+            ["isolation_enforced"] = false,
         };
         if (worktreeBranch is not null) response["worktree_branch"] = worktreeBranch;
         if (worktreeNote is not null) response["note"] = worktreeNote;
@@ -2939,6 +2944,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             ["host"] = hostName,
             ["working_directory"] = project.Path,
             ["status"] = followed ? "running" : "failed",
+            // The host cannot enforce confinement over the wire; this is a best-effort remote delegation.
+            ["isolation_enforced"] = false,
         };
         if (requestedIsolation is null && _settings.Current.Agents.Collab.DefaultIsolation != CollabIsolationMode.Shared)
         {

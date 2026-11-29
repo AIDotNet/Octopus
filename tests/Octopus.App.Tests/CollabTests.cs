@@ -889,6 +889,69 @@ public sealed class CollabTests
     }
 
     [AvaloniaFact, FreshApp]
+    public async Task Delegate_receipts_report_best_effort_isolation_for_spawned_reused_and_duplicate_targets()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (parent, _, coordinator, dir) = await SetUpParentAsync("octopus-collab-enforced-");
+        HoldDelegatedGuiTurnsInFlight();
+
+        var spawned = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = "codex",
+            ["title"] = "Best effort",
+            ["goal"] = "Edit the auth module.",
+            ["surface"] = "gui",
+        }, ct));
+        Assert.False(spawned["isolation_enforced"]!.GetValue<bool>());
+        Assert.Equal("shared", spawned["isolation"]!.GetValue<string>());
+
+        var duplicate = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = "codex",
+            ["title"] = "Best effort",
+            ["goal"] = "Edit the auth module.",
+            ["surface"] = "gui",
+        }, ct));
+        Assert.True(duplicate["deduplicated"]!.GetValue<bool>());
+        Assert.False(duplicate["isolation_enforced"]!.GetValue<bool>());
+
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.FindProjectOf(parent.Id)!;
+        var peer = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Peer Codex", Surface = AgentSurface.Gui };
+        projects.AddItem(project, peer, activate: false);
+        coordinator.RegisterGuiSession(new FakeGuiBridge(peer.Id, "codex", peer.Title, dir));
+
+        var existing = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = peer.Id,
+            ["goal"] = "Review the diff.",
+            ["surface"] = "gui",
+        }, ct));
+        Assert.True(existing["reused_existing_session"]!.GetValue<bool>());
+        Assert.False(existing["isolation_enforced"]!.GetValue<bool>());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Remote_delegate_receipt_reports_best_effort_isolation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, _, remote, host) = await SetUpRemoteAsync("octopus-collab-remote-enforced-");
+        using var _ = coordinator;
+
+        var receipt = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = "codex",
+            ["title"] = "Remote best effort",
+            ["goal"] = "Run the integration suite.",
+            ["project_id"] = remote.Id,
+        }, ct));
+
+        Assert.Equal("shared", receipt["isolation"]!.GetValue<string>());
+        Assert.False(receipt["isolation_enforced"]!.GetValue<bool>());
+        Assert.Single(host.Created);
+    }
+
+    [AvaloniaFact, FreshApp]
     public async Task Delegating_spawns_nested_child_under_parent_in_sidebar_with_default_shared_and_override_isolation()
     {
         var ct = TestContext.Current.CancellationToken;
