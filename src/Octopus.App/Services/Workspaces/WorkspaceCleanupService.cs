@@ -388,6 +388,17 @@ public sealed class WorkspaceCleanupService : IWorkspaceCleanupService
             protections |= WorkspaceProtectionReason.UnpushedCommits;
         }
 
+        // A delegated worktree may live in a repository without a remote, where the ordinary unpushed check cannot see
+        // its commits. Keep unmerged or unresolved work until the user handles it explicitly.
+        if (workspace.IsDelegated
+            && (string.IsNullOrWhiteSpace(probe.HeadHash)
+                || string.IsNullOrWhiteSpace(probe.DefaultRef)
+                || probe.CommitsAheadOfDefault > 0
+                || probe.UnpushedCommitCount > 0))
+        {
+            protections |= WorkspaceProtectionReason.DelegatedWorkUnmerged;
+        }
+
         var isUnchanged = !isDefaultBranch
             && !probe.StatusUnavailable
             && !probe.HasUncommittedChanges
@@ -468,39 +479,87 @@ public sealed class WorkspaceCleanupService : IWorkspaceCleanupService
             return Retained("not_a_worktree", uncertain: true, path: fullPath);
         }
 
+        // A stale path can now hold a different worktree. Require the requested branch to match the worktree Git
+        // actually reports before this audit touches any registration or retention state.
+        var observedBranch = string.IsNullOrWhiteSpace(match.Branch) ? null : match.Branch.Trim();
+        var requestedBranch = string.IsNullOrWhiteSpace(branch) ? null : branch.Trim();
+        if (observedBranch is null)
+        {
+            return Retained("branch_unavailable", uncertain: true, path: fullPath);
+        }
+        if (requestedBranch is not null && !string.Equals(requestedBranch, observedBranch, StringComparison.Ordinal))
+        {
+            return Retained("identity_mismatch", uncertain: true, path: fullPath);
+        }
+
         var existing = await RunOnUiAsync(() =>
             project.Workspaces.FirstOrDefault(w => SamePath(w.Path, fullPath))).ConfigureAwait(false);
+        if (existing is not null
+            && !string.IsNullOrWhiteSpace(existing.Branch)
+            && !string.Equals(existing.Branch, observedBranch, StringComparison.Ordinal))
+        {
+            return Retained("identity_mismatch", uncertain: true, workspaceId: existing.Id, path: fullPath);
+        }
+
+        async Task MarkDelegatedAsync(ProjectWorkspace workspace)
+        {
+            if (workspace.IsDelegated) return;
+            workspace.IsDelegated = true;
+            await RunOnUiAsync(() =>
+            {
+                _projects.UpdateWorkspace(project, workspace);
+                return true;
+            }).ConfigureAwait(false);
+        }
+
+        // Probe before registration. An unregistered path is adopted only after Git confirms a usable HEAD, so a stale
+        // or unknown worktree never enters the cleanup inventory.
+        var status = await _git.GetStatusAsync(fullPath, cancellationToken).ConfigureAwait(false);
+        if (status is null)
+        {
+            if (existing is not null) await MarkDelegatedAsync(existing).ConfigureAwait(false);
+            return Retained("status_unavailable", uncertain: true, workspaceId: existing?.Id, path: fullPath);
+        }
+
+        var probe = await _git.ProbeWorkspaceCleanupAsync(
+            repoRoot, fullPath, existing?.BaseRef, cancellationToken, allowObjectWrites: false).ConfigureAwait(false);
+        if (probe.StatusUnavailable)
+        {
+            if (existing is not null) await MarkDelegatedAsync(existing).ConfigureAwait(false);
+            return Retained("status_unavailable", uncertain: true, workspaceId: existing?.Id, path: fullPath);
+        }
+        if (string.IsNullOrWhiteSpace(status.Head) || string.IsNullOrWhiteSpace(probe.HeadHash))
+        {
+            if (existing is not null) await MarkDelegatedAsync(existing).ConfigureAwait(false);
+            return Retained("head_unavailable", uncertain: true, workspaceId: existing?.Id, path: fullPath);
+        }
+        if (string.IsNullOrWhiteSpace(probe.DefaultRef))
+        {
+            if (existing is not null) await MarkDelegatedAsync(existing).ConfigureAwait(false);
+            return Retained("default_ref_unavailable", uncertain: true, workspaceId: existing?.Id, path: fullPath);
+        }
+
         var registered = false;
         var workspace = existing;
         if (workspace is null)
         {
             var now = _time.GetUtcNow();
-            var effectiveBranch = branch ?? match.Branch;
             workspace = new ProjectWorkspace
             {
-                Name = string.IsNullOrWhiteSpace(effectiveBranch) ? Path.GetFileName(fullPath.TrimEnd('/', '\\')) : effectiveBranch,
-                Branch = effectiveBranch ?? "",
+                Name = observedBranch,
+                Branch = observedBranch,
                 Path = fullPath,
                 InitialHead = match.Head,
+                IsDelegated = true,
                 CreatedAt = now,
                 LastActivityAt = now,
             };
-            await RunOnUiAsync(() => _projects.AddWorkspace(project, workspace)).ConfigureAwait(false);
+            workspace = await RunOnUiAsync(() => _projects.AddWorkspace(project, workspace)).ConfigureAwait(false);
             registered = true;
         }
-
-        var status = await _git.GetStatusAsync(fullPath, cancellationToken).ConfigureAwait(false);
-        if (status is null)
+        if (!workspace.IsDelegated)
         {
-            return Retained("status_unavailable", uncertain: true, registered: registered,
-                workspaceId: workspace.Id, path: fullPath);
-        }
-
-        var probe = await _git.ProbeWorkspaceCleanupAsync(repoRoot, fullPath, workspace.BaseRef, cancellationToken).ConfigureAwait(false);
-        if (probe.StatusUnavailable)
-        {
-            return Retained("status_unavailable", uncertain: true, registered: registered,
-                workspaceId: workspace.Id, path: fullPath);
+            await MarkDelegatedAsync(workspace).ConfigureAwait(false);
         }
 
         var untrackedCount = status.Changes.Count(c => c.Kind == GitChangeKind.Untracked);

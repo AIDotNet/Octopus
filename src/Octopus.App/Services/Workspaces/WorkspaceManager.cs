@@ -163,6 +163,7 @@ public sealed class WorkspaceManager(
                         Task = ws.Task,
                         IsCollapsed = ws.IsCollapsed,
                         IsPinned = ws.IsPinned,
+                        IsDelegated = ws.IsDelegated,
                         InitialHead = ws.InitialHead,
                         LastActivityAt = ws.LastActivityAt,
                         CreatedAt = ws.CreatedAt,

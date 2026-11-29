@@ -25,6 +25,11 @@ public enum WorkspaceProtectionReason
     GitStatusUnavailable = 1 << 5,
     /// <summary>Workspace was recently created/active; blocks automatic removal under the Unchanged rule only.</summary>
     GracePeriod = 1 << 6,
+    /// <summary>
+    /// A delegated worktree still has unmerged/unpushed commits, an unresolved HEAD, or no resolvable default ref.
+    /// It is retained even in repositories without a remote, where the ordinary unpushed check cannot see the work.
+    /// </summary>
+    DelegatedWorkUnmerged = 1 << 7,
 }
 
 /// <summary>Evaluation snapshot of one branch workspace for manual inspection or automatic cleanup.</summary>

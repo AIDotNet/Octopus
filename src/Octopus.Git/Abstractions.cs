@@ -240,7 +240,8 @@ public interface IGitService
         string repositoryRoot,
         string worktreePath,
         string? baseRef = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        bool allowObjectWrites = true);
 
     /// <summary>Detects any in-progress merge, rebase, or cherry-pick operation and all unmerged paths (works in linked worktrees too).</summary>
     Task<GitOperationState> GetOperationStateAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>

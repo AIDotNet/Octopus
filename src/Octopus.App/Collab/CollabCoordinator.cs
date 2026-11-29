@@ -279,6 +279,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         _tools = new CollabToolRegistry(tools ?? CollabToolRegistry.BuiltIn);
         _policy = policy ?? new DefaultCollabPolicy(settings);
         _ledger = new CollabLedger(store);
+        // Subscribe before Restore: restart cancellation settles restored tasks while the ledger is being loaded.
+        _ledger.TaskSettled += OnTaskSettled;
         _ledger.Restore();
 
         // First match wins: another computer's project, then a GUI tab here, then a terminal here.
@@ -307,7 +309,6 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         _projects.Changed += OnProjectsChanged;
         _activity?.Changed += OnActivityChanged;
         _budgetGuard?.Tripped += OnBudgetTripped;
-        _ledger.TaskSettled += OnTaskSettled;
     }
 
     private void OnBudgetTripped(object? sender, Octopus.Core.Usage.UsageBudgetStatus status)
@@ -1622,6 +1623,14 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                         targetWorkspaceId = ws.Id;
                         targetCwd = ws.Path;
                         worktreeBranch = ws.Branch;
+                        // Mark at creation: even if the settle audit never runs (restart, git failure), scheduled
+                        // cleanup must keep unmerged or unresolved work in a delegated worktree.
+                        await InvokeOnUiAsync(() =>
+                        {
+                            if (ws.IsDelegated) return;
+                            ws.IsDelegated = true;
+                            _projects.UpdateWorkspace(callerProject, ws);
+                        }).ConfigureAwait(false);
                     }
                     else
                     {
