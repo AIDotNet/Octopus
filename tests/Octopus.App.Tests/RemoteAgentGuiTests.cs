@@ -274,6 +274,29 @@ public class RemoteAgentGuiTests
             Assert.Contains("\"deliveryId\":\"dlv-wire-1\"", wire, StringComparison.Ordinal);
         }
 
+        // A reporting tool attaches its typed result to the turn: it reaches the next snapshot beside the correlation.
+        var completed = vm.Timeline.OfType<AssistantTurnItem>().Last();
+        completed.StructuredResult = new AcpStructuredResultMessage
+        {
+            Outcome = "agreed",
+            Summary = "built and checked",
+            Artifacts = ["opaque://artifact-1"],
+            ModifiedFiles = ["src/App.cs"],
+            DeliveryId = "dlv-wire-1",
+            ExitReason = "agreed",
+        };
+        await Task.Delay(200);
+        Frames.Pump();
+        using (var attachment = await Wait(host.Workspace.AttachConversationAsync(item.Id, _ => { })))
+        {
+            var wire = Wire(LastAnswer(attachment));
+            Assert.Contains("\"structuredResult\":{", wire, StringComparison.Ordinal);
+            Assert.Contains("\"outcome\":\"agreed\"", wire, StringComparison.Ordinal);
+            Assert.Contains("\"artifacts\":[\"opaque://artifact-1\"]", wire, StringComparison.Ordinal);
+            Assert.Contains("\"modifiedFiles\":[\"src/App.cs\"]", wire, StringComparison.Ordinal);
+            Assert.Contains("\"deliveryId\":\"dlv-wire-1\"", wire, StringComparison.Ordinal);
+        }
+
         vm.CancelGraceTimeout = TimeSpan.FromMilliseconds(80);
         await host.Workspace.PromptAsync(new AcpPromptMessage { ItemId = item.Id, Text = "manual stop", CollabDeliveryId = "dlv-wire-2" });
         await Wait(secondStarted.Task);

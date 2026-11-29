@@ -164,6 +164,7 @@ public sealed class HelloMessage
 [JsonSerializable(typeof(AcpUpdateMessage))]
 [JsonSerializable(typeof(AcpEntryMessage))]
 [JsonSerializable(typeof(AcpCollabCorrelationMessage))]
+[JsonSerializable(typeof(AcpStructuredResultMessage))]
 [JsonSerializable(typeof(AcpBlockMessage))]
 [JsonSerializable(typeof(List<AcpBlockMessage>))]
 [JsonSerializable(typeof(AcpImageMessage))]

@@ -400,8 +400,17 @@ internal sealed class CollabLedger : IDisposable
     {
         var wasFinished = task.IsFinished;
         task.Status = status;
-        if (!task.IsFinished) task.ExitReason = null;
-        else if (exitReason is not null) task.ExitReason = exitReason;
+        if (!task.IsFinished)
+        {
+            task.ExitReason = null;
+            task.Outcome = null;
+            task.Artifacts.Clear();
+            task.ModifiedFiles.Clear();
+        }
+        else if (exitReason is not null)
+        {
+            task.ExitReason = exitReason;
+        }
         // The retirement handoff must outlive the cancellation it triggers: a successor terminal link may still
         // accept work queued for the retired one. Only a transition back out of a terminal state ends the window.
         if (wasFinished && !task.IsFinished)
@@ -1594,6 +1603,9 @@ internal sealed class CollabLedger : IDisposable
                 Activity = t.LatestActivity,
                 Result = t.ResultSummary,
                 ExitReason = t.ExitReason,
+                Outcome = t.Outcome,
+                Artifacts = t.Artifacts.Count > 0 ? [.. t.Artifacts] : null,
+                ModifiedFiles = t.ModifiedFiles.Count > 0 ? [.. t.ModifiedFiles] : null,
                 Created = t.CreatedAt,
                 Completed = t.CompletedAt,
                 Seq = t.UpdatedSeq,
@@ -1655,6 +1667,9 @@ internal sealed class CollabLedger : IDisposable
                 LatestActivity = t.Activity,
                 ResultSummary = t.Result,
                 ExitReason = t.ExitReason,
+                Outcome = t.Outcome,
+                Artifacts = t.Artifacts is { Count: > 0 } artifacts ? [.. artifacts] : [],
+                ModifiedFiles = t.ModifiedFiles is { Count: > 0 } modified ? [.. modified] : [],
                 CreatedAt = t.Created ?? DateTimeOffset.UtcNow,
                 CompletedAt = t.Completed,
                 UpdatedSeq = t.Seq,

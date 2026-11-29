@@ -55,6 +55,55 @@ public static class CollabThreadStatusKeys
     };
 }
 
+/// <summary>The typed reply vocabulary (PRIM-03) and its mapping to the legacy thread status.</summary>
+public static class CollabResults
+{
+    public const string Agreed = "agreed";
+    public const string Continue = "continue";
+    public const string Blocked = "blocked";
+    public const string NeedsInput = "needs_input";
+    /// <summary>A turn ended without reply_thread: attributed, but not a definite outcome.</summary>
+    public const string TentativeImplicitReport = "tentative_implicit_report";
+    /// <summary>A PTY finished without a typed result: screen text cannot prove the task outcome.</summary>
+    public const string AmbiguousTerminalOutput = "ambiguous_terminal_output";
+
+    public static string? NormalizeOutcome(string? value)
+    {
+        var key = value?.Trim().ToLowerInvariant();
+        return key is Agreed or Continue or Blocked or NeedsInput ? key : null;
+    }
+
+    public static string? NormalizeStatus(string? value)
+    {
+        var key = value?.Trim().ToLowerInvariant();
+        return key is Continue or Agreed or Blocked ? key : null;
+    }
+
+    public static string? OutcomeFromStatus(string status) => status switch
+    {
+        Agreed => Agreed,
+        Blocked => Blocked,
+        _ => Continue,
+    };
+
+    /// <summary><c>needs_input</c> keeps the thread open, so it uses the legacy <c>continue</c> status.</summary>
+    public static string? StatusFromOutcome(string? outcome) => outcome switch
+    {
+        Agreed => Agreed,
+        Blocked => Blocked,
+        _ => Continue,
+    };
+
+    /// <summary>A terminal reason only when the report ends this attempt; <c>continue</c> keeps it open.</summary>
+    public static string? ExitReasonForOutcome(string? outcome) => outcome switch
+    {
+        Agreed => Agreed,
+        Blocked => Blocked,
+        NeedsInput => NeedsInput,
+        _ => null,
+    };
+}
+
 /// <summary>
 /// Typed reasons a delegated task reached a terminal state, as reported by the surface that saw it. Null means the
 /// path could not say; callers must not infer more than the surface proved.
@@ -100,6 +149,15 @@ public sealed class CollabTaskRecord
 
     /// <summary>Typed terminal reason (<see cref="CollabExitReasons"/>); null when the path could not say.</summary>
     public string? ExitReason { get; set; }
+
+    /// <summary>The typed outcome of the latest report (<see cref="CollabResults"/>); null when unreported.</summary>
+    public string? Outcome { get; set; }
+
+    /// <summary>Opaque references reported by the delegate (stored as sent; never opened by the host).</summary>
+    public List<string> Artifacts { get; set; } = [];
+
+    /// <summary>Files the delegate said it changed (stored as sent; never opened by the host).</summary>
+    public List<string> ModifiedFiles { get; set; } = [];
 }
 
 public sealed class CollabMessageRecord

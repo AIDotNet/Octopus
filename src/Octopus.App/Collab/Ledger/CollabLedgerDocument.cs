@@ -36,6 +36,9 @@ internal sealed class CollabTaskDocument
     [JsonPropertyName("result")] public string? Result { get; set; }
     /// <summary>Typed terminal reason; absent in documents written before it existed.</summary>
     [JsonPropertyName("exit_reason")] public string? ExitReason { get; set; }
+    [JsonPropertyName("outcome")] public string? Outcome { get; set; }
+    [JsonPropertyName("artifacts")] public List<string>? Artifacts { get; set; }
+    [JsonPropertyName("modified_files")] public List<string>? ModifiedFiles { get; set; }
     [JsonPropertyName("created")] public DateTimeOffset? Created { get; set; }
     [JsonPropertyName("completed")] public DateTimeOffset? Completed { get; set; }
     [JsonPropertyName("seq")] public long Seq { get; set; }

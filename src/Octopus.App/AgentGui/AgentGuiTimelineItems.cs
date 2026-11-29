@@ -3266,6 +3266,20 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     /// <summary>Structured collaboration attribution preserved for remote mirrors independently of display text or snapshot truncation.</summary>
     public Octopus.Remote.Protocol.AcpCollabCorrelationMessage? CollabCorrelation { get; set; }
 
+    private Octopus.Remote.Protocol.AcpStructuredResultMessage? _structuredResult;
+
+    /// <summary>Typed result a reporting tool attached to this turn; setting it sends that result to remote mirrors.</summary>
+    public Octopus.Remote.Protocol.AcpStructuredResultMessage? StructuredResult
+    {
+        get => _structuredResult;
+        set
+        {
+            if (ReferenceEquals(_structuredResult, value)) return;
+            _structuredResult = value;
+            OnPropertyChanged();
+        }
+    }
+
     /// <summary>Tells remote mirrors whether this turn is still waiting on child delegations.</summary>
     public void SetCollabDeferred(bool deferred)
     {

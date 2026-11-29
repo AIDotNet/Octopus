@@ -224,6 +224,29 @@ public sealed class AcpEntryMessage
     public AcpQuestionMessage? Question { get; set; }
     /// <summary>Optional structured collaboration attribution preserved across display text or snapshot truncation; null for ordinary turns or older hosts.</summary>
     public AcpCollabCorrelationMessage? Collab { get; set; }
+    /// <summary>Optional typed result of the delivery; null for ordinary turns, older hosts, or unconfirmed output.</summary>
+    public AcpStructuredResultMessage? StructuredResult { get; set; }
+}
+
+/// <summary>
+/// Optional typed result of a collaboration delivery, carried beside <see cref="AcpEntryMessage.Collab"/>.
+/// It is the peer face of the local <c>structured_result</c> contract: references stay opaque, and an absent outcome
+/// means the surface could not confirm one (for example unconfirmed PTY output) rather than success.
+/// </summary>
+public sealed class AcpStructuredResultMessage
+{
+    /// <summary><c>agreed</c>, <c>continue</c>, <c>blocked</c>, <c>needs_input</c>, or a report outcome such as <c>ambiguous_terminal_output</c>; null when unconfirmed.</summary>
+    public string? Outcome { get; set; }
+    /// <summary>A concise result summary; null when the surface only has display text.</summary>
+    public string? Summary { get; set; }
+    /// <summary>Opaque references (paths or URLs) as the delegate sent them; peers never open or resolve them.</summary>
+    public List<string>? Artifacts { get; set; }
+    /// <summary>Files the delegate said it changed, as sent; peers never open them.</summary>
+    public List<string>? ModifiedFiles { get; set; }
+    /// <summary>The delivery this result settles; must match <see cref="AcpCollabCorrelationMessage.DeliveryId"/> when both are present.</summary>
+    public string? DeliveryId { get; set; }
+    /// <summary>Typed why the reported attempt ended (see <c>CollabExitReasons</c> on the app side); null when unconfirmed.</summary>
+    public string? ExitReason { get; set; }
 }
 
 /// <summary>Structured collaboration attribution carried alongside a timeline entry independently of display text.</summary>

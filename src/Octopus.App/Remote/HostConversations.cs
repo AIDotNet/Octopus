@@ -794,6 +794,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             Permission = entry.Permission,
             Question = entry.Question,
             Collab = entry.Collab,
+            StructuredResult = entry.StructuredResult,
         };
 
         // An update that would not fit one message goes as several, each with its own number.
@@ -1121,6 +1122,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             StopReason = Blank(turn.StopReason),
             StopKind = Blank(turn.StopKind),
             Collab = turn.CollabCorrelation,
+            StructuredResult = turn.StructuredResult,
             Duration = Blank(turn.DurationText),
             Tools = turn.ToolCalls.Count > 0 ? [.. turn.ToolCalls.Select(ToTool)] : null,
             Notes = notes,

@@ -148,6 +148,26 @@ public class ProtocolTests
     }
 
     [Fact]
+    public void A_structured_result_crosses_the_wire_with_its_delivery_and_stays_absent_for_old_peers()
+    {
+        const string newer = """
+            {"id":"a1","kind":"assistant","text":"built","collab":{"deliveryId":"dlv-1","expectsReply":true},
+             "structuredResult":{"outcome":"agreed","summary":"built","artifacts":["opaque://artifact-1"],
+             "modifiedFiles":["src/App.cs"],"deliveryId":"dlv-1","exitReason":"agreed"}}
+            """;
+        var entry = JsonSerializer.Deserialize(newer, RemoteJsonContext.Default.AcpEntryMessage)!;
+        var round = JsonSerializer.Serialize(entry, RemoteJsonContext.Default.AcpEntryMessage);
+        Assert.Contains("\"structuredResult\":{", round);
+        Assert.Contains("\"artifacts\":[\"opaque://artifact-1\"]", round);
+        Assert.Contains("\"deliveryId\":\"dlv-1\"", round);
+        Assert.Contains("\"exitReason\":\"agreed\"", round);
+
+        const string older = """{"id":"a1","kind":"assistant","text":"built","collab":{"deliveryId":"dlv-1","expectsReply":true}}""";
+        var legacy = JsonSerializer.Deserialize(older, RemoteJsonContext.Default.AcpEntryMessage)!;
+        Assert.DoesNotContain("structuredResult", JsonSerializer.Serialize(legacy, RemoteJsonContext.Default.AcpEntryMessage));
+    }
+
+    [Fact]
     public async Task Hello_tells_each_side_what_the_other_can_do_and_refuses_another_version()
     {
         var (device, host) = await Pair();

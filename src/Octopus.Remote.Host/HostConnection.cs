@@ -679,6 +679,7 @@ internal sealed class HostConnection : IAsyncDisposable
             Permission = entry.Permission,
             Question = entry.Question,
             Collab = entry.Collab,
+            StructuredResult = entry.StructuredResult,
         };
     }
 

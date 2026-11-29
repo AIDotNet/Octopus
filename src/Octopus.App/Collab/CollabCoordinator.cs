@@ -63,6 +63,10 @@ public interface ICollabCoordinator
     void NotifyTurnCompleted(string itemId, string? finalAssistantText, CollabTurnRef? turn) =>
         NotifyTurnCompleted(itemId, finalAssistantText);
 
+    /// <summary>Correlated completion that also carries the reporting surface's typed result, when it has one.</summary>
+    void NotifyTurnCompleted(string itemId, string? finalAssistantText, CollabTurnRef? turn, AcpStructuredResultMessage? structuredResult) =>
+        NotifyTurnCompleted(itemId, finalAssistantText, turn);
+
     /// <summary>Marks a turn's pending expectation as deferred while child delegations spawned by that turn are still running.</summary>
     void NotifyTurnDeferred(string itemId, CollabTurnRef turn) { }
 
@@ -81,7 +85,7 @@ public interface ICollabCoordinator
     /// Correlated variant that also carries the surface's typed terminal reason (<see cref="CollabExitReasons"/>).
     /// A null reason means the surface could not classify the stop; callers stay conservative.
     /// </summary>
-    void NotifyTurnAborted(string itemId, string reason, bool failed, CollabTurnRef? turn, string? exitReason, DateTimeOffset? cancelDelegationsSince = null) =>
+    void NotifyTurnAborted(string itemId, string reason, bool failed, CollabTurnRef? turn, string? exitReason, DateTimeOffset? cancelDelegationsSince = null, AcpStructuredResultMessage? structuredResult = null) =>
         NotifyTurnAborted(itemId, reason, failed, turn, cancelDelegationsSince);
 
     /// <summary>
@@ -1976,6 +1980,18 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 ["latest_activity"] = t.LatestActivity,
                 ["result"] = t.ResultSummary,
                 ["exit_reason"] = t.ExitReason,
+                ["outcome"] = t.Outcome,
+                ["artifacts"] = t.Artifacts.Count > 0 ? new JsonArray([.. t.Artifacts.Select(a => (JsonNode)JsonValue.Create(a))]) : null,
+                ["modified_files"] = t.ModifiedFiles.Count > 0 ? new JsonArray([.. t.ModifiedFiles.Select(f => (JsonNode)JsonValue.Create(f))]) : null,
+                ["structured_result"] = t.Outcome is null && t.Artifacts.Count == 0 && t.ModifiedFiles.Count == 0
+                    ? null
+                    : new JsonObject
+                    {
+                        ["outcome"] = t.Outcome,
+                        ["summary"] = t.ResultSummary,
+                        ["artifacts"] = new JsonArray([.. t.Artifacts.Select(a => (JsonNode)JsonValue.Create(a))]),
+                        ["modified_files"] = new JsonArray([.. t.ModifiedFiles.Select(f => (JsonNode)JsonValue.Create(f))]),
+                    },
             });
         }
 
@@ -2407,12 +2423,15 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     }
 
     public void NotifyTurnCompleted(string itemId, string? finalAssistantText) =>
-        NotifyTurnCompletedCore(itemId, finalAssistantText, turn: null);
+        NotifyTurnCompletedCore(itemId, finalAssistantText, turn: null, structuredResult: null);
 
     public void NotifyTurnCompleted(string itemId, string? finalAssistantText, CollabTurnRef? turn) =>
-        NotifyTurnCompletedCore(itemId, finalAssistantText, turn);
+        NotifyTurnCompletedCore(itemId, finalAssistantText, turn, structuredResult: null);
 
-    private void NotifyTurnCompletedCore(string itemId, string? finalAssistantText, CollabTurnRef? turn)
+    public void NotifyTurnCompleted(string itemId, string? finalAssistantText, CollabTurnRef? turn, AcpStructuredResultMessage? structuredResult) =>
+        NotifyTurnCompletedCore(itemId, finalAssistantText, turn, structuredResult);
+
+    private void NotifyTurnCompletedCore(string itemId, string? finalAssistantText, CollabTurnRef? turn, AcpStructuredResultMessage? structuredResult)
     {
         var hasTurnIdentity = turn is not null;
         // When a bridge explicitly reports a manual/unrelated turn (non-null CollabTurnRef with no identity),
@@ -2447,6 +2466,16 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             }
         }
         if (deferred) return;
+        if (structuredResult is not null && pending?.TaskId is { Length: > 0 } structuredTaskId)
+        {
+            lock (_ledger.Gate)
+            {
+                if (_ledger.Tasks.TryGetValue(structuredTaskId, out var structuredTask))
+                {
+                    ApplyStructuredResult(structuredTask, structuredResult);
+                }
+            }
+        }
 
         var currentBridge = _sessions.Find(itemId);
         _deliveryTracker.UntrackDelivery(currentBridge, pending?.DeliveryId);
@@ -2458,9 +2487,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
         if (pending is null) return;
 
-        var summary = string.IsNullOrWhiteSpace(finalAssistantText)
-            ? "(Target session finished its turn with no final text output.)"
-            : TruncateBody(finalAssistantText.Trim(), _policy.MaxReplyChars);
+        var summary = structuredResult?.Summary is { Length: > 0 } structuredSummary
+            ? TruncateBody(structuredSummary.Trim(), _policy.MaxReplyChars)
+            : string.IsNullOrWhiteSpace(finalAssistantText)
+                ? "(Target session finished its turn with no final text output.)"
+                : TruncateBody(finalAssistantText.Trim(), _policy.MaxReplyChars);
 
         if (pending.ThreadId is { } tid)
         {
@@ -3035,15 +3066,15 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     /* ==================== Cancellation, Terminal Lifecycle & Aborted Turns ==================== */
 
     public void NotifyTurnAborted(string itemId, string reason, bool failed, DateTimeOffset? cancelDelegationsSince = null) =>
-        NotifyTurnAbortedCore(itemId, reason, failed, turn: null, cancelDelegationsSince, exitReason: null);
+        NotifyTurnAbortedCore(itemId, reason, failed, turn: null, cancelDelegationsSince, exitReason: null, structuredResult: null);
 
     public void NotifyTurnAborted(string itemId, string reason, bool failed, CollabTurnRef? turn, DateTimeOffset? cancelDelegationsSince = null) =>
-        NotifyTurnAbortedCore(itemId, reason, failed, turn, cancelDelegationsSince, exitReason: null);
+        NotifyTurnAbortedCore(itemId, reason, failed, turn, cancelDelegationsSince, exitReason: null, structuredResult: null);
 
-    public void NotifyTurnAborted(string itemId, string reason, bool failed, CollabTurnRef? turn, string? exitReason, DateTimeOffset? cancelDelegationsSince = null) =>
-        NotifyTurnAbortedCore(itemId, reason, failed, turn, cancelDelegationsSince, exitReason);
+    public void NotifyTurnAborted(string itemId, string reason, bool failed, CollabTurnRef? turn, string? exitReason, DateTimeOffset? cancelDelegationsSince = null, AcpStructuredResultMessage? structuredResult = null) =>
+        NotifyTurnAbortedCore(itemId, reason, failed, turn, cancelDelegationsSince, exitReason, structuredResult);
 
-    private void NotifyTurnAbortedCore(string itemId, string reason, bool failed, CollabTurnRef? turn, DateTimeOffset? cancelDelegationsSince, string? exitReason)
+    private void NotifyTurnAbortedCore(string itemId, string reason, bool failed, CollabTurnRef? turn, DateTimeOffset? cancelDelegationsSince, string? exitReason, AcpStructuredResultMessage? structuredResult)
     {
         var hasTurnIdentity = turn is not null;
         if (!hasTurnIdentity || turn!.HasIdentity)
@@ -3055,7 +3086,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 allOpenTasks: false,
                 wakeCaller: true,
                 turn: turn,
-                exitReason: exitReason);
+                exitReason: exitReason,
+                structuredResult: structuredResult);
         }
 
         if (!_policy.CancelDelegationsWhenStopped) return;
@@ -3238,7 +3270,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         CollabTurnRef? turn = null,
         IReadOnlySet<string>? onlyDeliveryIds = null,
         IReadOnlySet<string>? onlyOwnerLinkIds = null,
-        string? exitReason = null)
+        string? exitReason = null,
+        AcpStructuredResultMessage? structuredResult = null)
     {
         var newStatus = failed ? CollabTaskStatus.Failed : CollabTaskStatus.Cancelled;
         var threadStatus = failed ? CollabThreadStatus.Blocked : CollabThreadStatus.Cancelled;
@@ -3287,6 +3320,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                             || (turn.ThreadId is not null && task.ThreadId == turn.ThreadId)));
                 if (!owed) continue;
                 if (scopedFilter && _ledger.HasUnsettledPendingFor(targetItemId, task.ThreadId, task.TaskId)) continue;
+                if (structuredResult is not null) ApplyStructuredResult(task, structuredResult);
                 _ledger.SetTaskStatus(task, newStatus, failed ? "Failed" : "Stopped", reason, exitReason);
                 settledTasks.Add((task.TaskId, task.UpdatedSeq, task.ThreadId));
             }
@@ -3367,6 +3401,31 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 reopenCompletedTask: false,
                 ct: CancellationToken.None));
         }
+    }
+
+    /// <summary>
+    /// Stores what a remote reporting surface proved about a task. References stay opaque; an unknown or absent
+    /// outcome leaves the previous value alone, so a late/old peer cannot turn ambiguity into success.
+    /// </summary>
+    private static void ApplyStructuredResult(CollabTaskRecord task, AcpStructuredResultMessage result)
+    {
+        var rawOutcome = result.Outcome?.Trim();
+        if (!string.IsNullOrWhiteSpace(rawOutcome))
+        {
+            var normalized = CollabResults.NormalizeOutcome(rawOutcome)
+                ?? (rawOutcome is CollabResults.AmbiguousTerminalOutput or CollabResults.TentativeImplicitReport ? rawOutcome : null);
+            if (normalized is not null) task.Outcome = normalized;
+        }
+        if (!string.IsNullOrWhiteSpace(result.Summary)) task.ResultSummary = result.Summary.Trim();
+        if (result.Artifacts is { Count: > 0 } artifacts)
+        {
+            task.Artifacts = [.. artifacts.Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a.Trim())];
+        }
+        if (result.ModifiedFiles is { Count: > 0 } modified)
+        {
+            task.ModifiedFiles = [.. modified.Where(f => !string.IsNullOrWhiteSpace(f)).Select(f => f.Trim())];
+        }
+        if (!string.IsNullOrWhiteSpace(result.ExitReason)) task.ExitReason = result.ExitReason.Trim();
     }
 
     private sealed record CancelTreeResult(int CancelledCount, List<string> UnstoppedLegacyHosts);

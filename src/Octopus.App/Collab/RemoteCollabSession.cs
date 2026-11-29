@@ -782,7 +782,8 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
         string? DeliveryId,
         bool HasTurnIdentity,
         bool Deferred,
-        string? ExitReason);
+        string? ExitReason,
+        AcpStructuredResultMessage? StructuredResult);
 
     private bool MatchesInitialLaunch(string? threadId, string? taskId, string? deliveryId)
     {
@@ -804,6 +805,20 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
     }
 
     private readonly record struct ResolvedCorrelation(string? ThreadId, string? TaskId, string? DeliveryId, bool ExpectsReply, bool Deferred);
+
+    /// <summary>
+    /// Accepts a structured result only when its delivery claim matches the correlated delivery. A mismatch or an
+    /// unconfirmable claim falls back to display text and the stop kind; the peer never gets to invent an outcome.
+    /// </summary>
+    private static AcpStructuredResultMessage? ResolveStructuredResult(AcpStructuredResultMessage? result, string? expectedDeliveryId)
+    {
+        if (result is null) return null;
+        var claimed = result.DeliveryId?.Trim();
+        if (string.IsNullOrEmpty(claimed)) return result;
+        return !string.IsNullOrEmpty(expectedDeliveryId) && string.Equals(claimed, expectedDeliveryId, StringComparison.Ordinal)
+            ? result
+            : null;
+    }
 
     private static ResolvedCorrelation? ResolveEntryCorrelation(AcpEntryMessage assistant, AcpEntryMessage? user)
     {
@@ -925,6 +940,8 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
 
                 RemoveMatchingTrackedDeliveryLocked(outcomeThreadId, outcomeTaskId, outcomeDeliveryId);
 
+                var structured = ResolveStructuredResult(finished.StructuredResult, outcomeDeliveryId);
+                var reportedOutcome = structured?.Outcome?.Trim().ToLowerInvariant();
                 string? answer = null;
                 string? abortReason = null;
                 var failed = false;
@@ -934,6 +951,38 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
                     abortReason = $"{DisplayTitle} on {_hostName} failed: {finished.ErrorText}";
                     failed = true;
                     exitReason = CollabExitReasons.ProcessExited;
+                }
+                else if (reportedOutcome == CollabResults.Agreed)
+                {
+                    answer = structured!.Summary is { Length: > 0 } agreedSummary
+                        ? agreedSummary
+                        : !string.IsNullOrWhiteSpace(finished.Text)
+                            ? finished.Text
+                            : "(The remote session reported its task agreed with no text output.)";
+                    exitReason = structured.ExitReason ?? CollabExitReasons.Agreed;
+                }
+                else if (reportedOutcome == CollabResults.Blocked)
+                {
+                    abortReason = structured!.Summary is { Length: > 0 } blockedSummary
+                        ? blockedSummary
+                        : $"{DisplayTitle} on {_hostName} reported the task blocked.";
+                    failed = true;
+                    exitReason = structured.ExitReason ?? CollabExitReasons.Blocked;
+                }
+                else if (reportedOutcome == CollabResults.AmbiguousTerminalOutput)
+                {
+                    abortReason = structured!.Summary is { Length: > 0 } ambiguousSummary
+                        ? ambiguousSummary
+                        : $"{DisplayTitle} on {_hostName} finished without a result that can be confirmed.";
+                    failed = true;
+                    exitReason = structured.ExitReason ?? CollabExitReasons.Ambiguous;
+                }
+                else if (reportedOutcome is CollabResults.TentativeImplicitReport or CollabResults.NeedsInput)
+                {
+                    abortReason = structured!.Summary is { Length: > 0 } tentativeSummary
+                        ? tentativeSummary
+                        : $"{DisplayTitle} on {_hostName} ended its turn without a definite result.";
+                    exitReason = structured.ExitReason ?? reportedOutcome;
                 }
                 else if (string.Equals(finished.StopKind, AcpStopKinds.ManualStop, StringComparison.Ordinal))
                 {
@@ -968,7 +1017,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
                     exitReason = CollabExitReasons.Agreed;
                 }
 
-                outcomes.Add(new RemoteTurnOutcome(answer, abortReason, failed, outcomeThreadId, outcomeTaskId, outcomeDeliveryId, hasTurnIdentity, outcomeDeferred, exitReason));
+                outcomes.Add(new RemoteTurnOutcome(answer, abortReason, failed, outcomeThreadId, outcomeTaskId, outcomeDeliveryId, hasTurnIdentity, outcomeDeferred, exitReason, structured));
             }
 
             if (sessionFailure is not null)
@@ -1006,7 +1055,8 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
                         tracked.DeliveryId,
                         HasTurnIdentity: true,
                         Deferred: false,
-                        ExitReason: CollabExitReasons.Ambiguous));
+                        ExitReason: CollabExitReasons.Ambiguous,
+                        StructuredResult: null));
                 }
             }
 
@@ -1042,7 +1092,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
             var turn = outcome.HasTurnIdentity ? new CollabTurnRef(outcome.ThreadId, outcome.TaskId, outcome.DeliveryId) : null;
             if (outcome.AbortReason is not null)
             {
-                if (turn is not null) _coordinator.NotifyTurnAborted(ItemId, outcome.AbortReason, failed: outcome.Failed, turn, outcome.ExitReason);
+                if (turn is not null) _coordinator.NotifyTurnAborted(ItemId, outcome.AbortReason, failed: outcome.Failed, turn, outcome.ExitReason, structuredResult: outcome.StructuredResult);
                 else _coordinator.NotifyTurnAborted(ItemId, outcome.AbortReason, failed: outcome.Failed);
             }
             else if (outcome.Deferred)
@@ -1051,7 +1101,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
             }
             else if (outcome.Answer is not null)
             {
-                if (turn is not null) _coordinator.NotifyTurnCompleted(ItemId, outcome.Answer, turn);
+                if (turn is not null) _coordinator.NotifyTurnCompleted(ItemId, outcome.Answer, turn, outcome.StructuredResult);
                 else _coordinator.NotifyTurnCompleted(ItemId, outcome.Answer);
             }
         }

@@ -446,6 +446,47 @@ public sealed class CollabTests
         return System.Text.Json.JsonSerializer.Deserialize(json, Octopus.Remote.Protocol.RemoteJsonContext.Default.AcpEntryMessage)!;
     }
 
+    /// <summary>A correlated assistant entry carrying the optional structured result as a host would send it.</summary>
+    private static Octopus.Remote.Protocol.AcpEntryMessage AnswerEntryWithStructuredResult(
+        string id,
+        string text,
+        string threadId,
+        string taskId,
+        string deliveryId,
+        string? resultDeliveryId,
+        string? outcome,
+        string? summary,
+        string[]? artifacts = null,
+        string[]? modifiedFiles = null,
+        string? exitReason = null)
+    {
+        var result = new JsonObject
+        {
+            ["outcome"] = outcome,
+            ["summary"] = summary,
+            ["deliveryId"] = resultDeliveryId,
+            ["exitReason"] = exitReason,
+        };
+        if (artifacts is not null) result["artifacts"] = new JsonArray([.. artifacts.Select(a => (JsonNode)JsonValue.Create(a))]);
+        if (modifiedFiles is not null) result["modifiedFiles"] = new JsonArray([.. modifiedFiles.Select(f => (JsonNode)JsonValue.Create(f))]);
+        var json = new JsonObject
+        {
+            ["id"] = id,
+            ["kind"] = Octopus.Remote.Protocol.AcpEntryKinds.Assistant,
+            ["text"] = text,
+            ["isStreaming"] = false,
+            ["collab"] = new JsonObject
+            {
+                ["threadId"] = threadId,
+                ["taskId"] = taskId,
+                ["deliveryId"] = deliveryId,
+                ["expectsReply"] = true,
+            },
+            ["structuredResult"] = result,
+        }.ToJsonString();
+        return System.Text.Json.JsonSerializer.Deserialize(json, Octopus.Remote.Protocol.RemoteJsonContext.Default.AcpEntryMessage)!;
+    }
+
     private static async Task<JsonObject> AwaitTaskAsync(CollabCoordinator coordinator, string callerId, string taskId, CancellationToken ct)
     {
         var events = Body(await coordinator.CallToolAsync(callerId, "await_events",
@@ -604,6 +645,87 @@ public sealed class CollabTests
         var legacyTask = await AwaitTaskAsync(coordinator, parent.Id, legacy.TaskId, ct);
         Assert.Equal("cancelled", legacyTask["status"]!.GetValue<string>());
         Assert.Null(legacyTask["exit_reason"]);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task A_remote_explicit_structured_result_keeps_its_delivery_summary_and_opaque_references()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, _, remote, host) = await SetUpRemoteAsync("octopus-collab-remote-result-");
+        using var _ = coordinator;
+        var res = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task",
+            new JsonObject { ["target"] = "codex", ["goal"] = "Build the app", ["project_id"] = remote.Id }, ct));
+        var childId = res["session_id"]!.GetValue<string>();
+        var taskId = res["task_id"]!.GetValue<string>();
+        var threadId = res["thread_id"]!.GetValue<string>();
+        var deliveryId = host.Created[^1].CollabDeliveryId!;
+
+        host.Push(childId, Octopus.Remote.Protocol.AcpStates.Working, UserEntry("u1", host.Created[^1].Prompt!));
+        host.Push(childId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a1", "display fallback", threadId, taskId, deliveryId, deliveryId,
+                outcome: "agreed", summary: "built and checked", artifacts: ["opaque://artifact-1"], modifiedFiles: ["src/App.cs"], exitReason: "agreed"));
+
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == taskId).Status == CollabTaskStatus.Completed, ct);
+        var task = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == taskId);
+        Assert.Equal("built and checked", task.ResultSummary);
+        Assert.Equal(CollabResults.Agreed, task.Outcome);
+        Assert.Equal(CollabExitReasons.Agreed, task.ExitReason);
+        Assert.Equal(["opaque://artifact-1"], task.Artifacts);
+        Assert.Equal(["src/App.cs"], task.ModifiedFiles);
+
+        var awaited = await AwaitTaskAsync(coordinator, parent.Id, taskId, ct);
+        Assert.Equal("built and checked", awaited["structured_result"]!["summary"]!.GetValue<string>());
+        Assert.Equal("opaque://artifact-1", awaited["structured_result"]!["artifacts"]![0]!.GetValue<string>());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task A_remote_structured_result_with_an_ambiguous_outcome_does_not_complete_the_task()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, _, remote, host) = await SetUpRemoteAsync("octopus-collab-remote-ambiguous-");
+        using var _ = coordinator;
+        var res = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task",
+            new JsonObject { ["target"] = "codex", ["goal"] = "Run the PTY job", ["project_id"] = remote.Id }, ct));
+        var childId = res["session_id"]!.GetValue<string>();
+        var taskId = res["task_id"]!.GetValue<string>();
+        var threadId = res["thread_id"]!.GetValue<string>();
+        var deliveryId = host.Created[^1].CollabDeliveryId!;
+
+        host.Push(childId, Octopus.Remote.Protocol.AcpStates.Working, UserEntry("u1", host.Created[^1].Prompt!));
+        host.Push(childId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a1", "no typed result", threadId, taskId, deliveryId, deliveryId,
+                outcome: CollabResults.AmbiguousTerminalOutput, summary: "the terminal finished without a confirmed result", exitReason: null));
+
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == taskId).Status == CollabTaskStatus.Failed, ct);
+        var task = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == taskId);
+        Assert.Equal(CollabResults.AmbiguousTerminalOutput, task.Outcome);
+        Assert.Equal(CollabExitReasons.Ambiguous, task.ExitReason);
+        Assert.NotEqual(CollabTaskStatus.Completed, task.Status);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task A_structured_result_for_a_different_delivery_falls_back_to_display_text()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, _, remote, host) = await SetUpRemoteAsync("octopus-collab-remote-mismatch-");
+        using var _ = coordinator;
+        var res = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task",
+            new JsonObject { ["target"] = "codex", ["goal"] = "Build the app", ["project_id"] = remote.Id }, ct));
+        var childId = res["session_id"]!.GetValue<string>();
+        var taskId = res["task_id"]!.GetValue<string>();
+        var threadId = res["thread_id"]!.GetValue<string>();
+        var deliveryId = host.Created[^1].CollabDeliveryId!;
+
+        host.Push(childId, Octopus.Remote.Protocol.AcpStates.Working, UserEntry("u1", host.Created[^1].Prompt!));
+        host.Push(childId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a1", "display fallback", threadId, taskId, deliveryId, "dlv-other",
+                outcome: "agreed", summary: "wrong result", artifacts: ["opaque://wrong"]));
+
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == taskId).Status == CollabTaskStatus.Completed, ct);
+        var task = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == taskId);
+        Assert.Equal("display fallback", task.ResultSummary);
+        Assert.Null(task.Outcome);
+        Assert.Empty(task.Artifacts);
     }
 
     [AvaloniaFact, FreshApp]
