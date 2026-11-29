@@ -1341,6 +1341,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             return ToolError("Both 'target' and 'goal' are required.");
         }
+        if (request.Account is not null && string.IsNullOrWhiteSpace(request.Account))
+        {
+            return ToolError("'account' must be a nonblank string when present.");
+        }
 
         if (_budgetGuard is not null)
         {
@@ -1390,7 +1394,23 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     request.Account,
                     currentAccountId);
                 if (error is not null) return ToolError(error);
-                existingAccount = account;
+                var chosenExistingAccount = account!;
+                existingAccount = chosenExistingAccount;
+                if (!IsSessionRunning(existingItem))
+                {
+                    if (AccountProfileConflict(existingDefinition, chosenExistingAccount) is { } conflict)
+                    {
+                        return ToolError(conflict);
+                    }
+                    if (existingDefinition.Accounts is { Mode: AccountModes.GlobalKeyring })
+                    {
+                        var active = _accounts!.GetActiveGlobalAccountId(existingDefinition.Id);
+                        if (!string.Equals(active, chosenExistingAccount.Id, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return ToolError($"Session '{existingItem.Id}' is stopped with saved account '{chosenExistingAccount.Id}', but the active machine-wide keychain account for '{existingDefinition.Name}' is '{active ?? "none"}'. Switch it in Settings before waking this session.");
+                        }
+                    }
+                }
             }
             var title = request.Title ?? TruncateTitle(goal);
             var taskId = _ledger.NextId("task");
@@ -1534,6 +1554,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             if (error is not null) return ToolError(error);
             var chosenAccount = account!;
             selectedAccount = chosenAccount;
+            if (AccountProfileConflict(definition, chosenAccount) is { } conflict)
+            {
+                return ToolError(conflict);
+            }
             if (definition.Accounts is { Mode: AccountModes.GlobalKeyring })
             {
                 var active = _accounts!.GetActiveGlobalAccountId(definition.Id);
@@ -3902,6 +3926,95 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         "terminal" or "cli" => AgentSurface.Terminal,
         _ => null,
     };
+
+    /// <summary>
+    /// Refuses an explicit account when ordinary profile configuration would put another config directory after the
+    /// account environment in the compiled launch. An empty result means the account can be guaranteed.
+    /// </summary>
+    private string? AccountProfileConflict(AgentDefinition definition, AgentAccountRecord account)
+    {
+        if (definition.Accounts is not { Mode: AccountModes.EnvDir, Env: { Length: > 0 } envName }
+            || string.IsNullOrWhiteSpace(account.Directory))
+        {
+            return null;
+        }
+
+        var profile = _settings.Current.Agents.ProfileOf(definition.Id);
+        var configured = profile.Env.TryGetValue(envName, out var profileValue) ? profileValue : null;
+        if (configured is null)
+        {
+            foreach (var feature in definition.Capabilities.Features)
+            {
+                if (string.IsNullOrEmpty(feature.Env)
+                    || !string.Equals(feature.Env, envName, StringComparison.Ordinal)
+                    || !profile.Features.TryGetValue(feature.Id, out var raw)
+                    || string.IsNullOrWhiteSpace(raw))
+                {
+                    continue;
+                }
+                var value = feature.Type switch
+                {
+                    "bool" => string.Equals(raw.Trim(), "true", StringComparison.OrdinalIgnoreCase)
+                        ? (string.IsNullOrEmpty(feature.EnvValue) ? "true" : feature.EnvValue)
+                        : null,
+                    "list" => FeatureListValue(raw),
+                    _ => raw,
+                };
+                if (value is not null)
+                {
+                    configured = value;
+                }
+            }
+        }
+        if (configured is null || SameDirectory(configured, account.Directory))
+        {
+            return null;
+        }
+        return $"Profile '{envName}' for '{definition.Name}' selects a different configuration directory; the requested account '{account.Id}' cannot be guaranteed. Clear that profile override or select the matching account.";
+    }
+
+    private static string? FeatureListValue(string raw)
+    {
+        var items = raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return items.Length == 0 ? null : string.Join(',', items);
+    }
+
+    private static bool SameDirectory(string left, string right)
+    {
+        static string Normalize(string path)
+        {
+            var value = path.Trim();
+            if (value == "~" || value.StartsWith("~/", StringComparison.Ordinal) || value.StartsWith("~\\", StringComparison.Ordinal))
+            {
+                var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                value = value.Length <= 1 ? home : Path.Combine(home, value[2..]);
+            }
+            try
+            {
+                return Path.GetFullPath(value).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return value;
+            }
+        }
+
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return string.Equals(Normalize(left), Normalize(right), comparison);
+    }
+
+    /// <summary>
+    /// A GUI bridge that is not connected and a terminal without a live connection are both stopped for the purpose
+    /// of warming an existing tab; only a live session keeps its already-recorded identity without a new launch.
+    /// </summary>
+    private bool IsSessionRunning(ProjectItem item)
+    {
+        if (item.Surface == AgentSurface.Gui)
+        {
+            return _sessions.Find(item.Id) is { IsConnected: true };
+        }
+        return _terminalSessions?.Find(item.Id)?.IsRunning == true;
+    }
 
     /// <summary>
     /// Resolves a requested account id through the agent catalog and account service. Only non-secret metadata is used;

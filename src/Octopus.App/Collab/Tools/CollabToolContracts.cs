@@ -78,6 +78,27 @@ public readonly struct CollabToolArgs(JsonObject? args)
     public string? Str(string key) =>
         args is not null && args.TryGetPropertyValue(key, out var node) && node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
+    /// <summary>
+    /// A present optional string argument must be a nonblank string. Absent is fine; a JSON null, number, object or
+    /// blank string is a malformed selector, not an omission.
+    /// </summary>
+    public bool TryNonBlankStringIfPresent(string key, out string? value, out string? error)
+    {
+        value = null;
+        error = null;
+        if (args is null || !args.TryGetPropertyValue(key, out var node))
+        {
+            return true;
+        }
+        if (node is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s))
+        {
+            value = s.Trim();
+            return true;
+        }
+        error = $"'{key}' must be a nonblank string when present.";
+        return false;
+    }
+
     public int? Int(string key) =>
         args is not null && args.TryGetPropertyValue(key, out var node) && node is JsonValue v && v.TryGetValue<int>(out var n) ? n : null;
 

@@ -50,6 +50,10 @@ public sealed class DelegateTaskTool : ICollabTool
 
     public Task<JsonObject> CallAsync(ICollabOperations ops, string callerItemId, CollabToolArgs args, CancellationToken ct)
     {
+        if (!args.TryNonBlankStringIfPresent("account", out var account, out var accountError))
+        {
+            return Task.FromResult(CollabToolResult.Error(accountError!));
+        }
         return ops.DelegateTaskAsync(callerItemId, new CollabDelegateRequest(args.Str("target") ?? "", args.Str("goal") ?? "")
         {
             Title = args.Str("title"),
@@ -59,7 +63,7 @@ public sealed class DelegateTaskTool : ICollabTool
             Effort = args.Str("effort"),
             ContextFiles = args.StringList("context_files"),
             ProjectId = args.Str("project_id"),
-            Account = args.Str("account"),
+            Account = account,
         }, ct);
     }
 }

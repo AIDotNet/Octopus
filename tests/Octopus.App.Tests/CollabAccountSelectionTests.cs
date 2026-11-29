@@ -273,6 +273,88 @@ public sealed class CollabAccountSelectionTests
         Assert.Single(fixture.Coordinator.GetTasksForItem(fixture.Parent.Id));
     }
 
+    [AvaloniaTheory, FreshApp]
+    [InlineData("gui")]
+    [InlineData("terminal")]
+    public async Task Profile_config_directory_conflict_is_refused_before_spawn(string surface)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = CreateFixture("octopus-c4-account-conflict-");
+        var profile = new AgentProfile();
+        profile.Env["CLAUDE_CONFIG_DIR"] = fixture.DefaultDir;
+        AppHost.Get<ISettingsStore>().Current.Agents.Profiles["claude"] = profile;
+
+        var response = await fixture.Coordinator.CallToolAsync(
+            fixture.Parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = "claude", ["goal"] = "Use the work account.", ["surface"] = surface, ["account"] = "work" },
+            ct);
+
+        Assert.True(response["isError"]?.GetValue<bool>());
+        Assert.Contains("configuration directory", response["content"]![0]!["text"]!.GetValue<string>(), StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(fixture.Coordinator.GetTasksForItem(fixture.Parent.Id));
+        Assert.Empty(fixture.Coordinator.GetThreadsForItem(fixture.Parent.Id));
+        Assert.DoesNotContain(fixture.Project.Items, i => i.ParentItemId == fixture.Parent.Id);
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("gui")]
+    [InlineData("terminal")]
+    public async Task Stopped_global_keyring_tab_is_refused_before_waking(string surface)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = CreateFixture("octopus-c4-account-stopped-", withAgy: true);
+        var projects = AppHost.Get<IProjectService>();
+        var tab = new ProjectItem
+        {
+            Kind = ProjectItemKind.Agent,
+            AgentId = "agy",
+            Title = "Stopped work session",
+            Surface = surface == "gui" ? AgentSurface.Gui : AgentSurface.Terminal,
+            Launch = new AgentLaunchOptions { AccountId = "work" },
+        };
+        projects.AddItem(fixture.Project, tab, activate: false);
+
+        var response = await fixture.Coordinator.CallToolAsync(
+            fixture.Parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = tab.Id, ["goal"] = "Wake the old session.", ["surface"] = surface, ["account"] = "work" },
+            ct);
+
+        Assert.True(response["isError"]?.GetValue<bool>());
+        Assert.Contains("machine-wide", response["content"]![0]!["text"]!.GetValue<string>(), StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(fixture.Coordinator.GetTasksForItem(fixture.Parent.Id));
+        Assert.Empty(fixture.Coordinator.GetThreadsForItem(fixture.Parent.Id));
+        Assert.Equal("personal", fixture.Accounts.GetActiveGlobalAccountId("agy"));
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("object")]
+    [InlineData("number")]
+    [InlineData("null")]
+    [InlineData("blank")]
+    public async Task Malformed_account_selector_is_refused_before_dispatch(string variant)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = CreateFixture("octopus-c4-account-malformed-");
+        var args = new JsonObject { ["target"] = "claude", ["goal"] = "Refuse a malformed selector.", ["surface"] = "terminal" };
+        args["account"] = variant switch
+        {
+            "object" => new JsonObject { ["id"] = "work" },
+            "number" => 12,
+            "null" => null,
+            _ => "  ",
+        };
+
+        var response = await fixture.Coordinator.CallToolAsync(fixture.Parent.Id, "delegate_task", args, ct);
+
+        Assert.True(response["isError"]?.GetValue<bool>());
+        Assert.Contains("account", response["content"]![0]!["text"]!.GetValue<string>(), StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(fixture.Coordinator.GetTasksForItem(fixture.Parent.Id));
+        Assert.Empty(fixture.Coordinator.GetThreadsForItem(fixture.Parent.Id));
+        Assert.DoesNotContain(fixture.Project.Items, i => i.ParentItemId == fixture.Parent.Id);
+    }
+
     [AvaloniaFact, FreshApp]
     public async Task Existing_default_session_is_not_claimed_as_todays_preferred_account()
     {
