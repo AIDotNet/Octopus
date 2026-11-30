@@ -82,6 +82,8 @@ internal sealed class CollabEventDocument
     [JsonPropertyName("seq")] public long Seq { get; set; }
     [JsonPropertyName("owner")] public string Owner { get; set; } = "";
     [JsonPropertyName("actor")] public string? Actor { get; set; }
+    /// <summary>The tool that produced a keyed event; null for events restored from older files.</summary>
+    [JsonPropertyName("tool")] public string? Tool { get; set; }
     [JsonPropertyName("kind")] public string Kind { get; set; } = "";
     [JsonPropertyName("thread_id")] public string? ThreadId { get; set; }
     [JsonPropertyName("task_id")] public string? TaskId { get; set; }

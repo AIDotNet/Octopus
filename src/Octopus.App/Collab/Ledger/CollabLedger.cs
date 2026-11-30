@@ -85,6 +85,7 @@ internal sealed class CollabInboxEvent(
     long seq,
     string ownerItemId,
     string? actorItemId,
+    string? tool,
     string kind,
     string? threadId,
     string? taskId,
@@ -92,9 +93,10 @@ internal sealed class CollabInboxEvent(
     DateTimeOffset at)
 {
     public string EventId { get; } = eventId;
-    public long Seq { get; } = seq;
+    public long Seq { get; private set; } = seq;
     public string OwnerItemId { get; } = ownerItemId;
     public string? ActorItemId { get; } = actorItemId;
+    public string? Tool { get; } = tool;
     public string Kind { get; } = kind;
     public string? ThreadId { get; } = threadId;
     public string? TaskId { get; } = taskId;
@@ -108,6 +110,8 @@ internal sealed class CollabInboxEvent(
         State = state;
         if (payload is not null) Payload = payload;
     }
+
+    internal void ReassignSequence(long seq) => Seq = seq;
 }
 
 /// <summary>
@@ -127,6 +131,8 @@ internal sealed class CollabLedger : IDisposable
     private const int MaxPersistedEvents = 500;
     private const int MaxPersistedIdempotencyEntries = 500;
     private const int MaxInMemoryEvents = MaxPersistedEvents * 2;
+    /// <summary>Writes use <see cref="CollabLedgerDocument.CurrentVersion"/>; the published v2 shape is imported.</summary>
+    private const int MaxReadableVersion = 2;
     private static readonly TimeSpan PersistRetention = TimeSpan.FromDays(14);
 
     private static readonly CollabLedgerJsonContext Json = new(new JsonSerializerOptions
@@ -145,6 +151,11 @@ internal sealed class CollabLedger : IDisposable
     private long _failedRetryVersion;
     private int _consecutivePersistFailures;
     private bool _disposed;
+    /// <summary>
+    /// The store held a shape this build cannot round-trip (a newer version or unknown fields). Its bytes are never
+    /// written: the timer, explicit flush and dirty disposal all leave the original file untouched.
+    /// </summary>
+    private bool _preserveStoreDocument;
 
     public CollabLedger(CollabStateStore? store) => _store = store;
 
@@ -823,6 +834,7 @@ internal sealed class CollabLedger : IDisposable
             seq,
             ownerItemId,
             actorItemId,
+            tool,
             kind,
             threadId,
             taskId,
@@ -1594,7 +1606,7 @@ internal sealed class CollabLedger : IDisposable
         if (_store is null) return;
         lock (Gate)
         {
-            if (_disposed || _dirtyVersion <= _persistedVersion) return;
+            if (_disposed || _preserveStoreDocument || _dirtyVersion <= _persistedVersion) return;
             if (_consecutivePersistFailures > 0)
             {
                 if (_dirtyVersion <= _failedRetryVersion) return;
@@ -1618,6 +1630,7 @@ internal sealed class CollabLedger : IDisposable
             lock (Gate)
             {
                 if (_disposed && !isDisposing) return false;
+                if (_preserveStoreDocument) return false;
                 if (_dirtyVersion <= _persistedVersion)
                 {
                     _consecutivePersistFailures = 0;
@@ -1693,6 +1706,22 @@ internal sealed class CollabLedger : IDisposable
     public void Restore()
     {
         if (_store?.LoadText() is not { Length: > 0 } text) return;
+
+        try
+        {
+            using var json = JsonDocument.Parse(text);
+            if (!TryReadSupportedDocument(json.RootElement, out _))
+            {
+                lock (Gate) { _preserveStoreDocument = true; }
+                return;
+            }
+        }
+        catch (JsonException)
+        {
+            lock (Gate) { _preserveStoreDocument = true; }
+            return;
+        }
+
         CollabLedgerDocument? doc;
         try
         {
@@ -1700,13 +1729,19 @@ internal sealed class CollabLedger : IDisposable
         }
         catch (JsonException)
         {
+            lock (Gate) { _preserveStoreDocument = true; }
             return;
         }
-        if (doc is null || doc.Version > CollabLedgerDocument.CurrentVersion) return;
+        if (doc is null || doc.Version < 1 || doc.Version > MaxReadableVersion)
+        {
+            lock (Gate) { _preserveStoreDocument = true; }
+            return;
+        }
 
         var recovered = 0;
         lock (Gate)
         {
+            if (_preserveStoreDocument) return;
             FromDocument(doc);
             PruneInboxIfOversizedLocked();
             recovered = MarkUnconfirmedDispatchesAmbiguous();
@@ -1714,6 +1749,89 @@ internal sealed class CollabLedger : IDisposable
         if (recovered > 0) Flush();
         SchedulePersist();
     }
+
+    /// <summary>
+    /// Accepts v1 and the known published/C1 v2 shape when every object contains only fields this build can
+    /// round-trip. A newer version or an unknown field is preserved byte-for-byte and all writes are refused.
+    /// </summary>
+    private static bool TryReadSupportedDocument(JsonElement root, out int version)
+    {
+        version = CollabLedgerDocument.CurrentVersion;
+        if (root.ValueKind != JsonValueKind.Object) return false;
+        if (root.TryGetProperty("version", out var versionNode))
+        {
+            if (versionNode.ValueKind != JsonValueKind.Number || !versionNode.TryGetInt32(out version)) return false;
+        }
+        if (version < 1 || version > MaxReadableVersion) return false;
+        return HasOnlyKnownShape(root);
+    }
+
+    private static bool HasOnlyKnownShape(JsonElement root)
+    {
+        if (!HasOnly(root, TopLevelFields)) return false;
+        if (root.TryGetProperty("tasks", out var tasks) && !EveryObjectHasOnly(tasks, TaskFields)) return false;
+        if (root.TryGetProperty("threads", out var threads) && !EveryObjectHasOnly(threads, ThreadFields, "messages", MessageFields)) return false;
+        if (root.TryGetProperty("inbox", out var inbox) && !EveryObjectHasOnly(inbox, EventFields)) return false;
+        if (root.TryGetProperty("idempotency", out var idempotency) && !EveryObjectHasOnly(idempotency, IdempotencyFields)) return false;
+        return true;
+    }
+
+    private static bool EveryObjectHasOnly(JsonElement value, HashSet<string> fields, string? nested = null, HashSet<string>? nestedFields = null)
+    {
+        if (value.ValueKind != JsonValueKind.Array) return false;
+        foreach (var item in value.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object || !HasOnly(item, fields)) return false;
+            if (nested is not null && item.TryGetProperty(nested, out var child)
+                && !EveryObjectHasOnly(child, nestedFields ?? []))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool HasOnly(JsonElement value, HashSet<string> known)
+    {
+        foreach (var property in value.EnumerateObject())
+        {
+            if (!known.Contains(property.Name)) return false;
+        }
+        return true;
+    }
+
+    private static readonly HashSet<string> TopLevelFields =
+    [
+        "version", "id_seq", "event_seq", "tasks", "threads", "seen", "inbox", "idempotency",
+    ];
+
+    private static readonly HashSet<string> TaskFields =
+    [
+        "task_id", "caller", "target", "agent", "title", "goal", "isolation", "worktree_branch",
+        "worktree_path", "thread_id", "status", "activity", "result", "created", "completed", "seq",
+    ];
+
+    private static readonly HashSet<string> ThreadFields =
+    [
+        "thread_id", "title", "initiator", "participants", "hops", "max_hops", "status", "updated",
+        "seq", "messages",
+    ];
+
+    private static readonly HashSet<string> MessageFields =
+    [
+        "id", "from", "from_label", "from_agent", "to", "to_label", "round", "text", "status", "user", "at",
+    ];
+
+    private static readonly HashSet<string> EventFields =
+    [
+        "event_id", "seq", "owner", "actor", "tool", "kind", "thread_id", "task_id", "delivery_id",
+        "state", "payload", "at",
+    ];
+
+    private static readonly HashSet<string> IdempotencyFields =
+    [
+        "caller", "tool", "key", "event_id", "seq",
+    ];
 
     private const int MaxInMemoryTasks = MaxPersistedTasks * 2;
     private const int MaxInMemoryThreads = MaxPersistedThreads * 2;
@@ -1757,13 +1875,21 @@ internal sealed class CollabLedger : IDisposable
     private void PruneInboxIfOversizedLocked()
     {
         if (Inbox.Count <= MaxInMemoryEvents) return;
-        // Drop the oldest events down to the persistence cap and release every idempotency key that pointed at
-        // them. A key beyond the retained history is no longer a duplicate guarantee, but it never dangles.
-        var toRemove = Inbox.Count - MaxPersistedEvents;
-        for (var i = 0; i < toRemove; i++)
+        var removeCount = Inbox.Count - MaxPersistedEvents;
+        var removed = Inbox.GetRange(0, removeCount);
+        Inbox.RemoveRange(0, removeCount);
+        foreach (var e in removed) _eventById.Remove(e.EventId);
+
+        if (_idempotency.Count > 0)
         {
-            RemoveEvent(Inbox[0].EventId);
+            List<(string Caller, string Tool, string Key)> stale = [];
+            foreach (var (key, eventId) in _idempotency)
+            {
+                if (!_eventById.ContainsKey(eventId)) stale.Add(key);
+            }
+            foreach (var key in stale) _idempotency.Remove(key);
         }
+        _dirtyVersion++;
     }
 
     private CollabLedgerDocument ToDocument()
@@ -1846,6 +1972,7 @@ internal sealed class CollabLedger : IDisposable
                 Seq = e.Seq,
                 Owner = e.OwnerItemId,
                 Actor = e.ActorItemId,
+                Tool = e.Tool,
                 Kind = e.Kind,
                 ThreadId = e.ThreadId,
                 TaskId = e.TaskId,
@@ -1962,6 +2089,7 @@ internal sealed class CollabLedger : IDisposable
                 e.Seq,
                 e.Owner,
                 e.Actor,
+                e.Tool,
                 e.Kind ?? "",
                 e.ThreadId,
                 e.TaskId,
@@ -1970,12 +2098,22 @@ internal sealed class CollabLedger : IDisposable
             restored.ApplyState(e.State ?? "", e.Payload);
             restoredEvents.Add(restored);
         }
-        restoredEvents.Sort(static (left, right) => left.Seq.CompareTo(right.Seq));
+        restoredEvents.Sort(static (left, right) =>
+        {
+            var bySeq = left.Seq.CompareTo(right.Seq);
+            return bySeq != 0 ? bySeq : string.CompareOrdinal(left.EventId, right.EventId);
+        });
+        long assignedSeq = 0;
         foreach (var restored in restoredEvents)
         {
+            // A tie is malformed/noncanonical, but every retained event must still be pageable. Shift the tied
+            // (and following) events just enough to make the sequence strictly increasing.
+            var seq = Math.Max(restored.Seq, assignedSeq + 1);
+            restored.ReassignSequence(seq);
+            assignedSeq = seq;
             Inbox.Add(restored);
             _eventById[restored.EventId] = restored;
-            _eventSeq = Math.Max(_eventSeq, restored.Seq);
+            _eventSeq = Math.Max(_eventSeq, seq);
         }
 
         foreach (var key in doc.Idempotency ?? [])
@@ -1985,7 +2123,18 @@ internal sealed class CollabLedger : IDisposable
             {
                 continue;
             }
-            if (!_eventById.ContainsKey(key.EventId))
+            if (!_eventById.TryGetValue(key.EventId, out var keyedEvent))
+            {
+                continue;
+            }
+            // A key is scoped to the actor that produced the event and, for events written with a tool, to that tool.
+            if (string.IsNullOrWhiteSpace(keyedEvent.ActorItemId)
+                || !string.Equals(keyedEvent.ActorItemId, key.Caller, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            if (keyedEvent.Tool is { Length: > 0 } eventTool
+                && !string.Equals(eventTool, key.Tool, StringComparison.Ordinal))
             {
                 continue;
             }
