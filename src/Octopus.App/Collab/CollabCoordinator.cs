@@ -2950,7 +2950,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var structuredResult = StructuredResultJson(storedOutcome, storedSummary, reservation.Artifacts, reservation.ModifiedFiles);
         var foreignHostReport = recipient?.StartsWith("remote:", StringComparison.Ordinal) == true;
         var publishedDeliveryId = result.BoundDeliveryId ?? reservation.DeliveryId;
-        (CollabReportPublication Publication, bool MirrorPublished, string DeliveryState, string PublicationError) PublishAndPersistMirrorOutcome()
+        (CollabReportPublication Publication, bool MirrorPublished, string DeliveryState, string PublicationError, string LocalPublication) PublishAndPersistMirrorOutcome()
         {
             var mirrorPublicationAllowed = !foreignHostReport || result.DeliveryOutcome == ReplyDeliveryOutcome.AwaitingMirror;
             var attemptedPublication = reservation.Duplicate || !mirrorPublicationAllowed
@@ -2972,16 +2972,24 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 : attemptedPublication == CollabReportPublication.NotAttempted && result.DeliveryError is not null
                     ? result.DeliveryError
                     : "mirror_not_published";
+            var localPublication = published ? "accepted" : "not_published";
             if (!reservation.Duplicate && foreignHostReport)
             {
-                SetDurableEventState(
+                var outcomePersisted = SetDurableEventState(
                     reservation.EventId,
                     state == "failed" ? "failed" : "skipped",
                     state,
-                    published ? "accepted" : "not_published",
+                    localPublication,
                     published ? null : error);
+                if (!outcomePersisted)
+                {
+                    state = "ambiguous";
+                    error = "mirror_outcome_not_saved";
+                    localPublication = "unknown";
+                    SetDurableEventState(reservation.EventId, "ambiguous", state, localPublication, error);
+                }
             }
-            return (attemptedPublication, published, state, error);
+            return (attemptedPublication, published, state, error, localPublication);
         }
 
         var mirrorOutcome = releasePublicationAfterMirror
@@ -2991,8 +2999,9 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var mirrorPublished = mirrorOutcome.MirrorPublished;
         var deliveryState = mirrorOutcome.DeliveryState;
         var publicationError = mirrorOutcome.PublicationError;
+        var localPublication = mirrorOutcome.LocalPublication;
 
-        (CollabReportPublication Publication, bool MirrorPublished, string DeliveryState, string PublicationError) PublishAndPersistMirrorOutcomeWithRelease()
+        (CollabReportPublication Publication, bool MirrorPublished, string DeliveryState, string PublicationError, string LocalPublication) PublishAndPersistMirrorOutcomeWithRelease()
         {
             try
             {
@@ -3082,8 +3091,13 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         if (foreignHostReport)
         {
             payload["recipient_id"] = result.RecipientItemId;
-            payload["local_publication"] = mirrorPublished ? "accepted" : "not_published";
-            if (mirrorPublished)
+            payload["local_publication"] = localPublication;
+            if (deliveryState == "ambiguous")
+            {
+                payload["delivery_error"] = publicationError;
+                payload["note"] = "Reply recorded durably, but the mirror publication outcome could not be durably confirmed; do not resend it as a new report. The parent can read the recorded thread state with await_events.";
+            }
+            else if (mirrorPublished)
             {
                 payload["note"] = "Reply recorded durably; the originating computer receives it through its mirrored turn. No remote acknowledgment is implied.";
             }

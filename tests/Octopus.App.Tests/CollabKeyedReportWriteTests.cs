@@ -72,6 +72,7 @@ public sealed class CollabKeyedReportWriteTests
         private string _dataDirectory = Path.Combine(root, "data");
         private int _blockNext;
         private int _failOnRead;
+        private int _failFromRead;
         private int _reads;
 
         public ManualResetEventSlim BlockEntered { get; } = new(false);
@@ -83,6 +84,11 @@ public sealed class CollabKeyedReportWriteTests
             {
                 var read = Interlocked.Increment(ref _reads);
                 if (Interlocked.CompareExchange(ref _failOnRead, 0, read) == read)
+                {
+                    throw new IOException("injected store failure");
+                }
+                var failFrom = Volatile.Read(ref _failFromRead);
+                if (failFrom != 0 && read >= failFrom)
                 {
                     throw new IOException("injected store failure");
                 }
@@ -109,6 +115,10 @@ public sealed class CollabKeyedReportWriteTests
         }
 
         public void FailOnSave(int number) => Interlocked.Exchange(ref _failOnRead, number);
+
+        public void FailFromSave(int number) => Interlocked.Exchange(ref _failFromRead, number);
+
+        public void ClearInjectedFailures() => Interlocked.Exchange(ref _failFromRead, 0);
 
         public void Dispose()
         {
@@ -1461,6 +1471,102 @@ public sealed class CollabKeyedReportWriteTests
         Assert.Equal("awaiting_mirror", ev["payload"]!["delivery"]!.GetValue<string>());
         Assert.Equal("accepted", ev["payload"]!["local_publication"]!.GetValue<string>());
         Assert.Equal("agreed", ev["payload"]!["outcome"]!.GetValue<string>());
+    }
+
+
+    [AvaloniaFact, FreshApp]
+    public async Task Keyed_crosshost_mirror_outcome_flush_failure_is_ambiguous_and_never_republished()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("octopus-keyed-remote-flush-").FullName;
+        var (_, worker, _, workerBridge) = CreatePair(dir);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-keyed-remote-flush-store-").FullName);
+        var store = new CollabStateStore(paths);
+        const string threadId = "thr_remote_flush";
+        const string taskId = "task_remote_flush";
+        const string deliveryId = "dlv_remote_flush";
+        const string remoteCaller = "remote:Peer A:Remote Lead";
+
+        workerBridge.TracksActiveDelivery = true;
+        workerBridge.ActiveTurnDeliveryId = deliveryId;
+        workerBridge.ActiveCollabTurn = new CollabTurnRef(threadId, taskId, deliveryId, CallerLabel: "Remote Lead", CallerDevice: "Peer A");
+
+        using var coordinator = NewCoordinator(store);
+        coordinator.RegisterGuiSession(workerBridge);
+        paths.Arm();
+        paths.FailFromSave(3); // 1: reservation, 2: dispatching marker; all outcome writes fail.
+
+        var first = Body(await coordinator.CallToolAsync(
+            worker.Id,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["message"] = "Remote report with outcome flush failure.",
+                ["outcome"] = "agreed",
+                ["summary"] = "Remote flush summary.",
+                ["delivery_id"] = deliveryId,
+                ["idempotency_key"] = "remote-flush-key",
+            },
+            ct));
+
+        Assert.Single(workerBridge.PublishedResults);
+        Assert.Equal("ambiguous", first["delivery"]!.GetValue<string>());
+        Assert.Equal("unknown", first["local_publication"]!.GetValue<string>());
+        Assert.Equal("mirror_outcome_not_saved", first["delivery_error"]!.GetValue<string>());
+
+        var settled = Body(await coordinator.CallToolAsync(
+            remoteCaller,
+            "await_events",
+            new JsonObject { ["after_seq"] = 0, ["timeout_seconds"] = 1 },
+            ct));
+        var ev = Assert.Single(settled["events"]!.AsArray())!;
+        Assert.Equal(first["event_id"]!.GetValue<string>(), ev["event_id"]!.GetValue<string>());
+        Assert.Equal("ambiguous", ev["state"]!.GetValue<string>());
+        Assert.Equal("ambiguous", ev["payload"]!["delivery"]!.GetValue<string>());
+        Assert.Equal("unknown", ev["payload"]!["local_publication"]!.GetValue<string>());
+        Assert.NotEqual("accepted", ev["payload"]!["local_publication"]!.GetValue<string>());
+
+        paths.ClearInjectedFailures();
+        using (var crashedLedger = new CollabLedger(store))
+        {
+            crashedLedger.Restore();
+            lock (crashedLedger.Gate)
+            {
+                var recovered = Assert.Single(crashedLedger.Inbox);
+                Assert.Equal("ambiguous", recovered.State);
+                Assert.Null(JsonNode.Parse(recovered.Payload!)!["local_publication"]);
+            }
+        }
+
+        var replay = Body(await coordinator.CallToolAsync(
+            worker.Id,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["message"] = "Changed retry after outcome flush failure.",
+                ["outcome"] = "blocked",
+                ["delivery_id"] = deliveryId,
+                ["idempotency_key"] = "remote-flush-key",
+            },
+            ct));
+        Assert.True(replay["deduplicated"]!.GetValue<bool>());
+        Assert.Equal("ambiguous", replay["delivery"]!.GetValue<string>());
+        Assert.Equal("unknown", replay["local_publication"]!.GetValue<string>());
+        Assert.Single(workerBridge.PublishedResults);
+
+        using var ledger = new CollabLedger(store);
+        ledger.Restore();
+        lock (ledger.Gate)
+        {
+            var durable = Assert.Single(ledger.Inbox);
+            Assert.Equal("ambiguous", durable.State);
+            var durablePayload = JsonNode.Parse(durable.Payload!)!.AsObject();
+            Assert.Equal("ambiguous", durablePayload["delivery"]!.GetValue<string>());
+            Assert.Equal("unknown", durablePayload["local_publication"]!.GetValue<string>());
+            Assert.Equal("mirror_outcome_not_saved", durablePayload["delivery_error"]!.GetValue<string>());
+        }
     }
 
 }
