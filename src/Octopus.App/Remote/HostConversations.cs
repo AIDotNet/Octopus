@@ -784,6 +784,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             IsStreaming = entry.IsStreaming,
             ErrorText = entry.ErrorText,
             StopReason = entry.StopReason,
+            StopKind = entry.StopKind,
             Duration = entry.Duration,
             Attachments = entry.Attachments,
             Tools = entry.Tools,
@@ -793,6 +794,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             Permission = entry.Permission,
             Question = entry.Question,
             Collab = entry.Collab,
+            StructuredResult = entry.StructuredResult,
         };
 
         // An update that would not fit one message goes as several, each with its own number.
@@ -1118,7 +1120,10 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             IsStreaming = turn.IsStreaming,
             ErrorText = Blank(turn.ErrorText),
             StopReason = Blank(turn.StopReason),
-            Collab = turn.CollabCorrelation,
+            StopKind = Blank(turn.StopKind),
+            // Snapshot metadata: _sent keeps this entry across ticks, while the timeline mutates the live objects.
+            Collab = CloneCollab(turn.CollabCorrelation),
+            StructuredResult = CloneStructuredResult(turn.StructuredResult),
             Duration = Blank(turn.DurationText),
             Tools = turn.ToolCalls.Count > 0 ? [.. turn.ToolCalls.Select(ToTool)] : null,
             Notes = notes,
@@ -1126,6 +1131,26 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             Blocks = blocks.Count > 0 ? blocks : null,
         };
     }
+
+    private static AcpCollabCorrelationMessage? CloneCollab(AcpCollabCorrelationMessage? value) => value is null ? null : new AcpCollabCorrelationMessage
+    {
+        ThreadId = value.ThreadId,
+        TaskId = value.TaskId,
+        DeliveryId = value.DeliveryId,
+        ExpectsReply = value.ExpectsReply,
+        Deferred = value.Deferred,
+    };
+
+    private static AcpStructuredResultMessage? CloneStructuredResult(AcpStructuredResultMessage? value) => value is null ? null : new AcpStructuredResultMessage
+    {
+        Outcome = value.Outcome,
+        Summary = value.Summary,
+        // An explicit empty list is meaningful (it clears prior progress); null means the field was absent.
+        Artifacts = value.Artifacts is { } artifacts ? [.. artifacts] : null,
+        ModifiedFiles = value.ModifiedFiles is { } modified ? [.. modified] : null,
+        DeliveryId = value.DeliveryId,
+        ExitReason = value.ExitReason,
+    };
 
     private static List<AcpBlockMessage> BuildBlocks(AssistantTurnItem turn)
     {
@@ -1263,7 +1288,11 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         if (prev.Kind != AcpEntryKinds.Assistant || next.Kind != AcpEntryKinds.Assistant) return null;
         if (prev.IsStreaming != next.IsStreaming
             || !string.Equals(prev.ErrorText, next.ErrorText, StringComparison.Ordinal)
-            || !string.Equals(prev.Duration, next.Duration, StringComparison.Ordinal))
+            || !string.Equals(prev.Duration, next.Duration, StringComparison.Ordinal)
+            || !string.Equals(prev.StopReason, next.StopReason, StringComparison.Ordinal)
+            || !string.Equals(prev.StopKind, next.StopKind, StringComparison.Ordinal)
+            || !CollabEqual(prev.Collab, next.Collab)
+            || !StructuredResultEqual(prev.StructuredResult, next.StructuredResult))
         {
             return null;
         }
@@ -1364,6 +1393,41 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         return true;
     }
 
+    private static bool CollabEqual(AcpCollabCorrelationMessage? a, AcpCollabCorrelationMessage? b)
+    {
+        if (a is null && b is null) return true;
+        if (a is null || b is null) return false;
+        return string.Equals(a.ThreadId, b.ThreadId, StringComparison.Ordinal)
+            && string.Equals(a.TaskId, b.TaskId, StringComparison.Ordinal)
+            && string.Equals(a.DeliveryId, b.DeliveryId, StringComparison.Ordinal)
+            && a.ExpectsReply == b.ExpectsReply
+            && a.Deferred == b.Deferred;
+    }
+
+    private static bool StructuredResultEqual(AcpStructuredResultMessage? a, AcpStructuredResultMessage? b)
+    {
+        if (a is null && b is null) return true;
+        if (a is null || b is null) return false;
+        return string.Equals(a.Outcome, b.Outcome, StringComparison.Ordinal)
+            && string.Equals(a.Summary, b.Summary, StringComparison.Ordinal)
+            && string.Equals(a.DeliveryId, b.DeliveryId, StringComparison.Ordinal)
+            && string.Equals(a.ExitReason, b.ExitReason, StringComparison.Ordinal)
+            && StringsEqual(a.Artifacts, b.Artifacts)
+            && StringsEqual(a.ModifiedFiles, b.ModifiedFiles);
+    }
+
+    private static bool StringsEqual(List<string>? a, List<string>? b)
+    {
+        var ac = a?.Count ?? 0;
+        var bc = b?.Count ?? 0;
+        if (ac != bc) return false;
+        for (var i = 0; i < ac; i++)
+        {
+            if (!string.Equals(a![i], b![i], StringComparison.Ordinal)) return false;
+        }
+        return true;
+    }
+
     private static bool PlanEqual(List<AcpPlanEntryMessage>? a, List<AcpPlanEntryMessage>? b)
     {
         var ac = a?.Count ?? 0;
@@ -1408,6 +1472,13 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         }
         if (SerializeLength(entry) <= EntryBudget) return entry;
         entry.Thought = Tail(entry.Thought, 2 * 1024);
+        if (entry.StructuredResult is not null)
+        {
+            // Bound a transport copy; the host's report object must retain its original summary and refs.
+            var result = CloneStructuredResult(entry.StructuredResult)!;
+            result.Summary = Tail(result.Summary, 4 * 1024);
+            entry.StructuredResult = result;
+        }
         foreach (var note in entry.Notes ?? [])
         {
             note.Text = Tail(note.Text, 1024) ?? "";

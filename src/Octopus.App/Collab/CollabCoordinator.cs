@@ -64,8 +64,22 @@ public interface ICollabCoordinator
     void NotifyTurnCompleted(string itemId, string? finalAssistantText, CollabTurnRef? turn) =>
         NotifyTurnCompleted(itemId, finalAssistantText);
 
+    /// <summary>Correlated completion that also carries the reporting surface's typed result, when it has one.</summary>
+    void NotifyTurnCompleted(string itemId, string? finalAssistantText, CollabTurnRef? turn, AcpStructuredResultMessage? structuredResult) =>
+        NotifyTurnCompleted(itemId, finalAssistantText, turn);
+
+    /// <summary>Correlated completion with the surface's typed exit reason for an ordinary (unstructured) turn.</summary>
+    void NotifyTurnCompleted(string itemId, string? finalAssistantText, CollabTurnRef? turn, AcpStructuredResultMessage? structuredResult, string? exitReason) =>
+        NotifyTurnCompleted(itemId, finalAssistantText, turn, structuredResult);
+
     /// <summary>Marks a turn's pending expectation as deferred while child delegations spawned by that turn are still running.</summary>
     void NotifyTurnDeferred(string itemId, CollabTurnRef turn) { }
+
+    /// <summary>
+    /// Records typed progress from a remote turn that is not final (continue/needs_input) without settling it. #86 owns
+    /// this conservative consumer state; the canonical public reply contract remains #88.
+    /// </summary>
+    void NotifyTurnProgress(string itemId, CollabTurnRef turn, AcpStructuredResultMessage result) { }
 
     /// <summary>
     /// Called when a session's turn ends without an answer: stopped by the user (<paramref name="failed"/> false) or broken
@@ -79,15 +93,25 @@ public interface ICollabCoordinator
         NotifyTurnAborted(itemId, reason, failed, cancelDelegationsSince);
 
     /// <summary>
+    /// Correlated variant that also carries the surface's typed terminal reason (<see cref="CollabExitReasons"/>).
+    /// A null reason means the surface could not classify the stop; callers stay conservative.
+    /// </summary>
+    void NotifyTurnAborted(string itemId, string reason, bool failed, CollabTurnRef? turn, string? exitReason, DateTimeOffset? cancelDelegationsSince = null, AcpStructuredResultMessage? structuredResult = null, bool clearStructured = false) =>
+        NotifyTurnAborted(itemId, reason, failed, turn, cancelDelegationsSince);
+
+    /// <summary>
     /// Called when an entire session disconnects, fails to connect, or exits unexpectedly.
     /// Optional <paramref name="onlyDeliveryIds"/> / <paramref name="onlyOwnerLinkIds"/> restrict settlement to specific deliveries or terminal links.
+    /// <paramref name="exitReason"/> is the surface's typed terminal reason (<see cref="CollabExitReasons"/>), when it knows one.
     /// </summary>
     void NotifySessionAborted(
         string itemId,
         string reason,
         bool failed,
         IReadOnlySet<string>? onlyDeliveryIds = null,
-        IReadOnlySet<string>? onlyOwnerLinkIds = null) =>
+        IReadOnlySet<string>? onlyOwnerLinkIds = null,
+        string? exitReason = null,
+        bool clearStructured = false) =>
         NotifyTurnAborted(itemId, reason, failed);
 
     /// <summary>Atomically checks freshness and marks a pending collaboration delivery accepted by <paramref name="itemId"/>.</summary>
@@ -202,7 +226,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         ["kimi"] = ["kimi", "kimi-code"],
     };
 
-    private enum ReplyDeliveryOutcome
+    internal enum ReplyDeliveryOutcome
     {
         Delivered,
         DeliveredViaAwait,
@@ -315,7 +339,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             signals,
             activity,
             NotifyTurnCompleted,
-            NotifySessionAborted,
+            (itemId, reason, failed, deliveryIds, ownerLinkIds) => NotifySessionAborted(itemId, reason, failed, deliveryIds, ownerLinkIds),
             NotifyTerminalSessionClosed,
             NotifyTerminalSessionRetired,
             NotifyTerminalLinkStopped,
@@ -848,9 +872,12 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 }
                 return false;
             }
-            if (!string.IsNullOrWhiteSpace(turn.DeliveryId))
+            // A local taskless steering turn has a thread this ledger owns: if its delivery was withdrawn or settled,
+            // that is still a local cancellation. A foreign delivery has neither a local task nor a local thread.
+            if (!string.IsNullOrWhiteSpace(turn.ThreadId) && _ledger.Threads.ContainsKey(turn.ThreadId))
             {
-                return !_ledger.HasActivePendingDelivery(itemId, turn.DeliveryId, turn.ThreadId, turn.TaskId)
+                return !string.IsNullOrWhiteSpace(turn.DeliveryId)
+                    && !_ledger.HasActivePendingDelivery(itemId, turn.DeliveryId, turn.ThreadId, turn.TaskId)
                     && !_ledger.HasActiveWakeupByDeliveryId(itemId, turn.DeliveryId);
             }
             return false;
@@ -894,6 +921,125 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             _ledger.MarkPendingDeferred(itemId, turn.ThreadId, turn.TaskId, turn.DeliveryId);
         }
+    }
+
+    public void NotifyTurnProgress(string itemId, CollabTurnRef turn, AcpStructuredResultMessage result)
+    {
+        var outcome = CollabResults.NormalizeOutcome(result.Outcome);
+        if (outcome is not CollabResults.Continue and not CollabResults.NeedsInput) return;
+        string? notifyCallerId = null;
+        var updated = false;
+        lock (_ledger.Gate)
+        {
+            var pending = turn.HasIdentity
+                ? _ledger.FindPendingForDelivery(itemId, turn.ThreadId, turn.TaskId, turn.DeliveryId)
+                : null;
+            // A delivery-identified progress report must belong to an open pending delivery; a closed/stale delivery
+            // must neither overwrite an owner's task nor append to a thread.
+            if (pending is null && !string.IsNullOrWhiteSpace(turn.DeliveryId))
+            {
+                return;
+            }
+
+            CollabTaskRecord? task = null;
+            if (pending is not null)
+            {
+                if (pending.TaskId is { Length: > 0 } pendingTaskId
+                    && _ledger.Tasks.TryGetValue(pendingTaskId, out var pendingTask)
+                    && !pendingTask.IsFinished
+                    && pendingTask.TargetItemId == itemId
+                    && string.Equals(pendingTask.CallerItemId, pending.CallerItemId, StringComparison.Ordinal))
+                {
+                    task = pendingTask;
+                }
+                else if (pending.TaskId is null && pending.ThreadId is { Length: > 0 } pendingThreadId)
+                {
+                    // A reopened-task follow-up has no TaskId until settled, but it belongs to pending.CallerItemId.
+                    // A second participant's taskless delivery on a shared thread must never overwrite the owner task.
+                    var ownedTasks = _ledger.Tasks.Values
+                        .Where(t => !t.IsFinished
+                            && t.TargetItemId == itemId
+                            && t.ThreadId == pendingThreadId
+                            && string.Equals(t.CallerItemId, pending.CallerItemId, StringComparison.Ordinal))
+                        .ToList();
+                    if (ownedTasks.Count == 1) task = ownedTasks[0];
+                }
+            }
+            else if (turn.TaskId is { Length: > 0 } explicitTaskId
+                && _ledger.Tasks.TryGetValue(explicitTaskId, out var byId)
+                && !byId.IsFinished
+                && byId.TargetItemId == itemId)
+            {
+                task = byId;
+            }
+
+            var progressThreadId = !string.IsNullOrWhiteSpace(pending?.ThreadId)
+                ? pending.ThreadId
+                : !string.IsNullOrWhiteSpace(turn.ThreadId)
+                    ? turn.ThreadId
+                    : task?.ThreadId;
+            CollabThreadRecord? progressThread = null;
+            var hasProgressThread = progressThreadId is { Length: > 0 }
+                && _ledger.Threads.TryGetValue(progressThreadId, out progressThread);
+            if (task is null && !hasProgressThread) return;
+
+            var progressSummary = TruncateBody(
+                string.IsNullOrWhiteSpace(result.Summary) ? outcome : result.Summary.Trim(),
+                _policy.MaxReplyChars);
+            var exitReason = !string.IsNullOrWhiteSpace(result.ExitReason)
+                ? result.ExitReason.Trim()
+                : outcome == CollabResults.NeedsInput ? CollabResults.NeedsInput : null;
+            var messageDeliveryId = !string.IsNullOrWhiteSpace(turn.DeliveryId)
+                ? turn.DeliveryId
+                : !string.IsNullOrWhiteSpace(pending?.DeliveryId)
+                    ? pending.DeliveryId
+                    : task?.ResultDeliveryId;
+            var recipientId = pending?.CallerItemId ?? task?.CallerItemId;
+
+            if (task is not null)
+            {
+                ApplyStructuredResult(task, result);
+                task.Outcome = outcome;
+                task.ExitReason = exitReason;
+                if (!string.IsNullOrWhiteSpace(messageDeliveryId)) task.ResultDeliveryId = messageDeliveryId;
+                task.LatestActivity = outcome == CollabResults.NeedsInput ? "Waiting for caller input" : "Continuing";
+                if (!string.IsNullOrWhiteSpace(result.Summary)) task.ResultSummary = progressSummary;
+                task.ReportedSummary = progressSummary;
+                _ledger.Touch(task);
+                updated = true;
+            }
+
+            if (hasProgressThread)
+            {
+                var responder = _index.FindItem(itemId);
+                var messageArtifacts = task is not null ? task.Artifacts : ExactStructuredReferences(result.Artifacts);
+                var messageModifiedFiles = task is not null ? task.ModifiedFiles : ExactStructuredReferences(result.ModifiedFiles);
+                _ledger.AppendMessage(progressThread!, new CollabMessageRecord
+                {
+                    MessageId = _ledger.NextId("msg"),
+                    ThreadId = progressThreadId!,
+                    FromItemId = itemId,
+                    FromLabel = responder is not null ? FormatCallerLabel(responder) : itemId,
+                    FromAgentId = responder?.AgentId,
+                    ToItemId = recipientId,
+                    ToLabel = recipientId is not null && _index.FindItem(recipientId) is { } rec ? FormatCallerLabel(rec) : null,
+                    Round = progressThread!.Hops,
+                    Text = progressSummary,
+                    Status = "continue",
+                    Outcome = outcome,
+                    Summary = progressSummary,
+                    Artifacts = [.. messageArtifacts],
+                    ModifiedFiles = [.. messageModifiedFiles],
+                    DeliveryId = string.IsNullOrWhiteSpace(messageDeliveryId) ? null : messageDeliveryId,
+                    ExitReason = exitReason,
+                });
+                updated = true;
+            }
+            notifyCallerId = recipientId;
+        }
+        if (!updated) return;
+        _ledger.SignalWaiters();
+        RaiseChangedForItems(CollabChangeKind.Topology, notifyCallerId, itemId);
     }
 
     /// <summary>Asks the host turn's own session to publish its final answer once its last child task finished.</summary>
@@ -1436,17 +1582,55 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 return ToolError("Cannot delegate a task to yourself.");
             }
-            var directProject = _index.FindProjectOf(existingItem.Id);
-            if (directProject is not null
-                && ProjectLocation.IsOnRemoteHost(directProject)
+            var targetProject = _index.FindProjectOf(existingItem.Id);
+            if (targetProject is not null
+                && ProjectLocation.IsOnRemoteHost(targetProject)
                 && !string.IsNullOrWhiteSpace(request.Account))
             {
                 return ToolError("Account selection applies to agents started on this computer; a remote project uses the remote host's accounts.");
             }
-            if (directProject is not null
+            if (request.RemoteGuarantees is { Count: > 0 })
+            {
+                if (ValidateGuaranteeNames(request.RemoteGuarantees) is { } reusedNameError)
+                {
+                    return ToolError(reusedNameError);
+                }
+                if (targetProject is null || !ProjectLocation.IsOnRemoteHost(targetProject))
+                {
+                    return ToolError("'remote_guarantees' applies only to a delegate running on another computer; omit it for local sessions.");
+                }
+                // The host-wide capability is not enough: a reused terminal item has no attributed GUI turns.
+                var effectiveGui = existingItem.Surface == AgentSurface.Gui
+                    || (existingItem.Surface is null
+                        && existingItem.Kind == ProjectItemKind.Agent
+                        && existingItem.Launch?.CollabDeliveryId is not null);
+                if (!effectiveGui)
+                {
+                    return ToolError($"'{existingItem.Id}' on {RemoteHosts?.HostName(targetProject.RemoteHost!) ?? targetProject.RemoteHost} is a terminal session, so {string.Join(", ", request.RemoteGuarantees)} cannot be guaranteed there; delegate to a new GUI agent on that computer, or omit remote_guarantees.");
+                }
+                if (RemoteHosts is not { } targetRemotes)
+                {
+                    return ToolError("Delegating to other computers is turned off in Octopus settings (Agents → collaboration).");
+                }
+                var targetHostId = targetProject.RemoteHost!;
+                ICollabRemoteHost targetHost;
+                try
+                {
+                    targetHost = await targetRemotes.ConnectAsync(targetHostId, ct).ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    return ToolError($"{targetRemotes.HostName(targetHostId)} cannot be reached right now ({e.Message}).");
+                }
+                if (CheckRemoteGuarantees(targetHost, targetRemotes.HostName(targetHostId), request.RemoteGuarantees) is { } guaranteeError)
+                {
+                    return ToolError(guaranteeError);
+                }
+            }
+            if (targetProject is not null
                 && existingItem.AgentId is { } directAgentId
                 && _catalog.Find(directAgentId) is { } directDefinition
-                && StoppedTerminalBridgeConflict(directProject, existingItem, directDefinition) is { } directBridgeConflict)
+                && StoppedTerminalBridgeConflict(targetProject, existingItem, directDefinition) is { } directBridgeConflict)
             {
                 return ToolError(directBridgeConflict);
             }
@@ -1563,6 +1747,13 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 existingResponse["account_id"] = existingAccount.Id;
                 existingResponse["account_label"] = existingAccount.Label;
             }
+            if (request.RemoteGuarantees is { Count: > 0 } reusedGuarantees)
+            {
+                existingResponse["guarantees"] = new JsonArray([.. reusedGuarantees
+                    .Select(g => g.Trim().ToLowerInvariant())
+                    .Distinct(StringComparer.Ordinal)
+                    .Select(g => (JsonNode)JsonValue.Create(g))]);
+            }
             return ToolOk(existingResponse);
         }
 
@@ -1596,6 +1787,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 return ToolError($"project_id '{projectId}' is neither a remote project from list_peers nor your own project.");
             }
+        }
+        if (request.RemoteGuarantees is { Count: > 0 })
+        {
+            return ToolError("'remote_guarantees' applies only to a delegate running on another computer; omit it for local work.");
         }
 
         var callerProject = _index.FindProjectOf(callerItemId);
@@ -2814,7 +3009,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 ["modified_files"] = t.ModifiedFiles.Count > 0 ? ToJsonArray(t.ModifiedFiles) : null,
                 ["account_id"] = t.AccountId,
             };
-            if (t.Outcome is not null || t.ExitReason is not null || t.Artifacts.Count > 0 || t.ModifiedFiles.Count > 0)
+            // A structured result is report content: an outcome, exact references, or the two conservative
+            // attribution values. A transport stop (connect_failed, max_tokens, cancelled_by_user, ...) is a
+            // disposition on its own and must not be projected as one.
+            if (t.Outcome is not null || t.Artifacts.Count > 0 || t.ModifiedFiles.Count > 0
+                || t.ExitReason is CollabResults.TentativeImplicitReport or CollabResults.AmbiguousTerminalOutput)
             {
                 taskPayload["structured_result"] = StructuredResultJson(
                     t.Outcome,
@@ -2857,7 +3056,9 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 ["delivery_id"] = latest?.DeliveryId,
                 ["exit_reason"] = latest?.ExitReason,
             };
-            if (latest is not null && (latest.Outcome is not null || latest.ExitReason is not null))
+            if (latest is not null
+                && (latest.Outcome is not null || latest.Artifacts.Count > 0 || latest.ModifiedFiles.Count > 0
+                    || latest.ExitReason is CollabResults.TentativeImplicitReport or CollabResults.AmbiguousTerminalOutput))
             {
                 threadPayload["structured_result"] = StructuredResultJson(
                     latest.Outcome,
@@ -3143,7 +3344,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         }
     }
 
-    private sealed record ReplyRecord(
+    internal sealed record ReplyRecord(
         bool Succeeded,
         string? Error,
         int Round,
@@ -3217,7 +3418,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             string.Equals(message.DeliveryId, deliveryId, StringComparison.Ordinal)
             && message.Outcome is CollabResults.Agreed or CollabResults.Blocked);
 
-    private async Task<ReplyRecord> RecordReplyAndWakeAsync(
+    internal async Task<ReplyRecord> RecordReplyAndWakeAsync(
         string responderItemId,
         string threadId,
         string message,
@@ -3234,6 +3435,9 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         string? linkedTaskId = null,
         string? recipientOverride = null,
         bool pureConversation = false,
+        AcpStructuredResultMessage? structuredResult = null,
+        string? wireExitReason = null,
+        bool fromTurnCompletion = false,
         bool taskProjectionBlocked = false,
         string? supersededDeliveryId = null,
         string? durableEventId = null,
@@ -3248,13 +3452,19 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var canReportStructured = responderBridge?.CanReportStructuredResult ?? false;
         var tracksActiveDelivery = responderBridge is { TracksActiveDelivery: true };
         var activeTurnDeliveryId = responderBridge?.ActiveTurnDeliveryId;
-        var recordOutcome = isImplicitFallback ? null : outcome;
-        var exitReason = isImplicitFallback
-            ? (canReportStructured ? CollabResults.TentativeImplicitReport : CollabResults.AmbiguousTerminalOutput)
-            : CollabResults.ExitReasonForOutcome(outcome);
-        var recordArtifacts = ExactStructuredReferences(artifacts);
-        var recordModifiedFiles = ExactStructuredReferences(modifiedFiles);
-        var recordSummary = TruncateBody(string.IsNullOrWhiteSpace(summary) ? message : summary.Trim(), _policy.MaxReplyChars);
+        var structuredOutcome = CollabResults.NormalizeReportOutcome(structuredResult?.Outcome);
+        var effectiveOutcome = isImplicitFallback ? null : outcome ?? structuredOutcome;
+        var effectiveSummary = summary ?? structuredResult?.Summary;
+        var effectiveArtifacts = artifacts ?? structuredResult?.Artifacts;
+        var effectiveModifiedFiles = modifiedFiles ?? structuredResult?.ModifiedFiles;
+        var recordOutcome = isImplicitFallback ? null : effectiveOutcome;
+        var exitReason = wireExitReason
+            ?? (isImplicitFallback
+                ? (canReportStructured ? CollabResults.TentativeImplicitReport : CollabResults.AmbiguousTerminalOutput)
+                : CollabResults.ExitReasonForOutcome(effectiveOutcome) ?? structuredResult?.ExitReason);
+        var recordArtifacts = ExactStructuredReferences(effectiveArtifacts);
+        var recordModifiedFiles = ExactStructuredReferences(effectiveModifiedFiles);
+        var recordSummary = TruncateBody(string.IsNullOrWhiteSpace(effectiveSummary) ? message : effectiveSummary.Trim(), _policy.MaxReplyChars);
         var expectsResponse = !isImplicitFallback && !pureConversation
             && recordOutcome is CollabResults.Continue or CollabResults.NeedsInput;
 
@@ -3268,6 +3478,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         long replySeq;
         string? appendedMessageId = null;
         List<(string TaskId, long Seq)> matchingTasks = [];
+        List<string>? extraRetiredDeliveries = null;
+        List<string>? retiredTaskDeliveries = null;
         string? settledDeliveryId = null;
         var callerActivelyAwaiting = false;
         var alreadyProjected = false;
@@ -3306,6 +3518,15 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     && thread.Messages.Count > 0
                     && rr < thread.Messages[0].Round);
 
+            // A racing cancel may settle the task while this reply is queued. Do not then flip the thread to agreed,
+            // append its message or wake the owner: the cancellation owns the whole terminal transition.
+            var threadTasks = _ledger.Tasks.Values
+                .Where(t => t.ThreadId == threadId && t.TargetItemId == responderItemId)
+                .ToList();
+            if (fromTurnCompletion && threadTasks.Count > 0 && threadTasks.All(t => t.IsFinished))
+            {
+                return ReplyRecord.Fail("The task for this reply was already settled; no thread message or wakeup was recorded.");
+            }
             if (alreadyProjected)
             {
                 round = projectedMessage?.Round ?? reservedRound ?? thread.Hops;
@@ -3425,6 +3646,31 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                                 settledCallerItemId = anchored.CallerItemId;
                                 settledTaskId = anchored.TaskId;
                                 settledRecipientId = anchored.CallerItemId;
+                            }
+                            else if (!string.IsNullOrWhiteSpace(linkedTaskId)
+                                && runningTasks.FirstOrDefault(t => string.Equals(t.TaskId, linkedTaskId, StringComparison.Ordinal)) is { } linkedTask)
+                            {
+                                // A caller answer opens a new follow-up delivery on the still-running task; turn completion
+                                // links that task explicitly, so the new delivery settles it without widening reply_thread.
+                                settledDeliveryId = explicitDeliveryId;
+                                settledCallerItemId = linkedTask.CallerItemId;
+                                settledTaskId = linkedTask.TaskId;
+                                settledRecipientId = linkedTask.CallerItemId;
+                            }
+                            else if (fromTurnCompletion && !string.IsNullOrWhiteSpace(linkedCallerItemId))
+                            {
+                                // Turn completion already popped the caller's follow-up pending (for example after reopening
+                                // a completed task or on a thread-only remote turn). Keep its exact delivery and caller.
+                                settledDeliveryId = explicitDeliveryId;
+                                settledCallerItemId = linkedCallerItemId;
+                                settledRecipientId = linkedCallerItemId;
+                                var callerRunning = runningTasks
+                                    .Where(t => string.Equals(t.CallerItemId, linkedCallerItemId, StringComparison.Ordinal))
+                                    .ToList();
+                                if (callerRunning.Count == 1)
+                                {
+                                    settledTaskId = callerRunning[0].TaskId;
+                                }
                             }
                             else if (_ledger.Tasks.Values.Any(t =>
                                          t.ThreadId == threadId
@@ -3657,7 +3903,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                                 task,
                                 status == "blocked" ? CollabTaskStatus.Failed : CollabTaskStatus.Completed,
                                 isImplicitFallback ? "Turn ended (reported automatically)" : status == "agreed" ? "Agreed & completed" : "Blocked",
-                                recordSummary);
+                                recordSummary,
+                                exitReason);
+                            // Drop any superseded deferred/follow-up pending bound strictly to this now-finished task.
+                            _ledger.RemovePendingByTaskId(responderItemId, task.TaskId, retiredTaskDeliveries ??= [], onlyDeferred: true);
                         }
                         task.Outcome = recordOutcome;
                         task.ExitReason = exitReason;
@@ -3684,6 +3933,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     MarkNeedsInputAnsweredLocked(threadId, recipientId, responderItemId, expectsResponse);
                 }
             }
+            if (retiredTaskDeliveries is { Count: > 0 })
+            {
+                extraRetiredDeliveries = retiredTaskDeliveries;
+            }
 
             // The reservation has done its job once the thread projection is decided; failed writes and failed
             // projections released it earlier.
@@ -3694,6 +3947,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         if (!alreadyProjected && !string.IsNullOrWhiteSpace(settledDeliveryId))
         {
             _deliveryTracker.UntrackDelivery(_sessions.Find(responderItemId), settledDeliveryId);
+        }
+        if (extraRetiredDeliveries is { Count: > 0 })
+        {
+            _deliveryTracker.UntrackDeliveries(_sessions.Find(responderItemId), extraRetiredDeliveries);
         }
 
         if (!alreadyProjected)
@@ -3802,12 +4059,18 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     }
 
     public void NotifyTurnCompleted(string itemId, string? finalAssistantText) =>
-        NotifyTurnCompletedCore(itemId, finalAssistantText, turn: null);
+        NotifyTurnCompletedCore(itemId, finalAssistantText, turn: null, structuredResult: null, exitReason: null);
 
     public void NotifyTurnCompleted(string itemId, string? finalAssistantText, CollabTurnRef? turn) =>
-        NotifyTurnCompletedCore(itemId, finalAssistantText, turn);
+        NotifyTurnCompletedCore(itemId, finalAssistantText, turn, structuredResult: null, exitReason: null);
 
-    private void NotifyTurnCompletedCore(string itemId, string? finalAssistantText, CollabTurnRef? turn)
+    public void NotifyTurnCompleted(string itemId, string? finalAssistantText, CollabTurnRef? turn, AcpStructuredResultMessage? structuredResult) =>
+        NotifyTurnCompletedCore(itemId, finalAssistantText, turn, structuredResult, exitReason: null);
+
+    public void NotifyTurnCompleted(string itemId, string? finalAssistantText, CollabTurnRef? turn, AcpStructuredResultMessage? structuredResult, string? exitReason) =>
+        NotifyTurnCompletedCore(itemId, finalAssistantText, turn, structuredResult, exitReason);
+
+    private void NotifyTurnCompletedCore(string itemId, string? finalAssistantText, CollabTurnRef? turn, AcpStructuredResultMessage? structuredResult, string? exitReason)
     {
         var hasTurnIdentity = turn is not null;
         // When a bridge explicitly reports a manual/unrelated turn (non-null CollabTurnRef with no identity),
@@ -3850,9 +4113,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         }
         if (deferred) return;
 
-        var summary = string.IsNullOrWhiteSpace(finalAssistantText)
-            ? "(Target session finished its turn with no final text output.)"
-            : TruncateBody(finalAssistantText.Trim(), _policy.MaxReplyChars);
+        var summary = structuredResult?.Summary is { } structuredSummary && !string.IsNullOrWhiteSpace(structuredSummary)
+            ? TruncateBody(structuredSummary.Trim(), _policy.MaxReplyChars)
+            : string.IsNullOrWhiteSpace(finalAssistantText)
+                ? "(Target session finished its turn with no final text output.)"
+                : TruncateBody(finalAssistantText.Trim(), _policy.MaxReplyChars);
 
         if (claimedPending is not null)
         {
@@ -3882,19 +4147,29 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             _deliveryTracker.UntrackDelivery(currentBridge, turn.DeliveryId);
         }
 
-        if (pending is null) return;
+        if (pending is null)
+        {
+            // Open remote progress keeps its pending expectation deferred until the final report; a turn completion
+            // with no matching open pending is already closed/consumed and must not settle another active delivery.
+            return;
+        }
 
+        var outcome = CollabResults.NormalizeReportOutcome(structuredResult?.Outcome);
+        var status = outcome is not null ? CollabResults.StatusFromOutcome(outcome) : _policy.ImplicitReplyStatus;
         if (pending.ThreadId is { } tid)
         {
             _ = Task.Run(() => RecordReplyAndWakeAsync(
                 itemId,
                 tid,
                 summary,
-                status: _policy.ImplicitReplyStatus,
-                isImplicitFallback: true,
+                status,
+                isImplicitFallback: outcome is null,
                 explicitDeliveryId: pending.DeliveryId,
                 linkedCallerItemId: pending.CallerItemId,
                 linkedTaskId: pending.TaskId,
+                structuredResult: structuredResult,
+                wireExitReason: exitReason,
+                fromTurnCompletion: true,
                 ct: CancellationToken.None));
             return;
         }
@@ -3905,7 +4180,12 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 if (_ledger.Tasks.TryGetValue(taskId, out var task) && !task.IsFinished)
                 {
-                    _ledger.SetTaskStatus(task, CollabTaskStatus.Completed, "Completed", summary);
+                    if (structuredResult is not null) ApplyStructuredResult(task, structuredResult);
+                    var exit = structuredResult?.ExitReason;
+                    if (string.IsNullOrWhiteSpace(exit)) exit = exitReason;
+                    if (string.IsNullOrWhiteSpace(exit)) exit = outcome == CollabResults.Agreed ? CollabExitReasons.Agreed : null;
+                    _ledger.SetTaskStatus(task, CollabTaskStatus.Completed, "Completed", summary, exit);
+                    _ledger.Touch(task);
                 }
             }
             FlushReadyDeferredTurns();
@@ -3987,18 +4267,31 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
             if (shouldProceed && expectReply)
             {
+                // A caller's follow-up/answer on a thread with exactly one running task it owns belongs to that task.
+                // Without this, the new delivery would be taskless and its final could not settle the open task.
+                var expectationTaskId = taskId;
+                if (string.IsNullOrWhiteSpace(expectationTaskId) && !string.IsNullOrWhiteSpace(threadId))
+                {
+                    var owned = _ledger.Tasks.Values
+                        .Where(t => !t.IsFinished
+                            && t.ThreadId == threadId
+                            && t.TargetItemId == targetItemId
+                            && string.Equals(t.CallerItemId, callerItemId, StringComparison.Ordinal))
+                        .ToList();
+                    if (owned.Count == 1) expectationTaskId = owned[0].TaskId;
+                }
                 var dispatchedAcceptedSeq = _ledger.GetLatestAcceptedDeliverySeq(targetItemId, threadId);
                 expectation = new PendingExpectation(
                     callerItemId,
-                    taskId,
+                    expectationTaskId,
                     threadId,
                     DateTimeOffset.UtcNow,
                     deliveryId: deliveryId,
                     wakeupSeq: wakeup?.ReplySeq,
                     reopenCompletedTask: reopenCompletedTask,
                     callerTerminalLinkId: callerTerminalLinkId,
-                    transferCallerTerminalOwnership: !string.IsNullOrWhiteSpace(taskId) && !string.IsNullOrWhiteSpace(callerTerminalLinkId),
-                    expectedInitialTaskOwnershipEpoch: !string.IsNullOrWhiteSpace(taskId) ? _ledger.GetTaskOwnershipEpoch(taskId) : null,
+                    transferCallerTerminalOwnership: !string.IsNullOrWhiteSpace(expectationTaskId) && !string.IsNullOrWhiteSpace(callerTerminalLinkId),
+                    expectedInitialTaskOwnershipEpoch: !string.IsNullOrWhiteSpace(expectationTaskId) ? _ledger.GetTaskOwnershipEpoch(expectationTaskId) : null,
                     callerTerminalSession: callerTerminal,
                     dispatchedAcceptedSeq: dispatchedAcceptedSeq);
                 _ledger.EnqueuePending(targetItemId, expectation);
@@ -4198,6 +4491,60 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
     /* ==================== Remote Hosts ==================== */
 
+    /// <summary>The caller needs the mirror to follow its delivery through the host's structured turn attribution.</summary>
+    private const string RemoteGuaranteeReplyCorrelation = "reply_correlation";
+    /// <summary>The caller needs a typed stop kind so a manual stop, ordinary end and lost agent stay distinct.</summary>
+    private const string RemoteGuaranteeStopReasons = "stop_reasons";
+
+    /// <summary>
+    /// Checks what a remote delegate needs against what the host advertised in hello. Null when every guarantee is
+    /// available (or none was asked for); otherwise a message naming the missing guarantees and the capability.
+    /// </summary>
+    private static string? ValidateGuaranteeNames(IReadOnlyList<string>? guarantees)
+    {
+        if (guarantees is not { Count: > 0 }) return null;
+        foreach (var raw in guarantees)
+        {
+            var key = raw.Trim().ToLowerInvariant();
+            if (key.Length == 0) continue;
+            if (key is not (RemoteGuaranteeReplyCorrelation or RemoteGuaranteeStopReasons))
+            {
+                return $"Unknown remote guarantee '{raw}'. Supported guarantees: {RemoteGuaranteeReplyCorrelation}, {RemoteGuaranteeStopReasons}.";
+            }
+        }
+        return null;
+    }
+
+    private static string? CheckRemoteGuarantees(ICollabRemoteHost host, string hostName, IReadOnlyList<string>? guarantees)
+    {
+        if (guarantees is not { Count: > 0 }) return null;
+        List<string> missing = [];
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (var raw in guarantees)
+        {
+            var key = raw.Trim().ToLowerInvariant();
+            if (key.Length > 0 && !seen.Add(key)) continue;
+            switch (key)
+            {
+                case RemoteGuaranteeReplyCorrelation:
+                    if (!host.SupportsCollabRemote) missing.Add(key);
+                    break;
+                case RemoteGuaranteeStopReasons:
+                    if (!host.SupportsCollabStopReasons) missing.Add(key);
+                    break;
+                case "":
+                    break;
+                default:
+                    return $"Unknown remote guarantee '{raw}'. Supported guarantees: {RemoteGuaranteeReplyCorrelation}, {RemoteGuaranteeStopReasons}.";
+            }
+        }
+        if (missing.Count == 0) return null;
+        var capability = missing.Contains(RemoteGuaranteeStopReasons, StringComparer.Ordinal)
+            ? RemoteMethods.CapabilityCollabStopReasons
+            : RemoteMethods.CapabilityCollabRemote;
+        return $"{hostName} cannot promise {string.Join(", ", missing)}: Octopus there does not advertise {capability}. Update Octopus on that computer, or omit remote_guarantees.";
+    }
+
     /// <summary>
     /// Starts <paramref name="definition"/> in a project of a paired host and follows it like a spawned child: same task,
     /// thread and wake-up, its permission cards raised here, its answer taken from the host's timeline.
@@ -4244,6 +4591,19 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             return ToolError($"{hostName} runs an Octopus version without GUI conversations, so a delegate there cannot be followed. Update Octopus on that computer.");
         }
+        if (ValidateGuaranteeNames(request.RemoteGuarantees) is { } nameError)
+        {
+            return ToolError(nameError);
+        }
+        if (ParseSurface(request.Surface) == AgentSurface.Terminal && request.RemoteGuarantees is { Count: > 0 } terminalGuarantees)
+        {
+            var names = terminalGuarantees.Select(g => g.Trim().ToLowerInvariant()).Distinct(StringComparer.Ordinal);
+            return ToolError($"A terminal delegate on {hostName} cannot provide {string.Join(", ", names)} over the remote protocol; request a GUI delegate or omit remote_guarantees.");
+        }
+        if (CheckRemoteGuarantees(host, hostName, request.RemoteGuarantees) is { } guaranteeError)
+        {
+            return ToolError(guaranteeError);
+        }
 
         var taskId = _ledger.NextId("task");
         var threadId = _ledger.NextId("t");
@@ -4283,6 +4643,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 mirrored.ParentItemId = callerItemId;
                 mirrored.CollabIsolation = "shared";
+                if (mirrored.Surface is null) mirrored.Surface = SurfaceOf(created.Surface);
             }
             else
             {
@@ -4292,6 +4653,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     Kind = ProjectItemKind.Agent,
                     AgentId = definition.Id,
                     Title = title,
+                    Surface = SurfaceOf(created.Surface),
                     ParentItemId = callerItemId,
                     CollabIsolation = "shared",
                     Launch = new AgentLaunchOptions
@@ -4343,6 +4705,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 Goal = goal,
                 Isolation = CollabIsolationMode.Shared,
                 ThreadId = threadId,
+                DeliveryId = initialDeliveryId,
                 Status = CollabTaskStatus.Running,
                 LatestActivity = $"Starting {definition.Name} on {hostName}",
             };
@@ -4385,7 +4748,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 $"Started {definition.Name} on {hostName}, but could not follow its conversation; check it on that computer.",
                 failed: true,
                 allOpenTasks: false,
-                wakeCaller: false);
+                wakeCaller: false,
+                exitReason: CollabExitReasons.ConnectFailed);
         }
         remotes.RequestSync(hostId);
         RaiseChangedForItems(CollabChangeKind.Topology, callerItemId, created.Id);
@@ -4395,6 +4759,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             ["task_id"] = taskId,
             ["session_id"] = created.Id,
             ["thread_id"] = threadId,
+            ["delivery_id"] = initialDeliveryId,
             ["agent_id"] = definition.Id,
             ["title"] = title,
             ["surface"] = "gui",
@@ -4405,6 +4770,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             // The host cannot enforce confinement over the wire; this is a best-effort remote delegation.
             ["isolation_enforced"] = false,
         };
+        if (request.RemoteGuarantees is { Count: > 0 } confirmedGuarantees)
+        {
+            response["guarantees"] = new JsonArray([.. confirmedGuarantees.Select(g => (JsonNode)JsonValue.Create(g.Trim().ToLowerInvariant()))]);
+        }
         if (requestedIsolation is null && _settings.Current.Agents.Collab.DefaultIsolation != CollabIsolationMode.Shared)
         {
             response["note"] = $"Your default isolation does not apply on {hostName}; the delegate works directly in {project.Path} there.";
@@ -4415,12 +4784,15 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     /* ==================== Cancellation, Terminal Lifecycle & Aborted Turns ==================== */
 
     public void NotifyTurnAborted(string itemId, string reason, bool failed, DateTimeOffset? cancelDelegationsSince = null) =>
-        NotifyTurnAbortedCore(itemId, reason, failed, turn: null, cancelDelegationsSince);
+        NotifyTurnAbortedCore(itemId, reason, failed, turn: null, cancelDelegationsSince, exitReason: null, structuredResult: null);
 
     public void NotifyTurnAborted(string itemId, string reason, bool failed, CollabTurnRef? turn, DateTimeOffset? cancelDelegationsSince = null) =>
-        NotifyTurnAbortedCore(itemId, reason, failed, turn, cancelDelegationsSince);
+        NotifyTurnAbortedCore(itemId, reason, failed, turn, cancelDelegationsSince, exitReason: null, structuredResult: null);
 
-    private void NotifyTurnAbortedCore(string itemId, string reason, bool failed, CollabTurnRef? turn, DateTimeOffset? cancelDelegationsSince)
+    public void NotifyTurnAborted(string itemId, string reason, bool failed, CollabTurnRef? turn, string? exitReason, DateTimeOffset? cancelDelegationsSince = null, AcpStructuredResultMessage? structuredResult = null, bool clearStructured = false) =>
+        NotifyTurnAbortedCore(itemId, reason, failed, turn, cancelDelegationsSince, exitReason, structuredResult, clearStructured);
+
+    private void NotifyTurnAbortedCore(string itemId, string reason, bool failed, CollabTurnRef? turn, DateTimeOffset? cancelDelegationsSince, string? exitReason, AcpStructuredResultMessage? structuredResult, bool clearStructured = false)
     {
         var hasTurnIdentity = turn is not null;
         if (!hasTurnIdentity || turn!.HasIdentity)
@@ -4431,7 +4803,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 failed,
                 allOpenTasks: false,
                 wakeCaller: true,
-                turn: turn);
+                turn: turn,
+                exitReason: exitReason,
+                structuredResult: structuredResult,
+                clearStructured: clearStructured);
         }
 
         if (!_policy.CancelDelegationsWhenStopped) return;
@@ -4481,7 +4856,9 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         string reason,
         bool failed,
         IReadOnlySet<string>? onlyDeliveryIds = null,
-        IReadOnlySet<string>? onlyOwnerLinkIds = null)
+        IReadOnlySet<string>? onlyOwnerLinkIds = null,
+        string? exitReason = null,
+        bool clearStructured = false)
     {
         AbortTasksForTarget(
             itemId,
@@ -4490,7 +4867,9 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             allOpenTasks: onlyDeliveryIds is null && onlyOwnerLinkIds is null,
             wakeCaller: true,
             onlyDeliveryIds: onlyDeliveryIds,
-            onlyOwnerLinkIds: onlyOwnerLinkIds);
+            onlyOwnerLinkIds: onlyOwnerLinkIds,
+            exitReason: exitReason,
+            clearStructured: clearStructured);
 
         if (onlyOwnerLinkIds is { Count: > 0 } && _policy.CancelDelegationsWhenStopped)
         {
@@ -4611,7 +4990,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         bool wakeCaller,
         CollabTurnRef? turn = null,
         IReadOnlySet<string>? onlyDeliveryIds = null,
-        IReadOnlySet<string>? onlyOwnerLinkIds = null)
+        IReadOnlySet<string>? onlyOwnerLinkIds = null,
+        string? exitReason = null,
+        AcpStructuredResultMessage? structuredResult = null,
+        bool clearStructured = false)
     {
         var newStatus = failed ? CollabTaskStatus.Failed : CollabTaskStatus.Cancelled;
         var threadStatus = failed ? CollabThreadStatus.Blocked : CollabThreadStatus.Cancelled;
@@ -4641,73 +5023,142 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 if (taken?.DeliveryId is { Length: > 0 } takenDelivery) removedDeliveryIds.Add(takenDelivery);
             }
 
-            if (drained.Count == 0 && !allOpenTasks)
+            var skipMutations = drained.Count == 0 && !allOpenTasks && !string.IsNullOrWhiteSpace(turn?.DeliveryId);
+            if (!skipMutations && drained.Count == 0 && !allOpenTasks)
             {
                 // Still untrack any delivery IDs we drained from wakeups outside the lock.
                 if (removedDeliveryIds.Count == 0) return;
             }
 
             List<(string TaskId, long Seq, string? ThreadId)> settledTasks = [];
-            foreach (var task in _ledger.Tasks.Values)
+            var applyStructured = !clearStructured && structuredResult is not null;
+            var structuredOutcome = applyStructured ? CollabResults.NormalizeReportOutcome(structuredResult!.Outcome) : null;
+            var structuredSummary = applyStructured && !string.IsNullOrWhiteSpace(structuredResult!.Summary)
+                ? TruncateBody(structuredResult.Summary.Trim(), _policy.MaxReplyChars)
+                : null;
+            var structuredArtifacts = applyStructured ? ExactStructuredReferences(structuredResult!.Artifacts) : [];
+            var structuredModifiedFiles = applyStructured ? ExactStructuredReferences(structuredResult!.ModifiedFiles) : [];
+            var effectiveAbortExitReason = !string.IsNullOrWhiteSpace(exitReason)
+                ? exitReason.Trim()
+                : applyStructured && !string.IsNullOrWhiteSpace(structuredResult!.ExitReason)
+                    ? structuredResult.ExitReason.Trim()
+                    : null;
+            var abortDeliveryId = applyStructured
+                ? (!string.IsNullOrWhiteSpace(turn?.DeliveryId)
+                    ? turn.DeliveryId
+                    : !string.IsNullOrWhiteSpace(structuredResult!.DeliveryId)
+                        ? structuredResult.DeliveryId.Trim()
+                        : drained.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p.DeliveryId))?.DeliveryId)
+                : null;
+            if (!skipMutations)
             {
-                if (task.TargetItemId != targetItemId || task.IsFinished) continue;
-                var owed = (allOpenTasks && !scopedFilter)
-                    || drained.Any(p =>
-                        (p.TaskId is not null && task.TaskId == p.TaskId)
-                        || (p.ThreadId is not null && task.ThreadId == p.ThreadId))
-                    || (turn is { HasIdentity: true }
-                        && ((turn.TaskId is not null && task.TaskId == turn.TaskId)
-                            || (turn.ThreadId is not null && task.ThreadId == turn.ThreadId)));
-                if (!owed) continue;
-                if (scopedFilter && _ledger.HasUnsettledPendingFor(targetItemId, task.ThreadId, task.TaskId)) continue;
-                _ledger.SetTaskStatus(task, newStatus, failed ? "Failed" : "Stopped", reason);
-                settledTasks.Add((task.TaskId, task.UpdatedSeq, task.ThreadId));
-            }
-
-            // Close the thread(s) the target owed a reply on, recording why, so the other side sees the outcome.
-            var threadIds = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var p in drained)
-            {
-                if (p.ThreadId is { } pendingThread) threadIds.Add(pendingThread);
-            }
-            if (turn?.ThreadId is { Length: > 0 } turnThread)
-            {
-                threadIds.Add(turnThread);
-            }
-            if (allOpenTasks && !scopedFilter)
-            {
-                foreach (var th in _ledger.GetThreadsForParticipant(targetItemId))
+                foreach (var task in _ledger.Tasks.Values)
                 {
-                    if (!th.IsClosed) threadIds.Add(th.ThreadId);
+                    if (task.TargetItemId != targetItemId || task.IsFinished) continue;
+                    var owed = (allOpenTasks && !scopedFilter)
+                        || drained.Any(p =>
+                            (p.TaskId is not null && task.TaskId == p.TaskId)
+                            || (p.TaskId is null && p.ThreadId is not null && task.ThreadId == p.ThreadId
+                                && string.Equals(p.CallerItemId, task.CallerItemId, StringComparison.Ordinal)))
+                        || (turn is { HasIdentity: true }
+                            && string.IsNullOrWhiteSpace(turn.DeliveryId)
+                            && ((turn.TaskId is not null && task.TaskId == turn.TaskId)
+                                || (turn.ThreadId is not null && task.ThreadId == turn.ThreadId)));
+                    if (!owed) continue;
+                    if (scopedFilter && _ledger.HasUnsettledPendingFor(targetItemId, task.ThreadId, task.TaskId)) continue;
+                    if (!applyStructured)
+                    {
+                        // A terminal abort without a structured report (disconnect, manual stop, generic cancel,
+                        // max_tokens, process exit, removed session) retires any superseded progress state atomically.
+                        _ledger.ClearReportedResult(task, keepResultDeliveryId: false);
+                    }
+                    else
+                    {
+                        ApplyStructuredResult(task, structuredResult!);
+                        task.Outcome = structuredOutcome;
+                        task.ReportedSummary = structuredSummary ?? TruncateBody(reason, _policy.MaxReplyChars);
+                        task.Artifacts = [.. structuredArtifacts];
+                        task.ModifiedFiles = [.. structuredModifiedFiles];
+                        var taskAbortDeliveryId = abortDeliveryId
+                            ?? drained.FirstOrDefault(p =>
+                                (p.TaskId is not null && p.TaskId == task.TaskId)
+                                || (p.TaskId is null && p.ThreadId is not null && p.ThreadId == task.ThreadId
+                                    && string.Equals(p.CallerItemId, task.CallerItemId, StringComparison.Ordinal)))?.DeliveryId;
+                        task.ResultDeliveryId = string.IsNullOrWhiteSpace(taskAbortDeliveryId) ? null : taskAbortDeliveryId;
+                    }
+                    _ledger.SetTaskStatus(task, newStatus, failed ? "Failed" : "Stopped", reason, effectiveAbortExitReason);
+                    _ledger.RemovePendingByTaskId(targetItemId, task.TaskId, removedDeliveryIds);
+                    settledTasks.Add((task.TaskId, task.UpdatedSeq, task.ThreadId));
                 }
-            }
-            foreach (var threadId in threadIds)
-            {
-                if (!_ledger.Threads.TryGetValue(threadId, out var thread) || thread.IsClosed) continue;
-                if (scopedFilter && _ledger.HasUnsettledPendingFor(targetItemId, threadId, taskId: null)) continue;
-                var callerId = drained.FirstOrDefault(p => p.ThreadId == threadId)?.CallerItemId
-                    ?? ResolveReplyRecipientLocked(thread, targetItemId);
-                thread.Status = threadStatus;
-                _ledger.AppendMessage(thread, new CollabMessageRecord
+
+                // Close the thread(s) the target owed a reply on, recording why, so the other side sees the outcome.
+                var threadIds = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var p in drained)
                 {
-                    MessageId = _ledger.NextId("msg"),
-                    ThreadId = threadId,
-                    FromItemId = targetItemId,
-                    FromLabel = responderLabel,
-                    ToItemId = callerId,
-                    Round = thread.Hops,
-                    Text = reason,
-                    Status = threadStatus.ToKey(),
-                });
-                if (callerId is not null && callerId != "user")
+                    if (p.ThreadId is { } pendingThread) threadIds.Add(pendingThread);
+                }
+                if (turn?.ThreadId is { Length: > 0 } turnThread && string.IsNullOrWhiteSpace(turn.DeliveryId))
                 {
-                    var matchingForThread = settledTasks
-                        .Where(t => string.Equals(t.ThreadId, threadId, StringComparison.Ordinal))
-                        .Select(t => (t.TaskId, t.Seq))
-                        .ToList();
-                    var taskIds = matchingForThread.Select(t => t.TaskId).ToList();
-                    var awaiting = _ledger.Waiters.Any(w => !w.IsCancelled && w.CallerItemId == callerId && w.Matches(threadId, taskIds));
-                    notify.Add((callerId, threadId, thread.Title, thread.Hops, thread.MaxHops, awaiting, thread.UpdatedSeq, matchingForThread));
+                    threadIds.Add(turnThread);
+                }
+                if (allOpenTasks && !scopedFilter)
+                {
+                    foreach (var th in _ledger.GetThreadsForParticipant(targetItemId))
+                    {
+                        if (!th.IsClosed) threadIds.Add(th.ThreadId);
+                    }
+                }
+                foreach (var threadId in threadIds)
+                {
+                    if (!_ledger.Threads.TryGetValue(threadId, out var thread) || thread.IsClosed) continue;
+                    if (scopedFilter && _ledger.HasUnsettledPendingFor(targetItemId, threadId, taskId: null)) continue;
+                    var callerId = drained.FirstOrDefault(p => p.ThreadId == threadId)?.CallerItemId
+                        ?? ResolveReplyRecipientLocked(thread, targetItemId);
+                    var settledTask = settledTasks.FirstOrDefault(t => string.Equals(t.ThreadId, threadId, StringComparison.Ordinal));
+                    var settledRecord = settledTask.TaskId is not null && _ledger.Tasks.TryGetValue(settledTask.TaskId, out var sr)
+                        ? sr
+                        : null;
+                    var keepThreadOpenForOtherTask = settledRecord is null
+                        && !allOpenTasks
+                        && _ledger.Tasks.Values.Any(t =>
+                            !t.IsFinished
+                            && t.TargetItemId == targetItemId
+                            && string.Equals(t.ThreadId, threadId, StringComparison.Ordinal));
+                    if (!keepThreadOpenForOtherTask)
+                    {
+                        thread.Status = threadStatus;
+                    }
+                    _ledger.AppendMessage(thread, new CollabMessageRecord
+                    {
+                        MessageId = _ledger.NextId("msg"),
+                        ThreadId = threadId,
+                        FromItemId = targetItemId,
+                        FromLabel = responderLabel,
+                        ToItemId = callerId,
+                        Round = thread.Hops,
+                        Text = reason,
+                        Status = threadStatus.ToKey(),
+                        Outcome = applyStructured ? (settledRecord?.Outcome ?? structuredOutcome) : null,
+                        Summary = applyStructured ? (settledRecord?.ReportedSummary ?? structuredSummary ?? reason) : null,
+                        Artifacts = applyStructured
+                            ? (settledRecord is not null ? [.. settledRecord.Artifacts] : [.. structuredArtifacts])
+                            : [],
+                        ModifiedFiles = applyStructured
+                            ? (settledRecord is not null ? [.. settledRecord.ModifiedFiles] : [.. structuredModifiedFiles])
+                            : [],
+                        DeliveryId = applyStructured ? (settledRecord?.ResultDeliveryId ?? abortDeliveryId) : null,
+                        ExitReason = settledRecord?.ExitReason ?? effectiveAbortExitReason,
+                    });
+                    if (callerId is not null && callerId != "user")
+                    {
+                        var matchingForThread = settledTasks
+                            .Where(t => string.Equals(t.ThreadId, threadId, StringComparison.Ordinal))
+                            .Select(t => (t.TaskId, t.Seq))
+                            .ToList();
+                        var taskIds = matchingForThread.Select(t => t.TaskId).ToList();
+                        var awaiting = _ledger.Waiters.Any(w => !w.IsCancelled && w.CallerItemId == callerId && w.Matches(threadId, taskIds));
+                        notify.Add((callerId, threadId, thread.Title, thread.Hops, thread.MaxHops, awaiting, thread.UpdatedSeq, matchingForThread));
+                    }
                 }
             }
         }
@@ -4742,6 +5193,36 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         }
     }
 
+    /// <summary>
+    /// Stores what a remote reporting surface proved about a task. References stay opaque; an unknown or absent
+    /// outcome leaves the previous value alone, so a late/old peer cannot turn ambiguity into success.
+    /// </summary>
+    private static void ApplyStructuredResult(CollabTaskRecord task, AcpStructuredResultMessage result)
+    {
+        var rawOutcome = result.Outcome?.Trim();
+        if (!string.IsNullOrWhiteSpace(rawOutcome))
+        {
+            var normalized = CollabResults.NormalizeOutcome(rawOutcome)
+                ?? (string.Equals(rawOutcome, CollabResults.AmbiguousTerminalOutput, StringComparison.OrdinalIgnoreCase)
+                    ? CollabResults.AmbiguousTerminalOutput
+                    : string.Equals(rawOutcome, CollabResults.TentativeImplicitReport, StringComparison.OrdinalIgnoreCase)
+                        ? CollabResults.TentativeImplicitReport
+                        : null);
+            if (normalized is not null) task.Outcome = normalized;
+        }
+        if (!string.IsNullOrWhiteSpace(result.Summary)) task.ResultSummary = result.Summary.Trim();
+        if (result.Artifacts is { } artifacts)
+        {
+            // Opaque references are exact; an explicit empty list clears earlier progress references.
+            task.Artifacts = [.. artifacts.Where(a => !string.IsNullOrWhiteSpace(a))];
+        }
+        if (result.ModifiedFiles is { } modified)
+        {
+            task.ModifiedFiles = [.. modified.Where(f => !string.IsNullOrWhiteSpace(f))];
+        }
+        if (!string.IsNullOrWhiteSpace(result.ExitReason)) task.ExitReason = result.ExitReason.Trim();
+    }
+
     private sealed record CancelTreeResult(int CancelledCount, List<string> UnstoppedLegacyHosts);
 
     /// <summary>Cancels <paramref name="rootTaskId"/> and everything its delegate delegated further. Returns count and legacy host warnings.</summary>
@@ -4774,6 +5255,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 {
                     if (!_ledger.Tasks.TryGetValue(next.TaskId, out var found) || found.IsFinished) continue;
                     task = found;
+                    // A cancellation wins over any prior progress report: retire its typed state with the status.
+                    _ledger.ClearReportedResult(task, keepResultDeliveryId: false);
                     _ledger.SetTaskStatus(task, CollabTaskStatus.Cancelled, "Cancelled", next.Reason);
 
                     var pendingRemoval = _ledger.RemovePendingForTask(task.TargetItemId, task.ThreadId, task.TaskId);
@@ -4783,6 +5266,19 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     if (task.ThreadId is { } tid && _ledger.Threads.TryGetValue(tid, out var thread) && !thread.IsClosed)
                     {
                         _ledger.SetThreadStatus(thread, CollabThreadStatus.Cancelled);
+                        var callerItem = _index.FindItem(task.CallerItemId);
+                        _ledger.AppendMessage(thread, new CollabMessageRecord
+                        {
+                            MessageId = _ledger.NextId("msg"),
+                            ThreadId = tid,
+                            FromItemId = task.CallerItemId,
+                            FromLabel = callerItem is not null ? FormatCallerLabel(callerItem) : task.CallerItemId,
+                            FromAgentId = callerItem?.AgentId,
+                            ToItemId = task.TargetItemId,
+                            Round = thread.Hops,
+                            Text = next.Reason,
+                            Status = CollabThreadStatus.Cancelled.ToKey(),
+                        });
                     }
 
                     // A spawned child exists only for this task: stop it and everything it delegated.
@@ -5285,6 +5781,13 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     private static JsonObject ToolOk(JsonObject payload) => CollabToolResult.Ok(payload);
 
     private static JsonObject ToolError(string message) => CollabToolResult.Error(message);
+
+    private static AgentSurface? SurfaceOf(string? surface) => surface switch
+    {
+        ItemSurfaces.Gui => AgentSurface.Gui,
+        ItemSurfaces.Terminal => AgentSurface.Terminal,
+        _ => null,
+    };
 
     internal static CollabIsolationMode? ParseIsolation(string? raw) => raw?.Trim().ToLowerInvariant() switch
     {

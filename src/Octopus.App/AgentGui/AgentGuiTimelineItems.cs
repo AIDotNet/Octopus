@@ -3264,8 +3264,24 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     [ObservableProperty] public partial string? ErrorText { get; set; }
     [ObservableProperty] public partial string? StopReasonNotice { get; set; }
     public string? StopReason { get; private set; }
+    /// <summary>Typed stop kind for remote mirrors (<see cref="Octopus.Remote.Protocol.AcpStopKinds"/>); null when unclassified.</summary>
+    public string? StopKind { get; private set; }
     /// <summary>Structured collaboration attribution preserved for remote mirrors independently of display text or snapshot truncation.</summary>
     public Octopus.Remote.Protocol.AcpCollabCorrelationMessage? CollabCorrelation { get; set; }
+
+    private Octopus.Remote.Protocol.AcpStructuredResultMessage? _structuredResult;
+
+    /// <summary>Typed result a reporting tool attached to this turn; setting it sends that result to remote mirrors.</summary>
+    public Octopus.Remote.Protocol.AcpStructuredResultMessage? StructuredResult
+    {
+        get => _structuredResult;
+        set
+        {
+            if (ReferenceEquals(_structuredResult, value)) return;
+            _structuredResult = value;
+            OnPropertyChanged();
+        }
+    }
 
     /// <summary>Tells remote mirrors whether this turn is still waiting on child delegations.</summary>
     public void SetCollabDeferred(bool deferred)
@@ -3700,9 +3716,10 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         OnPropertyChanged(nameof(HasCompactionNotice));
     }
 
-    public void Complete(string? error = null, bool showDuration = true, string? stopReasonNotice = null, string? stopReason = null)
+    public void Complete(string? error = null, bool showDuration = true, string? stopReasonNotice = null, string? stopReason = null, string? stopKind = null)
     {
         StopReason = string.IsNullOrWhiteSpace(stopReason) ? null : stopReason.Trim();
+        StopKind = string.IsNullOrWhiteSpace(stopKind) ? null : stopKind.Trim();
         _activeThoughtStep?.FinishThought();
         _activeThoughtStep = null;
         for (var i = 0; i < _workSteps.Count; i++)

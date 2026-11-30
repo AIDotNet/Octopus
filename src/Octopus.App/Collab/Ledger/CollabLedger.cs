@@ -466,7 +466,7 @@ internal sealed class CollabLedger : IDisposable
         }
     }
 
-    public void SetTaskStatus(CollabTaskRecord task, CollabTaskStatus status, string? activity = null, string? result = null)
+    public void SetTaskStatus(CollabTaskRecord task, CollabTaskStatus status, string? activity = null, string? result = null, string? exitReason = null)
     {
         EnsureSequenceCapacityLocked(allowSaturateInRestore: true);
         var wasFinished = task.IsFinished;
@@ -475,6 +475,17 @@ internal sealed class CollabLedger : IDisposable
         {
             // A reopened task is a new turn: the previous run's typed result must not leak into its projection.
             ClearReportedResult(task, keepResultDeliveryId: false);
+        }
+        else if (!task.IsFinished)
+        {
+            task.ExitReason = null;
+            task.Outcome = null;
+            task.Artifacts.Clear();
+            task.ModifiedFiles.Clear();
+        }
+        else if (exitReason is not null)
+        {
+            task.ExitReason = exitReason;
         }
         // The retirement handoff must outlive the cancellation it triggers: a successor terminal link may still
         // accept work queued for the retired one. Only a transition back out of a terminal state ends the window.
@@ -1647,6 +1658,27 @@ internal sealed class CollabLedger : IDisposable
         removedDeliveryIds.Reverse();
         PrunePending(targetItemId, list);
         return (true, wasHead, hasEarlier, wasDeferred, singleDeliveryId, removedDeliveryIds);
+    }
+
+    /// <summary>Removes any remaining unsettled pending expectations explicitly bound to a finished task without touching tombstones or other callers.</summary>
+    public void RemovePendingByTaskId(string targetItemId, string taskId, List<string>? removedDeliveryIds = null, bool onlyDeferred = false)
+    {
+        if (string.IsNullOrWhiteSpace(taskId) || !Pending.TryGetValue(targetItemId, out var list) || list.Count == 0)
+        {
+            return;
+        }
+        for (var i = list.Count - 1; i >= 0; i--)
+        {
+            if (!list[i].SettledExplicitly && string.Equals(list[i].TaskId, taskId, StringComparison.Ordinal)
+                && (!onlyDeferred || list[i].Deferred))
+            {
+                var delId = list[i].DeliveryId;
+                if (!string.IsNullOrWhiteSpace(delId)) removedDeliveryIds?.Add(delId);
+                list.RemoveAt(i);
+                RemoveActiveWakeupByDeliveryId(targetItemId, delId);
+            }
+        }
+        PrunePending(targetItemId, list);
     }
 
     public bool HasUnsettledPendingFor(string targetItemId, string? threadId, string? taskId)

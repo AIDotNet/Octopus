@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Security;
@@ -131,6 +132,39 @@ public class ProtocolTests
         await device.Completion.WaitAsync(Limit);
         await Assert.ThrowsAnyAsync<IOException>(() => Echo(device, "slow", new EchoMessage()));
         await device.DisposeAsync();
+    }
+
+    [Fact]
+    public void An_acp_entry_carries_an_optional_typed_stop_kind_and_ignores_an_absent_one()
+    {
+        const string newer = """{"id":"a1","kind":"assistant","text":"partial","stopReason":"cancelled","stopKind":"manual_stop"}""";
+        var entry = JsonSerializer.Deserialize(newer, RemoteJsonContext.Default.AcpEntryMessage)!;
+        Assert.Contains("\"stopKind\":\"manual_stop\"", JsonSerializer.Serialize(entry, RemoteJsonContext.Default.AcpEntryMessage));
+
+        // An older host sends no stopKind: it stays absent, so the mirror keeps its conservative fallback.
+        const string older = """{"id":"a1","kind":"assistant","text":"partial","stopReason":"cancelled"}""";
+        var legacy = JsonSerializer.Deserialize(older, RemoteJsonContext.Default.AcpEntryMessage)!;
+        Assert.DoesNotContain("stopKind", JsonSerializer.Serialize(legacy, RemoteJsonContext.Default.AcpEntryMessage));
+    }
+
+    [Fact]
+    public void A_structured_result_crosses_the_wire_with_its_delivery_and_stays_absent_for_old_peers()
+    {
+        const string newer = """
+            {"id":"a1","kind":"assistant","text":"built","collab":{"deliveryId":"dlv-1","expectsReply":true},
+             "structuredResult":{"outcome":"agreed","summary":"built","artifacts":["opaque://artifact-1"],
+             "modifiedFiles":["src/App.cs"],"deliveryId":"dlv-1","exitReason":"agreed"}}
+            """;
+        var entry = JsonSerializer.Deserialize(newer, RemoteJsonContext.Default.AcpEntryMessage)!;
+        var round = JsonSerializer.Serialize(entry, RemoteJsonContext.Default.AcpEntryMessage);
+        Assert.Contains("\"structuredResult\":{", round);
+        Assert.Contains("\"artifacts\":[\"opaque://artifact-1\"]", round);
+        Assert.Contains("\"deliveryId\":\"dlv-1\"", round);
+        Assert.Contains("\"exitReason\":\"agreed\"", round);
+
+        const string older = """{"id":"a1","kind":"assistant","text":"built","collab":{"deliveryId":"dlv-1","expectsReply":true}}""";
+        var legacy = JsonSerializer.Deserialize(older, RemoteJsonContext.Default.AcpEntryMessage)!;
+        Assert.DoesNotContain("structuredResult", JsonSerializer.Serialize(legacy, RemoteJsonContext.Default.AcpEntryMessage));
     }
 
     [Fact]
