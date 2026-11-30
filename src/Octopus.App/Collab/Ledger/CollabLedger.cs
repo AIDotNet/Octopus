@@ -76,6 +76,45 @@ internal sealed record EventWaiter(
 }
 
 /// <summary>
+/// A durable inbox event for one owner (see <see cref="CollabEventDocument"/>). Instances are owned by the ledger;
+/// enumerate or mutate them only while holding <see cref="CollabLedger.Gate"/>. <see cref="State"/> and
+/// <see cref="Payload"/> change only through the ledger so readers never observe a partial update.
+/// </summary>
+internal sealed class CollabInboxEvent(
+    string eventId,
+    long seq,
+    string ownerItemId,
+    string? actorItemId,
+    string? tool,
+    string kind,
+    string? threadId,
+    string? taskId,
+    string? deliveryId,
+    DateTimeOffset at)
+{
+    public string EventId { get; } = eventId;
+    public long Seq { get; private set; } = seq;
+    public string OwnerItemId { get; } = ownerItemId;
+    public string? ActorItemId { get; } = actorItemId;
+    public string? Tool { get; } = tool;
+    public string Kind { get; } = kind;
+    public string? ThreadId { get; } = threadId;
+    public string? TaskId { get; } = taskId;
+    public string? DeliveryId { get; } = deliveryId;
+    public DateTimeOffset At { get; } = at;
+    public string State { get; private set; } = "recorded";
+    public string? Payload { get; private set; }
+
+    internal void ApplyState(string state, string? payload = null)
+    {
+        State = state;
+        if (payload is not null) Payload = payload;
+    }
+
+    internal void ReassignSequence(long seq) => Seq = seq;
+}
+
+/// <summary>
 /// The state of the collaboration bus: tasks, negotiation threads, open child approvals, pending turn expectations,
 /// blocked await_events waiters, and what each caller has already read. One lock (<see cref="Gate"/>) guards the lot;
 /// every mutating helper marks the ledger dirty and assigns the next sequence number.
@@ -89,6 +128,14 @@ internal sealed class CollabLedger : IDisposable
     private const int MaxPersistedTasks = 500;
     private const int MaxPersistedThreads = 300;
     private const int MaxPersistedMessagesPerThread = 40;
+    private const int MaxPersistedEvents = 500;
+    private const int MaxPersistedIdempotencyEntries = 500;
+    private const int MaxInMemoryEvents = MaxPersistedEvents * 2;
+    /// <summary>Writes use <see cref="CollabLedgerDocument.CurrentVersion"/>; the published v2 shape is imported.</summary>
+    private const int MaxReadableVersion = 2;
+    private const string RestartInterruptionActivity = "Interrupted by restart";
+    private const string RestartInterruptionResult =
+        "Octopus restarted before this task finished; the delegate's turn was not resumed. Delegate it again if it is still needed.";
     private static readonly TimeSpan PersistRetention = TimeSpan.FromDays(14);
 
     private static readonly CollabLedgerJsonContext Json = new(new JsonSerializerOptions
@@ -107,6 +154,13 @@ internal sealed class CollabLedger : IDisposable
     private long _failedRetryVersion;
     private int _consecutivePersistFailures;
     private bool _disposed;
+    /// <summary>True while importing a document so restart recovery saturates instead of throwing or wrapping.</summary>
+    private bool _restoring;
+    /// <summary>
+    /// The store held a shape this build cannot round-trip (a newer version or unknown fields). Its bytes are never
+    /// written: the timer, explicit flush and dirty disposal all leave the original file untouched.
+    /// </summary>
+    private bool _preserveStoreDocument;
 
     public CollabLedger(CollabStateStore? store) => _store = store;
 
@@ -118,6 +172,12 @@ internal sealed class CollabLedger : IDisposable
     public Dictionary<string, List<QueuedWakeup>> ActiveWakeups { get; } = new(StringComparer.Ordinal);
     public List<EventWaiter> Waiters { get; } = [];
     public Dictionary<string, Dictionary<string, long>> Seen { get; } = new(StringComparer.Ordinal);
+    /// <summary>Durable events, oldest first, with a monotonic <see cref="CollabInboxEvent.Seq"/>. Hold <see cref="Gate"/> to read or mutate.</summary>
+    public List<CollabInboxEvent> Inbox { get; } = [];
+
+    /// <summary>Event-id index over <see cref="Inbox"/>; kept in step by append, restore, removal and pruning.</summary>
+    private readonly Dictionary<string, CollabInboxEvent> _eventById = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Caller, string Tool, string Key), string> _idempotency = new();
 
     /// <summary>
     /// Raised under <see cref="Gate"/> when a task enters a terminal state. Handlers must not re-enter the ledger; the
@@ -172,12 +232,14 @@ internal sealed class CollabLedger : IDisposable
 
     public void Add(CollabTaskRecord task)
     {
+        EnsureSequenceCapacityLocked();
         Tasks[task.TaskId] = task;
         Touch(task);
     }
 
     public void Add(CollabThreadRecord thread)
     {
+        EnsureSequenceCapacityLocked();
         if (Threads.TryGetValue(thread.ThreadId, out var existing))
         {
             UnindexThreadLocked(existing);
@@ -404,8 +466,14 @@ internal sealed class CollabLedger : IDisposable
 
     public void SetTaskStatus(CollabTaskRecord task, CollabTaskStatus status, string? activity = null, string? result = null)
     {
+        EnsureSequenceCapacityLocked(allowSaturateInRestore: true);
         var wasFinished = task.IsFinished;
         task.Status = status;
+        if (wasFinished && !task.IsFinished)
+        {
+            // A reopened task is a new turn: the previous run's typed result must not leak into its projection.
+            ClearReportedResult(task, keepResultDeliveryId: false);
+        }
         // The retirement handoff must outlive the cancellation it triggers: a successor terminal link may still
         // accept work queued for the retired one. Only a transition back out of a terminal state ends the window.
         if (wasFinished && !task.IsFinished)
@@ -444,6 +512,21 @@ internal sealed class CollabLedger : IDisposable
         {
             TaskSettled?.Invoke(task);
         }
+    }
+
+    /// <summary>
+    /// Drops the visible result of a completed/reported turn. Reopening clears the delivery too; answering a
+    /// <c>needs_input</c> question keeps it as the anchor for the still-running turn.
+    /// </summary>
+    public void ClearReportedResult(CollabTaskRecord task, bool keepResultDeliveryId)
+    {
+        task.Outcome = null;
+        task.ExitReason = null;
+        task.ReportedSummary = null;
+        task.ResultSummary = null;
+        task.Artifacts.Clear();
+        task.ModifiedFiles.Clear();
+        if (!keepResultDeliveryId) task.ResultDeliveryId = null;
     }
 
     public void SetParentTask(string childTaskId, string parentTaskId)
@@ -572,8 +655,11 @@ internal sealed class CollabLedger : IDisposable
         _terminalCallerRetiredLinkByTask[taskId] = retiredCallerLinkId ?? string.Empty;
     }
 
-    public bool CanReopenFromCallerTerminalRetirement(string taskId, string? callerTerminalLinkId) =>
+    public bool CanReopenFromCallerTerminalRetirement(string taskId, string? callerTerminalLinkId, string? callerItemId = null) =>
         !string.IsNullOrWhiteSpace(taskId)
+        && (callerItemId is null
+            || (Tasks.TryGetValue(taskId, out var task)
+                && string.Equals(task.CallerItemId, callerItemId, StringComparison.Ordinal)))
         && !string.IsNullOrWhiteSpace(callerTerminalLinkId)
         && _terminalCallerRetiredLinkByTask.TryGetValue(taskId, out var retiredLinkId)
         && !string.Equals(retiredLinkId, callerTerminalLinkId, StringComparison.Ordinal);
@@ -680,13 +766,15 @@ internal sealed class CollabLedger : IDisposable
     public long MarkThreadTurnSuperseded(string threadId)
     {
         if (string.IsNullOrWhiteSpace(threadId)) return 0;
-        var next = _threadTurnRevision.GetValueOrDefault(threadId) + 1;
+        var current = _threadTurnRevision.GetValueOrDefault(threadId);
+        var next = current == long.MaxValue ? long.MaxValue : current + 1;
         _threadTurnRevision[threadId] = next;
         return next;
     }
 
     public void SetThreadStatus(CollabThreadRecord thread, CollabThreadStatus status)
     {
+        EnsureSequenceCapacityLocked(allowSaturateInRestore: true);
         thread.Status = status;
         if (status is CollabThreadStatus.Cancelled or CollabThreadStatus.Interrupted)
         {
@@ -697,19 +785,43 @@ internal sealed class CollabLedger : IDisposable
 
     public void AppendMessage(CollabThreadRecord thread, CollabMessageRecord message)
     {
+        EnsureSequenceCapacityLocked();
         thread.Messages.Add(message);
         Touch(thread);
     }
 
+    /// <summary>
+    /// Verifies that the shared sequence counter has capacity for another positive sequence. Outside restore recovery,
+    /// throws before the caller mutates any ledger state so exhausted writes never wrap or leave partial updates.
+    /// </summary>
+    private void EnsureSequenceCapacityLocked(bool allowSaturateInRestore = false)
+    {
+        if (_eventSeq < long.MaxValue) return;
+        if (allowSaturateInRestore && _restoring) return;
+        throw new InvalidOperationException(
+            "The collaboration ledger sequence is exhausted; no further event or mutation can be recorded.");
+    }
+
+    /// <summary>
+    /// Allocates the next shared monotonic sequence. Outside restore recovery, refuses at <see cref="long.MaxValue"/>;
+    /// during restore cancellation/interruption, saturates at <see cref="long.MaxValue"/> so recovery never wraps or
+    /// rewinds the persisted high-water mark.
+    /// </summary>
+    private long AllocateSequenceLocked(bool allowSaturateInRestore = false)
+    {
+        EnsureSequenceCapacityLocked(allowSaturateInRestore);
+        return _eventSeq == long.MaxValue ? long.MaxValue : ++_eventSeq;
+    }
+
     public void Touch(CollabTaskRecord task)
     {
-        task.UpdatedSeq = ++_eventSeq;
+        task.UpdatedSeq = AllocateSequenceLocked(allowSaturateInRestore: true);
         _dirtyVersion++;
     }
 
     public void Touch(CollabThreadRecord thread)
     {
-        thread.UpdatedSeq = ++_eventSeq;
+        thread.UpdatedSeq = AllocateSequenceLocked(allowSaturateInRestore: true);
         thread.UpdatedAt = DateTimeOffset.UtcNow;
         _dirtyVersion++;
     }
@@ -726,6 +838,155 @@ internal sealed class CollabLedger : IDisposable
             if (seq > map.GetValueOrDefault(id)) map[id] = seq;
         }
         _dirtyVersion++;
+    }
+
+    /* ---------- durable inbox (hold Gate) ---------- */
+
+    public long LatestEventSeq => _eventSeq;
+
+    /// <summary>The event a caller already produced with this tool + key, or null when the key is new.</summary>
+    public CollabInboxEvent? FindIdempotentEvent(string callerItemId, string tool, string key)
+    {
+        if (string.IsNullOrWhiteSpace(callerItemId) || string.IsNullOrWhiteSpace(tool) || string.IsNullOrWhiteSpace(key)) return null;
+        return _idempotency.TryGetValue((callerItemId, tool, key), out var eventId) ? FindEvent(eventId) : null;
+    }
+
+    /// <summary>The event with this id, or null. Call with <see cref="Gate"/> held.</summary>
+    public CollabInboxEvent? FindEvent(string eventId)
+    {
+        if (string.IsNullOrWhiteSpace(eventId)) return null;
+        return _eventById.GetValueOrDefault(eventId);
+    }
+
+    /// <summary>
+    /// Appends an owner-scoped event with the next monotonic sequence and a stable id. When a tool + key is supplied and
+    /// that key already produced an event, that existing event is returned instead (no new event, no new sequence).
+    /// The owner, kind and any idempotency identity are validated rather than being silently ignored.
+    /// Call with <see cref="Gate"/> held.
+    /// </summary>
+    public CollabInboxEvent AppendEvent(
+        string ownerItemId,
+        string? actorItemId,
+        string kind,
+        string? threadId,
+        string? taskId,
+        string? deliveryId,
+        string state,
+        string? payload,
+        string? tool = null,
+        string? idempotencyKey = null)
+    {
+        if (_preserveStoreDocument)
+        {
+            throw new InvalidOperationException(
+                "The collaboration store is read-only because its document could not be safely read or round-tripped.");
+        }
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerItemId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(kind);
+        var wantsIdempotency = !string.IsNullOrWhiteSpace(idempotencyKey);
+        if (wantsIdempotency)
+        {
+            if (string.IsNullOrWhiteSpace(actorItemId))
+            {
+                throw new ArgumentException("An idempotent inbox event needs a non-blank actor.", nameof(actorItemId));
+            }
+            if (string.IsNullOrWhiteSpace(tool))
+            {
+                throw new ArgumentException("An idempotent inbox event needs a tool.", nameof(tool));
+            }
+            if (FindIdempotentEvent(actorItemId, tool, idempotencyKey!) is { } existing)
+            {
+                return existing;
+            }
+        }
+
+        var seq = AllocateSequenceLocked();
+        var created = new CollabInboxEvent(
+            $"evt_{seq}_{Guid.NewGuid().ToString("N")[..4]}",
+            seq,
+            ownerItemId,
+            actorItemId,
+            tool,
+            kind,
+            threadId,
+            taskId,
+            deliveryId,
+            DateTimeOffset.UtcNow);
+        created.ApplyState(state, payload);
+        Inbox.Add(created);
+        _eventById[created.EventId] = created;
+        if (wantsIdempotency)
+        {
+            _idempotency[(actorItemId!, tool!, idempotencyKey!)] = created.EventId;
+        }
+        _dirtyVersion++;
+        return created;
+    }
+
+    /// <summary>Removes an event and every idempotency key that points at it (rollback when a durable write failed).</summary>
+    public bool RemoveEvent(string eventId)
+    {
+        if (!_eventById.Remove(eventId, out var removed)) return false;
+        Inbox.Remove(removed);
+        var keys = _idempotency
+            .Where(kv => string.Equals(kv.Value, eventId, StringComparison.Ordinal))
+            .Select(kv => kv.Key)
+            .ToList();
+        foreach (var key in keys) _idempotency.Remove(key);
+        _dirtyVersion++;
+        return true;
+    }
+
+    /// <summary>
+    /// Updates an event's state and optionally its payload. The event's <see cref="CollabInboxEvent.Seq"/> is its
+    /// creation order, not a revision, so state changes do not advance it. Call with <see cref="Gate"/> held.
+    /// </summary>
+    public bool TrySetEventState(string eventId, string state, string? payload = null)
+    {
+        var found = FindEvent(eventId);
+        if (found is null) return false;
+        found.ApplyState(state, payload);
+        _dirtyVersion++;
+        return true;
+    }
+
+    /// <summary>
+    /// Events this owner may read after <paramref name="afterSeq"/>, oldest first. <see cref="Inbox"/> is kept sorted by
+    /// <see cref="CollabInboxEvent.Seq"/> so a limited read never hides a lower sequence behind the cursor.
+    /// Call with <see cref="Gate"/> held.
+    /// </summary>
+    public List<CollabInboxEvent> ReadEventsAfter(string ownerItemId, long afterSeq, int limit)
+    {
+        List<CollabInboxEvent> result = [];
+        if (string.IsNullOrWhiteSpace(ownerItemId) || limit <= 0) return result;
+        foreach (var e in Inbox)
+        {
+            if (e.Seq > afterSeq && string.Equals(e.OwnerItemId, ownerItemId, StringComparison.Ordinal))
+            {
+                result.Add(e);
+                if (result.Count >= limit) break;
+            }
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Marks events that were durably recorded as being dispatched but never reached a confirmed outcome as
+    /// <c>ambiguous</c>. No prompt is replayed; a retried call must not send a second wake.
+    /// </summary>
+    public int MarkUnconfirmedDispatchesAmbiguous()
+    {
+        var changed = 0;
+        foreach (var e in Inbox)
+        {
+            if (string.Equals(e.State, "dispatching", StringComparison.Ordinal))
+            {
+                e.ApplyState("ambiguous");
+                changed++;
+            }
+        }
+        if (changed > 0) _dirtyVersion++;
+        return changed;
     }
 
     /* ---------- pending turn expectations & wakeups (hold Gate) ---------- */
@@ -1096,6 +1357,55 @@ internal sealed class CollabLedger : IDisposable
         return idx >= 0 ? list[idx] : null;
     }
 
+    /// <summary>The exact open delivery on this thread, or null. Unlike the settlement fallback, it never substitutes another turn.</summary>
+    public PendingExpectation? FindPendingByDelivery(string targetItemId, string threadId, string deliveryId)
+    {
+        if (string.IsNullOrWhiteSpace(deliveryId) || !Pending.TryGetValue(targetItemId, out var list)) return null;
+        return list.FirstOrDefault(p =>
+            !p.SettledExplicitly
+            && string.Equals(p.DeliveryId, deliveryId, StringComparison.Ordinal)
+            && string.Equals(p.ThreadId, threadId, StringComparison.Ordinal));
+    }
+
+    /// <summary>A delivery already settled by an intermediate report, kept only for same-turn routing.</summary>
+    public PendingExpectation? FindSettledPendingByDelivery(string targetItemId, string threadId, string deliveryId)
+    {
+        if (string.IsNullOrWhiteSpace(deliveryId) || !Pending.TryGetValue(targetItemId, out var list)) return null;
+        return list.FirstOrDefault(p =>
+            p.SettledExplicitly
+            && string.Equals(p.DeliveryId, deliveryId, StringComparison.Ordinal)
+            && string.Equals(p.ThreadId, threadId, StringComparison.Ordinal));
+    }
+
+    /// <summary>A task-backed pending first, then a thread-only follow-up from the same caller on this thread.</summary>
+    public PendingExpectation? FindPendingForTaskOrCaller(string targetItemId, string threadId, string? taskId, string? callerItemId)
+    {
+        if (!Pending.TryGetValue(targetItemId, out var list)) return null;
+        var taskPending = list.FirstOrDefault(p =>
+            !p.SettledExplicitly
+            && string.Equals(p.ThreadId, threadId, StringComparison.Ordinal)
+            && !string.IsNullOrWhiteSpace(taskId)
+            && string.Equals(p.TaskId, taskId, StringComparison.Ordinal));
+        if (taskPending is not null) return taskPending;
+        return list.FirstOrDefault(p =>
+            !p.SettledExplicitly
+            && string.Equals(p.ThreadId, threadId, StringComparison.Ordinal)
+            && string.IsNullOrWhiteSpace(p.TaskId)
+            && !string.IsNullOrWhiteSpace(callerItemId)
+            && string.Equals(p.CallerItemId, callerItemId, StringComparison.Ordinal));
+    }
+
+    /// <summary>An unsettled pending whose task is one of the running tasks on this thread.</summary>
+    public PendingExpectation? FindPendingForRunningTasks(string targetItemId, string threadId, IReadOnlySet<string> taskIds)
+    {
+        if (taskIds.Count == 0 || !Pending.TryGetValue(targetItemId, out var list)) return null;
+        return list.FirstOrDefault(p =>
+            !p.SettledExplicitly
+            && string.Equals(p.ThreadId, threadId, StringComparison.Ordinal)
+            && p.TaskId is { Length: > 0 } tid
+            && taskIds.Contains(tid));
+    }
+
     public PendingExpectation? MarkPendingDeferred(string targetItemId, string? threadId, string? taskId, string? deliveryId = null)
     {
         if (!Pending.TryGetValue(targetItemId, out var list) || list.Count == 0) return null;
@@ -1417,7 +1727,7 @@ internal sealed class CollabLedger : IDisposable
         if (_store is null) return;
         lock (Gate)
         {
-            if (_disposed || _dirtyVersion <= _persistedVersion) return;
+            if (_disposed || _preserveStoreDocument || _dirtyVersion <= _persistedVersion) return;
             if (_consecutivePersistFailures > 0)
             {
                 if (_dirtyVersion <= _failedRetryVersion) return;
@@ -1428,24 +1738,26 @@ internal sealed class CollabLedger : IDisposable
         }
     }
 
-    public void Flush() => FlushCore(isDisposing: false);
+    /// <summary>Writes dirty state synchronously. Returns false when the store rejected the write.</summary>
+    public bool Flush() => FlushCore(isDisposing: false);
 
-    private void FlushCore(bool isDisposing)
+    private bool FlushCore(bool isDisposing)
     {
-        if (_store is null) return;
+        if (_store is null) return true;
         lock (_persistGate)
         {
             CollabLedgerDocument doc;
             long snapshotVersion;
             lock (Gate)
             {
-                if (_disposed && !isDisposing) return;
+                if (_disposed && !isDisposing) return false;
+                if (_preserveStoreDocument) return false;
                 if (_dirtyVersion <= _persistedVersion)
                 {
                     _consecutivePersistFailures = 0;
                     _failedRetryVersion = 0;
                     if (!_disposed) _persistTimer?.Change(Timeout.Infinite, Timeout.Infinite);
-                    return;
+                    return true;
                 }
                 snapshotVersion = _dirtyVersion;
                 PruneInMemoryIfOversizedLocked();
@@ -1494,6 +1806,8 @@ internal sealed class CollabLedger : IDisposable
                     }
                 }
             }
+
+            return saved;
         }
     }
 
@@ -1512,7 +1826,37 @@ internal sealed class CollabLedger : IDisposable
 
     public void Restore()
     {
-        if (_store?.LoadText() is not { Length: > 0 } text) return;
+        if (_store is null) return;
+        var read = _store.Load();
+        if (read.Status == CollabStateReadStatus.Unreadable)
+        {
+            lock (Gate) { _preserveStoreDocument = true; }
+            return;
+        }
+        if (read.Status == CollabStateReadStatus.Missing) return;
+        var text = read.Text ?? "";
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            // An existing empty or whitespace-only file is not a first run; never replace unreadable content.
+            lock (Gate) { _preserveStoreDocument = true; }
+            return;
+        }
+
+        try
+        {
+            using var json = JsonDocument.Parse(text);
+            if (!TryReadSupportedDocument(json.RootElement, out _))
+            {
+                lock (Gate) { _preserveStoreDocument = true; }
+                return;
+            }
+        }
+        catch (JsonException)
+        {
+            lock (Gate) { _preserveStoreDocument = true; }
+            return;
+        }
+
         CollabLedgerDocument? doc;
         try
         {
@@ -1520,16 +1864,238 @@ internal sealed class CollabLedger : IDisposable
         }
         catch (JsonException)
         {
+            lock (Gate) { _preserveStoreDocument = true; }
             return;
         }
-        if (doc is null || doc.Version > CollabLedgerDocument.CurrentVersion) return;
+        if (doc is null || doc.Version < 1 || doc.Version > MaxReadableVersion)
+        {
+            lock (Gate) { _preserveStoreDocument = true; }
+            return;
+        }
+        if (!TryComputeMaxEventSequence(doc.Inbox, out var maxEventSeq))
+        {
+            // Two events tied at long.MaxValue cannot both keep a positive paging cursor and be made distinct.
+            lock (Gate) { _preserveStoreDocument = true; }
+            return;
+        }
 
+        var recovered = 0;
         lock (Gate)
         {
-            FromDocument(doc);
+            if (_preserveStoreDocument) return;
+            _restoring = true;
+            try
+            {
+                FromDocument(doc, maxEventSeq);
+            }
+            finally
+            {
+                _restoring = false;
+            }
+            PruneInboxIfOversizedLocked();
+            recovered = MarkUnconfirmedDispatchesAmbiguous();
         }
+        if (recovered > 0) Flush();
         SchedulePersist();
     }
+
+    /// <summary>
+    /// Accepts v1 and the known published/C1 v2 shape when every object contains only fields this build can
+    /// round-trip. A newer version or an unknown field is preserved byte-for-byte and all writes are refused.
+    /// </summary>
+    private static bool TryReadSupportedDocument(JsonElement root, out int version)
+    {
+        version = CollabLedgerDocument.CurrentVersion;
+        if (root.ValueKind != JsonValueKind.Object) return false;
+        if (root.TryGetProperty("version", out var versionNode))
+        {
+            if (versionNode.ValueKind != JsonValueKind.Number || !versionNode.TryGetInt32(out version)) return false;
+        }
+        if (version < 1 || version > MaxReadableVersion) return false;
+        return HasOnlyKnownShape(root) && HasSafeValues(root);
+    }
+
+    private static bool HasOnlyKnownShape(JsonElement root)
+    {
+        if (!HasOnly(root, TopLevelFields)) return false;
+        if (root.TryGetProperty("tasks", out var tasks) && !EveryObjectHasOnly(tasks, TaskFields)) return false;
+        if (root.TryGetProperty("threads", out var threads) && !EveryObjectHasOnly(threads, ThreadFields, "messages", MessageFields)) return false;
+        if (root.TryGetProperty("inbox", out var inbox) && inbox.ValueKind != JsonValueKind.Null
+            && !EveryObjectHasOnly(inbox, EventFields))
+        {
+            return false;
+        }
+        if (root.TryGetProperty("idempotency", out var idempotency) && idempotency.ValueKind != JsonValueKind.Null
+            && !EveryObjectHasOnly(idempotency, IdempotencyFields))
+        {
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Values the ledger dereferences while importing must be present and of the right kind. This runs before any
+    /// rows are applied, so a malformed supported-version document is preserved instead of throwing or half-loading.
+    /// </summary>
+    private static bool HasSafeValues(JsonElement root)
+    {
+        if (root.TryGetProperty("tasks", out var tasks) && !EveryObjectHasStrings(tasks, "task_id", "caller", "target", "agent"))
+        {
+            return false;
+        }
+        if (root.TryGetProperty("threads", out var threads))
+        {
+            if (threads.ValueKind != JsonValueKind.Array) return false;
+            foreach (var thread in threads.EnumerateArray())
+            {
+                if (thread.ValueKind != JsonValueKind.Object) return false;
+                if (!IsString(thread, "thread_id") || !IsString(thread, "initiator")) return false;
+                if (thread.TryGetProperty("participants", out var participants))
+                {
+                    if (participants.ValueKind != JsonValueKind.Array) return false;
+                    foreach (var participant in participants.EnumerateArray())
+                    {
+                        if (participant.ValueKind != JsonValueKind.String) return false;
+                    }
+                }
+                if (!thread.TryGetProperty("messages", out var messages)) continue;
+                if (messages.ValueKind != JsonValueKind.Array) return false;
+                foreach (var message in messages.EnumerateArray())
+                {
+                    if (message.ValueKind != JsonValueKind.Object) return false;
+                    if (!IsString(message, "id") || !IsString(message, "from")
+                        || !IsString(message, "from_label") || !IsString(message, "text"))
+                    {
+                        return false;
+                    }
+                    if (message.TryGetProperty("round", out var round) && round.ValueKind != JsonValueKind.Number) return false;
+                    if (message.TryGetProperty("user", out var user)
+                        && user.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        if (root.TryGetProperty("seen", out var seen))
+        {
+            if (seen.ValueKind != JsonValueKind.Object) return false;
+            foreach (var caller in seen.EnumerateObject())
+            {
+                if (caller.Value.ValueKind != JsonValueKind.Object) return false;
+                foreach (var entry in caller.Value.EnumerateObject())
+                {
+                    if (entry.Value.ValueKind != JsonValueKind.Number || !entry.Value.TryGetInt64(out _)) return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static bool EveryObjectHasStrings(JsonElement value, params string[] required)
+    {
+        if (value.ValueKind != JsonValueKind.Array) return false;
+        foreach (var item in value.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object || !required.All(field => IsString(item, field))) return false;
+        }
+        return true;
+    }
+
+    private static bool IsString(JsonElement value, string property) =>
+        value.TryGetProperty(property, out var node) && node.ValueKind == JsonValueKind.String;
+
+    /// <summary>
+    /// Every retained event must end with a distinct positive sequence so it can be paged. Ties are repaired by
+    /// shifting; if the last positive sequence is already <see cref="long.MaxValue"/> there is no honest value
+    /// left for another event, so the document is preserved instead of applying a wrapped sequence.
+    /// </summary>
+    private static bool TryComputeMaxEventSequence(IReadOnlyList<CollabEventDocument>? events, out long maxSeq)
+    {
+        maxSeq = 0;
+        if (events is null) return true;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var sequences = new List<(long Seq, string EventId)>();
+        foreach (var e in events)
+        {
+            if (string.IsNullOrWhiteSpace(e.EventId) || string.IsNullOrWhiteSpace(e.Owner) || e.Seq <= 0) continue;
+            if (!seen.Add(e.EventId)) continue;
+            sequences.Add((e.Seq, e.EventId));
+        }
+        sequences.Sort(static (left, right) =>
+        {
+            var bySeq = left.Seq.CompareTo(right.Seq);
+            return bySeq != 0 ? bySeq : string.CompareOrdinal(left.EventId, right.EventId);
+        });
+        long assigned = 0;
+        foreach (var (seq, _) in sequences)
+        {
+            if (assigned == long.MaxValue) return false;
+            assigned = Math.Max(seq, assigned + 1);
+        }
+        maxSeq = assigned;
+        return true;
+    }
+
+    private static bool EveryObjectHasOnly(JsonElement value, HashSet<string> fields, string? nested = null, HashSet<string>? nestedFields = null)
+    {
+        if (value.ValueKind != JsonValueKind.Array) return false;
+        foreach (var item in value.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object || !HasOnly(item, fields)) return false;
+            if (nested is not null && item.TryGetProperty(nested, out var child)
+                && !EveryObjectHasOnly(child, nestedFields ?? []))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool HasOnly(JsonElement value, HashSet<string> known)
+    {
+        foreach (var property in value.EnumerateObject())
+        {
+            if (!known.Contains(property.Name)) return false;
+        }
+        return true;
+    }
+
+    private static readonly HashSet<string> TopLevelFields =
+    [
+        "version", "id_seq", "event_seq", "tasks", "threads", "seen", "inbox", "idempotency",
+    ];
+
+    private static readonly HashSet<string> TaskFields =
+    [
+        "task_id", "caller", "target", "agent", "title", "goal", "isolation", "worktree_branch",
+        "worktree_path", "thread_id", "status", "activity", "result", "reported_summary", "delivery_id",
+        "result_delivery_id", "outcome", "exit_reason", "artifacts", "modified_files", "account_id",
+        "created", "completed", "seq",
+    ];
+
+    private static readonly HashSet<string> ThreadFields =
+    [
+        "thread_id", "title", "initiator", "participants", "hops", "max_hops", "status", "updated",
+        "seq", "messages",
+    ];
+
+    private static readonly HashSet<string> MessageFields =
+    [
+        "id", "from", "from_label", "from_agent", "to", "to_label", "round", "text", "status", "outcome",
+        "summary", "artifacts", "modified_files", "delivery_id", "exit_reason", "user", "at",
+    ];
+
+    private static readonly HashSet<string> EventFields =
+    [
+        "event_id", "seq", "owner", "actor", "tool", "kind", "thread_id", "task_id", "delivery_id",
+        "state", "payload", "at",
+    ];
+
+    private static readonly HashSet<string> IdempotencyFields =
+    [
+        "caller", "tool", "key", "event_id", "seq",
+    ];
 
     private const int MaxInMemoryTasks = MaxPersistedTasks * 2;
     private const int MaxInMemoryThreads = MaxPersistedThreads * 2;
@@ -1565,6 +2131,29 @@ internal sealed class CollabLedger : IDisposable
                 RemoveThread(inactive[i].ThreadId);
             }
         }
+
+        PruneInboxIfOversizedLocked();
+    }
+
+    /// <summary>Bounds the in-memory inbox and drops idempotency keys whose event is no longer retained.</summary>
+    private void PruneInboxIfOversizedLocked()
+    {
+        if (Inbox.Count <= MaxInMemoryEvents) return;
+        var removeCount = Inbox.Count - MaxPersistedEvents;
+        var removed = Inbox.GetRange(0, removeCount);
+        Inbox.RemoveRange(0, removeCount);
+        foreach (var e in removed) _eventById.Remove(e.EventId);
+
+        if (_idempotency.Count > 0)
+        {
+            List<(string Caller, string Tool, string Key)> stale = [];
+            foreach (var (key, eventId) in _idempotency)
+            {
+                if (!_eventById.ContainsKey(eventId)) stale.Add(key);
+            }
+            foreach (var key in stale) _idempotency.Remove(key);
+        }
+        _dirtyVersion++;
     }
 
     private CollabLedgerDocument ToDocument()
@@ -1581,6 +2170,12 @@ internal sealed class CollabLedger : IDisposable
             .Take(MaxPersistedThreads)
             .ToList();
         var kept = new HashSet<string>(tasks.Select(t => t.TaskId).Concat(threads.Select(t => t.ThreadId)), StringComparer.Ordinal);
+        var inbox = Inbox
+            .OrderByDescending(e => e.Seq)
+            .Take(MaxPersistedEvents)
+            .OrderBy(e => e.Seq)
+            .ToList();
+        var retainedEventIds = inbox.Select(e => e.EventId).ToHashSet(StringComparer.Ordinal);
 
         return new CollabLedgerDocument
         {
@@ -1601,6 +2196,14 @@ internal sealed class CollabLedger : IDisposable
                 Status = t.Status.ToString(),
                 Activity = t.LatestActivity,
                 Result = t.ResultSummary,
+                ReportedSummary = t.ReportedSummary,
+                DeliveryId = t.DeliveryId,
+                ResultDeliveryId = t.ResultDeliveryId,
+                Outcome = t.Outcome,
+                ExitReason = t.ExitReason,
+                Artifacts = t.Artifacts.Count > 0 ? [.. t.Artifacts] : null,
+                ModifiedFiles = t.ModifiedFiles.Count > 0 ? [.. t.ModifiedFiles] : null,
+                AccountId = t.AccountId,
                 Created = t.CreatedAt,
                 Completed = t.CompletedAt,
                 Seq = t.UpdatedSeq,
@@ -1627,6 +2230,12 @@ internal sealed class CollabLedger : IDisposable
                     Round = m.Round,
                     Text = m.Text,
                     Status = m.Status,
+                    Outcome = m.Outcome,
+                    Summary = m.Summary,
+                    Artifacts = m.Artifacts.Count > 0 ? [.. m.Artifacts] : null,
+                    ModifiedFiles = m.ModifiedFiles.Count > 0 ? [.. m.ModifiedFiles] : null,
+                    DeliveryId = m.DeliveryId,
+                    ExitReason = m.ExitReason,
                     User = m.IsUserInterjection,
                     At = m.Timestamp,
                 })],
@@ -1635,13 +2244,57 @@ internal sealed class CollabLedger : IDisposable
                 .Select(kv => (kv.Key, Entries: kv.Value.Where(e => kept.Contains(e.Key)).ToDictionary(e => e.Key, e => e.Value, StringComparer.Ordinal)))
                 .Where(x => x.Entries.Count > 0)
                 .ToDictionary(x => x.Key, x => x.Entries, StringComparer.Ordinal),
+            Inbox = [.. inbox.Select(e => new CollabEventDocument
+            {
+                EventId = e.EventId,
+                Seq = e.Seq,
+                Owner = e.OwnerItemId,
+                Actor = e.ActorItemId,
+                Tool = e.Tool,
+                Kind = e.Kind,
+                ThreadId = e.ThreadId,
+                TaskId = e.TaskId,
+                DeliveryId = e.DeliveryId,
+                State = e.State,
+                Payload = e.Payload,
+                At = e.At,
+            })],
+            Idempotency = [.. _idempotency
+                .Select(kv => (kv.Key.Caller, kv.Key.Tool, kv.Key.Key, EventId: kv.Value))
+                .Where(x => retainedEventIds.Contains(x.EventId) && _eventById.ContainsKey(x.EventId))
+                .OrderByDescending(x => _eventById[x.EventId].Seq)
+                .Take(MaxPersistedIdempotencyEntries)
+                .OrderBy(x => _eventById[x.EventId].Seq)
+                .Select(x => new CollabIdempotencyDocument
+                {
+                    Caller = x.Caller,
+                    Tool = x.Tool,
+                    Key = x.Key,
+                    EventId = x.EventId,
+                })],
         };
     }
 
-    private void FromDocument(CollabLedgerDocument doc)
+    private void FromDocument(CollabLedgerDocument doc, long maxEventSeq)
     {
         _idSeq = Math.Max(_idSeq, doc.IdSeq);
-        _eventSeq = Math.Max(_eventSeq, doc.EventSeq);
+        var highWater = Math.Max(doc.EventSeq, maxEventSeq);
+        foreach (var task in doc.Tasks)
+        {
+            highWater = Math.Max(highWater, task.Seq);
+        }
+        foreach (var thread in doc.Threads)
+        {
+            highWater = Math.Max(highWater, thread.Seq);
+        }
+        foreach (var entries in doc.Seen.Values)
+        {
+            foreach (var seq in entries.Values)
+            {
+                highWater = Math.Max(highWater, seq);
+            }
+        }
+        _eventSeq = Math.Max(_eventSeq, highWater);
 
         foreach (var t in doc.Tasks)
         {
@@ -1653,7 +2306,7 @@ internal sealed class CollabLedger : IDisposable
                 TargetItemId = t.Target,
                 TargetAgentId = t.Agent,
                 Title = t.Title ?? t.TaskId,
-                Goal = t.Goal,
+                Goal = t.Goal ?? "",
                 Isolation = CollabCoordinator.ParseIsolation(t.Isolation) ?? CollabIsolationMode.Shared,
                 WorktreeBranch = t.WorktreeBranch,
                 WorktreePath = t.WorktreePath,
@@ -1661,6 +2314,14 @@ internal sealed class CollabLedger : IDisposable
                 Status = Enum.TryParse<CollabTaskStatus>(t.Status, out var status) ? status : CollabTaskStatus.Cancelled,
                 LatestActivity = t.Activity,
                 ResultSummary = t.Result,
+                ReportedSummary = ImportReportedSummary(doc, t),
+                DeliveryId = t.DeliveryId,
+                ResultDeliveryId = t.ResultDeliveryId,
+                Outcome = t.Outcome,
+                ExitReason = t.ExitReason,
+                Artifacts = t.Artifacts is { Count: > 0 } ta ? [.. ta] : [],
+                ModifiedFiles = t.ModifiedFiles is { Count: > 0 } tm ? [.. tm] : [],
+                AccountId = t.AccountId,
                 CreatedAt = t.Created ?? DateTimeOffset.UtcNow,
                 CompletedAt = t.Completed,
                 UpdatedSeq = t.Seq,
@@ -1668,8 +2329,7 @@ internal sealed class CollabLedger : IDisposable
             Tasks[task.TaskId] = task;
             if (!task.IsFinished)
             {
-                SetTaskStatus(task, CollabTaskStatus.Cancelled, "Interrupted by restart",
-                    "Octopus restarted before this task finished; the delegate's turn was not resumed. Delegate it again if it is still needed.");
+                SetTaskStatus(task, CollabTaskStatus.Cancelled, RestartInterruptionActivity, RestartInterruptionResult);
             }
         }
 
@@ -1699,6 +2359,12 @@ internal sealed class CollabLedger : IDisposable
                     Round = m.Round,
                     Text = m.Text,
                     Status = m.Status ?? "continue",
+                    Outcome = m.Outcome,
+                    Summary = m.Summary,
+                    Artifacts = m.Artifacts is { Count: > 0 } ma ? [.. ma] : [],
+                    ModifiedFiles = m.ModifiedFiles is { Count: > 0 } mm ? [.. mm] : [],
+                    DeliveryId = m.DeliveryId,
+                    ExitReason = m.ExitReason,
                     IsUserInterjection = m.User,
                     Timestamp = m.At ?? DateTimeOffset.UtcNow,
                 })],
@@ -1716,6 +2382,120 @@ internal sealed class CollabLedger : IDisposable
         {
             Seen[caller] = new Dictionary<string, long>(entries, StringComparer.Ordinal);
         }
+
+        var restoredEvents = new List<CollabInboxEvent>();
+        var restoredIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var e in doc.Inbox ?? [])
+        {
+            // A positive sequence is the pagination cursor. Events without one can never be read after 0, and a
+            // duplicate id would make the in-memory index disagree with the file.
+            if (string.IsNullOrWhiteSpace(e.EventId) || string.IsNullOrWhiteSpace(e.Owner) || e.Seq <= 0) continue;
+            if (_eventById.ContainsKey(e.EventId) || !restoredIds.Add(e.EventId)) continue;
+            var restored = new CollabInboxEvent(
+                e.EventId,
+                e.Seq,
+                e.Owner,
+                e.Actor,
+                e.Tool,
+                e.Kind ?? "",
+                e.ThreadId,
+                e.TaskId,
+                e.DeliveryId,
+                e.At ?? DateTimeOffset.UtcNow);
+            restored.ApplyState(e.State ?? "", e.Payload);
+            restoredEvents.Add(restored);
+        }
+        restoredEvents.Sort(static (left, right) =>
+        {
+            var bySeq = left.Seq.CompareTo(right.Seq);
+            return bySeq != 0 ? bySeq : string.CompareOrdinal(left.EventId, right.EventId);
+        });
+        long assignedSeq = 0;
+        foreach (var restored in restoredEvents)
+        {
+            // A tie is malformed/noncanonical, but every retained event must still be pageable. Shift the tied
+            // (and following) events just enough to make the sequence strictly increasing.
+            var seq = Math.Max(restored.Seq, assignedSeq + 1);
+            restored.ReassignSequence(seq);
+            assignedSeq = seq;
+            Inbox.Add(restored);
+            _eventById[restored.EventId] = restored;
+            _eventSeq = Math.Max(_eventSeq, seq);
+        }
+
+        foreach (var key in doc.Idempotency ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(key.Caller) || string.IsNullOrWhiteSpace(key.Tool) || string.IsNullOrWhiteSpace(key.Key)
+                || string.IsNullOrWhiteSpace(key.EventId))
+            {
+                continue;
+            }
+            if (!_eventById.TryGetValue(key.EventId, out var keyedEvent))
+            {
+                continue;
+            }
+            // A key is scoped to the actor that produced the event and, for events written with a tool, to that tool.
+            if (string.IsNullOrWhiteSpace(keyedEvent.ActorItemId)
+                || !string.Equals(keyedEvent.ActorItemId, key.Caller, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            if (keyedEvent.Tool is { Length: > 0 } eventTool
+                && !string.Equals(eventTool, key.Tool, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            _idempotency[(key.Caller, key.Tool, key.Key)] = key.EventId;
+        }
+
+        // A crash between "dispatching" being written and the bridge confirming it is not evidence of delivery.
+        // Restore marks it ambiguous so a later retry never silently turns it into a second prompt.
+    }
+
+    /// <summary>
+    /// Older ledgers have no <c>reported_summary</c>. Recover it only from an attributable report, before restart
+    /// cancellation replaces the legacy result text. A report message is preferred; when it has aged out of the
+    /// persisted tail, the task's own result is used only if the task already names a report delivery and outcome.
+    /// Tasks without an attributable report, and files whose result was already overwritten by restart, stay null.
+    /// </summary>
+    private static string? ImportReportedSummary(CollabLedgerDocument doc, CollabTaskDocument task)
+    {
+        if (!string.IsNullOrWhiteSpace(task.ReportedSummary)) return task.ReportedSummary;
+        if (string.IsNullOrWhiteSpace(task.ResultDeliveryId)
+            || string.IsNullOrWhiteSpace(task.ThreadId)
+            || string.IsNullOrWhiteSpace(task.Target)
+            || string.IsNullOrWhiteSpace(task.Outcome))
+        {
+            return null;
+        }
+        var thread = doc.Threads.FirstOrDefault(th => string.Equals(th.ThreadId, task.ThreadId, StringComparison.Ordinal));
+        if (thread is not null)
+        {
+            for (var i = thread.Messages.Count - 1; i >= 0; i--)
+            {
+                var message = thread.Messages[i];
+                if (string.Equals(message.DeliveryId, task.ResultDeliveryId, StringComparison.Ordinal)
+                    && string.Equals(message.From, task.Target, StringComparison.Ordinal)
+                    && string.Equals(message.Outcome, task.Outcome, StringComparison.Ordinal)
+                    && !string.IsNullOrWhiteSpace(message.Summary))
+                {
+                    return message.Summary;
+                }
+            }
+        }
+        // The 40-message persist tail can drop the report message. The task's result is still the authored report
+        // summary when the record was not already overwritten by a lifecycle transition. A real interruption leaves
+        // a cancelled task with interruption activity and the diagnostic result; authored text may quote the same
+        // diagnostic while the task is still running and attributable.
+        if (string.IsNullOrWhiteSpace(task.Result)
+            || (Enum.TryParse<CollabTaskStatus>(task.Status, ignoreCase: true, out var parsedStatus)
+                && parsedStatus == CollabTaskStatus.Cancelled)
+            || string.Equals(task.Activity, RestartInterruptionActivity, StringComparison.Ordinal)
+            || task.Activity is "Cancelled" or "Stopped" or "Failed")
+        {
+            return null;
+        }
+        return task.Result;
     }
 
     public void Dispose()

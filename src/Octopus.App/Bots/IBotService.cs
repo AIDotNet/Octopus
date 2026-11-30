@@ -58,7 +58,7 @@ public interface IBotService
     void SetBotPaused(string botId, bool paused);
     void SetBotUnread(string botId, bool unread);
     void SetBotAppearance(string botId, string color, string? icon, string? image);
-    void UpdateBotSettings(string botId, Action<BotDefinition> mutate);
+    void UpdateBotSettings(string botId, Action<BotDefinition> mutate, bool modelExplicit = false);
     void DeleteBot(string botId);
 
     BotChat? CreateChat(string botId, string? agentId = null, string? title = null, bool activate = true);

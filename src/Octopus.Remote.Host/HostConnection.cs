@@ -332,6 +332,8 @@ internal sealed class HostConnection : IAsyncDisposable
             (request, _) => _workspace.CreateBotAsync(request));
         _connection.Handle(RemoteMethods.BotImport, json.ImportBotMessage, json.BotMessage,
             (request, _) => _workspace.ImportBotAsync(request));
+        _connection.Handle(RemoteMethods.BotDefaultModels, json.BotDefaultModelsRequest, json.BotDefaultModelsMessage,
+            (request, ct) => _workspace.ListBotDefaultModelsAsync(request, ct));
         _connection.Handle(RemoteMethods.BotUpdate, json.UpdateBotMessage, json.BotMessage,
             (request, _) => _workspace.UpdateBotAsync(request));
         _connection.Handle(RemoteMethods.BotDelete, json.BotRefMessage, json.Nothing, async (request, _) =>

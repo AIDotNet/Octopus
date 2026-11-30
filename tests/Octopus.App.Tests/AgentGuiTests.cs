@@ -3442,7 +3442,7 @@ public class AgentGuiTests
         }
     }
 
-    [AvaloniaFact, FreshApp]
+    [AvaloniaFact]
     public async Task Overlapping_reconnect_keeps_the_later_session_and_its_lease()
     {
         var dir = Directory.CreateTempSubdirectory("octopus-acp-overlap-reconnect-").FullName;

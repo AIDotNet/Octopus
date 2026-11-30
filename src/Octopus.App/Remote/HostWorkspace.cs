@@ -64,6 +64,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     private readonly ISshHostTester? _sshTester;
     private readonly ITunnelService? _tunnels;
     private readonly IModelProviderService? _providers;
+    private readonly IModelDiscovery? _modelDiscovery;
     private readonly IWorkspaceCleanupService? _cleanup;
     private readonly IPluginCatalog? _pluginCatalog;
     private readonly PluginManager? _pluginManager;
@@ -79,7 +80,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         UsageRegistry? usage = null, IAgentAccountService? accounts = null,
         ISshHostCatalog? sshHosts = null, ISshHostTester? sshTester = null, ITunnelService? tunnels = null,
         IModelProviderService? providers = null, IWorkspaceCleanupService? cleanup = null,
-        IPluginCatalog? pluginCatalog = null, PluginManager? pluginManager = null, IAutoStartService? autoStart = null)
+        IPluginCatalog? pluginCatalog = null, PluginManager? pluginManager = null, IAutoStartService? autoStart = null,
+        IModelDiscovery? modelDiscovery = null)
     {
         _files = files;
         _git = git;
@@ -98,6 +100,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         _sshTester = sshTester;
         _tunnels = tunnels;
         _providers = providers;
+        _modelDiscovery = modelDiscovery;
         _cleanup = cleanup;
         _pluginCatalog = pluginCatalog;
         _pluginManager = pluginManager;
@@ -1116,10 +1119,77 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         return ToBotMessage(imported);
     });
 
-    public Task<BotMessage> UpdateBotAsync(UpdateBotMessage request) => OnUi(() =>
+    public async Task<BotDefaultModelsMessage> ListBotDefaultModelsAsync(BotDefaultModelsRequest request, CancellationToken cancellationToken)
+    {
+        var snapshot = await OnUi(() =>
+        {
+            var bot = FindBot(RequireBots(), request.BotId);
+            var agentId = request.AgentId.Trim();
+            var definition = _catalog.Find(agentId);
+            if (!NewBotDialogViewModel.IsLocalHostKey(bot.HostDeviceKey) || definition is null)
+                throw new RemoteException(RemoteProtocol.InvalidParams, "The selected harness is not available on this host.");
+
+            var profile = _settings.Current.Agents.ProfileOf(definition.Id);
+            if (!profile.Enabled || (_scanner.Find(definition.Id) is null
+                && !string.Equals(bot.AgentId, definition.Id, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new RemoteException(RemoteProtocol.InvalidParams, "The selected harness is not available on this host.");
+            }
+
+            var canDiscover = NewBotDialogViewModel.CanDiscoverModels(definition, _scanner, bot.HostDeviceKey, out var executable, profile);
+            var environment = NewBotDialogViewModel.BuildDiscoveryEnvironmentOverrides(definition, profile);
+            var providers = _providers?.ListCompatibleProviders(definition);
+            var currentModel = string.Equals(bot.AgentId, definition.Id, StringComparison.OrdinalIgnoreCase) ? bot.Model : null;
+            return (definition, profile, canDiscover, executable, environment, providers, currentModel);
+        }).ConfigureAwait(false);
+
+        IReadOnlyList<Octopus.Core.Agents.AgentOption>? found = null;
+        if (snapshot.canDiscover && _modelDiscovery is not null)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(TimeSpan.FromSeconds(8));
+            try
+            {
+                found = await _modelDiscovery.DiscoverAsync(snapshot.definition, snapshot.executable, false, deadline.Token, snapshot.environment)
+                    .WaitAsync(deadline.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                // A slow harness must not prevent using the same configured options the desktop already has.
+            }
+        }
+
+        var options = NewBotDialogViewModel.BuildModelSelectOptions(
+            snapshot.definition, snapshot.profile, found, snapshot.currentModel, snapshot.providers);
+        return new BotDefaultModelsMessage
+        {
+            Models = [.. options.Where(o => o.Value is string { Length: > 0 })
+                .Select(o => new AgentChoiceMessage { Id = (string)o.Value!, Label = o.Label })],
+        };
+    }
+
+    public async Task<BotMessage> UpdateBotAsync(UpdateBotMessage request)
+    {
+        var agent = request.AgentId?.Trim();
+        var model = request.DefaultModelId?.Trim();
+        if (model is not null)
+        {
+            if (string.IsNullOrEmpty(agent))
+                throw new RemoteException(RemoteProtocol.InvalidParams, "Choose a harness before updating its default model.");
+            var choices = await ListBotDefaultModelsAsync(new BotDefaultModelsRequest { BotId = request.BotId, AgentId = agent },
+                CancellationToken.None).ConfigureAwait(false);
+            if (model.Length > 0 && !choices.Models.Any(m => string.Equals(m.Id, model, StringComparison.Ordinal)))
+                throw new RemoteException(RemoteProtocol.InvalidParams, "The selected model is not available for this harness.");
+        }
+        return await OnUi(() => ApplyBotUpdate(request, agent, model)).ConfigureAwait(false);
+    }
+
+    private BotMessage ApplyBotUpdate(UpdateBotMessage request, string? agent, string? model)
     {
         var bots = RequireBots();
         var bot = FindBot(bots, request.BotId);
+        if (model is not null && !NewBotDialogViewModel.IsLocalHostKey(bot.HostDeviceKey))
+            throw new RemoteException(RemoteProtocol.InvalidParams, "The default model can only be edited on the Bot's running host.");
         if (!string.IsNullOrWhiteSpace(request.Name))
         {
             bots.RenameBot(bot.Id, request.Name);
@@ -1128,17 +1198,18 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         {
             bots.SetBotPaused(bot.Id, request.IsPaused.Value);
         }
-        if (request.LookAroundEnabled.HasValue || request.TidyUpMemoryEnabled.HasValue || !string.IsNullOrWhiteSpace(request.AgentId))
+        if (request.LookAroundEnabled.HasValue || request.TidyUpMemoryEnabled.HasValue || !string.IsNullOrWhiteSpace(agent))
         {
             bots.UpdateBotSettings(bot.Id, target =>
             {
                 if (request.LookAroundEnabled.HasValue) target.LookAroundEnabled = request.LookAroundEnabled.Value;
                 if (request.TidyUpMemoryEnabled.HasValue) target.TidyUpMemoryEnabled = request.TidyUpMemoryEnabled.Value;
-                if (!string.IsNullOrWhiteSpace(request.AgentId)) target.AgentId = request.AgentId.Trim();
-            });
+                if (!string.IsNullOrWhiteSpace(agent)) target.AgentId = agent;
+                if (model is not null) target.Model = model.Length == 0 ? null : model;
+            }, modelExplicit: model is not null);
         }
         return ToBotMessage(FindBot(bots, bot.Id));
-    });
+    }
 
     public Task DeleteBotAsync(string botId)
     {
@@ -1655,6 +1726,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             Name = bot.Name,
             Slug = bot.Slug,
             AgentId = bot.AgentId,
+            DefaultModelId = bot.Model,
+            CanEditDefaultModel = NewBotDialogViewModel.IsLocalHostKey(bot.HostDeviceKey),
             Color = bot.Color,
             Icon = bot.Icon,
             Image = bot.Image,

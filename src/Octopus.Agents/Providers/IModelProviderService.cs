@@ -40,7 +40,8 @@ public sealed record ProviderMaterialization(
     IReadOnlyDictionary<string, string> Environment,
     IReadOnlyList<string> UnsetEnvironment,
     string? ModelPrefix = null,
-    string? IsolatedConfigDir = null);
+    string? IsolatedConfigDir = null,
+    IReadOnlyList<string>? ExtraArgs = null);
 
 /// <summary>Unified resolution result for an agent launch: either a subscription account or a managed/tunneled provider.</summary>
 public sealed record ResolvedAgentBackend(
@@ -51,7 +52,8 @@ public sealed record ResolvedAgentBackend(
     ModelProviderRecord? Provider,
     IReadOnlyDictionary<string, string>? Environment,
     IReadOnlyList<string>? UnsetEnvironment,
-    string? ModelPrefix = null);
+    string? ModelPrefix = null,
+    IReadOnlyList<string>? ExtraArgs = null);
 
 /// <summary>
 /// Manages cross-agent model providers (<c>providers.json</c> + <c>ISecretStore</c>), connectivity testing,
@@ -102,6 +104,16 @@ public interface IAgentBackendResolver
 
     /// <summary>Returns the human-readable display name of <paramref name="backendRef"/> for badges and sidebar subtitles.</summary>
     string? DescribeBackend(AgentDefinition definition, string? backendRef);
+
+    /// <summary>
+    /// The subscription account id the effective backend would launch with, without materializing provider secrets.
+    /// Null when a provider or tunnel backend wins, so an explicit subscription-account claim cannot be guaranteed.
+    /// </summary>
+    string? ResolveEffectiveAccountId(
+        AgentDefinition definition,
+        AgentProfile profile,
+        Project? project = null,
+        AgentLaunchOptions? launch = null);
 
     /// <summary>Resolves and materializes the effective backend for launching an agent process (Terminal or ACP).</summary>
     Task<ResolvedAgentBackend> ResolveAsync(

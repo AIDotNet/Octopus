@@ -388,7 +388,14 @@ public sealed class MobilePerformanceTests(ITestOutputHelper output)
             _byType.AddOrUpdate(typeName, (amount, 1), (_, prev) => (prev.Bytes + amount, prev.Count + 1));
         }
 
-        public IReadOnlyList<(string TypeName, double Kb, int Count)> TopTypes(int limit) =>
-            [.. _byType.OrderByDescending(kv => kv.Value.Bytes).Take(limit).Select(kv => (kv.Key, kv.Value.Bytes / 1024.0, kv.Value.Count))];
+        public IReadOnlyList<(string TypeName, double Kb, int Count)> TopTypes(int limit)
+        {
+            // The runtime can add keys while sampling. Enumerate explicitly so sorting cannot
+            // materialize the live dictionary using separate Count and CopyTo calls.
+            var snapshot = new List<KeyValuePair<string, (long Bytes, int Count)>>();
+            foreach (var entry in _byType) snapshot.Add(entry);
+            return [.. snapshot.OrderByDescending(kv => kv.Value.Bytes).Take(limit)
+                .Select(kv => (kv.Key, kv.Value.Bytes / 1024.0, kv.Value.Count))];
+        }
     }
 }

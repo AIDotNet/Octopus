@@ -553,6 +553,8 @@ public class RelayHttpTests
                 }
                 catch (OperationCanceledException) { }
                 catch (QuicException) { }
+                // Windows can surface the peer's TLS rejection as an authentication error at accept.
+                catch (AuthenticationException) when (OperatingSystem.IsWindows() && Volatile.Read(ref acceptedAny) == 0) { }
             }, acceptCts.Token);
 
             var quicUri = new Uri($"quic://127.0.0.1:{listener.LocalEndPoint.Port}");
