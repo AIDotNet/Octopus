@@ -84,6 +84,27 @@ public sealed class AgentBackendResolver(
         return null;
     }
 
+    public string? ResolveEffectiveAccountId(
+        AgentDefinition definition,
+        AgentProfile profile,
+        Project? project = null,
+        AgentLaunchOptions? launch = null)
+    {
+        // Runtime tunnel materialization runs before saved backend refs in ResolveAsync.
+        if (launch?.TunnelProvider is not null
+            && !string.IsNullOrWhiteSpace(launch.TunnelLoopbackBaseUrl)
+            && definition.SupportsManagedProviders)
+        {
+            return null;
+        }
+        var chosenRef = PickEffectiveBackendRef(definition, profile, project, launch);
+        if (!IsUsableBackend(definition, chosenRef))
+        {
+            return null;
+        }
+        return AgentBackendRefs.TryParseAccount(chosenRef, out var accountId) ? accountId : null;
+    }
+
     public async Task<ResolvedAgentBackend> ResolveAsync(
         AgentDefinition definition,
         AgentProfile profile,

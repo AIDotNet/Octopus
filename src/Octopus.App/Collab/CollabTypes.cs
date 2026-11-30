@@ -133,6 +133,8 @@ public sealed class CollabTaskRecord
     public List<string> Artifacts { get; set; } = [];
     /// <summary>Files the delegate said it changed (stored verbatim; never read by the host).</summary>
     public List<string> ModifiedFiles { get; set; } = [];
+    /// <summary>The account this delegation was launched under; null means the launch default was not named.</summary>
+    public string? AccountId { get; init; }
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? CompletedAt { get; set; }
 
@@ -258,6 +260,18 @@ public sealed record CollabDeliveryRequest(
     public CollabTurnRef Turn => new(ThreadId, TaskId, DeliveryId);
 }
 
+/// <summary>
+/// The launch facts a live session actually started with. Held as one immutable record so a reader cannot mix
+/// fields from two different connections.
+/// </summary>
+public sealed record CollabLaunchEvidence(
+    string? AccountDirectory,
+    string? WorkingDirectory,
+    string? AccountId,
+    string? BackendRef,
+    string? Home = null,
+    bool AccountEnvironmentPresent = false);
+
 /// <summary>Live collaboration handle implemented by an open ACP GUI tab, terminal bridge, or remote conversation mirror.</summary>
 public interface ICollabSessionBridge
 {
@@ -268,6 +282,28 @@ public interface ICollabSessionBridge
     bool IsBusy { get; }
     bool IsConnected { get; }
     string? CurrentStatusDetail { get; }
+
+    /// <summary>
+    /// For env-directory accounts: the config directory the live connection actually launched with, captured from
+    /// its effective launch plan at successful start and scoped to that connection/generation. Null when unknown.
+    /// Used only for an internal identity check; never copied into a task, response or other receipt.
+    /// </summary>
+    string? LaunchedAccountDirectory => null;
+
+    /// <summary>The working directory the live connection's process was actually started in, captured from its plan.</summary>
+    string? LaunchedWorkingDirectory => null;
+
+    /// <summary>The subscription account id the live connection actually resolved at start. Null when unknown.</summary>
+    string? LaunchedAccountId => null;
+
+    /// <summary>The backend reference the live connection actually resolved at start. Null when unknown.</summary>
+    string? LaunchedBackendRef => null;
+
+    /// <summary>
+    /// All launch facts of the live connection as one snapshot, or null when the connection is not live or its
+    /// evidence belongs to an older generation. Preferred over reading the four properties separately.
+    /// </summary>
+    CollabLaunchEvidence? LaunchedEvidence => null;
 
     /// <summary>True when this bridge tracks which turn is currently running (for example, a live ACP GUI tab).</summary>
     bool TracksActiveTurn => false;

@@ -2059,7 +2059,9 @@ internal sealed class CollabLedger : IDisposable
     private static readonly HashSet<string> TaskFields =
     [
         "task_id", "caller", "target", "agent", "title", "goal", "isolation", "worktree_branch",
-        "worktree_path", "thread_id", "status", "activity", "result", "created", "completed", "seq",
+        "worktree_path", "thread_id", "status", "activity", "result", "reported_summary", "delivery_id",
+        "result_delivery_id", "outcome", "exit_reason", "artifacts", "modified_files", "account_id",
+        "created", "completed", "seq",
     ];
 
     private static readonly HashSet<string> ThreadFields =
@@ -2070,7 +2072,8 @@ internal sealed class CollabLedger : IDisposable
 
     private static readonly HashSet<string> MessageFields =
     [
-        "id", "from", "from_label", "from_agent", "to", "to_label", "round", "text", "status", "user", "at",
+        "id", "from", "from_label", "from_agent", "to", "to_label", "round", "text", "status", "outcome",
+        "summary", "artifacts", "modified_files", "delivery_id", "exit_reason", "user", "at",
     ];
 
     private static readonly HashSet<string> EventFields =
@@ -2190,6 +2193,7 @@ internal sealed class CollabLedger : IDisposable
                 ExitReason = t.ExitReason,
                 Artifacts = t.Artifacts.Count > 0 ? [.. t.Artifacts] : null,
                 ModifiedFiles = t.ModifiedFiles.Count > 0 ? [.. t.ModifiedFiles] : null,
+                AccountId = t.AccountId,
                 Created = t.CreatedAt,
                 Completed = t.CompletedAt,
                 Seq = t.UpdatedSeq,
@@ -2307,6 +2311,7 @@ internal sealed class CollabLedger : IDisposable
                 ExitReason = t.ExitReason,
                 Artifacts = t.Artifacts is { Count: > 0 } ta ? [.. ta] : [],
                 ModifiedFiles = t.ModifiedFiles is { Count: > 0 } tm ? [.. tm] : [],
+                AccountId = t.AccountId,
                 CreatedAt = t.Created ?? DateTimeOffset.UtcNow,
                 CompletedAt = t.Completed,
                 UpdatedSeq = t.Seq,

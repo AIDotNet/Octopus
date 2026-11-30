@@ -61,6 +61,8 @@ public sealed record CollabDelegateRequest(string Target, string Goal)
     public IReadOnlyList<string> ContextFiles { get; init; } = [];
     /// <summary>A remote project to start the agent in (another computer); null for the caller's own project.</summary>
     public string? ProjectId { get; init; }
+    /// <summary>An account id from the agent's configured accounts; null keeps the user's default selection.</summary>
+    public string? Account { get; init; }
 }
 
 /// <summary>What <c>send_message</c> asks for.</summary>
@@ -143,6 +145,27 @@ public readonly struct CollabToolArgs(JsonObject? args)
         }
         values = list;
         return true;
+    }
+
+    /// <summary>
+    /// A present optional string argument must be a nonblank string. Absent is fine; a JSON null, number, object or
+    /// blank string is a malformed selector, not an omission.
+    /// </summary>
+    public bool TryNonBlankStringIfPresent(string key, out string? value, out string? error)
+    {
+        value = null;
+        error = null;
+        if (args is null || !args.TryGetPropertyValue(key, out var node))
+        {
+            return true;
+        }
+        if (node is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s))
+        {
+            value = s.Trim();
+            return true;
+        }
+        error = $"'{key}' must be a nonblank string when present.";
+        return false;
     }
 
     public int? Int(string key) =>
