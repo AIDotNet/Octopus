@@ -1145,8 +1145,9 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
     {
         Outcome = value.Outcome,
         Summary = value.Summary,
-        Artifacts = value.Artifacts is { Count: > 0 } artifacts ? [.. artifacts] : null,
-        ModifiedFiles = value.ModifiedFiles is { Count: > 0 } modified ? [.. modified] : null,
+        // An explicit empty list is meaningful (it clears prior progress); null means the field was absent.
+        Artifacts = value.Artifacts is { } artifacts ? [.. artifacts] : null,
+        ModifiedFiles = value.ModifiedFiles is { } modified ? [.. modified] : null,
         DeliveryId = value.DeliveryId,
         ExitReason = value.ExitReason,
     };

@@ -889,6 +889,7 @@ public sealed class CollabTests
         var continued = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == continuing.TaskId);
         Assert.Equal(CollabTaskStatus.Running, continued.Status);
         Assert.Equal("Continuing", continued.LatestActivity);
+        Assert.Null(continued.ExitReason);
 
         var needsInput = await StartAsync("Needs input");
         host.Push(needsInput.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
@@ -973,6 +974,45 @@ public sealed class CollabTests
         await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == maskedAgreed.TaskId).Status == CollabTaskStatus.Cancelled, ct);
         Assert.Equal(CollabExitReasons.CancelledByUser,
             coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == maskedAgreed.TaskId).ExitReason);
+        var maskedAfter = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == maskedContinue.TaskId);
+        Assert.Null(maskedAfter.Outcome);
+        Assert.Empty(maskedAfter.Artifacts);
+        var manualAfter = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == maskedAgreed.TaskId);
+        Assert.Null(manualAfter.Outcome);
+        Assert.Empty(manualAfter.Artifacts);
+
+        // A changed typed stop on the same entry/delivery overrides already-visible progress and clears its report.
+        var stoppedProgress = await StartAsync("Stopped progress");
+        host.Push(stoppedProgress.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a-" + stoppedProgress.ChildId, "progress", stoppedProgress.ThreadId, stoppedProgress.TaskId,
+                stoppedProgress.DeliveryId, stoppedProgress.DeliveryId, outcome: "continue", summary: "Progress.",
+                artifacts: ["opaque://progress"], modifiedFiles: ["src/Progress.cs"]));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == stoppedProgress.TaskId).Outcome == CollabResults.Continue, ct);
+        var stoppedEntry = AnswerEntryWithStructuredResult("a-" + stoppedProgress.ChildId, "progress", stoppedProgress.ThreadId, stoppedProgress.TaskId,
+            stoppedProgress.DeliveryId, stoppedProgress.DeliveryId, outcome: "continue", summary: "Progress.",
+            artifacts: ["opaque://progress"], modifiedFiles: ["src/Progress.cs"]);
+        stoppedEntry.StopKind = Octopus.Remote.Protocol.AcpStopKinds.MaxTokens;
+        host.Push(stoppedProgress.ChildId, Octopus.Remote.Protocol.AcpStates.Ready, stoppedEntry);
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == stoppedProgress.TaskId).Status == CollabTaskStatus.Failed, ct);
+        var stopped = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == stoppedProgress.TaskId);
+        Assert.Equal(Octopus.Remote.Protocol.AcpStopKinds.MaxTokens, stopped.ExitReason);
+        Assert.Null(stopped.Outcome);
+        Assert.Empty(stopped.Artifacts);
+        Assert.Empty(stopped.ModifiedFiles);
+
+        // An explicit empty final clears references carried by progress.
+        var cleared = await StartAsync("Cleared refs");
+        host.Push(cleared.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a-" + cleared.ChildId, "progress", cleared.ThreadId, cleared.TaskId, cleared.DeliveryId, cleared.DeliveryId,
+                outcome: "needs_input", summary: "Which?", artifacts: ["opaque://old"], modifiedFiles: ["src/Old.cs"]));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == cleared.TaskId).Outcome == CollabResults.NeedsInput, ct);
+        host.Push(cleared.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a-" + cleared.ChildId, "done", cleared.ThreadId, cleared.TaskId, cleared.DeliveryId, cleared.DeliveryId,
+                outcome: "agreed", summary: "Done.", artifacts: [], modifiedFiles: []));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == cleared.TaskId).Status == CollabTaskStatus.Completed, ct);
+        var clearedTask = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == cleared.TaskId);
+        Assert.Empty(clearedTask.Artifacts);
+        Assert.Empty(clearedTask.ModifiedFiles);
 
         var legacyRaw = await StartAsync("Legacy raw end");
         host.Push(legacyRaw.ChildId, Octopus.Remote.Protocol.AcpStates.Ready, new Octopus.Remote.Protocol.AcpEntryMessage
@@ -986,6 +1026,17 @@ public sealed class CollabTests
         // A raw legacy end_turn is not typed proof of agreement; it stays tentative.
         Assert.Equal(CollabResults.TentativeImplicitReport,
             coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == legacyRaw.TaskId).ExitReason);
+
+        // Historical transport loss must not change the failure of a newer active turn.
+        var historical = await StartAsync("Historical loss");
+        host.Push(historical.ChildId, Octopus.Remote.Protocol.AcpStates.Working,
+            UserEntry("old-" + historical.ChildId, host.Created[^1].Prompt!),
+            AnswerEntryWithStopKind("old-a-" + historical.ChildId, "old", "transport_lost"));
+        host.Push(historical.ChildId, Octopus.Remote.Protocol.AcpStates.Error,
+            UserEntry("new-" + historical.ChildId, "newer turn"));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == historical.TaskId).Status == CollabTaskStatus.Failed, ct);
+        Assert.Equal(CollabExitReasons.ProcessExited,
+            coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == historical.TaskId).ExitReason);
 
         var lost = await StartAsync("Lost");
         var lostEntry = AnswerEntryWithStopKind("a-" + lost.ChildId, "partial", "transport_lost");
