@@ -2027,6 +2027,12 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var artifacts = ExactStructuredReferences(request.Artifacts);
         var modifiedFiles = ExactStructuredReferences(request.ModifiedFiles);
 
+        var pureConversation = request.DeliveryId is null
+            && string.IsNullOrWhiteSpace(request.Status)
+            && string.IsNullOrWhiteSpace(request.Outcome)
+            && string.IsNullOrWhiteSpace(request.Summary)
+            && request.Artifacts.Count == 0
+            && request.ModifiedFiles.Count == 0;
         var key = string.IsNullOrWhiteSpace(request.IdempotencyKey) ? null : request.IdempotencyKey.Trim();
         if (key is not null)
         {
@@ -2041,6 +2047,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 modifiedFiles,
                 string.IsNullOrWhiteSpace(request.DeliveryId) ? null : request.DeliveryId.Trim(),
                 key,
+                pureConversation,
                 ct).ConfigureAwait(false);
         }
 
@@ -2055,12 +2062,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             artifacts: artifacts,
             modifiedFiles: modifiedFiles,
             explicitDeliveryId: request.DeliveryId,
-            pureConversation: request.DeliveryId is null
-                && string.IsNullOrWhiteSpace(request.Status)
-                && string.IsNullOrWhiteSpace(request.Outcome)
-                && string.IsNullOrWhiteSpace(request.Summary)
-                && request.Artifacts.Count == 0
-                && request.ModifiedFiles.Count == 0,
+            pureConversation: pureConversation,
             ct: ct).ConfigureAwait(false);
         if (!result.Succeeded)
         {
@@ -2127,6 +2129,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         string? TaskOwnerCallerId,
         string? TaskOwnerTaskId,
         bool TaskProjectionBlocked,
+        bool PureConversation,
         JsonObject Payload);
 
     /// <summary>
@@ -2145,6 +2148,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         IReadOnlyList<string> modifiedFiles,
         string? deliveryId,
         string key,
+        bool pureConversation,
         CancellationToken ct)
     {
         var responderBridge = _sessions.Find(callerItemId);
@@ -2198,6 +2202,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     stored?["task_owner"]?.GetValue<string>(),
                     stored?["task_owner_task"]?.GetValue<string>(),
                     stored?["task_projection_blocked"]?.GetValue<bool>() ?? false,
+                    stored?["pure_conversation"]?.GetValue<bool>() ?? false,
                     stored ?? []);
             }
             else
@@ -2214,7 +2219,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 var admittedDeliveryId = tracksActiveDelivery ? activeTurnDeliveryId : null;
                 var admittedOpen = !string.IsNullOrWhiteSpace(admittedDeliveryId)
                     && !HasFinalReportForDelivery(thread, admittedDeliveryId);
-                if (tracksActiveDelivery && !admittedOpen)
+                if (!pureConversation && tracksActiveDelivery && !admittedOpen)
                 {
                     return ToolError("This turn's delivery is already closed; a typed report needs an open turn or a new follow-up.");
                 }
@@ -2282,7 +2287,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                         }
                     }
                 }
-                else if (tracksActiveDelivery)
+                else if (!pureConversation && tracksActiveDelivery)
                 {
                     // Resolve the admitted foreground turn before flushing so later requests cannot be stolen.
                     var pending = _ledger.FindPendingByDelivery(callerItemId, threadId, admittedDeliveryId!);
@@ -2326,7 +2331,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                         }
                     }
                 }
-                else if (runningTasks.Count == 1)
+                else if (!pureConversation && runningTasks.Count == 1)
                 {
                     var task = runningTasks[0];
                     var pending = _ledger.FindPendingForTaskOrCaller(callerItemId, threadId, task.TaskId, task.CallerItemId);
@@ -2369,7 +2374,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                         }
                     }
                 }
-                else
+                else if (!pureConversation)
                 {
                     // Resolve any open turn now, before the flush. A delivery that arrives while this write is pending
                     // belongs to a later request, not to this report.
@@ -2426,6 +2431,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     ["task_owner"] = taskOwnerCallerId,
                     ["task_owner_task"] = taskOwnerTaskId,
                     ["task_projection_blocked"] = taskProjectionBlocked ? true : null,
+                    ["pure_conversation"] = pureConversation ? true : null,
                 };
                 CollabInboxEvent created;
                 try
@@ -2470,6 +2476,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     taskOwnerCallerId,
                     taskOwnerTaskId,
                     taskProjectionBlocked,
+                    pureConversation,
                     eventPayload);
             }
         }
@@ -2499,6 +2506,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             linkedCallerItemId: reservation.TaskOwnerCallerId,
             linkedTaskId: reservation.TaskOwnerTaskId,
             recipientOverride: reservation.Payload["recipient"]?.GetValue<string>(),
+            pureConversation: reservation.PureConversation,
             taskProjectionBlocked: reservation.TaskProjectionBlocked,
             durableEventId: reservation.EventId,
             messageId: string.IsNullOrWhiteSpace(reservation.MessageId) ? null : reservation.MessageId,
