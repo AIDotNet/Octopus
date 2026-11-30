@@ -25,7 +25,9 @@
                     <Button x:Name="FolderButton" Classes="chip" Width="{DynamicResource OctopusProjectChipSize}" Height="{DynamicResource OctopusProjectChipSize}" Command="{Binding ToggleCommand}"
                             Background="{Binding FolderBackground}" Opacity="{Binding FolderOpacity}"
                             arc:Tooltip.Tip="{Binding Tip}" arc:Tooltip.Side="Right"
-                            AutomationProperties.Name="{Binding Name}">
+                            AutomationProperties.Name="{Binding AccessibleName}"
+                            AutomationProperties.HelpText="{Binding AccessibleHelpText}"
+                            AutomationProperties.LiveSetting="Polite">
                         <ItemsControl ItemsSource="{Binding Previews}" Width="{DynamicResource OctopusGroupPreviewSize}" Height="{DynamicResource OctopusGroupPreviewSize}">
                             <ItemsControl.ItemsPanel>
                                 <ItemsPanelTemplate>
@@ -78,7 +80,9 @@
                         <Button x:Name="HeaderButton" Classes="row" Width="{DynamicResource OctopusProjectChipSize}" Height="{DynamicResource OctopusGroupHeaderHeight}" HorizontalAlignment="Center"
                                 HorizontalContentAlignment="Center" Command="{Binding ToggleCommand}"
                                 arc:Tooltip.Tip="{Binding Tip}" arc:Tooltip.Side="Right"
-                                AutomationProperties.Name="{Binding Name}">
+                                AutomationProperties.Name="{Binding AccessibleName}"
+                                AutomationProperties.HelpText="{Binding AccessibleHelpText}"
+                                AutomationProperties.LiveSetting="Polite">
                             <lucide:LucideIcon Kind="FolderOpen" Size="{DynamicResource OctopusProjectChipIconSize}" Foreground="{Binding Tint}" />
                         </Button>
                         <ItemsControl ItemsSource="{Binding Chips}">

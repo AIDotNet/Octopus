@@ -178,11 +178,20 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
 
     [ObservableProperty] public partial bool HasProject { get; private set; }
     [ObservableProperty] public partial string? ProjectId { get; private set; }
+    /// <summary>Visual rail direction of the most recent project switch (<c>+1</c> down, <c>-1</c> up, <c>0</c> neutral).</summary>
+    public int LastProjectSwitchDirection { get; private set; }
     [ObservableProperty] public partial string ProjectName { get; set; } = "";
     [ObservableProperty] public partial string ProjectPath { get; private set; } = "";
     [ObservableProperty] public partial bool HasProjectSandbox { get; private set; }
     [ObservableProperty] public partial string ProjectSandboxBadge { get; private set; } = "";
     public string ProjectSandboxTip => SandboxText.Get("点击修改项目沙盒配置", "Click to configure project sandbox");
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowProjectPills))]
+    public partial bool CanManageRunConfigs { get; private set; }
+    [ObservableProperty] public partial string RunConfigsBadge { get; private set; } = "";
+    public bool ShowProjectPills => CanManageRunConfigs || HasProjectSandbox;
+    public string RunConfigsLabel => RunConfigs.RunConfigText.Get("运行 / 测试配置", "Run / Test Configurations");
+    public string RunConfigsTip => RunConfigs.RunConfigText.Get("查看、编辑或按当前 worktree 启动命令", "Configure and launch Run/Test commands in the active worktree");
 
     [RelayCommand]
     private async Task ConfigureProjectSandboxAsync()
@@ -401,6 +410,11 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     private void Rebuild()
     {
         var project = _projects.Current;
+        var previousProjectId = ProjectId;
+        if (!string.Equals(previousProjectId, project?.Id, StringComparison.Ordinal))
+        {
+            LastProjectSwitchDirection = ProjectSwitchMotion.ResolveDirection(_projects, previousProjectId, project?.Id);
+        }
         HasProject = project is not null;
         ProjectId = project?.Id;
         _updatingName = true;
@@ -411,6 +425,12 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             ? _sandboxes.ResolveProfile(project)
             : null;
         HasProjectSandbox = activeSandboxProfile is not null;
+        CanManageRunConfigs = project is not null && ProjectLocation.IsOnThisComputer(project);
+        var runConfigCount = project?.RunConfigurations.Count ?? 0;
+        RunConfigsBadge = runConfigCount > 0
+            ? RunConfigs.RunConfigText.Get($"运行 · {runConfigCount}", $"Run · {runConfigCount}")
+            : RunConfigs.RunConfigText.Get("运行 / 测试", "Run / Test");
+        OnPropertyChanged(nameof(ShowProjectPills));
         if (activeSandboxProfile is not null && project is not null)
         {
             var modeTag = project.Sandbox?.WorktreeMode == Octopus.Core.Sandboxes.SandboxWorktreeMode.PerWorktree

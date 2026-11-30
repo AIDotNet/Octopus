@@ -202,30 +202,42 @@
         </StackPanel>
 
         <arc:ScrollArea Grid.Row="1" OverlayScrollbarMode="Auto" FadeLength="0">
-            <StackPanel Spacing="{DynamicResource OctopusRailSpacing}" Margin="{DynamicResource OctopusRailMargin}">
-                <!-- Squares of projects in no group, then the group folders (ProjectRailViewModel.Entries). -->
-                <ItemsControl ItemsSource="{Binding Entries}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <StackPanel Spacing="{DynamicResource OctopusRailSpacing}" />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.DataTemplates>
-                        <DataTemplate x:DataType="vm:ProjectChipViewModel">
-                            <vm:ProjectChipView />
-                        </DataTemplate>
-                        <DataTemplate x:DataType="vm:ProjectGroupViewModel">
-                            <vm:ProjectGroupView />
-                        </DataTemplate>
-                    </ItemsControl.DataTemplates>
-                </ItemsControl>
-                <arc:Button Classes="icon" Variant="Ghost" HorizontalAlignment="Center"
-                            Command="{Binding NewProjectCommand}"
-                            AutomationProperties.Name="{l:AppLangResource NewProject}"
-                            arc:Tooltip.Tip="{l:AppLangResource NewProject}" arc:Tooltip.Side="Right">
-                    <lucide:LucideIcon Kind="Plus" Size="{DynamicResource OctopusTopIconSize}" />
-                </arc:Button>
-            </StackPanel>
+            <Panel x:Name="RailEntriesHost">
+                <!-- Gliding left-edge selection pill that smoothly springs to whichever project (or closed group) is active. -->
+                <Border x:Name="ActiveProjectPill"
+                        IsVisible="False"
+                        IsHitTestVisible="False"
+                        Width="3"
+                        Height="22"
+                        CornerRadius="0,3,3,0"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Top"
+                        Background="{arc:ArcDesignTokenResource Accent}" />
+                <StackPanel Spacing="{DynamicResource OctopusRailSpacing}" Margin="{DynamicResource OctopusRailMargin}">
+                    <!-- Squares of projects in no group, then the group folders (ProjectRailViewModel.Entries). -->
+                    <ItemsControl ItemsSource="{Binding Entries}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Spacing="{DynamicResource OctopusRailSpacing}" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.DataTemplates>
+                            <DataTemplate x:DataType="vm:ProjectChipViewModel">
+                                <vm:ProjectChipView />
+                            </DataTemplate>
+                            <DataTemplate x:DataType="vm:ProjectGroupViewModel">
+                                <vm:ProjectGroupView />
+                            </DataTemplate>
+                        </ItemsControl.DataTemplates>
+                    </ItemsControl>
+                    <arc:Button Classes="icon" Variant="Ghost" HorizontalAlignment="Center"
+                                Command="{Binding NewProjectCommand}"
+                                AutomationProperties.Name="{l:AppLangResource NewProject}"
+                                arc:Tooltip.Tip="{l:AppLangResource NewProject}" arc:Tooltip.Side="Right">
+                        <lucide:LucideIcon Kind="Plus" Size="{DynamicResource OctopusTopIconSize}" />
+                    </arc:Button>
+                </StackPanel>
+            </Panel>
         </arc:ScrollArea>
         <!-- Bottom utility dock (Scheme D): "..." hover drawer (hidden projects + Plugin Marketplace) + pinned Marketplace + Settings -->
         <StackPanel Grid.Row="2" ZIndex="20" HorizontalAlignment="Center" Spacing="4"
@@ -297,10 +309,11 @@
                                         HorizontalAlignment="Center"
                                         RenderTransformOrigin="0.5,1">
                                 <!-- Hidden project squares (clickable to open; right-click to unhide) -->
-                                <ScrollViewer IsVisible="{Binding HasHiddenProjects}"
+                                <ScrollViewer x:Name="HiddenProjectsScrollViewer"
+                                              IsVisible="{Binding HasHiddenProjects}"
                                               MaxHeight="210"
                                               HorizontalScrollBarVisibility="Disabled"
-                                              VerticalScrollBarVisibility="Auto">
+                                              VerticalScrollBarVisibility="Hidden">
                                     <ItemsControl ItemsSource="{Binding HiddenChips}">
                                         <ItemsControl.ItemsPanel>
                                             <ItemsPanelTemplate>
@@ -408,5 +421,12 @@
                 <lucide:LucideIcon Kind="Settings" Size="{DynamicResource OctopusTopIconSize}" />
             </arc:Button>
         </StackPanel>
+
+        <!-- Polite live region for screen-reader status and keyboard-reorder announcements. -->
+        <TextBlock x:Name="LiveAnnouncementText"
+                   Width="0" Height="0" Opacity="0" IsHitTestVisible="False" Focusable="False"
+                   Text="{Binding LiveAnnouncement}"
+                   AutomationProperties.Name="{Binding LiveAnnouncement}"
+                   AutomationProperties.LiveSetting="Polite" />
     </Grid>
 </UserControl>
