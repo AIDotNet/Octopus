@@ -222,6 +222,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     private readonly TerminalSessionRegistry? _terminalSessions;
     private readonly Func<ITabContentRegistry?>? _tabRegistryFactory;
     private readonly Func<IWorkspaceManager?>? _workspaceManagerFactory;
+    private readonly Func<IWorkspaceCleanupService?>? _workspaceCleanupFactory;
 
     // Every session the bus talks to (GUI tabs, terminals, conversations on other computers), reached through providers.
     private readonly CollabSessions _sessions = new();
@@ -270,7 +271,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         Octopus.Agents.Providers.IAgentBackendResolver? backends = null,
         Octopus.Sandbox.ISandboxManager? sandboxes = null,
         Octopus.Acp.Process.AcpLaunchResolver? acpLaunchResolver = null,
-        Octopus.Platform.ITerminalEnvironment? terminalEnvironment = null)
+        Octopus.Platform.ITerminalEnvironment? terminalEnvironment = null,
+        Func<IWorkspaceCleanupService?>? workspaceCleanupFactory = null)
     {
         _projects = projects;
         // Subscribed before this coordinator's own handler, so that handler already sees the new snapshot.
@@ -291,9 +293,12 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         _sandboxes = sandboxes;
         _acpLaunchResolver = acpLaunchResolver;
         _terminalEnvironment = terminalEnvironment;
+        _workspaceCleanupFactory = workspaceCleanupFactory;
         _tools = new CollabToolRegistry(tools ?? CollabToolRegistry.BuiltIn);
         _policy = policy ?? new DefaultCollabPolicy(settings);
         _ledger = new CollabLedger(store);
+        // Subscribe before Restore: restart cancellation settles restored tasks while the ledger is being loaded.
+        _ledger.TaskSettled += OnTaskSettled;
         _ledger.Restore();
 
         // First match wins: another computer's project, then a GUI tab here, then a terminal here.
@@ -374,6 +379,35 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     }
 
     public bool IsEnabled => _settings.Current.Agents.Collab.Enabled && _server.IsRunning;
+
+    /// <summary>The most recent end-of-delegation worktree audit, for diagnostics and tests.</summary>
+    internal Task? LastWorktreeAudit { get; private set; }
+
+    /// <summary>
+    /// Runs the worktree lifecycle audit after a delegated task settles. Dirty, ahead, untracked or uncertain work is
+    /// retained by the cleanup service; clean work follows the user's existing cleanup settings. Never merges or removes.
+    /// </summary>
+    private void OnTaskSettled(CollabTaskRecord task)
+    {
+        if (string.IsNullOrWhiteSpace(task.WorktreePath)) return;
+        if (_workspaceCleanupFactory?.Invoke() is not { } cleanup) return;
+        var project = _index.FindProjectOf(task.TargetItemId) ?? _index.FindProjectOf(task.CallerItemId);
+        if (project is null) return;
+
+        var path = task.WorktreePath;
+        var branch = task.WorktreeBranch;
+        LastWorktreeAudit = Task.Run(async () =>
+        {
+            try
+            {
+                await cleanup.AuditDelegatedWorktreeAsync(project, path, branch, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                // The audit is advisory; a git or UI failure must never fail the settled delegation.
+            }
+        });
+    }
 
     public AcpMcpServerConfig? BuildAcpMcpServer(string itemId)
     {
@@ -1751,6 +1785,14 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                         targetWorkspaceId = ws.Id;
                         targetCwd = ws.Path;
                         worktreeBranch = ws.Branch;
+                        // Mark at creation: even if the settle audit never runs (restart, git failure), scheduled
+                        // cleanup must keep unmerged or unresolved work in a delegated worktree.
+                        await InvokeOnUiAsync(() =>
+                        {
+                            if (ws.IsDelegated) return;
+                            ws.IsDelegated = true;
+                            _projects.UpdateWorkspace(callerProject, ws);
+                        }).ConfigureAwait(false);
                     }
                     else
                     {
@@ -5850,6 +5892,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         _projects.Changed -= OnProjectsChanged;
         _activity?.Changed -= OnActivityChanged;
         _budgetGuard?.Tripped -= OnBudgetTripped;
+        _ledger.TaskSettled -= OnTaskSettled;
         lock (_observerGate)
         {
             _itemObservers.Clear();
