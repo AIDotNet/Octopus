@@ -79,6 +79,7 @@ public static class RemoteMethods
     public const string BotCreate = "bot/create";
     public const string BotImport = "bot/import";
     public const string BotUpdate = "bot/update";
+    public const string BotDefaultModels = "bot/default-models";
     public const string BotDelete = "bot/delete";
     public const string BotChatCreate = "bot/chat/create";
     public const string BotChatOpen = "bot/chat/open";

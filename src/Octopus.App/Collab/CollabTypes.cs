@@ -73,6 +73,20 @@ public static class CollabResults
         return key is Agreed or Continue or Blocked or NeedsInput ? key : null;
     }
 
+    /// <summary>Wire outcomes plus the two conservative attribution values; never invents an agreement.</summary>
+    public static string? NormalizeReportOutcome(string? value)
+    {
+        var normalized = NormalizeOutcome(value);
+        if (normalized is not null) return normalized;
+        var key = value?.Trim().ToLowerInvariant();
+        return key switch
+        {
+            TentativeImplicitReport => TentativeImplicitReport,
+            AmbiguousTerminalOutput => AmbiguousTerminalOutput,
+            _ => null,
+        };
+    }
+
     public static string? NormalizeStatus(string? value)
     {
         var key = value?.Trim().ToLowerInvariant();
@@ -112,6 +126,8 @@ public static class CollabExitReasons
 {
     /// <summary>The delegate reported or ended its turn normally.</summary>
     public const string Agreed = "agreed";
+    /// <summary>The delegate reported that it needs the caller's answer; the task stays open.</summary>
+    public const string NeedsInput = "needs_input";
     /// <summary>A person stopped the delegate (locally or through a scoped collaboration cancel).</summary>
     public const string CancelledByUser = "cancelled_by_user";
     /// <summary>The agent's process or session failed or went away mid-task.</summary>
@@ -136,11 +152,25 @@ public sealed class CollabTaskRecord
     public string? WorktreeBranch { get; init; }
     public string? WorktreePath { get; init; }
     public string? ThreadId { get; init; }
-    /// <summary>The delegation delivery this task was created for; null when it reused an existing session.</summary>
-    public string? DeliveryId { get; init; }
     public CollabTaskStatus Status { get; set; } = CollabTaskStatus.Running;
     public string? LatestActivity { get; set; }
     public string? ResultSummary { get; set; }
+    /// <summary>The summary carried by the latest structured report; lifecycle status changes must not rewrite it.</summary>
+    public string? ReportedSummary { get; set; }
+    /// <summary>The delivery that created this task (creation identity); the latest report is <see cref="ResultDeliveryId"/>.</summary>
+    public string? DeliveryId { get; init; }
+    /// <summary>The delivery of the latest explicit report, including follow-ups; null before any report.</summary>
+    public string? ResultDeliveryId { get; set; }
+    /// <summary>The typed outcome of the latest explicit report (agreed, continue, blocked, needs_input); null when unreported.</summary>
+    public string? Outcome { get; set; }
+    /// <summary>Why the reported attempt ended (<see cref="CollabExitReasons"/>); null while it can still progress or when unconfirmed.</summary>
+    public string? ExitReason { get; set; }
+    /// <summary>References reported by the delegate (stored verbatim; never read by the host).</summary>
+    public List<string> Artifacts { get; set; } = [];
+    /// <summary>Files the delegate said it changed (stored verbatim; never read by the host).</summary>
+    public List<string> ModifiedFiles { get; set; } = [];
+    /// <summary>The account this delegation was launched under; null means the launch default was not named.</summary>
+    public string? AccountId { get; init; }
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? CompletedAt { get; set; }
 
@@ -148,18 +178,6 @@ public sealed class CollabTaskRecord
     public long UpdatedSeq { get; set; }
 
     public bool IsFinished => Status is CollabTaskStatus.Completed or CollabTaskStatus.Failed or CollabTaskStatus.Cancelled;
-
-    /// <summary>Typed terminal reason (<see cref="CollabExitReasons"/>); null when the path could not say.</summary>
-    public string? ExitReason { get; set; }
-
-    /// <summary>The typed outcome of the latest report (<see cref="CollabResults"/>); null when unreported.</summary>
-    public string? Outcome { get; set; }
-
-    /// <summary>Opaque references reported by the delegate (stored as sent; never opened by the host).</summary>
-    public List<string> Artifacts { get; set; } = [];
-
-    /// <summary>Files the delegate said it changed (stored as sent; never opened by the host).</summary>
-    public List<string> ModifiedFiles { get; set; } = [];
 }
 
 public sealed class CollabMessageRecord
@@ -174,6 +192,16 @@ public sealed class CollabMessageRecord
     public int Round { get; init; }
     public required string Text { get; init; }
     public string Status { get; init; } = "continue";
+    /// <summary>The typed outcome this reply reported; null for a delegation message or an implicit turn-end report.</summary>
+    public string? Outcome { get; init; }
+    /// <summary>A concise result summary distinct from the reply text; null for legacy messages.</summary>
+    public string? Summary { get; init; }
+    public List<string> Artifacts { get; init; } = [];
+    public List<string> ModifiedFiles { get; init; } = [];
+    /// <summary>The delivery this reply settled: explicit, inferred from the open turn, or kept from the same report turn.</summary>
+    public string? DeliveryId { get; init; }
+    /// <summary>Why the reported attempt ended (agreed, blocked, needs_input, tentative_implicit_report, ambiguous_terminal_output).</summary>
+    public string? ExitReason { get; init; }
     public bool IsUserInterjection { get; init; }
     public DateTimeOffset Timestamp { get; init; } = DateTimeOffset.UtcNow;
 }
@@ -268,6 +296,18 @@ public sealed record CollabDeliveryRequest(
     public CollabTurnRef Turn => new(ThreadId, TaskId, DeliveryId);
 }
 
+/// <summary>
+/// The launch facts a live session actually started with. Held as one immutable record so a reader cannot mix
+/// fields from two different connections.
+/// </summary>
+public sealed record CollabLaunchEvidence(
+    string? AccountDirectory,
+    string? WorkingDirectory,
+    string? AccountId,
+    string? BackendRef,
+    string? Home = null,
+    bool AccountEnvironmentPresent = false);
+
 /// <summary>Live collaboration handle implemented by an open ACP GUI tab, terminal bridge, or remote conversation mirror.</summary>
 public interface ICollabSessionBridge
 {
@@ -279,11 +319,39 @@ public interface ICollabSessionBridge
     bool IsConnected { get; }
     string? CurrentStatusDetail { get; }
 
+    /// <summary>
+    /// For env-directory accounts: the config directory the live connection actually launched with, captured from
+    /// its effective launch plan at successful start and scoped to that connection/generation. Null when unknown.
+    /// Used only for an internal identity check; never copied into a task, response or other receipt.
+    /// </summary>
+    string? LaunchedAccountDirectory => null;
+
+    /// <summary>The working directory the live connection's process was actually started in, captured from its plan.</summary>
+    string? LaunchedWorkingDirectory => null;
+
+    /// <summary>The subscription account id the live connection actually resolved at start. Null when unknown.</summary>
+    string? LaunchedAccountId => null;
+
+    /// <summary>The backend reference the live connection actually resolved at start. Null when unknown.</summary>
+    string? LaunchedBackendRef => null;
+
+    /// <summary>
+    /// All launch facts of the live connection as one snapshot, or null when the connection is not live or its
+    /// evidence belongs to an older generation. Preferred over reading the four properties separately.
+    /// </summary>
+    CollabLaunchEvidence? LaunchedEvidence => null;
+
     /// <summary>True when this bridge tracks which turn is currently running (for example, a live ACP GUI tab).</summary>
     bool TracksActiveTurn => false;
 
     /// <summary>True when a bridge without active-turn tracking may safely infer delegation ownership from the head pending task.</summary>
     bool CanInferPendingOwnership => true;
+
+    /// <summary>
+    /// True when an end-of-turn answer can become a definite structured result. PTY bridges read screen text rather than
+    /// typed tool arguments, so they report false and their unattributed results stay ambiguous.
+    /// </summary>
+    bool CanReportStructuredResult => true;
 
     /// <summary>Called when the last child task that deferred a finished turn is done, so mirrors can receive its answer.</summary>
     void NotifyDeferredTurnReady(CollabTurnRef turn) { }
@@ -296,6 +364,12 @@ public interface ICollabSessionBridge
     /// or null when idle or running an ordinary user turn.
     /// </summary>
     CollabTurnRef? ActiveCollabTurn => null;
+
+    /// <summary>True when <see cref="ActiveTurnDeliveryId"/> is evidence for the foreground turn on this bridge.</summary>
+    bool TracksActiveDelivery => false;
+
+    /// <summary>The delivery id admitted to the foreground turn, or null when none. Used to bind an omitted report.</summary>
+    string? ActiveTurnDeliveryId => null;
 
     /// <summary>True when this bridge withdraws queued prompts by exact delivery id without falling back to broad thread/task deletion.</summary>
     bool SupportsExactDeliveryWithdrawal => false;

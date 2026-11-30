@@ -1,11 +1,13 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
 using Avalonia.Headless.XUnit;
 using Octopus.Agents;
 using Octopus.Agents.Signals;
 using Octopus.App.Collab;
+using Octopus.App.Collab.Ledger;
 using Octopus.App.Composition;
 using Octopus.App.Services;
 using Octopus.App.Settings.Agents;
@@ -34,6 +36,8 @@ public sealed class CollabTests
         public List<string> CancelledDeliveryIds { get; } = [];
         public string Summary { get; set; } = "Recent summary from fake GUI bridge.";
         public bool SupportsExactDeliveryWithdrawal => true;
+        public bool TracksActiveDelivery { get; set; }
+        public string? ActiveTurnDeliveryId { get; set; }
 
         public Task<bool> DeliverCollabPromptAsync(string promptText, string? threadId = null, string? taskId = null, CancellationToken cancellationToken = default)
         {
@@ -127,6 +131,262 @@ public sealed class CollabTests
         var args = new JsonObject { ["timeout_seconds"] = timeoutSeconds };
         if (ids.Length > 0) args["ids"] = new JsonArray(ids.Select(i => (JsonNode)JsonValue.Create(i)!).ToArray());
         return coordinator.CallToolAsync(callerId, "await_events", args, ct);
+    }
+
+    private static string PendingDelivery(CollabCoordinator coordinator, string target, string caller, string threadId)
+    {
+        var ledger = (CollabLedger)typeof(CollabCoordinator)
+            .GetField("_ledger", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(coordinator)!;
+        lock (ledger.Gate)
+        {
+            return ledger.Pending[target]
+                .Single(p => p.CallerItemId == caller && p.ThreadId == threadId && !p.SettledExplicitly)
+                .DeliveryId!;
+        }
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("agreed")]
+    [InlineData("blocked")]
+    public async Task Omitted_final_after_completion_does_not_consume_another_callers_queued_delivery(string repeatOutcome)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (parent, _, coordinator, dir) = await SetUpParentAsync("octopus-pr88-omitted-");
+        var delegated = await DelegateAsync(coordinator, parent.Id, "First active request", ct);
+        var childId = delegated["session_id"]!.GetValue<string>();
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+        var original = delegated["delivery_id"]!.GetValue<string>();
+        var childBridge = new FakeGuiBridge(childId, "codex", "Worker", dir)
+        {
+            TracksActiveDelivery = true,
+            ActiveTurnDeliveryId = original,
+        };
+        coordinator.RegisterGuiSession(childBridge);
+
+        var contributor = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "agy", Title = "Contributor", Surface = AgentSurface.Gui };
+        AppHost.Get<IProjectService>().AddItem(AppHost.Get<IProjectService>().FindProjectOf(parent.Id)!, contributor, activate: false);
+        var contributorBridge = new FakeGuiBridge(contributor.Id, "agy", contributor.Title, dir);
+        coordinator.RegisterGuiSession(contributorBridge);
+        var sent = await coordinator.CallToolAsync(
+            contributor.Id,
+            "send_message",
+            new JsonObject
+            {
+                ["target_session_id"] = childId,
+                ["thread_id"] = threadId,
+                ["message"] = "future request",
+                ["expect_reply"] = true,
+            },
+            ct);
+        Assert.Null(sent["isError"]);
+        var other = PendingDelivery(coordinator, childId, contributor.Id, threadId);
+        Assert.NotEqual(original, other);
+
+        var final = await coordinator.CallToolAsync(
+            childId,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["delivery_id"] = original,
+                ["message"] = "first report",
+                ["outcome"] = "agreed",
+            },
+            ct);
+        Assert.Null(final["isError"]);
+        var threadBefore = coordinator.FindThread(threadId)!;
+        var messagesBefore = threadBefore.Messages.Count;
+        var hopsBefore = threadBefore.Hops;
+        var statusBefore = threadBefore.StatusKey;
+        var contributorPromptsBefore = contributorBridge.DeliveredPrompts.Count;
+
+        var omitted = await coordinator.CallToolAsync(
+            childId,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["message"] = "first report",
+                ["outcome"] = repeatOutcome,
+            },
+            ct);
+        // A typed repeat of the closed turn is refused without appending, advancing hops, changing status or waking.
+        Assert.True(omitted["isError"]?.GetValue<bool>());
+        Assert.Null(omitted["delivery_id"]);
+        var threadAfter = coordinator.FindThread(threadId)!;
+        Assert.Equal(messagesBefore, threadAfter.Messages.Count);
+        Assert.Equal(hopsBefore, threadAfter.Hops);
+        Assert.Equal(statusBefore, threadAfter.StatusKey);
+        Assert.Equal(contributorPromptsBefore, contributorBridge.DeliveredPrompts.Count);
+        Assert.Equal(other, PendingDelivery(coordinator, childId, contributor.Id, threadId));
+        // The contributor's prompt becomes the admitted turn before it reports.
+        childBridge.ActiveTurnDeliveryId = other;
+
+        var contributorReport = await coordinator.CallToolAsync(
+            childId,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["delivery_id"] = other,
+                ["message"] = "future result",
+                ["outcome"] = "blocked",
+            },
+            ct);
+        Assert.Null(contributorReport["isError"]);
+        var task = coordinator.GetTasksForItem(parent.Id).Single();
+        Assert.Equal(CollabTaskStatus.Completed, task.Status);
+        Assert.Equal(original, task.ResultDeliveryId);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Deduplicated_delegate_receipt_includes_the_creation_delivery_id()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (parent, _, coordinator, _) = await SetUpParentAsync("octopus-pr88-dedup-receipt-");
+        var first = await DelegateAsync(coordinator, parent.Id, "Dedup receipt", ct);
+        var duplicate = await DelegateAsync(coordinator, parent.Id, "Dedup receipt", ct);
+
+        Assert.True(duplicate["deduplicated"]!.GetValue<bool>());
+        Assert.Equal(first["task_id"]!.GetValue<string>(), duplicate["task_id"]!.GetValue<string>());
+        Assert.Equal(first["delivery_id"]!.GetValue<string>(), duplicate["delivery_id"]!.GetValue<string>());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Thread_only_same_turn_progress_and_final_use_the_admitted_delivery()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (parent, _, coordinator, dir) = await SetUpParentAsync("octopus-pr88-thread-only-");
+        var projects = AppHost.Get<IProjectService>();
+        var worker = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Responder", Surface = AgentSurface.Gui };
+        projects.AddItem(projects.FindProjectOf(parent.Id)!, worker, activate: false);
+        var workerBridge = new FakeGuiBridge(worker.Id, "codex", worker.Title, dir) { TracksActiveDelivery = true };
+        coordinator.RegisterGuiSession(workerBridge);
+
+        var sent = Body(await coordinator.CallToolAsync(
+            parent.Id,
+            "send_message",
+            new JsonObject { ["target_session_id"] = worker.Id, ["message"] = "original thread request", ["expect_reply"] = true },
+            ct));
+        var threadId = sent["thread_id"]!.GetValue<string>();
+        var original = PendingDelivery(coordinator, worker.Id, parent.Id, threadId);
+        workerBridge.ActiveTurnDeliveryId = original;
+
+        var progress = Body(await coordinator.CallToolAsync(
+            worker.Id,
+            "reply_thread",
+            new JsonObject { ["thread_id"] = threadId, ["delivery_id"] = original, ["message"] = "partial", ["outcome"] = "continue" },
+            ct));
+        Assert.Equal(original, progress["delivery_id"]!.GetValue<string>());
+
+        var final = Body(await coordinator.CallToolAsync(
+            worker.Id,
+            "reply_thread",
+            new JsonObject { ["thread_id"] = threadId, ["message"] = "final", ["outcome"] = "agreed" },
+            ct));
+        Assert.Equal(original, final["delivery_id"]!.GetValue<string>());
+        Assert.Equal(parent.Id, final["delivered_to"]!.GetValue<string>());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Stale_creation_delivery_is_refused_after_a_follow_up_reopens_the_task()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (parent, _, coordinator, dir) = await SetUpParentAsync("octopus-pr88-reopen-old-");
+        var delegated = await DelegateAsync(coordinator, parent.Id, "First turn", ct);
+        var childId = delegated["session_id"]!.GetValue<string>();
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+        var original = delegated["delivery_id"]!.GetValue<string>();
+        var childBridge = new FakeGuiBridge(childId, "codex", "Worker", dir)
+        {
+            TracksActiveDelivery = true,
+            ActiveTurnDeliveryId = original,
+        };
+        coordinator.RegisterGuiSession(childBridge);
+
+        var first = await coordinator.CallToolAsync(
+            childId,
+            "reply_thread",
+            new JsonObject { ["thread_id"] = threadId, ["delivery_id"] = original, ["message"] = "first final", ["outcome"] = "agreed" },
+            ct);
+        Assert.Null(first["isError"]);
+
+        var follow = await coordinator.CallToolAsync(
+            parent.Id,
+            "send_message",
+            new JsonObject { ["target_session_id"] = childId, ["thread_id"] = threadId, ["message"] = "follow-up", ["expect_reply"] = true },
+            ct);
+        Assert.Null(follow["isError"]);
+        var next = PendingDelivery(coordinator, childId, parent.Id, threadId);
+        Assert.NotEqual(original, next);
+        childBridge.ActiveTurnDeliveryId = next;
+
+        var stale = await coordinator.CallToolAsync(
+            childId,
+            "reply_thread",
+            new JsonObject { ["thread_id"] = threadId, ["delivery_id"] = original, ["message"] = "stale", ["outcome"] = "blocked" },
+            ct);
+        Assert.True(stale["isError"]?.GetValue<bool>());
+        Assert.Equal(CollabTaskStatus.Running, coordinator.GetTasksForItem(parent.Id).Single().Status);
+
+        var current = await coordinator.CallToolAsync(
+            childId,
+            "reply_thread",
+            new JsonObject { ["thread_id"] = threadId, ["delivery_id"] = next, ["message"] = "new turn", ["outcome"] = "blocked" },
+            ct);
+        Assert.Null(current["isError"]);
+        var task = coordinator.GetTasksForItem(parent.Id).Single();
+        Assert.Equal(CollabTaskStatus.Failed, task.Status);
+        Assert.Equal(next, task.ResultDeliveryId);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Omitted_final_follows_the_active_contributor_turn_not_the_running_owner_task()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (parent, _, coordinator, dir) = await SetUpParentAsync("octopus-pr88-contributor-active-");
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.FindProjectOf(parent.Id)!;
+        var delegated = await DelegateAsync(coordinator, parent.Id, "Owner turn", ct);
+        var childId = delegated["session_id"]!.GetValue<string>();
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+        var original = delegated["delivery_id"]!.GetValue<string>();
+        var childBridge = new FakeGuiBridge(childId, "codex", "Worker", dir)
+        {
+            TracksActiveDelivery = true,
+            ActiveTurnDeliveryId = original,
+        };
+        coordinator.RegisterGuiSession(childBridge);
+
+        var progress = await coordinator.CallToolAsync(
+            childId,
+            "reply_thread",
+            new JsonObject { ["thread_id"] = threadId, ["delivery_id"] = original, ["message"] = "owner continuing", ["outcome"] = "continue" },
+            ct);
+        Assert.Null(progress["isError"]);
+
+        var contributor = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "agy", Title = "Contributor", Surface = AgentSurface.Gui };
+        projects.AddItem(project, contributor, activate: false);
+        coordinator.RegisterGuiSession(new FakeGuiBridge(contributor.Id, "agy", contributor.Title, dir));
+        var sent = await coordinator.CallToolAsync(
+            contributor.Id,
+            "send_message",
+            new JsonObject { ["target_session_id"] = childId, ["thread_id"] = threadId, ["message"] = "contributor request", ["expect_reply"] = true },
+            ct);
+        Assert.Null(sent["isError"]);
+        var next = PendingDelivery(coordinator, childId, contributor.Id, threadId);
+        childBridge.ActiveTurnDeliveryId = next;
+
+        var final = Body(await coordinator.CallToolAsync(
+            childId,
+            "reply_thread",
+            new JsonObject { ["thread_id"] = threadId, ["message"] = "contributor final", ["outcome"] = "blocked" },
+            ct));
+        Assert.Equal(next, final["delivery_id"]!.GetValue<string>());
+        Assert.Equal(contributor.Id, final["delivered_to"]!.GetValue<string>());
+        var ownerTask = coordinator.GetTasksForItem(parent.Id).Single();
+        Assert.Equal(CollabTaskStatus.Running, ownerTask.Status);
     }
 
     [AvaloniaFact, FreshApp]
@@ -373,6 +633,7 @@ public sealed class CollabTests
         public List<Octopus.Remote.Protocol.CreateItemMessage> Created { get; } = [];
         public List<string> Attached { get; } = [];
         public List<(string ItemId, string Text)> Prompts { get; } = [];
+        public List<(string ItemId, string Text, string? DeliveryId)> DeliveredPrompts { get; } = [];
         public System.Collections.Concurrent.ConcurrentQueue<string> Cancels { get; } = new();
         public System.Collections.Concurrent.ConcurrentQueue<Octopus.Remote.Protocol.AcpRespondMessage> Responses { get; } = new();
         public Dictionary<string, Octopus.Remote.Protocol.AcpSnapshotMessage> Snapshots { get; } = new(StringComparer.Ordinal);
@@ -396,9 +657,13 @@ public sealed class CollabTests
 
         public Task DetachConversationAsync(string itemId, CancellationToken ct) => Task.CompletedTask;
 
-        public Task SendPromptAsync(string itemId, string text, CancellationToken ct)
+        public Task SendPromptAsync(string itemId, string text, CancellationToken ct) =>
+            SendPromptAsync(itemId, text, collabDeliveryId: null, ct);
+
+        public Task SendPromptAsync(string itemId, string text, string? collabDeliveryId, CancellationToken ct)
         {
             Prompts.Add((itemId, text));
+            DeliveredPrompts.Add((itemId, text, collabDeliveryId));
             return Task.CompletedTask;
         }
 
@@ -915,7 +1180,7 @@ public sealed class CollabTests
         await Task.Delay(300, ct);
         var answered = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == needsInput.TaskId);
         Assert.Equal(CollabTaskStatus.Running, answered.Status);
-        Assert.Equal(CollabResults.NeedsInput, answered.Outcome);
+        Assert.Null(answered.Outcome);
 
         // The same assistant entry and delivery can later become the final report; it must settle the open task.
         host.Push(needsInput.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
@@ -1359,6 +1624,514 @@ public sealed class CollabTests
     }
 
     [AvaloniaFact, FreshApp]
+    public async Task Remote_origin_task_and_thread_public_data_agree_through_cancel_disconnect_and_resolved_followups()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, _, remote, host) = await SetUpRemoteAsync("octopus-pr88-86-combined-");
+        using var _ = coordinator;
+
+        async Task<(string ChildId, string TaskId, string ThreadId, string DeliveryId)> StartAsync(string goal)
+        {
+            var res = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task",
+                new JsonObject { ["target"] = "codex", ["goal"] = goal, ["project_id"] = remote.Id }, ct));
+            var childId = res["session_id"]!.GetValue<string>();
+            var deliveryId = res["delivery_id"]!.GetValue<string>();
+            Assert.Equal(deliveryId, host.Created[^1].CollabDeliveryId!);
+            host.Push(childId, Octopus.Remote.Protocol.AcpStates.Working, UserEntry("u-" + childId, host.Created[^1].Prompt!));
+            return (childId, res["task_id"]!.GetValue<string>(), res["thread_id"]!.GetValue<string>(), deliveryId);
+        }
+
+        async Task<(JsonObject Task, JsonObject Thread)> ReadPairAsync(string taskId, string threadId)
+        {
+            var read = Body(await coordinator.CallToolAsync(parent.Id, "await_events",
+                new JsonObject { ["ids"] = new JsonArray(taskId, threadId), ["timeout_seconds"] = 1 }, ct));
+            var task = read["tasks"]!.AsArray().Single(t => t!["task_id"]!.GetValue<string>() == taskId)!.AsObject();
+            var thread = read["threads"]!.AsArray().Single(t => t!["thread_id"]!.GetValue<string>() == threadId)!.AsObject();
+            return (task, thread);
+        }
+
+        static string[] StringArray(JsonNode? node) =>
+            node is JsonArray arr ? arr.Select(n => n!.GetValue<string>()).ToArray() : [];
+
+        static int PendingCount(CollabCoordinator coord, string targetItemId)
+        {
+            var ledger = (CollabLedger)typeof(CollabCoordinator)
+                .GetField("_ledger", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .GetValue(coord)!;
+            lock (ledger.Gate)
+            {
+                return ledger.Pending.TryGetValue(targetItemId, out var list) ? list.Count : 0;
+            }
+        }
+
+        var progressArtifacts = new[] { "  opaque://progress  ", "opaque://dup", "  opaque://progress  " };
+        var progressFiles = new[] { "  src/Progress.cs  ", "src/Progress.cs" };
+
+        // 1. Observable remote progress: origin task and thread public data agree and retain exact refs.
+        var ownerCancelled = await StartAsync("Owner cancel after progress");
+        host.Push(ownerCancelled.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a-" + ownerCancelled.ChildId, "progress", ownerCancelled.ThreadId, ownerCancelled.TaskId,
+                ownerCancelled.DeliveryId, ownerCancelled.DeliveryId, outcome: "needs_input", summary: "Need staging token",
+                artifacts: [.. progressArtifacts], modifiedFiles: [.. progressFiles]));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == ownerCancelled.TaskId).Outcome == CollabResults.NeedsInput, ct);
+        var (progTask, progThread) = await ReadPairAsync(ownerCancelled.TaskId, ownerCancelled.ThreadId);
+        Assert.Equal("running", progTask["status"]!.GetValue<string>());
+        Assert.Equal("active", progThread["status"]!.GetValue<string>());
+        Assert.Equal(CollabResults.NeedsInput, progTask["outcome"]!.GetValue<string>());
+        Assert.Equal(CollabResults.NeedsInput, progTask["exit_reason"]!.GetValue<string>());
+        Assert.Equal(CollabResults.NeedsInput, progThread["exit_reason"]!.GetValue<string>());
+        Assert.Equal(ownerCancelled.DeliveryId, progTask["result_delivery_id"]!.GetValue<string>());
+        Assert.Equal(ownerCancelled.DeliveryId, progThread["delivery_id"]!.GetValue<string>());
+        Assert.Equal(CollabResults.NeedsInput, progThread["structured_result"]!["outcome"]!.GetValue<string>());
+        Assert.Equal(progressArtifacts, StringArray(progTask["structured_result"]!["artifacts"]));
+        Assert.Equal(progressArtifacts, StringArray(progThread["structured_result"]!["artifacts"]));
+        Assert.Equal(progressFiles, StringArray(progTask["structured_result"]!["modified_files"]));
+        Assert.Equal(progressFiles, StringArray(progThread["structured_result"]!["modified_files"]));
+
+        // 1b. Owner cancel_task after progress: task and thread agree on cancelled with cleared progress/structured data.
+        var cancelRes = await coordinator.CallToolAsync(parent.Id, "cancel_task",
+            new JsonObject { ["task_id"] = ownerCancelled.TaskId, ["reason"] = "Owner cancelled after progress." }, ct);
+        Assert.Null(cancelRes["isError"]);
+        var (cancelTask, cancelThread) = await ReadPairAsync(ownerCancelled.TaskId, ownerCancelled.ThreadId);
+        Assert.Equal("cancelled", cancelTask["status"]!.GetValue<string>());
+        Assert.Equal("cancelled", cancelThread["status"]!.GetValue<string>());
+        Assert.Null(cancelTask["outcome"]);
+        Assert.Null(cancelTask["exit_reason"]);
+        Assert.Null(cancelThread["exit_reason"]);
+        Assert.Equal(ownerCancelled.DeliveryId, cancelTask["delivery_id"]!.GetValue<string>());
+        Assert.Null(cancelTask["result_delivery_id"]);
+        Assert.Null(cancelThread["delivery_id"]);
+        Assert.Null(cancelTask["artifacts"]);
+        Assert.Null(cancelTask["modified_files"]);
+        Assert.Null(cancelTask["structured_result"]);
+        Assert.Null(cancelThread["structured_result"]);
+        Assert.Equal("Owner cancelled after progress.", cancelTask["result"]!.GetValue<string>());
+        Assert.Equal("Owner cancelled after progress.", cancelThread["latest_message"]!.GetValue<string>());
+
+        // 2. Remote manual_stop after progress: task and thread agree on cancelled + cancelled_by_user, no structured_result.
+        var manualStopped = await StartAsync("Manual stop after progress");
+        host.Push(manualStopped.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a-" + manualStopped.ChildId, "progress", manualStopped.ThreadId, manualStopped.TaskId,
+                manualStopped.DeliveryId, manualStopped.DeliveryId, outcome: "continue", summary: "Working",
+                artifacts: [.. progressArtifacts], modifiedFiles: [.. progressFiles]));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == manualStopped.TaskId).Outcome == CollabResults.Continue, ct);
+        var manualEntry = AnswerEntryWithStructuredResult("a-" + manualStopped.ChildId, "partial", manualStopped.ThreadId, manualStopped.TaskId,
+            manualStopped.DeliveryId, manualStopped.DeliveryId, outcome: "continue", summary: "Working",
+            artifacts: [.. progressArtifacts], modifiedFiles: [.. progressFiles]);
+        manualEntry.StopKind = Octopus.Remote.Protocol.AcpStopKinds.ManualStop;
+        host.Push(manualStopped.ChildId, Octopus.Remote.Protocol.AcpStates.Ready, manualEntry);
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == manualStopped.TaskId).Status == CollabTaskStatus.Cancelled, ct);
+        var (manTask, manThread) = await ReadPairAsync(manualStopped.TaskId, manualStopped.ThreadId);
+        Assert.Equal("cancelled", manTask["status"]!.GetValue<string>());
+        Assert.Equal("cancelled", manThread["status"]!.GetValue<string>());
+        Assert.Null(manTask["outcome"]);
+        Assert.Equal(CollabExitReasons.CancelledByUser, manTask["exit_reason"]!.GetValue<string>());
+        Assert.Equal(CollabExitReasons.CancelledByUser, manThread["exit_reason"]!.GetValue<string>());
+        Assert.Null(manTask["result_delivery_id"]);
+        Assert.Null(manThread["delivery_id"]);
+        Assert.Null(manTask["structured_result"]);
+        Assert.Null(manThread["structured_result"]);
+        Assert.Equal(manTask["result"]!.GetValue<string>(), manThread["latest_message"]!.GetValue<string>());
+
+        // 3. Resolved followup (agreed) on a NEW delivery after needs_input: task & thread agree and keep exact refs.
+        var followAgreed = await StartAsync("Followup agreed");
+        host.Push(followAgreed.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a1-" + followAgreed.ChildId, "which?", followAgreed.ThreadId, followAgreed.TaskId,
+                followAgreed.DeliveryId, followAgreed.DeliveryId, outcome: "needs_input", summary: "Which env?",
+                artifacts: [.. progressArtifacts], modifiedFiles: [.. progressFiles]));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == followAgreed.TaskId).Outcome == CollabResults.NeedsInput, ct);
+        Assert.Null((await coordinator.CallToolAsync(parent.Id, "send_message", new JsonObject
+        {
+            ["target_session_id"] = followAgreed.ChildId,
+            ["thread_id"] = followAgreed.ThreadId,
+            ["message"] = "Use staging.",
+            ["expect_reply"] = true,
+        }, ct))["isError"]);
+        var followAgreedDelivery = host.DeliveredPrompts.Last(p => p.ItemId == followAgreed.ChildId).DeliveryId!;
+        Assert.NotEqual(followAgreed.DeliveryId, followAgreedDelivery);
+        var exactAgreedArtifacts = new[] { "  opaque://agreed-1  ", "opaque://agreed-2", "  opaque://agreed-1  " };
+        var exactAgreedFiles = new[] { "  src/Agreed.cs  ", "src/Agreed.cs" };
+        host.Push(followAgreed.ChildId, Octopus.Remote.Protocol.AcpStates.Working,
+            UserEntry("u2-" + followAgreed.ChildId, host.DeliveredPrompts.Last(p => p.ItemId == followAgreed.ChildId).Text));
+        host.Push(followAgreed.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a2-" + followAgreed.ChildId, "done", followAgreed.ThreadId, "",
+                followAgreedDelivery, followAgreedDelivery, outcome: "agreed", summary: "Staging deployed.",
+                artifacts: [.. exactAgreedArtifacts], modifiedFiles: [.. exactAgreedFiles], exitReason: "agreed"));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == followAgreed.TaskId).Status == CollabTaskStatus.Completed, ct);
+        var (agTask, agThread) = await ReadPairAsync(followAgreed.TaskId, followAgreed.ThreadId);
+        Assert.Equal("completed", agTask["status"]!.GetValue<string>());
+        Assert.Equal("agreed", agThread["status"]!.GetValue<string>());
+        Assert.Equal(CollabResults.Agreed, agTask["outcome"]!.GetValue<string>());
+        Assert.Equal(CollabExitReasons.Agreed, agTask["exit_reason"]!.GetValue<string>());
+        Assert.Equal(CollabExitReasons.Agreed, agThread["exit_reason"]!.GetValue<string>());
+        Assert.Equal(followAgreed.DeliveryId, agTask["delivery_id"]!.GetValue<string>());
+        Assert.Equal(followAgreedDelivery, agTask["result_delivery_id"]!.GetValue<string>());
+        Assert.Equal(followAgreedDelivery, agThread["delivery_id"]!.GetValue<string>());
+        Assert.Equal("Staging deployed.", agTask["structured_result"]!["summary"]!.GetValue<string>());
+        Assert.Equal("Staging deployed.", agThread["structured_result"]!["summary"]!.GetValue<string>());
+        Assert.Equal(exactAgreedArtifacts, StringArray(agTask["artifacts"]));
+        Assert.Equal(exactAgreedArtifacts, StringArray(agTask["structured_result"]!["artifacts"]));
+        Assert.Equal(exactAgreedArtifacts, StringArray(agThread["structured_result"]!["artifacts"]));
+        Assert.Equal(exactAgreedFiles, StringArray(agTask["modified_files"]));
+        Assert.Equal(exactAgreedFiles, StringArray(agTask["structured_result"]!["modified_files"]));
+        Assert.Equal(exactAgreedFiles, StringArray(agThread["structured_result"]!["modified_files"]));
+        Assert.Equal(0, PendingCount(coordinator, followAgreed.ChildId));
+
+        // 3b. Reopened completed task resolved by a second followup: task & thread agree and keep exact refs.
+        Assert.Null((await coordinator.CallToolAsync(parent.Id, "send_message", new JsonObject
+        {
+            ["target_session_id"] = followAgreed.ChildId,
+            ["thread_id"] = followAgreed.ThreadId,
+            ["message"] = "Also verify rollback.",
+            ["expect_reply"] = true,
+        }, ct))["isError"]);
+        var reopenedDelivery = host.DeliveredPrompts.Last(p => p.ItemId == followAgreed.ChildId).DeliveryId!;
+        Assert.NotEqual(followAgreedDelivery, reopenedDelivery);
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == followAgreed.TaskId).Status == CollabTaskStatus.Running, ct);
+        var exactReopenArtifacts = new[] { "  opaque://rollback  ", "  opaque://rollback  " };
+        var exactReopenFiles = new[] { "  src/Rollback.cs  " };
+        host.Push(followAgreed.ChildId, Octopus.Remote.Protocol.AcpStates.Working,
+            UserEntry("u3-" + followAgreed.ChildId, host.DeliveredPrompts.Last(p => p.ItemId == followAgreed.ChildId).Text));
+        host.Push(followAgreed.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a3-" + followAgreed.ChildId, "verified", followAgreed.ThreadId, "",
+                reopenedDelivery, reopenedDelivery, outcome: "agreed", summary: "Rollback verified.",
+                artifacts: [.. exactReopenArtifacts], modifiedFiles: [.. exactReopenFiles], exitReason: "agreed"));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == followAgreed.TaskId).Status == CollabTaskStatus.Completed, ct);
+        var (reTask, reThread) = await ReadPairAsync(followAgreed.TaskId, followAgreed.ThreadId);
+        Assert.Equal("completed", reTask["status"]!.GetValue<string>());
+        Assert.Equal("agreed", reThread["status"]!.GetValue<string>());
+        Assert.Equal(followAgreed.DeliveryId, reTask["delivery_id"]!.GetValue<string>());
+        Assert.Equal(reopenedDelivery, reTask["result_delivery_id"]!.GetValue<string>());
+        Assert.Equal(reopenedDelivery, reThread["delivery_id"]!.GetValue<string>());
+        Assert.Equal(exactReopenArtifacts, StringArray(reTask["structured_result"]!["artifacts"]));
+        Assert.Equal(exactReopenArtifacts, StringArray(reThread["structured_result"]!["artifacts"]));
+        Assert.Equal(exactReopenFiles, StringArray(reTask["structured_result"]!["modified_files"]));
+        Assert.Equal(exactReopenFiles, StringArray(reThread["structured_result"]!["modified_files"]));
+
+        // 4. Resolved followup (blocked) on a NEW delivery after needs_input: task & thread agree and keep exact refs.
+        var followBlocked = await StartAsync("Followup blocked");
+        host.Push(followBlocked.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a1-" + followBlocked.ChildId, "which?", followBlocked.ThreadId, followBlocked.TaskId,
+                followBlocked.DeliveryId, followBlocked.DeliveryId, outcome: "needs_input", summary: "Which key?",
+                artifacts: [.. progressArtifacts], modifiedFiles: [.. progressFiles]));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == followBlocked.TaskId).Outcome == CollabResults.NeedsInput, ct);
+        Assert.Null((await coordinator.CallToolAsync(parent.Id, "send_message", new JsonObject
+        {
+            ["target_session_id"] = followBlocked.ChildId,
+            ["thread_id"] = followBlocked.ThreadId,
+            ["message"] = "Use key-2.",
+            ["expect_reply"] = true,
+        }, ct))["isError"]);
+        var followBlockedDelivery = host.DeliveredPrompts.Last(p => p.ItemId == followBlocked.ChildId).DeliveryId!;
+        var exactBlockedArtifacts = new[] { "  opaque://blocked-log  ", "  opaque://blocked-log  " };
+        var exactBlockedFiles = new[] { "  src/Blocked.cs  " };
+        host.Push(followBlocked.ChildId, Octopus.Remote.Protocol.AcpStates.Working,
+            UserEntry("u2-" + followBlocked.ChildId, host.DeliveredPrompts.Last(p => p.ItemId == followBlocked.ChildId).Text));
+        host.Push(followBlocked.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a2-" + followBlocked.ChildId, "blocked", followBlocked.ThreadId, "",
+                followBlockedDelivery, followBlockedDelivery, outcome: "blocked", summary: "Key revoked.",
+                artifacts: [.. exactBlockedArtifacts], modifiedFiles: [.. exactBlockedFiles], exitReason: "blocked"));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == followBlocked.TaskId).Status == CollabTaskStatus.Failed, ct);
+        var (blkTask, blkThread) = await ReadPairAsync(followBlocked.TaskId, followBlocked.ThreadId);
+        Assert.Equal("failed", blkTask["status"]!.GetValue<string>());
+        Assert.Equal("blocked", blkThread["status"]!.GetValue<string>());
+        Assert.Equal(CollabResults.Blocked, blkTask["outcome"]!.GetValue<string>());
+        Assert.Equal(CollabExitReasons.Blocked, blkTask["exit_reason"]!.GetValue<string>());
+        Assert.Equal(CollabExitReasons.Blocked, blkThread["exit_reason"]!.GetValue<string>());
+        Assert.Equal(followBlocked.DeliveryId, blkTask["delivery_id"]!.GetValue<string>());
+        Assert.Equal(followBlockedDelivery, blkTask["result_delivery_id"]!.GetValue<string>());
+        Assert.Equal(followBlockedDelivery, blkThread["delivery_id"]!.GetValue<string>());
+        Assert.Equal("Key revoked.", blkTask["structured_result"]!["summary"]!.GetValue<string>());
+        Assert.Equal("Key revoked.", blkThread["structured_result"]!["summary"]!.GetValue<string>());
+        Assert.Equal(exactBlockedArtifacts, StringArray(blkTask["artifacts"]));
+        Assert.Equal(exactBlockedArtifacts, StringArray(blkTask["structured_result"]!["artifacts"]));
+        Assert.Equal(exactBlockedArtifacts, StringArray(blkThread["structured_result"]!["artifacts"]));
+        Assert.Equal(exactBlockedFiles, StringArray(blkTask["modified_files"]));
+        Assert.Equal(exactBlockedFiles, StringArray(blkTask["structured_result"]!["modified_files"]));
+        Assert.Equal(exactBlockedFiles, StringArray(blkThread["structured_result"]!["modified_files"]));
+        Assert.Equal(0, PendingCount(coordinator, followBlocked.ChildId));
+
+        // 5. Disconnect after progress: task & thread agree on failed/blocked + connect_failed, cleared refs & no structured_result.
+        var disconnected = await StartAsync("Disconnect after progress");
+        host.Push(disconnected.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a-" + disconnected.ChildId, "which?", disconnected.ThreadId, disconnected.TaskId,
+                disconnected.DeliveryId, disconnected.DeliveryId, outcome: "needs_input", summary: "Which branch?",
+                artifacts: [.. progressArtifacts], modifiedFiles: [.. progressFiles]));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == disconnected.TaskId).Outcome == CollabResults.NeedsInput, ct);
+        host.Disconnect();
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == disconnected.TaskId).Status == CollabTaskStatus.Failed, ct);
+        var (discTask, discThread) = await ReadPairAsync(disconnected.TaskId, disconnected.ThreadId);
+        Assert.Equal("failed", discTask["status"]!.GetValue<string>());
+        Assert.Equal("blocked", discThread["status"]!.GetValue<string>());
+        Assert.Null(discTask["outcome"]);
+        Assert.Equal(CollabExitReasons.ConnectFailed, discTask["exit_reason"]!.GetValue<string>());
+        Assert.Equal(CollabExitReasons.ConnectFailed, discThread["exit_reason"]!.GetValue<string>());
+        Assert.Equal(disconnected.DeliveryId, discTask["delivery_id"]!.GetValue<string>());
+        Assert.Null(discTask["result_delivery_id"]);
+        Assert.Null(discThread["delivery_id"]);
+        Assert.Null(discTask["artifacts"]);
+        Assert.Null(discTask["modified_files"]);
+        Assert.Null(discTask["structured_result"]);
+        Assert.Null(discThread["structured_result"]);
+        Assert.Equal(discTask["result"]!.GetValue<string>(), discThread["latest_message"]!.GetValue<string>());
+
+        // 6. Local needs_input followed by owner cancel_task: origin task and thread public data also agree.
+        var localDelegated = await DelegateAsync(coordinator, parent.Id, "Local cancel after progress", ct);
+        var localChildId = localDelegated["session_id"]!.GetValue<string>();
+        var localTaskId = localDelegated["task_id"]!.GetValue<string>();
+        var localThreadId = localDelegated["thread_id"]!.GetValue<string>();
+        var localDeliveryId = localDelegated["delivery_id"]!.GetValue<string>();
+        Assert.Null((await coordinator.CallToolAsync(localChildId, "reply_thread", new JsonObject
+        {
+            ["thread_id"] = localThreadId,
+            ["delivery_id"] = localDeliveryId,
+            ["message"] = "Need local confirmation",
+            ["outcome"] = "needs_input",
+            ["summary"] = "Need local confirmation",
+            ["artifacts"] = new JsonArray("  opaque://local-q  "),
+            ["modified_files"] = new JsonArray("  src/LocalQ.cs  "),
+        }, ct))["isError"]);
+        Assert.Null((await coordinator.CallToolAsync(parent.Id, "cancel_task", new JsonObject
+        {
+            ["task_id"] = localTaskId,
+            ["reason"] = "Local owner cancelled.",
+        }, ct))["isError"]);
+        var (locTask, locThread) = await ReadPairAsync(localTaskId, localThreadId);
+        Assert.Equal("cancelled", locTask["status"]!.GetValue<string>());
+        Assert.Equal("cancelled", locThread["status"]!.GetValue<string>());
+        Assert.Null(locTask["outcome"]);
+        Assert.Null(locTask["exit_reason"]);
+        Assert.Null(locThread["exit_reason"]);
+        Assert.Equal(localDeliveryId, locTask["delivery_id"]!.GetValue<string>());
+        Assert.Null(locTask["result_delivery_id"]);
+        Assert.Null(locThread["delivery_id"]);
+        Assert.Null(locTask["artifacts"]);
+        Assert.Null(locTask["modified_files"]);
+        Assert.Null(locTask["structured_result"]);
+        Assert.Null(locThread["structured_result"]);
+        Assert.Equal("Local owner cancelled.", locTask["result"]!.GetValue<string>());
+        Assert.Equal("Local owner cancelled.", locThread["latest_message"]!.GetValue<string>());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Remote_shared_thread_contributor_progress_does_not_overwrite_owner_task()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, parentBridge, remote, host) = await SetUpRemoteAsync("octopus-pr88-86-shared-progress-");
+        using var _ = coordinator;
+        var projects = AppHost.Get<IProjectService>();
+        var localProject = projects.FindProjectOf(parent.Id)!;
+        var contributor = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "agy", Title = "Contributor", Surface = AgentSurface.Gui };
+        projects.AddItem(localProject, contributor, activate: false);
+        var contributorBridge = new FakeGuiBridge(contributor.Id, "agy", contributor.Title, localProject.Path);
+        coordinator.RegisterGuiSession(contributorBridge);
+
+        var delegated = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task",
+            new JsonObject { ["target"] = "codex", ["goal"] = "Review docs", ["project_id"] = remote.Id }, ct));
+        var childId = delegated["session_id"]!.GetValue<string>();
+        var taskId = delegated["task_id"]!.GetValue<string>();
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+        var ownerDelivery = delegated["delivery_id"]!.GetValue<string>();
+
+        var ownerRefs = new[] { "  opaque://owner-doc  ", "opaque://owner-doc" };
+        host.Push(childId, Octopus.Remote.Protocol.AcpStates.Working, UserEntry("u1", host.Created[^1].Prompt!));
+        host.Push(childId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a1", "Which document?", threadId, taskId, ownerDelivery, ownerDelivery,
+                outcome: "needs_input", summary: "Which document?", artifacts: [.. ownerRefs], modifiedFiles: ["  src/Owner.cs  "]));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == taskId).Outcome == CollabResults.NeedsInput, ct);
+
+        var parentPromptsBefore = parentBridge.DeliveredPrompts.Count;
+        var contribPromptsBefore = contributorBridge.DeliveredPrompts.Count;
+
+        // Second participant sends a distinct, taskless message on the same shared thread.
+        Assert.Null((await coordinator.CallToolAsync(contributor.Id, "send_message", new JsonObject
+        {
+            ["target_session_id"] = childId,
+            ["thread_id"] = threadId,
+            ["message"] = "Contributor side question",
+            ["expect_reply"] = true,
+        }, ct))["isError"]);
+        var contribPrompt = host.DeliveredPrompts.Last(p => p.ItemId == childId);
+        var contribDelivery = contribPrompt.DeliveryId!;
+        Assert.NotEqual(ownerDelivery, contribDelivery);
+
+        // Delegate reports continue progress on the contributor's delivery.
+        host.Push(childId, Octopus.Remote.Protocol.AcpStates.Working, UserEntry("u2", contribPrompt.Text));
+        host.Push(childId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a2", "working on contributor question", threadId, "", contribDelivery, contribDelivery,
+                outcome: "continue", summary: "Contributor-only progress", artifacts: ["opaque://contrib"]));
+        await WaitUntilAsync(() => coordinator.FindThread(threadId)!.Messages.Any(m => m.DeliveryId == contribDelivery), ct);
+
+        // Owner's task-only read must retain the owner's question, delivery, and references untouched.
+        var ownerRead = Body(await coordinator.CallToolAsync(parent.Id, "await_events",
+            new JsonObject { ["ids"] = new JsonArray(taskId), ["timeout_seconds"] = 1 }, ct));
+        var ownerTask = Assert.Single(ownerRead["tasks"]!.AsArray())!.AsObject();
+        Assert.Equal("running", ownerTask["status"]!.GetValue<string>());
+        Assert.Equal(CollabResults.NeedsInput, ownerTask["outcome"]!.GetValue<string>());
+        Assert.Equal(CollabResults.NeedsInput, ownerTask["exit_reason"]!.GetValue<string>());
+        Assert.Equal("Which document?", ownerTask["result"]!.GetValue<string>());
+        Assert.Equal(ownerDelivery, ownerTask["delivery_id"]!.GetValue<string>());
+        Assert.Equal(ownerDelivery, ownerTask["result_delivery_id"]!.GetValue<string>());
+        Assert.Equal(ownerRefs, ownerTask["structured_result"]!["artifacts"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
+
+        // Contributor sees its shared-thread progress with its own delivery and recipient, and no task row.
+        var contribRead = Body(await coordinator.CallToolAsync(contributor.Id, "await_events",
+            new JsonObject { ["ids"] = new JsonArray(threadId), ["timeout_seconds"] = 1 }, ct));
+        Assert.Empty(contribRead["tasks"]!.AsArray());
+        var contribThread = Assert.Single(contribRead["threads"]!.AsArray())!.AsObject();
+        Assert.Equal("active", contribThread["status"]!.GetValue<string>());
+        Assert.Equal(contribDelivery, contribThread["delivery_id"]!.GetValue<string>());
+        Assert.Equal("Contributor-only progress", contribThread["latest_message"]!.GetValue<string>());
+        Assert.Equal(CollabResults.Continue, contribThread["structured_result"]!["outcome"]!.GetValue<string>());
+        Assert.Equal(contributor.Id, coordinator.FindThread(threadId)!.Messages.Last().ToItemId);
+        Assert.Equal(parentPromptsBefore, parentBridge.DeliveredPrompts.Count);
+        Assert.Equal(contribPromptsBefore, contributorBridge.DeliveredPrompts.Count);
+
+        // Owner's ordinary follow-up still settles the owner's task cleanly without disturbing contributor's open delivery.
+        Assert.Null((await coordinator.CallToolAsync(parent.Id, "send_message", new JsonObject
+        {
+            ["target_session_id"] = childId,
+            ["thread_id"] = threadId,
+            ["message"] = "Use spec.md.",
+            ["expect_reply"] = true,
+        }, ct))["isError"]);
+        var ownerFollowupPrompt = host.DeliveredPrompts.Last(p => p.ItemId == childId);
+        var ownerFollowupDelivery = ownerFollowupPrompt.DeliveryId!;
+        var finalRefs = new[] { "  opaque://spec-final  ", "  opaque://spec-final  " };
+        host.Push(childId, Octopus.Remote.Protocol.AcpStates.Working, UserEntry("u3", ownerFollowupPrompt.Text));
+        host.Push(childId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a3", "done", threadId, "", ownerFollowupDelivery, ownerFollowupDelivery,
+                outcome: "agreed", summary: "Reviewed spec.md.", artifacts: [.. finalRefs], modifiedFiles: ["  docs/spec.md  "], exitReason: "agreed"));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == taskId).Status == CollabTaskStatus.Completed, ct);
+        var finalRead = Body(await coordinator.CallToolAsync(parent.Id, "await_events",
+            new JsonObject { ["ids"] = new JsonArray(taskId, threadId), ["timeout_seconds"] = 1 }, ct));
+        var finalTask = finalRead["tasks"]!.AsArray().Single(t => t!["task_id"]!.GetValue<string>() == taskId)!.AsObject();
+        var finalThread = finalRead["threads"]!.AsArray().Single(t => t!["thread_id"]!.GetValue<string>() == threadId)!.AsObject();
+        Assert.Equal("completed", finalTask["status"]!.GetValue<string>());
+        Assert.Equal("agreed", finalThread["status"]!.GetValue<string>());
+        Assert.Equal(ownerDelivery, finalTask["delivery_id"]!.GetValue<string>());
+        Assert.Equal(ownerFollowupDelivery, finalTask["result_delivery_id"]!.GetValue<string>());
+        Assert.Equal(ownerFollowupDelivery, finalThread["delivery_id"]!.GetValue<string>());
+        Assert.Equal(finalRefs, finalTask["structured_result"]!["artifacts"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
+        Assert.Equal(finalRefs, finalThread["structured_result"]!["artifacts"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
+        Assert.Equal(contribDelivery, PendingDelivery(coordinator, childId, contributor.Id, threadId));
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("agreed")]
+    [InlineData("blocked")]
+    public async Task Closed_remote_delivery_replay_does_not_settle_a_reopened_task(string replayOutcome)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, parentBridge, remote, host) = await SetUpRemoteAsync("octopus-pr88-86-closed-replay-");
+        using var _ = coordinator;
+
+        var delegated = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task",
+            new JsonObject { ["target"] = "codex", ["goal"] = "Initial work", ["project_id"] = remote.Id }, ct));
+        var childId = delegated["session_id"]!.GetValue<string>();
+        var taskId = delegated["task_id"]!.GetValue<string>();
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+        var creationDelivery = delegated["delivery_id"]!.GetValue<string>();
+
+        host.Push(childId, Octopus.Remote.Protocol.AcpStates.Working, UserEntry("u1", host.Created[^1].Prompt!));
+        host.Push(childId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a1", "first done", threadId, taskId, creationDelivery, creationDelivery,
+                outcome: "agreed", summary: "First pass done.", exitReason: "agreed"));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == taskId).Status == CollabTaskStatus.Completed, ct);
+
+        // Reopen the completed task on a new delivery.
+        Assert.Null((await coordinator.CallToolAsync(parent.Id, "send_message", new JsonObject
+        {
+            ["target_session_id"] = childId,
+            ["thread_id"] = threadId,
+            ["message"] = "Reopen for second pass.",
+            ["expect_reply"] = true,
+        }, ct))["isError"]);
+        var reopenedPrompt = host.DeliveredPrompts.Last(p => p.ItemId == childId);
+        var reopenedDelivery = reopenedPrompt.DeliveryId!;
+        Assert.NotEqual(creationDelivery, reopenedDelivery);
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == taskId).Status == CollabTaskStatus.Running, ct);
+
+        var hopsBefore = coordinator.FindThread(threadId)!.Hops;
+        var messagesBefore = coordinator.FindThread(threadId)!.Messages.Count;
+        var wakesBefore = parentBridge.DeliveredPrompts.Count;
+
+        // A closed-delivery replay arrives before the live reopened answer: must be discarded cleanly.
+        host.Push(childId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a-stale-replay", "stale", threadId, taskId, creationDelivery, creationDelivery,
+                outcome: replayOutcome, summary: "Stale closed delivery.", artifacts: ["opaque://stale"], exitReason: replayOutcome));
+        await Task.Delay(250, ct);
+
+        var runningTask = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == taskId);
+        var runningThread = coordinator.FindThread(threadId)!;
+        Assert.Equal(CollabTaskStatus.Running, runningTask.Status);
+        Assert.Null(runningTask.ResultDeliveryId);
+        Assert.Null(runningTask.Outcome);
+        Assert.Equal(CollabThreadStatus.Active, runningThread.Status);
+        Assert.Equal(hopsBefore, runningThread.Hops);
+        Assert.Equal(messagesBefore, runningThread.Messages.Count);
+        Assert.Equal(wakesBefore, parentBridge.DeliveredPrompts.Count);
+        Assert.Equal(reopenedDelivery, PendingDelivery(coordinator, childId, parent.Id, threadId));
+
+        // The genuine reopened delivery settles cleanly.
+        var exactFinalRefs = new[] { "  opaque://reopen-ok  " };
+        host.Push(childId, Octopus.Remote.Protocol.AcpStates.Working, UserEntry("u2", reopenedPrompt.Text));
+        host.Push(childId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a2", "reopened done", threadId, "", reopenedDelivery, reopenedDelivery,
+                outcome: "agreed", summary: "Second pass done.", artifacts: [.. exactFinalRefs], exitReason: "agreed"));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == taskId).Status == CollabTaskStatus.Completed, ct);
+
+        var read = Body(await coordinator.CallToolAsync(parent.Id, "await_events",
+            new JsonObject { ["ids"] = new JsonArray(taskId, threadId), ["timeout_seconds"] = 1 }, ct));
+        var doneTask = read["tasks"]!.AsArray().Single(t => t!["task_id"]!.GetValue<string>() == taskId)!.AsObject();
+        var doneThread = read["threads"]!.AsArray().Single(t => t!["thread_id"]!.GetValue<string>() == threadId)!.AsObject();
+        Assert.Equal(creationDelivery, doneTask["delivery_id"]!.GetValue<string>());
+        Assert.Equal(reopenedDelivery, doneTask["result_delivery_id"]!.GetValue<string>());
+        Assert.Equal(reopenedDelivery, doneThread["delivery_id"]!.GetValue<string>());
+        Assert.Equal(exactFinalRefs, doneTask["structured_result"]!["artifacts"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
+        Assert.Equal(exactFinalRefs, doneThread["structured_result"]!["artifacts"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Existing_remote_session_uses_remote_accounts_and_ignores_the_local_terminal_bridge_gate()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, _, remote, _) = await SetUpRemoteAsync("octopus-collab-remote-existing-");
+        using var coordinatorLifetime = coordinator;
+        var remoteItem = new ProjectItem
+        {
+            Kind = ProjectItemKind.Agent,
+            AgentId = "claude",
+            Title = "Remote worker",
+            Surface = AgentSurface.Terminal,
+        };
+        AppHost.Get<IProjectService>().AddItem(remote, remoteItem, activate: false);
+
+        // A local account id cannot describe a session on another computer; that host owns its accounts.
+        var refused = await coordinator.CallToolAsync(
+            parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = remoteItem.Id, ["goal"] = "Use a local account.", ["account"] = "work" },
+            ct);
+        Assert.True(refused["isError"]?.GetValue<bool>());
+        var refusalText = refused["content"]![0]!["text"]!.GetValue<string>();
+        Assert.Contains("remote host's accounts", refusalText, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(coordinator.GetTasksForItem(parent.Id));
+
+        // The terminal bridge setting is local-only. A remote terminal is delivered by the remote host's bridge, so
+        // disabling it here must not reject the direct delegation before that host is asked.
+        AppHost.Get<ISettingsStore>().Update(s => s.Agents.Collab.EnableTerminalBridge = false);
+        var attempted = await coordinator.CallToolAsync(
+            parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = remoteItem.Id, ["goal"] = "Deliver to the remote terminal." },
+            ct);
+        var attemptedText = attempted["content"]![0]!["text"]!.GetValue<string>();
+        Assert.Null(attempted["isError"]);
+        Assert.DoesNotContain("Terminal CLI collaboration bridge", attemptedText, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact, FreshApp]
     public void The_sidebar_nests_delegates_from_other_projects_and_computers_and_says_where_work_came_from()
     {
         var projects = AppHost.Get<IProjectService>();
@@ -1722,6 +2495,69 @@ public sealed class CollabTests
     }
 
     [AvaloniaFact, FreshApp]
+    public async Task Delegate_receipts_report_best_effort_isolation_for_spawned_reused_and_duplicate_targets()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (parent, _, coordinator, dir) = await SetUpParentAsync("octopus-collab-enforced-");
+        HoldDelegatedGuiTurnsInFlight();
+
+        var spawned = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = "codex",
+            ["title"] = "Best effort",
+            ["goal"] = "Edit the auth module.",
+            ["surface"] = "gui",
+        }, ct));
+        Assert.False(spawned["isolation_enforced"]!.GetValue<bool>());
+        Assert.Equal("shared", spawned["isolation"]!.GetValue<string>());
+
+        var duplicate = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = "codex",
+            ["title"] = "Best effort",
+            ["goal"] = "Edit the auth module.",
+            ["surface"] = "gui",
+        }, ct));
+        Assert.True(duplicate["deduplicated"]!.GetValue<bool>());
+        Assert.False(duplicate["isolation_enforced"]!.GetValue<bool>());
+
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.FindProjectOf(parent.Id)!;
+        var peer = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Peer Codex", Surface = AgentSurface.Gui };
+        projects.AddItem(project, peer, activate: false);
+        coordinator.RegisterGuiSession(new FakeGuiBridge(peer.Id, "codex", peer.Title, dir));
+
+        var existing = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = peer.Id,
+            ["goal"] = "Review the diff.",
+            ["surface"] = "gui",
+        }, ct));
+        Assert.True(existing["reused_existing_session"]!.GetValue<bool>());
+        Assert.False(existing["isolation_enforced"]!.GetValue<bool>());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Remote_delegate_receipt_reports_best_effort_isolation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, _, remote, host) = await SetUpRemoteAsync("octopus-collab-remote-enforced-");
+        using var _ = coordinator;
+
+        var receipt = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = "codex",
+            ["title"] = "Remote best effort",
+            ["goal"] = "Run the integration suite.",
+            ["project_id"] = remote.Id,
+        }, ct));
+
+        Assert.Equal("shared", receipt["isolation"]!.GetValue<string>());
+        Assert.False(receipt["isolation_enforced"]!.GetValue<bool>());
+        Assert.Single(host.Created);
+    }
+
+    [AvaloniaFact, FreshApp]
     public async Task Delegating_spawns_nested_child_under_parent_in_sidebar_with_default_shared_and_override_isolation()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -2041,7 +2877,7 @@ public sealed class CollabTests
     }
 
     [AvaloniaFact, FreshApp]
-    public async Task Await_events_suppresses_duplicate_wakeup_and_cancels_stale_queued_wakeups()
+    public async Task Await_events_suppresses_duplicate_wakeup_and_refuses_a_closed_turn_repeat()
     {
         var ct = TestContext.Current.CancellationToken;
         var dir = Directory.CreateTempSubdirectory("octopus-collab-dedup-").FullName;
@@ -2108,7 +2944,10 @@ public sealed class CollabTests
         Assert.Empty(parentBridge.DeliveredPrompts);
         Assert.Empty(parentBridge.CancelledLookups);
 
-        // 2. When a wakeup was queued while parent wasn't awaiting, consuming it via read_session cancels that exact stale queued wakeup.
+        // 2. A typed repeat after that turn closed is refused without appending or waking anyone.
+        var threadBefore = coordinator.FindThread(threadId)!;
+        var messagesBefore = threadBefore.Messages.Count;
+        var hopsBefore = threadBefore.Hops;
         var queuedReplyRes = await coordinator.CallToolAsync(
             childId,
             "reply_thread",
@@ -2119,17 +2958,12 @@ public sealed class CollabTests
                 ["status"] = "agreed",
             },
             ct);
-        Assert.Null(queuedReplyRes["isError"]);
-        Assert.Single(parentBridge.DeliveredPrompts);
-
-        var readRes = await coordinator.CallToolAsync(
-            parent.Id,
-            "read_session",
-            new JsonObject { ["target_session_id"] = childId },
-            ct);
-        Assert.Null(readRes["isError"]);
-        Assert.Single(parentBridge.CancelledDeliveryIds);
-        Assert.Contains(parentBridge.CancelledLookups, c => c.ThreadId == threadId);
+        Assert.True(queuedReplyRes["isError"]?.GetValue<bool>());
+        Assert.Empty(parentBridge.DeliveredPrompts);
+        Assert.Empty(parentBridge.CancelledLookups);
+        var threadAfter = coordinator.FindThread(threadId)!;
+        Assert.Equal(messagesBefore, threadAfter.Messages.Count);
+        Assert.Equal(hopsBefore, threadAfter.Hops);
     }
 
     [AvaloniaFact, FreshApp]

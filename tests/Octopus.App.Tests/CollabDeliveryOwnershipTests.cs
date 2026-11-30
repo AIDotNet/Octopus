@@ -479,9 +479,16 @@ public sealed class CollabDeliveryOwnershipTests
 
         var bridge = new TerminalCollabSession("term-item", "codex", "CLI", Path.GetTempPath(), registry, activity: null);
 
-        using var cancelBeforeEnter = new CancellationTokenSource(15);
+        using var cancelBeforeEnter = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        // Trigger cancellation when the fake PTY receives the paste, not on a racing timer.
+        conn.WriteHandler = (_, _) =>
+        {
+            cancelBeforeEnter.Cancel();
+            return ValueTask.CompletedTask;
+        };
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             bridge.DeliverCollabPromptAsync("cancelled prompt", "t-1", "task-1", cancelBeforeEnter.Token));
+        Assert.Equal("\x1b[200~cancelled prompt\x1b[201~", Assert.Single(conn.Written));
 
         // Since Enter was never committed, the next terminal Done must not claim an answer for the cancelled prompt.
         conn.Emit("unrelated output\r\n");

@@ -211,9 +211,11 @@ public sealed class TabContentRegistry(
             : null;
         var isSandboxed = sandboxes?.IsSandboxed(project, workspace) == true;
         var canUseSandboxGui = isSandboxed && sandboxes is not null && sandboxes.SupportsAcpStdio(project, workspace);
+        var sandboxAllowsGui = !isSandboxed || canUseSandboxGui;
         var effectiveFactory = isSandboxed && sandboxes is not null
             ? new SandboxTerminalConnectionFactory(sandboxes, project, workspace)
             : factory;
+        var agentDefinition = item.AgentId is null ? null : services.GetService<IAgentCatalog>()?.Find(item.AgentId);
         var control = item.Kind switch
         {
             ProjectItemKind.File => new FileTabView { DataContext = new FileTabViewModel(item, files, settings, dialogs: dialogs) },
@@ -224,7 +226,7 @@ public sealed class TabContentRegistry(
                 TryCreateRemoteAgentGui(project, item)
                 ?? new TerminalTabView { DataContext = new TerminalTabViewModel(project, item, launcher, remote.TerminalFactory(project, item), settings) { IsMirror = true } },
             // Local or Docker/Podman sandboxed ACP-capable agent opened in GUI surface: structured Style A conversation view.
-            ProjectItemKind.Agent when (!isSandboxed || canUseSandboxGui)
+            _ when AgentTabSurface.Resolve(project, item, agentDefinition, sandboxAllowsGui) == AgentSurface.Gui
                 && TryCreateAgentGui(project, item, workspace, canUseSandboxGui ? sandboxes : null, out createdAgentModel) is { } guiTab => guiTab,
             _ => new TerminalTabView
             {
@@ -402,14 +404,7 @@ public sealed class TabContentRegistry(
             _detached[itemId] = model;
             view = agentView;
         }
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            view.DataContext = null;
-        }
-        else
-        {
-            Dispatcher.UIThread.Post(() => view.DataContext = null);
-        }
+        view.DataContext = null;
     }
 
     public Func<Task>? CaptureForRelease(string itemId)

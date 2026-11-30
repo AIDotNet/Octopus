@@ -36,7 +36,7 @@ public interface ICollabOperations
     Task<JsonObject> ReadSessionAsync(string callerItemId, string targetSessionId, int maxTurns, CancellationToken ct);
     Task<JsonObject> DelegateTaskAsync(string callerItemId, CollabDelegateRequest request, CancellationToken ct);
     Task<JsonObject> SendMessageAsync(string callerItemId, CollabSendRequest request, CancellationToken ct);
-    Task<JsonObject> ReplyThreadAsync(string callerItemId, string threadId, string message, string status, CancellationToken ct);
+    Task<JsonObject> ReplyThreadAsync(string callerItemId, CollabReplyRequest request, CancellationToken ct);
     Task<JsonObject> AwaitEventsAsync(string callerItemId, IReadOnlyCollection<string> ids, int timeoutSeconds, CancellationToken ct);
     Task<JsonObject> CancelDelegatedTaskAsync(string callerItemId, string taskId, string? reason, CancellationToken ct);
     /// <summary>Read-only report of the orchestration guarantees this bus provides (one boolean, pinned by tests).</summary>
@@ -66,6 +66,8 @@ public sealed record CollabDelegateRequest(string Target, string Goal)
     /// (<c>reply_correlation</c>). Empty means best effort: an older host still runs the task with the text fallback.
     /// </summary>
     public IReadOnlyList<string> RemoteGuarantees { get; init; } = [];
+    /// <summary>An account id from the agent's configured accounts; null keeps the user's default selection.</summary>
+    public string? Account { get; init; }
 }
 
 /// <summary>What <c>send_message</c> asks for.</summary>
@@ -75,6 +77,24 @@ public sealed record CollabSendRequest(string TargetSessionId, string Message)
     public string? Title { get; init; }
     public bool ExpectReply { get; init; } = true;
     public int? MaxTurns { get; init; }
+}
+
+/// <summary>
+/// What <c>reply_thread</c> asks for. <see cref="Status"/> is the legacy field; <see cref="Outcome"/> is the typed
+/// result. Artifact and file references are stored as sent and never read by the host.
+/// </summary>
+public sealed record CollabReplyRequest(string ThreadId, string Message)
+{
+    /// <summary><c>continue</c>, <c>agreed</c> or <c>blocked</c>; null derives it from <see cref="Outcome"/>.</summary>
+    public string? Status { get; init; }
+    /// <summary><c>agreed</c>, <c>continue</c>, <c>blocked</c> or <c>needs_input</c>; null derives it from <see cref="Status"/>.</summary>
+    public string? Outcome { get; init; }
+    /// <summary>A concise result summary; defaults to the reply text.</summary>
+    public string? Summary { get; init; }
+    public IReadOnlyList<string> Artifacts { get; init; } = [];
+    public IReadOnlyList<string> ModifiedFiles { get; init; } = [];
+    /// <summary>The pending delivery this reply answers, when the caller knows it.</summary>
+    public string? DeliveryId { get; init; }
 }
 
 /// <summary>A project of a paired computer, as <c>list_peers</c> reports it.</summary>
@@ -88,6 +108,70 @@ public readonly struct CollabToolArgs(JsonObject? args)
 
     public string? Str(string key) =>
         args is not null && args.TryGetPropertyValue(key, out var node) && node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    /// <summary>True when the argument object explicitly carries <paramref name="key"/>, including a JSON null.</summary>
+    public bool HasKey(string key) => args is not null && args.ContainsKey(key);
+
+    /// <summary>
+    /// Reads a string argument while keeping omission distinct from a present value of another JSON type.
+    /// <paramref name="present"/> is true for any explicit value; <paramref name="malformed"/> is true when that value
+    /// is not a JSON string (null, number, boolean, array or object).
+    /// </summary>
+    public string? PresentString(string key, out bool present, out bool malformed)
+    {
+        present = HasKey(key);
+        malformed = false;
+        if (!present) return null;
+        if (args![key] is JsonValue value && value.TryGetValue<string>(out var text)) return text;
+        malformed = true;
+        return null;
+    }
+
+    /// <summary>An explicit array of non-blank strings, kept exactly as sent; omitted means empty.</summary>
+    public bool TryExactStringList(string key, out IReadOnlyList<string> values, out string? error)
+    {
+        values = [];
+        error = null;
+        if (!HasKey(key)) return true;
+        if (args![key] is not JsonArray array)
+        {
+            error = $"'{key}' must be an array of non-blank strings; nothing was recorded.";
+            return false;
+        }
+        var list = new List<string>(array.Count);
+        foreach (var item in array)
+        {
+            if (item is not JsonValue value || !value.TryGetValue<string>(out var text) || string.IsNullOrWhiteSpace(text))
+            {
+                error = $"'{key}' must contain only non-blank strings; nothing was recorded.";
+                return false;
+            }
+            list.Add(text);
+        }
+        values = list;
+        return true;
+    }
+
+    /// <summary>
+    /// A present optional string argument must be a nonblank string. Absent is fine; a JSON null, number, object or
+    /// blank string is a malformed selector, not an omission.
+    /// </summary>
+    public bool TryNonBlankStringIfPresent(string key, out string? value, out string? error)
+    {
+        value = null;
+        error = null;
+        if (args is null || !args.TryGetPropertyValue(key, out var node))
+        {
+            return true;
+        }
+        if (node is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s))
+        {
+            value = s.Trim();
+            return true;
+        }
+        error = $"'{key}' must be a nonblank string when present.";
+        return false;
+    }
 
     public int? Int(string key) =>
         args is not null && args.TryGetPropertyValue(key, out var node) && node is JsonValue v && v.TryGetValue<int>(out var n) ? n : null;

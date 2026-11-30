@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Microsoft.Extensions.DependencyInjection;
@@ -5,6 +6,7 @@ using Octopus.Acp.Protocol;
 using Octopus.Agents;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui;
+using Octopus.App.Collab;
 using Octopus.App.Common;
 using Octopus.App.Composition;
 using Octopus.App.Launcher;
@@ -15,6 +17,7 @@ using Octopus.App.Workspace;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Platform;
+using Octopus.Remote.Client;
 using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Security;
@@ -39,10 +42,11 @@ public class RemoteAgentGuiTests
         public ProjectService Projects { get; }
         public TerminalSessionRegistry Sessions { get; } = new();
         public TabContentRegistry HostTabs { get; }
+        public PairedPeerStore Devices { get; } = new(null);
         public HostWorkspace Workspace { get; }
         public RemoteHostService Service { get; }
 
-        public RemoteHostFixture()
+        public RemoteHostFixture(HelloMessage? hello = null)
         {
             Projects = new ProjectService(new InMemoryProjectStore(), AppHost.Get<PathComparer>());
             HostTabs = new TabContentRegistry(
@@ -71,9 +75,9 @@ public class RemoteAgentGuiTests
             Service = new RemoteHostService(
                 Identity,
                 () => new DeviceDescription("Cloud Server", DeviceKind.Desktop),
-                new PairedPeerStore(null),
+                Devices,
                 Workspace,
-                RemoteHostRuntime.Hello);
+                hello ?? RemoteHostRuntime.Hello);
         }
 
         public Task<IMessageTransport> Dial(Uri address, CancellationToken cancellationToken)
@@ -427,5 +431,248 @@ public class RemoteAgentGuiTests
             Sequence = 15,
             State = AcpStates.Ready,
         }));
+    }
+
+    private sealed class DirectRemoteHostAdapter : ICollabRemoteHost
+    {
+        private readonly RemoteHostClient _client;
+        public DirectRemoteHostAdapter(RemoteHostClient client)
+        {
+            _client = client;
+            _client.AcpUpdated += update => AcpUpdated?.Invoke(update);
+        }
+        public bool SupportsAcpGui => _client.SupportsAcpGui;
+        public bool SupportsScopedCancel => _client.SupportsAcpCollabCancel;
+        public bool SupportsCollabRemote => _client.SupportsCollabRemote;
+        public bool SupportsCollabStopReasons => _client.SupportsCollabStopReasons;
+        public Task Completion => _client.Completion;
+        public event Action<AcpUpdateMessage>? AcpUpdated;
+        public Task<ItemMessage> CreateItemAsync(CreateItemMessage request, CancellationToken ct) => _client.CreateItemAsync(request, ct);
+        public Task<AcpSnapshotMessage> AttachConversationAsync(string itemId, CancellationToken ct) => _client.AttachConversationAsync(itemId, ct);
+        public Task DetachConversationAsync(string itemId, CancellationToken ct) => _client.DetachConversationAsync(itemId, ct);
+        public Task SendPromptAsync(string itemId, string text, CancellationToken ct) => _client.SendPromptAsync(itemId, text, null, ct);
+        public Task SendPromptAsync(string itemId, string text, string? collabDeliveryId, CancellationToken ct) => _client.SendPromptAsync(itemId, text, attachments: null, mentions: null, immediate: false, collabDeliveryId, ct);
+        public Task CancelTurnAsync(string itemId, CancellationToken ct) => _client.CancelTurnAsync(itemId, ct);
+        public Task CancelTurnAsync(string itemId, string? collabThreadId, string? collabTaskId, string? collabDeliveryId, CancellationToken ct) => _client.CancelTurnAsync(itemId, collabThreadId, collabTaskId, collabDeliveryId, ct);
+        public Task RespondAsync(AcpRespondMessage answer, CancellationToken ct) => _client.RespondAsync(answer, ct);
+    }
+
+    private sealed class DirectRemoteHosts(string hostId, string name, RemoteHostClient client) : ICollabRemoteHosts
+    {
+        private readonly DirectRemoteHostAdapter _adapter = new(client);
+        public Task<ICollabRemoteHost> ConnectAsync(string id, CancellationToken ct) =>
+            id == hostId ? Task.FromResult<ICollabRemoteHost>(_adapter) : Task.FromException<ICollabRemoteHost>(new IOException("unknown host"));
+        public string HostName(string id) => name;
+        public void RequestSync(string id) { }
+    }
+
+    private sealed class RecordingOriginBridge(string itemId, string agentId, string title, string cwd) : ICollabSessionBridge
+    {
+        public string ItemId => itemId;
+        public string AgentId => agentId;
+        public string DisplayTitle => title;
+        public string WorkingDirectory => cwd;
+        public bool IsBusy => false;
+        public bool IsConnected => true;
+        public string? CurrentStatusDetail => null;
+        public List<string> Prompts { get; } = [];
+        public Task<bool> DeliverCollabPromptAsync(string promptText, string? threadId = null, string? taskId = null, CancellationToken cancellationToken = default)
+        {
+            lock (Prompts) Prompts.Add(promptText);
+            return Task.FromResult(true);
+        }
+        public string ReadRecentSummary(int maxTurns = 5) => "";
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Paired_remote_collab_ordinary_and_shared_thread_flows_hold_over_acp_v1_and_v2(bool useAcpV2)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var fakes = AppHost.Get<FakeAcpSessionFactory>();
+        var releases = new Queue<TaskCompletionSource<AcpPromptResult>>(
+        [
+            new(TaskCreationOptions.RunContinuationsAsynchronously),
+            new(TaskCreationOptions.RunContinuationsAsynchronously),
+            new(TaskCreationOptions.RunContinuationsAsynchronously),
+        ]);
+        var turnGates = releases.ToArray();
+        fakes.ConfigureNext = session => session.PromptHandler = async (_, prompt, _, token) =>
+        {
+            var gate = releases.Dequeue();
+            session.Emit(new AcpTextDeltaEvent("assistant", "working:" + prompt.Length, "md-1"));
+            return await gate.Task.WaitAsync(token);
+        };
+
+        var caps = new List<string>
+        {
+            RemoteMethods.CapabilityWorkspace,
+            RemoteMethods.CapabilityAcpGui,
+            RemoteMethods.CapabilityAcpCollabCancel,
+            RemoteMethods.CapabilityCollabRemote,
+            RemoteMethods.CapabilityCollabStopReasons,
+        };
+        if (useAcpV2) caps.Add(RemoteMethods.CapabilityAcpV2);
+        var hello = new HelloMessage { AppVersion = "test", Capabilities = caps, TerminalBuild = "build-1" };
+
+        await using var host = new RemoteHostFixture(hello);
+        var hostProject = host.Projects.AddProject(Directory.CreateTempSubdirectory("octopus-paired-host-").FullName);
+        using var device = DeviceIdentity.Create();
+        var laptop = new DeviceDescription("Origin", DeviceKind.Desktop);
+        host.Devices.Add(device.PublicKey, laptop);
+
+        var (a, b) = InMemoryTransport.CreatePair();
+        _ = host.Service.ServeAsync(b);
+        await using var client = await Wait(RemoteHostClient.ConnectAsync(
+            a, device, laptop, PeerExpectation.Paired(host.Identity.PublicKey), hello));
+        Assert.Equal(useAcpV2, client.SupportsAcpV2);
+        Assert.True(client.SupportsCollabRemote);
+        Assert.True(client.SupportsCollabStopReasons);
+
+        var originProjects = AppHost.Get<IProjectService>();
+        var localProject = originProjects.AddProject(Directory.CreateTempSubdirectory("octopus-paired-origin-").FullName);
+        var owner = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Owner", Surface = AgentSurface.Gui };
+        var contributor = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "agy", Title = "Contributor", Surface = AgentSurface.Gui };
+        originProjects.AddItem(localProject, owner);
+        originProjects.AddItem(localProject, contributor, activate: false);
+
+        var mirroredProject = originProjects.AddProject(Directory.CreateTempSubdirectory("octopus-paired-mirror-").FullName);
+        mirroredProject.RemoteHost = "paired-host";
+        mirroredProject.RemoteId = hostProject.Id;
+        mirroredProject.Name = "Paired Host Project";
+        originProjects.SetCurrent(localProject.Id);
+
+        using var coordinator = new CollabCoordinator(
+            originProjects,
+            AppHost.Get<IAgentCatalog>(),
+            AppHost.Get<IAgentScanner>(),
+            AppHost.Get<ISettingsStore>(),
+            new CollabMcpServer(),
+            remoteHostsFactory: () => new DirectRemoteHosts("paired-host", "Cloud Server", client));
+        var ownerBridge = new RecordingOriginBridge(owner.Id, "claude", owner.Title, localProject.Path);
+        var contributorBridge = new RecordingOriginBridge(contributor.Id, "agy", contributor.Title, localProject.Path);
+        coordinator.RegisterGuiSession(ownerBridge);
+        coordinator.RegisterGuiSession(contributorBridge);
+
+        static JsonObject Body(JsonObject toolResult) =>
+            JsonNode.Parse(toolResult["content"]![0]!["text"]!.GetValue<string>())!.AsObject();
+
+        // 1. Owner delegates to the paired host; host turn emits needs_input with exact refs.
+        var delegated = Body(await Wait(coordinator.CallToolAsync(owner.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = "claude",
+            ["goal"] = "Audit paired protocol",
+            ["project_id"] = mirroredProject.Id,
+            ["remote_guarantees"] = new JsonArray("reply_correlation", "stop_reasons"),
+        }, ct)));
+        var childId = delegated["session_id"]!.GetValue<string>();
+        var taskId = delegated["task_id"]!.GetValue<string>();
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+        var ownerDelivery = delegated["delivery_id"]!.GetValue<string>();
+
+        var hostItem = host.Projects.FindItem(childId)!;
+        var hostVm = Assert.IsType<AgentGuiTabViewModel>(host.HostTabs.GetOrCreate(hostProject, hostItem).DataContext);
+        await Until(() => hostVm.Timeline.OfType<AssistantTurnItem>().Count() == 1 && hostVm.Timeline.OfType<AssistantTurnItem>().Last().IsStreaming, "initial host turn starts");
+        var ownerRefs = new[] { "  opaque://paired-q  ", "opaque://paired-q" };
+        var turn1 = hostVm.Timeline.OfType<AssistantTurnItem>().Last();
+        turn1.StructuredResult = new AcpStructuredResultMessage
+        {
+            Outcome = "needs_input",
+            Summary = "Which document?",
+            Artifacts = [.. ownerRefs],
+            ModifiedFiles = ["  src/Doc.cs  "],
+            DeliveryId = ownerDelivery,
+            ExitReason = "needs_input",
+        };
+        turnGates[0].TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+        await Until(() => coordinator.GetTasksForItem(owner.Id).Single(t => t.TaskId == taskId).Outcome == CollabResults.NeedsInput, "origin receives needs_input");
+
+        // 2. Second participant sends on the shared thread; contributor progress must NOT overwrite owner's task.
+        Assert.Null((await Wait(coordinator.CallToolAsync(contributor.Id, "send_message", new JsonObject
+        {
+            ["target_session_id"] = childId,
+            ["thread_id"] = threadId,
+            ["message"] = "Check changelog too",
+            ["expect_reply"] = true,
+        }, ct)))["isError"]);
+        await Until(() => hostVm.Timeline.OfType<AssistantTurnItem>().Count() == 2 && hostVm.Timeline.OfType<AssistantTurnItem>().Last().IsStreaming, "contributor host turn starts");
+        var turn2 = hostVm.Timeline.OfType<AssistantTurnItem>().Last();
+        var contribDelivery = turn2.CollabCorrelation!.DeliveryId!;
+        Assert.NotEqual(ownerDelivery, contribDelivery);
+        turn2.StructuredResult = new AcpStructuredResultMessage
+        {
+            Outcome = "continue",
+            Summary = "Contributor-only progress",
+            Artifacts = ["opaque://contrib-progress"],
+            DeliveryId = contribDelivery,
+        };
+        turnGates[1].TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+        await Until(() => coordinator.FindThread(threadId)!.Messages.Any(m => m.DeliveryId == contribDelivery), "shared thread receives contributor progress");
+
+        var ownerTaskOnly = Body(await Wait(coordinator.CallToolAsync(owner.Id, "await_events", new JsonObject
+        {
+            ["ids"] = new JsonArray(taskId),
+            ["timeout_seconds"] = 1,
+        }, ct)));
+        var ownerTaskNode = Assert.Single(ownerTaskOnly["tasks"]!.AsArray())!.AsObject();
+        Assert.Equal("running", ownerTaskNode["status"]!.GetValue<string>());
+        Assert.Equal(CollabResults.NeedsInput, ownerTaskNode["outcome"]!.GetValue<string>());
+        Assert.Equal("Which document?", ownerTaskNode["result"]!.GetValue<string>());
+        Assert.Equal(ownerDelivery, ownerTaskNode["result_delivery_id"]!.GetValue<string>());
+        Assert.Equal(ownerRefs, ownerTaskNode["structured_result"]!["artifacts"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
+
+        var contribRead = Body(await Wait(coordinator.CallToolAsync(contributor.Id, "await_events", new JsonObject
+        {
+            ["ids"] = new JsonArray(threadId),
+            ["timeout_seconds"] = 1,
+        }, ct)));
+        Assert.Empty(contribRead["tasks"]!.AsArray());
+        var contribThreadNode = Assert.Single(contribRead["threads"]!.AsArray())!.AsObject();
+        Assert.Equal(contribDelivery, contribThreadNode["delivery_id"]!.GetValue<string>());
+        Assert.Equal("Contributor-only progress", contribThreadNode["latest_message"]!.GetValue<string>());
+        Assert.Equal(contributor.Id, coordinator.FindThread(threadId)!.Messages.Last().ToItemId);
+
+        // 3. Owner answers via ordinary follow-up; final agreed settles both origin task and thread cleanly.
+        Assert.Null((await Wait(coordinator.CallToolAsync(owner.Id, "send_message", new JsonObject
+        {
+            ["target_session_id"] = childId,
+            ["thread_id"] = threadId,
+            ["message"] = "Use README.md",
+            ["expect_reply"] = true,
+        }, ct)))["isError"]);
+        await Until(() => hostVm.Timeline.OfType<AssistantTurnItem>().Count() == 3 && hostVm.Timeline.OfType<AssistantTurnItem>().Last().IsStreaming, "owner follow-up host turn starts");
+        var turn3 = hostVm.Timeline.OfType<AssistantTurnItem>().Last();
+        var followupDelivery = turn3.CollabCorrelation!.DeliveryId!;
+        Assert.NotEqual(ownerDelivery, followupDelivery);
+        Assert.NotEqual(contribDelivery, followupDelivery);
+        var finalRefs = new[] { "  opaque://readme-final  ", "opaque://readme-2", "  opaque://readme-final  " };
+        turn3.StructuredResult = new AcpStructuredResultMessage
+        {
+            Outcome = "agreed",
+            Summary = "README audited.",
+            Artifacts = [.. finalRefs],
+            ModifiedFiles = ["  README.md  "],
+            DeliveryId = followupDelivery,
+            ExitReason = "agreed",
+        };
+        turnGates[2].TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+        await Until(() => coordinator.GetTasksForItem(owner.Id).Single(t => t.TaskId == taskId).Status == CollabTaskStatus.Completed, "origin settles owner follow-up");
+
+        var finalRead = Body(await Wait(coordinator.CallToolAsync(owner.Id, "await_events", new JsonObject
+        {
+            ["ids"] = new JsonArray(taskId, threadId),
+            ["timeout_seconds"] = 1,
+        }, ct)));
+        var finalTask = finalRead["tasks"]!.AsArray().Single(t => t!["task_id"]!.GetValue<string>() == taskId)!.AsObject();
+        var finalThread = finalRead["threads"]!.AsArray().Single(t => t!["thread_id"]!.GetValue<string>() == threadId)!.AsObject();
+        Assert.Equal("completed", finalTask["status"]!.GetValue<string>());
+        Assert.Equal("agreed", finalThread["status"]!.GetValue<string>());
+        Assert.Equal(ownerDelivery, finalTask["delivery_id"]!.GetValue<string>());
+        Assert.Equal(followupDelivery, finalTask["result_delivery_id"]!.GetValue<string>());
+        Assert.Equal(followupDelivery, finalThread["delivery_id"]!.GetValue<string>());
+        Assert.Equal(finalRefs, finalTask["structured_result"]!["artifacts"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
+        Assert.Equal(finalRefs, finalThread["structured_result"]!["artifacts"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
+        fakes.ConfigureNext = null;
     }
 }

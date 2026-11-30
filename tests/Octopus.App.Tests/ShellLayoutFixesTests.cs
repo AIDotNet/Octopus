@@ -4,9 +4,11 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using CommunityToolkit.Mvvm.Messaging;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.App.Appearance;
+using Octopus.App.Bots;
 using Octopus.App.Composition;
 using Octopus.App.Services;
 using Octopus.App.Shell;
@@ -21,6 +23,19 @@ namespace Octopus.App.Tests;
 /// <summary>Regression tests for shell fullscreen/collapsed insets (#47), right panel max width (#46), tooltips (#50), group borders, and bottom status bar.</summary>
 public class ShellLayoutFixesTests
 {
+    [AvaloniaFact]
+    public void Disposing_app_host_unregisters_the_old_shell_from_bot_settings_messages()
+    {
+        var shell = AppHost.Get<ShellViewModel>();
+        var messenger = WeakReferenceMessenger.Default;
+        Assert.True(messenger.IsRegistered<OpenBotSettingsRequested>(shell));
+
+        AppHost.Reset();
+
+        Assert.False(messenger.IsRegistered<OpenBotSettingsRequested>(shell));
+        Assert.True(messenger.IsRegistered<OpenBotSettingsRequested>(AppHost.Get<ShellViewModel>()));
+    }
+
     [AvaloniaFact]
     public void SetFullScreen_clears_and_restores_left_inset()
     {

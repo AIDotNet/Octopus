@@ -1074,9 +1074,9 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
                 }
                 else if (reportedOutcome is CollabResults.Continue or CollabResults.NeedsInput)
                 {
-                    // PR86 owns the wire and conservative consumption only. These reports need the canonical settlement
-                    // contract (#88) to record a typed reply; until it composes, keep the task open instead of
-                    // converting them to agreement or cancelling the thread.
+                    // #86 owns remote wire consumption: progress stays deferred so the task keeps its pending expectation
+                    // until the final report, and terminal cleanup can still clear the typed progress. #88 projects the
+                    // same typed progress through NotifyTurnProgress without settling it.
                     outcomeDeferred = true;
                 }
                 else if (reportedOutcome == CollabResults.TentativeImplicitReport)

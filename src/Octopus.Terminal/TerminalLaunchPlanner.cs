@@ -38,24 +38,103 @@ public sealed class TerminalLaunchPlanner(
         var shell = ResolveShell(shellPath);
         var resolvedDirectory = ResolveDirectory(workingDirectory);
         var commandLine = commandBuilder.Build(command.Executable, command.Arguments, shell.Kind);
-        var builtEnv = environment.Build(command.Environment);
-        if (command.UnsetEnvironment is { Count: > 0 } unsets)
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var builtEnv = new Dictionary<string, string>(environment.Build(command.Environment), comparer);
+        var unsets = new List<string>(command.UnsetEnvironment ?? []);
+        var shellSetEnv = new Dictionary<string, string>(comparer);
+        string? launchedAccountDirectory = null;
+
+        var defaultAccountUnset = false;
+        string? defaultAccountHome = null;
+        if (command.DefaultAccountEnvironment is { Length: > 0 } defaultEnv
+            && command.DefaultAccountDirectory is { Length: > 0 } defaultDirectory)
+        {
+            // Claude reads ~/.claude.json only while CLAUDE_CONFIG_DIR is unset. An explicit default selection always
+            // unsets it after startup files run, even when the inherited value names the same directory: pointing the
+            // variable at ~/.claude redirects authentication to ~/.claude/.claude.json instead.
+            if (!unsets.Contains(defaultEnv, comparer))
+            {
+                unsets.Add(defaultEnv);
+            }
+            defaultAccountUnset = true;
+            launchedAccountDirectory = defaultDirectory;
+            defaultAccountHome = HomeOfDirectory(defaultDirectory);
+        }
+
+        if (unsets.Count > 0)
         {
             // Remove from the parent PTY environment AND unset/re-export inside the interactive login shell so ~/.zshrc
             // or $PROFILE cannot re-inject API keys or overwrite the isolated account directory variable.
-            var filtered = new Dictionary<string, string>(
-                OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            var filtered = new Dictionary<string, string>(comparer);
             foreach (var (k, v) in builtEnv) filtered[k] = v;
             foreach (var name in unsets)
             {
-                if (!command.Environment.ContainsKey(name))
+                var resetDefaultAccount = defaultAccountUnset && comparer.Equals(name, command.DefaultAccountEnvironment);
+                if (!resetDefaultAccount && command.Environment.ContainsKey(name))
                 {
-                    filtered.Remove(name);
+                    continue;
                 }
+                filtered.Remove(name);
             }
             builtEnv = filtered;
-            var shellSetEnv = FilterCommandLineSafeEnvironment(command.Environment);
-            commandLine = commandBuilder.WrapEnvironment(commandLine, shell.Kind, unsets, shellSetEnv);
+            foreach (var (k, v) in FilterCommandLineSafeEnvironment(command.Environment))
+            {
+                if (defaultAccountUnset && comparer.Equals(k, command.DefaultAccountEnvironment))
+                {
+                    continue;
+                }
+                shellSetEnv[k] = v;
+            }
+        }
+        if (command.ForceEnvironment is { Count: > 0 } forced)
+        {
+            // An explicit account directory is re-exported after startup files so a shell profile cannot replace it.
+            // When the inherited environment has no value (absent, empty or whitespace), the compiler supplies the
+            // selected account directory and this plan records the value that the shell command actually establishes.
+            foreach (var name in forced)
+            {
+                if (defaultAccountUnset && comparer.Equals(name, command.DefaultAccountEnvironment))
+                {
+                    continue;
+                }
+                string? value = null;
+                if (TryGetNonBlank(builtEnv, name, comparer, out var built))
+                {
+                    value = built;
+                }
+                else if (command.ForceEnvironmentValues is { } values
+                    && TryGetNonBlank(values, name, comparer, out var forcedValue))
+                {
+                    value = forcedValue;
+                    launchedAccountDirectory = forcedValue;
+                }
+                if (value is not null)
+                {
+                    shellSetEnv[name] = value;
+                }
+            }
+        }
+        if (defaultAccountHome is not null)
+        {
+            // A real interactive startup file can change HOME after the parent environment is fixed. The explicit
+            // default account's auth file lives under the account home, so restore that home for the agent command;
+            // otherwise the child would read a different ~/.claude.json than the receipt claims.
+            var homeNames = OperatingSystem.IsWindows()
+                ? new[] { "USERPROFILE", "HOME" }
+                : new[] { "HOME" };
+            foreach (var name in homeNames)
+            {
+                builtEnv[name] = defaultAccountHome;
+                shellSetEnv[name] = defaultAccountHome;
+            }
+        }
+        if (unsets.Count > 0 || shellSetEnv.Count > 0)
+        {
+            commandLine = commandBuilder.WrapEnvironment(
+                commandLine,
+                shell.Kind,
+                unsets.Count > 0 ? unsets : null,
+                shellSetEnv.Count > 0 ? shellSetEnv : null);
         }
         // Re-apply the target folder inside the login/interactive shell so /etc/profile (Git Bash), $PROFILE
         // (PowerShell), ~/.bashrc / ~/.zshrc, or packaged shell launchers cannot leave the agent in C:\Users\...
@@ -64,7 +143,40 @@ public sealed class TerminalLaunchPlanner(
             shell.Path,
             shells.GetCommandArguments(shell, commandLine),
             resolvedDirectory,
-            builtEnv);
+            builtEnv,
+            AccountDirectory: launchedAccountDirectory);
+    }
+
+    private static string? HomeOfDirectory(string directory)
+    {
+        var trimmed = directory.TrimEnd('/', '\\');
+        var parent = Path.GetDirectoryName(trimmed);
+        return string.IsNullOrWhiteSpace(parent) ? null : parent;
+    }
+
+    private static bool TryGetNonBlank(
+        IReadOnlyDictionary<string, string> environment,
+        string name,
+        StringComparer comparer,
+        out string value)
+    {
+        if (environment.TryGetValue(name, out value!) && !string.IsNullOrWhiteSpace(value))
+        {
+            return true;
+        }
+        if (!ReferenceEquals(comparer, StringComparer.Ordinal))
+        {
+            foreach (var (key, candidate) in environment)
+            {
+                if (comparer.Equals(key, name))
+                {
+                    value = candidate;
+                    return !string.IsNullOrWhiteSpace(candidate);
+                }
+            }
+        }
+        value = "";
+        return false;
     }
 
     /// <inheritdoc />

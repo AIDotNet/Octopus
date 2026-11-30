@@ -657,11 +657,18 @@ public class ProtocolTests
             await using var quicListener = new QuicTransportListener(IPAddress.Loopback, 0);
             await quicListener.StartAsync().WaitAsync(Limit);
             var quicAccepting = quicListener.AcceptAsync();
-            var quicClientTransport = await QuicMessageTransport.ConnectAsync(new Uri($"quic://127.0.0.1:{quicListener.Port}")).WaitAsync(Limit);
+            await using var quicClientTransport = await QuicMessageTransport.ConnectAsync(new Uri($"quic://127.0.0.1:{quicListener.Port}")).WaitAsync(Limit);
+            using var quicDeviceIdentity = DeviceIdentity.Create();
+            using var quicHostIdentity = DeviceIdentity.Create();
+            // The peer cannot accept a QUIC stream until its first bytes are sent.
+            var quicConnecting = SecureChannel.ConnectAsync(quicClientTransport, quicDeviceIdentity, Laptop,
+                PeerExpectation.Paired(quicHostIdentity.PublicKey));
             var quicAccepted = await quicAccepting.WaitAsync(Limit);
-            var (qDevice, qHost) = await Pair(quicClientTransport, quicAccepted.Transport);
-            await using var ___ = qDevice;
-            await using var ____ = qHost;
+            await using var quicServerTransport = quicAccepted.Transport;
+            var quicHostChannel = SecureChannel.AcceptAsync(quicServerTransport, quicHostIdentity, Station,
+                new Door { Paired = { quicDeviceIdentity.PublicKey } });
+            await using var qDevice = new RemoteConnection(await quicConnecting.WaitAsync(Limit));
+            await using var qHost = new RemoteConnection(await quicHostChannel.WaitAsync(Limit));
             qHost.Handle("echo", TestJsonContext.Default.EchoMessage, TestJsonContext.Default.EchoMessage, (msg, _) => Task.FromResult(msg));
             qDevice.Start();
             qHost.Start();

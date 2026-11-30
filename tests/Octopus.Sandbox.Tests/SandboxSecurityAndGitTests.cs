@@ -32,7 +32,12 @@ public sealed class SandboxSecurityAndGitTests
         var projectDir = Path.Combine(home, "code", "my-app");
 
         Assert.True(SandboxSecurityBuilder.IsSensitiveHostPath(home, home));
-        Assert.True(SandboxSecurityBuilder.IsSensitiveHostPath("/var/run/docker.sock", home));
+        // Windows resolves this Unix-only socket path against its current drive.
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.True(SandboxSecurityBuilder.IsSensitiveHostPath("/var/run/docker.sock", home));
+        }
+
         Assert.False(SandboxSecurityBuilder.IsSensitiveHostPath(projectDir, home));
     }
 
