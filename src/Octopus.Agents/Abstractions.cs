@@ -80,7 +80,9 @@ public sealed record AgentCompileRequest(
     IReadOnlyDictionary<string, string>? AccountEnvironment = null,
     IReadOnlyList<string>? UnsetEnvironment = null,
     string? ModelPrefix = null,
-    IReadOnlyDictionary<string, string>? ForceEnvironmentValues = null);
+    IReadOnlyDictionary<string, string>? ForceEnvironmentValues = null,
+    string? DefaultAccountEnvironment = null,
+    string? DefaultAccountDirectory = null);
 
 /// <summary>
 /// Pure function from a definition, the user's profile and one launch's options to a command. No IO.

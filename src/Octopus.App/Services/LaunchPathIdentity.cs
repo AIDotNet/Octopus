@@ -18,19 +18,54 @@ public static class LaunchPathIdentity
         var basePath = string.IsNullOrWhiteSpace(childWorkingDirectory)
             ? Environment.CurrentDirectory
             : childWorkingDirectory;
-        if (!Path.IsPathRooted(basePath))
+        if (!Path.IsPathFullyQualified(basePath))
         {
             try
             {
                 basePath = Path.GetFullPath(basePath);
             }
-            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or IOException)
             {
                 // Keep the given base; the comparison remains conservative.
             }
         }
-        var path = Path.IsPathRooted(value) ? value : Path.Combine(basePath, value);
-        return ResolveComponents(path, depth: 0);
+        // A rooted-but-not-fully-qualified Windows path (a drive-relative <c>C:dir</c>) is resolved by the child
+        // against that drive's current directory, exactly as Path.GetFullPath does. IsPathRooted would treat it as
+        // absolute and compare it against a different directory.
+        string path;
+        if (Path.IsPathFullyQualified(value))
+        {
+            path = value;
+        }
+        else if (OperatingSystem.IsWindows() && value.Length >= 2 && value[1] == ':')
+        {
+            try
+            {
+                path = Path.GetFullPath(value);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or IOException)
+            {
+                path = Path.Combine(basePath, value);
+            }
+        }
+        else
+        {
+            path = Path.Combine(basePath, value);
+        }
+        var resolved = ResolveComponents(path, depth: 0);
+        // Win32 file identity ignores trailing ASCII spaces and dots in each segment. Normalizing the resolved
+        // path with Path.GetFullPath makes a trailing space select the same directory the child process sees.
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                resolved = Path.GetFullPath(resolved);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or IOException)
+            {
+            }
+        }
+        return resolved;
     }
 
     private static string ResolveComponents(string path, int depth)

@@ -35,6 +35,8 @@ public sealed class CollabAccountSelectionTests
         public bool IsConnected => true;
         public string? CurrentStatusDetail => null;
         public string? LaunchedAccountDirectory { get; init; }
+        public string? LaunchedAccountId { get; init; }
+        public string? LaunchedBackendRef { get; init; }
         public List<string> Prompts { get; } = [];
 
         public Task<bool> DeliverCollabPromptAsync(string promptText, string? threadId = null, string? taskId = null, CancellationToken cancellationToken = default)
@@ -52,11 +54,22 @@ public sealed class CollabAccountSelectionTests
         InMemoryAccountStore Store,
         MemorySecretStore Secrets,
         AgentAccountService Accounts,
+        string Root,
         string DefaultDir,
         string WorkDir,
         CollabCoordinator Coordinator) : IDisposable
     {
-        public void Dispose() => Coordinator.Dispose();
+        public void Dispose()
+        {
+            Coordinator.Dispose();
+            try
+            {
+                if (Directory.Exists(Root)) Directory.Delete(Root, recursive: true);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
     }
 
     private static JsonObject Body(JsonObject toolResult) =>
@@ -136,7 +149,7 @@ public sealed class CollabAccountSelectionTests
             new CollabMcpServer(),
             accounts: accounts);
 
-        return new Fixture(project, parent, store, secrets, accounts, defaultDir, workDir, coordinator);
+        return new Fixture(project, parent, store, secrets, accounts, root, defaultDir, workDir, coordinator);
     }
 
     [AvaloniaFact, FreshApp]
@@ -276,6 +289,47 @@ public sealed class CollabAccountSelectionTests
         Assert.True(different["isError"]?.GetValue<bool>());
         Assert.Contains("already", different["content"]![0]!["text"]!.GetValue<string>(), StringComparison.OrdinalIgnoreCase);
         Assert.Single(fixture.Coordinator.GetTasksForItem(fixture.Parent.Id));
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("provider:offline", true)]
+    [InlineData("tunnel:fixture", true)]
+    [InlineData("account:personal", false)]
+    public async Task Running_global_keyring_session_verifies_its_actual_backend(string backendRef, bool refused)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = CreateFixture("octopus-c4-account-agy-warm-", withAgy: true);
+        var projects = AppHost.Get<IProjectService>();
+        var worker = new ProjectItem
+        {
+            Kind = ProjectItemKind.Agent,
+            AgentId = "agy",
+            Title = "Keyring worker",
+            Surface = AgentSurface.Gui,
+            Launch = new AgentLaunchOptions { AccountId = "personal" },
+        };
+        projects.AddItem(fixture.Project, worker, activate: false);
+        fixture.Coordinator.RegisterGuiSession(new RecordingBridge(worker.Id, "agy", worker.Title, fixture.Project.Path)
+        {
+            LaunchedAccountId = "personal",
+            LaunchedBackendRef = backendRef,
+        });
+
+        var response = await fixture.Coordinator.CallToolAsync(
+            fixture.Parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = worker.Id, ["goal"] = "Use the running keyring session.", ["account"] = "personal" },
+            ct);
+
+        Assert.Equal(refused, response["isError"]?.GetValue<bool>() == true);
+        if (refused)
+        {
+            Assert.Contains("non-account backend", response["content"]![0]!["text"]!.GetValue<string>(), StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(fixture.Coordinator.GetTasksForItem(fixture.Parent.Id));
+            return;
+        }
+        Assert.True((bool?)Body(response)["reused_existing_session"]);
+        Assert.Equal("personal", (string?)Body(response)["account_id"]);
     }
 
     [AvaloniaTheory, FreshApp]

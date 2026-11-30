@@ -39,30 +39,59 @@ public sealed class TerminalLaunchPlanner(
         var resolvedDirectory = ResolveDirectory(workingDirectory);
         var commandLine = commandBuilder.Build(command.Executable, command.Arguments, shell.Kind);
         var builtEnv = environment.Build(command.Environment);
-        var unsets = command.UnsetEnvironment ?? [];
-        var shellSetEnv = new Dictionary<string, string>(
-            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var unsets = new List<string>(command.UnsetEnvironment ?? []);
+        var shellSetEnv = new Dictionary<string, string>(comparer);
+        string? launchedAccountDirectory = null;
+
+        var defaultAccountUnset = false;
+        if (command.DefaultAccountEnvironment is { Length: > 0 } defaultEnv
+            && command.DefaultAccountDirectory is { Length: > 0 } defaultDirectory)
+        {
+            var serviceUnset = command.UnsetEnvironment?.Contains(defaultEnv, comparer) == true;
+            if (serviceUnset || !TryGetNonBlank(builtEnv, defaultEnv, comparer, out _))
+            {
+                // Claude reads ~/.claude.json only while CLAUDE_CONFIG_DIR is unset. When the inherited environment
+                // has no value (absent or blank) the default account needs it unset after startup files run as well;
+                // exporting ~/.claude would redirect authentication to ~/.claude/.claude.json.
+                if (!unsets.Contains(defaultEnv, comparer))
+                {
+                    unsets.Add(defaultEnv);
+                }
+                defaultAccountUnset = true;
+                launchedAccountDirectory = defaultDirectory;
+            }
+            else
+            {
+                TryGetNonBlank(builtEnv, defaultEnv, comparer, out launchedAccountDirectory);
+            }
+        }
+
         if (unsets.Count > 0)
         {
             // Remove from the parent PTY environment AND unset/re-export inside the interactive login shell so ~/.zshrc
             // or $PROFILE cannot re-inject API keys or overwrite the isolated account directory variable.
-            var filtered = new Dictionary<string, string>(
-                OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            var filtered = new Dictionary<string, string>(comparer);
             foreach (var (k, v) in builtEnv) filtered[k] = v;
             foreach (var name in unsets)
             {
-                if (!command.Environment.ContainsKey(name))
+                var resetDefaultAccount = defaultAccountUnset && comparer.Equals(name, command.DefaultAccountEnvironment);
+                if (!resetDefaultAccount && command.Environment.ContainsKey(name))
                 {
-                    filtered.Remove(name);
+                    continue;
                 }
+                filtered.Remove(name);
             }
             builtEnv = filtered;
             foreach (var (k, v) in FilterCommandLineSafeEnvironment(command.Environment))
             {
+                if (defaultAccountUnset && comparer.Equals(k, command.DefaultAccountEnvironment))
+                {
+                    continue;
+                }
                 shellSetEnv[k] = v;
             }
         }
-        string? launchedAccountDirectory = null;
         if (command.ForceEnvironment is { Count: > 0 } forced)
         {
             // An explicit account directory is re-exported after startup files so a shell profile cannot replace it.
@@ -70,14 +99,17 @@ public sealed class TerminalLaunchPlanner(
             // selected account directory and this plan records the value that the shell command actually establishes.
             foreach (var name in forced)
             {
+                if (defaultAccountUnset && comparer.Equals(name, command.DefaultAccountEnvironment))
+                {
+                    continue;
+                }
                 string? value = null;
-                if (builtEnv.TryGetValue(name, out var built) && !string.IsNullOrWhiteSpace(built))
+                if (TryGetNonBlank(builtEnv, name, comparer, out var built))
                 {
                     value = built;
                 }
                 else if (command.ForceEnvironmentValues is { } values
-                    && values.TryGetValue(name, out var forcedValue)
-                    && !string.IsNullOrWhiteSpace(forcedValue))
+                    && TryGetNonBlank(values, name, comparer, out var forcedValue))
                 {
                     value = forcedValue;
                     launchedAccountDirectory = forcedValue;
@@ -105,6 +137,31 @@ public sealed class TerminalLaunchPlanner(
             resolvedDirectory,
             builtEnv,
             AccountDirectory: launchedAccountDirectory);
+    }
+
+    private static bool TryGetNonBlank(
+        IReadOnlyDictionary<string, string> environment,
+        string name,
+        StringComparer comparer,
+        out string value)
+    {
+        if (environment.TryGetValue(name, out value!) && !string.IsNullOrWhiteSpace(value))
+        {
+            return true;
+        }
+        if (!ReferenceEquals(comparer, StringComparer.Ordinal))
+        {
+            foreach (var (key, candidate) in environment)
+            {
+                if (comparer.Equals(key, name))
+                {
+                    value = candidate;
+                    return !string.IsNullOrWhiteSpace(candidate);
+                }
+            }
+        }
+        value = "";
+        return false;
     }
 
     /// <inheritdoc />

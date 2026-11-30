@@ -318,10 +318,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private readonly IItemActivityService? _activity;
     private readonly IAgentAccountService? _accounts;
     private readonly Octopus.Agents.Providers.IAgentBackendResolver? _backends;
-    private string? _launchedAccountDirectory;
-    private string? _launchedWorkingDirectory;
-    private string? _launchedAccountId;
-    private string? _launchedBackendRef;
+    private LaunchedSessionEvidence? _launchedEvidence;
     private readonly Func<IWorkspaceCommands?>? _workspaceCommands;
     private readonly ISubagentService? _subagents;
     private readonly IModelDiscovery? _modelDiscovery;
@@ -634,14 +631,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     string ICollabSessionBridge.DisplayTitle => _item.DisplayTitle;
     bool ICollabSessionBridge.IsConnected => _session?.IsConnected == true;
     string? ICollabSessionBridge.CurrentStatusDetail => StatusDetail;
-    string? ICollabSessionBridge.LaunchedAccountDirectory =>
-        _session?.IsConnected == true ? Volatile.Read(ref _launchedAccountDirectory) : null;
-    string? ICollabSessionBridge.LaunchedWorkingDirectory =>
-        _session?.IsConnected == true ? Volatile.Read(ref _launchedWorkingDirectory) : null;
-    string? ICollabSessionBridge.LaunchedAccountId =>
-        _session?.IsConnected == true ? Volatile.Read(ref _launchedAccountId) : null;
-    string? ICollabSessionBridge.LaunchedBackendRef =>
-        _session?.IsConnected == true ? Volatile.Read(ref _launchedBackendRef) : null;
+    string? ICollabSessionBridge.LaunchedAccountDirectory => ReadLaunchedEvidence()?.AccountDirectory;
+    string? ICollabSessionBridge.LaunchedWorkingDirectory => ReadLaunchedEvidence()?.WorkingDirectory;
+    string? ICollabSessionBridge.LaunchedAccountId => ReadLaunchedEvidence()?.AccountId;
+    string? ICollabSessionBridge.LaunchedBackendRef => ReadLaunchedEvidence()?.BackendRef;
+    CollabLaunchEvidence? ICollabSessionBridge.LaunchedEvidence => ReadLaunchedEvidence();
     bool ICollabSessionBridge.TracksActiveTurn => true;
     bool ICollabSessionBridge.HasActiveTurn => Volatile.Read(ref _isTurnActive);
     CollabTurnRef? ICollabSessionBridge.ActiveCollabTurn => Volatile.Read(ref _isTurnActive) ? Volatile.Read(ref _activeCollabTurn) : null;
@@ -1660,14 +1654,25 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _ = ConnectAsync();
     }
 
-    private string? CaptureLaunchedAccountDirectory(IReadOnlyDictionary<string, string> environment)
+    /// <summary>
+    /// The configuration directory the child actually uses. An absent variable for the default account means its
+    /// conventional directory; a variable that is present but blank is reported as blank evidence, never as the
+    /// default directory.
+    /// </summary>
+    private string? CaptureLaunchedAccountDirectory(
+        IReadOnlyDictionary<string, string> environment,
+        AgentAccountRecord? account)
     {
         if (_definition.Accounts is not { Mode: AccountModes.EnvDir, Env: { Length: > 0 } envName })
         {
             return null;
         }
-        return environment.TryGetValue(envName, out var directory) && !string.IsNullOrWhiteSpace(directory)
-            ? directory
+        if (environment.TryGetValue(envName, out var directory))
+        {
+            return directory;
+        }
+        return account?.IsDefaultOrigin == true && !string.IsNullOrWhiteSpace(account.Directory)
+            ? account.Directory
             : null;
     }
 
@@ -1675,10 +1680,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public async Task ConnectAsync()
     {
         if (_disposed) return;
-        Interlocked.Exchange(ref _launchedAccountDirectory, null);
-        Interlocked.Exchange(ref _launchedWorkingDirectory, null);
-        Interlocked.Exchange(ref _launchedAccountId, null);
-        Interlocked.Exchange(ref _launchedBackendRef, null);
         HasStarted = true;
         SetUi(() =>
         {
@@ -1713,6 +1714,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             string? resolvedModelPrefix = null;
             string? resolvedAccountId = null;
             string? resolvedBackendRef = null;
+            AgentAccountRecord? resolvedAccountRecord = null;
             if (_backends is not null)
             {
                 var resolvedBackend = await _backends.ResolveAsync(_definition, profile, _project, _item.Launch, ct).ConfigureAwait(false);
@@ -1722,6 +1724,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 resolvedModelPrefix = resolvedBackend.ModelPrefix;
                 resolvedAccountId = resolvedBackend.Account?.Id;
                 resolvedBackendRef = resolvedBackend.BackendRef;
+                resolvedAccountRecord = resolvedBackend.Account;
             }
             else if (_accounts is not null && _definition.Accounts is not null)
             {
@@ -1729,6 +1732,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 accountEnv = resolvedAcc.Environment;
                 unsetEnv = resolvedAcc.UnsetEnvironment;
                 resolvedAccountId = resolvedAcc.Account?.Id;
+                resolvedAccountRecord = resolvedAcc.Account;
                 if (resolvedAcc.Account is { } resolvedAccount)
                 {
                     resolvedBackendRef = AgentBackendRefs.Account(resolvedAccount.Id);
@@ -1783,6 +1787,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
             SetUi(() => StatusDetail = null);
 
+            // Evidence is per connection generation: the plan is known before the session is published, so a retry
+            // concurrent with startup reads a coherent account identity instead of a connected session with null
+            // evidence. It is republished only by this successful connect, never by a stale one.
+            var launchedEvidence = new LaunchedSessionEvidence(
+                generation,
+                CaptureLaunchedAccountDirectory(plan.Environment, resolvedAccountRecord),
+                plan.WorkingDirectory,
+                resolvedAccountId,
+                resolvedBackendRef);
+
             var additionalDirectories = ResolveAdditionalDirectories();
             var userMcpServers = new Octopus.Agents.Mcp.McpConfigInjector().ResolveForAgent(agentSettings.McpServers, AgentId, WorkingDirectory);
             var mcpServers = BotConnectorRuntime.MergeMcpServers(agentSettings.AcpMcpServers, userMcpServers);
@@ -1835,6 +1849,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     leasesCommitted = true;
                     _sessionEventHandler = createdHandler;
                     _session = session;
+                    _launchedEvidence = launchedEvidence;
                     published = true;
                 }
             }
@@ -1917,12 +1932,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 await CleanupFailedSessionAsync(session, createdHandler).ConfigureAwait(false);
                 return;
             }
-            // Evidence is per successful connection. A reconnect clears it first and writes its own plan; a later
-            // profile edit does not rewrite what the live child process was actually started with.
-            Interlocked.Exchange(ref _launchedAccountDirectory, CaptureLaunchedAccountDirectory(plan.Environment));
-            Interlocked.Exchange(ref _launchedWorkingDirectory, plan.WorkingDirectory);
-            Interlocked.Exchange(ref _launchedAccountId, resolvedAccountId);
-            Interlocked.Exchange(ref _launchedBackendRef, resolvedBackendRef);
+            // Evidence is written once, atomically with the session it belongs to; a later profile edit does not
+            // rewrite what the live child process was actually started with.
 
             // Feed managed provider models immediately into the GUI model picker; otherwise fall back to third-party discovery.
             if (resolvedProvider is not null)
@@ -2131,6 +2142,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 _session = null;
                 _sessionEventHandler = null;
+                _launchedEvidence = null;
             }
         }
         try { await session.DisposeAsync().ConfigureAwait(false); } catch { }
@@ -6534,6 +6546,35 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private sealed record ConnectAttempt(long Generation, CancellationTokenSource Cancellation);
 
+    private sealed record LaunchedSessionEvidence(
+        long Generation,
+        string? AccountDirectory,
+        string? WorkingDirectory,
+        string? AccountId,
+        string? BackendRef);
+
+    /// <summary>
+    /// One coherent snapshot of the live connection's launch facts. A reconnect publishes a new generation, so a
+    /// reader never mixes the previous connection's account with the new connection's session.
+    /// </summary>
+    private CollabLaunchEvidence? ReadLaunchedEvidence()
+    {
+        lock (_credentialLeaseGate)
+        {
+            if (_session?.IsConnected != true
+                || _launchedEvidence is not { } evidence
+                || evidence.Generation != Volatile.Read(ref _credentialSessionGeneration))
+            {
+                return null;
+            }
+            return new CollabLaunchEvidence(
+                evidence.AccountDirectory,
+                evidence.WorkingDirectory,
+                evidence.AccountId,
+                evidence.BackendRef);
+        }
+    }
+
     /// <summary>Whether this connect attempt still owns the tab's session generation and cancellation source.</summary>
     private bool IsCurrentConnectLocked(long generation, CancellationTokenSource cancellation) =>
         !_disposed
@@ -6620,6 +6661,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             oldHandler = _sessionEventHandler;
             _session = null;
             _sessionEventHandler = null;
+            _launchedEvidence = null;
         }
 
         collabLease?.Dispose();
@@ -6677,6 +6719,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             oldHandler = _sessionEventHandler;
             _session = null;
             _sessionEventHandler = null;
+            _launchedEvidence = null;
             connectCts = _connectCts;
             _connectCts = null;
             turnCts = _turnCts;
@@ -6727,6 +6770,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             oldHandler = _sessionEventHandler;
             _session = null;
             _sessionEventHandler = null;
+            _launchedEvidence = null;
             connectCts = _connectCts;
             _connectCts = null;
             turnCts = _turnCts;

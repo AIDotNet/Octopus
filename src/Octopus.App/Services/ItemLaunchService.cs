@@ -172,6 +172,7 @@ public sealed class ItemLaunchService(
         string? resolvedAccountId = null;
         string? resolvedBackendRef = null;
         string? resolvedAccountDirectory = null;
+        AgentAccountRecord? resolvedAccountRecord = null;
         if (item.Launch?.TunnelProvider is { } tunnelSpec
             && !string.IsNullOrWhiteSpace(item.Launch.TunnelLoopbackBaseUrl)
             && materializer is not null)
@@ -192,6 +193,7 @@ public sealed class ItemLaunchService(
             resolvedAccountId = resolved.Account?.Id;
             resolvedBackendRef = resolved.BackendRef;
             resolvedAccountDirectory = resolved.Account?.Directory;
+            resolvedAccountRecord = resolved.Account;
         }
         else if (accounts is not null)
         {
@@ -200,24 +202,38 @@ public sealed class ItemLaunchService(
             unsetEnv = resolvedAccount.UnsetEnvironment;
             resolvedAccountId = resolvedAccount.Account?.Id;
             resolvedAccountDirectory = resolvedAccount.Account?.Directory;
+            resolvedAccountRecord = resolvedAccount.Account;
             if (resolvedAccount.Account is { } account)
             {
                 resolvedBackendRef = AgentBackendRefs.Account(account.Id);
             }
         }
         IReadOnlyDictionary<string, string>? forceEnvironmentValues = null;
+        string? defaultAccountEnvironment = null;
+        string? defaultAccountDirectory = null;
         if (!string.IsNullOrWhiteSpace(launch.AccountId)
             && definition.Accounts is { Mode: AccountModes.EnvDir, Env: { Length: > 0 } accountEnvName }
             && !string.IsNullOrWhiteSpace(resolvedAccountDirectory)
-            && !(backendEnv?.ContainsKey(accountEnvName) ?? false)
-            && !(unsetEnv?.Contains(accountEnvName, StringComparer.Ordinal) ?? false))
+            && !(backendEnv?.ContainsKey(accountEnvName) ?? false))
         {
-            // The sole-default account service leaves the variable to the shell. An explicit selection still needs the
-            // intended directory after startup files run; keep it out of the process environment and export it later.
-            forceEnvironmentValues = new Dictionary<string, string>(StringComparer.Ordinal)
+            if (resolvedAccountRecord?.IsDefaultOrigin == true)
             {
-                [accountEnvName] = resolvedAccountDirectory,
-            };
+                // Claude reads ~/.claude.json only while CLAUDE_CONFIG_DIR is unset. The terminal planner keeps it
+                // unset after startup files run (or protects an inherited matching value) and records the directory
+                // the process will actually use, so a warm retry can still verify the default account.
+                defaultAccountEnvironment = accountEnvName;
+                defaultAccountDirectory = resolvedAccountDirectory;
+            }
+            else if (!(unsetEnv?.Contains(accountEnvName, StringComparer.Ordinal) ?? false))
+            {
+                // The sole-default account service leaves the variable to the shell. An explicit managed account
+                // still needs the intended directory after startup files run; keep it out of the process environment
+                // and export it later.
+                forceEnvironmentValues = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    [accountEnvName] = resolvedAccountDirectory,
+                };
+            }
         }
         var request = new AgentCompileRequest(
             definition,
@@ -229,7 +245,9 @@ public sealed class ItemLaunchService(
             AccountEnvironment: backendEnv,
             UnsetEnvironment: unsetEnv,
             ModelPrefix: modelPrefix,
-            ForceEnvironmentValues: forceEnvironmentValues);
+            ForceEnvironmentValues: forceEnvironmentValues,
+            DefaultAccountEnvironment: defaultAccountEnvironment,
+            DefaultAccountDirectory: defaultAccountDirectory);
         var command = compiler.Compile(request);
         if (sandboxProfile is not null)
         {

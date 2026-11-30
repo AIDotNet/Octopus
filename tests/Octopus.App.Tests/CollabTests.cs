@@ -526,6 +526,45 @@ public sealed class CollabTests
     }
 
     [AvaloniaFact, FreshApp]
+    public async Task Existing_remote_session_uses_remote_accounts_and_ignores_the_local_terminal_bridge_gate()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, _, remote, _) = await SetUpRemoteAsync("octopus-collab-remote-existing-");
+        using var coordinatorLifetime = coordinator;
+        var remoteItem = new ProjectItem
+        {
+            Kind = ProjectItemKind.Agent,
+            AgentId = "claude",
+            Title = "Remote worker",
+            Surface = AgentSurface.Terminal,
+        };
+        AppHost.Get<IProjectService>().AddItem(remote, remoteItem, activate: false);
+
+        // A local account id cannot describe a session on another computer; that host owns its accounts.
+        var refused = await coordinator.CallToolAsync(
+            parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = remoteItem.Id, ["goal"] = "Use a local account.", ["account"] = "work" },
+            ct);
+        Assert.True(refused["isError"]?.GetValue<bool>());
+        var refusalText = refused["content"]![0]!["text"]!.GetValue<string>();
+        Assert.Contains("remote host's accounts", refusalText, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(coordinator.GetTasksForItem(parent.Id));
+
+        // The terminal bridge setting is local-only. A remote terminal is delivered by the remote host's bridge, so
+        // disabling it here must not reject the direct delegation before that host is asked.
+        AppHost.Get<ISettingsStore>().Update(s => s.Agents.Collab.EnableTerminalBridge = false);
+        var attempted = await coordinator.CallToolAsync(
+            parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = remoteItem.Id, ["goal"] = "Deliver to the remote terminal." },
+            ct);
+        var attemptedText = attempted["content"]![0]!["text"]!.GetValue<string>();
+        Assert.Null(attempted["isError"]);
+        Assert.DoesNotContain("Terminal CLI collaboration bridge", attemptedText, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact, FreshApp]
     public void The_sidebar_nests_delegates_from_other_projects_and_computers_and_says_where_work_came_from()
     {
         var projects = AppHost.Get<IProjectService>();

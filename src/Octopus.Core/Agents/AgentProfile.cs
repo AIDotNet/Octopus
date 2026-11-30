@@ -106,4 +106,6 @@ public sealed record AgentCommand(
     IReadOnlyDictionary<string, string> Environment,
     IReadOnlyList<string>? UnsetEnvironment = null,
     IReadOnlyList<string>? ForceEnvironment = null,
-    IReadOnlyDictionary<string, string>? ForceEnvironmentValues = null);
+    IReadOnlyDictionary<string, string>? ForceEnvironmentValues = null,
+    string? DefaultAccountEnvironment = null,
+    string? DefaultAccountDirectory = null);

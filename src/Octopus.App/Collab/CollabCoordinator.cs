@@ -1399,7 +1399,14 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 return ToolError("Cannot delegate a task to yourself.");
             }
-            if (_index.FindProjectOf(existingItem.Id) is { } directProject
+            var directProject = _index.FindProjectOf(existingItem.Id);
+            if (directProject is not null
+                && ProjectLocation.IsOnRemoteHost(directProject)
+                && !string.IsNullOrWhiteSpace(request.Account))
+            {
+                return ToolError("Account selection applies to agents started on this computer; a remote project uses the remote host's accounts.");
+            }
+            if (directProject is not null
                 && existingItem.AgentId is { } directAgentId
                 && _catalog.Find(directAgentId) is { } directDefinition
                 && StoppedTerminalBridgeConflict(directProject, existingItem, directDefinition) is { } directBridgeConflict)
@@ -1437,7 +1444,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 Goal = goal,
                 Isolation = CollabIsolationMode.Shared,
                 ThreadId = threadId,
-                AccountId = existingAccount?.Id ?? existingItem.Launch?.AccountId,
+                AccountId = existingAccount?.Id,
                 Status = CollabTaskStatus.Running,
                 LatestActivity = "Dispatched to existing session",
             };
@@ -1564,16 +1571,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             var (account, error) = ResolveDelegationAccount(definition, request.Account);
             if (error is not null) return ToolError(error);
-            var chosenAccount = account!;
-            selectedAccount = chosenAccount;
-            if (definition.Accounts is { Mode: AccountModes.GlobalKeyring })
-            {
-                var active = _accounts!.GetActiveGlobalAccountId(definition.Id);
-                if (!string.Equals(active, chosenAccount.Id, StringComparison.OrdinalIgnoreCase))
-                {
-                    return ToolError($"Account '{chosenAccount.Id}' is a machine-wide keychain account for '{definition.Name}'. Delegating would change the active account used by other sessions; switch it in Settings first.");
-                }
-            }
+            selectedAccount = account!;
         }
 
         var isolation = ParseIsolation(request.Isolation) ?? collabCfg.DefaultIsolation;
@@ -1631,8 +1629,29 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 ["deduplicated"] = true,
                 ["note"] = "An identical task is already running on this agent; wait for it with await_events or cancel it with cancel_task before re-delegating.",
             };
-            if (dup.AccountId is not null) dupResponse["account_id"] = dup.AccountId;
+            if (dup.AccountId is not null)
+            {
+                dupResponse["account_id"] = dup.AccountId;
+                var label = _accounts?.GetAccounts(definition)
+                    .FirstOrDefault(a => string.Equals(a.Id, dup.AccountId, StringComparison.OrdinalIgnoreCase))?.Label;
+                if (!string.IsNullOrWhiteSpace(label))
+                {
+                    dupResponse["account_label"] = label;
+                }
+            }
             return ToolOk(dupResponse);
+        }
+
+        // No duplicate: this request will create a child. A machine-wide keychain account is shared by every session;
+        // switching it here would change other live tabs. This check runs after dedup so a named retry of the child
+        // that is already running keeps working after the user switches the active account.
+        if (selectedAccount is not null && definition.Accounts is { Mode: AccountModes.GlobalKeyring })
+        {
+            var active = _accounts!.GetActiveGlobalAccountId(definition.Id);
+            if (!string.Equals(active, selectedAccount.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                return ToolError($"Account '{selectedAccount.Id}' is a machine-wide keychain account for '{definition.Name}'. Delegating would change the active account used by other sessions; switch it in Settings first.");
+            }
         }
 
         var requestedSurface = ParseSurface(request.Surface);
@@ -1640,7 +1659,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             definition,
             _settings.Current.Agents,
             requestedSurface,
-            acpAvailable: ProjectLocation.IsOnThisComputer(callerProject));
+            acpAvailable: ProjectLocation.IsOnThisComputer(callerProject)
+                && CanUseSandboxGui(callerProject, callerItem.WorkspaceId));
         var targetCwd = AgentLaunchPaths.EffectiveWorkingDirectory(callerProject, callerItem.WorkingDirectory);
 
         // No duplicate: this request will create a child, so check the launch the resolved surface will build.
@@ -4060,7 +4080,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             return $"The launch would select a blank configuration directory ('{envName}') for account '{account.Id}'; the requested account cannot be guaranteed. Clear the launch override or select the matching account.";
         }
-        if (!relativeWorkingDirectoryKnown && !Path.IsPathRooted(effective))
+        if (!relativeWorkingDirectoryKnown && !Path.IsPathFullyQualified(effective))
         {
             return $"The launch would resolve a relative configuration directory ('{envName}') in a worktree that does not exist yet; account '{account.Id}' cannot be guaranteed before creation. Use the account's absolute directory or a shared launch.";
         }
@@ -4219,6 +4239,12 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
     private string? StoppedTerminalBridgeConflict(Project project, ProjectItem item, AgentDefinition definition)
     {
+        // The terminal bridge setting is local to this computer. A session on another host is delivered by that
+        // host's own bridge, so this setting must not reject direct reuse of it.
+        if (ProjectLocation.IsOnRemoteHost(project))
+        {
+            return null;
+        }
         if (_settings.Current.Agents.Collab.EnableTerminalBridge)
         {
             return null;
@@ -4235,14 +4261,17 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         return $"Agent '{definition.Name}' resolves to Terminal mode, but Terminal CLI collaboration bridge is disabled in settings.";
     }
 
-    private bool CanUseSandboxGui(Project project, ProjectItem item)
+    private bool CanUseSandboxGui(Project project, ProjectItem item) =>
+        CanUseSandboxGui(project, item.WorkspaceId);
+
+    private bool CanUseSandboxGui(Project project, string? workspaceId)
     {
         if (_sandboxes is null)
         {
             return true;
         }
-        var workspace = !string.IsNullOrEmpty(item.WorkspaceId)
-            ? project.Workspaces.FirstOrDefault(w => w.Id == item.WorkspaceId)
+        var workspace = !string.IsNullOrEmpty(workspaceId)
+            ? project.Workspaces.FirstOrDefault(w => w.Id == workspaceId)
             : null;
         return !_sandboxes.IsSandboxed(project, workspace) || _sandboxes.SupportsAcpStdio(project, workspace);
     }
@@ -4319,17 +4348,21 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             }
             return null;
         }
-        if (definition.Accounts is { Mode: AccountModes.EnvDir, Env: { Length: > 0 } envName }
-            && !string.IsNullOrWhiteSpace(requested.Directory))
+        if (definition.Accounts is null)
         {
-            return WarmLaunchAccountConflict(item, requested, envName);
+            return null;
         }
-        return null;
+        // GlobalKeyring sessions carry account identity and backend in their evidence too: a running child launched
+        // through a managed provider or tunnel must not be accepted as the requested keychain account.
+        var envName = definition.Accounts is { Mode: AccountModes.EnvDir, Env: { Length: > 0 } variable }
+            ? variable
+            : null;
+        return WarmLaunchAccountConflict(item, requested, envName);
     }
 
-    private string? WarmLaunchAccountConflict(ProjectItem item, AgentAccountRecord account, string envName)
+    private string? WarmLaunchAccountConflict(ProjectItem item, AgentAccountRecord account, string? envName)
     {
-        var evidence = LaunchedEvidence(item, envName);
+        var evidence = LaunchedEvidence(item, envName ?? account.Directory ?? "");
         if (evidence is null)
         {
             return $"Session '{item.Id}' is running, but its launch evidence is unavailable; account '{account.Id}' cannot be verified. Delegate a new session to use that account.";
@@ -4349,17 +4382,27 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             return BackendAccountConflict(account.Id, evidenceAccountId);
         }
+        if (envName is null && string.IsNullOrWhiteSpace(evidenceAccountId) && string.IsNullOrWhiteSpace(evidence.BackendRef))
+        {
+            return $"Session '{item.Id}' is running without a recorded account identity; account '{account.Id}' cannot be verified. Delegate a new session to use that account.";
+        }
+        if (envName is null || string.IsNullOrWhiteSpace(account.Directory))
+        {
+            return null;
+        }
         if (string.IsNullOrWhiteSpace(evidence.AccountDirectory))
         {
-            return $"Session '{item.Id}' was launched with a different configuration directory than account '{account.Id}'; the running account cannot be verified. Delegate a new session to use that account.";
+            return evidence.AccountDirectory is null
+                ? $"Session '{item.Id}' was launched with a different configuration directory than account '{account.Id}'; the running account cannot be verified. Delegate a new session to use that account."
+                : $"Session '{item.Id}' was launched with a blank configuration directory; account '{account.Id}' cannot be verified. Delegate a new session to use that account.";
         }
-        if (string.IsNullOrWhiteSpace(evidence.WorkingDirectory) && !Path.IsPathRooted(evidence.AccountDirectory))
+        if (string.IsNullOrWhiteSpace(evidence.WorkingDirectory) && !Path.IsPathFullyQualified(evidence.AccountDirectory))
         {
             return $"Session '{item.Id}' was launched with a relative configuration directory and no recorded working directory; account '{account.Id}' cannot be verified. Delegate a new session to use that account.";
         }
         if (!LaunchPathIdentity.Same(
                 evidence.AccountDirectory,
-                account.Directory!,
+                account.Directory,
                 evidence.WorkingDirectory ?? Environment.CurrentDirectory))
         {
             return $"Session '{item.Id}' was launched with a different configuration directory than account '{account.Id}'; the running account cannot be verified. Delegate a new session to use that account.";
@@ -4395,11 +4438,15 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             return null;
         }
-        return new LaunchEvidence(
-            bridge.LaunchedAccountDirectory,
-            bridge.LaunchedWorkingDirectory,
-            bridge.LaunchedAccountId,
-            bridge.LaunchedBackendRef);
+        // One snapshot, so the four facts always describe the same connection/generation.
+        var snapshot = bridge.LaunchedEvidence;
+        return snapshot is not null
+            ? new LaunchEvidence(snapshot.AccountDirectory, snapshot.WorkingDirectory, snapshot.AccountId, snapshot.BackendRef)
+            : new LaunchEvidence(
+                bridge.LaunchedAccountDirectory,
+                bridge.LaunchedWorkingDirectory,
+                bridge.LaunchedAccountId,
+                bridge.LaunchedBackendRef);
     }
 
     /// <summary>

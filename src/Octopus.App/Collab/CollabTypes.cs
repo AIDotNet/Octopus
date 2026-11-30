@@ -187,6 +187,16 @@ public sealed record CollabDeliveryRequest(
     public CollabTurnRef Turn => new(ThreadId, TaskId, DeliveryId);
 }
 
+/// <summary>
+/// The launch facts a live session actually started with. Held as one immutable record so a reader cannot mix
+/// fields from two different connections.
+/// </summary>
+public sealed record CollabLaunchEvidence(
+    string? AccountDirectory,
+    string? WorkingDirectory,
+    string? AccountId,
+    string? BackendRef);
+
 /// <summary>Live collaboration handle implemented by an open ACP GUI tab, terminal bridge, or remote conversation mirror.</summary>
 public interface ICollabSessionBridge
 {
@@ -213,6 +223,12 @@ public interface ICollabSessionBridge
 
     /// <summary>The backend reference the live connection actually resolved at start. Null when unknown.</summary>
     string? LaunchedBackendRef => null;
+
+    /// <summary>
+    /// All launch facts of the live connection as one snapshot, or null when the connection is not live or its
+    /// evidence belongs to an older generation. Preferred over reading the four properties separately.
+    /// </summary>
+    CollabLaunchEvidence? LaunchedEvidence => null;
 
     /// <summary>True when this bridge tracks which turn is currently running (for example, a live ACP GUI tab).</summary>
     bool TracksActiveTurn => false;

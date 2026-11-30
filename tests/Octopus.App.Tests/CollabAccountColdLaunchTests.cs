@@ -35,7 +35,7 @@ public sealed class CollabAccountColdLaunchTests
         public string Work { get; }
         public string Personal { get; }
 
-        public Run(IReadOnlyDictionary<string, string>? terminalEnvironment = null)
+        public Run(IReadOnlyDictionary<string, string>? terminalEnvironment = null, bool withAgy = false)
         {
             AppHost.ConfigureOverrides = services =>
             {
@@ -73,14 +73,29 @@ public sealed class CollabAccountColdLaunchTests
                         Origin = origin,
                     });
                 }
+                if (withAgy)
+                {
+                    doc.Accounts.Add(new()
+                    {
+                        AgentId = "agy",
+                        Id = "personal",
+                        Label = "Personal",
+                        Identity = "personal@example.invalid",
+                        Origin = AccountOrigin.Managed,
+                        CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-1),
+                    });
+                    doc.Accounts.Add(new()
+                    {
+                        AgentId = "agy",
+                        Id = "work",
+                        Label = "Work",
+                        Identity = "work@example.invalid",
+                        Origin = AccountOrigin.Managed,
+                        CreatedAt = DateTimeOffset.UtcNow,
+                    });
+                    doc.ActiveGlobalAccounts["agy"] = "personal";
+                }
             });
-            AppHost.Get<IProviderStore>().Update(doc => doc.Providers.Add(new()
-            {
-                Id = "offline",
-                Name = "Offline",
-                BaseUrl = "http://127.0.0.1:1/unused",
-                Protocol = ProviderProtocol.Anthropic,
-            }));
             AppHost.Get<IProviderStore>().Update(doc => doc.Providers.Add(new()
             {
                 Id = "offline",
@@ -301,6 +316,14 @@ public sealed class CollabAccountColdLaunchTests
 
         var result = await run.Call(surface, item.Id);
 
+        // Win32/NTFS identity ignores a trailing ASCII space in a segment (Path.GetFullPath normalizes it), so the
+        // value selects the same directory as the account. Unix keeps the space as a different directory name.
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.False(Error(result));
+            Assert.Equal("work", (string?)Body(result)["account_id"]);
+            return;
+        }
         Assert.True(Error(result));
         Assert.Contains("configuration directory", (string)result["content"]![0]!["text"]!, StringComparison.OrdinalIgnoreCase);
         Assert.Empty(run.Coordinator.GetTasksForItem(run.Parent.Id));
@@ -905,7 +928,7 @@ public sealed class CollabAccountColdLaunchTests
             var receiver = Path.Combine(run.Root, "review-receive");
             File.WriteAllText(
                 receiver,
-                "#!/bin/sh\nvalue=\"${CLAUDE_CONFIG_DIR-}\"\nif [ -z \"$value\" ]; then value='" + chosen.Replace("'", "'\"'\"'") + "'; fi\n/bin/cat \"$value/account.marker\"\n");
+                "#!/bin/sh\nvalue=\"${CLAUDE_CONFIG_DIR-}\"\nstate=unset\nif [ -n \"$value\" ]; then state=set; else value='" + chosen.Replace("'", "'\"'\"'") + "'; fi\nprintf '%s:' \"$state\"\n/bin/cat \"$value/account.marker\"\n");
             if (!OperatingSystem.IsWindows())
             {
                 File.SetUnixFileMode(receiver, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -918,8 +941,16 @@ public sealed class CollabAccountColdLaunchTests
             Assert.Equal("default", (string?)Body(result)["account_id"]);
             var spec = AppHost.Get<FakeTerminalConnectionFactory>().Started.Last();
             Assert.False(spec.Environment.ContainsKey("CLAUDE_CONFIG_DIR"));
+            Assert.Contains(spec.Arguments, argument =>
+                argument.Contains("unset", StringComparison.Ordinal)
+                && argument.Contains("CLAUDE_CONFIG_DIR", StringComparison.Ordinal));
+            Assert.DoesNotContain(spec.Arguments, argument =>
+                argument.Contains("export CLAUDE_CONFIG_DIR=", StringComparison.Ordinal));
+            // ~/.zshrc exports another directory; the shell wrapper unsets the variable after startup files run, so
+            // Claude keeps reading its unredirected ~/.claude.json authentication state and the process reports the
+            // default directory as its effective account location.
             var marker = await RunCommand(spec.FileName, spec.WorkingDirectory!, spec.Arguments, spec.Environment);
-            Assert.Equal("work", marker);
+            Assert.Equal("unset:work", marker);
 
             // The live process got its directory after startup; retrying must reuse that evidence, not the absent spec env.
             var starts = AppHost.Get<FakeTerminalConnectionFactory>().Started.Count;
@@ -1008,6 +1039,158 @@ public sealed class CollabAccountColdLaunchTests
             Environment.SetEnvironmentVariable("ZDOTDIR", previousZdot);
             Directory.Delete(fixture, recursive: true);
         }
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("gui")]
+    [InlineData("terminal")]
+    public async Task Multi_account_default_named_retry_reuses_the_running_child(string surface)
+    {
+        using var run = new Run(new Dictionary<string, string>());
+        var acp = AppHost.Get<FakeAcpSessionFactory>();
+        acp.ConfigureNext = session => session.PromptHandler = async (_, _, _, token) =>
+        {
+            await Task.Delay(Timeout.Infinite, token);
+            return new Octopus.Acp.Protocol.AcpPromptResult { StopReason = "cancelled" };
+        };
+        var first = Body(await run.Call(surface, "claude", account: "default"));
+        Assert.Equal("default", (string?)first["account_id"]);
+        var child = run.Projects.FindItem((string)first["session_id"]!)!;
+        if (surface == "terminal")
+        {
+            var registry = AppHost.Get<Octopus.Terminal.Avalonia.TerminalSessionRegistry>();
+            Assert.True(Frames.Until(() => registry.Find(child.Id)?.IsRunning == true, milliseconds: 5000));
+        }
+        else
+        {
+            Assert.True(Frames.Until(() => acp.Created.Count > 0 && acp.Created.Last().IsConnected, milliseconds: 5000));
+        }
+
+        var retryResult = await run.Call(surface, "claude", account: "default");
+        var retryText = (string)retryResult["content"]![0]!["text"]!;
+        Assert.True(retryResult["isError"] is null, retryText);
+        var retry = JsonNode.Parse(retryText)!.AsObject();
+
+        Assert.True((bool?)retry["deduplicated"], retryText);
+        Assert.Equal(child.Id, (string?)retry["session_id"]);
+        Assert.Equal("default", (string?)retry["account_id"]);
+        Assert.Equal("default", (string?)retry["account_label"]);
+        Assert.Single(run.Coordinator.GetTasksForItem(run.Parent.Id));
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Gui_default_named_retry_during_startup_reads_published_evidence()
+    {
+        using var run = new Run();
+        var acp = AppHost.Get<FakeAcpSessionFactory>();
+        var entered = new ManualResetEventSlim();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        acp.ConfigureNext = session =>
+        {
+            session.StartEntered = entered;
+            session.StartGate = gate;
+        };
+
+        var first = Body(await run.Call("gui", "claude", account: "default"));
+        var child = run.Projects.FindItem((string)first["session_id"]!)!;
+        Assert.True(Frames.Until(() => entered.IsSet, milliseconds: 5000), "GUI startup did not reach StartAsync");
+
+        // The session is published and connected while start is still suspended. A named retry must see the same
+        // immutable evidence, not a connected session with null account fields.
+        var beforeRetry = run.Coordinator.GetTasksForItem(run.Parent.Id);
+        Assert.True(
+            beforeRetry.Count == 1 && !beforeRetry[0].IsFinished,
+            $"tasks={beforeRetry.Count} status={(beforeRetry.Count > 0 ? beforeRetry[0].Status.ToString() : "none")} finished={(beforeRetry.Count > 0 && beforeRetry[0].IsFinished)}");
+        var duringStartup = Body(await run.Call("gui", "claude", account: "default"));
+        Assert.True((bool?)duringStartup["deduplicated"]);
+        Assert.Equal(child.Id, (string?)duringStartup["session_id"]);
+
+        gate.SetResult();
+        Assert.True(Frames.Until(
+            () => !string.IsNullOrEmpty(run.Projects.FindItem(child.Id)?.AcpSessionId),
+            milliseconds: 5000));
+
+        var reused = Body(await run.Call("gui", child.Id, account: "default"));
+        Assert.True((bool?)reused["reused_existing_session"]);
+        Assert.Equal("default", (string?)reused["account_id"]);
+        // The direct reuse is its own task; the earlier named retry deduplicated instead of spawning one.
+        Assert.Equal(2, run.Coordinator.GetTasksForItem(run.Parent.Id).Count);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Gui_reconnect_publishes_its_own_generation_evidence_for_a_pending_retry()
+    {
+        using var run = new Run();
+        var acp = AppHost.Get<FakeAcpSessionFactory>();
+        acp.ConfigureNext = session => session.PromptHandler = async (_, _, _, token) =>
+        {
+            await Task.Delay(Timeout.Infinite, token);
+            return new Octopus.Acp.Protocol.AcpPromptResult { StopReason = "cancelled" };
+        };
+        var first = Body(await run.Call("gui", "claude", account: "default"));
+        var child = run.Projects.FindItem((string)first["session_id"]!)!;
+        Assert.True(Frames.Until(
+            () => !string.IsNullOrEmpty(run.Projects.FindItem(child.Id)?.AcpSessionId),
+            milliseconds: 5000));
+        var model = Assert.IsType<Octopus.App.AgentGui.AgentGuiTabViewModel>(
+            AppHost.Get<ITabContentRegistry>().GetOrCreate(run.Project, child).DataContext);
+
+        var entered = new ManualResetEventSlim();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        acp.ConfigureNext = session =>
+        {
+            session.StartEntered = entered;
+            session.StartGate = gate;
+        };
+        var reconnect = model.ConnectAsync();
+        Assert.True(Frames.Until(() => entered.IsSet, milliseconds: 5000), "reconnect did not reach StartAsync");
+
+        // Evidence was cleared and republished with the reconnect generation before start; a retry during the
+        // pending reconnect must not observe the previous generation's account facts.
+        var duringReconnect = Body(await run.Call("gui", "claude", account: "default"));
+        Assert.True((bool?)duringReconnect["deduplicated"]);
+        Assert.Equal(child.Id, (string?)duringReconnect["session_id"]);
+
+        gate.SetResult();
+        await reconnect;
+        Assert.True(Frames.Until(
+            () => acp.Created.Count >= 2 && !string.IsNullOrEmpty(run.Projects.FindItem(child.Id)?.AcpSessionId),
+            milliseconds: 5000));
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Global_keyring_named_retry_after_a_keychain_switch_reuses_the_child()
+    {
+        using var run = new Run(withAgy: true);
+        var acp = AppHost.Get<FakeAcpSessionFactory>();
+        acp.ConfigureNext = session => session.PromptHandler = async (_, _, _, token) =>
+        {
+            await Task.Delay(Timeout.Infinite, token);
+            return new Octopus.Acp.Protocol.AcpPromptResult { StopReason = "cancelled" };
+        };
+        var first = Body(await run.Call("gui", "agy", account: "personal"));
+        Assert.Equal("personal", (string?)first["account_id"]);
+        var child = run.Projects.FindItem((string)first["session_id"]!)!;
+        Assert.True(Frames.Until(() => acp.Created.Count > 0, milliseconds: 5000));
+        Assert.True(Frames.Until(
+            () => !string.IsNullOrEmpty(run.Projects.FindItem(child.Id)?.AcpSessionId),
+            milliseconds: 5000));
+
+        // Another tab switched the machine-wide keychain after this child started. The running child still holds the
+        // credential it launched with, so a named retry must dedup against it instead of failing the active-keychain
+        // check that applies only to a prospective new launch.
+        AppHost.Get<IAccountStore>().Update(doc => doc.ActiveGlobalAccounts["agy"] = "work");
+
+        var retryResult = await run.Call("gui", "agy", account: "personal");
+        var retryText = (string)retryResult["content"]![0]!["text"]!;
+        Assert.True(retryResult["isError"] is null, retryText);
+        var retry = JsonNode.Parse(retryText)!.AsObject();
+
+        Assert.True((bool?)retry["deduplicated"], retryText);
+        Assert.Equal(child.Id, (string?)retry["session_id"]);
+        Assert.Equal("personal", (string?)retry["account_id"]);
+        Assert.Equal("Personal", (string?)retry["account_label"]);
+        Assert.Single(run.Coordinator.GetTasksForItem(run.Parent.Id));
     }
 
     private static async Task<string> RunCommand(string file, string dir, IEnumerable<string> argv, IReadOnlyDictionary<string, string>? env = null)
