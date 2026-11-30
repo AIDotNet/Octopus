@@ -151,6 +151,8 @@ internal sealed class CollabLedger : IDisposable
     private long _failedRetryVersion;
     private int _consecutivePersistFailures;
     private bool _disposed;
+    /// <summary>True while importing a document so restart recovery saturates instead of throwing or wrapping.</summary>
+    private bool _restoring;
     /// <summary>
     /// The store held a shape this build cannot round-trip (a newer version or unknown fields). Its bytes are never
     /// written: the timer, explicit flush and dirty disposal all leave the original file untouched.
@@ -221,12 +223,14 @@ internal sealed class CollabLedger : IDisposable
 
     public void Add(CollabTaskRecord task)
     {
+        EnsureSequenceCapacityLocked();
         Tasks[task.TaskId] = task;
         Touch(task);
     }
 
     public void Add(CollabThreadRecord thread)
     {
+        EnsureSequenceCapacityLocked();
         if (Threads.TryGetValue(thread.ThreadId, out var existing))
         {
             UnindexThreadLocked(existing);
@@ -453,6 +457,7 @@ internal sealed class CollabLedger : IDisposable
 
     public void SetTaskStatus(CollabTaskRecord task, CollabTaskStatus status, string? activity = null, string? result = null)
     {
+        EnsureSequenceCapacityLocked(allowSaturateInRestore: true);
         var wasFinished = task.IsFinished;
         task.Status = status;
         // The retirement handoff must outlive the cancellation it triggers: a successor terminal link may still
@@ -725,13 +730,15 @@ internal sealed class CollabLedger : IDisposable
     public long MarkThreadTurnSuperseded(string threadId)
     {
         if (string.IsNullOrWhiteSpace(threadId)) return 0;
-        var next = _threadTurnRevision.GetValueOrDefault(threadId) + 1;
+        var current = _threadTurnRevision.GetValueOrDefault(threadId);
+        var next = current == long.MaxValue ? long.MaxValue : current + 1;
         _threadTurnRevision[threadId] = next;
         return next;
     }
 
     public void SetThreadStatus(CollabThreadRecord thread, CollabThreadStatus status)
     {
+        EnsureSequenceCapacityLocked(allowSaturateInRestore: true);
         thread.Status = status;
         if (status is CollabThreadStatus.Cancelled or CollabThreadStatus.Interrupted)
         {
@@ -742,19 +749,43 @@ internal sealed class CollabLedger : IDisposable
 
     public void AppendMessage(CollabThreadRecord thread, CollabMessageRecord message)
     {
+        EnsureSequenceCapacityLocked();
         thread.Messages.Add(message);
         Touch(thread);
     }
 
+    /// <summary>
+    /// Verifies that the shared sequence counter has capacity for another positive sequence. Outside restore recovery,
+    /// throws before the caller mutates any ledger state so exhausted writes never wrap or leave partial updates.
+    /// </summary>
+    private void EnsureSequenceCapacityLocked(bool allowSaturateInRestore = false)
+    {
+        if (_eventSeq < long.MaxValue) return;
+        if (allowSaturateInRestore && _restoring) return;
+        throw new InvalidOperationException(
+            "The collaboration ledger sequence is exhausted; no further event or mutation can be recorded.");
+    }
+
+    /// <summary>
+    /// Allocates the next shared monotonic sequence. Outside restore recovery, refuses at <see cref="long.MaxValue"/>;
+    /// during restore cancellation/interruption, saturates at <see cref="long.MaxValue"/> so recovery never wraps or
+    /// rewinds the persisted high-water mark.
+    /// </summary>
+    private long AllocateSequenceLocked(bool allowSaturateInRestore = false)
+    {
+        EnsureSequenceCapacityLocked(allowSaturateInRestore);
+        return _eventSeq == long.MaxValue ? long.MaxValue : ++_eventSeq;
+    }
+
     public void Touch(CollabTaskRecord task)
     {
-        task.UpdatedSeq = ++_eventSeq;
+        task.UpdatedSeq = AllocateSequenceLocked(allowSaturateInRestore: true);
         _dirtyVersion++;
     }
 
     public void Touch(CollabThreadRecord thread)
     {
-        thread.UpdatedSeq = ++_eventSeq;
+        thread.UpdatedSeq = AllocateSequenceLocked(allowSaturateInRestore: true);
         thread.UpdatedAt = DateTimeOffset.UtcNow;
         _dirtyVersion++;
     }
@@ -833,11 +864,7 @@ internal sealed class CollabLedger : IDisposable
             }
         }
 
-        if (_eventSeq == long.MaxValue)
-        {
-            throw new InvalidOperationException("The collaboration inbox sequence is exhausted; no further event can be appended.");
-        }
-        var seq = ++_eventSeq;
+        var seq = AllocateSequenceLocked();
         var created = new CollabInboxEvent(
             $"evt_{seq}_{Guid.NewGuid().ToString("N")[..4]}",
             seq,
@@ -1760,7 +1787,7 @@ internal sealed class CollabLedger : IDisposable
             lock (Gate) { _preserveStoreDocument = true; }
             return;
         }
-        if (!HasAssignableEventSequences(doc.Inbox))
+        if (!TryComputeMaxEventSequence(doc.Inbox, out var maxEventSeq))
         {
             // Two events tied at long.MaxValue cannot both keep a positive paging cursor and be made distinct.
             lock (Gate) { _preserveStoreDocument = true; }
@@ -1771,7 +1798,15 @@ internal sealed class CollabLedger : IDisposable
         lock (Gate)
         {
             if (_preserveStoreDocument) return;
-            FromDocument(doc);
+            _restoring = true;
+            try
+            {
+                FromDocument(doc, maxEventSeq);
+            }
+            finally
+            {
+                _restoring = false;
+            }
             PruneInboxIfOversizedLocked();
             recovered = MarkUnconfirmedDispatchesAmbiguous();
         }
@@ -1819,7 +1854,7 @@ internal sealed class CollabLedger : IDisposable
     /// </summary>
     private static bool HasSafeValues(JsonElement root)
     {
-        if (root.TryGetProperty("tasks", out var tasks) && !EveryObjectHasStrings(tasks, "task_id", "caller", "target", "agent", "goal"))
+        if (root.TryGetProperty("tasks", out var tasks) && !EveryObjectHasStrings(tasks, "task_id", "caller", "target", "agent"))
         {
             return false;
         }
@@ -1890,8 +1925,9 @@ internal sealed class CollabLedger : IDisposable
     /// shifting; if the last positive sequence is already <see cref="long.MaxValue"/> there is no honest value
     /// left for another event, so the document is preserved instead of applying a wrapped sequence.
     /// </summary>
-    private static bool HasAssignableEventSequences(IReadOnlyList<CollabEventDocument>? events)
+    private static bool TryComputeMaxEventSequence(IReadOnlyList<CollabEventDocument>? events, out long maxSeq)
     {
+        maxSeq = 0;
         if (events is null) return true;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var sequences = new List<(long Seq, string EventId)>();
@@ -1912,6 +1948,7 @@ internal sealed class CollabLedger : IDisposable
             if (assigned == long.MaxValue) return false;
             assigned = Math.Max(seq, assigned + 1);
         }
+        maxSeq = assigned;
         return true;
     }
 
@@ -2136,10 +2173,26 @@ internal sealed class CollabLedger : IDisposable
         };
     }
 
-    private void FromDocument(CollabLedgerDocument doc)
+    private void FromDocument(CollabLedgerDocument doc, long maxEventSeq)
     {
         _idSeq = Math.Max(_idSeq, doc.IdSeq);
-        _eventSeq = Math.Max(_eventSeq, doc.EventSeq);
+        var highWater = Math.Max(doc.EventSeq, maxEventSeq);
+        foreach (var task in doc.Tasks)
+        {
+            highWater = Math.Max(highWater, task.Seq);
+        }
+        foreach (var thread in doc.Threads)
+        {
+            highWater = Math.Max(highWater, thread.Seq);
+        }
+        foreach (var entries in doc.Seen.Values)
+        {
+            foreach (var seq in entries.Values)
+            {
+                highWater = Math.Max(highWater, seq);
+            }
+        }
+        _eventSeq = Math.Max(_eventSeq, highWater);
 
         foreach (var t in doc.Tasks)
         {
@@ -2151,7 +2204,7 @@ internal sealed class CollabLedger : IDisposable
                 TargetItemId = t.Target,
                 TargetAgentId = t.Agent,
                 Title = t.Title ?? t.TaskId,
-                Goal = t.Goal,
+                Goal = t.Goal ?? "",
                 Isolation = CollabCoordinator.ParseIsolation(t.Isolation) ?? CollabIsolationMode.Shared,
                 WorktreeBranch = t.WorktreeBranch,
                 WorktreePath = t.WorktreePath,
