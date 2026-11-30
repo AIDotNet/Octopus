@@ -91,7 +91,18 @@ public sealed class UsageModule : IPluginApiModule
                     if (!string.IsNullOrWhiteSpace(k)) perAgent[k] = ReadDouble(v);
                 }
             }
-            _budgetGuard.ReportSpend(new UsageSpendSnapshot(today, week, month, perAgent, UpdatedAt: DateTimeOffset.UtcNow));
+            // Keys are working directories (a project root, a branch workspace or any other path); "?" is spend with no
+            // directory at all. The guard normalizes them to canonical project keys.
+            Dictionary<string, double>? perProject = null;
+            if (call["perProjectToday"] is JsonObject projectObj)
+            {
+                perProject = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                foreach (var (k, v) in projectObj)
+                {
+                    if (!string.IsNullOrWhiteSpace(k)) perProject[k] = ReadDouble(v);
+                }
+            }
+            _budgetGuard.ReportSpend(new UsageSpendSnapshot(today, week, month, perAgent, perProject, UpdatedAt: DateTimeOffset.UtcNow));
         });
     }
 

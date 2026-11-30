@@ -108,4 +108,115 @@ public sealed class UsageBudgetGuardTests
         guard.ClearSpikeAlert();
         Assert.Null(guard.CurrentStatus.SpikeAlert);
     }
+
+    [Fact]
+    public void Issue101_PerProjectLimit_TripsTargetedAndAnyProjectChecks()
+    {
+        var now = new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero);
+        var guard = new UsageBudgetGuard(
+            new UsageBudgetSettings
+            {
+                Enabled = true,
+                Action = UsageBudgetActions.PauseAllAgents,
+                PerProjectDailyLimits = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["/repo/app"] = 2.0,
+                },
+            },
+            clock: () => now);
+
+        guard.ReportSpend(new UsageSpendSnapshot(
+            TodayUsd: 4.0,
+            WeekUsd: 8.0,
+            MonthUsd: 12.0,
+            PerProjectTodayUsd: new Dictionary<string, double> { ["/repo/app"] = 2.5, ["/repo/other"] = 1.0 }));
+
+        // Global status trips on the project over its limit, and a launch in that project is blocked while another is not.
+        var status = guard.CurrentStatus;
+        Assert.True(status.IsTripped);
+        Assert.Equal("project", status.Scope);
+        Assert.Equal("/repo/app", status.ScopeKey);
+        Assert.False(guard.CheckLaunch("claude", projectPath: "/repo/app").Allowed);
+        Assert.True(guard.CheckLaunch("claude", projectPath: "/repo/other").Allowed);
+    }
+
+    [Fact]
+    public void Issue101_PerProjectSpend_ResolverMergesWorkspaceAndSubdirKeys()
+    {
+        var now = new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero);
+        // Resolver mimics ProjectService.ProjectKeyOf: subdirectories and branch workspaces of a project key under its root.
+        var guard = new UsageBudgetGuard(
+            new UsageBudgetSettings
+            {
+                Enabled = true,
+                Action = UsageBudgetActions.PauseAllAgents,
+                PerProjectDailyLimits = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["/repo/app"] = 3.0,
+                },
+            },
+            clock: () => now,
+            projectKeyResolver: dir => dir is not null
+                && (dir.Equals("/repo/app", StringComparison.OrdinalIgnoreCase)
+                    || dir.StartsWith("/repo/app/", StringComparison.OrdinalIgnoreCase))
+                ? "/repo/app"
+                : dir);
+
+        guard.ReportSpend(new UsageSpendSnapshot(
+            TodayUsd: 4.0,
+            WeekUsd: 8.0,
+            MonthUsd: 12.0,
+            PerProjectTodayUsd: new Dictionary<string, double>
+            {
+                ["/repo/app/sub"] = 1.5,
+                ["/repo/app-worktrees/feature"] = 1.2,
+                ["/repo/app"] = 0.6,
+            }));
+
+        // The subdirectory row merges into /repo/app (1.5 + 0.6 = 2.1 < 3.0, no trip); the sibling worktree directory
+        // does not start with "/repo/app/" so it stays a key of its own.
+        var spend = guard.CurrentSpend.PerProjectTodayUsd;
+        Assert.NotNull(spend);
+        Assert.Equal(2.1, spend["/repo/app"], 5);
+        Assert.Equal(1.2, spend["/repo/app-worktrees/feature"], 5);
+        Assert.False(guard.CurrentStatus.IsTripped);
+
+        // A launch anywhere under the project resolves to the project key.
+        guard.ReportSpend(new UsageSpendSnapshot(
+            TodayUsd: 5.0,
+            WeekUsd: 9.0,
+            MonthUsd: 13.0,
+            PerProjectTodayUsd: new Dictionary<string, double> { ["/repo/app/deep/dir"] = 3.5 }));
+        Assert.False(guard.CheckLaunch("claude", projectPath: "/repo/app/inner").Allowed);
+        Assert.True(guard.CheckLaunch("claude", projectPath: "/repo/app-worktrees/feature").Allowed);
+    }
+
+    [Fact]
+    public void Issue101_UnknownProjectBucket_CanCarryItsOwnLimit()
+    {
+        var now = new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero);
+        var guard = new UsageBudgetGuard(
+            new UsageBudgetSettings
+            {
+                Enabled = true,
+                Action = UsageBudgetActions.PauseAllAgents,
+                PerProjectDailyLimits = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["?"] = 1.0,
+                },
+            },
+            clock: () => now);
+
+        // Spend recorded with no working directory lands in the "?" bucket and trips its own limit.
+        guard.ReportSpend(new UsageSpendSnapshot(
+            TodayUsd: 1.5,
+            WeekUsd: 2.0,
+            MonthUsd: 3.0,
+            PerProjectTodayUsd: new Dictionary<string, double> { ["?"] = 1.5 }));
+
+        Assert.True(guard.CurrentStatus.IsTripped);
+        Assert.Equal("project", guard.CurrentStatus.Scope);
+        Assert.Equal("?", guard.CurrentStatus.ScopeKey);
+        Assert.False(guard.CheckLaunch("claude").Allowed);
+    }
 }

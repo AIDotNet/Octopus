@@ -87,5 +87,27 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
         </StackPanel>
+
+        <StackPanel Spacing="6">
+            <TextBlock Classes="group" Text="{Binding PerProjectHeading}" />
+            <ItemsControl ItemsSource="{Binding ProjectLimits}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ProjectBudgetLimitRow">
+                        <Grid ColumnDefinitions="*,Auto,140" Margin="0,3">
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding DisplayName}" />
+                                <TextBlock Classes="hint mono" Text="{Binding Detail}"
+                                           IsVisible="{Binding Detail, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                            </StackPanel>
+                            <TextBlock Grid.Column="1" Classes="hint" Text="{Binding TodayText}"
+                                       VerticalAlignment="Center" Margin="12,0" />
+                            <arc:Input Grid.Column="2" Size="Small" IsLabelVisible="False"
+                                       Placeholder="不限 / Unlimited"
+                                       Text="{Binding LimitText, Mode=TwoWay}" />
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
     </StackPanel>
 </UserControl>
