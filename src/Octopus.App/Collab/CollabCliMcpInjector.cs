@@ -159,18 +159,19 @@ public sealed class CollabCliMcpInjector(
             map[leaseId] = new TrackedLease(generation, artifactPath);
         }
 
-        if (artifactPath is not null)
+        string? removedReplacedPath = null;
+        if (replacedArtifactPath is not null && DeleteArtifact(replacedArtifactPath))
         {
-            RecordArtifactOwnership(artifactPath, item.Id, replacedArtifactPath);
-        }
-        else if (replacedArtifactPath is not null)
-        {
-            RemoveArtifactOwnership(replacedArtifactPath, item.Id);
+            removedReplacedPath = replacedArtifactPath;
         }
 
-        if (replacedArtifactPath is not null)
+        if (artifactPath is not null)
         {
-            DeleteArtifact(replacedArtifactPath);
+            RecordArtifactOwnership(artifactPath, item.Id, removedReplacedPath);
+        }
+        else if (removedReplacedPath is not null)
+        {
+            RemoveArtifactOwnership(removedReplacedPath, item.Id);
         }
 
         var env = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -224,6 +225,20 @@ public sealed class CollabCliMcpInjector(
         return capability;
     }
 
+    /// <summary>True when attaching this route is gated by a minimum version and therefore needs launch-time binary attestation.</summary>
+    internal bool RequiresVersionEvidence(AgentDefinition definition)
+    {
+        var capability = definition.CliMcp ?? catalog.FindBuiltIn(definition.Id)?.CliMcp;
+        if (capability is null
+            || !AgentCliMcpModes.IsSupported(capability.Mode)
+            || string.IsNullOrWhiteSpace(capability.MinVersion))
+        {
+            return false;
+        }
+        return definition.CliMcp is not null
+            || (!definition.HasMalformedDetection && definition.Detect?.Executables is { Count: > 0 });
+    }
+
     internal void ReleaseLease(string itemId, string? leaseId, long? expectedGeneration = null)
     {
         if (string.IsNullOrWhiteSpace(itemId) || string.IsNullOrWhiteSpace(leaseId)) return;
@@ -251,9 +266,8 @@ public sealed class CollabCliMcpInjector(
         if (shouldRevoke)
         {
             server.RevokeLease(itemId, leaseId, expectedGeneration);
-            if (!string.IsNullOrWhiteSpace(artifactPath))
+            if (!string.IsNullOrWhiteSpace(artifactPath) && DeleteArtifact(artifactPath))
             {
-                DeleteArtifact(artifactPath);
                 RemoveArtifactOwnership(artifactPath, itemId);
             }
         }
@@ -279,13 +293,17 @@ public sealed class CollabCliMcpInjector(
             }
         }
         server.RevokeToken(itemId);
+        List<string> deletedPaths = [];
         foreach (var path in pathsToDelete)
         {
-            DeleteArtifact(path);
+            if (DeleteArtifact(path))
+            {
+                deletedPaths.Add(path);
+            }
         }
-        if (pathsToDelete.Count > 0)
+        if (deletedPaths.Count > 0)
         {
-            RemoveArtifactsOwnership(pathsToDelete, itemId);
+            RemoveArtifactsOwnership(deletedPaths, itemId);
         }
         DeleteConfigFile(itemId, RegisteredItems());
     }
@@ -338,9 +356,8 @@ public sealed class CollabCliMcpInjector(
         foreach (var (itemId, leaseId, generation, path) in snapshot)
         {
             server.RevokeLease(itemId, leaseId, generation);
-            if (!string.IsNullOrWhiteSpace(path))
+            if (!string.IsNullOrWhiteSpace(path) && DeleteArtifact(path))
             {
-                DeleteArtifact(path);
                 RemoveArtifactOwnership(path, itemId);
             }
         }
@@ -551,7 +568,10 @@ public sealed class CollabCliMcpInjector(
         List<string> ownedByItem = [];
         lock (_ownershipFileGate)
         {
-            var records = ReadOwnershipRecordsLocked();
+            if (!TryReadOwnershipRecordsLocked(out var records))
+            {
+                return ownedByOther;
+            }
             foreach (var (fileName, owner) in records)
             {
                 if (string.Equals(owner, itemId, StringComparison.Ordinal))
@@ -577,15 +597,22 @@ public sealed class CollabCliMcpInjector(
             {
                 continue;
             }
-            DeleteArtifact(Path.Combine(dir, fileName));
-            removedNames.Add(fileName);
+            // Only remove ownership attribution after deletion succeeds or the artifact is confirmed absent;
+            // temporary I/O or permission failures retain the marker so a later cleanup or restart can retry.
+            if (DeleteArtifact(Path.Combine(dir, fileName)))
+            {
+                removedNames.Add(fileName);
+            }
         }
 
         if (removedNames.Count > 0)
         {
             lock (_ownershipFileGate)
             {
-                var records = ReadOwnershipRecordsLocked();
+                if (!TryReadOwnershipRecordsLocked(out var records))
+                {
+                    return ownedByOther;
+                }
                 var changed = false;
                 foreach (var fileName in removedNames)
                 {
@@ -617,7 +644,10 @@ public sealed class CollabCliMcpInjector(
         var replacedName = replacedArtifactPath is not null ? Path.GetFileName(replacedArtifactPath) : null;
         lock (_ownershipFileGate)
         {
-            var records = ReadOwnershipRecordsLocked();
+            if (!TryReadOwnershipRecordsLocked(out var records))
+            {
+                return;
+            }
             if (replacedName is not null
                 && !string.Equals(replacedName, fileName, StringComparison.Ordinal)
                 && records.TryGetValue(replacedName, out var previousOwner)
@@ -639,7 +669,10 @@ public sealed class CollabCliMcpInjector(
         }
         lock (_ownershipFileGate)
         {
-            var records = ReadOwnershipRecordsLocked();
+            if (!TryReadOwnershipRecordsLocked(out var records))
+            {
+                return;
+            }
             if (records.TryGetValue(fileName, out var owner)
                 && string.Equals(owner, expectedOwner, StringComparison.Ordinal))
             {
@@ -653,7 +686,10 @@ public sealed class CollabCliMcpInjector(
     {
         lock (_ownershipFileGate)
         {
-            var records = ReadOwnershipRecordsLocked();
+            if (!TryReadOwnershipRecordsLocked(out var records))
+            {
+                return;
+            }
             var changed = false;
             foreach (var artifactPath in artifactPaths)
             {
@@ -673,14 +709,22 @@ public sealed class CollabCliMcpInjector(
         }
     }
 
-    private Dictionary<string, string> ReadOwnershipRecordsLocked()
+    /// <summary>
+    /// Reads the explicit ownership index. Returns false when the index exists but cannot be read or parsed (e.g.
+    /// permission denial, symlink, directory, or malformed JSON), so callers never overwrite or drop retained entries.
+    /// </summary>
+    private bool TryReadOwnershipRecordsLocked(out Dictionary<string, string> records)
     {
-        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        records = new Dictionary<string, string>(StringComparer.Ordinal);
         var cacheDir = paths.CacheDirectory;
         var ownersPath = OwnershipFilePath();
-        if (IsSymlinkOrReparsePoint(cacheDir) || IsSymlinkOrReparsePoint(ownersPath) || !File.Exists(ownersPath))
+        if (IsSymlinkOrReparsePoint(cacheDir) || IsSymlinkOrReparsePoint(ownersPath) || Directory.Exists(ownersPath))
         {
-            return result;
+            return false;
+        }
+        if (IsConfirmedAbsent(ownersPath))
+        {
+            return true;
         }
         try
         {
@@ -690,7 +734,7 @@ public sealed class CollabCliMcpInjector(
                 || !root.TryGetProperty("owners", out var owners)
                 || owners.ValueKind != JsonValueKind.Object)
             {
-                return result;
+                return false;
             }
             foreach (var entry in owners.EnumerateObject())
             {
@@ -698,14 +742,15 @@ public sealed class CollabCliMcpInjector(
                     && IsSafeArtifactFileName(entry.Name)
                     && entry.Value.GetString() is { Length: > 0 } ownerId)
                 {
-                    result[entry.Name] = ownerId;
+                    records[entry.Name] = ownerId;
                 }
             }
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
+            return false;
         }
-        return result;
     }
 
     private void WriteOwnershipRecordsLocked(Dictionary<string, string> records)
@@ -962,12 +1007,17 @@ public sealed class CollabCliMcpInjector(
         }
     }
 
-    private void DeleteArtifact(string path)
+    /// <summary>
+    /// Deletes an artifact (unlinking symlinks/reparse points without touching targets) and returns true only when
+    /// deletion succeeds or the path is confirmed absent. Permission or I/O failures return false so ownership
+    /// markers remain intact for later retry.
+    /// </summary>
+    private bool DeleteArtifact(string path)
     {
         try
         {
             var dir = Path.Combine(paths.CacheDirectory, FolderName);
-            if (IsSymlinkOrReparsePoint(dir)) return;
+            if (IsSymlinkOrReparsePoint(dir)) return false;
             if (IsSymlinkOrReparsePoint(path))
             {
                 // Delete the link itself, never the target. Windows directory symlinks and NTFS junctions reject
@@ -989,9 +1039,36 @@ public sealed class CollabCliMcpInjector(
             {
                 File.Delete(path);
             }
+            return IsConfirmedAbsent(path);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            return false;
+        }
+    }
+
+    private static bool IsConfirmedAbsent(string path)
+    {
+        try
+        {
+            if (new FileInfo(path).LinkTarget is not null)
+            {
+                return false;
+            }
+            _ = File.GetAttributes(path);
+            return false;
+        }
+        catch (FileNotFoundException)
+        {
+            return true;
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 

@@ -187,28 +187,6 @@ public sealed class CollabCliMcpVersionClosureTests
             var project = projects.AddProject(root);
 
             UseInstallation(scanner, id, known, "2.5.0");
-            UseProfile(settings, id, null);
-            var shadowed = NewItem(projects, project, id);
-            shadowed.Launch!.Env = new Dictionary<string, string>
-            {
-                ["PATH"] = shimDirectory + Path.PathSeparator + knownDirectory,
-            };
-            using (var launch = launcher.PlanLaunch(project, shadowed, allowResume: false, leaseId: "paths-shadowed"))
-            {
-                Assert.Null(launch.Lease);
-                Assert.False(launch.Spec.Environment.ContainsKey(CollabMcpServer.TokenEnvVariable));
-            }
-
-            var scannedOnly = NewItem(projects, project, id);
-            scannedOnly.Launch!.Env = new Dictionary<string, string> { ["PATH"] = knownDirectory };
-            using (var launch = launcher.PlanLaunch(project, scannedOnly, allowResume: false, leaseId: "paths-scanned"))
-            {
-                // A bare default command goes through the user's shell startup, so its final binary cannot be proved
-                // without running startup twice or overriding selection: a version-gated route fails closed.
-                Assert.Null(launch.Lease);
-                Assert.False(launch.Spec.Environment.ContainsKey(CollabMcpServer.TokenEnvVariable));
-            }
-
             UseProfile(settings, id, known);
             var explicitAbsolute = NewItem(projects, project, id);
             using (var launch = launcher.PlanLaunch(project, explicitAbsolute, allowResume: false, leaseId: "paths-absolute"))
@@ -217,15 +195,21 @@ public sealed class CollabCliMcpVersionClosureTests
                 Assert.True(launch.Spec.Environment.ContainsKey(CollabMcpServer.TokenEnvVariable));
             }
 
-            UseProfile(settings, id, "closure-bare");
-            var bare = NewItem(projects, project, id);
-            bare.Launch!.Env = new Dictionary<string, string>
+            // On POSIX, a bare version-gated command uses conditional post-startup attestation inside the single
+            // login shell; when the shell is not POSIX (or on Windows), it falls back conservatively to detached.
+            if (!OperatingSystem.IsWindows())
             {
-                ["PATH"] = shimDirectory + Path.PathSeparator + knownDirectory,
-            };
-            using (var launch = launcher.PlanLaunch(project, bare, allowResume: false, leaseId: "paths-bare"))
-            {
-                Assert.Null(launch.Lease);
+                settings.Current.Terminal.Shell = "/bin/bash";
+                UseProfile(settings, id, "closure-bare");
+                var bare = NewItem(projects, project, id);
+                using (var launch = launcher.PlanLaunch(project, bare, allowResume: false, leaseId: "paths-bare-cond"))
+                {
+                    Assert.NotNull(launch.Lease);
+                    var cmd = launch.Spec.Arguments[^1];
+                    Assert.Contains("-ef", cmd, StringComparison.Ordinal);
+                    Assert.Contains("unset _oct_p OCTOPUS_COLLAB_URL OCTOPUS_COLLAB_TOKEN OCTOPUS_ITEM_ID;", cmd, StringComparison.Ordinal);
+                    Assert.DoesNotContain(launch.Spec.Environment[CollabMcpServer.TokenEnvVariable], cmd, StringComparison.Ordinal);
+                }
             }
 
             var scannerDirectory = Path.Combine(root, "scanner-cwd");
@@ -256,13 +240,17 @@ public sealed class CollabCliMcpVersionClosureTests
     }
 
     [AvaloniaTheory, FreshApp]
+    [InlineData("stable-default")]
     [InlineData("stable-gated")]
     [InlineData("disabled")]
     [InlineData("different-env")]
     [InlineData("different-tty")]
+    [InlineData("alias-target")]
+    [InlineData("function-target")]
     [InlineData("absolute-gated")]
+    [InlineData("relative-gated")]
     [InlineData("no-floor")]
-    public async Task Gated_launch_runs_shell_startup_once_preserves_selected_binary_and_withholds_unproved_route(string scenario)
+    public async Task Gated_launch_runs_shell_startup_once_preserves_selected_binary_and_conditionally_attaches(string scenario)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -306,6 +294,7 @@ public sealed class CollabCliMcpVersionClosureTests
                 var dir = Directory.CreateDirectory(Path.Combine(root, folder)).FullName;
                 var file = Path.Combine(dir, id);
                 File.WriteAllText(file, "#!/bin/sh\n"
+                    + "printf '%s\\0' \"$@\" > \"$PR85_OUT/argv.bin\"\n"
                     + "printf '%s\\n' \"$0\" > \"$PR85_OUT/child.log\"\n"
                     + "if [ -n \"$OCTOPUS_COLLAB_TOKEN\" ] && [ -n \"$OCTOPUS_COLLAB_URL\" ]; then echo attached; else echo detached; fi >> \"$PR85_OUT/child.log\"\n");
                 File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -331,7 +320,15 @@ public sealed class CollabCliMcpVersionClosureTests
             {
                 startup += "if [ \"$tty\" = yes ]; then export PATH=\"$PR85_PREVIOUS:$PATH\"; fi\n";
             }
-            else if (scenario is "absolute-gated" or "no-floor")
+            else if (scenario == "alias-target")
+            {
+                startup += $"alias {id}=\"FOO=1 '{previous}'\"\n";
+            }
+            else if (scenario == "function-target")
+            {
+                startup += $"{id}() {{ printf 'fn\\n' > \"$PR85_OUT/fn.log\"; '{current}' \"$@\"; }}\n";
+            }
+            else if (scenario is "absolute-gated" or "relative-gated" or "no-floor")
             {
                 startup += "export PATH=\"$PR85_PREVIOUS:$PATH\"\n";
             }
@@ -340,7 +337,13 @@ public sealed class CollabCliMcpVersionClosureTests
             UseInstallation(scanner, id, current, "2.5.0");
             settings.Current.Agents.Profiles[id] = new AgentProfile
             {
-                Command = scenario == "absolute-gated" ? current : id,
+                Command = scenario switch
+                {
+                    "stable-default" => null,
+                    "absolute-gated" => current,
+                    "relative-gated" => "../current/" + id,
+                    _ => id,
+                },
                 Env = new Dictionary<string, string>
                 {
                     ["HOME"] = home,
@@ -353,21 +356,27 @@ public sealed class CollabCliMcpVersionClosureTests
 
             var project = projects.AddProject(cwd);
             var item = NewItem(projects, project, id);
-            var shouldAttach = scenario is "absolute-gated" or "no-floor";
-            var expectedExe = scenario is "different-env" or "different-tty" or "no-floor" ? previous : current;
+            var childShouldAttach = scenario is "stable-default" or "stable-gated" or "absolute-gated" or "relative-gated" or "no-floor";
+            var expectedExe = scenario is "different-env" or "different-tty" or "alias-target" or "no-floor" ? previous : current;
             string? token;
             using (var plan = launcher.PlanLaunch(project, item, allowResume: false, leaseId: "pty-" + scenario))
             {
                 // PlanLaunch must never execute the user's login startup script.
                 Assert.False(File.Exists(startupLog));
-                Assert.Equal(shouldAttach, plan.Lease is not null);
-                Assert.Equal(shouldAttach ? 1 : 0, server.GetActiveLeaseCount(item.Id));
-                Assert.Equal(shouldAttach, plan.Spec.Environment.ContainsKey(CollabMcpServer.TokenEnvVariable));
-                token = shouldAttach ? plan.Spec.Environment[CollabMcpServer.TokenEnvVariable] : null;
-                if (token is not null)
+                token = plan.Spec.Environment.TryGetValue(CollabMcpServer.TokenEnvVariable, out var t) ? t : null;
+                if (scenario == "disabled")
                 {
+                    Assert.Null(plan.Lease);
+                    Assert.Null(token);
+                    Assert.Equal(0, server.GetActiveLeaseCount(item.Id));
+                }
+                else
+                {
+                    Assert.NotNull(plan.Lease);
+                    Assert.NotNull(token);
                     Assert.True(server.TryAuthenticateBearer("Bearer " + token, out var owner));
                     Assert.Equal(item.Id, owner);
+                    Assert.DoesNotContain(plan.Spec.Arguments, arg => arg.Contains(token, StringComparison.Ordinal));
                 }
 
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -384,8 +393,20 @@ public sealed class CollabCliMcpVersionClosureTests
             var startupLines = File.ReadAllLines(startupLog);
             Assert.Single(startupLines);
             var childLines = File.ReadAllLines(Path.Combine(cwd, "child.log"));
-            Assert.Equal(expectedExe, childLines[0]);
-            Assert.Equal(shouldAttach ? "attached" : "detached", childLines[1]);
+            var actualExe = Path.GetFullPath(childLines[0], cwd);
+            Assert.Equal(expectedExe, actualExe);
+            Assert.Equal(childShouldAttach ? "attached" : "detached", childLines[1]);
+            var argv = File.ReadAllText(Path.Combine(cwd, "argv.bin")).Split('\0')[..^1];
+            Assert.Equal(Prompt, argv.Last());
+            Assert.Equal(childShouldAttach, argv.Contains("--mcp-config"));
+            if (token is not null)
+            {
+                Assert.DoesNotContain(argv, arg => arg.Contains(token, StringComparison.Ordinal));
+            }
+            if (scenario == "function-target")
+            {
+                Assert.True(File.Exists(Path.Combine(cwd, "fn.log")));
+            }
 
             var cache = Path.Combine(paths.CacheDirectory, "collab-mcp");
             Assert.False(Directory.Exists(cache) && Directory.EnumerateFileSystemEntries(cache).Any());
@@ -394,6 +415,99 @@ public sealed class CollabCliMcpVersionClosureTests
         {
             Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, previousForwarder);
             Environment.SetEnvironmentVariable(canary, previousCanary);
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("lease-disposal")]
+    [InlineData("restart-cleanup")]
+    [InlineData("unsearchable-dir")]
+    [InlineData("unreadable-index")]
+    public void Cleanup_retains_ownership_records_on_delete_and_read_permission_failures(string scenario)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        var paths = AppHost.Get<IAppPaths>();
+        var catalog = AppHost.Get<IAgentCatalog>();
+        var server = AppHost.Get<CollabMcpServer>();
+        var root = Directory.CreateTempSubdirectory("octopus-pr85-perm-").FullName;
+        var indexPath = Path.Combine(paths.CacheDirectory, "collab-mcp-owners.json");
+        try
+        {
+            Assert.True(server.Start());
+            var forwarder = WriteInert(root, "forwarder");
+            var claude = catalog.Find("claude")!;
+            var item = new ProjectItem { Id = "review-owner", Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "review-owner" };
+            using var writer = new CollabCliMcpInjector(server, paths, catalog);
+            var plan = writer.PlanLease(claude, item, forwarder, "claude", leaseId: "slot17");
+            Assert.NotNull(plan);
+            var artifact = plan!.Arguments[1];
+            var privateDir = Path.GetDirectoryName(artifact)!;
+            var token = plan.Environment[CollabMcpServer.TokenEnvVariable];
+            Assert.True(File.Exists(artifact));
+            Assert.True(File.Exists(indexPath));
+
+            using var restartedServer = new CollabMcpServer();
+            Assert.True(restartedServer.Start());
+            using var restarted = new CollabCliMcpInjector(restartedServer, paths, catalog);
+
+            var origDirMode = File.GetUnixFileMode(privateDir);
+            var origIndexMode = File.GetUnixFileMode(indexPath);
+            try
+            {
+                if (scenario == "unreadable-index")
+                {
+                    File.SetUnixFileMode(indexPath, UnixFileMode.None);
+                    // Attempting cleanup or a new plan while the index cannot be read must not wipe the index.
+                    restarted.CleanupItem("pair-slot17");
+                    restarted.CleanupItem(item.Id);
+                    Assert.True(File.Exists(artifact));
+                }
+                else
+                {
+                    var blockedMode = scenario == "unsearchable-dir"
+                        ? UnixFileMode.None
+                        : UnixFileMode.UserRead | UnixFileMode.UserExecute;
+                    if (scenario != "lease-disposal")
+                    {
+                        server.RevokeToken(item.Id);
+                    }
+                    File.SetUnixFileMode(privateDir, blockedMode);
+                    if (scenario == "lease-disposal")
+                    {
+                        plan.Lease!.Dispose();
+                    }
+                    else
+                    {
+                        restarted.CleanupItem(item.Id);
+                    }
+                }
+            }
+            finally
+            {
+                File.SetUnixFileMode(privateDir, origDirMode);
+                File.SetUnixFileMode(indexPath, origIndexMode);
+            }
+
+            if (scenario == "lease-disposal")
+            {
+                Assert.False(server.TryAuthenticateBearer("Bearer " + token, out _));
+            }
+            // Artifact stayed on disk and its ownership marker survived for retry.
+            Assert.True(File.Exists(artifact));
+            Assert.True(File.Exists(indexPath));
+            Assert.Contains("review-owner-slot17.json", File.ReadAllText(indexPath), StringComparison.Ordinal);
+
+            // Retry after permissions recover removes both the artifact and the now-empty ownership index.
+            restarted.CleanupItem(item.Id);
+            Assert.False(File.Exists(artifact));
+            Assert.False(File.Exists(indexPath));
+        }
+        finally
+        {
             try { Directory.Delete(root, recursive: true); } catch (IOException) { }
         }
     }

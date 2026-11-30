@@ -237,23 +237,43 @@ public sealed class ItemLaunchService(
         // simply starts as before.
         var signal = Attach(definition, item, cwd, command);
         CollabCliAttachment? collab = null;
+        string? conditionalExpectedExecutable = null;
         if (collabInjector is not null && current.Agents.Collab is { Enabled: true, EnableTerminalBridge: true })
         {
-            // The scanned version belongs to the file the scanner probed. Only an explicit path (absolute or
-            // child-cwd-relative) proves which file the terminal shell will run without running startup files a
-            // second time or overriding the user's shell selection. A bare command leaves the final binary
-            // unproved, so a version-gated route withholds its lease/config while routes without a floor keep
-            // attaching normally.
             var installation = scanner.Find(definition.Id);
-            var launchExecutable = AgentExecutables.IsBareName(command.Executable)
-                ? null
-                : AgentExecutables.ResolveLaunchExecutable(command.Executable, cwd, command.Environment);
-            var installedVersion = AgentExecutables.IsSameExecutable(installation?.Path, launchExecutable)
-                ? installation?.Version
-                : null;
-            collab = useLease
-                ? collabInjector.PlanLease(definition, item, ResolveForwarderPath(), command.Executable, installedVersion, leaseId)
-                : collabInjector.Plan(definition, item, ResolveForwarderPath(), command.Executable, installedVersion);
+            if (!collabInjector.RequiresVersionEvidence(definition))
+            {
+                collab = useLease
+                    ? collabInjector.PlanLease(definition, item, ResolveForwarderPath(), command.Executable, installedVersion: null, leaseId)
+                    : collabInjector.Plan(definition, item, ResolveForwarderPath(), command.Executable, installedVersion: null);
+            }
+            else if (!AgentExecutables.IsBareName(command.Executable))
+            {
+                // An explicit absolute or child-cwd-relative path resolves without running shell startup.
+                var launchExecutable = AgentExecutables.ResolveLaunchExecutable(command.Executable, cwd, command.Environment);
+                var installedVersion = AgentExecutables.IsSameExecutable(installation?.Path, launchExecutable)
+                    ? installation?.Version
+                    : null;
+                collab = useLease
+                    ? collabInjector.PlanLease(definition, item, ResolveForwarderPath(), command.Executable, installedVersion, leaseId)
+                    : collabInjector.Plan(definition, item, ResolveForwarderPath(), command.Executable, installedVersion);
+            }
+            else if (planner.SupportsConditionalAgentLaunch(current.Terminal.Shell)
+                && AgentExecutables.ResolveLaunchExecutable(installation?.Path, cwd, null) is { } expectedScannedPath
+                && !string.IsNullOrWhiteSpace(installation?.Version))
+            {
+                // A bare command goes through the user's interactive login shell, which may change PATH or define
+                // aliases/functions during startup. Keep startup single-run and defer the attach/detach decision to
+                // the final invocation point inside that same login shell, comparing the resolved external file by
+                // inode/device against the scanned binary.
+                collab = useLease
+                    ? collabInjector.PlanLease(definition, item, ResolveForwarderPath(), command.Executable, installation.Version, leaseId)
+                    : collabInjector.Plan(definition, item, ResolveForwarderPath(), command.Executable, installation.Version);
+                if (collab is not null)
+                {
+                    conditionalExpectedExecutable = expectedScannedPath;
+                }
+            }
         }
         var userMcp = current.Agents.McpServers.Count > 0 && appPaths is not null
             ? (mcpInjector ?? new Octopus.Agents.Mcp.McpConfigInjector()).PlanCliAttachment(
@@ -267,51 +287,74 @@ public sealed class ItemLaunchService(
             : null;
         try
         {
+            var baseArgs = new List<string>();
+            var baseEnv = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (signal is not null)
+            {
+                baseArgs.AddRange(signal.Arguments);
+                foreach (var (k, v) in signal.Environment) baseEnv[k] = v;
+            }
+            if (userMcp is not null)
+            {
+                baseArgs.AddRange(userMcp.Arguments);
+                foreach (var (k, v) in userMcp.Environment)
+                {
+                    if (k == "OPENCODE_CONFIG_CONTENT" && baseEnv.TryGetValue(k, out var existing))
+                    {
+                        baseEnv[k] = ProviderMaterializer.MergeOpenCodeConfigJson(existing, v);
+                    }
+                    else
+                    {
+                        baseEnv[k] = v;
+                    }
+                }
+            }
+            if (memoryAttachment is not null)
+            {
+                baseArgs.AddRange(memoryAttachment.Arguments);
+                foreach (var (k, v) in memoryAttachment.Environment)
+                {
+                    if (k == "OPENCODE_CONFIG_CONTENT" && baseEnv.TryGetValue(k, out var existing))
+                    {
+                        baseEnv[k] = ProviderMaterializer.MergeOpenCodeConfigJson(existing, v);
+                    }
+                    else
+                    {
+                        baseEnv[k] = v;
+                    }
+                }
+            }
+
+            if (conditionalExpectedExecutable is not null && collab is not null)
+            {
+                var detachedCommand = baseArgs.Count > 0 || baseEnv.Count > 0
+                    ? compiler.Compile(request with { Signals = new SignalAttachment(baseArgs, baseEnv) })
+                    : command;
+                var attachedArgs = new List<string>(baseArgs.Count + collab.Arguments.Count);
+                attachedArgs.AddRange(baseArgs);
+                attachedArgs.AddRange(collab.Arguments);
+                var attachedEnv = new Dictionary<string, string>(baseEnv, StringComparer.Ordinal);
+                foreach (var (k, v) in collab.Environment) attachedEnv[k] = v;
+                var attachedCommand = compiler.Compile(request with { Signals = new SignalAttachment(attachedArgs, attachedEnv) });
+
+                var conditionalSpec = planner.PlanConditionalAgent(
+                    UseSystemProxy(attachedCommand, current.Agents.UseSystemProxy),
+                    UseSystemProxy(detachedCommand, current.Agents.UseSystemProxy),
+                    conditionalExpectedExecutable,
+                    [.. collab.Environment.Keys],
+                    cwd,
+                    current.Terminal.Shell);
+                return new TerminalLaunch(conditionalSpec, useLease ? collab.Lease : null);
+            }
+
             if (signal is not null || collab is not null || userMcp is not null || memoryAttachment is not null)
             {
-                var mergedArgs = new List<string>();
-                var mergedEnv = new Dictionary<string, string>(StringComparer.Ordinal);
-                if (signal is not null)
-                {
-                    mergedArgs.AddRange(signal.Arguments);
-                    foreach (var (k, v) in signal.Environment) mergedEnv[k] = v;
-                }
-                if (userMcp is not null)
-                {
-                    mergedArgs.AddRange(userMcp.Arguments);
-                    foreach (var (k, v) in userMcp.Environment)
-                    {
-                        if (k == "OPENCODE_CONFIG_CONTENT" && mergedEnv.TryGetValue(k, out var existing))
-                        {
-                            mergedEnv[k] = ProviderMaterializer.MergeOpenCodeConfigJson(existing, v);
-                        }
-                        else
-                        {
-                            mergedEnv[k] = v;
-                        }
-                    }
-                }
-                if (memoryAttachment is not null)
-                {
-                    mergedArgs.AddRange(memoryAttachment.Arguments);
-                    foreach (var (k, v) in memoryAttachment.Environment)
-                    {
-                        if (k == "OPENCODE_CONFIG_CONTENT" && mergedEnv.TryGetValue(k, out var existing))
-                        {
-                            mergedEnv[k] = ProviderMaterializer.MergeOpenCodeConfigJson(existing, v);
-                        }
-                        else
-                        {
-                            mergedEnv[k] = v;
-                        }
-                    }
-                }
                 if (collab is not null)
                 {
-                    mergedArgs.AddRange(collab.Arguments);
-                    foreach (var (k, v) in collab.Environment) mergedEnv[k] = v;
+                    baseArgs.AddRange(collab.Arguments);
+                    foreach (var (k, v) in collab.Environment) baseEnv[k] = v;
                 }
-                command = compiler.Compile(request with { Signals = new SignalAttachment(mergedArgs, mergedEnv) });
+                command = compiler.Compile(request with { Signals = new SignalAttachment(baseArgs, baseEnv) });
             }
             var spec = planner.PlanAgent(UseSystemProxy(command, current.Agents.UseSystemProxy), cwd, current.Terminal.Shell);
             return new TerminalLaunch(spec, useLease ? collab?.Lease : null);
