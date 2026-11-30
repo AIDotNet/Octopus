@@ -1198,6 +1198,162 @@ public sealed class CollabAccountColdLaunchTests
         Assert.Single(run.Coordinator.GetTasksForItem(run.Parent.Id));
     }
 
+    [AvaloniaFact, FreshApp]
+    public async Task Explicit_terminal_default_restores_home_after_real_startup()
+    {
+        if (!File.Exists("/bin/zsh"))
+        {
+            return;
+        }
+        var fixture = Directory.CreateTempSubdirectory("pr90-startup-home-").FullName;
+        var previousZdot = Environment.GetEnvironmentVariable("ZDOTDIR");
+        try
+        {
+            string Dir(string parent, string name) => Directory.CreateDirectory(Path.Combine(parent, name)).FullName;
+            var selectedHome = Dir(fixture, "selected-home");
+            var otherHome = Dir(fixture, "other-home");
+            var selectedConfig = Dir(selectedHome, ".claude");
+            var otherConfig = Dir(otherHome, ".claude");
+            var zdot = Dir(fixture, "zsh");
+            File.WriteAllText(Path.Combine(selectedHome, ".claude.json"), "base-A");
+            File.WriteAllText(Path.Combine(otherHome, ".claude.json"), "base-B");
+            File.WriteAllText(Path.Combine(selectedConfig, ".claude.json"), "nested-A");
+            File.WriteAllText(Path.Combine(otherConfig, ".claude.json"), "nested-B");
+            File.WriteAllText(
+                Path.Combine(zdot, ".zshrc"),
+                "cd '" + otherHome + "'\nexport HOME='" + otherHome + "'\nexport CLAUDE_CONFIG_DIR='" + otherConfig + "'\n");
+
+            using var run = new Run();
+            AppHost.Get<ISettingsStore>().Update(s => s.Terminal.Shell = "/bin/zsh");
+            AppHost.Get<IAccountStore>().Update(doc =>
+            {
+                doc.Accounts.RemoveAll(a => a.AgentId == "claude" && !a.IsDefaultOrigin);
+                doc.Accounts.Single(a => a.AgentId == "claude" && a.IsDefaultOrigin).Directory = selectedConfig;
+            });
+            var definition = AppHost.Get<IAgentCatalog>().Find("claude")!;
+            definition.Accounts!.DefaultDir = selectedConfig;
+            run.Profile.DefaultAccountId = "default";
+            run.Profile.Env["HOME"] = selectedHome;
+            run.Profile.Env["ZDOTDIR"] = zdot;
+            var receiver = Path.Combine(run.Root, "startup-receiver");
+            File.WriteAllText(
+                receiver,
+                "#!/bin/sh\nif test \"${CLAUDE_CONFIG_DIR+x}\" = x; then presence=set; f=\"$CLAUDE_CONFIG_DIR/.claude.json\"; else presence=unset; f=\"$HOME/.claude.json\"; fi\nprintf '%s|' \"$presence\"; /bin/cat \"$f\"; printf '|%s' \"$PWD\"\n");
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(receiver, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+            run.Profile.Command = receiver;
+
+            var first = Body(await run.Call("terminal", "claude", account: "default"));
+            Assert.Equal("default", (string?)first["account_id"]);
+            var spec = AppHost.Get<FakeTerminalConnectionFactory>().Started.Last();
+            Assert.Equal(selectedHome, spec.Environment.GetValueOrDefault("HOME"));
+            Assert.False(spec.Environment.ContainsKey("CLAUDE_CONFIG_DIR"));
+            var marker = await RunCommand(spec.FileName, spec.WorkingDirectory!, spec.Arguments, spec.Environment);
+            Assert.Equal($"unset|base-A|{run.Project.Path}", marker);
+
+            var starts = AppHost.Get<FakeTerminalConnectionFactory>().Started.Count;
+            var retry = Body(await run.Call("terminal", "claude", account: "default"));
+            Assert.True((bool?)retry["deduplicated"]);
+            Assert.Equal(starts, AppHost.Get<FakeTerminalConnectionFactory>().Started.Count);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("ZDOTDIR", previousZdot);
+            Directory.Delete(fixture, recursive: true);
+        }
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("gui")]
+    [InlineData("terminal")]
+    public async Task Ordinary_sole_default_keeps_the_configured_auth_directory(string surface)
+    {
+        using var run = new Run();
+        AppHost.Get<IAccountStore>().Update(doc => doc.Accounts.RemoveAll(a => a.AgentId == "claude" && !a.IsDefaultOrigin));
+        var selectedHome = Directory.CreateDirectory(Path.Combine(run.Root, "ordinary-home")).FullName;
+        var configured = Directory.CreateDirectory(Path.Combine(run.Root, "ordinary-config")).FullName;
+        File.WriteAllText(Path.Combine(selectedHome, "marker"), "home");
+        File.WriteAllText(Path.Combine(configured, "marker"), "configured");
+        run.Profile.DefaultAccountId = "default";
+        run.Profile.Env["HOME"] = selectedHome;
+        run.Profile.Env["CLAUDE_CONFIG_DIR"] = configured;
+        var receiver = Path.Combine(run.Root, "ordinary-reader");
+        File.WriteAllText(
+            receiver,
+            "#!/bin/sh\nif test \"${CLAUDE_CONFIG_DIR+x}\" = x; then /bin/cat \"$CLAUDE_CONFIG_DIR/marker\"; else /bin/cat \"$HOME/marker\"; fi\n");
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(receiver, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        run.Profile.Command = receiver;
+
+        var item = new ProjectItem
+        {
+            Kind = ProjectItemKind.Agent,
+            AgentId = "claude",
+            Title = "Ordinary tab",
+            Surface = surface == "gui" ? AgentSurface.Gui : AgentSurface.Terminal,
+        };
+        run.Projects.AddItem(run.Project, item, activate: false);
+        var tab = AppHost.Get<ITabContentRegistry>().GetOrCreate(run.Project, item);
+        string marker;
+        if (surface == "gui")
+        {
+            await Assert.IsType<Octopus.App.AgentGui.AgentGuiTabViewModel>(tab.DataContext).ConnectAsync();
+            var plan = Assert.Single(AppHost.Get<FakeAcpSessionFactory>().Created).Plan;
+            marker = await RunCommand("/bin/sh", plan.WorkingDirectory, [receiver], plan.Environment);
+        }
+        else
+        {
+            Assert.IsType<Octopus.App.Terminals.TerminalTabView>(tab).EnsureStarted(startWhenHidden: true);
+            var spec = Assert.Single(AppHost.Get<FakeTerminalConnectionFactory>().Started);
+            marker = await RunCommand(spec.FileName, spec.WorkingDirectory!, spec.Arguments, spec.Environment);
+        }
+        Assert.Equal("configured", marker);
+        Assert.Empty(run.Coordinator.GetTasksForItem(run.Parent.Id));
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("gui")]
+    [InlineData("terminal")]
+    public async Task Explicit_default_home_refusal_redacts_paths_and_has_no_side_effects(string surface)
+    {
+        var fixture = Directory.CreateTempSubdirectory("pr90-home-error-").FullName;
+        try
+        {
+            var selectedHome = Directory.CreateDirectory(Path.Combine(fixture, "selected-home")).FullName;
+            var selectedConfig = Directory.CreateDirectory(Path.Combine(selectedHome, ".claude")).FullName;
+            var otherHome = Directory.CreateDirectory(Path.Combine(fixture, "other-home")).FullName;
+            using var run = new Run();
+            AppHost.Get<IAccountStore>().Update(doc =>
+            {
+                doc.Accounts.RemoveAll(a => a.AgentId == "claude" && !a.IsDefaultOrigin);
+                doc.Accounts.Single(a => a.AgentId == "claude" && a.IsDefaultOrigin).Directory = selectedConfig;
+            });
+            AppHost.Get<IAgentCatalog>().Find("claude")!.Accounts!.DefaultDir = selectedConfig;
+            run.Profile.DefaultAccountId = "default";
+            run.Profile.Env["HOME"] = otherHome;
+
+            var result = await run.Call(surface, "claude", account: "default");
+
+            Assert.True(Error(result));
+            var text = (string)result["content"]![0]!["text"]!;
+            Assert.Contains("home directory", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(selectedHome, text, StringComparison.Ordinal);
+            Assert.DoesNotContain(otherHome, text, StringComparison.Ordinal);
+            Assert.Empty(run.Coordinator.GetTasksForItem(run.Parent.Id));
+            Assert.Empty(run.Coordinator.GetThreadsForItem(run.Parent.Id));
+            Assert.Empty(AppHost.Get<FakeAcpSessionFactory>().Created);
+            Assert.Empty(AppHost.Get<FakeTerminalConnectionFactory>().Started);
+        }
+        finally
+        {
+            Directory.Delete(fixture, recursive: true);
+        }
+    }
+
     private static async Task<string> RunCommand(string file, string dir, IEnumerable<string> argv, IReadOnlyDictionary<string, string>? env = null)
     {
         var psi = new System.Diagnostics.ProcessStartInfo(file)

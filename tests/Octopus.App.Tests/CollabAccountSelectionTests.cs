@@ -37,6 +37,7 @@ public sealed class CollabAccountSelectionTests
         public string? LaunchedAccountDirectory { get; init; }
         public string? LaunchedAccountId { get; init; }
         public string? LaunchedBackendRef { get; init; }
+        public CollabLaunchEvidence? LaunchedEvidence { get; init; }
         public List<string> Prompts { get; } = [];
 
         public Task<bool> DeliverCollabPromptAsync(string promptText, string? threadId = null, string? taskId = null, CancellationToken cancellationToken = default)
@@ -335,6 +336,57 @@ public sealed class CollabAccountSelectionTests
         }
         Assert.True((bool?)Body(response)["reused_existing_session"]);
         Assert.Equal("personal", (string?)Body(response)["account_id"]);
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Warm_default_evidence_requires_the_account_home(bool matching)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = CreateFixture("octopus-c4-account-default-warm-");
+        var projects = AppHost.Get<IProjectService>();
+        var worker = new ProjectItem
+        {
+            Kind = ProjectItemKind.Agent,
+            AgentId = "claude",
+            Title = "Default worker",
+            Surface = AgentSurface.Gui,
+            Launch = new AgentLaunchOptions { AccountId = "default" },
+        };
+        projects.AddItem(fixture.Project, worker, activate: false);
+        var home = matching ? fixture.Root : Path.Combine(fixture.Root, "other-home");
+        fixture.Coordinator.RegisterGuiSession(new RecordingBridge(worker.Id, "claude", worker.Title, fixture.Project.Path)
+        {
+            LaunchedAccountId = "default",
+            LaunchedBackendRef = "account:default",
+            LaunchedEvidence = new CollabLaunchEvidence(
+                fixture.DefaultDir,
+                fixture.Project.Path,
+                "default",
+                "account:default",
+                home,
+                false),
+        });
+
+        var response = await fixture.Coordinator.CallToolAsync(
+            fixture.Parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = worker.Id, ["goal"] = "Use the running default session.", ["account"] = "default" },
+            ct);
+
+        if (!matching)
+        {
+            Assert.True(response["isError"]?.GetValue<bool>());
+            var text = response["content"]![0]!["text"]!.GetValue<string>();
+            Assert.Contains("home directory", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(home, text, StringComparison.Ordinal);
+            Assert.DoesNotContain(fixture.DefaultDir, text, StringComparison.Ordinal);
+            Assert.Empty(fixture.Coordinator.GetTasksForItem(fixture.Parent.Id));
+            return;
+        }
+        Assert.Null(response["isError"]);
+        Assert.True((bool?)Body(response)["reused_existing_session"]);
     }
 
     [AvaloniaTheory, FreshApp]
