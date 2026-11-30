@@ -1356,10 +1356,10 @@
 
         <!-- Compact Floating Dynamic Agent-Driven Composer -->
         <Border Grid.Row="3" Padding="{DynamicResource OctopusAgentGuiComposerMargin}" Background="{arc:ArcDesignTokenResource Background}">
-            <StackPanel MaxWidth="860" HorizontalAlignment="Stretch" Spacing="5">
+            <StackPanel MaxWidth="860" HorizontalAlignment="Stretch" Spacing="0">
                 <!-- Scheme A: Docked Live Activity Tray above composer (SubAgents, Background Bash & Workflow Tasks) -->
                 <common:SmoothCollapse IsExpanded="{Binding HasActivityTray}">
-                    <Border x:Name="ActivityTray" Classes="activityTray">
+                    <Border x:Name="ActivityTray" Classes="activityTray" Margin="0,5,0,0">
                         <StackPanel Spacing="0">
                             <!-- Tray Header -->
                             <Border Background="{arc:ArcDesignTokenResource SurfaceMuted}"
@@ -1832,6 +1832,7 @@
                 <!-- Docked queued prompts tray above composer -->
                 <common:SmoothCollapse IsExpanded="{Binding HasQueuedPrompts}">
                     <Border x:Name="QueuedPromptsTray"
+                            Margin="0,5,0,0"
                             Classes="queueTray"
                             Classes.paused="{Binding IsQueuePaused}">
                         <StackPanel Spacing="0">
@@ -2035,7 +2036,8 @@
                 <common:SmoothCollapse IsExpanded="{Binding IsCommandPopupOpen}" LazyData="{Binding}">
                     <common:SmoothCollapse.ContentTemplate>
                         <DataTemplate x:DataType="gui:AgentGuiTabViewModel">
-                            <Border Background="{arc:ArcDesignTokenResource Surface}"
+                            <Border Margin="0,5,0,0"
+                                    Background="{arc:ArcDesignTokenResource Surface}"
                                     BorderBrush="{arc:ArcDesignTokenResource Border}"
                                     BorderThickness="1"
                                     CornerRadius="8"
@@ -2070,7 +2072,8 @@
                 <common:SmoothCollapse IsExpanded="{Binding IsFilePopupOpen}" LazyData="{Binding}">
                     <common:SmoothCollapse.ContentTemplate>
                         <DataTemplate x:DataType="gui:AgentGuiTabViewModel">
-                            <Border Background="{arc:ArcDesignTokenResource Surface}"
+                            <Border Margin="0,5,0,0"
+                                    Background="{arc:ArcDesignTokenResource Surface}"
                                     BorderBrush="{arc:ArcDesignTokenResource Border}"
                                     BorderThickness="1"
                                     CornerRadius="8"
@@ -2111,7 +2114,7 @@
                 </common:SmoothCollapse>
 
                 <!-- Sleek Unified Floating Composer Card (frameless input + dynamic popover pills + optional theme border glow) -->
-                <Panel ClipToBounds="False">
+                <Panel ClipToBounds="False" Margin="0,5,0,0">
                 <appearance:ThemeGlassBackdrop CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
                                                BlurSigma="18"
                                                SheenOpacity="1.0" />
