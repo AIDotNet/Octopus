@@ -6517,6 +6517,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     public Task<bool> HasRunningChildAsync() => Task.FromResult(State == AgentGuiState.Working || HasRunningSubagents || HasRunningBackgroundShells);
 
+    /// <summary>
+    /// True once an ACP session was started and is still alive: connecting (attach/initialize in flight) or
+    /// connected — the agent is running, working, or waiting on the user. Lifecycle code treats this like a
+    /// running terminal session: an ephemeral sandbox must never reap the worktree out from under it.
+    /// </summary>
+    public bool HasLiveSession =>
+        HasStarted && !_disposed && (State == AgentGuiState.Connecting || _session?.IsConnected == true);
+
     public async Task CloseAsync()
     {
         StopLiveTickTimer();
