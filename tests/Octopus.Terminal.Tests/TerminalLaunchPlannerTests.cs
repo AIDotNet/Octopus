@@ -272,6 +272,50 @@ public class TerminalLaunchPlannerTests
     }
 
     [Fact]
+    public void PlanConditionalAgent_reserves_forced_protected_target_names_from_transfer_copies()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        const string forcedTarget = "OCTOPUS_PROTECTED_ENV_0";
+        var accountDirectory = Path.Combine(Path.GetTempPath(), "conditional forced protected account");
+        var planner = new TerminalLaunchPlanner(new FakeResolver(), new ShellCommandBuilder(), new FakeEnvironment());
+        var environment = new Dictionary<string, string>
+        {
+            ["ROUNDTRIP_TARGET"] = "synthetic ordinary value",
+        };
+        var attached = new AgentCommand(
+            "claude",
+            ["--mcp-config", "/tmp/attached.json"],
+            environment,
+            UnsetEnvironment: ["UNUSED_PROCESS_VARIABLE"],
+            ForceEnvironment: [forcedTarget],
+            ForceEnvironmentValues: new Dictionary<string, string> { [forcedTarget] = accountDirectory });
+        var detached = new AgentCommand(
+            "claude",
+            [],
+            environment,
+            UnsetEnvironment: ["UNUSED_PROCESS_VARIABLE"],
+            ForceEnvironment: [forcedTarget],
+            ForceEnvironmentValues: new Dictionary<string, string> { [forcedTarget] = accountDirectory });
+
+        var spec = planner.PlanConditionalAgent(attached, detached, "/tmp/scanned-claude", [], Path.GetTempPath());
+        var commandLine = spec.Arguments[^1];
+        var assignments = System.Text.RegularExpressions.Regex.Matches(
+            commandLine,
+            "export\\s+([A-Za-z_][A-Za-z0-9_]*)=\"\\$\\{(OCTOPUS_PROTECTED_ENV_[0-9]+)\\}\"");
+        var transferNames = assignments.Select(match => match.Groups[2].Value).ToList();
+        var forcedAssignment = assignments.Single(match => match.Groups[1].Value == forcedTarget);
+        var forcedTransferName = forcedAssignment.Groups[2].Value;
+
+        Assert.DoesNotContain(forcedTarget, transferNames);
+        Assert.True(spec.Environment.TryGetValue(forcedTransferName, out var forcedCopyValue));
+        Assert.Equal(accountDirectory, forcedCopyValue);
+        Assert.DoesNotContain(accountDirectory, string.Join('\0', spec.Arguments), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void PlanConditionalAgent_preserves_default_account_environment_and_evidence()
     {
         if (OperatingSystem.IsWindows())

@@ -66,6 +66,7 @@ public sealed class TerminalLaunchPlanner(
         var useProtectedEnvironmentReferences = protectShellEnvironmentValues && shell.Kind == ShellKind.Posix;
         var protectedShellSetEnv = useProtectedEnvironmentReferences ? new List<(string Name, string ValueVariable)>() : null;
         var protectedShellSetIndex = useProtectedEnvironmentReferences ? new Dictionary<string, int>(comparer) : null;
+        var reservedShellTargetNames = new HashSet<string>(command.ForceEnvironment ?? [], comparer);
         string? launchedAccountDirectory = null;
 
         var defaultAccountUnset = false;
@@ -85,10 +86,10 @@ public sealed class TerminalLaunchPlanner(
             defaultAccountHome = HomeOfDirectory(defaultDirectory);
         }
 
+        // Remove from the parent PTY environment AND unset/re-export inside the interactive login shell so ~/.zshrc
+        // or $PROFILE cannot re-inject API keys or overwrite the isolated account directory variable.
         if (unsets.Count > 0)
         {
-            // Remove from the parent PTY environment AND unset/re-export inside the interactive login shell so ~/.zshrc
-            // or $PROFILE cannot re-inject API keys or overwrite the isolated account directory variable.
             var filtered = new Dictionary<string, string>(comparer);
             foreach (var (k, v) in builtEnv) filtered[k] = v;
             foreach (var name in unsets)
@@ -101,6 +102,10 @@ public sealed class TerminalLaunchPlanner(
                 filtered.Remove(name);
             }
             builtEnv = filtered;
+        }
+        var environmentBeforeShellTransfers = new Dictionary<string, string>(builtEnv, comparer);
+        if (unsets.Count > 0)
+        {
             foreach (var (k, v) in FilterCommandLineSafeEnvironment(command.Environment))
             {
                 if (defaultAccountUnset && comparer.Equals(k, command.DefaultAccountEnvironment))
@@ -122,7 +127,7 @@ public sealed class TerminalLaunchPlanner(
                     continue;
                 }
                 string? value = null;
-                if (TryGetNonBlank(builtEnv, name, comparer, out var built))
+                if (TryGetNonBlank(environmentBeforeShellTransfers, name, comparer, out var built))
                 {
                     value = built;
                 }
@@ -187,7 +192,9 @@ public sealed class TerminalLaunchPlanner(
             {
                 valueVariable = ProtectedEnvironmentVariablePrefix + suffix.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 suffix++;
-            } while (builtEnv.ContainsKey(valueVariable) || unsets.Contains(valueVariable, comparer));
+            } while (builtEnv.ContainsKey(valueVariable)
+                || unsets.Contains(valueVariable, comparer)
+                || reservedShellTargetNames.Contains(valueVariable));
             builtEnv[valueVariable] = value;
             protectedShellSetIndex[name] = protectedShellSetEnv.Count;
             protectedShellSetEnv.Add((name, valueVariable));
