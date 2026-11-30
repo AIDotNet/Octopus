@@ -6,14 +6,14 @@ namespace Octopus.App.Tests;
 public sealed class LaunchPathIdentityTests
 {
     [Fact]
-    public void Trailing_space_or_dot_follows_the_platform_file_identity()
+    public void Trailing_space_is_literal_and_trailing_dot_is_normalized_on_windows()
     {
         var directory = Directory.CreateTempSubdirectory("octopus-path-identity-").FullName;
         try
         {
-            var windows = OperatingSystem.IsWindows();
-            Assert.Equal(windows, LaunchPathIdentity.Same(directory + " ", directory, directory));
-            Assert.Equal(windows, LaunchPathIdentity.Same(directory + ".", directory, directory));
+            // .NET's Windows file APIs preserve a trailing space as a literal name; trailing dots still normalize.
+            Assert.False(LaunchPathIdentity.Same(directory + " ", directory, directory));
+            Assert.Equal(OperatingSystem.IsWindows(), LaunchPathIdentity.Same(directory + ".", directory, directory));
         }
         finally
         {
@@ -146,7 +146,12 @@ public sealed class LaunchPathIdentityTests
                 inputs.Add(childOne[2..] + "\\relative");
                 inputs.Add(childOne[2..].Replace('\\', '/') + "/relative");
 
-                // Ordinary NTFS spelling normalizes trailing spaces/dots to the same nominal directory.
+                // Ordinary NTFS spelling normalizes trailing dots, while a trailing space is a literal name that only
+                // an extended-length path can create. Give each child its own literal-space marker.
+                foreach (var (child, label) in new[] { (childOne, "child-one"), (childTwo, "child-two") })
+                {
+                    Marker(@"\\?\" + Path.Combine(child, "nominal "), label + "-literal-space");
+                }
                 inputs.Add("nominal ");
                 inputs.Add("nominal.");
 

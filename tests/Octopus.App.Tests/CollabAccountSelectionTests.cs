@@ -140,7 +140,11 @@ public sealed class CollabAccountSelectionTests
         // The default account's auth file lives under this home; keep the fixture's default directory under it.
         AppHost.Get<ISettingsStore>().Update(s => s.Agents.Profiles["claude"] = new AgentProfile
         {
-            Env = new Dictionary<string, string>(StringComparer.Ordinal) { ["HOME"] = root },
+            Env = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["HOME"] = root,
+                ["USERPROFILE"] = root,
+            },
         });
 
         var projects = AppHost.Get<IProjectService>();

@@ -110,7 +110,11 @@ public sealed class CollabAccountColdLaunchTests
                 {
                     DefaultAccountId = "personal",
                     // The default account's auth file lives in this home; the fixture models ~/.claude under it.
-                    Env = new Dictionary<string, string>(StringComparer.Ordinal) { ["HOME"] = Root },
+                    Env = new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["HOME"] = Root,
+                        ["USERPROFILE"] = Root,
+                    },
                 };
                 s.Agents.UseSystemProxy = false;
                 s.Agents.Collab.DefaultIsolation = CollabIsolationMode.Shared;
@@ -322,9 +326,9 @@ public sealed class CollabAccountColdLaunchTests
 
         var result = await run.Call(surface, item.Id);
 
-        // Win32/NTFS identity ignores a trailing ASCII space in a segment (Path.GetFullPath normalizes it), so the
-        // value selects the same directory as the account. Unix keeps the space as a different directory name.
-        if (OperatingSystem.IsWindows())
+        // Whether the platform/file API treats the extra trailing space as a distinct name decides the expectation.
+        var sameDirectory = LaunchPathIdentity.Same(spaced, run.Work, run.Project.Path);
+        if (sameDirectory)
         {
             Assert.False(Error(result));
             Assert.Equal("work", (string?)Body(result)["account_id"]);
@@ -929,6 +933,7 @@ public sealed class CollabAccountColdLaunchTests
             var definition = AppHost.Get<IAgentCatalog>().Find("claude")!;
             definition.Accounts!.DefaultDir = chosen;
             run.Profile.Env["HOME"] = Path.GetDirectoryName(chosen)!;
+            run.Profile.Env["USERPROFILE"] = Path.GetDirectoryName(chosen)!;
             var receiver = Path.Combine(run.Root, "review-receive");
             File.WriteAllText(
                 receiver,
@@ -1003,6 +1008,7 @@ public sealed class CollabAccountColdLaunchTests
             var definition = AppHost.Get<IAgentCatalog>().Find("claude")!;
             definition.Accounts!.DefaultDir = chosen;
             run.Profile.Env["HOME"] = Path.GetDirectoryName(chosen)!;
+            run.Profile.Env["USERPROFILE"] = Path.GetDirectoryName(chosen)!;
             var receiver = Path.Combine(run.Root, "review-receive");
             File.WriteAllText(
                 receiver,
@@ -1234,6 +1240,7 @@ public sealed class CollabAccountColdLaunchTests
             definition.Accounts!.DefaultDir = selectedConfig;
             run.Profile.DefaultAccountId = "default";
             run.Profile.Env["HOME"] = selectedHome;
+            run.Profile.Env["USERPROFILE"] = selectedHome;
             run.Profile.Env["ZDOTDIR"] = zdot;
             var receiver = Path.Combine(run.Root, "startup-receiver");
             File.WriteAllText(
@@ -1278,16 +1285,8 @@ public sealed class CollabAccountColdLaunchTests
         File.WriteAllText(Path.Combine(configured, "marker"), "configured");
         run.Profile.DefaultAccountId = "default";
         run.Profile.Env["HOME"] = selectedHome;
+        run.Profile.Env["USERPROFILE"] = selectedHome;
         run.Profile.Env["CLAUDE_CONFIG_DIR"] = configured;
-        var receiver = Path.Combine(run.Root, "ordinary-reader");
-        File.WriteAllText(
-            receiver,
-            "#!/bin/sh\nif test \"${CLAUDE_CONFIG_DIR+x}\" = x; then /bin/cat \"$CLAUDE_CONFIG_DIR/marker\"; else /bin/cat \"$HOME/marker\"; fi\n");
-        if (!OperatingSystem.IsWindows())
-        {
-            File.SetUnixFileMode(receiver, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
-        run.Profile.Command = receiver;
 
         var item = new ProjectItem
         {
@@ -1299,18 +1298,26 @@ public sealed class CollabAccountColdLaunchTests
         run.Projects.AddItem(run.Project, item, activate: false);
         var tab = AppHost.Get<ITabContentRegistry>().GetOrCreate(run.Project, item);
         string marker;
+        IReadOnlyDictionary<string, string> environment;
+        string workingDirectory;
         if (surface == "gui")
         {
             await Assert.IsType<Octopus.App.AgentGui.AgentGuiTabViewModel>(tab.DataContext).ConnectAsync();
             var plan = Assert.Single(AppHost.Get<FakeAcpSessionFactory>().Created).Plan;
-            marker = await RunCommand("/bin/sh", plan.WorkingDirectory, [receiver], plan.Environment);
+            environment = plan.Environment;
+            workingDirectory = plan.WorkingDirectory;
         }
         else
         {
             Assert.IsType<Octopus.App.Terminals.TerminalTabView>(tab).EnsureStarted(startWhenHidden: true);
             var spec = Assert.Single(AppHost.Get<FakeTerminalConnectionFactory>().Started);
-            marker = await RunCommand(spec.FileName, spec.WorkingDirectory!, spec.Arguments, spec.Environment);
+            environment = spec.Environment;
+            workingDirectory = spec.WorkingDirectory!;
         }
+        var configuredDirectory = environment.TryGetValue("CLAUDE_CONFIG_DIR", out var value) && !string.IsNullOrWhiteSpace(value)
+            ? value
+            : environment.TryGetValue("USERPROFILE", out var userProfile) ? userProfile : environment["HOME"];
+        marker = await RunMarkerReader(Path.Combine(configuredDirectory, "marker"), workingDirectory);
         Assert.Equal("configured", marker);
         Assert.Empty(run.Coordinator.GetTasksForItem(run.Parent.Id));
     }
@@ -1335,6 +1342,7 @@ public sealed class CollabAccountColdLaunchTests
             AppHost.Get<IAgentCatalog>().Find("claude")!.Accounts!.DefaultDir = selectedConfig;
             run.Profile.DefaultAccountId = "default";
             run.Profile.Env["HOME"] = otherHome;
+            run.Profile.Env["USERPROFILE"] = otherHome;
 
             var result = await run.Call(surface, "claude", account: "default");
 
@@ -1352,6 +1360,36 @@ public sealed class CollabAccountColdLaunchTests
         {
             Directory.Delete(fixture, recursive: true);
         }
+    }
+
+    private static async Task<string> RunMarkerReader(string markerPath, string workingDirectory)
+    {
+        var windows = OperatingSystem.IsWindows();
+        var psi = new System.Diagnostics.ProcessStartInfo(windows ? "powershell.exe" : "/bin/cat")
+        {
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        if (windows)
+        {
+            psi.Environment["OCTOPUS_MARKER_PATH"] = markerPath;
+            psi.ArgumentList.Add("-NoProfile");
+            psi.ArgumentList.Add("-NonInteractive");
+            psi.ArgumentList.Add("-Command");
+            psi.ArgumentList.Add("[Console]::Out.Write([IO.File]::ReadAllText($env:OCTOPUS_MARKER_PATH))");
+        }
+        else
+        {
+            psi.ArgumentList.Add(markerPath);
+        }
+        using var process = System.Diagnostics.Process.Start(psi)!;
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+        Assert.True(process.ExitCode == 0, $"reader failed: {await stderr}");
+        return (await stdout).Trim();
     }
 
     private static async Task<string> RunCommand(string file, string dir, IEnumerable<string> argv, IReadOnlyDictionary<string, string>? env = null)
@@ -1414,6 +1452,7 @@ public sealed class CollabAccountColdLaunchTests
             var definition = AppHost.Get<IAgentCatalog>().Find("claude")!;
             definition.Accounts!.DefaultDir = chosen;
             run.Profile.Env["HOME"] = Path.GetDirectoryName(chosen)!;
+            run.Profile.Env["USERPROFILE"] = Path.GetDirectoryName(chosen)!;
             var receiver = Path.Combine(run.Root, "review-receive");
             File.WriteAllText(
                 receiver,
@@ -1485,6 +1524,7 @@ public sealed class CollabAccountColdLaunchTests
             var definition = AppHost.Get<IAgentCatalog>().Find("claude")!;
             definition.Accounts!.DefaultDir = chosen;
             run.Profile.Env["HOME"] = Path.GetDirectoryName(chosen)!;
+            run.Profile.Env["USERPROFILE"] = Path.GetDirectoryName(chosen)!;
 
             var result = await run.Call("terminal", "claude", account: "default");
 

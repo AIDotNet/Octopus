@@ -73,18 +73,13 @@ public static class LaunchPathIdentity
         }
         var extended = OperatingSystem.IsWindows() && IsExtendedPath(path);
         resolved = ResolveComponents(path, depth: 0);
-        // Win32 file identity ignores trailing ASCII spaces and dots in each segment. Normalizing the resolved
-        // path with Path.GetFullPath makes a trailing space select the same directory the child process sees.
-        // Extended-length (\\?\) paths opt out of Win32 normalization, so their segments stay literal.
         if (OperatingSystem.IsWindows() && !extended)
         {
-            try
-            {
-                resolved = TrimWindowsSegmentSuffixes(Path.GetFullPath(resolved));
-            }
-            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or IOException)
-            {
-            }
+            // .NET opens a normal Windows path through its extended-length form, so a trailing ASCII space stays a
+            // literal directory name (it does not alias "name"). Trailing dots are still normalized. Do not call
+            // Path.GetFullPath here: it would strip the literal spaces before the child ever sees them.
+            resolved = TrimWindowsTrailingDots(resolved);
+            resolved = resolved.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
         }
         return true;
     }
@@ -106,10 +101,10 @@ public static class LaunchPathIdentity
         path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal);
 
     /// <summary>
-    /// Win32 trims trailing ASCII spaces and dots from every normal path segment before the filesystem sees it.
-    /// Extended-length paths opt out and keep their segments literal.
+    /// Win32 normalizes trailing dots in normal path segments. Trailing spaces are literal for the .NET file APIs
+    /// the child uses, so they are preserved. Extended-length paths opt out and keep every segment literal.
     /// </summary>
-    private static string TrimWindowsSegmentSuffixes(string path)
+    private static string TrimWindowsTrailingDots(string path)
     {
         var root = Path.GetPathRoot(path) ?? "";
         if (path.Length <= root.Length)
@@ -122,7 +117,7 @@ public static class LaunchPathIdentity
         var builder = new System.Text.StringBuilder(root);
         foreach (var part in parts)
         {
-            var trimmed = part.TrimEnd(' ', '.');
+            var trimmed = part.TrimEnd('.');
             if (trimmed.Length == 0)
             {
                 // Keep a segment that consists only of dots instead of collapsing the path; such names are rejected
