@@ -23,6 +23,7 @@ public sealed class CollabCliMcpInjector(
     IProjectService? projects = null) : IDisposable
 {
     private const string FolderName = "collab-mcp";
+    private const string OwnershipFileName = "collab-mcp-owners.json";
     internal const string DefaultCliLeaseId = "cli";
     private static readonly JsonSerializerOptions IndentedJson = new() { WriteIndented = true };
 
@@ -39,6 +40,7 @@ public sealed class CollabCliMcpInjector(
     }
 
     private readonly object _gate = new();
+    private readonly object _ownershipFileGate = new();
     private readonly Dictionary<string, Dictionary<string, TrackedLease>> _trackedLeases = new(StringComparer.Ordinal);
     private bool _disposed;
 
@@ -157,6 +159,15 @@ public sealed class CollabCliMcpInjector(
             map[leaseId] = new TrackedLease(generation, artifactPath);
         }
 
+        if (artifactPath is not null)
+        {
+            RecordArtifactOwnership(artifactPath, item.Id, replacedArtifactPath);
+        }
+        else if (replacedArtifactPath is not null)
+        {
+            RemoveArtifactOwnership(replacedArtifactPath, item.Id);
+        }
+
         if (replacedArtifactPath is not null)
         {
             DeleteArtifact(replacedArtifactPath);
@@ -213,20 +224,6 @@ public sealed class CollabCliMcpInjector(
         return capability;
     }
 
-    /// <summary>True when attaching this route is gated by a minimum version and therefore needs attested launch evidence.</summary>
-    internal bool RequiresVersionEvidence(AgentDefinition definition)
-    {
-        var capability = definition.CliMcp ?? catalog.FindBuiltIn(definition.Id)?.CliMcp;
-        if (capability is null
-            || !AgentCliMcpModes.IsSupported(capability.Mode)
-            || string.IsNullOrWhiteSpace(capability.MinVersion))
-        {
-            return false;
-        }
-        return definition.CliMcp is not null
-            || (!definition.HasMalformedDetection && definition.Detect?.Executables is { Count: > 0 });
-    }
-
     internal void ReleaseLease(string itemId, string? leaseId, long? expectedGeneration = null)
     {
         if (string.IsNullOrWhiteSpace(itemId) || string.IsNullOrWhiteSpace(leaseId)) return;
@@ -257,6 +254,7 @@ public sealed class CollabCliMcpInjector(
             if (!string.IsNullOrWhiteSpace(artifactPath))
             {
                 DeleteArtifact(artifactPath);
+                RemoveArtifactOwnership(artifactPath, itemId);
             }
         }
     }
@@ -284,6 +282,10 @@ public sealed class CollabCliMcpInjector(
         foreach (var path in pathsToDelete)
         {
             DeleteArtifact(path);
+        }
+        if (pathsToDelete.Count > 0)
+        {
+            RemoveArtifactsOwnership(pathsToDelete, itemId);
         }
         DeleteConfigFile(itemId, RegisteredItems());
     }
@@ -339,6 +341,7 @@ public sealed class CollabCliMcpInjector(
             if (!string.IsNullOrWhiteSpace(path))
             {
                 DeleteArtifact(path);
+                RemoveArtifactOwnership(path, itemId);
             }
         }
     }
@@ -368,8 +371,9 @@ public sealed class CollabCliMcpInjector(
             }
 
             var fileStem = ArtifactStem(itemId, leaseId);
-            var path = Path.Combine(dir, $"{fileStem}.json");
-            if (IsSymlinkOrReparsePoint(path))
+            var fileName = $"{fileStem}.json";
+            var path = Path.Combine(dir, fileName);
+            if (IsSymlinkOrReparsePoint(path) || IsLiveArtifactOfAnotherItem(fileName, itemId))
             {
                 return null;
             }
@@ -478,25 +482,279 @@ public sealed class CollabCliMcpInjector(
     {
         var dir = Path.Combine(paths.CacheDirectory, FolderName);
         if (IsSymlinkOrReparsePoint(dir)) return;
+
+        // First use explicit on-disk ownership records (written outside collab-mcp/) when present: they attribute
+        // artifacts unambiguously across process restarts even when an item id contains hyphens.
+        var ownedByOther = DeleteExplicitlyOwnedArtifacts(dir, itemId);
+
         var stem = Sanitize(itemId);
         var configName = $"{stem}.json";
         var pluginName = $"{stem}-plugin";
-        if (!IsLiveArtifactOfAnotherItem(configName, itemId)
-            && !(registeredItems is not null && CouldBelongToAnotherItem(stem, itemId, registeredItems)))
+        if (CanDeleteUnrecordedDeterministicArtifact(configName, stem, itemId, registeredItems, ownedByOther))
         {
             DeleteArtifact(Path.Combine(dir, configName));
         }
         // Older builds with the deferred Cursor route may have left a plugin directory for this item.
-        if (!IsLiveArtifactOfAnotherItem(pluginName, itemId)
-            && !(registeredItems is not null && CouldBelongToAnotherItem(stem, itemId, registeredItems)))
+        if (CanDeleteUnrecordedDeterministicArtifact(pluginName, stem, itemId, registeredItems, ownedByOther))
         {
             DeleteArtifact(Path.Combine(dir, pluginName));
         }
-        if (registeredItems is not null)
+        if (registeredItems is not null && !stem.Contains('-'))
         {
-            DeleteLeasePluginDirectories(dir, itemId, stem, registeredItems);
+            DeleteLeasePluginDirectories(dir, itemId, stem, registeredItems, ownedByOther);
         }
     }
+
+    private bool CanDeleteUnrecordedDeterministicArtifact(
+        string fileName,
+        string stem,
+        string itemId,
+        HashSet<(string RawId, string Stem)>? registeredItems,
+        HashSet<string> ownedByOther)
+    {
+        if (ownedByOther.Contains(fileName) || IsLiveArtifactOfAnotherItem(fileName, itemId))
+        {
+            return false;
+        }
+        // A hyphenated stem like "pair-slot17" also describes an unregistered historical item's leased artifact
+        // ("pair" + lease "slot17"). Without an explicit ownership record, keep it rather than guessing.
+        if (CanSplitAsItemAndLease(stem))
+        {
+            return false;
+        }
+        if (registeredItems is not null)
+        {
+            return !CouldBelongToAnotherItem(stem, itemId, registeredItems);
+        }
+        return string.Equals(stem, itemId, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// True when <paramref name="stem"/> contains an internal hyphen separating two non-empty tokens, making an
+    /// unrecorded deterministic filename indistinguishable from another (possibly unregistered) item's leased artifact.
+    /// </summary>
+    private static bool CanSplitAsItemAndLease(string stem)
+    {
+        for (var i = 1; i < stem.Length - 1; i++)
+        {
+            if (stem[i] == '-')
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private HashSet<string> DeleteExplicitlyOwnedArtifacts(string dir, string itemId)
+    {
+        var ownedByOther = new HashSet<string>(StringComparer.Ordinal);
+        List<string> ownedByItem = [];
+        lock (_ownershipFileGate)
+        {
+            var records = ReadOwnershipRecordsLocked();
+            foreach (var (fileName, owner) in records)
+            {
+                if (string.Equals(owner, itemId, StringComparison.Ordinal))
+                {
+                    ownedByItem.Add(fileName);
+                }
+                else
+                {
+                    ownedByOther.Add(fileName);
+                }
+            }
+        }
+
+        if (ownedByItem.Count == 0)
+        {
+            return ownedByOther;
+        }
+
+        List<string> removedNames = [];
+        foreach (var fileName in ownedByItem)
+        {
+            if (IsLiveArtifactOfAnotherItem(fileName, itemId))
+            {
+                continue;
+            }
+            DeleteArtifact(Path.Combine(dir, fileName));
+            removedNames.Add(fileName);
+        }
+
+        if (removedNames.Count > 0)
+        {
+            lock (_ownershipFileGate)
+            {
+                var records = ReadOwnershipRecordsLocked();
+                var changed = false;
+                foreach (var fileName in removedNames)
+                {
+                    if (records.TryGetValue(fileName, out var owner)
+                        && string.Equals(owner, itemId, StringComparison.Ordinal))
+                    {
+                        records.Remove(fileName);
+                        changed = true;
+                    }
+                }
+                if (changed)
+                {
+                    WriteOwnershipRecordsLocked(records);
+                }
+            }
+        }
+        return ownedByOther;
+    }
+
+    private string OwnershipFilePath() => Path.Combine(paths.CacheDirectory, OwnershipFileName);
+
+    private void RecordArtifactOwnership(string artifactPath, string itemId, string? replacedArtifactPath = null)
+    {
+        var fileName = Path.GetFileName(artifactPath);
+        if (!IsSafeArtifactFileName(fileName))
+        {
+            return;
+        }
+        var replacedName = replacedArtifactPath is not null ? Path.GetFileName(replacedArtifactPath) : null;
+        lock (_ownershipFileGate)
+        {
+            var records = ReadOwnershipRecordsLocked();
+            if (replacedName is not null
+                && !string.Equals(replacedName, fileName, StringComparison.Ordinal)
+                && records.TryGetValue(replacedName, out var previousOwner)
+                && string.Equals(previousOwner, itemId, StringComparison.Ordinal))
+            {
+                records.Remove(replacedName);
+            }
+            records[fileName] = itemId;
+            WriteOwnershipRecordsLocked(records);
+        }
+    }
+
+    private void RemoveArtifactOwnership(string artifactPath, string expectedOwner)
+    {
+        var fileName = Path.GetFileName(artifactPath);
+        if (!IsSafeArtifactFileName(fileName))
+        {
+            return;
+        }
+        lock (_ownershipFileGate)
+        {
+            var records = ReadOwnershipRecordsLocked();
+            if (records.TryGetValue(fileName, out var owner)
+                && string.Equals(owner, expectedOwner, StringComparison.Ordinal))
+            {
+                records.Remove(fileName);
+                WriteOwnershipRecordsLocked(records);
+            }
+        }
+    }
+
+    private void RemoveArtifactsOwnership(IEnumerable<string> artifactPaths, string expectedOwner)
+    {
+        lock (_ownershipFileGate)
+        {
+            var records = ReadOwnershipRecordsLocked();
+            var changed = false;
+            foreach (var artifactPath in artifactPaths)
+            {
+                var fileName = Path.GetFileName(artifactPath);
+                if (IsSafeArtifactFileName(fileName)
+                    && records.TryGetValue(fileName, out var owner)
+                    && string.Equals(owner, expectedOwner, StringComparison.Ordinal))
+                {
+                    records.Remove(fileName);
+                    changed = true;
+                }
+            }
+            if (changed)
+            {
+                WriteOwnershipRecordsLocked(records);
+            }
+        }
+    }
+
+    private Dictionary<string, string> ReadOwnershipRecordsLocked()
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        var cacheDir = paths.CacheDirectory;
+        var ownersPath = OwnershipFilePath();
+        if (IsSymlinkOrReparsePoint(cacheDir) || IsSymlinkOrReparsePoint(ownersPath) || !File.Exists(ownersPath))
+        {
+            return result;
+        }
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(ownersPath));
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("owners", out var owners)
+                || owners.ValueKind != JsonValueKind.Object)
+            {
+                return result;
+            }
+            foreach (var entry in owners.EnumerateObject())
+            {
+                if (entry.Value.ValueKind == JsonValueKind.String
+                    && IsSafeArtifactFileName(entry.Name)
+                    && entry.Value.GetString() is { Length: > 0 } ownerId)
+                {
+                    result[entry.Name] = ownerId;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+        }
+        return result;
+    }
+
+    private void WriteOwnershipRecordsLocked(Dictionary<string, string> records)
+    {
+        var cacheDir = paths.CacheDirectory;
+        var ownersPath = OwnershipFilePath();
+        if (IsSymlinkOrReparsePoint(cacheDir) || IsSymlinkOrReparsePoint(ownersPath))
+        {
+            return;
+        }
+        try
+        {
+            if (records.Count == 0)
+            {
+                if (File.Exists(ownersPath))
+                {
+                    File.Delete(ownersPath);
+                }
+                return;
+            }
+            Directory.CreateDirectory(cacheDir);
+            if (IsSymlinkOrReparsePoint(cacheDir) || IsSymlinkOrReparsePoint(ownersPath))
+            {
+                return;
+            }
+            var ownersObj = new JsonObject();
+            foreach (var (fileName, ownerId) in records)
+            {
+                if (IsSafeArtifactFileName(fileName) && !string.IsNullOrWhiteSpace(ownerId))
+                {
+                    ownersObj[fileName] = ownerId;
+                }
+            }
+            var doc = new JsonObject { ["owners"] = ownersObj };
+            var content = Encoding.UTF8.GetBytes(doc.ToJsonString(IndentedJson));
+            var tempPath = Path.Combine(cacheDir, $".{OwnershipFileName}.{Guid.NewGuid():N}.tmp");
+            WritePrivateAtomic(tempPath, ownersPath, content);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+        }
+    }
+
+    private static bool IsSafeArtifactFileName(string? fileName) =>
+        !string.IsNullOrEmpty(fileName)
+        && fileName is not "." and not ".."
+        && !fileName.Contains('/')
+        && !fileName.Contains('\\')
+        && string.Equals(Path.GetFileName(fileName), fileName, StringComparison.Ordinal);
 
     /// <summary>
     /// True when <paramref name="stem"/> is also the item/lease stem of another live artifact, or another registered
@@ -584,7 +842,8 @@ public sealed class CollabCliMcpInjector(
         string dir,
         string itemId,
         string stem,
-        HashSet<(string RawId, string Stem)> registeredItems)
+        HashSet<(string RawId, string Stem)> registeredItems,
+        HashSet<string> ownedByOther)
     {
         const string suffix = "-plugin";
         string[] entries;
@@ -613,11 +872,13 @@ public sealed class CollabCliMcpInjector(
                 continue;
             }
             // A hyphen in the remainder can split into a different item id and lease. Another registered item with
-            // this prefix, a same-stem alias, or a live artifact is also a competing owner: keep the directory.
+            // this prefix, a same-stem alias, an explicit owner record, or a live artifact is also a competing owner.
             if (lease.Contains('-')
+                || ownedByOther.Contains(name)
                 || IsLiveArtifactOfAnotherItem(name, itemId)
-                || registeredItems.Any(other => other.RawId != itemId
-                    && name.StartsWith(other.Stem + "-", StringComparison.Ordinal)))
+                || registeredItems.Any(other => !string.Equals(other.RawId, itemId, StringComparison.Ordinal)
+                    && (string.Equals(other.Stem, stem, StringComparison.Ordinal)
+                        || name.StartsWith(other.Stem + "-", StringComparison.Ordinal))))
             {
                 continue;
             }

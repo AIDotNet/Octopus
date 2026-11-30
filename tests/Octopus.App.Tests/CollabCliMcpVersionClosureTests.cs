@@ -8,6 +8,7 @@ using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Platform;
 using Octopus.Storage;
+using Octopus.Terminal.MiniPty;
 using Xunit;
 
 namespace Octopus.App.Tests;
@@ -202,7 +203,18 @@ public sealed class CollabCliMcpVersionClosureTests
             scannedOnly.Launch!.Env = new Dictionary<string, string> { ["PATH"] = knownDirectory };
             using (var launch = launcher.PlanLaunch(project, scannedOnly, allowResume: false, leaseId: "paths-scanned"))
             {
+                // A bare default command goes through the user's shell startup, so its final binary cannot be proved
+                // without running startup twice or overriding selection: a version-gated route fails closed.
+                Assert.Null(launch.Lease);
+                Assert.False(launch.Spec.Environment.ContainsKey(CollabMcpServer.TokenEnvVariable));
+            }
+
+            UseProfile(settings, id, known);
+            var explicitAbsolute = NewItem(projects, project, id);
+            using (var launch = launcher.PlanLaunch(project, explicitAbsolute, allowResume: false, leaseId: "paths-absolute"))
+            {
                 Assert.NotNull(launch.Lease);
+                Assert.True(launch.Spec.Environment.ContainsKey(CollabMcpServer.TokenEnvVariable));
             }
 
             UseProfile(settings, id, "closure-bare");
@@ -243,9 +255,20 @@ public sealed class CollabCliMcpVersionClosureTests
         }
     }
 
-    [AvaloniaFact, FreshApp]
-    public void Login_startup_path_change_withholds_a_gated_bare_route()
+    [AvaloniaTheory, FreshApp]
+    [InlineData("stable-gated")]
+    [InlineData("disabled")]
+    [InlineData("different-env")]
+    [InlineData("different-tty")]
+    [InlineData("absolute-gated")]
+    [InlineData("no-floor")]
+    public async Task Gated_launch_runs_shell_startup_once_preserves_selected_binary_and_withholds_unproved_route(string scenario)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        const string canary = "OCTOPUS_PR85_HOST_ONLY";
         var paths = AppHost.Get<IAppPaths>();
         var catalog = AppHost.Get<IAgentCatalog>();
         var scanner = AppHost.Get<IAgentScanner>();
@@ -253,61 +276,246 @@ public sealed class CollabCliMcpVersionClosureTests
         var projects = AppHost.Get<IProjectService>();
         var server = AppHost.Get<CollabMcpServer>();
         var launcher = AppHost.Get<IItemLaunchService>();
-        var root = Directory.CreateTempSubdirectory("octopus-pr85-login-").FullName;
+        var root = Directory.CreateTempSubdirectory("octopus-pr85-pty-").FullName;
         var previousForwarder = Environment.GetEnvironmentVariable(ItemLaunchService.ForwarderVariable);
+        var previousCanary = Environment.GetEnvironmentVariable(canary);
         try
         {
             var forwarder = Path.Combine(root, "inert forwarder");
             File.WriteAllText(forwarder, "#!/bin/sh\nexit 1\n");
             Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, forwarder);
+            if (scenario == "different-env")
+            {
+                Environment.SetEnvironmentVariable(canary, "host-only");
+            }
             settings.Current.Terminal.Shell = "/bin/bash";
+            if (scenario == "disabled")
+            {
+                settings.Current.Agents.Collab.EnableTerminalBridge = false;
+            }
             Assert.True(server.Start());
 
-            const string id = "pr85-login-path";
-            WriteDefinition(catalog, paths, id,
-                """{"mode":"claudeConfig","minVersion":"2.0.0"}""",
-                Detect("closure-login"));
-            var currentDirectory = Path.Combine(root, "current");
-            var previousDirectory = Path.Combine(root, "previous");
-            var current = WriteInert(currentDirectory, "closure-login");
-            _ = WriteInert(previousDirectory, "closure-login");
+            const string id = "pr85-pty-carrier";
+            var capJson = scenario == "no-floor"
+                ? """{"mode":"claudeConfig"}"""
+                : """{"mode":"claudeConfig","minVersion":"2.0.0"}""";
+            WriteDefinition(catalog, paths, id, capJson, Detect(id));
+
+            string WriteCarrier(string folder)
+            {
+                var dir = Directory.CreateDirectory(Path.Combine(root, folder)).FullName;
+                var file = Path.Combine(dir, id);
+                File.WriteAllText(file, "#!/bin/sh\n"
+                    + "printf '%s\\n' \"$0\" > \"$PR85_OUT/child.log\"\n"
+                    + "if [ -n \"$OCTOPUS_COLLAB_TOKEN\" ] && [ -n \"$OCTOPUS_COLLAB_URL\" ]; then echo attached; else echo detached; fi >> \"$PR85_OUT/child.log\"\n");
+                File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                return file;
+            }
+
+            var current = WriteCarrier("current");
+            var previous = WriteCarrier("previous");
+            var currentDir = Path.GetDirectoryName(current)!;
+            var previousDir = Path.GetDirectoryName(previous)!;
+            var cwd = Directory.CreateDirectory(Path.Combine(root, "working directory")).FullName;
+            var home = Directory.CreateDirectory(Path.Combine(root, "login home")).FullName;
+            var startupLog = Path.Combine(cwd, "startup.log");
+
+            var startup = "tty=no; [ -t 1 ] && tty=yes\n"
+                + "printf '%s|%s\\n' \"${OCTOPUS_PR85_HOST_ONLY-absent}\" \"$tty\" >> \"$PR85_OUT/startup.log\"\n"
+                + "export PATH=\"$PR85_CURRENT:/usr/bin:/bin\"\n";
+            if (scenario == "different-env")
+            {
+                startup += "if [ -z \"${OCTOPUS_PR85_HOST_ONLY-}\" ]; then export PATH=\"$PR85_PREVIOUS:$PATH\"; fi\n";
+            }
+            else if (scenario == "different-tty")
+            {
+                startup += "if [ \"$tty\" = yes ]; then export PATH=\"$PR85_PREVIOUS:$PATH\"; fi\n";
+            }
+            else if (scenario is "absolute-gated" or "no-floor")
+            {
+                startup += "export PATH=\"$PR85_PREVIOUS:$PATH\"\n";
+            }
+            File.WriteAllText(Path.Combine(home, ".bash_profile"), startup);
+
             UseInstallation(scanner, id, current, "2.5.0");
-            UseProfile(settings, id, "closure-login");
-            var project = projects.AddProject(root);
-
-            var switchedHome = Directory.CreateDirectory(Path.Combine(root, "switched-home")).FullName;
-            File.WriteAllText(Path.Combine(switchedHome, ".bash_profile"),
-                $"export PATH=\"{previousDirectory}:/usr/bin:/bin\"\n");
-            var switched = NewItem(projects, project, id);
-            switched.Launch!.Env = new Dictionary<string, string>
+            settings.Current.Agents.Profiles[id] = new AgentProfile
             {
-                ["HOME"] = switchedHome,
-                ["PATH"] = currentDirectory + ":/usr/bin:/bin",
+                Command = scenario == "absolute-gated" ? current : id,
+                Env = new Dictionary<string, string>
+                {
+                    ["HOME"] = home,
+                    ["PATH"] = currentDir + ":/usr/bin:/bin",
+                    ["PR85_OUT"] = cwd,
+                    ["PR85_CURRENT"] = currentDir,
+                    ["PR85_PREVIOUS"] = previousDir,
+                },
             };
-            using (var launch = launcher.PlanLaunch(project, switched, allowResume: false, leaseId: "login-switched"))
+
+            var project = projects.AddProject(cwd);
+            var item = NewItem(projects, project, id);
+            var shouldAttach = scenario is "absolute-gated" or "no-floor";
+            var expectedExe = scenario is "different-env" or "different-tty" or "no-floor" ? previous : current;
+            string? token;
+            using (var plan = launcher.PlanLaunch(project, item, allowResume: false, leaseId: "pty-" + scenario))
             {
-                Assert.Null(launch.Lease);
-                Assert.False(launch.Spec.Environment.ContainsKey(CollabMcpServer.TokenEnvVariable));
+                // PlanLaunch must never execute the user's login startup script.
+                Assert.False(File.Exists(startupLog));
+                Assert.Equal(shouldAttach, plan.Lease is not null);
+                Assert.Equal(shouldAttach ? 1 : 0, server.GetActiveLeaseCount(item.Id));
+                Assert.Equal(shouldAttach, plan.Spec.Environment.ContainsKey(CollabMcpServer.TokenEnvVariable));
+                token = shouldAttach ? plan.Spec.Environment[CollabMcpServer.TokenEnvVariable] : null;
+                if (token is not null)
+                {
+                    Assert.True(server.TryAuthenticateBearer("Bearer " + token, out var owner));
+                    Assert.Equal(item.Id, owner);
+                }
+
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await using var pty = new MiniPtyConnectionFactory().Start(plan.Spec, columns: 80, rows: 24);
+                await foreach (var _ in pty.ReadOutputAsync(timeout.Token)) { }
+                Assert.Equal(0, (await pty.Exited.WaitAsync(timeout.Token)).ExitCode);
             }
 
-            var stableHome = Directory.CreateDirectory(Path.Combine(root, "stable-home")).FullName;
-            File.WriteAllText(Path.Combine(stableHome, ".bash_profile"),
-                $"export PATH=\"{currentDirectory}:/usr/bin:/bin\"\n");
-            var stable = NewItem(projects, project, id);
-            stable.Launch!.Env = new Dictionary<string, string>
+            Assert.Equal(0, server.GetActiveLeaseCount(item.Id));
+            if (token is not null)
             {
-                ["HOME"] = stableHome,
-                ["PATH"] = currentDirectory + ":/usr/bin:/bin",
-            };
-            using (var launch = launcher.PlanLaunch(project, stable, allowResume: false, leaseId: "login-stable"))
-            {
-                Assert.NotNull(launch.Lease);
-                Assert.True(launch.Spec.Environment.ContainsKey(CollabMcpServer.TokenEnvVariable));
+                Assert.False(server.TryAuthenticateBearer("Bearer " + token, out _));
             }
+            var startupLines = File.ReadAllLines(startupLog);
+            Assert.Single(startupLines);
+            var childLines = File.ReadAllLines(Path.Combine(cwd, "child.log"));
+            Assert.Equal(expectedExe, childLines[0]);
+            Assert.Equal(shouldAttach ? "attached" : "detached", childLines[1]);
+
+            var cache = Path.Combine(paths.CacheDirectory, "collab-mcp");
+            Assert.False(Directory.Exists(cache) && Directory.EnumerateFileSystemEntries(cache).Any());
         }
         finally
         {
             Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, previousForwarder);
+            Environment.SetEnvironmentVariable(canary, previousCanary);
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Cleanup_retains_ambiguous_unregistered_deterministic_plugin()
+    {
+        var paths = AppHost.Get<IAppPaths>();
+        var injector = AppHost.Get<CollabCliMcpInjector>();
+        var projects = AppHost.Get<IProjectService>();
+        var projectRoot = Directory.CreateTempSubdirectory("octopus-pr85-unreg-det-").FullName;
+        var root = Directory.CreateDirectory(Path.Combine(paths.CacheDirectory, "collab-mcp")).FullName;
+        try
+        {
+            var project = projects.AddProject(projectRoot);
+            AddItemWithId(projects, project, "pair-slot17");
+            Assert.Null(projects.FindItem("pair"));
+
+            var ambiguous = WriteLegacyPlugin(root, "pair-slot17-plugin");
+            injector.CleanupItem("pair-slot17");
+
+            Assert.True(File.Exists(Path.Combine(ambiguous, "mcp.json")));
+            Assert.True(File.Exists(Path.Combine(ambiguous, ".cursor-plugin", "plugin.json")));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+            try { Directory.Delete(projectRoot, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Cleanup_uses_explicit_ownership_records_across_injector_restarts()
+    {
+        var paths = AppHost.Get<IAppPaths>();
+        var catalog = AppHost.Get<IAgentCatalog>();
+        var projects = AppHost.Get<IProjectService>();
+        var server = AppHost.Get<CollabMcpServer>();
+        var root = Directory.CreateTempSubdirectory("octopus-pr85-owners-").FullName;
+        try
+        {
+            Assert.True(server.Start());
+            var forwarder = WriteInert(root, "forwarder");
+            var claude = catalog.Find("claude")!;
+            var project = projects.AddProject(root);
+
+            // 1. A hyphenated item's own config written by this build is recorded explicitly and cleaned after restart.
+            var hyphenItem = AddItemWithId(projects, project, "pair-slot17");
+            var firstInjector = new CollabCliMcpInjector(server, paths, catalog, projects);
+            var ownPlan = firstInjector.Plan(claude, hyphenItem, forwarder, "claude");
+            Assert.NotNull(ownPlan);
+            var ownConfig = ownPlan!.Arguments[1];
+            Assert.True(File.Exists(ownConfig));
+
+            var restartedInjector = new CollabCliMcpInjector(server, paths, catalog, projects);
+            restartedInjector.CleanupItem("pair-slot17");
+            Assert.False(File.Exists(ownConfig));
+            Assert.False(File.Exists(Path.Combine(paths.CacheDirectory, "collab-mcp-owners.json")));
+
+            // 2. A leased config written for "pair" (lease "slot17") survives cleanup of "pair-slot17" even when
+            //    "pair" is missing from the registry, and is cleaned when "pair" itself is cleaned.
+            var pairItem = new ProjectItem { Id = "pair", Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "pair" };
+            var secondInjector = new CollabCliMcpInjector(server, paths, catalog, projects);
+            var leasedPlan = secondInjector.PlanLease(claude, pairItem, forwarder, "claude", leaseId: "slot17");
+            Assert.NotNull(leasedPlan);
+            var leasedConfig = leasedPlan!.Arguments[1];
+            Assert.Equal("pair-slot17.json", Path.GetFileName(leasedConfig));
+            Assert.True(File.Exists(leasedConfig));
+            // Simulate a restart where no lease is live and "pair" is absent from the project registry.
+            server.RevokeToken("pair");
+            Assert.Null(projects.FindItem("pair"));
+
+            var afterRestart = new CollabCliMcpInjector(server, paths, catalog, projects);
+            afterRestart.CleanupItem("pair-slot17");
+            Assert.True(File.Exists(leasedConfig));
+
+            afterRestart.CleanupItem("pair");
+            Assert.False(File.Exists(leasedConfig));
+            Assert.False(File.Exists(Path.Combine(paths.CacheDirectory, "collab-mcp-owners.json")));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Cleanup_ignores_symlinked_ownership_file()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        var paths = AppHost.Get<IAppPaths>();
+        var catalog = AppHost.Get<IAgentCatalog>();
+        var projects = AppHost.Get<IProjectService>();
+        var server = AppHost.Get<CollabMcpServer>();
+        var root = Directory.CreateTempSubdirectory("octopus-pr85-owners-link-").FullName;
+        var ownersPath = Path.Combine(paths.CacheDirectory, "collab-mcp-owners.json");
+        try
+        {
+            Assert.True(server.Start());
+            var target = Path.Combine(root, "outside.json");
+            File.WriteAllText(target, """{"owners":{"pair-slot17-plugin":"pair-slot17"}}""");
+            Directory.CreateDirectory(paths.CacheDirectory);
+            File.CreateSymbolicLink(ownersPath, target);
+
+            var project = projects.AddProject(root);
+            AddItemWithId(projects, project, "pair-slot17");
+            var cacheRoot = Directory.CreateDirectory(Path.Combine(paths.CacheDirectory, "collab-mcp")).FullName;
+            var ambiguous = WriteLegacyPlugin(cacheRoot, "pair-slot17-plugin");
+
+            var injector = new CollabCliMcpInjector(server, paths, catalog, projects);
+            injector.CleanupItem("pair-slot17");
+
+            Assert.True(File.Exists(Path.Combine(ambiguous, "mcp.json")));
+            Assert.NotNull(new FileInfo(ownersPath).LinkTarget);
+            Assert.Contains("pair-slot17-plugin", File.ReadAllText(target), StringComparison.Ordinal);
+        }
+        finally
+        {
+            try { if (File.Exists(ownersPath) || new FileInfo(ownersPath).LinkTarget is not null) File.Delete(ownersPath); } catch (IOException) { }
             try { Directory.Delete(root, recursive: true); } catch (IOException) { }
         }
     }
