@@ -77,18 +77,16 @@ public sealed class MobileBotsTests
         var row = settings.FindControl<Control>("DefaultAgentRow")!;
         Assert.True(Phone.Until(() => row.GetVisualDescendants().OfType<TextBlock>()
             .Any(t => t.Text == originalOption.Name && t.IsEffectivelyVisible && t.Bounds.Width > 0)));
-        Phone.Settle(450);
-        Tap(phone, row);
+        TapWhenReady(phone, row);
         Assert.True(Phone.Until(() => vm.IsDefaultAgentPickerOpen));
         var picker = settings.FindControl<ListBox>("DefaultAgentOptions")!;
         Assert.True(Phone.Until(() => picker.ContainerFromIndex(choice.Index) is Control { Bounds.Width: > 0 }));
-        Phone.Settle(250);
-        Tap(phone, picker.ContainerFromIndex(choice.Index)!);
-        Assert.Equal(choice.Index, vm.SelectedDefaultAgentIndex);
+        TapWhenReady(phone, picker.ContainerFromIndex(choice.Index)!);
+        Assert.True(Phone.Until(() => vm.SelectedDefaultAgentIndex == choice.Index));
         Assert.Equal(originalOption.Id, bot.AgentId); // Choosing does not write before Save.
 
         var save = settings.FindControl<Control>("SaveDefaultAgentButton")!;
-        Tap(phone, save);
+        TapWhenReady(phone, save);
 
         Assert.True(Phone.Until(() => bot.AgentId == choice.Id));
         var home = Assert.Single(bot.Chats, c => c.IsHome);
@@ -119,29 +117,28 @@ public sealed class MobileBotsTests
         var vm = Assert.IsType<BotDetailViewModel>(page.DataContext);
         var row = page.FindControl<Control>("DefaultAgentRow")!;
         Assert.True(Phone.Until(() => row.Bounds.Width > 0));
-        Phone.Settle(450);
-        Tap(phone, row);
+        TapWhenReady(phone, row);
         Assert.True(Phone.Until(() => vm.IsDefaultAgentPickerOpen));
         var modelList = page.FindControl<ListBox>("DefaultModelOptions")!;
         Assert.True(Phone.Until(() => modelList.ContainerFromIndex(1) is Control { Bounds.Width: > 0 }));
-        Phone.Settle(250);
-        Tap(phone, modelList.ContainerFromIndex(1)!);
+        TapWhenReady(phone, modelList.ContainerFromIndex(1)!);
+        Assert.True(Phone.Until(() => vm.SelectedDefaultModelIndex == 1));
         Assert.Null(bot.DefaultModelId);
         var save = page.FindControl<Control>("SaveDefaultAgentButton")!;
-        Tap(phone, save);
+        TapWhenReady(phone, save);
         Assert.True(Phone.Until(() => bot.DefaultModelId is not null));
         var chosen = bot.DefaultModelId;
         Assert.StartsWith(bot.AgentId + "/", chosen, StringComparison.Ordinal);
         Assert.Equal(chosen, vm.DefaultModelSummary);
 
-        Phone.Settle(600);
-        Tap(phone, row);
+        TapWhenReady(phone, row);
         Assert.True(Phone.Until(() => vm.IsDefaultAgentPickerOpen));
         Assert.True(Phone.Until(() => vm.SelectedDefaultModelIndex == 1),
             $"Saved model index was {vm.SelectedDefaultModelIndex}; choices: {string.Join(", ", vm.DefaultModelNames)}.");
-        Phone.Settle(250);
-        Tap(phone, modelList.ContainerFromIndex(0)!);
-        Tap(phone, save);
+        Assert.True(Phone.Until(() => modelList.ContainerFromIndex(0) is Control { Bounds.Width: > 0 }));
+        TapWhenReady(phone, modelList.ContainerFromIndex(0)!);
+        Assert.True(Phone.Until(() => vm.SelectedDefaultModelIndex == 0));
+        TapWhenReady(phone, save);
         Assert.True(Phone.Until(() => bot.DefaultModelId is null));
         Assert.Null(vm.ErrorMessage);
     }
@@ -163,11 +160,26 @@ public sealed class MobileBotsTests
         Assert.False(vm.IsDefaultAgentPickerOpen);
     }
 
-    private static void Tap(Phone phone, Control control)
+    private static void TapWhenReady(Phone phone, Control control)
     {
-        var point = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), phone.Window)!.Value;
+        Point? previous = null;
+        Point point = default;
+        Assert.True(Phone.Until(() =>
+        {
+            var candidate = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), phone.Window);
+            if (candidate is not { } center || !control.IsEffectivelyVisible || !control.IsEffectivelyEnabled ||
+                phone.Window.InputHitTest(center) is not Visual hit || (hit != control && !hit.GetVisualAncestors().Contains(control)))
+            {
+                previous = null;
+                return false;
+            }
+
+            // Wait for the sheet's entrance/layout to stop moving the actual hit target.
+            var stable = center == previous;
+            previous = point = center;
+            return stable;
+        }), $"{control.Name ?? control.GetType().Name} never became tappable.");
         phone.Window.MouseDown(point, MouseButton.Left);
-        Phone.Pump();
         phone.Window.MouseUp(point, MouseButton.Left);
         Phone.Pump();
     }
