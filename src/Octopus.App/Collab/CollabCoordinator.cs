@@ -4178,7 +4178,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             }
         }
 
-        var settlement = await TrySettleBatchAsync(batch, ct).ConfigureAwait(false);
+        var settlement = await TrySettleBatchAsync(batch, durableReportEventId: null, ct: ct).ConfigureAwait(false);
         var payload = BatchSealPayload(batch, settlement.Evaluation, deduplicated);
         if (settlement.SaveFailed)
         {
@@ -4250,10 +4250,15 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     /// (or before a keyed report's final delivery state is written) is not replayed after restart, so replay evidence can
     /// remain recorded/ambiguous rather than proving delivery.
     /// </summary>
-    private async Task<BatchSettlementResult> TrySettleBatchAsync(CollabBatchRecord batch, CancellationToken ct)
+    private async Task<BatchSettlementResult> TrySettleBatchAsync(
+        CollabBatchRecord batch,
+        string? durableReportEventId,
+        CancellationToken ct)
     {
         BatchEvaluation evaluation;
         string? wakeDeliveryId = null;
+        string? reportEventStateBeforeDispatch = null;
+        var reportEventMarkedDispatching = false;
         using (await AcquireBatchOperationGateAsync(batch.CallerItemId, batch.BatchId, ct).ConfigureAwait(false))
         {
             lock (_ledger.Gate)
@@ -4262,6 +4267,15 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 if (batch.Triggered || !evaluation.ShouldTrigger)
                 {
                     return new BatchSettlementResult(batch.Triggered, false, false, false, batch.WakeDeliveryId, evaluation);
+                }
+                if (durableReportEventId is not null && _ledger.FindEvent(durableReportEventId) is { } reportEvent)
+                {
+                    reportEventStateBeforeDispatch = reportEvent.State;
+                    reportEventMarkedDispatching = _ledger.TrySetEventState(durableReportEventId, "dispatching");
+                }
+                if (durableReportEventId is not null && !reportEventMarkedDispatching)
+                {
+                    return new BatchSettlementResult(false, false, false, true, null, evaluation with { ShouldTrigger = true });
                 }
                 wakeDeliveryId = _ledger.NextId("bwake");
                 batch.WakeDeliveryId = wakeDeliveryId;
@@ -4272,6 +4286,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 lock (_ledger.Gate)
                 {
+                    if (reportEventMarkedDispatching)
+                    {
+                        _ledger.TrySetEventState(durableReportEventId!, reportEventStateBeforeDispatch ?? "recorded");
+                    }
                     batch.Triggered = false;
                     batch.TriggeredReason = null;
                     batch.State = CollabBatchState.Sealed;
@@ -4393,7 +4411,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             foreach (var batch in batches)
             {
-                await TrySettleBatchAsync(batch, CancellationToken.None).ConfigureAwait(false);
+                await TrySettleBatchAsync(batch, durableReportEventId: null, ct: CancellationToken.None).ConfigureAwait(false);
             }
         });
     }
@@ -5205,7 +5223,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var settlementSaveFailed = false;
         if (reportBatch is not null)
         {
-            var settlement = await TrySettleBatchAsync(reportBatch, ct).ConfigureAwait(false);
+            var settlement = await TrySettleBatchAsync(reportBatch, dispatch ? durableEventId : null, ct).ConfigureAwait(false);
             batchWakeDelivered = settlement.Delivered;
             batchWakeDeferred = settlement.Deferred;
             settlementSaveFailed = settlement.SaveFailed;

@@ -116,7 +116,7 @@ public sealed class BatchSealTool : ICollabTool
             return Task.FromResult(CollabToolResult.Error(keyError!));
         }
         var expectedCount = args.Int("expected_count");
-        if (args.Has("expected_count") && expectedCount is null)
+        if (args.Has("expected_count") && !args.IsNull("expected_count") && expectedCount is null)
         {
             return Task.FromResult(CollabToolResult.Error("'expected_count' must be an integer when present."));
         }
