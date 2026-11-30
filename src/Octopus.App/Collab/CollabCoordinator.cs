@@ -2384,12 +2384,6 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             EnsureRemoteThreadForActiveTurn(callerItemId, threadId, request.DeliveryId);
         }
 
-        var pureConversation = request.DeliveryId is null
-            && string.IsNullOrWhiteSpace(request.Status)
-            && string.IsNullOrWhiteSpace(request.Outcome)
-            && string.IsNullOrWhiteSpace(request.Summary)
-            && request.Artifacts.Count == 0
-            && request.ModifiedFiles.Count == 0;
         var key = string.IsNullOrWhiteSpace(request.IdempotencyKey) ? null : request.IdempotencyKey.Trim();
         if (key is not null)
         {
@@ -2893,6 +2887,9 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             }
         }
 
+        var recipientBeforeProjection = reservation.Payload["recipient"]?.GetValue<string>()?.StartsWith("remote:", StringComparison.Ordinal) == true;
+        var releasePublicationAfterMirror = publicationDeferredEventId is not null && recipientBeforeProjection;
+        var recordReplyCompleted = false;
         ReplyRecord result;
         try
         {
@@ -2906,7 +2903,6 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 lock (_ledger.Gate) { _ledger.TrySetEventState(reservation.EventId, "recorded"); }
             }
 
-            var recipientBeforeProjection = reservation.Payload["recipient"]?.GetValue<string>()?.StartsWith("remote:", StringComparison.Ordinal) == true;
             result = await RecordReplyAndWakeAsync(
                 callerItemId,
                 reservation.ThreadId,
@@ -2930,16 +2926,21 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 dispatch: !reservation.Duplicate,
                 deferDurableDeliveryState: recipientBeforeProjection,
                 ct: ct).ConfigureAwait(false);
+            recordReplyCompleted = true;
         }
         finally
         {
-            if (publicationDeferredEventId is not null)
+            if (publicationDeferredEventId is not null && (!releasePublicationAfterMirror || !recordReplyCompleted))
             {
                 FinishDurableEventPublication(publicationDeferredEventId);
             }
         }
         if (!result.Succeeded)
         {
+            if (publicationDeferredEventId is not null && releasePublicationAfterMirror)
+            {
+                FinishDurableEventPublication(publicationDeferredEventId);
+            }
             return ToolError(result.Error ?? "Failed to reply to thread.");
         }
 
@@ -2949,34 +2950,61 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var structuredResult = StructuredResultJson(storedOutcome, storedSummary, reservation.Artifacts, reservation.ModifiedFiles);
         var foreignHostReport = recipient?.StartsWith("remote:", StringComparison.Ordinal) == true;
         var publishedDeliveryId = result.BoundDeliveryId ?? reservation.DeliveryId;
-        var mirrorPublicationAllowed = !foreignHostReport || result.DeliveryOutcome == ReplyDeliveryOutcome.AwaitingMirror;
-        var publication = reservation.Duplicate || !mirrorPublicationAllowed
-            ? CollabReportPublication.NotAttempted
-            : PublishStructuredReply(callerItemId, reservation.ThreadId, publishedDeliveryId, pureConversation: false, result);
-        var mirrorPublished = publication == CollabReportPublication.Published;
-        var deliveryState = foreignHostReport && result.DeliveryOutcome == ReplyDeliveryOutcome.AwaitingMirror
-            ? (mirrorPublished ? "awaiting_mirror" : "failed")
-            : result.DeliveryOutcome switch
-            {
-                ReplyDeliveryOutcome.Delivered => "delivered",
-                ReplyDeliveryOutcome.DeliveredViaAwait => "delivered_via_await",
-                ReplyDeliveryOutcome.AwaitingMirror => "awaiting_mirror",
-                ReplyDeliveryOutcome.Failed => "failed",
-                _ => "skipped",
-            };
-        var publicationError = publication == CollabReportPublication.TurnClosed
-            ? "mirror_turn_closed"
-            : publication == CollabReportPublication.NotAttempted && result.DeliveryError is not null
-                ? result.DeliveryError
-                : "mirror_not_published";
-        if (!reservation.Duplicate && foreignHostReport)
+        (CollabReportPublication Publication, bool MirrorPublished, string DeliveryState, string PublicationError) PublishAndPersistMirrorOutcome()
         {
-            SetDurableEventState(
-                reservation.EventId,
-                deliveryState == "failed" ? "failed" : "skipped",
-                deliveryState,
-                mirrorPublished ? "accepted" : "not_published",
-                mirrorPublished ? null : publicationError);
+            var mirrorPublicationAllowed = !foreignHostReport || result.DeliveryOutcome == ReplyDeliveryOutcome.AwaitingMirror;
+            var attemptedPublication = reservation.Duplicate || !mirrorPublicationAllowed
+                ? CollabReportPublication.NotAttempted
+                : PublishStructuredReply(callerItemId, reservation.ThreadId, publishedDeliveryId, pureConversation: false, result);
+            var published = attemptedPublication == CollabReportPublication.Published;
+            var state = foreignHostReport && result.DeliveryOutcome == ReplyDeliveryOutcome.AwaitingMirror
+                ? (published ? "awaiting_mirror" : "failed")
+                : result.DeliveryOutcome switch
+                {
+                    ReplyDeliveryOutcome.Delivered => "delivered",
+                    ReplyDeliveryOutcome.DeliveredViaAwait => "delivered_via_await",
+                    ReplyDeliveryOutcome.AwaitingMirror => "awaiting_mirror",
+                    ReplyDeliveryOutcome.Failed => "failed",
+                    _ => "skipped",
+                };
+            var error = attemptedPublication == CollabReportPublication.TurnClosed
+                ? "mirror_turn_closed"
+                : attemptedPublication == CollabReportPublication.NotAttempted && result.DeliveryError is not null
+                    ? result.DeliveryError
+                    : "mirror_not_published";
+            if (!reservation.Duplicate && foreignHostReport)
+            {
+                SetDurableEventState(
+                    reservation.EventId,
+                    state == "failed" ? "failed" : "skipped",
+                    state,
+                    published ? "accepted" : "not_published",
+                    published ? null : error);
+            }
+            return (attemptedPublication, published, state, error);
+        }
+
+        var mirrorOutcome = releasePublicationAfterMirror
+            ? PublishAndPersistMirrorOutcomeWithRelease()
+            : PublishAndPersistMirrorOutcome();
+        var publication = mirrorOutcome.Publication;
+        var mirrorPublished = mirrorOutcome.MirrorPublished;
+        var deliveryState = mirrorOutcome.DeliveryState;
+        var publicationError = mirrorOutcome.PublicationError;
+
+        (CollabReportPublication Publication, bool MirrorPublished, string DeliveryState, string PublicationError) PublishAndPersistMirrorOutcomeWithRelease()
+        {
+            try
+            {
+                return PublishAndPersistMirrorOutcome();
+            }
+            finally
+            {
+                if (publicationDeferredEventId is not null)
+                {
+                    FinishDurableEventPublication(publicationDeferredEventId);
+                }
+            }
         }
         if (reservation.Duplicate)
         {

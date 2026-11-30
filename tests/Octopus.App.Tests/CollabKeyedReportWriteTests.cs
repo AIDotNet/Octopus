@@ -35,11 +35,19 @@ public sealed class CollabKeyedReportWriteTests
         public List<string> DeliveredPrompts { get; } = [];
         public List<string?> Deliveries { get; } = [];
         public List<Octopus.Remote.Protocol.AcpStructuredResultMessage> PublishedResults { get; } = [];
+        public bool BlockReportPublication { get; set; }
+        public ManualResetEventSlim ReportPublicationEntered { get; } = new(false);
+        public ManualResetEventSlim ReportPublicationRelease { get; } = new(false);
         public string Summary { get; set; } = "Recent summary from fake GUI bridge.";
 
         public CollabReportPublication ReportStructuredResult(CollabTurnRef turn, Octopus.Remote.Protocol.AcpStructuredResultMessage result)
         {
             PublishedResults.Add(result);
+            if (BlockReportPublication)
+            {
+                ReportPublicationEntered.Set();
+                ReportPublicationRelease.Wait(TimeSpan.FromSeconds(10));
+            }
             return CollabReportPublication.Published;
         }
 
@@ -1390,5 +1398,69 @@ public sealed class CollabKeyedReportWriteTests
         }
     }
 
+
+
+    [AvaloniaFact, FreshApp]
+    public async Task Keyed_crosshost_mirror_outcome_becomes_cursor_visible_only_after_publication_state_is_durable()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("octopus-keyed-remote-cursor-").FullName;
+        var (_, worker, _, workerBridge) = CreatePair(dir);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-keyed-remote-cursor-store-").FullName);
+        var store = new CollabStateStore(paths);
+        const string threadId = "thr_remote_cursor";
+        const string taskId = "task_remote_cursor";
+        const string deliveryId = "dlv_remote_cursor";
+        const string remoteCaller = "remote:Peer A:Remote Lead";
+
+        workerBridge.TracksActiveDelivery = true;
+        workerBridge.ActiveTurnDeliveryId = deliveryId;
+        workerBridge.ActiveCollabTurn = new CollabTurnRef(threadId, taskId, deliveryId, CallerLabel: "Remote Lead", CallerDevice: "Peer A");
+        workerBridge.BlockReportPublication = true;
+
+        using var coordinator = NewCoordinator(store);
+        coordinator.RegisterGuiSession(workerBridge);
+        var replyTask = Task.Run(() => coordinator.CallToolAsync(
+            worker.Id,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["message"] = "Remote cursor report.",
+                ["outcome"] = "agreed",
+                ["summary"] = "Remote cursor summary.",
+                ["delivery_id"] = deliveryId,
+                ["idempotency_key"] = "remote-cursor-key",
+            },
+            ct));
+        Assert.True(await Task.Run(() => workerBridge.ReportPublicationEntered.Wait(TimeSpan.FromSeconds(5))));
+
+        var during = Body(await coordinator.CallToolAsync(
+            remoteCaller,
+            "await_events",
+            new JsonObject { ["after_seq"] = 0, ["timeout_seconds"] = 1 },
+            ct));
+        Assert.Empty(during["events"]!.AsArray());
+        Assert.Equal(0L, during["cursor"]!.GetValue<long>());
+
+        workerBridge.ReportPublicationRelease.Set();
+        var first = Body(await replyTask);
+        Assert.Equal("awaiting_mirror", first["delivery"]!.GetValue<string>());
+        Assert.Equal("accepted", first["local_publication"]!.GetValue<string>());
+
+        var settled = Body(await coordinator.CallToolAsync(
+            remoteCaller,
+            "await_events",
+            new JsonObject { ["after_seq"] = 0, ["timeout_seconds"] = 1 },
+            ct));
+        var ev = Assert.Single(settled["events"]!.AsArray())!;
+        Assert.Equal(first["event_id"]!.GetValue<string>(), ev["event_id"]!.GetValue<string>());
+        Assert.Equal(first["seq"]!.GetValue<long>(), ev["seq"]!.GetValue<long>());
+        Assert.Equal(first["seq"]!.GetValue<long>(), settled["cursor"]!.GetValue<long>());
+        Assert.Equal("skipped", ev["state"]!.GetValue<string>());
+        Assert.Equal("awaiting_mirror", ev["payload"]!["delivery"]!.GetValue<string>());
+        Assert.Equal("accepted", ev["payload"]!["local_publication"]!.GetValue<string>());
+        Assert.Equal("agreed", ev["payload"]!["outcome"]!.GetValue<string>());
+    }
 
 }
