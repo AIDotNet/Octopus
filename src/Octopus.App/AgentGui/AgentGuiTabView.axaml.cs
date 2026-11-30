@@ -17,6 +17,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
 {
     private AgentGuiTabViewModel? _model;
     private bool _isAttached;
+    private bool _isHostVisible = true;
 
     public AgentGuiTabView()
     {
@@ -125,10 +126,15 @@ public partial class AgentGuiTabView : UserControl, ITabContent
             MarkdownServices.SetImageBaseUri(PlanPreviewModal, _model.WorkingDirectory);
             _model.ScrollToBottomRequested += OnScrollToBottom;
             _model.FocusComposerRequested += OnFocusComposerRequested;
-            TryStartIfVisible();
             if (_isAttached)
             {
-                PinAndScrollToBottomOnEntry();
+                var visible = _isHostVisible && IsVisible;
+                _model.SetViewVisible(visible);
+                if (visible)
+                {
+                    TryStartIfVisible();
+                    PinAndScrollToBottomOnEntry();
+                }
             }
         }
     }
@@ -137,28 +143,23 @@ public partial class AgentGuiTabView : UserControl, ITabContent
     {
         base.OnAttachedToVisualTree(e);
         _isAttached = true;
-        _model?.SetViewVisible(IsVisible);
+        var visible = _isHostVisible && IsVisible;
+        _model?.SetViewVisible(visible);
         // First time on screen: only now does the ACP process start (a restored tab that is never shown never runs).
-        TryStartIfVisible();
-        // Every time the user enters this GUI tab, keep the timeline pinned to the very bottom.
-        PinAndScrollToBottomOnEntry();
+        if (visible)
+        {
+            TryStartIfVisible();
+            // Every time the user enters this GUI tab, keep the timeline pinned to the very bottom.
+            PinAndScrollToBottomOnEntry();
+        }
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
         _isAttached = false;
-        DropOverlay.IsVisible = false;
-        // Release transient overlays and pause background UI tick loops when switching away from this tab.
-        if (_model is not null)
-        {
-            _model.SetViewVisible(false);
-            _model.IsCommandPopupOpen = false;
-            _model.IsFilePopupOpen = false;
-            _model.IsImpactedFilesOpen = false;
-            if (_model.PlanPreview.IsOpen) _model.PlanPreview.Close();
-            if (_model.ScriptPreview.IsOpen) _model.ScriptPreview.Close();
-        }
+        HideTransientOverlays();
+        _model?.SetViewVisible(false);
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -166,12 +167,27 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         base.OnPropertyChanged(change);
         if (change.Property == IsVisibleProperty && _isAttached)
         {
-            var visible = change.GetNewValue<bool>();
+            var visible = _isHostVisible && change.GetNewValue<bool>();
             _model?.SetViewVisible(visible);
             if (visible)
             {
+                TryStartIfVisible();
                 PinAndScrollToBottomOnEntry();
             }
+        }
+    }
+
+    private void HideTransientOverlays()
+    {
+        DropOverlay.IsVisible = false;
+        // Release transient overlays and pause background UI tick loops when switching away from this tab.
+        if (_model is not null)
+        {
+            _model.IsCommandPopupOpen = false;
+            _model.IsFilePopupOpen = false;
+            _model.IsImpactedFilesOpen = false;
+            if (_model.PlanPreview.IsOpen) _model.PlanPreview.Close();
+            if (_model.ScriptPreview.IsOpen) _model.ScriptPreview.Close();
         }
     }
 
@@ -184,7 +200,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
 
     private void TryStartIfVisible()
     {
-        if (_isAttached)
+        if (_isAttached && _isHostVisible && IsVisible)
         {
             _model?.EnsureStarted();
         }
@@ -363,9 +379,32 @@ public partial class AgentGuiTabView : UserControl, ITabContent
 
     public Task<bool> HasRunningChildAsync() => _model?.HasRunningChildAsync() ?? Task.FromResult(false);
 
+    public Task<bool> HasLiveSessionAsync() => Task.FromResult(_model?.HasLiveSession == true);
+
     public Task CloseAsync() => _model?.CloseAsync() ?? Task.CompletedTask;
 
     public Task RestartAsync() => _model?.RestartAsync() ?? Task.CompletedTask;
 
     public void FocusContent() => ComposerInput.Focus();
+
+    public void SetHostVisible(bool visible)
+    {
+        if (_isHostVisible == visible) return;
+        _isHostVisible = visible;
+        var effectivelyVisible = visible && _isAttached && IsVisible;
+        _model?.SetViewVisible(effectivelyVisible);
+        if (!visible)
+        {
+            HideTransientOverlays();
+            return;
+        }
+        if (effectivelyVisible)
+        {
+            _model?.EnsureStarted();
+            if (_model?.IsPinnedToBottom == true)
+            {
+                TimelineView.QueueScrollToBottom(force: false);
+            }
+        }
+    }
 }

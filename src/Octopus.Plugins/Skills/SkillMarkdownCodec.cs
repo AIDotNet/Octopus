@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 
 namespace Octopus.Plugins.Skills;
@@ -16,7 +17,9 @@ public static class SkillMarkdownCodec
 {
     public static SkillMarkdownDocument Parse(string content, string fallbackName = "untitled-skill")
     {
-        var normalized = (content ?? "").Replace("\r\n", "\n").Replace('\r', '\n');
+        // Strip a leading UTF-8 BOM (\uFEFF) — it survives Encoding.UTF8.GetString and would hide
+        // the frontmatter marker when SKILL.md arrives as raw bytes (e.g. a remote download).
+        var normalized = (content ?? "").TrimStart('\uFEFF').Replace("\r\n", "\n").Replace('\r', '\n');
         var name = fallbackName;
         var description = "";
         var version = "1.0.0";
@@ -110,21 +113,96 @@ public static class SkillMarkdownCodec
 
     private static string Unquote(string value)
     {
-        if (value.Length >= 2 &&
-            ((value[0] == '"' && value[^1] == '"') || (value[0] == '\'' && value[^1] == '\'')))
+        if (value.Length < 2) return value;
+        if (value[0] == '\'' && value[^1] == '\'')
         {
-            return value[1..^1].Replace("\\\"", "\"", StringComparison.Ordinal);
+            // YAML single-quoted scalar: a single quote escapes itself as ''.
+            return value[1..^1].Replace("''", "'", StringComparison.Ordinal);
         }
-        return value;
+        return value[0] == '"' && value[^1] == '"' ? UnescapeDoubleQuoted(value[1..^1]) : value;
     }
+
+    private static string UnescapeDoubleQuoted(string inner)
+    {
+        if (!inner.Contains('\\')) return inner;
+        var sb = new StringBuilder(inner.Length);
+        for (var i = 0; i < inner.Length; i++)
+        {
+            var ch = inner[i];
+            if (ch != '\\')
+            {
+                sb.Append(ch);
+                continue;
+            }
+            if (++i >= inner.Length)
+            {
+                sb.Append('\\');
+                break;
+            }
+            switch (inner[i])
+            {
+                case '0': sb.Append('\0'); break;
+                case 'a': sb.Append('\a'); break;
+                case 'b': sb.Append('\b'); break;
+                case 't': sb.Append('\t'); break;
+                case 'n': sb.Append('\n'); break;
+                case 'v': sb.Append('\v'); break;
+                case 'f': sb.Append('\f'); break;
+                case 'r': sb.Append('\r'); break;
+                case 'e': sb.Append('\x1B'); break;
+                case 'x' or 'u' or 'U': i = AppendHexEscape(sb, inner, i); break;
+                default: sb.Append(inner[i]); break; // \" \\ \/ \␣ and unknown escapes keep the literal char
+            }
+        }
+        return sb.ToString();
+    }
+
+    private static int AppendHexEscape(StringBuilder sb, string inner, int escapeIndex)
+    {
+        var digits = inner[escapeIndex] switch { 'x' => 2, 'u' => 4, _ => 8 };
+        var code = 0;
+        if (escapeIndex + digits < inner.Length)
+        {
+            var ok = true;
+            for (var d = 1; d <= digits && ok; d++)
+            {
+                var h = inner[escapeIndex + d];
+                var v = h switch
+                {
+                    >= '0' and <= '9' => h - '0',
+                    >= 'a' and <= 'f' => h - 'a' + 10,
+                    >= 'A' and <= 'F' => h - 'A' + 10,
+                    _ => -1,
+                };
+                if (v < 0) ok = false;
+                else code = (code << 4) + v;
+            }
+            if (ok)
+            {
+                sb.Append(code >= 0 && code <= 0x10FFFF && !char.IsSurrogate((char)(code & 0xFFFF))
+                    ? char.ConvertFromUtf32(code)
+                    : "\uFFFD");
+                return escapeIndex + digits;
+            }
+        }
+        sb.Append(inner[escapeIndex - 1]).Append(inner[escapeIndex]);
+        return escapeIndex;
+    }
+
+    // Characters that force quoting anywhere in a frontmatter scalar (our own parser and plain-YAML
+    // scalars alike): both quote kinds, mapping/comment/flow indicators, and line-breaking controls.
+    private static readonly SearchValues<char> QuotableChars = SearchValues.Create("'\":#,[]{},\n\r\t");
 
     private static string QuoteIfNeeded(string value)
     {
-        if (value.Length == 0) return "\"\"";
-        if (value.Contains(':') || value.Contains('#') || value.Contains('"') || value.Contains('\n') || value.StartsWith('-'))
-        {
-            return "\"" + value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal) + "\"";
-        }
-        return value;
+        if (value.Length == 0) return "''";
+        var needsQuote =
+            char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1]) ||
+            "-!&*?|>%@`".Contains(value[0]) ||
+            value.AsSpan().ContainsAny(QuotableChars);
+        if (!needsQuote) return value;
+        // Single-quoted YAML scalar: backslashes stay literal and ' escapes as '', so the value
+        // round-trips through Parse unchanged (unlike double quoting, which escapes \ again).
+        return "'" + value.Replace('\r', ' ').Replace('\n', ' ').Replace("'", "''", StringComparison.Ordinal) + "'";
     }
 }

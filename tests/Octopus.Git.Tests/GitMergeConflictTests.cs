@@ -181,6 +181,166 @@ footer
         Assert.True(File.Exists(Path.Combine(wtPath, "extra.txt")));
     }
 
+    [Fact]
+    public async Task Issue113_SquashMergeConflict_DetectedAsSquashMergeAndAbortable()
+    {
+        if (_gitExe is null) return;
+        var ct = TestContext.Current.CancellationToken;
+        await InitRepoAsync(ct);
+
+        await File.WriteAllTextAsync(Path.Combine(_repo, "a.txt"), "base\n", ct);
+        await RunGitAsync(_repo, ct, "add", "a.txt");
+        await RunGitAsync(_repo, ct, "commit", "-m", "base");
+
+        await RunGitAsync(_repo, ct, "checkout", "-b", "feature");
+        await File.WriteAllTextAsync(Path.Combine(_repo, "a.txt"), "feature-change\n", ct);
+        await RunGitAsync(_repo, ct, "add", "a.txt");
+        await RunGitAsync(_repo, ct, "commit", "-m", "feature commit");
+
+        await RunGitAsync(_repo, ct, "checkout", "main");
+        await File.WriteAllTextAsync(Path.Combine(_repo, "a.txt"), "main-change\n", ct);
+        await RunGitAsync(_repo, ct, "add", "a.txt");
+        await RunGitAsync(_repo, ct, "commit", "-m", "main commit");
+
+        // git merge --squash writes SQUASH_MSG, never MERGE_HEAD — previously invisible to the panel.
+        var squash = await TryRunGitAsync(_repo, ct, "merge", "--squash", "feature");
+        Assert.NotEqual(0, squash.ExitCode);
+
+        var state = await _service.GetOperationStateAsync(_repo, ct);
+        Assert.Equal(GitOperationKind.SquashMerge, state.Kind);
+        Assert.True(state.IsActive);
+        Assert.Single(state.ConflictedPaths, "a.txt");
+
+        // git reset --merge aborts the squash and clears its markers.
+        var abort = await _service.SquashMergeAbortAsync(_repo, ct);
+        Assert.True(abort.Succeeded, abort.Error);
+
+        var idle = await _service.GetOperationStateAsync(_repo, ct);
+        Assert.Equal(GitOperationKind.None, idle.Kind);
+        Assert.False(idle.IsActive);
+        Assert.Equal("main-change\n", await File.ReadAllTextAsync(Path.Combine(_repo, "a.txt"), ct));
+    }
+
+    [Fact]
+    public async Task Issue113_RevertConflict_DetectedAsRevertAndAbortable()
+    {
+        if (_gitExe is null) return;
+        var ct = TestContext.Current.CancellationToken;
+        await InitRepoAsync(ct);
+
+        await File.WriteAllTextAsync(Path.Combine(_repo, "r.txt"), "v1\n", ct);
+        await RunGitAsync(_repo, ct, "add", "r.txt");
+        await RunGitAsync(_repo, ct, "commit", "-m", "r1");
+        await File.WriteAllTextAsync(Path.Combine(_repo, "r.txt"), "v2\n", ct);
+        await RunGitAsync(_repo, ct, "add", "r.txt");
+        await RunGitAsync(_repo, ct, "commit", "-m", "r2");
+
+        // Reverting r1 while r2 touched the same file conflicts and leaves REVERT_HEAD.
+        var revert = await TryRunGitAsync(_repo, ct, "revert", "HEAD~1");
+        Assert.NotEqual(0, revert.ExitCode);
+
+        var state = await _service.GetOperationStateAsync(_repo, ct);
+        Assert.Equal(GitOperationKind.Revert, state.Kind);
+        Assert.True(state.IsActive);
+        Assert.Single(state.ConflictedPaths, "r.txt");
+
+        var abort = await _service.RevertAbortAsync(_repo, ct);
+        Assert.True(abort.Succeeded, abort.Error);
+        Assert.Equal(GitOperationKind.None, (await _service.GetOperationStateAsync(_repo, ct)).Kind);
+    }
+
+    [Fact]
+    public async Task Issue113_MultiCommitCherryPick_SequencerDetectedAsCherryPick()
+    {
+        if (_gitExe is null) return;
+        var ct = TestContext.Current.CancellationToken;
+        await InitRepoAsync(ct);
+
+        await File.WriteAllTextAsync(Path.Combine(_repo, "f.txt"), "base\n", ct);
+        await RunGitAsync(_repo, ct, "add", "f.txt");
+        await RunGitAsync(_repo, ct, "commit", "-m", "base");
+
+        await RunGitAsync(_repo, ct, "checkout", "-b", "feature");
+        await File.WriteAllTextAsync(Path.Combine(_repo, "f.txt"), "feature\n", ct);
+        await RunGitAsync(_repo, ct, "add", "f.txt");
+        await RunGitAsync(_repo, ct, "commit", "-m", "feat 1");
+        await File.WriteAllTextAsync(Path.Combine(_repo, "g.txt"), "g\n", ct);
+        await RunGitAsync(_repo, ct, "add", "g.txt");
+        await RunGitAsync(_repo, ct, "commit", "-m", "feat 2");
+
+        await RunGitAsync(_repo, ct, "checkout", "main");
+        await File.WriteAllTextAsync(Path.Combine(_repo, "f.txt"), "main\n", ct);
+        await RunGitAsync(_repo, ct, "add", "f.txt");
+        await RunGitAsync(_repo, ct, "commit", "-m", "main change");
+
+        // A range pick that conflicts on its first commit leaves CHERRY_PICK_HEAD + sequencer/.
+        var pick = await TryRunGitAsync(_repo, ct, "cherry-pick", "feature~1", "feature");
+        Assert.NotEqual(0, pick.ExitCode);
+
+        var state = await _service.GetOperationStateAsync(_repo, ct);
+        Assert.Equal(GitOperationKind.CherryPick, state.Kind);
+        Assert.True(state.IsActive);
+        Assert.Single(state.ConflictedPaths, "f.txt");
+
+        var abort = await _service.CherryPickAbortAsync(_repo, ct);
+        Assert.True(abort.Succeeded, abort.Error);
+        Assert.Equal(GitOperationKind.None, (await _service.GetOperationStateAsync(_repo, ct)).Kind);
+    }
+
+    [Fact]
+    public async Task Issue113_Bisect_DetectedAsBisectAndReset()
+    {
+        if (_gitExe is null) return;
+        var ct = TestContext.Current.CancellationToken;
+        await InitRepoAsync(ct);
+
+        await File.WriteAllTextAsync(Path.Combine(_repo, "b.txt"), "x\n", ct);
+        await RunGitAsync(_repo, ct, "add", "b.txt");
+        await RunGitAsync(_repo, ct, "commit", "-m", "c1");
+
+        await RunGitAsync(_repo, ct, "bisect", "start");
+
+        var state = await _service.GetOperationStateAsync(_repo, ct);
+        Assert.Equal(GitOperationKind.Bisect, state.Kind);
+        Assert.True(state.IsActive);
+
+        var reset = await _service.BisectResetAsync(_repo, ct);
+        Assert.True(reset.Succeeded, reset.Error);
+        Assert.Equal(GitOperationKind.None, (await _service.GetOperationStateAsync(_repo, ct)).Kind);
+    }
+
+    [Fact]
+    public async Task Issue113_CherryPickNoCommit_WithoutStateFilesStillCountsAsActive()
+    {
+        if (_gitExe is null) return;
+        var ct = TestContext.Current.CancellationToken;
+        await InitRepoAsync(ct);
+
+        await File.WriteAllTextAsync(Path.Combine(_repo, "c.txt"), "base\n", ct);
+        await RunGitAsync(_repo, ct, "add", "c.txt");
+        await RunGitAsync(_repo, ct, "commit", "-m", "base");
+
+        await RunGitAsync(_repo, ct, "checkout", "-b", "feature");
+        await File.WriteAllTextAsync(Path.Combine(_repo, "c.txt"), "feature\n", ct);
+        await RunGitAsync(_repo, ct, "add", "c.txt");
+        await RunGitAsync(_repo, ct, "commit", "-m", "feature");
+
+        await RunGitAsync(_repo, ct, "checkout", "main");
+        await File.WriteAllTextAsync(Path.Combine(_repo, "c.txt"), "main\n", ct);
+        await RunGitAsync(_repo, ct, "add", "c.txt");
+        await RunGitAsync(_repo, ct, "commit", "-m", "main");
+
+        // cherry-pick -n conflicts leave index conflicts but no CHERRY_PICK_HEAD: the conservative
+        // fallback must still report the repository as busy so no new history op can start.
+        var pick = await TryRunGitAsync(_repo, ct, "cherry-pick", "-n", "feature");
+        Assert.NotEqual(0, pick.ExitCode);
+
+        var state = await _service.GetOperationStateAsync(_repo, ct);
+        Assert.Equal(GitOperationKind.None, state.Kind);
+        Assert.True(state.IsActive);
+        Assert.Single(state.ConflictedPaths, "c.txt");
+    }
+
     private async Task InitRepoAsync(CancellationToken ct)
     {
         await RunGitAsync(_repo, ct, "init", "-b", "main");
@@ -190,10 +350,16 @@ footer
 
     private async Task RunGitAsync(string cwd, CancellationToken ct, params string[] args)
     {
+        var res = await TryRunGitAsync(cwd, ct, args);
+        Assert.Equal(0, res.ExitCode);
+    }
+
+    /// <summary>Runs git without asserting, for commands an in-progress state deliberately makes fail.</summary>
+    private async Task<ProcessResult> TryRunGitAsync(string cwd, CancellationToken ct, params string[] args)
+    {
         var runner = new ProcessRunner();
         var fullArgs = new[] { "-C", cwd, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null" }.Concat(args).ToArray();
-        var res = await runner.RunAsync(_gitExe!, fullArgs, null, null, TimeSpan.FromSeconds(15), ct);
-        Assert.Equal(0, res.ExitCode);
+        return await runner.RunAsync(_gitExe!, fullArgs, null, null, TimeSpan.FromSeconds(15), ct);
     }
 
     private sealed class StubLoginEnvironment : ILoginEnvironment

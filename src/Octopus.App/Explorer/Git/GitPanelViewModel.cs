@@ -39,6 +39,9 @@ public sealed partial class GitPanelViewModel : ObservableObject
     private Task? _running;
     private Task? _queued;
     private bool _queuedLog;
+    private DateTimeOffset _lastStatusRefreshAt;
+    private DateTimeOffset _lastLogRefreshAt;
+    private bool _dirty = true;
 
     public GitPanelViewModel(
         IGitService git,
@@ -123,11 +126,14 @@ public sealed partial class GitPanelViewModel : ObservableObject
 
     public bool HasActiveOperation => OperationState.IsActive;
     public bool IsRebaseOperation => OperationState.Kind == GitOperationKind.Rebase;
-    public bool CanContinueOperation => !IsBusy && OperationState.Kind != GitOperationKind.None && OperationState.ConflictedPaths.Count == 0;
+    public bool CanContinueOperation => !IsBusy
+        && OperationState.Kind is GitOperationKind.Merge or GitOperationKind.Rebase or GitOperationKind.CherryPick or GitOperationKind.Revert
+        && OperationState.ConflictedPaths.Count == 0;
     public string ContinueOperationLabel => Octopus.App.Plugins.PluginText.Get("继续", "Continue");
     public string SkipRebaseLabel => Octopus.App.Plugins.PluginText.Get("跳过", "Skip");
     public string AbortOperationLabel => Octopus.App.Plugins.PluginText.Get("放弃", "Abort");
-    public string CherryPickTooltip => Octopus.App.Plugins.PluginText.Get("Cherry-pick 此提交到当前分支", "Cherry-pick commit onto current branch");
+    public static string CherryPickTooltipText => Octopus.App.Plugins.PluginText.Get("Cherry-pick 此提交到当前分支", "Cherry-pick commit onto current branch");
+    public string CherryPickTooltip => CherryPickTooltipText;
 
     public string OperationTitle => OperationState.Kind switch
     {
@@ -136,21 +142,37 @@ public sealed partial class GitPanelViewModel : ObservableObject
             Octopus.App.Plugins.PluginText.Get($"变基进行中 ({step}/{total})", $"Rebase in progress ({step}/{total})"),
         GitOperationKind.Rebase => Octopus.App.Plugins.PluginText.Get("变基进行中 (Rebase)", "Rebase in progress"),
         GitOperationKind.CherryPick => Octopus.App.Plugins.PluginText.Get("Cherry-pick 进行中", "Cherry-pick in progress"),
+        GitOperationKind.Revert => Octopus.App.Plugins.PluginText.Get("Revert 进行中", "Revert in progress"),
+        GitOperationKind.SquashMerge => Octopus.App.Plugins.PluginText.Get("Squash 合并进行中", "Squash merge in progress"),
+        GitOperationKind.Bisect => Octopus.App.Plugins.PluginText.Get("Bisect 进行中", "Bisect in progress"),
         _ when OperationState.ConflictedPaths.Count > 0 => Octopus.App.Plugins.PluginText.Get("存在合并冲突", "Merge conflicts"),
         _ => "",
     };
 
-    public string OperationSubtitle => OperationState.ConflictedPaths.Count > 0
-        ? Octopus.App.Plugins.PluginText.Get(
+    public string OperationSubtitle => OperationState.Kind switch
+    {
+        GitOperationKind.Bisect => Octopus.App.Plugins.PluginText.Get(
+            "正在二分定位（detached HEAD），完成后点击「放弃」返回原分支；期间不要发起其他历史操作。",
+            "Mid-bisect on a detached HEAD. Abort to return to your branch; avoid other history operations meanwhile."),
+        GitOperationKind.SquashMerge when OperationState.ConflictedPaths.Count == 0 => Octopus.App.Plugins.PluginText.Get(
+            "Squash 合并已暂存，提交即可完成；点「放弃」撤销这次合并。",
+            "Squash merge is staged. Commit to finish it, or Abort to undo the merge."),
+        _ when OperationState.ConflictedPaths.Count > 0 => Octopus.App.Plugins.PluginText.Get(
             $"还有 {OperationState.ConflictedPaths.Count} 个冲突文件待解决，全部解决后点击「继续」。",
-            $"{OperationState.ConflictedPaths.Count} conflicted file(s) remaining. Resolve all then click Continue.")
-        : Octopus.App.Plugins.PluginText.Get("所有冲突已解决，可点击「继续」完成操作。", "All conflicts resolved. Click Continue to finish.");
+            $"{OperationState.ConflictedPaths.Count} conflicted file(s) remaining. Resolve all then click Continue."),
+        _ => Octopus.App.Plugins.PluginText.Get("所有冲突已解决，可点击「继续」完成操作。", "All conflicts resolved. Click Continue to finish."),
+    };
 
     /// <summary>What is running ("Pushing…"); empty when nothing is.</summary>
     [ObservableProperty] public partial string BusyText { get; private set; } = "";
 
     /// <summary>Why the last command failed (git's words); null after a success.</summary>
     [ObservableProperty] public partial string? GitError { get; private set; }
+
+    public bool HasLoadedLog { get; private set; }
+    public GitStatus? LastStatus { get; private set; }
+    public bool IsLogFresh(TimeSpan maxAge) => HasLoadedLog && !_dirty && (DateTimeOffset.UtcNow - _lastLogRefreshAt) <= maxAge;
+    public void MarkDirty() => _dirty = true;
 
     public bool HasGitError => GitError is not null;
     public bool HasRepository => _root is not null;
@@ -332,6 +354,12 @@ public sealed partial class GitPanelViewModel : ObservableObject
         _running = null;
         _queued = null;
         _queuedLog = false;
+        LastStatus = null;
+        HasLoadedLog = false;
+        _lastStatusRefreshAt = default;
+        _lastLogRefreshAt = default;
+        _dirty = true;
+        OperationState = GitOperationState.Idle;
         Groups = [];
         Commits = [];
         Branches = [];
@@ -356,6 +384,80 @@ public sealed partial class GitPanelViewModel : ObservableObject
         OnPropertyChanged(nameof(HasNoCommits));
         OnPropertyChanged(nameof(ShowBranchGraphEmpty));
         SyncCommitsHeader();
+    }
+
+    public GitRepositorySnapshot? CaptureSnapshot()
+    {
+        if (_root is not { } root) return null;
+        var changeCount = LastStatus?.Changes.Select(c => c.Path).Distinct().Count()
+            ?? Groups.SelectMany(g => g.Rows).Select(r => r.Change.Path).Distinct().Count();
+        return new GitRepositorySnapshot
+        {
+            Root = root,
+            Service = ReferenceEquals(_git, _local) ? null : _git,
+            BranchName = BranchName,
+            AheadBehind = AheadBehind,
+            IsClean = IsClean,
+            OperationState = OperationState,
+            Groups = Groups,
+            Commits = Commits,
+            Branches = Branches,
+            StashCount = StashCount,
+            HasMoreCommits = HasMoreCommits,
+            ChangeCount = changeCount,
+            Status = LastStatus,
+            HasLoadedLog = HasLoadedLog,
+            IsDirty = _dirty,
+            LastStatusRefreshAt = _lastStatusRefreshAt,
+            LastLogRefreshAt = _lastLogRefreshAt,
+        };
+    }
+
+    public bool RestoreSnapshot(string root, IGitService? service, GitRepositorySnapshot snapshot)
+    {
+        if (string.IsNullOrEmpty(root) || snapshot is null) return false;
+        _version++;
+        _branchGraphVersion++;
+        _branchGraphDirty = true;
+        _git = service ?? _local;
+        _root = root;
+        _running = null;
+        _queued = null;
+        _queuedLog = false;
+        IsRefreshing = false;
+        LastStatus = snapshot.Status;
+        _lastStatusRefreshAt = snapshot.LastStatusRefreshAt;
+        HasLoadedLog = snapshot.HasLoadedLog;
+        _lastLogRefreshAt = snapshot.LastLogRefreshAt;
+        _dirty = snapshot.IsDirty;
+        OperationState = snapshot.OperationState;
+        Branches = snapshot.Branches;
+        StashCount = snapshot.StashCount;
+        Groups = snapshot.Groups;
+        Commits = snapshot.Commits;
+        HasMoreCommits = snapshot.HasMoreCommits;
+        BranchName = snapshot.BranchName;
+        AheadBehind = snapshot.AheadBehind;
+        IsClean = snapshot.IsClean;
+        BranchGraphCommits = [];
+        IsLoadingMoreCommits = false;
+        IsLoadingBranchGraph = false;
+        IsBranchGraphExpanded = false;
+        SelectedChange = null;
+        SelectedCommit = null;
+        SelectedCommitFile = null;
+        IsAmend = false;
+        GitError = null;
+        ResetPrState();
+        _itemKeys = [];
+        Rebuild();
+        OnPropertyChanged(nameof(HasRepository));
+        OnPropertyChanged(nameof(HasNoCommits));
+        OnPropertyChanged(nameof(ShowBranchGraphEmpty));
+        OnPropertyChanged(nameof(CommitButtonText));
+        CommitCommand.NotifyCanExecuteChanged();
+        SyncCommitsHeader();
+        return true;
     }
 
     /// <summary>
@@ -425,6 +527,17 @@ public sealed partial class GitPanelViewModel : ObservableObject
                 log = hasMore.Value ? logRaw.Take(commitLimit).ToList() : logRaw;
                 _branchGraphDirty = true;
                 refreshGraph = IsBranchGraphExpanded;
+            }
+            if (status is not null)
+            {
+                LastStatus = status;
+                _lastStatusRefreshAt = DateTimeOffset.UtcNow;
+                if (includeLog && logRaw is not null)
+                {
+                    HasLoadedLog = true;
+                    _lastLogRefreshAt = _lastStatusRefreshAt;
+                    _dirty = false;
+                }
             }
             Apply(status, log, hasMore);
             StatusChanged?.Invoke(this, status);
@@ -716,8 +829,8 @@ public sealed partial class GitPanelViewModel : ObservableObject
         if (OperationState.IsActive)
         {
             GitError = Octopus.App.Plugins.PluginText.Get(
-                "当前已有进行中的合并/变基操作，请先继续或放弃。",
-                "Another merge, rebase, or cherry-pick is already in progress. Continue or abort it first.");
+                "当前已有进行中的 Git 操作（合并/变基/拣选/还原/二分），请先继续或放弃。",
+                "A git operation (merge, rebase, cherry-pick, revert, or bisect) is already in progress. Continue or abort it first.");
             return false;
         }
         if (HasDirtyWorkingTreeForMerge())
@@ -762,6 +875,7 @@ public sealed partial class GitPanelViewModel : ObservableObject
         GitOperationKind.Merge => RunAsync(root => _git.MergeContinueAsync(root), includeLog: true),
         GitOperationKind.Rebase => RunAsync(root => _git.RebaseContinueAsync(root), includeLog: true),
         GitOperationKind.CherryPick => RunAsync(root => _git.CherryPickContinueAsync(root), includeLog: true),
+        GitOperationKind.Revert => RunAsync(root => _git.RevertContinueAsync(root), includeLog: true),
         _ => Task.CompletedTask,
     };
 
@@ -771,10 +885,15 @@ public sealed partial class GitPanelViewModel : ObservableObject
         GitOperationKind.Merge => RunAsync(root => _git.MergeAbortAsync(root), includeLog: true),
         GitOperationKind.Rebase => RunAsync(root => _git.RebaseAbortAsync(root), includeLog: true),
         GitOperationKind.CherryPick => RunAsync(root => _git.CherryPickAbortAsync(root), includeLog: true),
+        GitOperationKind.Revert => RunAsync(root => _git.RevertAbortAsync(root), includeLog: true),
+        GitOperationKind.SquashMerge => RunAsync(root => _git.SquashMergeAbortAsync(root), includeLog: true),
+        GitOperationKind.Bisect => RunAsync(root => _git.BisectResetAsync(root), includeLog: true),
         _ => Task.CompletedTask,
     };
 
-    private bool CanAbortOperation() => !IsBusy && OperationState.Kind != GitOperationKind.None;
+    private bool CanAbortOperation() => !IsBusy && OperationState.Kind is
+        GitOperationKind.Merge or GitOperationKind.Rebase or GitOperationKind.CherryPick
+        or GitOperationKind.Revert or GitOperationKind.SquashMerge or GitOperationKind.Bisect;
 
     [RelayCommand(CanExecute = nameof(CanSkipRebaseStep))]
     private Task SkipRebaseStepAsync() => RunAsync(root => _git.RebaseSkipAsync(root), includeLog: true);
@@ -1011,4 +1130,26 @@ public sealed partial class GitCommitsFooterViewModel : ObservableObject
 
     partial void OnHasMoreChanged(bool value) => OnPropertyChanged(nameof(CanLoadMore));
     partial void OnIsLoadingChanged(bool value) => OnPropertyChanged(nameof(CanLoadMore));
+}
+
+/// <summary>Cached state of a repository so returning to it renders immediately while refreshing in the background.</summary>
+public sealed class GitRepositorySnapshot
+{
+    public required string Root { get; init; }
+    public IGitService? Service { get; init; }
+    public required string BranchName { get; init; }
+    public required string AheadBehind { get; init; }
+    public required bool IsClean { get; init; }
+    public required GitOperationState OperationState { get; init; }
+    public required IReadOnlyList<GitChangeGroupViewModel> Groups { get; init; }
+    public required IReadOnlyList<GitCommitRowViewModel> Commits { get; init; }
+    public required IReadOnlyList<GitBranch> Branches { get; init; }
+    public required int StashCount { get; init; }
+    public required bool HasMoreCommits { get; init; }
+    public required int ChangeCount { get; init; }
+    public GitStatus? Status { get; init; }
+    public required bool HasLoadedLog { get; init; }
+    public required bool IsDirty { get; init; }
+    public required DateTimeOffset LastStatusRefreshAt { get; init; }
+    public required DateTimeOffset LastLogRefreshAt { get; init; }
 }

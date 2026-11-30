@@ -10,6 +10,7 @@ public enum AppCommand
     NextTab,
     SplitRight,
     OpenSettings,
+    TogglePluginMarketplace,
     ToggleRightPanel,
     NewBot,
     /// <summary>Handled by the terminal itself; listed so the shortcuts page can show it.</summary>

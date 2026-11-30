@@ -5,6 +5,8 @@ using CommunityToolkit.Mvvm.Input;
 using Octopus.Agents;
 using Octopus.App.Common;
 using Octopus.App.Plugins;
+using Octopus.App.Services;
+using Octopus.Core.Projects;
 using Octopus.Core.Usage;
 using Octopus.Storage;
 using TKCode.Arc;
@@ -47,20 +49,66 @@ public sealed partial class AgentBudgetLimitRow : ObservableObject
     }
 }
 
+/// <summary>A per-project daily cap row: a local project, or any extra key already stored in the settings.</summary>
+public sealed partial class ProjectBudgetLimitRow : ObservableObject
+{
+    private readonly Action<string, double?> _onChanged;
+    private readonly bool _ready;
+
+    public ProjectBudgetLimitRow(string projectKey, string displayName, string? detail, double? dailyLimitUsd, Action<string, double?> onChanged)
+    {
+        ProjectKey = projectKey;
+        DisplayName = displayName;
+        Detail = detail;
+        _onChanged = onChanged;
+        LimitText = dailyLimitUsd is > 0 ? dailyLimitUsd.Value.ToString("0.##", CultureInfo.InvariantCulture) : "";
+        _ready = true;
+    }
+
+    /// <summary>The settings key: a project root path, another recorded directory, or the <c>"?"</c> bucket.</summary>
+    public string ProjectKey { get; }
+    public string DisplayName { get; }
+    /// <summary>Shown under the name: the project's path (null for extra keys, which name themselves).</summary>
+    public string? Detail { get; }
+
+    [ObservableProperty]
+    public partial string LimitText { get; set; } = "";
+
+    /// <summary>Today's estimated spend under this key, as the guard reported it; null while nothing is recorded.</summary>
+    [ObservableProperty]
+    public partial string? TodayText { get; set; }
+
+    partial void OnLimitTextChanged(string value)
+    {
+        if (!_ready) return;
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            _onChanged(ProjectKey, null);
+            return;
+        }
+        if (double.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) && parsed > 0)
+        {
+            _onChanged(ProjectKey, parsed);
+        }
+    }
+}
+
 /// <summary>Settings → Usage Budget: configure hard daily/weekly/monthly spend limits, action, and temporary bypass.</summary>
 public sealed partial class BudgetSettingsViewModel : ObservableObject, IDisposable
 {
     private readonly ISettingsStore _settings;
     private readonly IUsageBudgetGuard _guard;
     private readonly IAgentCatalog _catalog;
+    private readonly IProjectService? _projects;
     private readonly UiContext _ui = new();
     private readonly bool _ready;
 
-    public BudgetSettingsViewModel(ISettingsStore settings, IUsageBudgetGuard guard, IAgentCatalog catalog)
+    public BudgetSettingsViewModel(ISettingsStore settings, IUsageBudgetGuard guard, IAgentCatalog catalog, IProjectService? projects = null)
     {
         _settings = settings;
         _guard = guard;
         _catalog = catalog;
+        _projects = projects;
 
         var cfg = settings.Current.UsageBudget;
         DailyLimitText = FormatLimit(cfg.DailyLimitUsd);
@@ -81,6 +129,7 @@ public sealed partial class BudgetSettingsViewModel : ObservableObject, IDisposa
         ];
 
         BuildAgentRows();
+        BuildProjectRows();
         RefreshStatus(_guard.CurrentStatus);
         _guard.Changed += OnGuardChanged;
         ArcLanguage.Changed += OnLanguageChanged;
@@ -88,6 +137,7 @@ public sealed partial class BudgetSettingsViewModel : ObservableObject, IDisposa
 
     public IReadOnlyList<SelectOption> Actions { get; }
     public ObservableCollection<AgentBudgetLimitRow> AgentLimits { get; } = [];
+    public ObservableCollection<ProjectBudgetLimitRow> ProjectLimits { get; } = [];
 
     public string PageTitle => PluginText.Get("用量预算与熔断", "Usage Budget & Circuit Breaker");
     public string PageSubtitle => PluginText.Get(
@@ -108,6 +158,7 @@ public sealed partial class BudgetSettingsViewModel : ObservableObject, IDisposa
     public string SpikeHeader => PluginText.Get("单轮异常波动倍数", "Single-turn spike multiplier");
     public string SpikeHint => PluginText.Get("单轮 token 超过历史均值该倍数时发出上下文爆炸预警（0 关闭）。", "Warn when one turn exceeds this multiple of average tokens (0 disables).");
     public string PerAgentHeading => PluginText.Get("按智能体独立每日上限 (USD)", "Per-agent daily limits (USD)");
+    public string PerProjectHeading => PluginText.Get("按项目独立每日上限 (USD)", "Per-project daily limits (USD)");
     public string BypassOnceLabel => PluginText.Get("本次放行 (1 次)", "Allow once");
     public string Bypass30MinLabel => PluginText.Get("临时解除 30 分钟", "Bypass for 30 min");
     public string ResetBypassLabel => PluginText.Get("恢复严格拦截", "Re-enable strict guard");
@@ -120,8 +171,10 @@ public sealed partial class BudgetSettingsViewModel : ObservableObject, IDisposa
     [ObservableProperty] public partial string TrippedReason { get; private set; } = "";
     [ObservableProperty] public partial bool IsTripped { get; private set; }
     [ObservableProperty] public partial bool IsBypassActive { get; private set; }
+    [ObservableProperty] public partial string BypassDetailText { get; private set; } = "";
     [ObservableProperty] public partial string SpikeAlertText { get; private set; } = "";
     public bool HasSpikeAlert => SpikeAlertText.Length > 0;
+    public bool HasBypassDetail => BypassDetailText.Length > 0;
     public bool ShowFallbackModel => SelectedActionKey == UsageBudgetActions.FallbackModel;
 
     public bool Enabled
@@ -217,6 +270,42 @@ public sealed partial class BudgetSettingsViewModel : ObservableObject, IDisposa
         });
     }
 
+    /// <summary>Rows for every local project plus any extra key already stored in the limits (a directory, "?").</summary>
+    private void BuildProjectRows()
+    {
+        ProjectLimits.Clear();
+        var configured = _settings.Current.UsageBudget.PerProjectDailyLimits;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (_projects is not null)
+        {
+            foreach (var project in _projects.Projects)
+            {
+                // Spend recorded on a remote or SSH project's machine can never match a local directory here.
+                if (!DeviceKeys.Matches(project, DeviceKeys.Local) || string.IsNullOrWhiteSpace(project.Path)) continue;
+                var key = project.Path;
+                if (!seen.Add(key)) continue;
+                configured.TryGetValue(key, out var existing);
+                var name = string.IsNullOrWhiteSpace(project.Name) ? key : project.Name;
+                ProjectLimits.Add(new ProjectBudgetLimitRow(key, name, key, existing > 0 ? existing : null, SaveProjectLimit));
+            }
+        }
+        foreach (var (key, existing) in configured)
+        {
+            if (string.IsNullOrWhiteSpace(key) || !seen.Add(key)) continue;
+            var label = key == "?" ? PluginText.Get("（未归属项目）", "(unattributed)") : key;
+            ProjectLimits.Add(new ProjectBudgetLimitRow(key, label, key == "?" ? null : key, existing > 0 ? existing : null, SaveProjectLimit));
+        }
+    }
+
+    private void SaveProjectLimit(string projectKey, double? limit)
+    {
+        _settings.Update(s =>
+        {
+            if (limit is > 0) s.UsageBudget.PerProjectDailyLimits[projectKey] = limit.Value;
+            else s.UsageBudget.PerProjectDailyLimits.Remove(projectKey);
+        });
+    }
+
     private void OnGuardChanged(object? sender, UsageBudgetStatus status) =>
         _ui.Post(() => RefreshStatus(status));
 
@@ -226,7 +315,17 @@ public sealed partial class BudgetSettingsViewModel : ObservableObject, IDisposa
         IsBypassActive = status.IsBypassActive;
         TrippedReason = status.SummaryReason;
         SpikeAlertText = status.SpikeAlert ?? "";
+        BypassDetailText = !status.IsBypassActive
+            ? ""
+            : status.BypassUntilUtc is { } until
+                ? PluginText.Get(
+                    $"临时解除生效至 {until.ToLocalTime():HH:mm}，之后自动恢复拦截。",
+                    $"Temporary bypass until {until.ToLocalTime():HH:mm}; strict blocking resumes afterwards.")
+                : PluginText.Get(
+                    $"一次性放行剩余 {status.BypassRemainingRuns} 次，仅当前预算周期内有效。",
+                    $"One-time bypass: {status.BypassRemainingRuns} run(s) left, valid for the current budget period only.");
         OnPropertyChanged(nameof(HasSpikeAlert));
+        OnPropertyChanged(nameof(HasBypassDetail));
 
         if (!status.Enabled)
         {
@@ -255,6 +354,14 @@ public sealed partial class BudgetSettingsViewModel : ObservableObject, IDisposa
         ForecastText = status.ForecastTodayUsd > 0
             ? PluginText.Get($"按当前速率预测今日合计约 ${status.ForecastTodayUsd:F2}", $"Projected today at current pace: ~${status.ForecastTodayUsd:F2}")
             : PluginText.Get("尚无今日估算消费记录", "No estimated spend recorded today");
+
+        var projectSpend = _guard.CurrentSpend.PerProjectTodayUsd;
+        foreach (var row in ProjectLimits)
+        {
+            row.TodayText = projectSpend is not null && projectSpend.TryGetValue(row.ProjectKey, out var today) && today > 0
+                ? PluginText.Get($"今日已用 ${today:F2}", $"Today ${today:F2}")
+                : null;
+        }
     }
 
     private static string FormatLimit(double? value) =>

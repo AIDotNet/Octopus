@@ -44,7 +44,8 @@ internal static class CollabModule
             sp.GetService<Octopus.Agents.Providers.IAgentBackendResolver>(),
             sp.GetService<Octopus.Sandbox.ISandboxManager>(),
             sp.GetService<Octopus.Acp.Process.AcpLaunchResolver>(),
-            sp.GetService<Octopus.Platform.ITerminalEnvironment>()));
+            sp.GetService<Octopus.Platform.ITerminalEnvironment>(),
+            () => sp.GetService<IWorkspaceCleanupService>()));
         services.AddSingleton<ICollabCoordinator>(sp => sp.GetRequiredService<CollabCoordinator>());
     }
 }

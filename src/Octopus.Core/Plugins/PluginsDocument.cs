@@ -17,11 +17,17 @@ public sealed class PluginsDocument
     public PluginRecord? Find(string id) => Plugins.GetValueOrDefault(id);
 }
 
-/// <summary><c>&lt;plugin id&gt;/&lt;theme id&gt;</c> per appearance; null is Octopus's own theme.</summary>
+/// <summary>
+/// <c>&lt;plugin id&gt;/&lt;theme id&gt;</c> per appearance; null is Octopus's own theme.
+/// <see cref="TerminalLight"/> and <see cref="TerminalDark"/> optionally override only the terminal palette
+/// independently of the UI theme (<c>null</c> follows the active UI theme; <c>"__default__"</c> forces Octopus's built-in terminal palette).
+/// </summary>
 public sealed class PluginThemeChoice
 {
     public string? Light { get; set; }
     public string? Dark { get; set; }
+    public string? TerminalLight { get; set; }
+    public string? TerminalDark { get; set; }
 }
 
 public sealed class PluginRecord

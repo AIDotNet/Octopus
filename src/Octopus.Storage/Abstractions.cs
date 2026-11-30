@@ -28,6 +28,12 @@ public interface ISettingsStore
     /// <summary>Changes <see cref="Current"/> and raises <see cref="Changed"/> at once; the file is written shortly after.</summary>
     void Update(Action<AppSettingsModel> mutate);
 
+    /// <summary>
+    /// Changes <see cref="Current"/> and schedules writing the file without raising <see cref="Changed"/>.
+    /// Use for pure UI persistence (such as active tab or panel sizes) that no other subsystem subscribes to.
+    /// </summary>
+    void UpdateQuiet(Action<AppSettingsModel> mutate) => Update(mutate);
+
     /// <summary>Writes a change that is still waiting to be written, before returning (the end of the app).</summary>
     void Flush();
 }

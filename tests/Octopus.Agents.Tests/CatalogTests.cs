@@ -112,6 +112,42 @@ public class CatalogTests
         Assert.NotNull(catalog.Find("codex"));
     }
 
+    [Fact]
+    public void User_replacement_inherits_unmentioned_host_integration_blocks()
+    {
+        using var dir = new TempDir();
+        var agents = Path.Combine(dir.Path, "data", "agents");
+        Directory.CreateDirectory(agents);
+        File.WriteAllText(Path.Combine(agents, "devin.json"),
+            "{ \"id\": \"devin\", \"name\": \"My Devin\", \"capabilities\": { \"prompt\": { \"mode\": \"positional\" } } }");
+
+        var catalog = new AgentCatalog(new TestPaths(dir.Path));
+        var devin = catalog.Find("devin")!;
+        var builtIn = Builtins.Get("devin");
+
+        Assert.Equal("My Devin", devin.Name);
+        Assert.Null(devin.Capabilities.Model);
+        Assert.Equal(builtIn.Probes?.Keys, devin.Probes?.Keys);
+        Assert.Equal(builtIn.Signals is not null, devin.Signals is not null);
+        Assert.Equal(builtIn.Accounts is not null, devin.Accounts is not null);
+        Assert.NotNull(devin.Probes);
+        Assert.Contains("account", devin.Probes);
+    }
+
+    [Fact]
+    public void User_replacement_can_opt_out_of_inherited_probes_with_an_empty_block()
+    {
+        using var dir = new TempDir();
+        var agents = Path.Combine(dir.Path, "data", "agents");
+        Directory.CreateDirectory(agents);
+        File.WriteAllText(Path.Combine(agents, "devin.json"),
+            "{ \"id\": \"devin\", \"name\": \"My Devin\", \"probes\": {} }");
+
+        var catalog = new AgentCatalog(new TestPaths(dir.Path));
+
+        Assert.Empty(catalog.Find("devin")!.Probes!);
+    }
+
     private sealed class FakeSource : IAgentDefinitionSource
     {
         public List<AgentDefinitionFile> List { get; } = [];
@@ -165,6 +201,27 @@ public class CatalogTests
         var effort = Builtins.Get("claude").Capabilities.Effort!;
         Assert.Equal(["low", "medium", "high"], effort.PerModel!["haiku"]);
         Assert.True(Builtins.Get("claude").Verified);
+    }
+
+    [Fact]
+    public void Devin_discovers_models_through_native_acp()
+    {
+        var model = Builtins.Get("devin").Capabilities.Model!;
+        Assert.Equal(["--model", "{value}"], model.Args);
+        Assert.False(model.AllowCustom);
+        Assert.Equal("acp", model.Discover?.Kind);
+    }
+
+    [Fact]
+    public void Gemini_and_grok_discover_current_cli_models()
+    {
+        var gemini = Builtins.Get("gemini").Capabilities.Model!;
+        Assert.Equal(["models", "-o", "json"], gemini.Discover!.Args);
+        Assert.Equal("json", gemini.Discover.Parser);
+
+        var grok = Builtins.Get("grok").Capabilities.Model!;
+        Assert.Equal(["models"], grok.Discover!.Args);
+        Assert.Equal("bulletId", grok.Discover.Parser);
     }
 
     [Fact]

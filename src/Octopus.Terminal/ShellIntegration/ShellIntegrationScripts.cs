@@ -10,9 +10,10 @@ public static class ShellIntegrationScripts
 {
     public const string ZshInitScript = """
 # Octopus Shell Integration (OSC 133 + OSC 7) for Zsh
-if [[ -z "$OCTOPUS_SHELL_INTEGRATION_LOADED" ]]; then
+if [[ -o interactive && -z "$OCTOPUS_SHELL_INTEGRATION_LOADED" ]]; then
   export OCTOPUS_SHELL_INTEGRATION_LOADED=1
   __octopus_preexec_ran=0
+  __octopus_ps1_wrapped=0
 
   __octopus_osc7() {
     printf '\033]7;file://%s%s\007' "${HOST:-localhost}" "$PWD"
@@ -28,6 +29,13 @@ if [[ -z "$OCTOPUS_SHELL_INTEGRATION_LOADED" ]]; then
     __octopus_preexec_ran=0
     __octopus_osc7
     printf '\033]133;A\007'
+    # PS1 is only final once the user's rc files ran; wrap it at the first prompt.
+    if (( ! __octopus_ps1_wrapped )); then
+      __octopus_ps1_wrapped=1
+      PS1=$'%{\033]133;A\007%}'"${PS1}"$'%{\033]133;B\007%}'
+    fi
+    # Restore $? so precmd hooks registered after us still see the real exit code.
+    return $__ec
   }
 
   __octopus_preexec() {
@@ -41,34 +49,65 @@ if [[ -z "$OCTOPUS_SHELL_INTEGRATION_LOADED" ]]; then
   autoload -Uz add-zsh-hook
   add-zsh-hook precmd __octopus_precmd
   add-zsh-hook preexec __octopus_preexec
-
-  PS1=$'%{\033]133;A\007%}'"${PS1}"$'%{\033]133;B\007%}'
 fi
 """;
 
     public const string BashInitScript = """
 # Octopus Shell Integration (OSC 133 + OSC 7) for Bash
+# Reproduce bash's startup files: /etc/profile plus the first readable login
+# file. ~/.bashrc is sourced only when no login file ran (a login file that
+# sources ~/.bashrc itself would otherwise run it twice).
+__octopus_profile_loaded=0
 if [ -r /etc/profile ]; then . /etc/profile; fi
 if [ -r "$HOME/.bash_profile" ]; then
-  . "$HOME/.bash_profile"
+  . "$HOME/.bash_profile"; __octopus_profile_loaded=1
 elif [ -r "$HOME/.bash_login" ]; then
-  . "$HOME/.bash_login"
+  . "$HOME/.bash_login"; __octopus_profile_loaded=1
 elif [ -r "$HOME/.profile" ]; then
-  . "$HOME/.profile"
+  . "$HOME/.profile"; __octopus_profile_loaded=1
 fi
-if [ -r "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi
+if [ "$__octopus_profile_loaded" -eq 0 ] && [ -r "$HOME/.bashrc" ]; then
+  . "$HOME/.bashrc"
+fi
+unset __octopus_profile_loaded
 
 if [ -z "${OCTOPUS_SHELL_INTEGRATION_LOADED:-}" ]; then
   export OCTOPUS_SHELL_INTEGRATION_LOADED=1
   __octopus_in_cmd=0
 
+  # Keep any DEBUG trap the user set in their startup files so it keeps firing.
+  __octopus_prev_debug_trap="$(trap -p DEBUG)"
+  case "$__octopus_prev_debug_trap" in
+    "trap -- '"*)
+      __octopus_prev_debug_trap=${__octopus_prev_debug_trap#trap -- \'}
+      __octopus_prev_debug_trap=${__octopus_prev_debug_trap%\' DEBUG} ;;
+    "trap -- "*)
+      # $'...' or other quoting: unquote once to recover the command text.
+      __octopus_prev_debug_trap=${__octopus_prev_debug_trap#trap -- }
+      __octopus_prev_debug_trap=${__octopus_prev_debug_trap% DEBUG}
+      eval "__octopus_prev_debug_trap=$__octopus_prev_debug_trap" ;;
+    *) __octopus_prev_debug_trap="" ;;
+  esac
+
+  # Keep the user's PROMPT_COMMAND (string or bash >= 5.1 array). It runs inside
+  # __octopus_prompt_cmd so it still sees the last command's exit status in $?.
+  __octopus_prompt_command=()
+  case "$(declare -p PROMPT_COMMAND 2>/dev/null)" in
+    "declare -a"*) __octopus_prompt_command=("${PROMPT_COMMAND[@]}") ;;
+    *) if [ -n "${PROMPT_COMMAND:-}" ]; then
+         __octopus_prompt_command=("$PROMPT_COMMAND")
+       fi ;;
+  esac
+
   __octopus_debug_trap() {
-    if [ "${BASH_COMMAND:-}" = "__octopus_prompt_cmd" ]; then return; fi
-    if [ "$__octopus_in_cmd" -eq 0 ]; then
+    if [ "$__octopus_in_cmd" -eq 0 ] && [ "${BASH_COMMAND:-}" != "__octopus_prompt_cmd" ]; then
       __octopus_in_cmd=1
       local __cmd="${BASH_COMMAND//$'\n'/ }"
       printf '\033]133;E;%s\007' "$__cmd"
       printf '\033]133;C\007'
+    fi
+    if [ -n "$__octopus_prev_debug_trap" ]; then
+      eval "$__octopus_prev_debug_trap"
     fi
   }
 
@@ -80,15 +119,17 @@ if [ -z "${OCTOPUS_SHELL_INTEGRATION_LOADED:-}" ]; then
     fi
     printf '\033]7;file://%s%s\007' "${HOSTNAME:-localhost}" "$PWD"
     printf '\033]133;A\007'
+    local __pc
+    (exit "$__ec")
+    for __pc in ${__octopus_prompt_command+"${__octopus_prompt_command[@]}"}; do
+      eval "$__pc"
+    done
+    return "$__ec"
   }
 
-  trap '__octopus_debug_trap' DEBUG
-  if [ -n "${PROMPT_COMMAND:-}" ]; then
-    PROMPT_COMMAND="__octopus_prompt_cmd; ${PROMPT_COMMAND}"
-  else
-    PROMPT_COMMAND="__octopus_prompt_cmd"
-  fi
+  PROMPT_COMMAND="__octopus_prompt_cmd"
   PS1="\[\033]133;A\007\]${PS1}\[\033]133;B\007\]"
+  trap '__octopus_debug_trap' DEBUG
 fi
 """;
 
@@ -144,35 +185,22 @@ if (-not $env:OCTOPUS_SHELL_INTEGRATION_LOADED) {
 }
 """;
 
+    // Runs as $ZDOTDIR/.zshenv: source the user's real .zshenv, then restore the
+    // user's ZDOTDIR (it may be set inside that file, which the launch env never
+    // sees). zsh then loads the user's own .zprofile/.zshrc/.zlogin untouched,
+    // so HISTFILE and friends resolve against the real ZDOTDIR.
     private const string ZshProxyZshenv = """
-if [[ -n "$OCTOPUS_ORIG_ZDOTDIR" ]]; then
-  ZDOTDIR="$OCTOPUS_ORIG_ZDOTDIR"
-  [[ -r "$ZDOTDIR/.zshenv" ]] && source "$ZDOTDIR/.zshenv"
-else
-  [[ -r "$HOME/.zshenv" ]] && source "$HOME/.zshenv"
+__octopus_orig="${OCTOPUS_ORIG_ZDOTDIR:-$HOME}"
+[[ -r "$__octopus_orig/.zshenv" ]] && source "$__octopus_orig/.zshenv"
+if [[ "$ZDOTDIR" == "$OCTOPUS_ZDOTDIR" ]]; then
+  if [[ -n "$OCTOPUS_ORIG_ZDOTDIR" ]]; then
+    export ZDOTDIR="$OCTOPUS_ORIG_ZDOTDIR"
+  else
+    unset ZDOTDIR
+  fi
 fi
-export ZDOTDIR="$OCTOPUS_ZDOTDIR"
-""";
-
-    private const string ZshProxyZprofile = """
-local __orig="${OCTOPUS_ORIG_ZDOTDIR:-$HOME}"
-[[ -r "$__orig/.zprofile" ]] && source "$__orig/.zprofile"
-""";
-
-    private const string ZshProxyZshrc = """
-local __orig="${OCTOPUS_ORIG_ZDOTDIR:-$HOME}"
-if [[ -n "$OCTOPUS_ORIG_ZDOTDIR" ]]; then
-  export ZDOTDIR="$OCTOPUS_ORIG_ZDOTDIR"
-else
-  unset ZDOTDIR
-fi
-[[ -r "$__orig/.zshrc" ]] && source "$__orig/.zshrc"
-[[ -r "$OCTOPUS_ZDOTDIR/octopus-integration.zsh" ]] && source "$OCTOPUS_ZDOTDIR/octopus-integration.zsh"
-""";
-
-    private const string ZshProxyZlogin = """
-local __orig="${OCTOPUS_ORIG_ZDOTDIR:-$HOME}"
-[[ -r "$__orig/.zlogin" ]] && source "$__orig/.zlogin"
+unset __octopus_orig
+[[ -o interactive && -r "$OCTOPUS_ZDOTDIR/octopus-integration.zsh" ]] && source "$OCTOPUS_ZDOTDIR/octopus-integration.zsh"
 """;
 
     public static string MaterializeZshDirectory(string rootDir)
@@ -181,9 +209,13 @@ local __orig="${OCTOPUS_ORIG_ZDOTDIR:-$HOME}"
         Directory.CreateDirectory(dir);
         WriteIfChanged(Path.Combine(dir, "octopus-integration.zsh"), ZshInitScript);
         WriteIfChanged(Path.Combine(dir, ".zshenv"), ZshProxyZshenv);
-        WriteIfChanged(Path.Combine(dir, ".zprofile"), ZshProxyZprofile);
-        WriteIfChanged(Path.Combine(dir, ".zshrc"), ZshProxyZshrc);
-        WriteIfChanged(Path.Combine(dir, ".zlogin"), ZshProxyZlogin);
+        // ZDOTDIR is restored in .zshenv, so proxy rc files are never read.
+        // Remove stale ones written by older versions.
+        foreach (var stale in new[] { ".zprofile", ".zshrc", ".zlogin" })
+        {
+            var path = Path.Combine(dir, stale);
+            if (File.Exists(path)) File.Delete(path);
+        }
         return dir;
     }
 

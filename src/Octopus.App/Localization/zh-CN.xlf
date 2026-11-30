@@ -1923,5 +1923,12 @@
     <unit id="SandboxWorktreeModePerWorktree"><segment><source>One sandbox per Git worktree (recommended)</source><target state="translated">每个 Worktree 独立一个沙盒（推荐）</target></segment></unit>
     <unit id="SandboxWorktreeModeShared"><segment><source>Shared sandbox across project</source><target state="translated">整个项目共享一个沙盒</target></segment></unit>
     <unit id="SandboxCloudNoPerWorktreeNotice"><segment><source>Official Octopus Cloud currently provides a single managed cloud host and does not support per-worktree sandboxes. Use a local container provider (Docker, Podman, Apple Container) or self-hosted OpenSandbox for 1-worktree-1-sandbox isolation.</source><target state="translated">官方免费 Octopus Cloud 当前为单实例云主机工作区，暂不支持「每个 Worktree 对应一个独立沙盒」。如需多 Worktree 并发容器隔离，请使用本机 Docker / Podman / Apple Container 或自建 OpenSandbox 后端。</target></segment></unit>
+    <unit id="HideProject"><segment><source>Hide</source><target state="translated">隐藏</target></segment></unit>
+    <unit id="UnhideProject"><segment><source>Show in sidebar</source><target state="translated">取消隐藏</target></segment></unit>
+    <unit id="PluginMarketplace"><segment><source>Plugin Marketplace</source><target state="translated">插件市场</target></segment></unit>
+    <unit id="PinPluginMarketplace"><segment><source>Pin to sidebar</source><target state="translated">钉选到左下角常驻</target></segment></unit>
+    <unit id="UnpinPluginMarketplace"><segment><source>Unpin from sidebar</source><target state="translated">取消钉选（收起到三点）</target></segment></unit>
+    <unit id="RailOverflowMore"><segment><source>More (Hidden projects &amp; Marketplace)</source><target state="translated">更多（隐藏项目与插件市场）</target></segment></unit>
+    <unit id="SettingsKeyTogglePluginMarketplace"><segment><source>Toggle Plugin Marketplace</source><target state="translated">切换插件市场</target></segment></unit>
   </file>
 </xliff>

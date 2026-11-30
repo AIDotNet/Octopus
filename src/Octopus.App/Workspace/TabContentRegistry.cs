@@ -319,7 +319,10 @@ public sealed class TabContentRegistry(
             services.GetService<IWorkspaceFileIndex>(),
             services.GetService<Octopus.Agents.Providers.IAgentBackendResolver>(),
             services.GetService<Octopus.Agents.Memory.IProjectMemoryService>(),
-            services.GetService<Octopus.Platform.IAppPaths>());
+            services.GetService<Octopus.Platform.IAppPaths>(),
+            services.GetService<ISessionTelemetryService>(),
+            services.GetService<PluginMcpServer>(),
+            services.GetService<PluginAgentBridge>());
         createdModel = vm;
         return new AgentGuiTabView { DataContext = vm };
     }
@@ -576,6 +579,27 @@ public sealed class TabContentRegistry(
         return (await Task.WhenAll(checks)).Any(unsaved => unsaved);
     }
 
+    public IReadOnlySet<string> GetUnsavedFilePaths()
+    {
+        var paths = new HashSet<string>(PathGlob.PlatformIgnoresCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        lock (_gate)
+        {
+            foreach (var entry in _controls.Values)
+            {
+                switch (entry.Control)
+                {
+                    case FileTabView { Model: { HasUnsavedChanges: true, Path.Length: > 0 } model }:
+                        paths.Add(model.Path);
+                        break;
+                    case DiffTabView { Model: { HasUnsavedChanges: true } model }:
+                        paths.Add(model.Request.FullPath);
+                        break;
+                }
+            }
+        }
+        return paths;
+    }
+
     private Func<Task> CreateCapturedReleaseLocked(string itemId, Func<Task> body)
     {
         TaskCompletionSource? completion = null;
@@ -683,6 +707,7 @@ public sealed class TabContentRegistry(
     private sealed class DetachedAgent(AgentGuiTabViewModel model) : ITabContent
     {
         public Task<bool> HasRunningChildAsync() => model.HasRunningChildAsync();
+        public Task<bool> HasLiveSessionAsync() => Task.FromResult(model.HasLiveSession);
         public Task CloseAsync() => model.CloseAsync();
         public Task RestartAsync() => model.RestartAsync();
         public void FocusContent() { }

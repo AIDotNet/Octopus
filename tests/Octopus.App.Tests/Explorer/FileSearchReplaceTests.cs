@@ -1,10 +1,14 @@
+using Avalonia.Controls;
 using Octopus.App.Explorer.Search;
+using Octopus.App.Files;
+using Octopus.App.Workspace;
+using Octopus.Core.Projects;
 using Octopus.FileSystem;
 using Xunit;
 
 namespace Octopus.App.Tests.Explorer;
 
-/// <summary>Regression tests for Issue #70 (regex, case sensitivity, whole word, include/exclude globs, truncation notice, cross-file replace & undo).</summary>
+/// <summary>Regression tests for Issues #70 (regex/globs/replace), #108 (permission bits), #109 (incremental backup), #110 (dirty files), #118 (honest counts).</summary>
 public sealed class FileSearchReplaceTests : IDisposable
 {
     private readonly string _root = Directory.CreateTempSubdirectory("octopus-search-replace-").FullName;
@@ -133,5 +137,85 @@ public sealed class FileSearchReplaceTests : IDisposable
         await vm.ReplaceInFileCommand.ExecuteAsync(vm.Results[0]);
         Assert.Equal("baz();\nbar();\nbaz();\n", await File.ReadAllTextAsync(file, ct));
         Assert.Equal(0, vm.MatchCount);
+    }
+
+    [Fact]
+    public async Task Issue110_And_Issue118_ReplaceAllPromisesTheRealCountsAndSkipsUnsavedFiles()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        // a.ts: 33 occurrences, one per line — the result list caps it at 20 rows.
+        var file = Path.Combine(_root, "a.ts");
+        await File.WriteAllTextAsync(file, string.Join('\n', Enumerable.Repeat("foo", 33)) + "\n", ct);
+        // b.ts: 2 occurrences on one line — the list counts matching lines, not occurrences.
+        var second = Path.Combine(_root, "b.ts");
+        await File.WriteAllTextAsync(second, "foo foo\n", ct);
+        // d.ts: open in an editor with unsaved edits — it must be skipped.
+        var dirtyFile = Path.Combine(_root, "d.ts");
+        await File.WriteAllTextAsync(dirtyFile, "foo\n", ct);
+
+        var dialogs = new FakeDialogService();
+        var vm = new FileSearchViewModel(_service, dialogs: dialogs, tabs: new StubTabRegistry(dirtyFile));
+        Assert.NotNull(vm.DirtyFilesProvider);
+        Assert.Contains(dirtyFile, vm.DirtyFilesProvider!());
+        vm.SetRoot(_root);
+        vm.ModeKey = "content";
+        vm.Query = "foo";
+        await vm.SearchNowAsync();
+
+        Assert.Equal(22, vm.MatchCount); // 20 capped rows in a.ts + 1 line in b.ts + 1 in d.ts
+        Assert.True(vm.IsTruncated);
+
+        vm.ReplaceText = "bar";
+        await vm.ReplaceAllCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, dialogs.Asked);
+        var body = dialogs.LastDescription!;
+        // The dialog names the real numbers — 35 occurrences in the 2 files it will touch — not the capped 22.
+        Assert.Contains("35", body);
+        Assert.Contains("2", body);
+        Assert.Contains("1", body); // one file skipped for unsaved edits
+
+        Assert.Equal("foo\n", await File.ReadAllTextAsync(dirtyFile, ct));
+        Assert.Equal("bar bar\n", await File.ReadAllTextAsync(second, ct));
+        var replaced = await File.ReadAllTextAsync(file, ct);
+        Assert.Equal(33, replaced.Split('\n', StringSplitOptions.RemoveEmptyEntries).Count(l => l == "bar"));
+        Assert.True(vm.HasStatusNotice);
+        Assert.Contains("35", vm.StatusNotice);
+        Assert.Contains("2", vm.StatusNotice);
+    }
+
+    [Fact]
+    public async Task Issue110_WithoutATabRegistryTheProviderIsEmptyAndNothingIsSkipped()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(_root, "a.ts");
+        await File.WriteAllTextAsync(file, "foo\n", ct);
+
+        var vm = new FileSearchViewModel(_service);
+        Assert.Null(vm.DirtyFilesProvider);
+
+        var summary = await _service.ReplaceInFilesAsync(
+            _root, "foo", "bar", new ContentSearchOptions(),
+            targetFiles: [file], dirtyFiles: vm.DirtyFilesProvider?.Invoke(), cancellationToken: ct);
+        Assert.Equal(1, summary.FilesModified);
+        Assert.Empty(summary.SkippedDirtyFiles);
+        Assert.Equal("bar\n", await File.ReadAllTextAsync(file, ct));
+    }
+
+    /// <summary>The tab registry the view model asks: only the unsaved-paths query is answered.</summary>
+    private sealed class StubTabRegistry(params string[] unsavedPaths) : ITabContentRegistry
+    {
+        private readonly HashSet<string> _paths = new(unsavedPaths, StringComparer.OrdinalIgnoreCase);
+        public IReadOnlySet<string> GetUnsavedFilePaths() => _paths;
+        public Control GetOrCreate(Project project, ProjectItem item) => throw new NotSupportedException();
+        public Control GetOrCreateDiff(DiffTabRequest request) => throw new NotSupportedException();
+        public ITabContent? Find(string itemId) => null;
+        public void Detach(string itemId) { }
+        public Func<Task>? CaptureForRelease(string itemId) => null;
+        public Task WaitForReleaseAsync(string itemId) => Task.CompletedTask;
+        public Task ReleaseAsync(string itemId) => Task.CompletedTask;
+        public Task ReleaseAllAsync() => Task.CompletedTask;
+        public Task<bool> AnyRunningChildAsync() => Task.FromResult(false);
+        public Task<bool> AnyUnsavedChangesAsync() => Task.FromResult(false);
     }
 }

@@ -24,7 +24,8 @@
         { "id": "grok-4.7-build-fast", "label": "Grok 4.7 Build Fast" },
         { "id": "grok-4.6", "label": "Grok 4.6" },
         { "id": "grok-4.5", "label": "Grok 4.5" }
-      ]
+      ],
+      "discover": { "args": ["models"], "parser": "bulletId" }
     },
     "effort": {
       "label": "Reasoning effort",

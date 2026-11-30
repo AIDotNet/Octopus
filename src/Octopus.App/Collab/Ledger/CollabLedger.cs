@@ -178,6 +178,14 @@ internal sealed class CollabLedger : IDisposable
     /// <summary>Event-id index over <see cref="Inbox"/>; kept in step by append, restore, removal and pruning.</summary>
     private readonly Dictionary<string, CollabInboxEvent> _eventById = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Caller, string Tool, string Key), string> _idempotency = new();
+    /// <summary>Delivery id → the durable report event that reserved it. Held from reservation through projection.</summary>
+    private readonly Dictionary<string, string> _deliveryClaimByEvent = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Raised under <see cref="Gate"/> when a task enters a terminal state. Handlers must not re-enter the ledger; the
+    /// coordinator uses it to schedule a worktree audit off-thread.
+    /// </summary>
+    public event Action<CollabTaskRecord>? TaskSettled;
 
     private readonly Dictionary<string, string> _parentTaskByChildTask = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _externalTurnByChildTask = new(StringComparer.Ordinal);
@@ -513,6 +521,10 @@ internal sealed class CollabLedger : IDisposable
             BumpTaskOwnershipEpoch(task.TaskId);
         }
         Touch(task);
+        if (!wasFinished && task.IsFinished)
+        {
+            TaskSettled?.Invoke(task);
+        }
     }
 
     /// <summary>
@@ -845,6 +857,9 @@ internal sealed class CollabLedger : IDisposable
 
     public long LatestEventSeq => _eventSeq;
 
+    /// <summary>True when the store held bytes this build cannot safely overwrite (newer version, unknown fields or unreadable).</summary>
+    public bool IsStorePreserved => _preserveStoreDocument;
+
     /// <summary>The event a caller already produced with this tool + key, or null when the key is new.</summary>
     public CollabInboxEvent? FindIdempotentEvent(string callerItemId, string tool, string key)
     {
@@ -934,8 +949,40 @@ internal sealed class CollabLedger : IDisposable
             .Select(kv => kv.Key)
             .ToList();
         foreach (var key in keys) _idempotency.Remove(key);
+        ReleaseDeliveryClaim(eventId);
         _dirtyVersion++;
         return true;
+    }
+
+    /// <summary>True when another durable report already reserved this delivery while its write is still pending.</summary>
+    public bool IsDeliveryClaimedByOther(string? deliveryId, string? eventId = null)
+    {
+        if (string.IsNullOrWhiteSpace(deliveryId)) return false;
+        return _deliveryClaimByEvent.TryGetValue(deliveryId, out var holder)
+            && !string.Equals(holder, eventId, StringComparison.Ordinal);
+    }
+
+    /// <summary>Claims a delivery for one reserved report so a competing report cannot settle it as well.</summary>
+    public bool TryClaimDelivery(string eventId, string? deliveryId)
+    {
+        if (string.IsNullOrWhiteSpace(deliveryId) || string.IsNullOrWhiteSpace(eventId)) return true;
+        if (_deliveryClaimByEvent.TryGetValue(deliveryId, out var holder))
+        {
+            return string.Equals(holder, eventId, StringComparison.Ordinal);
+        }
+        _deliveryClaimByEvent[deliveryId] = eventId;
+        return true;
+    }
+
+    /// <summary>Releases the claims held by an event (failed write, failed projection, or a completed settlement).</summary>
+    public void ReleaseDeliveryClaim(string eventId)
+    {
+        if (string.IsNullOrWhiteSpace(eventId)) return;
+        var deliveries = _deliveryClaimByEvent
+            .Where(kv => string.Equals(kv.Value, eventId, StringComparison.Ordinal))
+            .Select(kv => kv.Key)
+            .ToList();
+        foreach (var delivery in deliveries) _deliveryClaimByEvent.Remove(delivery);
     }
 
     /// <summary>
@@ -969,6 +1016,25 @@ internal sealed class CollabLedger : IDisposable
             }
         }
         return result;
+    }
+
+    /// <summary>
+    /// A saved "reserving" report survived a write, so the reservation is durable even if the process died before its
+    /// caller could mark it recorded. Treat it as recorded; it is never re-sent.
+    /// </summary>
+    public int MarkReservedReportsRecorded()
+    {
+        var changed = 0;
+        foreach (var e in Inbox)
+        {
+            if (string.Equals(e.State, "reserving", StringComparison.Ordinal))
+            {
+                e.ApplyState("recorded");
+                changed++;
+            }
+        }
+        if (changed > 0) _dirtyVersion++;
+        return changed;
     }
 
     /// <summary>
@@ -1595,7 +1661,7 @@ internal sealed class CollabLedger : IDisposable
     }
 
     /// <summary>Removes any remaining unsettled pending expectations explicitly bound to a finished task without touching tombstones or other callers.</summary>
-    public void RemovePendingByTaskId(string targetItemId, string taskId, List<string>? removedDeliveryIds = null)
+    public void RemovePendingByTaskId(string targetItemId, string taskId, List<string>? removedDeliveryIds = null, bool onlyDeferred = false)
     {
         if (string.IsNullOrWhiteSpace(taskId) || !Pending.TryGetValue(targetItemId, out var list) || list.Count == 0)
         {
@@ -1603,7 +1669,8 @@ internal sealed class CollabLedger : IDisposable
         }
         for (var i = list.Count - 1; i >= 0; i--)
         {
-            if (!list[i].SettledExplicitly && string.Equals(list[i].TaskId, taskId, StringComparison.Ordinal))
+            if (!list[i].SettledExplicitly && string.Equals(list[i].TaskId, taskId, StringComparison.Ordinal)
+                && (!onlyDeferred || list[i].Deferred))
             {
                 var delId = list[i].DeliveryId;
                 if (!string.IsNullOrWhiteSpace(delId)) removedDeliveryIds?.Add(delId);
@@ -1914,7 +1981,8 @@ internal sealed class CollabLedger : IDisposable
                 _restoring = false;
             }
             PruneInboxIfOversizedLocked();
-            recovered = MarkUnconfirmedDispatchesAmbiguous();
+            recovered = MarkReservedReportsRecorded();
+            recovered += MarkUnconfirmedDispatchesAmbiguous();
         }
         if (recovered > 0) Flush();
         SchedulePersist();

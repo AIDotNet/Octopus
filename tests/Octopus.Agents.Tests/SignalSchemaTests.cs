@@ -7,7 +7,7 @@ namespace Octopus.Agents.Tests;
 public class SignalSchemaTests
 {
     private static readonly string[] SignalAgents = ["claude", "codebuddy", "codex", "grok", "cursor", "opencode", "agy", "qoder", "qoder-cn"];
-    private static readonly string[] ProbeOnlyAgents = ["copilot"];
+    private static readonly string[] ProbeOnlyAgents = ["copilot", "devin"];
 
     [Fact]
     public void The_signal_agents_declare_signals_and_the_others_do_not()
@@ -144,6 +144,17 @@ public class SignalSchemaTests
         Assert.Equal("{signalConfig}", opencode.Signals!.Attach.Single().Env!["OPENCODE_CONFIG_CONTENT"]);
         Assert.Equal("session.usage.updated", opencode.Signals.Channels["session-usage"].Event);
         Assert.Null(opencode.Probes);
+    }
+
+    [Fact]
+    public void Devin_shares_only_plan_fields_from_auth_status()
+    {
+        var probe = Builtins.Get("devin").Probes!["account"];
+        Assert.Equal(ProbeKinds.Command, probe.Kind);
+        Assert.Equal(["auth", "status", "--process-model", "in-process"], probe.Args);
+        Assert.Equal("keyValues", probe.Parse);
+        Assert.Equal(["account.tier", "account.plan"], probe.Select);
+        Assert.Equal(3600, probe.MinIntervalSec);
     }
 
     [Fact]

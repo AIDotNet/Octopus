@@ -89,10 +89,10 @@
 
         <!-- Composer outer card with subtle focus ring -->
         <Style Selector="Border.composerCard">
-            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
-            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+            <Setter Property="Background" Value="{DynamicResource OctopusThemeComposerBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OctopusThemeComposerBorder}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="CornerRadius" Value="{DynamicResource OctopusThemeComposerCornerRadius}" />
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="BorderBrush" Duration="0:0:0.16" />
@@ -100,7 +100,7 @@
             </Setter>
         </Style>
         <Style Selector="Border.composerCard:focus-within">
-            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OctopusThemeComposerFocusBorder}" />
         </Style>
 
         <!-- Single composer send/loading button hover-to-stop visual -->
@@ -1881,6 +1881,9 @@
 
                 <!-- Sleek Unified Floating Composer Card (frameless input + dynamic popover pills + optional theme border glow) -->
                 <Panel ClipToBounds="False">
+                <appearance:ThemeGlassBackdrop CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
+                                               BlurSigma="18"
+                                               SheenOpacity="1.0" />
                 <Border x:Name="ComposerCard"
                         Classes="composerCard"
                         Padding="{DynamicResource OctopusAgentGuiComposerPadding}">
@@ -2362,7 +2365,7 @@
                     </StackPanel>
                 </Border>
                 <appearance:ThemeInputGlowOverlay x:Name="ComposerGlowOverlay"
-                                                  CornerRadius="10"
+                                                  CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
                                                   IsAgentWorking="{Binding IsTurnActive}"
                                                   IsTargetFocused="{Binding #ComposerCard.IsKeyboardFocusWithin}" />
                 </Panel>

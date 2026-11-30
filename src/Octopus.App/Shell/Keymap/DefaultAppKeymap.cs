@@ -23,6 +23,7 @@ public sealed class DefaultAppKeymap : AppKeymapBase
         Add(AppCommand.SplitRight, Key.OemBackslash, ctrl);
         Add(AppCommand.SplitRight, Key.OemPipe, ctrl);
         Add(AppCommand.OpenSettings, Key.OemComma, ctrl);
+        Add(AppCommand.TogglePluginMarketplace, Key.X, ctrl | KeyModifiers.Shift);
         Add(AppCommand.PreviousTab, Key.PageUp, ctrl);
         Add(AppCommand.NextTab, Key.PageDown, ctrl);
         for (var i = 1; i <= 9; i++)

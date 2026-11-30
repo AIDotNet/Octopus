@@ -27,6 +27,7 @@ public static class ShortcutCatalog
         new(PluginText.Get("多光标：选中下一个相同词", "Multi-cursor: add next match"), keymap.Combos(AppCommand.EditorAddNextOccurrence)),
         new(PluginText.Get("多光标：选中所有相同词", "Multi-cursor: select all matches"), keymap.Combos(AppCommand.EditorSelectAllOccurrences)),
         Entry(AppLangResourceKind.SettingsKeyOpenSettings, keymap.Combos(AppCommand.OpenSettings)),
+        Entry(AppLangResourceKind.SettingsKeyTogglePluginMarketplace, keymap.Combos(AppCommand.TogglePluginMarketplace)),
     ];
 
     /// <summary>Tab 1 to 9 share modifiers: shown once, as the first tab's keys with the last one widened to "1–9".</summary>

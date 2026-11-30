@@ -9,16 +9,36 @@
              x:DataType="git:GitPanelViewModel">
     <UserControl.Styles>
         <!-- The stage / unstage buttons show on the row or heading under the pointer (and while focused). -->
-        <Style Selector="arc|Button.git-action">
-            <Setter Property="Width" Value="{DynamicResource OctopusGitActionSize}" />
+        <Style Selector="Button.git-action">
             <Setter Property="Height" Value="{DynamicResource OctopusGitActionSize}" />
             <Setter Property="MinHeight" Value="0" />
             <Setter Property="MinWidth" Value="0" />
             <Setter Property="Padding" Value="0" />
-            <Setter Property="IsPressScaleEnabled" Value="False" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusControl}" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Opacity" Value="0" />
         </Style>
-        <Style Selector="Border.ex-row:pointerover arc|Button.git-action, Grid.git-heading:pointerover arc|Button.git-action, arc|Button.git-action:focus-within">
+        <Style Selector="Button.git-action:not(.git-action-text)">
+            <Setter Property="Width" Value="{DynamicResource OctopusGitActionSize}" />
+        </Style>
+        <Style Selector="Button.git-action.git-action-text">
+            <Setter Property="Padding" Value="4,0" />
+        </Style>
+        <Style Selector="Button.git-action:pointerover">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+        </Style>
+        <Style Selector="Button.git-action:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Border}" />
+        </Style>
+        <Style Selector="Button.git-action:pressed /template/ ContentPresenter">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+        </Style>
+        <Style Selector="Border.ex-row:pointerover Button.git-action, Grid.git-heading:pointerover Button.git-action, Button.git-action:focus-within">
             <Setter Property="Opacity" Value="1" />
         </Style>
         <Style Selector="Grid.git-heading">
@@ -68,6 +88,7 @@
         <!-- Branch (a menu: switch, create, delete), sync and refresh -->
         <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" Margin="{DynamicResource OctopusExplorerHeaderMargin}" Height="{DynamicResource OctopusExplorerHeaderHeight}">
             <arc:Button x:Name="BranchButton" Variant="Ghost" Size="Small" HorizontalAlignment="Left" MinWidth="0" Padding="6,0"
+                        IsPressScaleEnabled="False"
                         AutomationProperties.Name="{l:AppLangResource ExplorerSwitchBranch}"
                         arc:Tooltip.Tip="{l:AppLangResource ExplorerSwitchBranch}">
                 <StackPanel Orientation="Horizontal" Spacing="6">
@@ -240,7 +261,7 @@
                     <DataTemplate DataType="git:GitChangesSectionHeaderViewModel">
                         <Border Classes="git-section-divider" Padding="0,3,0,2">
                             <Button Classes="git-section"
-                                    Command="{Binding $parent[ItemsControl].((git:GitPanelViewModel)DataContext).ToggleChangesSectionCommand}"
+                                    Click="OnToggleChangesSectionClick"
                                     AutomationProperties.Name="{l:AppLangResource ExplorerWorkingChanges}">
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5" Margin="6,4,6,4">
                                     <lucide:LucideIcon Kind="{Binding ChevronIcon}" Size="12" VerticalAlignment="Center"
@@ -260,20 +281,18 @@
                     <DataTemplate DataType="git:GitChangeGroupViewModel">
                         <Grid Classes="git-heading" ColumnDefinitions="*,Auto,Auto,Auto" Height="{DynamicResource OctopusGitGroupHeight}" Margin="12,0,6,0">
                             <TextBlock Classes="ex-caption" VerticalAlignment="Bottom" Margin="0,0,0,4" Text="{Binding Title}" />
-                            <arc:Button Grid.Column="1" Classes="git-action" Variant="Ghost" VerticalAlignment="Bottom" Margin="0,0,2,1"
-                                        IsVisible="{Binding CanDiscard}"
-                                        Command="{Binding $parent[ItemsControl].((git:GitPanelViewModel)DataContext).DiscardGroupCommand}"
-                                        CommandParameter="{Binding}"
-                                        AutomationProperties.Name="{Binding DiscardText}" arc:Tooltip.Tip="{Binding DiscardText}">
+                            <Button Grid.Column="1" Classes="git-action" VerticalAlignment="Bottom" Margin="0,0,2,1"
+                                    IsVisible="{Binding CanDiscard}"
+                                    Click="OnDiscardGroupClick"
+                                    AutomationProperties.Name="{Binding DiscardText}" arc:Tooltip.Tip="{Binding DiscardText}">
                                 <lucide:LucideIcon Kind="{Binding DiscardIcon}" Size="13" />
-                            </arc:Button>
-                            <arc:Button Grid.Column="2" Classes="git-action" Variant="Ghost" VerticalAlignment="Bottom" Margin="0,0,4,1"
-                                        IsVisible="{Binding CanStageGroup}"
-                                        Command="{Binding $parent[ItemsControl].((git:GitPanelViewModel)DataContext).StageGroupCommand}"
-                                        CommandParameter="{Binding}"
-                                        AutomationProperties.Name="{Binding ActionText}" arc:Tooltip.Tip="{Binding ActionText}">
+                            </Button>
+                            <Button Grid.Column="2" Classes="git-action" VerticalAlignment="Bottom" Margin="0,0,4,1"
+                                    IsVisible="{Binding CanStageGroup}"
+                                    Click="OnStageGroupClick"
+                                    AutomationProperties.Name="{Binding ActionText}" arc:Tooltip.Tip="{Binding ActionText}">
                                 <lucide:LucideIcon Kind="{Binding ActionIcon}" Size="13" />
-                            </arc:Button>
+                            </Button>
                             <TextBlock Grid.Column="3" Classes="ex-hint" VerticalAlignment="Bottom" Margin="0,0,0,4" MinWidth="18"
                                        TextAlignment="Center" Text="{Binding Count}" />
                         </Grid>
@@ -289,40 +308,44 @@
                                 <TextBlock Grid.Column="2" Classes="ex-hint" Margin="6,0,4,0" VerticalAlignment="Center"
                                            MaxWidth="120" Text="{Binding Directory}" IsVisible="{Binding HasDirectory}"
                                            TextTrimming="PathSegmentEllipsis" />
-                                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2" IsVisible="{Binding IsConflicted}" VerticalAlignment="Center">
-                                    <arc:Button Classes="git-action" Variant="Ghost"
-                                                Command="{Binding $parent[ItemsControl].((git:GitPanelViewModel)DataContext).ResolveUseOursCommand}"
-                                                CommandParameter="{Binding}"
-                                                arc:Tooltip.Tip="{Binding UseOursTooltip}">
-                                        <TextBlock FontSize="10" Text="Ours" />
-                                    </arc:Button>
-                                    <arc:Button Classes="git-action" Variant="Ghost"
-                                                Command="{Binding $parent[ItemsControl].((git:GitPanelViewModel)DataContext).ResolveUseTheirsCommand}"
-                                                CommandParameter="{Binding}"
-                                                arc:Tooltip.Tip="{Binding UseTheirsTooltip}">
-                                        <TextBlock FontSize="10" Text="Theirs" />
-                                    </arc:Button>
-                                    <arc:Button Classes="git-action" Variant="Ghost"
-                                                Command="{Binding $parent[ItemsControl].((git:GitPanelViewModel)DataContext).OpenMergeViewCommand}"
-                                                CommandParameter="{Binding}"
-                                                arc:Tooltip.Tip="{Binding OpenMergeTooltip}">
-                                        <lucide:LucideIcon Kind="GitMerge" Size="12" />
-                                    </arc:Button>
-                                </StackPanel>
-                                <arc:Button Grid.Column="3" Classes="git-action" Variant="Ghost" Margin="0,0,2,0"
-                                            IsVisible="{Binding CanDiscard}"
-                                            Command="{Binding $parent[ItemsControl].((git:GitPanelViewModel)DataContext).DiscardCommand}"
-                                            CommandParameter="{Binding}"
-                                            AutomationProperties.Name="{Binding DiscardText}" arc:Tooltip.Tip="{Binding DiscardText}">
+                                <ContentControl Grid.Column="3" Content="{Binding ConflictActions}" IsVisible="{Binding IsConflicted}" VerticalAlignment="Center">
+                                    <ContentControl.ContentTemplate>
+                                        <DataTemplate DataType="git:GitChangeRowViewModel">
+                                            <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                                                <Button Classes="git-action git-action-text"
+                                                        Click="OnResolveUseOursClick"
+                                                        AutomationProperties.Name="{Binding UseOursTooltip}"
+                                                        arc:Tooltip.Tip="{Binding UseOursTooltip}">
+                                                    <TextBlock FontSize="10" Text="Ours" />
+                                                </Button>
+                                                <Button Classes="git-action git-action-text"
+                                                        Click="OnResolveUseTheirsClick"
+                                                        AutomationProperties.Name="{Binding UseTheirsTooltip}"
+                                                        arc:Tooltip.Tip="{Binding UseTheirsTooltip}">
+                                                    <TextBlock FontSize="10" Text="Theirs" />
+                                                </Button>
+                                                <Button Classes="git-action"
+                                                        Click="OnOpenMergeViewClick"
+                                                        AutomationProperties.Name="{Binding OpenMergeTooltip}"
+                                                        arc:Tooltip.Tip="{Binding OpenMergeTooltip}">
+                                                    <lucide:LucideIcon Kind="GitMerge" Size="12" />
+                                                </Button>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ContentControl.ContentTemplate>
+                                </ContentControl>
+                                <Button Grid.Column="3" Classes="git-action" Margin="0,0,2,0"
+                                        IsVisible="{Binding CanDiscard}"
+                                        Click="OnDiscardRowClick"
+                                        AutomationProperties.Name="{Binding DiscardText}" arc:Tooltip.Tip="{Binding DiscardText}">
                                     <lucide:LucideIcon Kind="{Binding DiscardIcon}" Size="13" />
-                                </arc:Button>
-                                <arc:Button Grid.Column="4" Classes="git-action" Variant="Ghost" Margin="0,0,4,0"
-                                            IsVisible="{Binding IsNormalChange}"
-                                            Command="{Binding $parent[ItemsControl].((git:GitPanelViewModel)DataContext).ToggleStageCommand}"
-                                            CommandParameter="{Binding}"
-                                            AutomationProperties.Name="{Binding ActionText}" arc:Tooltip.Tip="{Binding ActionText}">
+                                </Button>
+                                <Button Grid.Column="4" Classes="git-action" Margin="0,0,4,0"
+                                        IsVisible="{Binding IsNormalChange}"
+                                        Click="OnToggleStageRowClick"
+                                        AutomationProperties.Name="{Binding ActionText}" arc:Tooltip.Tip="{Binding ActionText}">
                                     <lucide:LucideIcon Kind="{Binding ActionIcon}" Size="13" />
-                                </arc:Button>
+                                </Button>
                                 <git:GitStatusLetter Grid.Column="5" Kind="{Binding Kind}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Grid>
                         </Border>
@@ -331,7 +354,7 @@
                         <StackPanel Margin="0,4,0,2" Spacing="2">
                             <Border Classes="git-section-divider" Padding="0,3,0,0">
                                 <Button Classes="git-section"
-                                        Command="{Binding $parent[ItemsControl].((git:GitPanelViewModel)DataContext).ToggleCommitsSectionCommand}"
+                                        Click="OnToggleCommitsSectionClick"
                                         AutomationProperties.Name="{l:AppLangResource ExplorerRecentCommits}">
                                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5" Margin="6,4,6,4">
                                         <lucide:LucideIcon Kind="{Binding ChevronIcon}" Size="12" VerticalAlignment="Center"
@@ -360,12 +383,12 @@
                                     <TextBlock Classes="ex-body" Text="{Binding Subject}" TextTrimming="CharacterEllipsis" />
                                     <TextBlock Classes="ex-hint" Text="{Binding Meta}" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
-                                <arc:Button Grid.Column="3" Classes="git-action" Variant="Ghost" VerticalAlignment="Center"
-                                            Command="{Binding $parent[ItemsControl].((git:GitPanelViewModel)DataContext).CherryPickCommitCommand}"
-                                            CommandParameter="{Binding}"
-                                            arc:Tooltip.Tip="{Binding $parent[ItemsControl].((git:GitPanelViewModel)DataContext).CherryPickTooltip}">
+                                <Button Grid.Column="3" Classes="git-action" VerticalAlignment="Center"
+                                        Click="OnCherryPickCommitClick"
+                                        AutomationProperties.Name="{x:Static git:GitPanelViewModel.CherryPickTooltipText}"
+                                        arc:Tooltip.Tip="{x:Static git:GitPanelViewModel.CherryPickTooltipText}">
                                     <lucide:LucideIcon Kind="GitCommitHorizontal" Size="12" />
-                                </arc:Button>
+                                </Button>
                             </Grid>
                         </Border>
                     </DataTemplate>
@@ -391,7 +414,7 @@
                                 <TextBlock Classes="ex-hint" VerticalAlignment="Center" Text="{l:AppLangResource ExplorerLoadingMoreCommits}" />
                             </StackPanel>
                             <Button Classes="git-load-more" IsVisible="{Binding CanLoadMore}"
-                                    Command="{Binding $parent[ItemsControl].((git:GitPanelViewModel)DataContext).LoadMoreCommitsCommand}">
+                                    Click="OnLoadMoreCommitsClick">
                                 <TextBlock Classes="ex-hint" HorizontalAlignment="Center" Text="{l:AppLangResource ExplorerLoadMoreCommits}" />
                             </Button>
                         </Panel>

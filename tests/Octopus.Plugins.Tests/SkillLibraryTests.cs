@@ -169,6 +169,119 @@ public sealed class SkillLibraryTests : IDisposable
         Assert.Contains("SHA-256", remoteBadSha.Error ?? "");
     }
 
+    [Fact]
+    public async Task Issue121_ReimportSameSkill_PreservesUserExtraFiles()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var home = Path.Combine(_root, "home3");
+        var libDir = Path.Combine(_root, "library3");
+        var srcDir = Path.Combine(_root, "incoming");
+        Directory.CreateDirectory(home);
+        Directory.CreateDirectory(srcDir);
+        await File.WriteAllTextAsync(
+            Path.Combine(srcDir, "SKILL.md"),
+            "---\nname: keep-me\ndescription: first\nversion: 1.0.0\n---\n\nBody v1.\n",
+            ct);
+        await File.WriteAllTextAsync(Path.Combine(srcDir, "template.txt"), "v1 template", ct);
+
+        using var service = new SkillLibraryService(libDir, userHomeDirectory: home);
+
+        var first = await service.ImportFromPathAsync(srcDir, SkillInstallScope.UserGlobal, cancellationToken: ct);
+        Assert.True(first.Succeeded, first.Error);
+        var skillDir = Path.Combine(libDir, "keep-me");
+
+        // Files the user added on top of the imported package must survive a same-name re-import.
+        await File.WriteAllTextAsync(Path.Combine(skillDir, "notes.md"), "user notes", ct);
+        var extrasDir = Path.Combine(skillDir, "extras");
+        Directory.CreateDirectory(extrasDir);
+        await File.WriteAllTextAsync(Path.Combine(extrasDir, "keep.txt"), "keep me", ct);
+
+        // A new version of the same-named package.
+        await File.WriteAllTextAsync(
+            Path.Combine(srcDir, "SKILL.md"),
+            "---\nname: keep-me\ndescription: second\nversion: 2.0.0\n---\n\nBody v2.\n",
+            ct);
+        await File.WriteAllTextAsync(Path.Combine(srcDir, "template.txt"), "v2 template", ct);
+
+        var second = await service.ImportFromPathAsync(srcDir, SkillInstallScope.UserGlobal, cancellationToken: ct);
+        Assert.True(second.Succeeded, second.Error);
+
+        Assert.Equal("user notes", await File.ReadAllTextAsync(Path.Combine(skillDir, "notes.md"), ct));
+        Assert.Equal("keep me", await File.ReadAllTextAsync(Path.Combine(extrasDir, "keep.txt"), ct));
+        // Incoming package files still overwrite same-named files.
+        Assert.Equal("v2 template", await File.ReadAllTextAsync(Path.Combine(skillDir, "template.txt"), ct));
+        var parsed = SkillMarkdownCodec.Parse(await File.ReadAllTextAsync(Path.Combine(skillDir, "SKILL.md"), ct));
+        Assert.Equal("second", parsed.Description);
+
+        // No staging or backup leftovers next to the skill directory.
+        Assert.DoesNotContain(
+            Directory.EnumerateFileSystemEntries(libDir),
+            p => Path.GetFileName(p).Contains(".tmp-", StringComparison.Ordinal)
+                || Path.GetFileName(p).Contains(".bak-", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Issue121_ResyncSameSkill_PreservesTargetExtras()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var home = Path.Combine(_root, "home4");
+        var libDir = Path.Combine(_root, "library4");
+        Directory.CreateDirectory(home);
+
+        using var service = new SkillLibraryService(libDir, userHomeDirectory: home);
+        service.SaveSkill(new SkillSaveRequest("sync-me", "d", "1.0.0", "body", SkillInstallScope.UserGlobal));
+
+        var first = await service.SyncSkillToTargetsAsync("sync-me", SkillInstallScope.UserGlobal, ["claude"], cancellationToken: ct);
+        Assert.Equal(1, first.SucceededCount);
+
+        var targetDir = Path.Combine(home, ".claude", "skills", "sync-me");
+        await File.WriteAllTextAsync(Path.Combine(targetDir, "user-notes.txt"), "mine", ct);
+
+        var second = await service.SyncSkillToTargetsAsync("sync-me", SkillInstallScope.UserGlobal, ["claude"], cancellationToken: ct);
+        Assert.Equal(1, second.SucceededCount);
+        Assert.Equal("mine", await File.ReadAllTextAsync(Path.Combine(targetDir, "user-notes.txt"), ct));
+    }
+
+    [Fact]
+    public void Issue122_FrontmatterEscaping_RoundTripsWithoutDegrading()
+    {
+        var doc = new SkillMarkdownDocument(
+            "win-paths",
+            @"Tools live under C:\Tools\octopus and \\server\share, it's the user's ""main"" file: #1",
+            "1.0.0",
+            "local",
+            "Body with C:\\Temp and 'quotes'.");
+
+        var formatted = SkillMarkdownCodec.Format(doc);
+        var once = SkillMarkdownCodec.Parse(formatted);
+        Assert.Equal(doc.Name, once.Name);
+        Assert.Equal(doc.Description, once.Description);
+        Assert.Equal(doc.Body, once.Body);
+
+        var twice = SkillMarkdownCodec.Parse(SkillMarkdownCodec.Format(once));
+        Assert.Equal(doc.Description, twice.Description);
+        // Formatting is a fixed point: repeated save/load cycles do not accumulate escapes.
+        Assert.Equal(formatted, SkillMarkdownCodec.Format(once));
+        Assert.Equal(formatted, SkillMarkdownCodec.Format(twice));
+
+        // Files written by the previous double-quoted writer still decode correctly.
+        var legacy = SkillMarkdownCodec.Parse(
+            "---\nname: \"C:\\\\Tools\\\\octopus\"\ndescription: \"say \\\"hi\\\"\"\nversion: 2.0.0\n---\n\nbody\n");
+        Assert.Equal(@"C:\Tools\octopus", legacy.Name);
+        Assert.Equal("say \"hi\"", legacy.Description);
+    }
+
+    [Fact]
+    public void Issue122_ParsesSkillMd_WithLeadingUtf8Bom()
+    {
+        var content = "\uFEFF---\nname: bom-skill\ndescription: 'has ''bom'''\nversion: 3.0.0\n---\n\nBody text.\n";
+        var parsed = SkillMarkdownCodec.Parse(content);
+        Assert.Equal("bom-skill", parsed.Name);
+        Assert.Equal("has 'bom'", parsed.Description);
+        Assert.Equal("3.0.0", parsed.Version);
+        Assert.Equal("Body text.", parsed.Body);
+    }
+
     private sealed class StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> handler) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

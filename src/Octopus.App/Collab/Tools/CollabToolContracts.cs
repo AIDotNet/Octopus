@@ -95,6 +95,8 @@ public sealed record CollabReplyRequest(string ThreadId, string Message)
     public IReadOnlyList<string> ModifiedFiles { get; init; } = [];
     /// <summary>The pending delivery this reply answers, when the caller knows it.</summary>
     public string? DeliveryId { get; init; }
+    /// <summary>Optional caller-scoped key that makes this report durable before acknowledgement and idempotent on retry.</summary>
+    public string? IdempotencyKey { get; init; }
 }
 
 /// <summary>A project of a paired computer, as <c>list_peers</c> reports it.</summary>

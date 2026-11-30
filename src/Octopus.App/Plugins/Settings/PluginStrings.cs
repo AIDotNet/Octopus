@@ -22,6 +22,11 @@ public static class PluginStrings
     public static string NoThemes => PluginText.Get("已启用的插件没有提供主题。", "No enabled plugin provides a theme.");
     public static string LightTheme => PluginText.Get("浅色外观", "Light appearance");
     public static string DarkTheme => PluginText.Get("深色外观", "Dark appearance");
+    public static string TerminalLightTheme => PluginText.Get("浅色终端配色", "Light terminal theme");
+    public static string TerminalDarkTheme => PluginText.Get("深色终端配色", "Dark terminal theme");
+    public static string TerminalThemeHint => PluginText.Get("可选独立覆盖终端调色板（含 16 色与选区高亮），默认跟随界面外观主题，也支持浅色界面配深色终端。", "Optionally override the terminal palette (16 ANSI colors & selection) independently of the UI theme, including dark terminal in light mode.");
+    public static string FollowUiTheme => PluginText.Get("跟随全局外观主题", "Follow UI theme");
+    public static string BuiltinTerminalDefault => PluginText.Get("Octopus 默认终端配色", "Octopus default terminal");
     public static string ThemeRefused => PluginText.Get("主题没有应用", "The theme was not applied");
     public static string Provides => PluginText.Get("提供", "Provides");
     public static string Permissions => PluginText.Get("权限", "Permissions");

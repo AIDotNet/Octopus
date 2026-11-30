@@ -73,6 +73,18 @@ public sealed class AgentCatalog : IAgentCatalog
             var index = list.FindIndex(d => string.Equals(d.Id, def.Id, StringComparison.OrdinalIgnoreCase));
             if (index >= 0)
             {
+                // User files replace how a built-in agent is launched, but host integration blocks they do not
+                // mention still come from the built-in definition. The editor writes complete snapshots, so without
+                // this an old copy would silently lose newly added signals, account discovery or official probes.
+                // Writing an explicit empty block remains an opt-out.
+                var existing = list[index];
+                if (existing is { IsCustom: false, Origin: null })
+                {
+                    def.Signals ??= existing.Signals;
+                    def.Accounts ??= existing.Accounts;
+                    def.ProviderSupport ??= existing.ProviderSupport;
+                    def.Probes ??= existing.Probes;
+                }
                 list[index] = def;
             }
             else

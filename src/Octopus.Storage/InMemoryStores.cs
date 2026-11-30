@@ -21,6 +21,12 @@ public sealed class InMemorySettingsStore : ISettingsStore
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
+    public void UpdateQuiet(Action<AppSettingsModel> mutate)
+    {
+        mutate(Current);
+        Current = SettingsNormalizer.Normalize(Current);
+    }
+
     public void Flush()
     {
     }

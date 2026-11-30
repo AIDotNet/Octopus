@@ -19,7 +19,7 @@ internal static class PermissionReader
     private static readonly string[] Known =
     [
         "fs", "git", "projects", "devices", "system", "workspace", "clipboard", "notifications", "shell", "net", "theme", "settings",
-        "secrets", "terminal", "agents", "process",
+        "secrets", "terminal", "agents", "process", "mcp",
     ];
 
     public static PluginPermissions Read(ManifestObject? block, bool unsafeEval)
@@ -54,6 +54,7 @@ internal static class PermissionReader
             List(permissions, "shell", "open", PermissionRisk.Medium, requests, key: "shell.open");
             ReadProcess(permissions, requests);
             ReadAgents(permissions, requests);
+            ReadMcp(permissions, requests);
         }
         if (unsafeEval)
         {
@@ -302,17 +303,79 @@ internal static class PermissionReader
         if (permissions.Raw("agents") is not { } value) return;
         if (value.ValueKind is JsonValueKind.Array or JsonValueKind.String)
         {
-            Each(permissions, "agents", new() { ["launch"] = PermissionRisk.High }, requests);
+            Each(permissions, "agents", new()
+            {
+                ["launch"] = PermissionRisk.High,
+                ["launchHooks"] = PermissionRisk.High,
+                ["context"] = PermissionRisk.Medium,
+                ["approval"] = PermissionRisk.High,
+            }, requests);
             return;
         }
         if (permissions.Object("agents") is not { } agents) return;
-        agents.WarnUnknown("launch", "signals", "probes");
+        agents.WarnUnknown("launch", "launchHooks", "sessions", "context", "approval", "signals", "probes");
         if (agents.Bool("launch"))
         {
             requests.Add(new PermissionRequest("agents.launch", PermissionRisk.High, false, []));
         }
+        if (agents.Bool("launchHooks"))
+        {
+            requests.Add(new PermissionRequest("agents.launchHooks", PermissionRisk.High, false, []));
+        }
+        if (agents.Bool("context"))
+        {
+            requests.Add(new PermissionRequest("agents.context", PermissionRisk.Medium, false, []));
+        }
+        if (agents.Bool("approval"))
+        {
+            requests.Add(new PermissionRequest("agents.approval", PermissionRisk.High, false, []));
+        }
+        if (agents.Raw("sessions") is { } sessionsRaw)
+        {
+            if (sessionsRaw.ValueKind is JsonValueKind.Array or JsonValueKind.String)
+            {
+                foreach (var cap in agents.Strings("sessions").Distinct(StringComparer.Ordinal))
+                {
+                    if (cap == "read") requests.Add(new PermissionRequest("agents.sessions.read", PermissionRisk.Medium, false, []));
+                    else if (cap == "control") requests.Add(new PermissionRequest("agents.sessions.control", PermissionRisk.High, false, []));
+                    else agents.Log.Error(agents.At("sessions"), $"\"{cap}\" must be \"read\" or \"control\"");
+                }
+            }
+            else if (agents.Object("sessions") is { } sessObj)
+            {
+                sessObj.WarnUnknown("read", "control", "optional");
+                var opt = sessObj.Bool("optional");
+                if (sessObj.Bool("read")) requests.Add(new PermissionRequest("agents.sessions.read", PermissionRisk.Medium, opt, []));
+                if (sessObj.Bool("control")) requests.Add(new PermissionRequest("agents.sessions.control", PermissionRisk.High, opt, []));
+            }
+        }
         PerAgent(agents, "signals", channel => SensitiveChannels.Contains(channel) ? PermissionRisk.High : PermissionRisk.Medium, requests);
         PerAgent(agents, "probes", _ => PermissionRisk.Medium, requests);
+    }
+
+    private static void ReadMcp(ManifestObject permissions, List<PermissionRequest> requests)
+    {
+        if (permissions.Raw("mcp") is not { } value) return;
+        if (value.ValueKind is JsonValueKind.Array or JsonValueKind.String)
+        {
+            Each(permissions, "mcp", new()
+            {
+                ["tools"] = PermissionRisk.Medium,
+                ["servers"] = PermissionRisk.High,
+            }, requests);
+            return;
+        }
+        if (permissions.Object("mcp") is not { } mcp) return;
+        mcp.WarnUnknown("tools", "servers", "optional");
+        var optional = mcp.Bool("optional");
+        if (mcp.Bool("tools"))
+        {
+            requests.Add(new PermissionRequest("mcp.tools", PermissionRisk.Medium, optional, []));
+        }
+        if (mcp.Bool("servers"))
+        {
+            requests.Add(new PermissionRequest("mcp.servers", PermissionRisk.High, optional, []));
+        }
     }
 
     private static void PerAgent(ManifestObject agents, string name, Func<string, PermissionRisk> risk, List<PermissionRequest> requests)
@@ -352,9 +415,11 @@ public static class PermissionRiskCatalog
 
         // The marketplace scanner can emit the bare block name when a manifest value is not an object; grade it at the
         // highest level so an unparsed block never understates the label.
-        if (token is "shell" or "system" or "clipboard" or "agents") return PermissionRisk.High;
+        if (token is "shell" or "system" or "clipboard" or "agents" or "mcp") return PermissionRisk.High;
 
-        if (token is "secrets" or "unsafeeval" or "fs.external" or "fs.agentdata" or "terminal" or "process.run" or "process.run.devices" or "system.process.signal" or "agents.launch" or "clipboard.read" or "clipboard:read"
+        if (token is "secrets" or "unsafeeval" or "fs.external" or "fs.agentdata" or "terminal" or "process.run" or "process.run.devices" or "system.process.signal"
+            or "agents.launch" or "agents.launchhooks" or "agents.sessions.control" or "agents.approval" or "mcp.servers"
+            or "clipboard.read" or "clipboard:read"
             || token.StartsWith("fs.external:", StringComparison.Ordinal)
             || token.StartsWith("fs.external.", StringComparison.Ordinal)
             || token.StartsWith("fs.agentdata:", StringComparison.Ordinal)
@@ -400,6 +465,7 @@ public static class PermissionRiskCatalog
         }
 
         if (token is "git" or "git:read" or "git.read" or "workspace" or "workspace:write" or "workspace.write" or "shell.open" or "system.metrics"
+            or "mcp.tools" or "agents.sessions.read" or "agents.context"
             || token.StartsWith("shell.open:", StringComparison.Ordinal)
             || token.StartsWith("agents.signals", StringComparison.Ordinal)
             || token.StartsWith("agents.probes", StringComparison.Ordinal))

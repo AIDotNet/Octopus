@@ -36,6 +36,10 @@ public sealed partial class GitChangeRowViewModel(GitChange change) : Observable
     public bool IsUntracked => Change.Kind == GitChangeKind.Untracked;
     public bool IsConflicted => Change.Kind == GitChangeKind.Conflicted;
     public bool IsNormalChange => !IsConflicted;
+
+    /// <summary>Non-null only for conflicted rows so the view lazily mounts conflict resolution actions.</summary>
+    public GitChangeRowViewModel? ConflictActions => IsConflicted ? this : null;
+
     public string UseOursTooltip => Octopus.App.Plugins.PluginText.Get("采用我方版本 (Ours)", "Use Ours");
     public string UseTheirsTooltip => Octopus.App.Plugins.PluginText.Get("采用对方版本 (Theirs)", "Use Theirs");
     public string OpenMergeTooltip => Octopus.App.Plugins.PluginText.Get("打开三方合并视图", "Open merge view");

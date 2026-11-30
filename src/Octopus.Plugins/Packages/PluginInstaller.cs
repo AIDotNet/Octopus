@@ -12,10 +12,12 @@ public sealed record StagedPlugin(
     string Root,
     ManifestReadResult Result,
     string? InstalledVersion,
-    PluginManifest? InstalledManifest = null)
+    PluginManifest? InstalledManifest = null,
+    string? IncompatibilityReason = null)
 {
     public PluginManifest? Manifest => Result.Manifest;
-    public bool CanInstall => Result.IsValid;
+    public bool IsIncompatible => IncompatibilityReason is not null;
+    public bool CanInstall => Result.IsValid && IncompatibilityReason is null;
     public bool IsUpgrade => InstalledVersion is not null;
 }
 
@@ -25,8 +27,9 @@ public sealed class PluginPackageException(string message) : Exception(message);
 /// <summary>
 /// Unpacks <c>.octoplugin</c> files (zip) and package directories into <c>&lt;data&gt;/plugins/&lt;id&gt;</c>. A package may not
 /// write outside its directory, contain links, exceed <see cref="MaxUnpackedBytes"/> or <see cref="MaxEntries"/> files.
+/// Validates engine/API compatibility before allowing installation.
 /// </summary>
-public sealed class PluginInstaller(PluginPaths paths)
+public sealed class PluginInstaller(PluginPaths paths, PluginHostInfo? host = null)
 {
     public const long MaxUnpackedBytes = 64L * 1024 * 1024;
     public const int MaxEntries = 5000;
@@ -55,8 +58,13 @@ public sealed class PluginInstaller(PluginPaths paths)
             var result = PluginManifestReader.ReadPackage(root, PluginSource.File, requireDirectoryName: false);
             string? installed = null;
             PluginManifest? installedManifest = null;
+            string? incompatibility = null;
             if (result.Manifest is { } manifest)
             {
+                if (result.IsValid && host is not null)
+                {
+                    incompatibility = PluginCompatibility.Check(manifest, host);
+                }
                 var existing = paths.PackageDirectoryOf(manifest.Id);
                 if (Directory.Exists(existing))
                 {
@@ -65,7 +73,7 @@ public sealed class PluginInstaller(PluginPaths paths)
                     installed = installedManifest?.Version ?? "?";
                 }
             }
-            return new StagedPlugin(staging, root, result, installed, installedManifest);
+            return new StagedPlugin(staging, root, result, installed, installedManifest, incompatibility);
         }
         catch
         {
@@ -77,6 +85,10 @@ public sealed class PluginInstaller(PluginPaths paths)
     /// <summary>Moves a staged package into place, replacing an older version; returns the package directory.</summary>
     public string Install(StagedPlugin staged)
     {
+        if (staged.IncompatibilityReason is { } reason)
+        {
+            throw new PluginPackageException(reason);
+        }
         if (!staged.CanInstall || staged.Manifest is not { } manifest)
         {
             throw new InvalidOperationException("The staged package has errors and cannot be installed.");
