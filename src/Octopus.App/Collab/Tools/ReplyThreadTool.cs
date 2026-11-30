@@ -57,14 +57,31 @@ public sealed class ReplyThreadTool : ICollabTool
         },
     };
 
-    public Task<JsonObject> CallAsync(ICollabOperations ops, string callerItemId, CollabToolArgs args, CancellationToken ct) =>
-        ops.ReplyThreadAsync(callerItemId, new CollabReplyRequest(args.Str("thread_id") ?? "", args.Str("message") ?? "")
+    public Task<JsonObject> CallAsync(ICollabOperations ops, string callerItemId, CollabToolArgs args, CancellationToken ct)
+    {
+        var deliveryId = args.PresentString("delivery_id", out var deliveryPresent, out var deliveryMalformed);
+        if (deliveryMalformed)
+        {
+            return Task.FromResult(CollabToolResult.Error(
+                "'delivery_id' must be a string; omit it to use the open turn or pass an open delivery id."));
+        }
+        if (!args.TryExactStringList("artifacts", out var artifacts, out var artifactsError))
+        {
+            return Task.FromResult(CollabToolResult.Error(artifactsError!));
+        }
+        if (!args.TryExactStringList("modified_files", out var modifiedFiles, out var modifiedError))
+        {
+            return Task.FromResult(CollabToolResult.Error(modifiedError!));
+        }
+
+        return ops.ReplyThreadAsync(callerItemId, new CollabReplyRequest(args.Str("thread_id") ?? "", args.Str("message") ?? "")
         {
             Status = args.Str("status"),
             Outcome = args.Str("outcome"),
             Summary = args.Str("summary"),
-            Artifacts = args.RawStringList("artifacts"),
-            ModifiedFiles = args.RawStringList("modified_files"),
-            DeliveryId = args.Str("delivery_id"),
+            Artifacts = artifacts,
+            ModifiedFiles = modifiedFiles,
+            DeliveryId = deliveryPresent ? deliveryId : null,
         }, ct);
+    }
 }

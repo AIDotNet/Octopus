@@ -94,6 +94,49 @@ public readonly struct CollabToolArgs(JsonObject? args)
     public string? Str(string key) =>
         args is not null && args.TryGetPropertyValue(key, out var node) && node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
+    /// <summary>True when the argument object explicitly carries <paramref name="key"/>, including a JSON null.</summary>
+    public bool Has(string key) => args is not null && args.ContainsKey(key);
+
+    /// <summary>
+    /// Reads a string argument while keeping omission distinct from a present value of another JSON type.
+    /// <paramref name="present"/> is true for any explicit value; <paramref name="malformed"/> is true when that value
+    /// is not a JSON string (null, number, boolean, array or object).
+    /// </summary>
+    public string? PresentString(string key, out bool present, out bool malformed)
+    {
+        present = Has(key);
+        malformed = false;
+        if (!present) return null;
+        if (args![key] is JsonValue value && value.TryGetValue<string>(out var text)) return text;
+        malformed = true;
+        return null;
+    }
+
+    /// <summary>An explicit array of non-blank strings, kept exactly as sent; omitted means empty.</summary>
+    public bool TryExactStringList(string key, out IReadOnlyList<string> values, out string? error)
+    {
+        values = [];
+        error = null;
+        if (!Has(key)) return true;
+        if (args![key] is not JsonArray array)
+        {
+            error = $"'{key}' must be an array of non-blank strings; nothing was recorded.";
+            return false;
+        }
+        var list = new List<string>(array.Count);
+        foreach (var item in array)
+        {
+            if (item is not JsonValue value || !value.TryGetValue<string>(out var text) || string.IsNullOrWhiteSpace(text))
+            {
+                error = $"'{key}' must contain only non-blank strings; nothing was recorded.";
+                return false;
+            }
+            list.Add(text);
+        }
+        values = list;
+        return true;
+    }
+
     public int? Int(string key) =>
         args is not null && args.TryGetPropertyValue(key, out var node) && node is JsonValue v && v.TryGetValue<int>(out var n) ? n : null;
 
