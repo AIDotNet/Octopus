@@ -75,7 +75,11 @@ internal sealed record EventWaiter(
         FilterIds.Count == 0 || FilterIds.Contains(threadId) || taskIds.Any(FilterIds.Contains);
 }
 
-/// <summary>A durable inbox event for one owner (see <see cref="CollabEventDocument"/>).</summary>
+/// <summary>
+/// A durable inbox event for one owner (see <see cref="CollabEventDocument"/>). Instances are owned by the ledger;
+/// enumerate or mutate them only while holding <see cref="CollabLedger.Gate"/>. <see cref="State"/> and
+/// <see cref="Payload"/> change only through the ledger so readers never observe a partial update.
+/// </summary>
 internal sealed class CollabInboxEvent(
     string eventId,
     long seq,
@@ -96,8 +100,14 @@ internal sealed class CollabInboxEvent(
     public string? TaskId { get; } = taskId;
     public string? DeliveryId { get; } = deliveryId;
     public DateTimeOffset At { get; } = at;
-    public string State { get; set; } = "recorded";
-    public string? Payload { get; set; }
+    public string State { get; private set; } = "recorded";
+    public string? Payload { get; private set; }
+
+    internal void ApplyState(string state, string? payload = null)
+    {
+        State = state;
+        if (payload is not null) Payload = payload;
+    }
 }
 
 /// <summary>
@@ -116,6 +126,7 @@ internal sealed class CollabLedger : IDisposable
     private const int MaxPersistedMessagesPerThread = 40;
     private const int MaxPersistedEvents = 500;
     private const int MaxPersistedIdempotencyEntries = 500;
+    private const int MaxInMemoryEvents = MaxPersistedEvents * 2;
     private static readonly TimeSpan PersistRetention = TimeSpan.FromDays(14);
 
     private static readonly CollabLedgerJsonContext Json = new(new JsonSerializerOptions
@@ -145,9 +156,11 @@ internal sealed class CollabLedger : IDisposable
     public Dictionary<string, List<QueuedWakeup>> ActiveWakeups { get; } = new(StringComparer.Ordinal);
     public List<EventWaiter> Waiters { get; } = [];
     public Dictionary<string, Dictionary<string, long>> Seen { get; } = new(StringComparer.Ordinal);
-    /// <summary>Durable events, oldest first, with a monotonic <see cref="CollabInboxEvent.Seq"/>.</summary>
+    /// <summary>Durable events, oldest first, with a monotonic <see cref="CollabInboxEvent.Seq"/>. Hold <see cref="Gate"/> to read or mutate.</summary>
     public List<CollabInboxEvent> Inbox { get; } = [];
 
+    /// <summary>Event-id index over <see cref="Inbox"/>; kept in step by append, restore, removal and pruning.</summary>
+    private readonly Dictionary<string, CollabInboxEvent> _eventById = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Caller, string Tool, string Key), string> _idempotency = new();
 
     private readonly Dictionary<string, string> _parentTaskByChildTask = new(StringComparer.Ordinal);
@@ -760,12 +773,18 @@ internal sealed class CollabLedger : IDisposable
         return _idempotency.TryGetValue((callerItemId, tool, key), out var eventId) ? FindEvent(eventId) : null;
     }
 
-    public CollabInboxEvent? FindEvent(string eventId) =>
-        Inbox.Find(e => string.Equals(e.EventId, eventId, StringComparison.Ordinal));
+    /// <summary>The event with this id, or null. Call with <see cref="Gate"/> held.</summary>
+    public CollabInboxEvent? FindEvent(string eventId)
+    {
+        if (string.IsNullOrWhiteSpace(eventId)) return null;
+        return _eventById.GetValueOrDefault(eventId);
+    }
 
     /// <summary>
     /// Appends an owner-scoped event with the next monotonic sequence and a stable id. When a tool + key is supplied and
     /// that key already produced an event, that existing event is returned instead (no new event, no new sequence).
+    /// The owner, kind and any idempotency identity are validated rather than being silently ignored.
+    /// Call with <see cref="Gate"/> held.
     /// </summary>
     public CollabInboxEvent AppendEvent(
         string ownerItemId,
@@ -779,12 +798,23 @@ internal sealed class CollabLedger : IDisposable
         string? tool = null,
         string? idempotencyKey = null)
     {
-        if (!string.IsNullOrWhiteSpace(tool)
-            && !string.IsNullOrWhiteSpace(idempotencyKey)
-            && !string.IsNullOrWhiteSpace(actorItemId)
-            && FindIdempotentEvent(actorItemId, tool, idempotencyKey) is { } existing)
+        ArgumentException.ThrowIfNullOrWhiteSpace(ownerItemId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(kind);
+        var wantsIdempotency = !string.IsNullOrWhiteSpace(tool) || !string.IsNullOrWhiteSpace(idempotencyKey);
+        if (wantsIdempotency)
         {
-            return existing;
+            if (string.IsNullOrWhiteSpace(actorItemId))
+            {
+                throw new ArgumentException("An idempotent inbox event needs a non-blank actor.", nameof(actorItemId));
+            }
+            if (string.IsNullOrWhiteSpace(tool) || string.IsNullOrWhiteSpace(idempotencyKey))
+            {
+                throw new ArgumentException("Idempotency needs both a tool and a key.", nameof(idempotencyKey));
+            }
+            if (FindIdempotentEvent(actorItemId, tool, idempotencyKey) is { } existing)
+            {
+                return existing;
+            }
         }
 
         var seq = ++_eventSeq;
@@ -797,15 +827,13 @@ internal sealed class CollabLedger : IDisposable
             threadId,
             taskId,
             deliveryId,
-            DateTimeOffset.UtcNow)
-        {
-            State = state,
-            Payload = payload,
-        };
+            DateTimeOffset.UtcNow);
+        created.ApplyState(state, payload);
         Inbox.Add(created);
-        if (!string.IsNullOrWhiteSpace(tool) && !string.IsNullOrWhiteSpace(idempotencyKey) && !string.IsNullOrWhiteSpace(actorItemId))
+        _eventById[created.EventId] = created;
+        if (wantsIdempotency)
         {
-            _idempotency[(actorItemId, tool, idempotencyKey)] = created.EventId;
+            _idempotency[(actorItemId!, tool!, idempotencyKey!)] = created.EventId;
         }
         _dirtyVersion++;
         return created;
@@ -814,26 +842,35 @@ internal sealed class CollabLedger : IDisposable
     /// <summary>Removes an event and every idempotency key that points at it (rollback when a durable write failed).</summary>
     public bool RemoveEvent(string eventId)
     {
-        var index = Inbox.FindIndex(e => string.Equals(e.EventId, eventId, StringComparison.Ordinal));
-        if (index < 0) return false;
-        Inbox.RemoveAt(index);
-        var keys = _idempotency.Where(kv => string.Equals(kv.Value, eventId, StringComparison.Ordinal)).Select(kv => kv.Key).ToList();
+        if (!_eventById.Remove(eventId, out var removed)) return false;
+        Inbox.Remove(removed);
+        var keys = _idempotency
+            .Where(kv => string.Equals(kv.Value, eventId, StringComparison.Ordinal))
+            .Select(kv => kv.Key)
+            .ToList();
         foreach (var key in keys) _idempotency.Remove(key);
         _dirtyVersion++;
         return true;
     }
 
+    /// <summary>
+    /// Updates an event's state and optionally its payload. The event's <see cref="CollabInboxEvent.Seq"/> is its
+    /// creation order, not a revision, so state changes do not advance it. Call with <see cref="Gate"/> held.
+    /// </summary>
     public bool TrySetEventState(string eventId, string state, string? payload = null)
     {
         var found = FindEvent(eventId);
         if (found is null) return false;
-        found.State = state;
-        if (payload is not null) found.Payload = payload;
+        found.ApplyState(state, payload);
         _dirtyVersion++;
         return true;
     }
 
-    /// <summary>Events this owner may read after <paramref name="afterSeq"/>, oldest first.</summary>
+    /// <summary>
+    /// Events this owner may read after <paramref name="afterSeq"/>, oldest first. <see cref="Inbox"/> is kept sorted by
+    /// <see cref="CollabInboxEvent.Seq"/> so a limited read never hides a lower sequence behind the cursor.
+    /// Call with <see cref="Gate"/> held.
+    /// </summary>
     public List<CollabInboxEvent> ReadEventsAfter(string ownerItemId, long afterSeq, int limit)
     {
         List<CollabInboxEvent> result = [];
@@ -860,7 +897,7 @@ internal sealed class CollabLedger : IDisposable
         {
             if (string.Equals(e.State, "dispatching", StringComparison.Ordinal))
             {
-                e.State = "ambiguous";
+                e.ApplyState("ambiguous");
                 changed++;
             }
         }
@@ -1671,6 +1708,7 @@ internal sealed class CollabLedger : IDisposable
         lock (Gate)
         {
             FromDocument(doc);
+            PruneInboxIfOversizedLocked();
             recovered = MarkUnconfirmedDispatchesAmbiguous();
         }
         if (recovered > 0) Flush();
@@ -1711,6 +1749,21 @@ internal sealed class CollabLedger : IDisposable
                 RemoveThread(inactive[i].ThreadId);
             }
         }
+
+        PruneInboxIfOversizedLocked();
+    }
+
+    /// <summary>Bounds the in-memory inbox and drops idempotency keys whose event is no longer retained.</summary>
+    private void PruneInboxIfOversizedLocked()
+    {
+        if (Inbox.Count <= MaxInMemoryEvents) return;
+        // Drop the oldest events down to the persistence cap and release every idempotency key that pointed at
+        // them. A key beyond the retained history is no longer a duplicate guarantee, but it never dangles.
+        var toRemove = Inbox.Count - MaxPersistedEvents;
+        for (var i = 0; i < toRemove; i++)
+        {
+            RemoveEvent(Inbox[0].EventId);
+        }
     }
 
     private CollabLedgerDocument ToDocument()
@@ -1727,6 +1780,12 @@ internal sealed class CollabLedger : IDisposable
             .Take(MaxPersistedThreads)
             .ToList();
         var kept = new HashSet<string>(tasks.Select(t => t.TaskId).Concat(threads.Select(t => t.ThreadId)), StringComparer.Ordinal);
+        var inbox = Inbox
+            .OrderByDescending(e => e.Seq)
+            .Take(MaxPersistedEvents)
+            .OrderBy(e => e.Seq)
+            .ToList();
+        var retainedEventIds = inbox.Select(e => e.EventId).ToHashSet(StringComparer.Ordinal);
 
         return new CollabLedgerDocument
         {
@@ -1781,37 +1840,32 @@ internal sealed class CollabLedger : IDisposable
                 .Select(kv => (kv.Key, Entries: kv.Value.Where(e => kept.Contains(e.Key)).ToDictionary(e => e.Key, e => e.Value, StringComparer.Ordinal)))
                 .Where(x => x.Entries.Count > 0)
                 .ToDictionary(x => x.Key, x => x.Entries, StringComparer.Ordinal),
-            Inbox = [.. Inbox
-                .OrderByDescending(e => e.Seq)
-                .Take(MaxPersistedEvents)
-                .OrderBy(e => e.Seq)
-                .Select(e => new CollabEventDocument
-                {
-                    EventId = e.EventId,
-                    Seq = e.Seq,
-                    Owner = e.OwnerItemId,
-                    Actor = e.ActorItemId,
-                    Kind = e.Kind,
-                    ThreadId = e.ThreadId,
-                    TaskId = e.TaskId,
-                    DeliveryId = e.DeliveryId,
-                    State = e.State,
-                    Payload = e.Payload,
-                    At = e.At,
-                })],
+            Inbox = [.. inbox.Select(e => new CollabEventDocument
+            {
+                EventId = e.EventId,
+                Seq = e.Seq,
+                Owner = e.OwnerItemId,
+                Actor = e.ActorItemId,
+                Kind = e.Kind,
+                ThreadId = e.ThreadId,
+                TaskId = e.TaskId,
+                DeliveryId = e.DeliveryId,
+                State = e.State,
+                Payload = e.Payload,
+                At = e.At,
+            })],
             Idempotency = [.. _idempotency
-                .Select(kv => (kv.Key.Caller, kv.Key.Tool, kv.Key.Key, Event: FindEvent(kv.Value)))
-                .Where(x => x.Event is not null)
-                .OrderByDescending(x => x.Event!.Seq)
+                .Select(kv => (kv.Key.Caller, kv.Key.Tool, kv.Key.Key, EventId: kv.Value))
+                .Where(x => retainedEventIds.Contains(x.EventId) && _eventById.ContainsKey(x.EventId))
+                .OrderByDescending(x => _eventById[x.EventId].Seq)
                 .Take(MaxPersistedIdempotencyEntries)
-                .OrderBy(x => x.Event!.Seq)
+                .OrderBy(x => _eventById[x.EventId].Seq)
                 .Select(x => new CollabIdempotencyDocument
                 {
                     Caller = x.Caller,
                     Tool = x.Tool,
                     Key = x.Key,
-                    EventId = x.Event!.EventId,
-                    Seq = x.Event.Seq,
+                    EventId = x.EventId,
                 })],
         };
     }
@@ -1895,31 +1949,46 @@ internal sealed class CollabLedger : IDisposable
             Seen[caller] = new Dictionary<string, long>(entries, StringComparer.Ordinal);
         }
 
+        var restoredEvents = new List<CollabInboxEvent>();
+        var restoredIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var e in doc.Inbox ?? [])
         {
-            if (string.IsNullOrWhiteSpace(e.EventId) || string.IsNullOrWhiteSpace(e.Owner)) continue;
-            if (FindEvent(e.EventId) is not null) continue;
-            Inbox.Add(new CollabInboxEvent(
+            // A positive sequence is the pagination cursor. Events without one can never be read after 0, and a
+            // duplicate id would make the in-memory index disagree with the file.
+            if (string.IsNullOrWhiteSpace(e.EventId) || string.IsNullOrWhiteSpace(e.Owner) || e.Seq <= 0) continue;
+            if (_eventById.ContainsKey(e.EventId) || !restoredIds.Add(e.EventId)) continue;
+            var restored = new CollabInboxEvent(
                 e.EventId,
                 e.Seq,
                 e.Owner,
                 e.Actor,
-                e.Kind,
+                e.Kind ?? "",
                 e.ThreadId,
                 e.TaskId,
                 e.DeliveryId,
-                e.At ?? DateTimeOffset.UtcNow)
-            {
-                State = e.State,
-                Payload = e.Payload,
-            });
-            _eventSeq = Math.Max(_eventSeq, e.Seq);
+                e.At ?? DateTimeOffset.UtcNow);
+            restored.ApplyState(e.State ?? "", e.Payload);
+            restoredEvents.Add(restored);
+        }
+        restoredEvents.Sort(static (left, right) => left.Seq.CompareTo(right.Seq));
+        foreach (var restored in restoredEvents)
+        {
+            Inbox.Add(restored);
+            _eventById[restored.EventId] = restored;
+            _eventSeq = Math.Max(_eventSeq, restored.Seq);
         }
 
         foreach (var key in doc.Idempotency ?? [])
         {
-            if (string.IsNullOrWhiteSpace(key.Caller) || string.IsNullOrWhiteSpace(key.Tool) || string.IsNullOrWhiteSpace(key.Key)) continue;
-            if (FindEvent(key.EventId) is null) continue;
+            if (string.IsNullOrWhiteSpace(key.Caller) || string.IsNullOrWhiteSpace(key.Tool) || string.IsNullOrWhiteSpace(key.Key)
+                || string.IsNullOrWhiteSpace(key.EventId))
+            {
+                continue;
+            }
+            if (!_eventById.ContainsKey(key.EventId))
+            {
+                continue;
+            }
             _idempotency[(key.Caller, key.Tool, key.Key)] = key.EventId;
         }
 
