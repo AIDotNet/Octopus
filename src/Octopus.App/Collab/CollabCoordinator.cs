@@ -955,7 +955,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         (task.Status == CollabTaskStatus.Completed
             && string.Equals(task.CallerItemId, pending.CallerItemId, StringComparison.Ordinal))
         || (task.Status == CollabTaskStatus.Cancelled
-            && _ledger.CanReopenFromCallerTerminalRetirement(task.TaskId, pending.CallerTerminalLinkId));
+            && _ledger.CanReopenFromCallerTerminalRetirement(task.TaskId, pending.CallerTerminalLinkId, pending.CallerItemId));
 
     private bool IsStaleUnacceptedDeliveryLocked(
         string targetItemId,
@@ -969,7 +969,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             if (task.IsFinished)
             {
                 if (string.IsNullOrWhiteSpace(pending.CallerTerminalLinkId)
-                    || !_ledger.CanReopenFromCallerTerminalRetirement(taskId, pending.CallerTerminalLinkId))
+                    || !_ledger.CanReopenFromCallerTerminalRetirement(taskId, pending.CallerTerminalLinkId, pending.CallerItemId))
                 {
                     return true;
                 }
@@ -1611,7 +1611,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var contextFiles = request.ContextFiles;
         var initialPrompt = CollabEnvelope.Delegation(
             taskIdNew, threadIdNew, callerLabel, goal, contextFiles,
-            worktreeBranch: worktreeBranch, readOnly: isolation == CollabIsolationMode.ReadOnly);
+            worktreeBranch: worktreeBranch, readOnly: isolation == CollabIsolationMode.ReadOnly,
+            deliveryId: initialDeliveryId);
 
         var childItem = new ProjectItem
         {
@@ -1812,10 +1813,12 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             artifacts: artifacts,
             modifiedFiles: modifiedFiles,
             explicitDeliveryId: request.DeliveryId,
-            claimsReport: !string.IsNullOrWhiteSpace(request.Outcome)
-                || !string.IsNullOrWhiteSpace(request.Summary)
-                || request.Artifacts.Count > 0
-                || request.ModifiedFiles.Count > 0,
+            pureConversation: request.DeliveryId is null
+                && string.IsNullOrWhiteSpace(request.Status)
+                && string.IsNullOrWhiteSpace(request.Outcome)
+                && string.IsNullOrWhiteSpace(request.Summary)
+                && request.Artifacts.Count == 0
+                && request.ModifiedFiles.Count == 0,
             ct: ct).ConfigureAwait(false);
         if (!result.Succeeded)
         {
@@ -1855,7 +1858,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             payload["delivery_error"] = result.DeliveryError ?? "Wakeup prompt could not be delivered to the recipient session.";
             payload["note"] = "Reply recorded in thread, but wakeup prompt could not be delivered to the recipient session.";
         }
-        else if (result.DeliveryOutcome == ReplyDeliveryOutcome.Skipped && result.RecipientItemId is not null && result.ExitReason is null)
+        else if (result.DeliveryOutcome == ReplyDeliveryOutcome.Skipped && result.RecipientItemId is not null)
         {
             payload["note"] = "Reply recorded in thread; recipient wake-up was skipped by policy.";
         }
@@ -2278,7 +2281,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 // cancellation has no retirement marker and stays final.
                 if (task.Status == CollabTaskStatus.Completed
                     || (task.Status == CollabTaskStatus.Cancelled
-                        && _ledger.CanReopenFromCallerTerminalRetirement(task.TaskId, callerTerminalLinkId)))
+                        && _ledger.CanReopenFromCallerTerminalRetirement(task.TaskId, callerTerminalLinkId, callerItemId)))
                 {
                     reopenCompletedTask = true;
                     break;
@@ -2287,7 +2290,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         }
 
         var targetIsRemote = _index.FindProjectOf(targetItemId) is { } tp && ProjectLocation.IsOnRemoteHost(tp);
-        var envelope = CollabEnvelope.Message(thread.ThreadId, callerLabel, round, thread.MaxHops, message, expectReply, targetIsRemote);
+        var envelopeDeliveryId = string.IsNullOrWhiteSpace(deliveryId) ? _ledger.NextId("dlv") : deliveryId;
+        var envelope = CollabEnvelope.Message(thread.ThreadId, callerLabel, round, thread.MaxHops, message, expectReply, targetIsRemote, envelopeDeliveryId);
         var delivered = await DeliverEnvelopeCoreAsync(
             targetItemId,
             envelope,
@@ -2297,7 +2301,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             callerItemId: callerItemId,
             wakeup: null,
             reopenCompletedTask: reopenCompletedTask,
-            reservedDeliveryId: deliveryId,
+            reservedDeliveryId: envelopeDeliveryId,
             ct: ct).ConfigureAwait(false);
         if (!delivered)
         {
@@ -2306,15 +2310,15 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
         lock (_ledger.Gate)
         {
-            MarkNeedsInputAnsweredLocked(thread.ThreadId, targetItemId, callerItemId);
+            MarkNeedsInputAnsweredLocked(thread.ThreadId, targetItemId, callerItemId, expectReply);
         }
         _ledger.SignalWaiters();
         RaiseChangedForItems(CollabChangeKind.Topology, callerItemId, targetItemId);
         return (true, thread, null);
     }
 
-    /// <summary>The caller's answer reached the child: stop showing it as still waiting for that answer.</summary>
-    private void MarkNeedsInputAnsweredLocked(string threadId, string targetItemId, string callerItemId)
+    /// <summary>The caller's answer reached the child: clear the open question and show the next activity.</summary>
+    private void MarkNeedsInputAnsweredLocked(string threadId, string targetItemId, string callerItemId, bool expectsResponse)
     {
         foreach (var task in _ledger.Tasks.Values)
         {
@@ -2324,7 +2328,9 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 && !task.IsFinished
                 && task.Outcome == CollabResults.NeedsInput)
             {
-                task.LatestActivity = "Caller answered; waiting for delegate response";
+                // Keep ResultDeliveryId so an inline answer's own final report can still bind to this turn.
+                _ledger.ClearReportedResult(task, keepResultDeliveryId: true);
+                task.LatestActivity = expectsResponse ? "Caller answered; waiting for delegate response" : "Caller replied";
                 _ledger.Touch(task);
             }
         }
@@ -2412,12 +2418,12 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         string? explicitDeliveryId = null,
         string? linkedCallerItemId = null,
         string? linkedTaskId = null,
-        bool claimsReport = false,
+        bool pureConversation = false,
         CancellationToken ct = default)
     {
         var responderItem = _index.FindItem(responderItemId);
         var responderLabel = responderItem is not null ? FormatCallerLabel(responderItem) : responderItemId;
-        var canReportStructured = _sessions.Find(responderItemId)?.CanReportStructuredResult ?? true;
+        var canReportStructured = _sessions.Find(responderItemId)?.CanReportStructuredResult ?? false;
         var recordOutcome = isImplicitFallback ? null : outcome;
         var exitReason = isImplicitFallback
             ? (canReportStructured ? CollabResults.TentativeImplicitReport : CollabResults.AmbiguousTerminalOutput)
@@ -2425,6 +2431,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var recordArtifacts = ExactStructuredReferences(artifacts);
         var recordModifiedFiles = ExactStructuredReferences(modifiedFiles);
         var recordSummary = TruncateBody(string.IsNullOrWhiteSpace(summary) ? message : summary.Trim(), _policy.MaxReplyChars);
+        var expectsResponse = !isImplicitFallback && !pureConversation
+            && recordOutcome is CollabResults.Continue or CollabResults.NeedsInput;
 
         string? recipientId = null;
         var settledRecipientId = isImplicitFallback ? linkedCallerItemId : null;
@@ -2450,35 +2458,101 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 return ReplyRecord.Fail($"You are not a participant of thread '{threadId}'.");
             }
 
+            void ApplySettled(PendingExpectation settled)
+            {
+                settled.SettledExplicitly = true;
+                settledDeliveryId = settled.DeliveryId;
+                settledCallerItemId = settled.CallerItemId;
+                settledTaskId = settled.TaskId;
+                settledRecipientId = settled.CallerItemId;
+                _ledger.RemoveActiveWakeupByDeliveryId(responderItemId, settled.DeliveryId);
+            }
+
             // Mark matching pending expectation settled so an explicit reply_thread won't fire again at end_turn
             // while preserving queued follow-ups for other threads/tasks on the same worker.
             if (isImplicitFallback)
             {
                 settledDeliveryId = string.IsNullOrWhiteSpace(explicitDeliveryId) ? null : explicitDeliveryId;
             }
+            else if (pureConversation)
+            {
+                // A pure conversational reply answers the latest speaker; it does not consume a delivery or change a task.
+            }
             else
             {
-                if (!string.IsNullOrWhiteSpace(explicitDeliveryId)
-                    && _ledger.FindPendingByDelivery(responderItemId, threadId, explicitDeliveryId) is null)
+                var runningTasks = _ledger.Tasks.Values
+                    .Where(t => t.ThreadId == threadId && t.TargetItemId == responderItemId && !t.IsFinished)
+                    .OrderByDescending(t => t.UpdatedSeq)
+                    .ToList();
+
+                if (!string.IsNullOrWhiteSpace(explicitDeliveryId))
                 {
-                    return ReplyRecord.Fail($"delivery_id '{explicitDeliveryId}' is not an open delivery for this thread; no reply was recorded.");
-                }
-                var settled = _ledger.FindPendingForExplicitSettlement(responderItemId, threadId, explicitDeliveryId);
-                if (settled is not null)
-                {
-                    settled.SettledExplicitly = true;
-                    settledDeliveryId = settled.DeliveryId;
-                    settledCallerItemId = settled.CallerItemId;
-                    settledTaskId = settled.TaskId;
-                    // A named delivery, a typed report, or a task-backed delivery settles a specific sender. A plain
-                    // inferred conversational reply still answers the participant who most recently wrote to this responder.
-                    if (!string.IsNullOrWhiteSpace(explicitDeliveryId)
-                        || claimsReport
-                        || !string.IsNullOrWhiteSpace(settled.TaskId))
+                    var settled = _ledger.FindPendingByDelivery(responderItemId, threadId, explicitDeliveryId);
+                    if (settled is not null)
                     {
-                        settledRecipientId = settled.CallerItemId;
+                        ApplySettled(settled);
                     }
-                    _ledger.RemoveActiveWakeupByDeliveryId(responderItemId, settled.DeliveryId);
+                    else
+                    {
+                        var anchored = runningTasks.FirstOrDefault(t =>
+                            string.Equals(t.ResultDeliveryId, explicitDeliveryId, StringComparison.Ordinal)
+                            || string.Equals(t.DeliveryId, explicitDeliveryId, StringComparison.Ordinal));
+                        if (anchored is not null)
+                        {
+                            // The same turn may report progress and then a final result under one delivery.
+                            settledDeliveryId = explicitDeliveryId;
+                            settledCallerItemId = anchored.CallerItemId;
+                            settledTaskId = anchored.TaskId;
+                            settledRecipientId = anchored.CallerItemId;
+                        }
+                        else if (_ledger.Tasks.Values.Any(t =>
+                                     t.ThreadId == threadId
+                                     && t.TargetItemId == responderItemId
+                                     && t.IsFinished
+                                     && (string.Equals(t.ResultDeliveryId, explicitDeliveryId, StringComparison.Ordinal)
+                                         || string.Equals(t.DeliveryId, explicitDeliveryId, StringComparison.Ordinal))))
+                        {
+                            return ReplyRecord.Fail(
+                                $"delivery_id '{explicitDeliveryId}' was already settled for this turn; a new turn needs a new delivery.");
+                        }
+                        else
+                        {
+                            return ReplyRecord.Fail($"delivery_id '{explicitDeliveryId}' is not an open delivery for this thread; no reply was recorded.");
+                        }
+                    }
+                }
+                else if (runningTasks.Count == 1)
+                {
+                    var task = runningTasks[0];
+                    var pending = _ledger.FindPendingForTaskOrCaller(responderItemId, threadId, task.TaskId, task.CallerItemId);
+                    if (pending is not null)
+                    {
+                        ApplySettled(pending);
+                    }
+                    else
+                    {
+                        // Inline answers consume no new pending. Keep the running turn's delivery as the anchor for its
+                        // own final report instead of falling through to an unrelated participant's pending.
+                        var anchor = string.IsNullOrWhiteSpace(task.ResultDeliveryId) ? task.DeliveryId : task.ResultDeliveryId;
+                        if (!string.IsNullOrWhiteSpace(anchor))
+                        {
+                            settledDeliveryId = anchor;
+                            settledCallerItemId = task.CallerItemId;
+                            settledTaskId = task.TaskId;
+                            settledRecipientId = task.CallerItemId;
+                        }
+                    }
+                }
+                else
+                {
+                    PendingExpectation? settled = null;
+                    if (runningTasks.Count > 1)
+                    {
+                        var runningTaskIds = runningTasks.Select(t => t.TaskId).ToHashSet(StringComparer.Ordinal);
+                        settled = _ledger.FindPendingForRunningTasks(responderItemId, threadId, runningTaskIds);
+                    }
+                    settled ??= _ledger.FindPendingForExplicitSettlement(responderItemId, threadId, null);
+                    if (settled is not null) ApplySettled(settled);
                 }
             }
 
@@ -2523,43 +2597,47 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             replySeq = thread.UpdatedSeq;
 
             // A reply answers one delivery. Only that delivery's task, or a thread-only follow-up from the same
-            // caller, may change; another participant's independent request must leave this task alone.
-            var taskOwnerItemId = string.IsNullOrWhiteSpace(settledCallerItemId) ? recipientId : settledCallerItemId;
-            foreach (var task in _ledger.Tasks.Values)
+            // caller, may change; a pure conversation or another participant's request must leave tasks alone.
+            var taskOwnerItemId = settledCallerItemId;
+            if (!pureConversation)
             {
-                if (task.ThreadId != threadId || task.TargetItemId != responderItemId || task.IsFinished) continue;
-                if (!string.IsNullOrWhiteSpace(settledTaskId))
+                foreach (var task in _ledger.Tasks.Values)
                 {
-                    if (!string.Equals(task.TaskId, settledTaskId, StringComparison.Ordinal)) continue;
-                }
-                else if (!string.Equals(task.CallerItemId, taskOwnerItemId, StringComparison.Ordinal))
-                {
-                    continue;
-                }
+                    if (task.ThreadId != threadId || task.TargetItemId != responderItemId || task.IsFinished) continue;
+                    if (!string.IsNullOrWhiteSpace(settledTaskId))
+                    {
+                        if (!string.Equals(task.TaskId, settledTaskId, StringComparison.Ordinal)) continue;
+                    }
+                    else if (string.IsNullOrWhiteSpace(taskOwnerItemId)
+                        || !string.Equals(task.CallerItemId, taskOwnerItemId, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
 
-                if (recordOutcome is CollabResults.NeedsInput or CollabResults.Continue)
-                {
-                    task.LatestActivity = recordOutcome == CollabResults.NeedsInput
-                        ? "Waiting for caller input"
-                        : "Continuing";
-                    task.ResultSummary = recordSummary;
+                    if (recordOutcome is CollabResults.NeedsInput or CollabResults.Continue)
+                    {
+                        task.LatestActivity = recordOutcome == CollabResults.NeedsInput
+                            ? "Waiting for caller input"
+                            : "Continuing";
+                        task.ResultSummary = recordSummary;
+                    }
+                    else
+                    {
+                        _ledger.SetTaskStatus(
+                            task,
+                            status == "blocked" ? CollabTaskStatus.Failed : CollabTaskStatus.Completed,
+                            isImplicitFallback ? "Turn ended (reported automatically)" : status == "agreed" ? "Agreed & completed" : "Blocked",
+                            recordSummary);
+                    }
+                    task.Outcome = recordOutcome;
+                    task.ExitReason = exitReason;
+                    task.ReportedSummary = recordSummary;
+                    task.ResultDeliveryId = settledDeliveryId;
+                    task.Artifacts = [.. recordArtifacts];
+                    task.ModifiedFiles = [.. recordModifiedFiles];
+                    _ledger.Touch(task);
+                    matchingTasks.Add((task.TaskId, task.UpdatedSeq));
                 }
-                else
-                {
-                    _ledger.SetTaskStatus(
-                        task,
-                        status == "blocked" ? CollabTaskStatus.Failed : CollabTaskStatus.Completed,
-                        isImplicitFallback ? "Turn ended (reported automatically)" : status == "agreed" ? "Agreed & completed" : "Replied to parent",
-                        recordSummary);
-                }
-                task.Outcome = recordOutcome;
-                task.ExitReason = exitReason;
-                task.ReportedSummary = recordSummary;
-                task.ResultDeliveryId = settledDeliveryId;
-                task.Artifacts = [.. recordArtifacts];
-                task.ModifiedFiles = [.. recordModifiedFiles];
-                _ledger.Touch(task);
-                matchingTasks.Add((task.TaskId, task.UpdatedSeq));
             }
 
             // If the recipient is already blocked in await_events watching this thread/task,
@@ -2570,7 +2648,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 callerActivelyAwaiting = _ledger.Waiters.Any(w =>
                     !w.IsCancelled && w.CallerItemId == recipientId && w.Matches(threadId, taskIds));
                 // An inline answer reaches the waiter just as a wakeup prompt does: stop showing the question as open.
-                if (callerActivelyAwaiting) MarkNeedsInputAnsweredLocked(threadId, recipientId, responderItemId);
+                if (callerActivelyAwaiting && !pureConversation)
+                {
+                    MarkNeedsInputAnsweredLocked(threadId, recipientId, responderItemId, expectsResponse);
+                }
             }
         }
         FlushReadyDeferredTurns();
@@ -2620,7 +2701,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     deliveryOutcome = ReplyDeliveryOutcome.Delivered;
                     lock (_ledger.Gate)
                     {
-                        MarkNeedsInputAnsweredLocked(threadId, recipientId, responderItemId);
+                        if (!pureConversation)
+                        {
+                            MarkNeedsInputAnsweredLocked(threadId, recipientId, responderItemId, expectsResponse);
+                        }
                     }
                     _ledger.SignalWaiters();
                     RaiseChangedForItems(CollabChangeKind.Topology, responderItemId, recipientId);
@@ -3072,7 +3156,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var title = request.Title?.Trim();
         if (string.IsNullOrWhiteSpace(title)) title = $"{definition.Name} · {TruncateTitle(goal, 28)}";
         var callerLabel = FormatCallerLabel(callerItem);
-        var prompt = CollabEnvelope.Delegation(taskId, threadId, callerLabel, goal, request.ContextFiles, fromDevice: LocalDeviceName);
+        var prompt = CollabEnvelope.Delegation(taskId, threadId, callerLabel, goal, request.ContextFiles, fromDevice: LocalDeviceName, deliveryId: initialDeliveryId);
 
         ItemMessage created;
         try

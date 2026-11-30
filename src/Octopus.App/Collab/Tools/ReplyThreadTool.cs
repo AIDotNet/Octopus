@@ -14,7 +14,9 @@ public sealed class ReplyThreadTool : ICollabTool
         + "disabled it. 'delivered_to' names the recipient whenever the reply reached it, through an accepted wakeup prompt or an active await_events waiter; otherwise "
         + "'recipient_session_id' (when applicable), 'delivery_error' (on failure), and 'note' report status (do not resend a duplicate). "
         + "Also returns the typed result: 'outcome' (agreed|continue|blocked|needs_input), 'summary', 'artifacts', 'modified_files', 'exit_reason', 'reply_id', "
-        + "the settled 'delivery_id', and 'structured_result'. An explicit 'delivery_id' must name an open delivery on this thread.";
+        + "the settled 'delivery_id', and 'structured_result'. An explicit 'delivery_id' must name an open delivery on this thread. "
+        + "A reply with only thread_id/message is conversational and changes no task. Legacy 'status' continues to keep the task Running; "
+        + "'agreed'/'blocked' finish it, and 'needs_input' waits for the caller's answer.";
 
     public JsonObject InputSchema => new()
     {
@@ -65,6 +67,18 @@ public sealed class ReplyThreadTool : ICollabTool
             return Task.FromResult(CollabToolResult.Error(
                 "'delivery_id' must be a string; omit it to use the open turn or pass an open delivery id."));
         }
+        if (!TryOptionalString(args, "outcome", out var outcome, out var outcomeError))
+        {
+            return Task.FromResult(CollabToolResult.Error(outcomeError!));
+        }
+        if (!TryOptionalString(args, "status", out var status, out var statusError))
+        {
+            return Task.FromResult(CollabToolResult.Error(statusError!));
+        }
+        if (!TryOptionalString(args, "summary", out var summary, out var summaryError))
+        {
+            return Task.FromResult(CollabToolResult.Error(summaryError!));
+        }
         if (!args.TryExactStringList("artifacts", out var artifacts, out var artifactsError))
         {
             return Task.FromResult(CollabToolResult.Error(artifactsError!));
@@ -76,12 +90,19 @@ public sealed class ReplyThreadTool : ICollabTool
 
         return ops.ReplyThreadAsync(callerItemId, new CollabReplyRequest(args.Str("thread_id") ?? "", args.Str("message") ?? "")
         {
-            Status = args.Str("status"),
-            Outcome = args.Str("outcome"),
-            Summary = args.Str("summary"),
+            Status = status,
+            Outcome = outcome,
+            Summary = summary,
             Artifacts = artifacts,
             ModifiedFiles = modifiedFiles,
             DeliveryId = deliveryPresent ? deliveryId : null,
         }, ct);
+    }
+
+    private static bool TryOptionalString(CollabToolArgs args, string key, out string? value, out string? error)
+    {
+        value = args.PresentString(key, out _, out var malformed);
+        error = malformed ? $"'{key}' must be a string when present." : null;
+        return !malformed;
     }
 }

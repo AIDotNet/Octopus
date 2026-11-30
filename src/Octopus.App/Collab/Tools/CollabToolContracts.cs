@@ -95,7 +95,7 @@ public readonly struct CollabToolArgs(JsonObject? args)
         args is not null && args.TryGetPropertyValue(key, out var node) && node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     /// <summary>True when the argument object explicitly carries <paramref name="key"/>, including a JSON null.</summary>
-    public bool Has(string key) => args is not null && args.ContainsKey(key);
+    public bool HasKey(string key) => args is not null && args.ContainsKey(key);
 
     /// <summary>
     /// Reads a string argument while keeping omission distinct from a present value of another JSON type.
@@ -104,7 +104,7 @@ public readonly struct CollabToolArgs(JsonObject? args)
     /// </summary>
     public string? PresentString(string key, out bool present, out bool malformed)
     {
-        present = Has(key);
+        present = HasKey(key);
         malformed = false;
         if (!present) return null;
         if (args![key] is JsonValue value && value.TryGetValue<string>(out var text)) return text;
@@ -117,7 +117,7 @@ public readonly struct CollabToolArgs(JsonObject? args)
     {
         values = [];
         error = null;
-        if (!Has(key)) return true;
+        if (!HasKey(key)) return true;
         if (args![key] is not JsonArray array)
         {
             error = $"'{key}' must be an array of non-blank strings; nothing was recorded.";
@@ -152,20 +152,6 @@ public readonly struct CollabToolArgs(JsonObject? args)
             foreach (var item in arr)
             {
                 if (item is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s)) list.Add(s.Trim());
-            }
-        }
-        return list;
-    }
-
-    /// <summary>The non-blank strings of an array argument exactly as sent (opaque references).</summary>
-    public IReadOnlyList<string> RawStringList(string key)
-    {
-        var list = new List<string>();
-        if (args is not null && args.TryGetPropertyValue(key, out var node) && node is JsonArray arr)
-        {
-            foreach (var item in arr)
-            {
-                if (item is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s)) list.Add(s);
             }
         }
         return list;

@@ -121,7 +121,7 @@ public sealed class CollabTaskRecord
     public string? ResultSummary { get; set; }
     /// <summary>The summary carried by the latest structured report; lifecycle status changes must not rewrite it.</summary>
     public string? ReportedSummary { get; set; }
-    /// <summary>The delegation delivery this task was created for; null when it reused an existing session.</summary>
+    /// <summary>The delivery that created this task (creation identity); the latest report is <see cref="ResultDeliveryId"/>.</summary>
     public string? DeliveryId { get; init; }
     /// <summary>The delivery of the latest explicit report, including follow-ups; null before any report.</summary>
     public string? ResultDeliveryId { get; set; }
@@ -160,7 +160,7 @@ public sealed class CollabMessageRecord
     public string? Summary { get; init; }
     public List<string> Artifacts { get; init; } = [];
     public List<string> ModifiedFiles { get; init; } = [];
-    /// <summary>The pending delivery this reply settled, when the caller identified one.</summary>
+    /// <summary>The delivery this reply settled: explicit, inferred from the open turn, or kept from the same report turn.</summary>
     public string? DeliveryId { get; init; }
     /// <summary>Why the reported attempt ended (agreed, blocked, needs_input, tentative_implicit_report, ambiguous_terminal_output).</summary>
     public string? ExitReason { get; init; }

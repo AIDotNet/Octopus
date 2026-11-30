@@ -403,6 +403,11 @@ internal sealed class CollabLedger : IDisposable
     {
         var wasFinished = task.IsFinished;
         task.Status = status;
+        if (wasFinished && !task.IsFinished)
+        {
+            // A reopened task is a new turn: the previous run's typed result must not leak into its projection.
+            ClearReportedResult(task, keepResultDeliveryId: false);
+        }
         // The retirement handoff must outlive the cancellation it triggers: a successor terminal link may still
         // accept work queued for the retired one. Only a transition back out of a terminal state ends the window.
         if (wasFinished && !task.IsFinished)
@@ -437,6 +442,21 @@ internal sealed class CollabLedger : IDisposable
             BumpTaskOwnershipEpoch(task.TaskId);
         }
         Touch(task);
+    }
+
+    /// <summary>
+    /// Drops the visible result of a completed/reported turn. Reopening clears the delivery too; answering a
+    /// <c>needs_input</c> question keeps it as the anchor for the still-running turn.
+    /// </summary>
+    public void ClearReportedResult(CollabTaskRecord task, bool keepResultDeliveryId)
+    {
+        task.Outcome = null;
+        task.ExitReason = null;
+        task.ReportedSummary = null;
+        task.ResultSummary = null;
+        task.Artifacts.Clear();
+        task.ModifiedFiles.Clear();
+        if (!keepResultDeliveryId) task.ResultDeliveryId = null;
     }
 
     public void SetParentTask(string childTaskId, string parentTaskId)
@@ -565,8 +585,11 @@ internal sealed class CollabLedger : IDisposable
         _terminalCallerRetiredLinkByTask[taskId] = retiredCallerLinkId ?? string.Empty;
     }
 
-    public bool CanReopenFromCallerTerminalRetirement(string taskId, string? callerTerminalLinkId) =>
+    public bool CanReopenFromCallerTerminalRetirement(string taskId, string? callerTerminalLinkId, string? callerItemId = null) =>
         !string.IsNullOrWhiteSpace(taskId)
+        && (callerItemId is null
+            || (Tasks.TryGetValue(taskId, out var task)
+                && string.Equals(task.CallerItemId, callerItemId, StringComparison.Ordinal)))
         && !string.IsNullOrWhiteSpace(callerTerminalLinkId)
         && _terminalCallerRetiredLinkByTask.TryGetValue(taskId, out var retiredLinkId)
         && !string.Equals(retiredLinkId, callerTerminalLinkId, StringComparison.Ordinal);
@@ -1097,6 +1120,35 @@ internal sealed class CollabLedger : IDisposable
             !p.SettledExplicitly
             && string.Equals(p.DeliveryId, deliveryId, StringComparison.Ordinal)
             && string.Equals(p.ThreadId, threadId, StringComparison.Ordinal));
+    }
+
+    /// <summary>A task-backed pending first, then a thread-only follow-up from the same caller on this thread.</summary>
+    public PendingExpectation? FindPendingForTaskOrCaller(string targetItemId, string threadId, string? taskId, string? callerItemId)
+    {
+        if (!Pending.TryGetValue(targetItemId, out var list)) return null;
+        var taskPending = list.FirstOrDefault(p =>
+            !p.SettledExplicitly
+            && string.Equals(p.ThreadId, threadId, StringComparison.Ordinal)
+            && !string.IsNullOrWhiteSpace(taskId)
+            && string.Equals(p.TaskId, taskId, StringComparison.Ordinal));
+        if (taskPending is not null) return taskPending;
+        return list.FirstOrDefault(p =>
+            !p.SettledExplicitly
+            && string.Equals(p.ThreadId, threadId, StringComparison.Ordinal)
+            && string.IsNullOrWhiteSpace(p.TaskId)
+            && !string.IsNullOrWhiteSpace(callerItemId)
+            && string.Equals(p.CallerItemId, callerItemId, StringComparison.Ordinal));
+    }
+
+    /// <summary>An unsettled pending whose task is one of the running tasks on this thread.</summary>
+    public PendingExpectation? FindPendingForRunningTasks(string targetItemId, string threadId, IReadOnlySet<string> taskIds)
+    {
+        if (taskIds.Count == 0 || !Pending.TryGetValue(targetItemId, out var list)) return null;
+        return list.FirstOrDefault(p =>
+            !p.SettledExplicitly
+            && string.Equals(p.ThreadId, threadId, StringComparison.Ordinal)
+            && p.TaskId is { Length: > 0 } tid
+            && taskIds.Contains(tid));
     }
 
     public PendingExpectation? MarkPendingDeferred(string targetItemId, string? threadId, string? taskId, string? deliveryId = null)
@@ -1782,7 +1834,8 @@ internal sealed class CollabLedger : IDisposable
         // a cancelled task with interruption activity and the diagnostic result; authored text may quote the same
         // diagnostic while the task is still running and attributable.
         if (string.IsNullOrWhiteSpace(task.Result)
-            || string.Equals(task.Status, nameof(CollabTaskStatus.Cancelled), StringComparison.Ordinal)
+            || (Enum.TryParse<CollabTaskStatus>(task.Status, ignoreCase: true, out var parsedStatus)
+                && parsedStatus == CollabTaskStatus.Cancelled)
             || string.Equals(task.Activity, RestartInterruptionActivity, StringComparison.Ordinal)
             || task.Activity is "Cancelled" or "Stopped" or "Failed")
         {
