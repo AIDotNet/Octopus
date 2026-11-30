@@ -2477,6 +2477,14 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 _ledger.RemoveActiveWakeupByDeliveryId(responderItemId, settled.DeliveryId);
             }
 
+            var runningTasks = _ledger.Tasks.Values
+                .Where(t => t.ThreadId == threadId && t.TargetItemId == responderItemId && !t.IsFinished)
+                .OrderByDescending(t => t.UpdatedSeq)
+                .ToList();
+            var admittedDeliveryId = tracksActiveDelivery ? activeTurnDeliveryId : null;
+            var admittedOpen = !string.IsNullOrWhiteSpace(admittedDeliveryId)
+                && !HasFinalReportForDelivery(thread, admittedDeliveryId);
+
             // Mark matching pending expectation settled so an explicit reply_thread won't fire again at end_turn
             // while preserving queued follow-ups for other threads/tasks on the same worker.
             if (isImplicitFallback)
@@ -2487,16 +2495,15 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 // A pure conversational reply answers the latest speaker; it does not consume a delivery or change a task.
             }
+            else if (tracksActiveDelivery && !admittedOpen)
+            {
+                // A typed repeat of a closed turn must not append, advance hops, rewrite thread outcome or wake a
+                // different participant. A genuine follow-up needs a new admitted delivery (send_message or a new turn).
+                return ReplyRecord.Fail(
+                    "This turn's delivery is already closed; a typed report needs an open turn or a new follow-up.");
+            }
             else
             {
-                var runningTasks = _ledger.Tasks.Values
-                    .Where(t => t.ThreadId == threadId && t.TargetItemId == responderItemId && !t.IsFinished)
-                    .OrderByDescending(t => t.UpdatedSeq)
-                    .ToList();
-                var admittedDeliveryId = tracksActiveDelivery ? activeTurnDeliveryId : null;
-                var admittedOpen = !string.IsNullOrWhiteSpace(admittedDeliveryId)
-                    && !HasFinalReportForDelivery(thread, admittedDeliveryId);
-
                 if (!string.IsNullOrWhiteSpace(explicitDeliveryId))
                 {
                     if (tracksActiveDelivery

@@ -146,8 +146,10 @@ public sealed class CollabTests
         }
     }
 
-    [AvaloniaFact, FreshApp]
-    public async Task Omitted_final_after_completion_does_not_consume_another_callers_queued_delivery()
+    [AvaloniaTheory, FreshApp]
+    [InlineData("agreed")]
+    [InlineData("blocked")]
+    public async Task Omitted_final_after_completion_does_not_consume_another_callers_queued_delivery(string repeatOutcome)
     {
         var ct = TestContext.Current.CancellationToken;
         var (parent, _, coordinator, dir) = await SetUpParentAsync("octopus-pr88-omitted-");
@@ -164,7 +166,8 @@ public sealed class CollabTests
 
         var contributor = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "agy", Title = "Contributor", Surface = AgentSurface.Gui };
         AppHost.Get<IProjectService>().AddItem(AppHost.Get<IProjectService>().FindProjectOf(parent.Id)!, contributor, activate: false);
-        coordinator.RegisterGuiSession(new FakeGuiBridge(contributor.Id, "agy", contributor.Title, dir));
+        var contributorBridge = new FakeGuiBridge(contributor.Id, "agy", contributor.Title, dir);
+        coordinator.RegisterGuiSession(contributorBridge);
         var sent = await coordinator.CallToolAsync(
             contributor.Id,
             "send_message",
@@ -192,6 +195,11 @@ public sealed class CollabTests
             },
             ct);
         Assert.Null(final["isError"]);
+        var threadBefore = coordinator.FindThread(threadId)!;
+        var messagesBefore = threadBefore.Messages.Count;
+        var hopsBefore = threadBefore.Hops;
+        var statusBefore = threadBefore.StatusKey;
+        var contributorPromptsBefore = contributorBridge.DeliveredPrompts.Count;
 
         var omitted = await coordinator.CallToolAsync(
             childId,
@@ -200,12 +208,17 @@ public sealed class CollabTests
             {
                 ["thread_id"] = threadId,
                 ["message"] = "first report",
-                ["outcome"] = "agreed",
+                ["outcome"] = repeatOutcome,
             },
             ct);
-        // The duplicate is an unbound supplemental entry: it must not consume the contributor's queued delivery.
-        Assert.True(omitted["isError"] is null, omitted.ToJsonString());
+        // A typed repeat of the closed turn is refused without appending, advancing hops, changing status or waking.
+        Assert.True(omitted["isError"]?.GetValue<bool>());
         Assert.Null(omitted["delivery_id"]);
+        var threadAfter = coordinator.FindThread(threadId)!;
+        Assert.Equal(messagesBefore, threadAfter.Messages.Count);
+        Assert.Equal(hopsBefore, threadAfter.Hops);
+        Assert.Equal(statusBefore, threadAfter.StatusKey);
+        Assert.Equal(contributorPromptsBefore, contributorBridge.DeliveredPrompts.Count);
         Assert.Equal(other, PendingDelivery(coordinator, childId, contributor.Id, threadId));
         // The contributor's prompt becomes the admitted turn before it reports.
         childBridge.ActiveTurnDeliveryId = other;
@@ -1455,7 +1468,7 @@ public sealed class CollabTests
     }
 
     [AvaloniaFact, FreshApp]
-    public async Task Await_events_suppresses_duplicate_wakeup_and_cancels_stale_queued_wakeups()
+    public async Task Await_events_suppresses_duplicate_wakeup_and_refuses_a_closed_turn_repeat()
     {
         var ct = TestContext.Current.CancellationToken;
         var dir = Directory.CreateTempSubdirectory("octopus-collab-dedup-").FullName;
@@ -1522,7 +1535,10 @@ public sealed class CollabTests
         Assert.Empty(parentBridge.DeliveredPrompts);
         Assert.Empty(parentBridge.CancelledLookups);
 
-        // 2. When a wakeup was queued while parent wasn't awaiting, consuming it via read_session cancels that exact stale queued wakeup.
+        // 2. A typed repeat after that turn closed is refused without appending or waking anyone.
+        var threadBefore = coordinator.FindThread(threadId)!;
+        var messagesBefore = threadBefore.Messages.Count;
+        var hopsBefore = threadBefore.Hops;
         var queuedReplyRes = await coordinator.CallToolAsync(
             childId,
             "reply_thread",
@@ -1533,17 +1549,12 @@ public sealed class CollabTests
                 ["status"] = "agreed",
             },
             ct);
-        Assert.Null(queuedReplyRes["isError"]);
-        Assert.Single(parentBridge.DeliveredPrompts);
-
-        var readRes = await coordinator.CallToolAsync(
-            parent.Id,
-            "read_session",
-            new JsonObject { ["target_session_id"] = childId },
-            ct);
-        Assert.Null(readRes["isError"]);
-        Assert.Single(parentBridge.CancelledDeliveryIds);
-        Assert.Contains(parentBridge.CancelledLookups, c => c.ThreadId == threadId);
+        Assert.True(queuedReplyRes["isError"]?.GetValue<bool>());
+        Assert.Empty(parentBridge.DeliveredPrompts);
+        Assert.Empty(parentBridge.CancelledLookups);
+        var threadAfter = coordinator.FindThread(threadId)!;
+        Assert.Equal(messagesBefore, threadAfter.Messages.Count);
+        Assert.Equal(hopsBefore, threadAfter.Hops);
     }
 
     [AvaloniaFact, FreshApp]
