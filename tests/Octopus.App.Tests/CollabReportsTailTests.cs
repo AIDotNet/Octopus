@@ -25,8 +25,9 @@ public sealed class CollabReportsTailTests
     private const string TaskId = "task_1_tail";
     private const string ThreadId = "t_2_tail";
 
-    private static JsonObject TailLedger(bool finished, int later, bool lost)
+    private static JsonObject TailLedger(bool finished, int later, bool lost, string? authoredSummary = null, string? activity = null)
     {
+        var summary = authoredSummary ?? ExpectedSummary;
         var messages = new JsonArray();
         if (later < 40)
         {
@@ -40,7 +41,7 @@ public sealed class CollabReportsTailTests
                 ["text"] = "verified last report",
                 ["status"] = "continue",
                 ["outcome"] = finished ? "agreed" : "needs_input",
-                ["summary"] = ExpectedSummary,
+                ["summary"] = summary,
                 ["delivery_id"] = "dlv_8_tail",
                 ["exit_reason"] = finished ? "agreed" : "needs_input",
             });
@@ -72,9 +73,9 @@ public sealed class CollabReportsTailTests
             ["goal"] = "old goal",
             ["isolation"] = "shared",
             ["thread_id"] = ThreadId,
-            ["status"] = finished ? "Completed" : "Running",
-            ["activity"] = finished ? "Agreed & completed" : "Waiting for caller input",
-            ["result"] = lost ? RestartText : ExpectedSummary,
+            ["status"] = lost ? "Cancelled" : finished ? "Completed" : "Running",
+            ["activity"] = lost ? "Interrupted by restart" : activity ?? (finished ? "Agreed & completed" : "Waiting for caller input"),
+            ["result"] = lost ? RestartText : summary,
             ["delivery_id"] = "dlv_3_tail",
             ["result_delivery_id"] = "dlv_8_tail",
             ["outcome"] = finished ? "agreed" : "needs_input",
@@ -133,7 +134,7 @@ public sealed class CollabReportsTailTests
             TestContext.Current.CancellationToken));
     }
 
-    private static void AssertImported(JsonObject read, bool finished, int later, bool lost)
+    private static void AssertImported(JsonObject read, bool finished, int later, bool lost, string expectedSummary)
     {
         var task = read["tasks"]!.AsArray().Single(t => t!["task_id"]!.GetValue<string>() == TaskId)!;
         var thread = read["threads"]!.AsArray().Single(t => t!["thread_id"]!.GetValue<string>() == ThreadId)!;
@@ -149,13 +150,39 @@ public sealed class CollabReportsTailTests
         var summary = task["structured_result"]!["summary"]!.GetValue<string>();
         if (lost)
         {
-            Assert.NotEqual(ExpectedSummary, summary);
+            Assert.NotEqual(expectedSummary, summary);
             Assert.Contains("restart", summary, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("supplement", summary, StringComparison.OrdinalIgnoreCase);
         }
         else
         {
-            Assert.Equal(ExpectedSummary, summary);
+            Assert.Equal(expectedSummary, summary);
+        }
+    }
+
+    private static async Task RunImportAsync(JsonObject ledger, bool finished, int later, bool lost, string expectedSummary)
+    {
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(Directory.CreateTempSubdirectory("octopus-reports-tail-").FullName);
+        var parent = new ProjectItem { Id = Lead, Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Legacy lead", Surface = AgentSurface.Gui };
+        projects.AddItem(project, parent);
+
+        var store = AppHost.Get<CollabStateStore>();
+        Assert.True(store.Save(ledger.ToJsonString()));
+
+        using (var first = NewReader(store))
+        {
+            AssertImported(await ReadTailAsync(first), finished, later, lost, expectedSummary);
+        }
+
+        var persisted = JsonNode.Parse(File.ReadAllText(store.FilePath))!;
+        var persistedTask = persisted["tasks"]!.AsArray().Single(t => t!["task_id"]!.GetValue<string>() == TaskId)!;
+        if (lost) Assert.Null(persistedTask["reported_summary"]);
+        else Assert.Equal(expectedSummary, persistedTask["reported_summary"]!.GetValue<string>());
+
+        using (var second = NewReader(store))
+        {
+            AssertImported(await ReadTailAsync(second), finished, later, lost, expectedSummary);
         }
     }
 
@@ -165,29 +192,21 @@ public sealed class CollabReportsTailTests
     [InlineData(true, 1, false)]
     [InlineData(true, 40, false)]
     [InlineData(false, 40, true)]
-    public async Task Tail_import_keeps_attributable_report_and_never_invents(bool finished, int later, bool lost)
+    public async Task Tail_import_keeps_attributable_report_and_never_invents(bool finished, int later, bool lost) =>
+        await RunImportAsync(TailLedger(finished, later, lost), finished, later, lost, ExpectedSummary);
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData(40, "quote")]
+    [InlineData(39, "quote")]
+    [InlineData(40, "equal")]
+    [InlineData(40, "lost")]
+    public async Task Authored_diagnostic_text_is_recovered_unless_the_record_was_overwritten(int later, string variant)
     {
-        var projects = AppHost.Get<IProjectService>();
-        var project = projects.AddProject(Directory.CreateTempSubdirectory("octopus-reports-tail-").FullName);
-        var parent = new ProjectItem { Id = Lead, Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Legacy lead", Surface = AgentSurface.Gui };
-        projects.AddItem(project, parent);
-
-        var store = AppHost.Get<CollabStateStore>();
-        Assert.True(store.Save(TailLedger(finished, later, lost).ToJsonString()));
-
-        using (var first = NewReader(store))
-        {
-            AssertImported(await ReadTailAsync(first), finished, later, lost);
-        }
-
-        var persisted = JsonNode.Parse(File.ReadAllText(store.FilePath))!;
-        var persistedTask = persisted["tasks"]!.AsArray().Single(t => t!["task_id"]!.GetValue<string>() == TaskId)!;
-        if (lost) Assert.Null(persistedTask["reported_summary"]);
-        else Assert.Equal(ExpectedSummary, persistedTask["reported_summary"]!.GetValue<string>());
-
-        using (var second = NewReader(store))
-        {
-            AssertImported(await ReadTailAsync(second), finished, later, lost);
-        }
+        var authored = variant == "equal"
+            ? RestartText
+            : "Summary of The operator observed: " + RestartText + " The export is still pending.";
+        var lost = variant == "lost";
+        var ledger = TailLedger(false, later, lost, authored, "Caller answered; waiting for delegate response");
+        await RunImportAsync(ledger, finished: false, later, lost, authored);
     }
 }

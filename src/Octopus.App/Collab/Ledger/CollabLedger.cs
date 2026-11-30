@@ -1777,12 +1777,14 @@ internal sealed class CollabLedger : IDisposable
                 }
             }
         }
-        // The 40-message persist tail can drop the report message. The task's result is still the exact report
-        // summary when the old file has not already been loaded and restarted or cancelled by the broken path.
+        // The 40-message persist tail can drop the report message. The task's result is still the authored report
+        // summary when the record was not already overwritten by a lifecycle transition. A real interruption leaves
+        // a cancelled task with interruption activity and the diagnostic result; authored text may quote the same
+        // diagnostic while the task is still running and attributable.
         if (string.IsNullOrWhiteSpace(task.Result)
+            || string.Equals(task.Status, nameof(CollabTaskStatus.Cancelled), StringComparison.Ordinal)
             || string.Equals(task.Activity, RestartInterruptionActivity, StringComparison.Ordinal)
-            || task.Activity is "Cancelled" or "Stopped" or "Failed"
-            || task.Result.Contains(RestartInterruptionResult, StringComparison.Ordinal))
+            || task.Activity is "Cancelled" or "Stopped" or "Failed")
         {
             return null;
         }
