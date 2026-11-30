@@ -1,6 +1,10 @@
 using Avalonia.Headless.XUnit;
+using Octopus.App.AgentGui;
 using Octopus.App.Composition;
+using Octopus.App.Plugins;
 using Octopus.App.Services;
+using Octopus.App.Terminals;
+using Octopus.App.Workspace;
 using Octopus.Core.Agents;
 using Octopus.Core.Plugins;
 using Octopus.Core.Projects;
@@ -61,6 +65,9 @@ public sealed class PluginAgentLaunchSurfaceTests
     [AvaloniaFact]
     public async Task LaunchOnSurface_Gui_CreatesRealAcpGuiItemWithModelEffortAndPrompt()
     {
+        AppHost.Get<ISettingsStore>().Update(s => s.Agents.DefaultSurface = AgentSurface.Terminal);
+        Assert.IsType<ItemOpener>(AppHost.Get<IItemOpener>());
+        Assert.Contains(AppHost.Get<PluginManager>().Router.Modules, module => module is WorkbenchModule);
         var project = LocalProject();
         const string body = """
           if (!supported) {
@@ -87,6 +94,10 @@ public sealed class PluginAgentLaunchSurfaceTests
         Assert.Equal("surface proof", item.Launch?.Prompt);
         Assert.Contains("capability:true", LogText(host));
         Assert.Contains("launched:" + item.Id, LogText(host));
+
+        var registry = AppHost.Get<ITabContentRegistry>();
+        Assert.IsType<AgentGuiTabView>(registry.GetOrCreate(project, item));
+        await registry.ReleaseAsync(item.Id);
     }
 
     [AvaloniaFact]
@@ -115,15 +126,19 @@ public sealed class PluginAgentLaunchSurfaceTests
         Assert.Equal("sonnet", item.Launch?.Model);
         Assert.Equal("terminal proof", item.Launch?.Prompt);
         Assert.Contains("launched:" + item.Id, LogText(host));
+
+        var registry = AppHost.Get<ITabContentRegistry>();
+        Assert.IsType<TerminalTabView>(registry.GetOrCreate(project, item));
+        await registry.ReleaseAsync(item.Id);
     }
 
     [AvaloniaFact]
-    public async Task OrdinaryLaunch_KeepsDefaultSurfaceAndExistingOptions()
+    public async Task OrdinaryLaunch_IgnoresUnexpectedSurfaceAndKeepsDefaultSurfaceAndExistingOptions()
     {
         var project = LocalProject();
         const string body = """
           try {
-            const itemId = await agents.launch('claude', { model: 'opus', prompt: 'ordinary proof' });
+            const itemId = await agents.launch('claude', { surface: 'gui', model: 'opus', effort: 'high', prompt: 'ordinary proof' });
             console.log('ordinary:' + itemId);
           } catch (e) {
             console.log('error:' + e.code + ':' + e.message);
@@ -136,6 +151,7 @@ public sealed class PluginAgentLaunchSurfaceTests
         Assert.Equal(AgentSurface.Terminal, item.Surface);
         Assert.Null(item.Launch?.Surface);
         Assert.Equal("opus", item.Launch?.Model);
+        Assert.Equal("high", item.Launch?.Effort);
         Assert.Equal("ordinary proof", item.Launch?.Prompt);
         Assert.Contains("ordinary:" + item.Id, LogText(host));
     }
@@ -160,7 +176,7 @@ public sealed class PluginAgentLaunchSurfaceTests
         var (_, host) = await InstallLaunchingPluginAsync("test.launchsurface.invalid", body);
 
         Assert.Empty(project.Items);
-        Assert.Contains("error:InvalidArgument", LogText(host));
+        Assert.Contains("error:InvalidArgument:\"surface\" must be \"gui\" or \"terminal\".", LogText(host));
         Assert.DoesNotContain("unexpected-launch", LogText(host));
     }
 
