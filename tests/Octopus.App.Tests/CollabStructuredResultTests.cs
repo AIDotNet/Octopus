@@ -283,6 +283,15 @@ public sealed class CollabStructuredResultTests
         var awaitTool = new Octopus.App.Collab.Tools.AwaitEventsTool();
         Assert.True(awaitTool.InputSchema["properties"]!.AsObject().ContainsKey("after_seq"));
         Assert.Contains("after_seq", awaitTool.Description, StringComparison.Ordinal);
+        Assert.Contains("exact ids filter shape", awaitTool.Description, StringComparison.Ordinal);
+        Assert.Contains("bounded and global", awaitTool.Description, StringComparison.Ordinal);
+        Assert.Contains("only retained events", awaitTool.Description, StringComparison.Ordinal);
+        Assert.Contains("does not prove", awaitTool.Description, StringComparison.Ordinal);
+        var afterSeqDescription = awaitTool.InputSchema["properties"]!["after_seq"]!["description"]!.GetValue<string>();
+        Assert.Contains("exact ids filter shape", afterSeqDescription, StringComparison.Ordinal);
+        Assert.Contains("bounded and global", afterSeqDescription, StringComparison.Ordinal);
+        Assert.Contains("only retained events", afterSeqDescription, StringComparison.Ordinal);
+        Assert.Contains("does not prove", afterSeqDescription, StringComparison.Ordinal);
     }
 
     [AvaloniaFact, FreshApp]

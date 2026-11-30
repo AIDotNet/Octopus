@@ -2152,6 +2152,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var activeTurnDeliveryId = responderBridge?.ActiveTurnDeliveryId;
 
         DurableReplyReservation reservation;
+        string? publicationDeferredEventId = null;
         lock (_ledger.Gate)
         {
             if (!_ledger.Threads.TryGetValue(threadId, out var thread))
@@ -2452,6 +2453,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     _ledger.RemoveEvent(created.EventId);
                     return ToolError($"delivery_id '{effectiveDeliveryId}' is already being settled by another report; no reply was recorded.");
                 }
+                _ledger.DeferEventPublication(created.EventId);
+                publicationDeferredEventId = created.EventId;
                 reservation = new DurableReplyReservation(
                     created.EventId,
                     created.Seq,
@@ -2474,37 +2477,48 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             }
         }
 
-        if (!reservation.Duplicate)
+        ReplyRecord result;
+        try
         {
-            if (!_ledger.Flush())
+            if (!reservation.Duplicate)
             {
-                lock (_ledger.Gate) { _ledger.RemoveEvent(reservation.EventId); }
-                return ToolError("Could not save the report to the collaboration ledger; nothing was recorded. Retry with the same idempotency_key.");
+                if (!_ledger.Flush())
+                {
+                    lock (_ledger.Gate) { _ledger.RemoveEvent(reservation.EventId); }
+                    return ToolError("Could not save the report to the collaboration ledger; nothing was recorded. Retry with the same idempotency_key.");
+                }
+                lock (_ledger.Gate) { _ledger.TrySetEventState(reservation.EventId, "recorded"); }
             }
-            lock (_ledger.Gate) { _ledger.TrySetEventState(reservation.EventId, "recorded"); }
-        }
 
-        var result = await RecordReplyAndWakeAsync(
-            callerItemId,
-            reservation.ThreadId,
-            reservation.Message,
-            reservation.Status,
-            isImplicitFallback: false,
-            outcome: reservation.Outcome,
-            summary: reservation.Summary,
-            artifacts: reservation.Artifacts,
-            modifiedFiles: reservation.ModifiedFiles,
-            resolvedDeliveryId: reservation.DeliveryId,
-            settlementResolved: true,
-            linkedCallerItemId: reservation.TaskOwnerCallerId,
-            linkedTaskId: reservation.TaskOwnerTaskId,
-            recipientOverride: reservation.Payload["recipient"]?.GetValue<string>(),
-            taskProjectionBlocked: reservation.TaskProjectionBlocked,
-            durableEventId: reservation.EventId,
-            messageId: string.IsNullOrWhiteSpace(reservation.MessageId) ? null : reservation.MessageId,
-            reservedRound: reservation.Round,
-            dispatch: !reservation.Duplicate,
-            ct: ct).ConfigureAwait(false);
+            result = await RecordReplyAndWakeAsync(
+                callerItemId,
+                reservation.ThreadId,
+                reservation.Message,
+                reservation.Status,
+                isImplicitFallback: false,
+                outcome: reservation.Outcome,
+                summary: reservation.Summary,
+                artifacts: reservation.Artifacts,
+                modifiedFiles: reservation.ModifiedFiles,
+                resolvedDeliveryId: reservation.DeliveryId,
+                settlementResolved: true,
+                linkedCallerItemId: reservation.TaskOwnerCallerId,
+                linkedTaskId: reservation.TaskOwnerTaskId,
+                recipientOverride: reservation.Payload["recipient"]?.GetValue<string>(),
+                taskProjectionBlocked: reservation.TaskProjectionBlocked,
+                durableEventId: reservation.EventId,
+                messageId: string.IsNullOrWhiteSpace(reservation.MessageId) ? null : reservation.MessageId,
+                reservedRound: reservation.Round,
+                dispatch: !reservation.Duplicate,
+                ct: ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (publicationDeferredEventId is not null)
+            {
+                FinishDurableEventPublication(publicationDeferredEventId);
+            }
+        }
         if (!result.Succeeded)
         {
             return ToolError(result.Error ?? "Failed to reply to thread.");
@@ -2658,6 +2672,22 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             _ledger.TrySetEventState(eventId, state, updatedPayload);
         }
         return _ledger.Flush();
+    }
+
+    private void FinishDurableEventPublication(string eventId)
+    {
+        var madeAmbiguous = false;
+        lock (_ledger.Gate)
+        {
+            if (_ledger.FindEvent(eventId) is { } existing
+                && string.Equals(existing.State, "dispatching", StringComparison.Ordinal))
+            {
+                _ledger.TrySetEventState(eventId, "ambiguous");
+                madeAmbiguous = true;
+            }
+            _ledger.ReleaseEventPublication(eventId);
+        }
+        if (madeAmbiguous) _ledger.Flush();
     }
 
     private static string DeliveryStateFromEvent(string state, JsonObject? payload = null) => state switch

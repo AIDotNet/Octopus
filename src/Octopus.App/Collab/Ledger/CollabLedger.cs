@@ -179,6 +179,7 @@ internal sealed class CollabLedger : IDisposable
 
     /// <summary>Event-id index over <see cref="Inbox"/>; kept in step by append, restore, removal and pruning.</summary>
     private readonly Dictionary<string, CollabInboxEvent> _eventById = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _publicationDeferredEventIds = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Caller, string Tool, string Key), string> _idempotency = new();
     /// <summary>Delivery id → the durable report event that reserved it. Held from reservation through projection.</summary>
     private readonly Dictionary<string, string> _deliveryClaimByEvent = new(StringComparer.Ordinal);
@@ -944,8 +945,21 @@ internal sealed class CollabLedger : IDisposable
             .ToList();
         foreach (var key in keys) _idempotency.Remove(key);
         ReleaseDeliveryClaim(eventId);
+        _publicationDeferredEventIds.Remove(eventId);
         _dirtyVersion++;
         return true;
+    }
+
+    /// <summary>Defers public cursor visibility for a live writer until its receipt reaches a final state. In-memory only; hold <see cref="Gate"/>.</summary>
+    public void DeferEventPublication(string eventId)
+    {
+        if (!string.IsNullOrWhiteSpace(eventId)) _publicationDeferredEventIds.Add(eventId);
+    }
+
+    /// <summary>Releases a live writer's publication deferral. In-memory only; hold <see cref="Gate"/>.</summary>
+    public void ReleaseEventPublication(string eventId)
+    {
+        if (!string.IsNullOrWhiteSpace(eventId)) _publicationDeferredEventIds.Remove(eventId);
     }
 
     /// <summary>True when another durable report already reserved this delivery while its write is still pending.</summary>
@@ -996,8 +1010,8 @@ internal sealed class CollabLedger : IDisposable
     /// Events this owner may read after <paramref name="afterSeq"/>, oldest first. <see cref="Inbox"/> is kept sorted by
     /// <see cref="CollabInboxEvent.Seq"/> so a limited read never hides a lower sequence behind the cursor.
     /// When <paramref name="filterIds"/> is non-empty, only events matching a named thread or task id are returned.
-    /// An uncommitted <c>reserving</c> event stops the page so readers never observe an unconfirmed write or advance
-    /// their cursor past it before its flush settles.
+    /// An uncommitted <c>reserving</c> event or a live publication-deferred receipt stops the page so readers never
+    /// observe an unstable write or advance their cursor past it before its final receipt state settles.
     /// Call with <see cref="Gate"/> held.
     /// </summary>
     public List<CollabInboxEvent> ReadEventsAfter(
@@ -1019,7 +1033,8 @@ internal sealed class CollabLedger : IDisposable
                 {
                     continue;
                 }
-                if (string.Equals(e.State, "reserving", StringComparison.Ordinal))
+                if (string.Equals(e.State, "reserving", StringComparison.Ordinal)
+                    || _publicationDeferredEventIds.Contains(e.EventId))
                 {
                     break;
                 }

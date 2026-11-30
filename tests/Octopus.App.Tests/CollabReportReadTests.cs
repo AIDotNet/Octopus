@@ -277,18 +277,196 @@ public sealed class CollabReportReadTests
             ct);
         await deliverStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
 
-        // Cursor read returns immediately without waiting, cancelling, or consuming the in-flight wakeup.
+        // A cursor read returns immediately without waiting, cancelling, consuming, or publishing the mutable in-flight receipt.
         var cursorRead = Body(await AwaitAtAsync(coordinator, parent.Id, 0, ct));
         Assert.Equal(0, coordinator.PendingAwaitCount);
         Assert.Equal(0, parentBridge.CancelledPromptCount);
-        var ev = Assert.Single(cursorRead["events"]!.AsArray())!;
-        Assert.Equal("Wake in flight", ev["payload"]!["message"]!.GetValue<string>());
+        Assert.Empty(cursorRead["events"]!.AsArray());
+        Assert.Equal(0L, cursorRead["cursor"]!.GetValue<long>());
 
-        // Release wakeup: it still finishes as delivered (was NOT aborted/consumed by the cursor read).
+        // Release wakeup: it still finishes as delivered (was NOT aborted/consumed by the cursor read), and only then
+        // the original event id/seq becomes cursor-visible with its final delivery state and payload.
         deliverGate.TrySetResult(true);
         var reply = Body(await replyTask);
         Assert.Equal("delivered", reply["delivery"]!.GetValue<string>());
         Assert.Equal(0, parentBridge.CancelledPromptCount);
+        var eventId = reply["event_id"]!.GetValue<string>();
+        var seq = reply["seq"]!.GetValue<long>();
+
+        var settledRead = Body(await AwaitAtAsync(coordinator, parent.Id, cursorRead["cursor"]!.GetValue<long>(), ct));
+        var ev = Assert.Single(settledRead["events"]!.AsArray())!;
+        Assert.Equal(eventId, ev["event_id"]!.GetValue<string>());
+        Assert.Equal(seq, ev["seq"]!.GetValue<long>());
+        Assert.Equal("delivered", ev["state"]!.GetValue<string>());
+        Assert.Equal("delivered", ev["payload"]!["delivery"]!.GetValue<string>());
+        Assert.Equal("Wake in flight", ev["payload"]!["message"]!.GetValue<string>());
+        Assert.Equal(seq, settledRead["cursor"]!.GetValue<long>());
+
+        var continuation = Body(await AwaitAtAsync(coordinator, parent.Id, seq, ct));
+        Assert.Empty(continuation["events"]!.AsArray());
+        Assert.Equal(seq, continuation["cursor"]!.GetValue<long>());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task A_deferred_in_flight_receipt_is_a_barrier_to_later_matching_stable_events()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("octopus-0c-barrier-").FullName;
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(dir);
+        var parent = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Parent", Surface = AgentSurface.Gui };
+        var worker = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Worker", Surface = AgentSurface.Gui };
+        projects.AddItem(project, parent);
+        projects.AddItem(project, worker, activate: false);
+
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-0c-barrier-store-").FullName);
+        using var coordinator = NewCoordinator(new CollabStateStore(paths));
+        coordinator.Server.Start();
+
+        var firstDeliveryStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstDeliveryGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deliveryCount = 0;
+        var parentBridge = new FakeBridge(parent.Id, "claude", parent.Title, dir)
+        {
+            OnDeliver = async _ =>
+            {
+                if (Interlocked.Increment(ref deliveryCount) == 1)
+                {
+                    firstDeliveryStarted.TrySetResult(true);
+                    await firstDeliveryGate.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+                }
+                return true;
+            },
+        };
+        coordinator.RegisterGuiSession(parentBridge);
+        coordinator.RegisterGuiSession(new FakeBridge(worker.Id, "codex", worker.Title, dir));
+
+        var firstThreadId = Body(await coordinator.CallToolAsync(
+            parent.Id,
+            "send_message",
+            new JsonObject { ["target_session_id"] = worker.Id, ["message"] = "First thread" },
+            ct))["thread_id"]!.GetValue<string>();
+        var secondThreadId = Body(await coordinator.CallToolAsync(
+            parent.Id,
+            "send_message",
+            new JsonObject { ["target_session_id"] = worker.Id, ["message"] = "Second thread" },
+            ct))["thread_id"]!.GetValue<string>();
+
+        var firstReplyTask = coordinator.CallToolAsync(
+            worker.Id,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = firstThreadId,
+                ["message"] = "First report",
+                ["status"] = "agreed",
+                ["idempotency_key"] = "barrier-1",
+            },
+            ct);
+        await firstDeliveryStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        // The later matching receipt can fully settle while the earlier one is still mutable in flight.
+        var secondReply = Body(await coordinator.CallToolAsync(
+            worker.Id,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = secondThreadId,
+                ["message"] = "Second report",
+                ["status"] = "agreed",
+                ["idempotency_key"] = "barrier-2",
+            },
+            ct));
+        Assert.Equal("delivered", secondReply["delivery"]!.GetValue<string>());
+
+        // The deferred earlier receipt must not be skipped: the later stable event cannot advance this filtered cursor past it.
+        var blockedRead = Body(await AwaitAtAsync(coordinator, parent.Id, 0, ct, firstThreadId, secondThreadId));
+        Assert.Empty(blockedRead["events"]!.AsArray());
+        Assert.Equal(0L, blockedRead["cursor"]!.GetValue<long>());
+
+        firstDeliveryGate.TrySetResult(true);
+        var firstReply = Body(await firstReplyTask);
+        Assert.Equal("delivered", firstReply["delivery"]!.GetValue<string>());
+        Assert.True(firstReply["seq"]!.GetValue<long>() < secondReply["seq"]!.GetValue<long>());
+
+        var settledRead = Body(await AwaitAtAsync(coordinator, parent.Id, 0, ct, firstThreadId, secondThreadId));
+        var events = settledRead["events"]!.AsArray();
+        Assert.Equal(2, events.Count);
+        Assert.Equal(firstReply["event_id"]!.GetValue<string>(), events[0]!["event_id"]!.GetValue<string>());
+        Assert.Equal(secondReply["event_id"]!.GetValue<string>(), events[1]!["event_id"]!.GetValue<string>());
+        Assert.Equal(firstReply["seq"]!.GetValue<long>(), events[0]!["seq"]!.GetValue<long>());
+        Assert.Equal(secondReply["seq"]!.GetValue<long>(), events[1]!["seq"]!.GetValue<long>());
+        Assert.Equal("delivered", events[0]!["state"]!.GetValue<string>());
+        Assert.Equal("delivered", events[1]!["state"]!.GetValue<string>());
+        Assert.Equal(secondReply["seq"]!.GetValue<long>(), settledRead["cursor"]!.GetValue<long>());
+
+        var continuation = Body(await AwaitAtAsync(
+            coordinator,
+            parent.Id,
+            settledRead["cursor"]!.GetValue<long>(),
+            ct,
+            firstThreadId,
+            secondThreadId));
+        Assert.Empty(continuation["events"]!.AsArray());
+        Assert.Equal(settledRead["cursor"]!.GetValue<long>(), continuation["cursor"]!.GetValue<long>());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Restarted_recorded_and_ambiguous_receipts_remain_readable_without_stalling_the_inbox()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-0c-restored-states-").FullName);
+        var store = new CollabStateStore(paths);
+        Directory.CreateDirectory(Path.GetDirectoryName(store.FilePath)!);
+        File.WriteAllText(store.FilePath, """
+            {
+              "version": 1,
+              "id_seq": 1,
+              "event_seq": 2,
+              "tasks": [],
+              "threads": [],
+              "seen": {},
+              "inbox": [
+                {
+                  "event_id": "evt_recorded",
+                  "seq": 1,
+                  "owner": "parent-restored",
+                  "actor": "worker-restored",
+                  "tool": "reply_thread",
+                  "kind": "report",
+                  "thread_id": "thr_recorded",
+                  "state": "recorded",
+                  "payload": "{\"message\":\"recorded before restart\"}"
+                },
+                {
+                  "event_id": "evt_dispatching",
+                  "seq": 2,
+                  "owner": "parent-restored",
+                  "actor": "worker-restored",
+                  "tool": "reply_thread",
+                  "kind": "report",
+                  "thread_id": "thr_dispatching",
+                  "state": "dispatching",
+                  "payload": "{\"message\":\"dispatching before restart\"}"
+                }
+              ],
+              "idempotency": []
+            }
+            """);
+
+        using var coordinator = NewCoordinator(store);
+        var restoredRead = Body(await AwaitAtAsync(coordinator, "parent-restored", 0, ct));
+        var events = restoredRead["events"]!.AsArray();
+        Assert.Equal(2, events.Count);
+        Assert.Equal("evt_recorded", events[0]!["event_id"]!.GetValue<string>());
+        Assert.Equal("recorded", events[0]!["state"]!.GetValue<string>());
+        Assert.Equal("evt_dispatching", events[1]!["event_id"]!.GetValue<string>());
+        Assert.Equal("ambiguous", events[1]!["state"]!.GetValue<string>());
+        Assert.Equal(2L, restoredRead["cursor"]!.GetValue<long>());
+
+        var continuation = Body(await AwaitAtAsync(coordinator, "parent-restored", 2, ct));
+        Assert.Empty(continuation["events"]!.AsArray());
+        Assert.Equal(2L, continuation["cursor"]!.GetValue<long>());
     }
 
     [AvaloniaFact, FreshApp]

@@ -8,7 +8,7 @@ public sealed class AwaitEventsTool : ICollabTool
     public string Name => "await_events";
 
     public string Description =>
-        "Wait briefly (up to 45s) for delegated tasks or negotiation threads to report updates or finish. Each change is reported once: finished items you have already seen are omitted unless you name them in ids. Returns immediately when there is news or when nothing is pending, otherwise returns live progress on timeout. A task carries 'delivery_id' (the creation turn), 'result_delivery_id' (the latest report), 'outcome', 'exit_reason', 'structured_result', and exact 'artifacts'/'modified_files'. A running task is pending until it reports a new unanswered result or finishes. With 'after_seq', returns immediately instead with the durable events owned by this session after that cursor (each with a stable event_id, seq and payload) and the next cursor; this read never consumes the task/thread view or pending wakeups.";
+        "Wait briefly (up to 45s) for delegated tasks or negotiation threads to report updates or finish. Each change is reported once: finished items you have already seen are omitted unless you name them in ids. Returns immediately when there is news or when nothing is pending, otherwise returns live progress on timeout. A task carries 'delivery_id' (the creation turn), 'result_delivery_id' (the latest report), 'outcome', 'exit_reason', 'structured_result', and exact 'artifacts'/'modified_files'. A running task is pending until it reports a new unanswered result or finishes. With 'after_seq', returns immediately instead with the durable events owned by this session after that cursor (each with a stable event_id, seq and payload) and the next cursor; this read never consumes the task/thread view or pending wakeups. That cursor is scoped to the exact ids filter shape used to obtain it and must not be reused with a different ids shape. The durable inbox is bounded and global, not per-owner: a restart read from 0 recovers only retained events. Sequence gaps are expected because sequence numbers are also used outside the inbox, so a gap does not prove whether a particular old inbox event was pruned.";
 
     public JsonObject InputSchema => new()
     {
@@ -28,7 +28,10 @@ public sealed class AwaitEventsTool : ICollabTool
                 ["minimum"] = 0,
                 ["description"] = "Optional durable inbox cursor. Returns events owned by this session with seq greater than this value, plus the next cursor. "
                     + "When ids is also given, only events for those task/thread ids are returned; ids owned by another session are reported in unknown_ids. "
-                    + "A fresh session can pass 0 after a restart to recover reports recorded before the restart. A store written by a newer app version "
+                    + "The cursor is scoped to the exact ids filter shape used to obtain it and must not be reused with a different ids shape. "
+                    + "A fresh session can pass 0 after a restart to recover reports recorded before the restart, but the inbox is bounded and global, "
+                    + "not per-owner, so only retained events can be recovered. Sequence gaps are expected because sequence numbers are also used outside "
+                    + "the inbox; a gap does not prove whether a particular old inbox event was pruned. A store written by a newer app version "
                     + "or that could not be safely read returns an explicit error instead of looking like an empty inbox.",
             },
         },
