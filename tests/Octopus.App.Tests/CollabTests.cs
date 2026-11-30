@@ -744,6 +744,43 @@ public sealed class CollabTests
     }
 
     [AvaloniaFact, FreshApp]
+    public async Task A_late_reply_writer_cannot_reopen_a_cancelled_thread()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (parent, _, coordinator, _) = await SetUpParentAsync("octopus-collab-remote-cancel-writer-");
+        var child = await DelegateAsync(coordinator, parent.Id, "Cancelled task", ct);
+        var taskId = child["task_id"]!.GetValue<string>();
+        var threadId = child["thread_id"]!.GetValue<string>();
+        var target = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == taskId).TargetItemId;
+        Assert.True(await coordinator.CancelTaskAsync(taskId, "stop"));
+        var threadBefore = coordinator.FindThread(threadId)!;
+        var messagesBefore = threadBefore.Messages.Count;
+        var statusBefore = threadBefore.Status;
+
+        var late = await coordinator.RecordReplyAndWakeAsync(
+            target,
+            threadId,
+            "late agreed",
+            "agreed",
+            isImplicitFallback: false,
+            structuredResult: new Octopus.Remote.Protocol.AcpStructuredResultMessage
+            {
+                Outcome = "agreed",
+                Summary = "late agreed",
+            },
+            fromTurnCompletion: true,
+            ct: ct);
+
+        Assert.False(late.Succeeded);
+        var threadAfter = coordinator.FindThread(threadId)!;
+        Assert.Equal(messagesBefore, threadAfter.Messages.Count);
+        Assert.Equal(statusBefore, threadAfter.Status);
+        var task = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == taskId);
+        Assert.Equal(CollabTaskStatus.Cancelled, task.Status);
+        Assert.Null(task.Outcome);
+    }
+
+    [AvaloniaFact, FreshApp]
     public async Task A_remote_explicit_structured_result_keeps_its_delivery_summary_and_opaque_references()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -879,6 +916,16 @@ public sealed class CollabTests
         Assert.Equal(CollabTaskStatus.Running, answered.Status);
         Assert.Equal(CollabResults.NeedsInput, answered.Outcome);
 
+        // The same assistant entry and delivery can later become the final report; it must settle the open task.
+        host.Push(needsInput.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a-" + needsInput.ChildId, "final", needsInput.ThreadId, needsInput.TaskId, needsInput.DeliveryId,
+                needsInput.DeliveryId, outcome: "agreed", summary: "Staging chosen.", artifacts: ["opaque://final"], modifiedFiles: ["src/Final.cs"]));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == needsInput.TaskId).Status == CollabTaskStatus.Completed, ct);
+        var final = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == needsInput.TaskId);
+        Assert.Equal(CollabResults.Agreed, final.Outcome);
+        Assert.Equal(CollabExitReasons.Agreed, final.ExitReason);
+        Assert.Equal(["opaque://final"], final.Artifacts);
+
         var unknownOutcome = await StartAsync("Unknown outcome");
         host.Push(unknownOutcome.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
             AnswerEntryWithStructuredResult("a-" + unknownOutcome.ChildId, "?", unknownOutcome.ThreadId, unknownOutcome.TaskId, unknownOutcome.DeliveryId,
@@ -887,10 +934,58 @@ public sealed class CollabTests
         Assert.Equal(CollabExitReasons.Ambiguous,
             coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == unknownOutcome.TaskId).ExitReason);
 
+        var mixedAmbiguous = await StartAsync("Mixed ambiguous");
+        host.Push(mixedAmbiguous.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a-" + mixedAmbiguous.ChildId, "?", mixedAmbiguous.ThreadId, mixedAmbiguous.TaskId, mixedAmbiguous.DeliveryId,
+                mixedAmbiguous.DeliveryId, outcome: "AMBIGUOUS_TERMINAL_OUTPUT", summary: "Ambiguous."));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == mixedAmbiguous.TaskId).Status == CollabTaskStatus.Failed, ct);
+        Assert.Equal(CollabResults.AmbiguousTerminalOutput,
+            coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == mixedAmbiguous.TaskId).Outcome);
+
+        var mixedTentative = await StartAsync("Mixed tentative");
+        host.Push(mixedTentative.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a-" + mixedTentative.ChildId, "text", mixedTentative.ThreadId, mixedTentative.TaskId, mixedTentative.DeliveryId,
+                mixedTentative.DeliveryId, outcome: "TENTATIVE_IMPLICIT_REPORT", summary: "Tentative."));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == mixedTentative.TaskId).Status == CollabTaskStatus.Completed, ct);
+        Assert.Equal(CollabResults.TentativeImplicitReport,
+            coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == mixedTentative.TaskId).Outcome);
+
         var unknownStop = await StartAsync("Unknown stop");
         host.Push(unknownStop.ChildId, Octopus.Remote.Protocol.AcpStates.Ready, AnswerEntryWithStopKind("a-" + unknownStop.ChildId, "?", "mystery_stop"));
         await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == unknownStop.TaskId).Status == CollabTaskStatus.Failed, ct);
         Assert.Null(coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == unknownStop.TaskId).ExitReason);
+
+        // Concrete stop evidence outranks a report composed before it arrived.
+        var maskedContinue = await StartAsync("Masked continue");
+        var maskedEntry = AnswerEntryWithStructuredResult("a-" + maskedContinue.ChildId, "more", maskedContinue.ThreadId,
+            maskedContinue.TaskId, maskedContinue.DeliveryId, maskedContinue.DeliveryId, outcome: "continue", summary: "More.");
+        maskedEntry.StopKind = Octopus.Remote.Protocol.AcpStopKinds.MaxTokens;
+        host.Push(maskedContinue.ChildId, Octopus.Remote.Protocol.AcpStates.Ready, maskedEntry);
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == maskedContinue.TaskId).Status == CollabTaskStatus.Failed, ct);
+        Assert.Equal(Octopus.Remote.Protocol.AcpStopKinds.MaxTokens,
+            coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == maskedContinue.TaskId).ExitReason);
+
+        var maskedAgreed = await StartAsync("Masked agreed");
+        var manualEntry = AnswerEntryWithStructuredResult("a-" + maskedAgreed.ChildId, "done", maskedAgreed.ThreadId,
+            maskedAgreed.TaskId, maskedAgreed.DeliveryId, maskedAgreed.DeliveryId, outcome: "agreed", summary: "Done.");
+        manualEntry.StopKind = Octopus.Remote.Protocol.AcpStopKinds.ManualStop;
+        host.Push(maskedAgreed.ChildId, Octopus.Remote.Protocol.AcpStates.Ready, manualEntry);
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == maskedAgreed.TaskId).Status == CollabTaskStatus.Cancelled, ct);
+        Assert.Equal(CollabExitReasons.CancelledByUser,
+            coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == maskedAgreed.TaskId).ExitReason);
+
+        var legacyRaw = await StartAsync("Legacy raw end");
+        host.Push(legacyRaw.ChildId, Octopus.Remote.Protocol.AcpStates.Ready, new Octopus.Remote.Protocol.AcpEntryMessage
+        {
+            Id = "a-" + legacyRaw.ChildId,
+            Kind = Octopus.Remote.Protocol.AcpEntryKinds.Assistant,
+            Text = "legacy done",
+            StopReason = "end_turn",
+        });
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == legacyRaw.TaskId).Status == CollabTaskStatus.Completed, ct);
+        // A raw legacy end_turn is not typed proof of agreement; it stays tentative.
+        Assert.Equal(CollabResults.TentativeImplicitReport,
+            coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == legacyRaw.TaskId).ExitReason);
 
         var lost = await StartAsync("Lost");
         var lostEntry = AnswerEntryWithStopKind("a-" + lost.ChildId, "partial", "transport_lost");

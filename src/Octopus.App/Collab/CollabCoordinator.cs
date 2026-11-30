@@ -224,7 +224,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         ["kimi"] = ["kimi", "kimi-code"],
     };
 
-    private enum ReplyDeliveryOutcome
+    internal enum ReplyDeliveryOutcome
     {
         Delivered,
         DeliveredViaAwait,
@@ -889,6 +889,23 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             task.ExitReason = string.IsNullOrWhiteSpace(result.ExitReason) ? outcome : result.ExitReason;
             task.LatestActivity = outcome == CollabResults.NeedsInput ? "Waiting for caller input" : "Continuing";
             if (!string.IsNullOrWhiteSpace(result.Summary)) task.ResultSummary = result.Summary;
+            if (turn.ThreadId is { Length: > 0 } progressThreadId
+                && _ledger.Threads.TryGetValue(progressThreadId, out var progressThread))
+            {
+                var responder = _index.FindItem(itemId);
+                _ledger.AppendMessage(progressThread, new CollabMessageRecord
+                {
+                    MessageId = _ledger.NextId("msg"),
+                    ThreadId = progressThreadId,
+                    FromItemId = itemId,
+                    FromLabel = responder is not null ? FormatCallerLabel(responder) : itemId,
+                    FromAgentId = responder?.AgentId,
+                    ToItemId = task.CallerItemId,
+                    Round = progressThread.Hops,
+                    Text = TruncateBody(string.IsNullOrWhiteSpace(result.Summary) ? outcome : result.Summary.Trim(), _policy.MaxReplyChars),
+                    Status = "continue",
+                });
+            }
             _ledger.Touch(task);
         }
         _ledger.SignalWaiters();
@@ -2333,7 +2350,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         return (true, thread, null);
     }
 
-    private async Task<(bool Succeeded, int Round, string? RecipientItemId, ReplyDeliveryOutcome DeliveryOutcome, string? DeliveryError, string? Error)> RecordReplyAndWakeAsync(
+    internal async Task<(bool Succeeded, int Round, string? RecipientItemId, ReplyDeliveryOutcome DeliveryOutcome, string? DeliveryError, string? Error)> RecordReplyAndWakeAsync(
         string responderItemId,
         string threadId,
         string message,
@@ -2342,6 +2359,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         string? explicitDeliveryId = null,
         AcpStructuredResultMessage? structuredResult = null,
         string? wireExitReason = null,
+        bool fromTurnCompletion = false,
         CancellationToken ct = default)
     {
         var responderItem = _index.FindItem(responderItemId);
@@ -2366,6 +2384,18 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 return (false, 0, null, ReplyDeliveryOutcome.Failed, null, $"You are not a participant of thread '{threadId}'.");
             }
+
+            // A racing cancel may settle the task while this reply is queued. Do not then flip the thread to agreed,
+            // append its message or wake the owner: the cancellation owns the whole terminal transition.
+            var threadTasks = _ledger.Tasks.Values
+                .Where(t => t.ThreadId == threadId && t.TargetItemId == responderItemId)
+                .ToList();
+            if (fromTurnCompletion && threadTasks.Count > 0 && threadTasks.All(t => t.IsFinished))
+            {
+                return (false, 0, null, ReplyDeliveryOutcome.Failed, null,
+                    "The task for this reply was already settled; no thread message or wakeup was recorded.");
+            }
+
             // Mark matching pending expectation settled so an explicit reply_thread won't fire again at end_turn
             // while preserving queued follow-ups for other threads/tasks on the same worker.
             if (!isImplicitFallback)
@@ -2581,6 +2611,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 explicitDeliveryId: pending.DeliveryId,
                 structuredResult: structuredResult,
                 wireExitReason: exitReason,
+                fromTurnCompletion: true,
                 ct: CancellationToken.None));
             return;
         }
@@ -3526,7 +3557,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         if (!string.IsNullOrWhiteSpace(rawOutcome))
         {
             var normalized = CollabResults.NormalizeOutcome(rawOutcome)
-                ?? (rawOutcome is CollabResults.AmbiguousTerminalOutput or CollabResults.TentativeImplicitReport ? rawOutcome : null);
+                ?? (string.Equals(rawOutcome, CollabResults.AmbiguousTerminalOutput, StringComparison.OrdinalIgnoreCase)
+                    ? CollabResults.AmbiguousTerminalOutput
+                    : string.Equals(rawOutcome, CollabResults.TentativeImplicitReport, StringComparison.OrdinalIgnoreCase)
+                        ? CollabResults.TentativeImplicitReport
+                        : null);
             if (normalized is not null) task.Outcome = normalized;
         }
         if (!string.IsNullOrWhiteSpace(result.Summary)) task.ResultSummary = result.Summary.Trim();

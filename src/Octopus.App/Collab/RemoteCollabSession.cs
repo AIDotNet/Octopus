@@ -34,6 +34,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
     private readonly HashSet<string> _bubbled = new(StringComparer.Ordinal);
     private readonly HashSet<string> _reportedAssistantIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _deferredAssistantIds = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _progressAssistantSignatures = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _disposeCts = new();
     private long _sequence;
     private long _deliveryEpoch;
@@ -243,6 +244,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
                     && _reportedAssistantIds.Remove(entry.Id)
                     && !entry.IsStreaming)
                 {
+                    _progressAssistantSignatures.Remove(entry.Id);
                     shouldEvaluate = true;
                 }
             }
@@ -456,6 +458,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
             _entries.RemoveAll(e => e.Id == id);
             _reportedAssistantIds.Remove(id);
             _deferredAssistantIds.Remove(id);
+            _progressAssistantSignatures.Remove(id);
         }
         foreach (var entry in update.Upserts)
         {
@@ -543,11 +546,12 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
 
     private void PruneReportedAssistantsToLiveEntriesLocked()
     {
-        if (_reportedAssistantIds.Count == 0 && _deferredAssistantIds.Count == 0) return;
+        if (_reportedAssistantIds.Count == 0 && _deferredAssistantIds.Count == 0 && _progressAssistantSignatures.Count == 0) return;
         if (_entries.Count == 0)
         {
             _reportedAssistantIds.Clear();
             _deferredAssistantIds.Clear();
+            _progressAssistantSignatures.Clear();
             return;
         }
         var liveIds = new HashSet<string>(StringComparer.Ordinal);
@@ -557,6 +561,10 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
         }
         _reportedAssistantIds.IntersectWith(liveIds);
         _deferredAssistantIds.IntersectWith(liveIds);
+        foreach (var id in _progressAssistantSignatures.Keys.Where(id => !liveIds.Contains(id)).ToList())
+        {
+            _progressAssistantSignatures.Remove(id);
+        }
     }
 
     private void TrimRetainedEntriesLocked()
@@ -577,6 +585,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
             {
                 _reportedAssistantIds.Remove(entry.Id);
                 _deferredAssistantIds.Remove(entry.Id);
+                _progressAssistantSignatures.Remove(entry.Id);
             }
             excess--;
         }
@@ -844,6 +853,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
     private void Evaluate()
     {
         string? sessionFailure = null;
+        string? sessionExitReason = null;
         List<RemoteTurnOutcome> outcomes = [];
         List<AcpEntryMessage> raise = [];
         List<string> clear = [];
@@ -859,6 +869,11 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
                 {
                     _errorReported = true;
                     sessionFailure = $"{DisplayTitle} on {_hostName} failed: {_errorText ?? "the agent could not be started or its connection broke."}";
+                    // Only the latest finished turn is evidence for this failure; an old transport loss elsewhere in the
+                    // retained timeline cannot change a current process/error exit.
+                    sessionExitReason = string.Equals(LatestFinishedStopKindLocked(), AcpStopKinds.TransportLost, StringComparison.Ordinal)
+                        ? CollabExitReasons.ConnectFailed
+                        : CollabExitReasons.ProcessExited;
                 }
             }
             else
@@ -888,17 +903,6 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
                     }
                 }
                 if (_state != AcpStates.Ready && !hasLaterUser) continue;
-
-                // A deferred turn is not final yet: keep it un-reported so its later Deferred=false update can settle it.
-                if (correlation is { ExpectsReply: true, Deferred: true })
-                {
-                    if (!_deferredAssistantIds.Add(finished.Id)) continue;
-                }
-                else
-                {
-                    _deferredAssistantIds.Remove(finished.Id);
-                    _reportedAssistantIds.Add(finished.Id);
-                }
 
                 string? outcomeThreadId;
                 string? outcomeTaskId;
@@ -942,10 +946,47 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
                     continue;
                 }
 
-                RemoveMatchingTrackedDeliveryLocked(outcomeThreadId, outcomeTaskId, outcomeDeliveryId);
-
                 var structured = ResolveStructuredResult(finished.StructuredResult, outcomeDeliveryId);
                 var reportedOutcome = structured?.Outcome?.Trim().ToLowerInvariant();
+                var progress = reportedOutcome is CollabResults.Continue or CollabResults.NeedsInput;
+                if (progress)
+                {
+                    var signature = string.Join("|",
+                        reportedOutcome,
+                        structured?.Summary ?? "",
+                        structured?.DeliveryId ?? "",
+                        string.Join("\u001f", structured?.Artifacts ?? []),
+                        string.Join("\u001f", structured?.ModifiedFiles ?? []),
+                        structured?.ExitReason ?? "");
+                    if (_progressAssistantSignatures.TryGetValue(finished.Id, out var previousSignature)
+                        && string.Equals(previousSignature, signature, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    _progressAssistantSignatures[finished.Id] = signature;
+                }
+                else
+                {
+                    _progressAssistantSignatures.Remove(finished.Id);
+                }
+
+                // A deferred turn is not final yet; a progress turn stays unreported so a later same-entry final can settle it.
+                if (correlation is { ExpectsReply: true, Deferred: true })
+                {
+                    if (!_deferredAssistantIds.Add(finished.Id)) continue;
+                }
+                else if (!progress)
+                {
+                    _deferredAssistantIds.Remove(finished.Id);
+                    _reportedAssistantIds.Add(finished.Id);
+                }
+                else
+                {
+                    _deferredAssistantIds.Remove(finished.Id);
+                }
+
+                RemoveMatchingTrackedDeliveryLocked(outcomeThreadId, outcomeTaskId, outcomeDeliveryId);
+
                 string? answer = null;
                 string? abortReason = null;
                 var failed = false;
@@ -963,6 +1004,37 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
                     abortReason = $"{DisplayTitle} on {_hostName} failed: {finished.ErrorText}";
                     failed = true;
                     exitReason = CollabExitReasons.ProcessExited;
+                }
+                // Concrete stop evidence outranks a report that may have been composed before the stop arrived.
+                else if (finished.StopKind is AcpStopKinds.Refusal or AcpStopKinds.MaxTokens or AcpStopKinds.MaxTurnRequests)
+                {
+                    abortReason = $"{DisplayTitle} on {_hostName} stopped before finishing ({finished.StopKind}).";
+                    failed = true;
+                    exitReason = finished.StopKind;
+                }
+                else if (string.Equals(finished.StopKind, AcpStopKinds.ManualStop, StringComparison.Ordinal))
+                {
+                    abortReason = FormatStoppedReason(finished.Text);
+                    exitReason = CollabExitReasons.CancelledByUser;
+                }
+                else if (string.Equals(finished.StopKind, AcpStopKinds.Error, StringComparison.Ordinal))
+                {
+                    abortReason = $"{DisplayTitle} on {_hostName} failed before it finished.";
+                    failed = true;
+                    exitReason = CollabExitReasons.ProcessExited;
+                }
+                else if (string.Equals(finished.StopReason, "cancelled", StringComparison.Ordinal)
+                    || string.Equals(finished.StopKind, AcpStopKinds.Cancelled, StringComparison.Ordinal))
+                {
+                    // A cancel without attribution is not proven to be a human stop.
+                    abortReason = FormatStoppedReason(finished.Text);
+                    failed = false;
+                }
+                else if (finished.StopKind is { Length: > 0 } unknownStop
+                    && !string.Equals(unknownStop, AcpStopKinds.EndTurn, StringComparison.Ordinal))
+                {
+                    abortReason = $"{DisplayTitle} on {_hostName} stopped with an unrecognised reason ({unknownStop}).";
+                    failed = true;
                 }
                 else if (reportedOutcome == CollabResults.Agreed)
                 {
@@ -988,6 +1060,17 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
                     // converting them to agreement or cancelling the thread.
                     outcomeDeferred = true;
                 }
+                else if (reportedOutcome == CollabResults.TentativeImplicitReport)
+                {
+                    answer = structured?.Summary is { Length: > 0 } tentativeSummary && !string.IsNullOrWhiteSpace(tentativeSummary)
+                        ? tentativeSummary
+                        : !string.IsNullOrWhiteSpace(finished.Text)
+                            ? finished.Text
+                            : "(The remote session ended without a definite result.)";
+                    exitReason = string.IsNullOrWhiteSpace(structured?.ExitReason)
+                        ? CollabResults.TentativeImplicitReport
+                        : structured.ExitReason;
+                }
                 else if (reportedOutcome == CollabResults.AmbiguousTerminalOutput
                     || (structured is not null && reportedOutcome is null))
                 {
@@ -1003,38 +1086,6 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
                     abortReason = $"{DisplayTitle} on {_hostName} reported an unknown result '{structured!.Outcome}'.";
                     failed = true;
                     exitReason = CollabExitReasons.Ambiguous;
-                }
-                else if (finished.StopKind is AcpStopKinds.Refusal or AcpStopKinds.MaxTokens or AcpStopKinds.MaxTurnRequests)
-                {
-                    // A known unsuccessful stop is never agreement: keep the typed reason and fail the task.
-                    abortReason = $"{DisplayTitle} on {_hostName} stopped before finishing ({finished.StopKind}).";
-                    failed = true;
-                    exitReason = finished.StopKind;
-                }
-                else if (string.Equals(finished.StopKind, AcpStopKinds.ManualStop, StringComparison.Ordinal))
-                {
-                    abortReason = FormatStoppedReason(finished.Text);
-                    exitReason = CollabExitReasons.CancelledByUser;
-                }
-                else if (string.Equals(finished.StopKind, AcpStopKinds.Error, StringComparison.Ordinal))
-                {
-                    abortReason = $"{DisplayTitle} on {_hostName} failed before it finished.";
-                    failed = true;
-                    exitReason = CollabExitReasons.ProcessExited;
-                }
-                else if (string.Equals(finished.StopReason, "cancelled", StringComparison.Ordinal)
-                    || string.Equals(finished.StopKind, AcpStopKinds.Cancelled, StringComparison.Ordinal))
-                {
-                    // The host (or an older one) saw a cancel but could not say who stopped it: stop the task,
-                    // yet do not invent a typed exit reason.
-                    abortReason = FormatStoppedReason(finished.Text);
-                    failed = false;
-                }
-                else if (finished.StopKind is { Length: > 0 } unknownStop
-                    && !string.Equals(unknownStop, AcpStopKinds.EndTurn, StringComparison.Ordinal))
-                {
-                    abortReason = $"{DisplayTitle} on {_hostName} stopped with an unrecognised reason ({unknownStop}).";
-                    failed = true;
                 }
                 else if (!outcomeDeferred)
                 {
@@ -1056,6 +1107,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
                 _freshLaunchPending = false;
                 _trackedDeliveries.Clear();
                 _deferredAssistantIds.Clear();
+                _progressAssistantSignatures.Clear();
                 MarkPreExistingAssistantsSeenLocked(preserveTrackedDeliveries: false);
             }
             else if (_state == AcpStates.Ready
@@ -1144,22 +1196,21 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
         {
             // The session state may map a disconnect to Error; a finished turn's typed TransportLost is the stronger
             // fact and must not be reported as an ordinary process exit.
-            var exitReason = HasFinishedTransportLostLocked() ? CollabExitReasons.ConnectFailed : CollabExitReasons.ProcessExited;
-            _coordinator.NotifySessionAborted(ItemId, sessionFailure, failed: true, exitReason: exitReason);
+            _coordinator.NotifySessionAborted(ItemId, sessionFailure, failed: true,
+                exitReason: sessionExitReason ?? CollabExitReasons.ProcessExited);
         }
     }
 
-    private bool HasFinishedTransportLostLocked()
+    private string? LatestFinishedStopKindLocked()
     {
-        foreach (var entry in _entries)
+        for (var i = _entries.Count - 1; i >= 0; i--)
         {
-            if (entry is { Kind: AcpEntryKinds.Assistant, IsStreaming: false }
-                && string.Equals(entry.StopKind, AcpStopKinds.TransportLost, StringComparison.Ordinal))
+            if (_entries[i] is { Kind: AcpEntryKinds.Assistant, IsStreaming: false } entry)
             {
-                return true;
+                return entry.StopKind;
             }
         }
-        return false;
+        return null;
     }
 
     private bool HasEarlierUserLocked(int userIndex)

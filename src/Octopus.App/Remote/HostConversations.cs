@@ -1121,8 +1121,9 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             ErrorText = Blank(turn.ErrorText),
             StopReason = Blank(turn.StopReason),
             StopKind = Blank(turn.StopKind),
-            Collab = turn.CollabCorrelation,
-            StructuredResult = turn.StructuredResult,
+            // Snapshot metadata: _sent keeps this entry across ticks, while the timeline mutates the live objects.
+            Collab = CloneCollab(turn.CollabCorrelation),
+            StructuredResult = CloneStructuredResult(turn.StructuredResult),
             Duration = Blank(turn.DurationText),
             Tools = turn.ToolCalls.Count > 0 ? [.. turn.ToolCalls.Select(ToTool)] : null,
             Notes = notes,
@@ -1130,6 +1131,25 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             Blocks = blocks.Count > 0 ? blocks : null,
         };
     }
+
+    private static AcpCollabCorrelationMessage? CloneCollab(AcpCollabCorrelationMessage? value) => value is null ? null : new AcpCollabCorrelationMessage
+    {
+        ThreadId = value.ThreadId,
+        TaskId = value.TaskId,
+        DeliveryId = value.DeliveryId,
+        ExpectsReply = value.ExpectsReply,
+        Deferred = value.Deferred,
+    };
+
+    private static AcpStructuredResultMessage? CloneStructuredResult(AcpStructuredResultMessage? value) => value is null ? null : new AcpStructuredResultMessage
+    {
+        Outcome = value.Outcome,
+        Summary = value.Summary,
+        Artifacts = value.Artifacts is { Count: > 0 } artifacts ? [.. artifacts] : null,
+        ModifiedFiles = value.ModifiedFiles is { Count: > 0 } modified ? [.. modified] : null,
+        DeliveryId = value.DeliveryId,
+        ExitReason = value.ExitReason,
+    };
 
     private static List<AcpBlockMessage> BuildBlocks(AssistantTurnItem turn)
     {
@@ -1451,10 +1471,12 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         }
         if (SerializeLength(entry) <= EntryBudget) return entry;
         entry.Thought = Tail(entry.Thought, 2 * 1024);
-        if (entry.StructuredResult is { } result)
+        if (entry.StructuredResult is not null)
         {
-            // References stay exact; only the human summary is bounded here.
+            // Bound a transport copy; the host's report object must retain its original summary and refs.
+            var result = CloneStructuredResult(entry.StructuredResult)!;
             result.Summary = Tail(result.Summary, 4 * 1024);
+            entry.StructuredResult = result;
         }
         foreach (var note in entry.Notes ?? [])
         {

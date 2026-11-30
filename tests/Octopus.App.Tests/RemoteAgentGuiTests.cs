@@ -327,6 +327,48 @@ public class RemoteAgentGuiTests
         fakes.ConfigureNext = null;
     }
 
+    [AvaloniaFact, FreshApp]
+    public async Task Host_sends_a_full_upsert_when_metadata_changes_during_a_block_append()
+    {
+        var fakes = AppHost.Get<FakeAcpSessionFactory>();
+        var release = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        fakes.ConfigureNext = session => session.PromptHandler = async (_, _, _, token) =>
+        {
+            session.Emit(new AcpTextDeltaEvent("assistant", "prefix", "md-one"));
+            return await release.Task.WaitAsync(token);
+        };
+
+        await using var host = new RemoteHostFixture();
+        var project = host.Projects.AddProject(Directory.CreateTempSubdirectory("octopus-host-inplace-").FullName);
+        var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Host GUI", Surface = AgentSurface.Gui };
+        host.Projects.AddItem(project, item);
+        var vm = Assert.IsType<AgentGuiTabViewModel>(host.HostTabs.GetOrCreate(project, item).DataContext);
+        await vm.ConnectAsync();
+        await Until(() => vm.State == AgentGuiState.Ready, "host GUI connects");
+
+        var updates = new List<AcpUpdateMessage>();
+        using var attachment = await Wait(host.Workspace.AttachConversationAsync(item.Id, update =>
+        {
+            lock (updates) updates.Add(update);
+        }));
+        await host.Workspace.PromptAsync(new AcpPromptMessage { ItemId = item.Id, Text = "in place", CollabDeliveryId = "dlv-inplace" });
+        await Until(() => vm.Timeline.OfType<AssistantTurnItem>().Any(t => t.IsStreaming), "assistant turn starts");
+        var turn = vm.Timeline.OfType<AssistantTurnItem>().Last(t => t.IsStreaming);
+        turn.StructuredResult = new AcpStructuredResultMessage { Outcome = "continue", DeliveryId = "dlv-inplace", Summary = "old" };
+        await Task.Delay(100);
+        turn.StructuredResult.Summary = "new progress";
+        fakes.Created[^1].Emit(new AcpTextDeltaEvent("assistant", " appended", "md-one"));
+        await Until(() =>
+        {
+            lock (updates)
+            {
+                return updates.SelectMany(u => u.Upserts ?? []).Any(e => e.StructuredResult?.Summary == "new progress");
+            }
+        }, "a metadata change accompanies the append as a full upsert");
+        release.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+        fakes.ConfigureNext = null;
+    }
+
     [AvaloniaFact]
     public void Remote_gui_view_model_applies_snapshots_updates_and_detects_sequence_gaps()
     {
