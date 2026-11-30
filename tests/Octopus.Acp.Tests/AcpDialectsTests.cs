@@ -488,4 +488,73 @@ public class AcpDialectsTests
         Assert.Equal("UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=", image.Base64Data);
         Assert.Equal("/tmp/banner.webp", image.FilePath);
     }
+
+    [Fact]
+    public void Parser_resolves_plain_file_path_resource_link_uri_as_local_image()
+    {
+        var generic = _registry.Resolve("generic");
+        using var doc = JsonDocument.Parse("""
+            {
+              "toolCallId": "view_img_1",
+              "name": "view_image",
+              "kind": "read",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "content",
+                  "content": {
+                    "type": "resource_link",
+                    "name": "/tmp/evidence/no-mascot.png",
+                    "uri": "/tmp/evidence/no-mascot.png"
+                  }
+                }
+              ]
+            }
+            """);
+
+        var update = AcpProtocolParser.ParseToolCallUpdate(doc.RootElement, generic);
+
+        var image = Assert.Single(update.Images);
+        Assert.Equal("/tmp/evidence/no-mascot.png", image.FilePath);
+    }
+
+    [Fact]
+    public void Parser_resolves_file_backed_codex_image_resource_links_without_inline_base64()
+    {
+        const string path = "/tmp/evidence/no-mascot.png";
+        var codex = _registry.Resolve("codex-acp");
+        using var doc = JsonDocument.Parse($$"""
+            {
+              "toolCallId": "ig_file_1",
+              "title": "Image generation",
+              "kind": "other",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "content",
+                  "content": {
+                    "type": "resource_link",
+                    "name": "{{path}}",
+                    "uri": "{{path}}"
+                  }
+                }
+              ],
+              "rawOutput": {
+                "status": "completed",
+                "revisedPrompt": "A mascot-free theme preview",
+                "fileId": "file_abc123",
+                "savedPath": "{{path}}"
+              }
+            }
+            """);
+
+        var update = AcpProtocolParser.ParseToolCallUpdate(doc.RootElement, codex);
+
+        Assert.True(update.IsImageGeneration);
+        Assert.Equal("image", update.Kind);
+        Assert.Equal("A mascot-free theme preview", update.ImagePrompt);
+        var image = Assert.Single(update.Images);
+        Assert.Equal(path, image.FilePath);
+        Assert.Null(image.Base64Data);
+    }
 }

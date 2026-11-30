@@ -1350,6 +1350,7 @@ public static class AcpProtocolParser
             if (MatchesImageGenName(head)) return true;
             if (trimmed.Contains("image_generation", StringComparison.OrdinalIgnoreCase)
                 || trimmed.Contains("generate_image", StringComparison.OrdinalIgnoreCase)
+                || trimmed.Equals("Image generation", StringComparison.OrdinalIgnoreCase)
                 || trimmed.StartsWith("Generating image", StringComparison.OrdinalIgnoreCase)
                 || trimmed.StartsWith("Generate image", StringComparison.OrdinalIgnoreCase))
             {
@@ -1397,13 +1398,18 @@ public static class AcpProtocolParser
 
         if (tc.RawOutput is { ValueKind: JsonValueKind.Object } rawOut)
         {
+            var hasRevisedPrompt = rawOut.TryGetProperty("revised_prompt", out _) || rawOut.TryGetProperty("revisedPrompt", out _);
+            var hasImageResult = rawOut.TryGetProperty("result", out _)
+                || rawOut.TryGetProperty("fileId", out _)
+                || rawOut.TryGetProperty("saved_path", out _)
+                || rawOut.TryGetProperty("savedPath", out _);
             var hasExplicitImageFields = rawOut.TryGetProperty("b64_json", out _)
                 || rawOut.TryGetProperty("b64Json", out _)
                 || rawOut.TryGetProperty("partial_image_b64", out _)
                 || rawOut.TryGetProperty("partialImageB64", out _)
                 || rawOut.TryGetProperty("image_base64", out _)
                 || rawOut.TryGetProperty("imageBase64", out _)
-                || (rawOut.TryGetProperty("revised_prompt", out _) && (rawOut.TryGetProperty("result", out _) || rawOut.TryGetProperty("saved_path", out _)));
+                || (hasRevisedPrompt && hasImageResult);
             if (hasExplicitImageFields)
             {
                 tc.IsImageGeneration = true;
@@ -1654,6 +1660,10 @@ public static class AcpProtocolParser
         {
             normalizedPath = parsedUri.LocalPath;
         }
+        else if (normalizedPath is null && normalizedUri is not null && IsPlainLocalPathUri(normalizedUri))
+        {
+            normalizedPath = normalizedUri;
+        }
         if (normalizedPath is not null && normalizedPath.StartsWith("~/", StringComparison.Ordinal))
         {
             var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -1679,6 +1689,23 @@ public static class AcpProtocolParser
             Width = width,
             Height = height,
         };
+    }
+
+    private static bool IsPlainLocalPathUri(string value)
+    {
+        if (value.StartsWith("data:", StringComparison.OrdinalIgnoreCase)
+            || value.Contains("://", StringComparison.Ordinal))
+        {
+            return false;
+        }
+        if (value.Length > 2
+            && char.IsLetter(value[0])
+            && value[1] == ':'
+            && value[2] is '/' or '\\')
+        {
+            return true;
+        }
+        return !Uri.TryCreate(value, UriKind.Absolute, out var parsed) || parsed.IsFile;
     }
 
     private static bool LooksLikeImageBase64(string value, out string? mime)
