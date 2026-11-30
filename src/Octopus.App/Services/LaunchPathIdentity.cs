@@ -10,11 +10,21 @@ public static class LaunchPathIdentity
     public static bool Same(string left, string right, string childWorkingDirectory)
     {
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return string.Equals(Resolve(left, childWorkingDirectory), Resolve(right, childWorkingDirectory), comparison);
+        return TryResolve(left, childWorkingDirectory, out var resolvedLeft)
+            && TryResolve(right, childWorkingDirectory, out var resolvedRight)
+            && string.Equals(resolvedLeft, resolvedRight, comparison);
     }
 
-    public static string Resolve(string value, string childWorkingDirectory)
+    /// <summary>
+    /// Resolves a value, or returns it unchanged when the child's per-drive current directory is unknown. Callers that
+    /// need an exact identity use <see cref="Same"/>, which treats such a value as unmatched.
+    /// </summary>
+    public static string Resolve(string value, string childWorkingDirectory) =>
+        TryResolve(value, childWorkingDirectory, out var resolved) ? resolved : value;
+
+    private static bool TryResolve(string value, string childWorkingDirectory, out string resolved)
     {
+        resolved = "";
         var basePath = string.IsNullOrWhiteSpace(childWorkingDirectory)
             ? Environment.CurrentDirectory
             : childWorkingDirectory;
@@ -29,31 +39,39 @@ public static class LaunchPathIdentity
                 // Keep the given base; the comparison remains conservative.
             }
         }
-        // A rooted-but-not-fully-qualified Windows path (a drive-relative <c>C:dir</c> or root-relative <c>\dir</c>)
-        // is resolved by the child against the current directory or current drive, exactly as Path.GetFullPath does.
-        // IsPathRooted would treat it as absolute and compare it against a different directory.
+        // Win32 resolves a non-fully-qualified value against the *child's* current directory. A drive-relative
+        // C:dir uses the child's current directory on that drive; root-relative \dir uses its current drive. When
+        // the child's directory is on another drive (or is a UNC path), the inherited per-drive directory is not
+        // observable here, so the identity is indeterminate and the explicit selection must be refused.
         string path;
         if (Path.IsPathFullyQualified(value))
         {
             path = value;
         }
+        else if (OperatingSystem.IsWindows() && TryDrive(value, out var valueDrive))
+        {
+            if (!TryDrive(basePath, out var childDrive)
+                || !string.Equals(valueDrive, childDrive, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+            var remainder = value[2..].TrimStart('\\', '/');
+            path = remainder.Length == 0 ? basePath : Path.Combine(basePath, remainder);
+        }
         else if (OperatingSystem.IsWindows() && Path.IsPathRooted(value))
         {
-            try
+            if (!TryDrive(basePath, out var childDrive))
             {
-                path = Path.GetFullPath(value);
+                return false;
             }
-            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or IOException)
-            {
-                path = Path.Combine(basePath, value);
-            }
+            path = Path.Combine(childDrive + ":\\", value.TrimStart('\\', '/'));
         }
         else
         {
             path = Path.Combine(basePath, value);
         }
         var extended = OperatingSystem.IsWindows() && IsExtendedPath(path);
-        var resolved = ResolveComponents(path, depth: 0);
+        resolved = ResolveComponents(path, depth: 0);
         // Win32 file identity ignores trailing ASCII spaces and dots in each segment. Normalizing the resolved
         // path with Path.GetFullPath makes a trailing space select the same directory the child process sees.
         // Extended-length (\\?\) paths opt out of Win32 normalization, so their segments stay literal.
@@ -67,7 +85,20 @@ public static class LaunchPathIdentity
             {
             }
         }
-        return resolved;
+        return true;
+    }
+
+    private static bool TryDrive(string path, out string drive)
+    {
+        if (path.Length >= 2
+            && path[1] == ':'
+            && char.IsAsciiLetter(path[0]))
+        {
+            drive = path[..2];
+            return true;
+        }
+        drive = "";
+        return false;
     }
 
     private static bool IsExtendedPath(string path) =>

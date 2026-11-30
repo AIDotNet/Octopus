@@ -44,17 +44,164 @@ public sealed class LaunchPathIdentityTests
     }
 
     [Fact]
-    public void Windows_drive_relative_values_resolve_through_the_child_current_drive()
+    public void Windows_drive_relative_values_use_the_child_current_directory()
     {
         if (!OperatingSystem.IsWindows())
         {
             return;
         }
-        var root = Path.GetPathRoot(Environment.CurrentDirectory) ?? "C:\\";
-        var value = root[..2] + "octopus-relative-probe";
-        Assert.Equal(
-            Path.GetFullPath(value).TrimEnd(' ', '.'),
-            LaunchPathIdentity.Resolve(value, Environment.CurrentDirectory));
+        var parent = Directory.CreateTempSubdirectory("octopus-path-parent-").FullName;
+        var child = Directory.CreateTempSubdirectory("octopus-path-child-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(parent, "relative"));
+            Directory.CreateDirectory(Path.Combine(child, "relative"));
+            var drive = Path.GetPathRoot(child)![..2];
+            var value = drive + "relative";
+            var expected = Path.Combine(child, "relative");
+            Assert.Equal(expected, LaunchPathIdentity.Resolve(value, child));
+            Assert.True(LaunchPathIdentity.Same(value, expected, child));
+            Assert.False(LaunchPathIdentity.Same(value, Path.Combine(parent, "relative"), child));
+
+            // The child's per-drive current directory on a different drive is not observable here; refuse identity.
+            var otherDrive = string.Equals(drive, "Z:", StringComparison.OrdinalIgnoreCase) ? "Y:" : "Z:";
+            Assert.False(LaunchPathIdentity.Same(otherDrive + "relative", expected, child));
+        }
+        finally
+        {
+            Directory.Delete(parent, recursive: true);
+            Directory.Delete(child, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Raw_child_markers_match_the_resolved_identity()
+    {
+        var root = Directory.CreateTempSubdirectory("octopus-path-oracle-").FullName;
+        var parent = Directory.CreateDirectory(Path.Combine(root, "parent")).FullName;
+        var childOne = Directory.CreateDirectory(Path.Combine(root, "child-one")).FullName;
+        var childTwo = Directory.CreateDirectory(Path.Combine(root, "child-two")).FullName;
+        try
+        {
+            string Marker(string directory, string name)
+            {
+                var path = Directory.CreateDirectory(directory).FullName;
+                File.WriteAllText(Path.Combine(path, "marker"), name);
+                return path;
+            }
+
+            Marker(Path.Combine(parent, "relative"), "parent-relative");
+            Marker(Path.Combine(childOne, "relative"), "child-one-relative");
+            Marker(Path.Combine(childTwo, "relative"), "child-two-relative");
+
+            var inputs = new List<string> { "relative", Path.Combine(childOne, "relative") };
+            if (!OperatingSystem.IsWindows())
+            {
+                foreach (var (child, label) in new[] { (childOne, "child-one"), (childTwo, "child-two") })
+                {
+                    Marker(Path.Combine(child, "nominal "), label + "-spaced");
+                    Marker(Path.Combine(child, "nominal."), label + "-dotted");
+                }
+                inputs.Add("nominal ");
+                inputs.Add("nominal.");
+            }
+
+            var drive = "";
+            if (OperatingSystem.IsWindows())
+            {
+                drive = Path.GetPathRoot(childOne)![..2];
+                inputs.Add(drive + "relative");
+            }
+
+            // The parent's current directory used to leak into drive-relative resolution. Predict with the parent
+            // cwd deliberately different, then restore before running the raw children.
+            var previous = Environment.CurrentDirectory;
+            var predictions = new Dictionary<(string Child, string Input), string>();
+            try
+            {
+                Environment.CurrentDirectory = parent;
+                foreach (var child in new[] { childOne, childTwo })
+                {
+                    foreach (var input in inputs)
+                    {
+                        predictions[(child, input)] = LaunchPathIdentity.Resolve(input, child);
+                    }
+                }
+            }
+            finally
+            {
+                Environment.CurrentDirectory = previous;
+            }
+
+            var script = WriteProbe(root);
+            foreach (var child in new[] { childOne, childTwo })
+            {
+                foreach (var input in inputs)
+                {
+                    var expected = predictions[(child, input)];
+                    var expectedMarker = File.ReadAllText(Path.Combine(expected, "marker"));
+                    var actualMarker = RunProbe(script, child, input, OperatingSystem.IsWindows());
+                    Assert.Equal(expectedMarker, actualMarker);
+                }
+            }
+
+            if (OperatingSystem.IsWindows())
+            {
+                Assert.Equal(
+                    Path.Combine(childOne, "relative"),
+                    predictions[(childOne, drive + "relative")]);
+                Assert.Equal(
+                    Path.Combine(childTwo, "relative"),
+                    predictions[(childTwo, drive + "relative")]);
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static string WriteProbe(string root)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var script = Path.Combine(root, "probe.cmd");
+            File.WriteAllText(script, "@type \"%~1\"\r\n");
+            return script;
+        }
+        var shell = Path.Combine(root, "probe.sh");
+        File.WriteAllText(shell, "#!/bin/sh\n/bin/cat \"$1\"\n");
+        File.SetUnixFileMode(shell, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return shell;
+    }
+
+    private static string RunProbe(string script, string workingDirectory, string input, bool windows)
+    {
+        var separator = windows ? "\\" : "/";
+        var psi = new System.Diagnostics.ProcessStartInfo(windows ? "cmd.exe" : "/bin/sh")
+        {
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        if (windows)
+        {
+            psi.ArgumentList.Add("/d");
+            psi.ArgumentList.Add("/c");
+            psi.ArgumentList.Add(script);
+        }
+        else
+        {
+            psi.ArgumentList.Add(script);
+        }
+        psi.ArgumentList.Add(input + separator + "marker");
+        using var process = System.Diagnostics.Process.Start(psi)!;
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, $"probe failed: {stderr.Result}");
+        return stdout.Result.Trim();
     }
 
     [Fact]
