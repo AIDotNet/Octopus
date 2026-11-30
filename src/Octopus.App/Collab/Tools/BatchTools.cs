@@ -44,12 +44,29 @@ public sealed class BatchOpenTool : ICollabTool
 
     public Task<JsonObject> CallAsync(ICollabOperations ops, string callerItemId, CollabToolArgs args, CancellationToken ct)
     {
+        if (!BatchToolArgs.TryOptionalString(args, "title", out var title, out var titleError))
+        {
+            return Task.FromResult(CollabToolResult.Error(titleError!));
+        }
+        if (!BatchToolArgs.TryOptionalString(args, "join_policy", out var joinPolicy, out var joinError))
+        {
+            return Task.FromResult(CollabToolResult.Error(joinError!));
+        }
+        if (!BatchToolArgs.TryOptionalString(args, "wake_policy", out var wakePolicy, out var wakeError))
+        {
+            return Task.FromResult(CollabToolResult.Error(wakeError!));
+        }
+        if (!BatchToolArgs.TryOptionalString(args, "idempotency_key", out var key, out var keyError))
+        {
+            return Task.FromResult(CollabToolResult.Error(keyError!));
+        }
+
         return ops.BatchOpenAsync(callerItemId, new CollabBatchOpenRequest
         {
-            Title = args.Str("title"),
-            JoinPolicy = args.Str("join_policy") ?? "all",
-            WakePolicy = args.Str("wake_policy") ?? "idle_only",
-            IdempotencyKey = args.Str("idempotency_key"),
+            Title = title,
+            JoinPolicy = joinPolicy ?? "all",
+            WakePolicy = wakePolicy ?? "idle_only",
+            IdempotencyKey = key,
         }, ct);
     }
 }
@@ -89,6 +106,36 @@ public sealed class BatchSealTool : ICollabTool
 
     public Task<JsonObject> CallAsync(ICollabOperations ops, string callerItemId, CollabToolArgs args, CancellationToken ct)
     {
-        return ops.BatchSealAsync(callerItemId, args.Str("batch_id") ?? "", args.Int("expected_count"), args.Str("idempotency_key"), ct);
+        var batchId = args.PresentString("batch_id", out _, out var batchIdMalformed);
+        if (batchIdMalformed)
+        {
+            return Task.FromResult(CollabToolResult.Error("'batch_id' must be a string when present."));
+        }
+        if (!BatchToolArgs.TryOptionalString(args, "idempotency_key", out var key, out var keyError))
+        {
+            return Task.FromResult(CollabToolResult.Error(keyError!));
+        }
+        var expectedCount = args.Int("expected_count");
+        if (args.Has("expected_count") && expectedCount is null)
+        {
+            return Task.FromResult(CollabToolResult.Error("'expected_count' must be an integer when present."));
+        }
+        return ops.BatchSealAsync(callerItemId, batchId ?? "", expectedCount, key, ct);
+    }
+}
+
+internal static class BatchToolArgs
+{
+    public static bool TryOptionalString(CollabToolArgs args, string key, out string? value, out string? error)
+    {
+        if (args.IsNull(key))
+        {
+            value = null;
+            error = null;
+            return true;
+        }
+        value = args.PresentString(key, out _, out var malformed);
+        error = malformed ? $"'{key}' must be a string when present." : null;
+        return !malformed;
     }
 }

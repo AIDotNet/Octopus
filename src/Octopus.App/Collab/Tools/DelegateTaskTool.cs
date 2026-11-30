@@ -70,6 +70,11 @@ public sealed class DelegateTaskTool : ICollabTool
         {
             return Task.FromResult(CollabToolResult.Error($"'remote_guarantees' {guaranteeError}."));
         }
+        var batchId = args.PresentString("batch_id", out _, out var batchIdMalformed);
+        if (batchIdMalformed && !args.IsNull("batch_id"))
+        {
+            return Task.FromResult(CollabToolResult.Error("'batch_id' must be a string when present."));
+        }
         var strictIsolation = args.Bool("strict_isolation");
         if (args.Has("strict_isolation") && strictIsolation is null)
         {
@@ -92,7 +97,7 @@ public sealed class DelegateTaskTool : ICollabTool
             ProjectId = args.Str("project_id"),
             RemoteGuarantees = guarantees,
             Account = account,
-            BatchId = args.Str("batch_id"),
+            BatchId = batchId,
         }, ct);
     }
 }

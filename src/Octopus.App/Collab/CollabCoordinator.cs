@@ -240,6 +240,72 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         QueuedForIdle,
     }
 
+    private sealed class KeyedAsyncGate
+    {
+        private readonly object _sync = new();
+        private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+
+        public async Task<IDisposable> AcquireAsync(string key, CancellationToken ct)
+        {
+            Entry entry;
+            lock (_sync)
+            {
+                if (!_entries.TryGetValue(key, out var found))
+                {
+                    entry = new Entry();
+                    _entries[key] = entry;
+                }
+                else
+                {
+                    entry = found;
+                }
+                entry.References++;
+            }
+
+            try
+            {
+                await entry.Semaphore.WaitAsync(ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                ReleaseReference(key, entry);
+                throw;
+            }
+
+            return new Lease(() =>
+            {
+                entry.Semaphore.Release();
+                ReleaseReference(key, entry);
+            });
+        }
+
+        private void ReleaseReference(string key, Entry entry)
+        {
+            lock (_sync)
+            {
+                if (--entry.References == 0 && _entries.TryGetValue(key, out var current) && ReferenceEquals(current, entry))
+                {
+                    _entries.Remove(key);
+                }
+            }
+        }
+
+        private sealed class Entry
+        {
+            public readonly SemaphoreSlim Semaphore = new(1, 1);
+            public int References;
+        }
+
+        private sealed class Lease(Action dispose) : IDisposable
+        {
+            private int _disposed;
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref _disposed, 1) == 0) dispose();
+            }
+        }
+    }
+
     private readonly IProjectService _projects;
     // Thread-safe reads of the projects; _projects itself is only used to change them (on the UI thread) and for events.
     private readonly CollabProjectIndex _index;
@@ -262,6 +328,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     private readonly CollabLedger _ledger;
     // Per-bridge delivery ownership & lifetime tracker (leaf lock; never holds _ledger.Gate).
     private readonly CollabDeliveryTracker _deliveryTracker = new();
+    private readonly KeyedAsyncGate _batchOperationGates = new();
     // The MCP tools agents see; each maps its JSON arguments to one of the ICollabOperations below.
     private readonly CollabToolRegistry _tools;
     // Rules product decisions may change (wake-ups, cascades, budgets, limits); defaults follow the user's settings.
@@ -1571,6 +1638,9 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
         var collabCfg = _settings.Current.Agents.Collab;
         var batchId = string.IsNullOrWhiteSpace(request.BatchId) ? null : request.BatchId.Trim();
+        using var batchOperationGate = batchId is null
+            ? null
+            : await AcquireBatchOperationGateAsync(callerItemId, batchId, ct).ConfigureAwait(false);
         if (batchId is not null)
         {
             lock (_ledger.Gate)
@@ -3953,35 +4023,48 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         _ => null,
     };
 
-    public Task<JsonObject> BatchOpenAsync(string callerItemId, CollabBatchOpenRequest request, CancellationToken ct)
+    private static string BatchOpenGateKey(string callerItemId, string key) =>
+        $"batch-open:{callerItemId.Length}:{callerItemId}{key.Length}:{key}";
+
+    private static string BatchOperationGateKey(string callerItemId, string batchId) =>
+        $"batch:{callerItemId.Length}:{callerItemId}{batchId.Length}:{batchId}";
+
+    private Task<IDisposable> AcquireBatchOperationGateAsync(string callerItemId, string batchId, CancellationToken ct) =>
+        _batchOperationGates.AcquireAsync(BatchOperationGateKey(callerItemId, batchId), ct);
+
+    public async Task<JsonObject> BatchOpenAsync(string callerItemId, CollabBatchOpenRequest request, CancellationToken ct)
     {
         var joinPolicy = ParseBatchJoinPolicy(request.JoinPolicy);
         if (joinPolicy is null)
         {
-            return Task.FromResult(ToolError("join_policy must be \"all\"."));
+            return ToolError("join_policy must be \"all\".");
         }
         var wakePolicy = ParseBatchWakePolicy(request.WakePolicy);
         if (wakePolicy is null)
         {
-            return Task.FromResult(ToolError(
-                "wake_policy must be \"idle_only\" in this build; \"immediate\" and \"none\" are not implemented yet."));
+            return ToolError(
+                "wake_policy must be \"idle_only\" in this build; \"immediate\" and \"none\" are not implemented yet.");
         }
         var key = string.IsNullOrWhiteSpace(request.IdempotencyKey) ? null : request.IdempotencyKey.Trim();
         var title = string.IsNullOrWhiteSpace(request.Title) ? "Batch" : request.Title.Trim();
+
+        using var openGate = key is null
+            ? null
+            : await _batchOperationGates.AcquireAsync(BatchOpenGateKey(callerItemId, key), ct).ConfigureAwait(false);
 
         CollabBatchRecord batch;
         lock (_ledger.Gate)
         {
             if (key is not null && _ledger.FindBatchByOpenKey(callerItemId, key) is { } existing)
             {
-                return Task.FromResult(ToolOk(new JsonObject
+                return ToolOk(new JsonObject
                 {
                     ["batch_id"] = existing.BatchId,
                     ["state"] = existing.State.ToKey(),
                     ["join_policy"] = existing.JoinPolicy.ToKey(),
                     ["wake_policy"] = existing.WakePolicy.ToKey(),
                     ["deduplicated"] = true,
-                }));
+                });
             }
             batch = new CollabBatchRecord
             {
@@ -3999,19 +4082,19 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         if (!_ledger.Flush())
         {
             lock (_ledger.Gate) { _ledger.RemoveBatch(batch.BatchId); }
-            return Task.FromResult(ToolError(
-                "Could not save the batch to the collaboration ledger; nothing was recorded. Retry with the same idempotency_key."));
+            return ToolError(
+                "Could not save the batch to the collaboration ledger; nothing was recorded. Retry with the same idempotency_key.");
         }
 
         RaiseChanged(callerItemId);
-        return Task.FromResult(ToolOk(new JsonObject
+        return ToolOk(new JsonObject
         {
             ["batch_id"] = batch.BatchId,
             ["state"] = batch.State.ToKey(),
             ["join_policy"] = batch.JoinPolicy.ToKey(),
             ["wake_policy"] = batch.WakePolicy.ToKey(),
             ["deduplicated"] = false,
-        }));
+        });
     }
 
     public async Task<JsonObject> BatchSealAsync(
@@ -4031,65 +4114,68 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         string? previousSealKey = null;
         DateTimeOffset? previousSealedAt = null;
         var previousExpected = 0;
-        lock (_ledger.Gate)
-        {
-            if (key is not null
-                && _ledger.FindBatchBySealKey(callerItemId, key) is { } sealedEarlier
-                && !string.Equals(sealedEarlier.BatchId, batchId, StringComparison.Ordinal))
-            {
-                return ToolError($"idempotency_key '{key}' was already used for batch '{sealedEarlier.BatchId}'; use a new key for a different batch.");
-            }
-
-            if (_ledger.FindBatch(batchId) is not { } found
-                || !string.Equals(found.CallerItemId, callerItemId, StringComparison.Ordinal))
-            {
-                return ToolError($"Unknown batch '{batchId}'.");
-            }
-            batch = found;
-
-            if (batch.State != CollabBatchState.Open)
-            {
-                deduplicated = key is not null && string.Equals(batch.SealKey, key, StringComparison.Ordinal);
-                var evaluation = _ledger.EvaluateBatch(batch);
-                retrySettlement = batch.State == CollabBatchState.Sealed
-                    && !batch.Triggered
-                    && evaluation.ShouldTrigger;
-                if (!retrySettlement)
-                {
-                    return ToolOk(BatchSealPayload(batch, evaluation, deduplicated));
-                }
-            }
-            else
-            {
-                if (batch.Members.Count == 0)
-                {
-                    return ToolError($"Batch '{batchId}' has no members; delegate at least one task before sealing.");
-                }
-                if (expectedCount is { } expected && expected != batch.Members.Count)
-                {
-                    return ToolError($"expected_count {expected} does not match the {batch.Members.Count} members in batch '{batchId}'.");
-                }
-
-                previousState = batch.State;
-                previousSealKey = batch.SealKey;
-                previousSealedAt = batch.SealedAt;
-                previousExpected = batch.ExpectedMemberCount;
-                if (key is not null) batch.SealKey = key;
-                _ledger.SealBatch(batch, batch.Members.Count);
-            }
-        }
-
-        if (!retrySettlement && !_ledger.Flush())
+        using (await AcquireBatchOperationGateAsync(callerItemId, batchId, ct).ConfigureAwait(false))
         {
             lock (_ledger.Gate)
             {
-                batch.State = previousState;
-                batch.SealKey = previousSealKey;
-                batch.SealedAt = previousSealedAt;
-                batch.ExpectedMemberCount = previousExpected;
-                _ledger.Touch(batch);
+                if (key is not null
+                    && _ledger.FindBatchBySealKey(callerItemId, key) is { } sealedEarlier
+                    && !string.Equals(sealedEarlier.BatchId, batchId, StringComparison.Ordinal))
+                {
+                    return ToolError($"idempotency_key '{key}' was already used for batch '{sealedEarlier.BatchId}'; use a new key for a different batch.");
+                }
+
+                if (_ledger.FindBatch(batchId) is not { } found
+                    || !string.Equals(found.CallerItemId, callerItemId, StringComparison.Ordinal))
+                {
+                    return ToolError($"Unknown batch '{batchId}'.");
+                }
+                batch = found;
+
+                if (batch.State != CollabBatchState.Open)
+                {
+                    deduplicated = key is not null && string.Equals(batch.SealKey, key, StringComparison.Ordinal);
+                    var evaluation = _ledger.EvaluateBatch(batch);
+                    retrySettlement = batch.State == CollabBatchState.Sealed
+                        && !batch.Triggered
+                        && evaluation.ShouldTrigger;
+                    if (!retrySettlement)
+                    {
+                        return ToolOk(BatchSealPayload(batch, evaluation, deduplicated));
+                    }
+                }
+                else
+                {
+                    if (batch.Members.Count == 0)
+                    {
+                        return ToolError($"Batch '{batchId}' has no members; delegate at least one task before sealing.");
+                    }
+                    if (expectedCount is { } expected && expected != batch.Members.Count)
+                    {
+                        return ToolError($"expected_count {expected} does not match the {batch.Members.Count} members in batch '{batchId}'.");
+                    }
+
+                    previousState = batch.State;
+                    previousSealKey = batch.SealKey;
+                    previousSealedAt = batch.SealedAt;
+                    previousExpected = batch.ExpectedMemberCount;
+                    if (key is not null) batch.SealKey = key;
+                    _ledger.SealBatch(batch, batch.Members.Count);
+                }
             }
-            return ToolError($"Could not save the seal of batch '{batchId}'; it is still open. Retry with the same idempotency_key.");
+
+            if (!retrySettlement && !_ledger.Flush())
+            {
+                lock (_ledger.Gate)
+                {
+                    batch.State = previousState;
+                    batch.SealKey = previousSealKey;
+                    batch.SealedAt = previousSealedAt;
+                    batch.ExpectedMemberCount = previousExpected;
+                    _ledger.Touch(batch);
+                }
+                return ToolError($"Could not save the seal of batch '{batchId}'; it is still open. Retry with the same idempotency_key.");
+            }
         }
 
         var settlement = await TrySettleBatchAsync(batch, ct).ConfigureAwait(false);
@@ -4159,36 +4245,42 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
     /// <summary>
     /// Evaluates a batch and, when its policy is met for the first time, persists the one-shot latch and sends the single
-    /// aggregate wake. Nothing is delivered when the latch cannot be saved; a later seal retry can settle it.
+    /// aggregate wake. Nothing is delivered when the latch cannot be saved; a later seal retry can settle it. Once the
+    /// latch is durable, delivery is intentionally at-most-once: a crash after that flush but before the wake is accepted
+    /// (or before a keyed report's final delivery state is written) is not replayed after restart, so replay evidence can
+    /// remain recorded/ambiguous rather than proving delivery.
     /// </summary>
     private async Task<BatchSettlementResult> TrySettleBatchAsync(CollabBatchRecord batch, CancellationToken ct)
     {
         BatchEvaluation evaluation;
         string? wakeDeliveryId = null;
-        lock (_ledger.Gate)
-        {
-            evaluation = _ledger.EvaluateBatch(batch);
-            if (batch.Triggered || !evaluation.ShouldTrigger)
-            {
-                return new BatchSettlementResult(batch.Triggered, false, false, false, batch.WakeDeliveryId, evaluation);
-            }
-            wakeDeliveryId = _ledger.NextId("bwake");
-            batch.WakeDeliveryId = wakeDeliveryId;
-            _ledger.MarkBatchTriggered(batch, evaluation.Reason);
-        }
-
-        if (!_ledger.Flush())
+        using (await AcquireBatchOperationGateAsync(batch.CallerItemId, batch.BatchId, ct).ConfigureAwait(false))
         {
             lock (_ledger.Gate)
             {
-                batch.Triggered = false;
-                batch.TriggeredReason = null;
-                batch.State = CollabBatchState.Sealed;
-                batch.SettledAt = null;
-                batch.WakeDeliveryId = null;
-                _ledger.Touch(batch);
+                evaluation = _ledger.EvaluateBatch(batch);
+                if (batch.Triggered || !evaluation.ShouldTrigger)
+                {
+                    return new BatchSettlementResult(batch.Triggered, false, false, false, batch.WakeDeliveryId, evaluation);
+                }
+                wakeDeliveryId = _ledger.NextId("bwake");
+                batch.WakeDeliveryId = wakeDeliveryId;
+                _ledger.MarkBatchTriggered(batch, evaluation.Reason);
             }
-            return new BatchSettlementResult(false, false, false, true, null, evaluation with { ShouldTrigger = true });
+
+            if (!_ledger.Flush())
+            {
+                lock (_ledger.Gate)
+                {
+                    batch.Triggered = false;
+                    batch.TriggeredReason = null;
+                    batch.State = CollabBatchState.Sealed;
+                    batch.SettledAt = null;
+                    batch.WakeDeliveryId = null;
+                    _ledger.Touch(batch);
+                }
+                return new BatchSettlementResult(false, false, false, true, null, evaluation with { ShouldTrigger = true });
+            }
         }
 
         RaiseChangedForItems(CollabChangeKind.Topology, batch.CallerItemId);
@@ -6246,7 +6338,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 if (removedDeliveryIds.Count == 0) return;
             }
 
-            List<(string TaskId, long Seq, string? ThreadId)> settledTasks = [];
+            List<(string TaskId, long Seq, string? ThreadId, bool BatchMember)> settledTasks = [];
             var applyStructured = !clearStructured && structuredResult is not null;
             var structuredOutcome = applyStructured ? CollabResults.NormalizeReportOutcome(structuredResult!.Outcome) : null;
             var structuredSummary = applyStructured && !string.IsNullOrWhiteSpace(structuredResult!.Summary)
@@ -6302,9 +6394,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                                     && string.Equals(p.CallerItemId, task.CallerItemId, StringComparison.Ordinal)))?.DeliveryId;
                         task.ResultDeliveryId = string.IsNullOrWhiteSpace(taskAbortDeliveryId) ? null : taskAbortDeliveryId;
                     }
+                    var batchMember = _ledger.FindBatchForTask(task.TaskId) is not null;
                     _ledger.SetTaskStatus(task, newStatus, failed ? "Failed" : "Stopped", reason, effectiveAbortExitReason);
                     _ledger.RemovePendingByTaskId(targetItemId, task.TaskId, removedDeliveryIds);
-                    settledTasks.Add((task.TaskId, task.UpdatedSeq, task.ThreadId));
+                    settledTasks.Add((task.TaskId, task.UpdatedSeq, task.ThreadId, batchMember));
                     settledTaskIds.Add(task.TaskId);
                 }
 
@@ -6368,13 +6461,17 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     });
                     if (callerId is not null && callerId != "user")
                     {
-                        var matchingForThread = settledTasks
+                        var matchingSettled = settledTasks
                             .Where(t => string.Equals(t.ThreadId, threadId, StringComparison.Ordinal))
-                            .Select(t => (t.TaskId, t.Seq))
                             .ToList();
-                        var taskIds = matchingForThread.Select(t => t.TaskId).ToList();
-                        var awaiting = _ledger.Waiters.Any(w => !w.IsCancelled && w.CallerItemId == callerId && w.Matches(threadId, taskIds));
-                        notify.Add((callerId, threadId, thread.Title, thread.Hops, thread.MaxHops, awaiting, thread.UpdatedSeq, matchingForThread));
+                        var batchOwned = matchingSettled.Count > 0 && matchingSettled.All(t => t.BatchMember);
+                        if (!batchOwned)
+                        {
+                            var matchingForThread = matchingSettled.Select(t => (t.TaskId, t.Seq)).ToList();
+                            var taskIds = matchingForThread.Select(t => t.TaskId).ToList();
+                            var awaiting = _ledger.Waiters.Any(w => !w.IsCancelled && w.CallerItemId == callerId && w.Matches(threadId, taskIds));
+                            notify.Add((callerId, threadId, thread.Title, thread.Hops, thread.MaxHops, awaiting, thread.UpdatedSeq, matchingForThread));
+                        }
                     }
                 }
             }

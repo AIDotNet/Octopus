@@ -131,6 +131,8 @@ public readonly struct CollabToolArgs(JsonObject? args)
     /// <summary>True when the argument object explicitly carries <paramref name="key"/>, including a JSON null.</summary>
     public bool HasKey(string key) => args is not null && args.ContainsKey(key);
 
+    public bool IsNull(string key) => args is not null && args.ContainsKey(key) && args[key] is null;
+
     /// <summary>
     /// Reads a string argument while keeping omission distinct from a present value of another JSON type.
     /// <paramref name="present"/> is true for any explicit value; <paramref name="malformed"/> is true when that value
