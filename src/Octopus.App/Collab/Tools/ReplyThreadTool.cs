@@ -9,8 +9,9 @@ public sealed class ReplyThreadTool : ICollabTool
 
     public string Description =>
         "Reply explicitly to an active cross-session collaboration thread. Records the reply ('recorded': true) and reports wakeup delivery separately in 'delivery' "
-        + "('delivered', 'delivered_via_await', 'awaiting_mirror', 'failed', 'ambiguous', or 'skipped'). 'delivered' means the recipient accepted a wakeup prompt; 'delivered_via_await' means it was already "
+        + "('delivered', 'delivered_via_await', 'awaiting_mirror', 'failed', 'ambiguous', 'batched_pending_seal', 'queued_for_idle', or 'skipped'). 'delivered' means the recipient accepted a wakeup prompt; 'delivered_via_await' means it was already "
         + "blocked in await_events and received the reply inline; 'awaiting_mirror' means this host recorded the report for a parent on another computer and that computer reads it through the mirrored turn (no remote acknowledgment is implied); "
+        + "'batched_pending_seal' and 'queued_for_idle' mean an owning batch handles the wake; "
         + "'failed' means no wakeup prompt or mirror publication could be accepted; 'ambiguous' means delivery was recorded as in flight but its outcome was never confirmed and it was not resent; "
         + "'skipped' means no wakeup was attempted or policy disabled it. For a cross-host report, 'local_publication' is 'accepted', 'not_published', or 'unknown' when a crash or outcome-write failure left mirror publication unconfirmed. "
         + "'delivered_to' names the recipient whenever the reply reached it, through an accepted wakeup prompt or an active await_events waiter; otherwise "

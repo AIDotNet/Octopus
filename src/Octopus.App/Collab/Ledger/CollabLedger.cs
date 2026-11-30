@@ -328,6 +328,71 @@ internal sealed class CollabLedger : IDisposable
 
     public CollabBatchRecord? FindBatch(string batchId) => Batches.GetValueOrDefault(batchId);
 
+    /// <summary>The caller's own batch opened with <paramref name="key"/>; other callers' batches never match.</summary>
+    public CollabBatchRecord? FindBatchByOpenKey(string callerItemId, string key) =>
+        Batches.Values.FirstOrDefault(b =>
+            string.Equals(b.CallerItemId, callerItemId, StringComparison.Ordinal)
+            && string.Equals(b.OpenKey, key, StringComparison.Ordinal));
+
+    public CollabBatchRecord? FindBatchBySealKey(string callerItemId, string key) =>
+        Batches.Values.FirstOrDefault(b =>
+            string.Equals(b.CallerItemId, callerItemId, StringComparison.Ordinal)
+            && string.Equals(b.SealKey, key, StringComparison.Ordinal));
+
+    /// <summary>
+    /// Counts the members' latest task states and applies the join policy. Only a sealed batch can settle; the caller
+    /// decides what to persist and which single wake to send.
+    /// </summary>
+    public BatchEvaluation EvaluateBatch(CollabBatchRecord batch)
+    {
+        int settled = 0, failed = 0, running = 0, queued = 0, reported = 0, tentative = 0;
+        foreach (var member in batch.Members)
+        {
+            if (member.Reported) reported++;
+            if (member.TentativeReported) tentative++;
+            if (!Tasks.TryGetValue(member.TaskId, out var task))
+            {
+                failed++;
+                continue;
+            }
+            switch (task.Status)
+            {
+                case CollabTaskStatus.Completed:
+                    settled++;
+                    break;
+                case CollabTaskStatus.Failed:
+                case CollabTaskStatus.Cancelled:
+                    failed++;
+                    break;
+                case CollabTaskStatus.Queued:
+                    queued++;
+                    break;
+                default:
+                    running++;
+                    break;
+            }
+        }
+
+        var evaluation = new BatchEvaluation(
+            ShouldTrigger: false,
+            Reason: null,
+            Expected: batch.ExpectedMemberCount,
+            Settled: settled,
+            Failed: failed,
+            Running: running,
+            Queued: queued,
+            Reported: reported,
+            Tentative: tentative);
+        if (batch.State != CollabBatchState.Sealed) return evaluation;
+
+        var (trigger, reason) = batch.JoinPolicy switch
+        {
+            CollabBatchJoinPolicy.All => (evaluation.AllTerminal, "all_members_settled"),
+            _ => (false, null),
+        };
+        return evaluation with { ShouldTrigger = trigger, Reason = reason };
+    }
+
     /// <summary>Adds one delegated task to a batch. A task belongs to at most one batch.</summary>
     public bool AddBatchMember(CollabBatchRecord batch, CollabBatchMember member)
     {
@@ -394,6 +459,7 @@ internal sealed class CollabLedger : IDisposable
         EnsureSequenceCapacityLocked();
         batch.Triggered = true;
         batch.TriggeredReason = reason;
+        batch.State = CollabBatchState.Settled;
         batch.SettledAt = DateTimeOffset.UtcNow;
         Touch(batch);
     }
@@ -2281,6 +2347,8 @@ internal sealed class CollabLedger : IDisposable
                 || !IsOptionalBoolean(batch, "triggered")
                 || !IsOptionalString(batch, "triggered_reason", allowNull: true)
                 || !IsOptionalString(batch, "wake_delivery_id", allowNull: true)
+                || !IsOptionalString(batch, "open_key", allowNull: true)
+                || !IsOptionalString(batch, "seal_key", allowNull: true)
                 || !IsOptionalStringArray(batch, "notified_exceptions")
                 || !IsOptionalInt64(batch, "seq", allowNull: false)
                 || !HasSafeBatchRules(batch)
@@ -2478,7 +2546,7 @@ internal sealed class CollabLedger : IDisposable
         "batch_id", "caller", "title", "join_policy", "wake_policy", "state", "milestone_count",
         "milestone_ratio", "milestone_tasks", "milestone_stage", "exceptional_rules", "members",
         "expected_member_count", "created", "sealed", "settled", "triggered", "triggered_reason",
-        "wake_delivery_id", "notified_exceptions", "seq",
+        "wake_delivery_id", "open_key", "seal_key", "notified_exceptions", "seq",
     ];
 
     private static readonly HashSet<string> BatchMemberFields =
@@ -2746,6 +2814,8 @@ internal sealed class CollabLedger : IDisposable
                     Triggered = b.Triggered,
                     TriggeredReason = b.TriggeredReason,
                     WakeDeliveryId = b.WakeDeliveryId,
+                    OpenKey = b.OpenKey,
+                    SealKey = b.SealKey,
                     NotifiedExceptions = [.. b.NotifiedExceptions],
                     Seq = b.UpdatedSeq,
                 })],
@@ -2962,6 +3032,8 @@ internal sealed class CollabLedger : IDisposable
                 Triggered = b.Triggered,
                 TriggeredReason = b.TriggeredReason,
                 WakeDeliveryId = b.WakeDeliveryId,
+                OpenKey = b.OpenKey,
+                SealKey = b.SealKey,
                 NotifiedExceptions = [.. b.NotifiedExceptions ?? []],
                 UpdatedSeq = b.Seq,
             };

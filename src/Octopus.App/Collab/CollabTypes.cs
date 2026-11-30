@@ -293,7 +293,9 @@ public sealed record CollabDeliveryRequest(
     string? TaskId = null,
     string? DeliveryId = null,
     bool ExpectReply = false,
-    Func<bool>? ShouldCommit = null)
+    Func<bool>? ShouldCommit = null,
+    /// <summary>A terminal bridge rejects the prompt while its program is working instead of pasting into the turn.</summary>
+    bool RequireIdle = false)
 {
     public CollabTurnRef Turn => new(ThreadId, TaskId, DeliveryId);
 }

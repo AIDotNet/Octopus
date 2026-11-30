@@ -56,6 +56,11 @@ public sealed class DelegateTaskTool : ICollabTool
                 ["items"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("reply_correlation", "stop_reasons") },
                 ["description"] = "Optional guarantees a delegate on another computer must have. Checked against that host before any work starts; omitted means best effort, which older hosts still serve. 'reply_correlation': the mirror follows this delivery through the host's structured turn attribution instead of the prompt text. 'stop_reasons': the host sends a typed stop kind so a manual stop, an ordinary end and a lost agent stay distinct.",
             },
+            ["batch_id"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["description"] = "Optional: join an open batch you own (from batch_open). Its wake policy then decides when you hear about reports.",
+            },
         },
     };
 
@@ -87,6 +92,7 @@ public sealed class DelegateTaskTool : ICollabTool
             ProjectId = args.Str("project_id"),
             RemoteGuarantees = guarantees,
             Account = account,
+            BatchId = args.Str("batch_id"),
         }, ct);
     }
 }

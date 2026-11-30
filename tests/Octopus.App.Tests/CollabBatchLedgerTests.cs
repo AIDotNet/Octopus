@@ -69,6 +69,7 @@ public sealed class CollabBatchLedgerTests
         MilestoneStage = "review",
         MilestoneCount = 2,
         MilestoneRatio = 0.5,
+        OpenKey = "open-test",
     };
 
     private static CollabBatchMember NewMember(string taskId, string sessionId, string? stage = null) => new()
@@ -166,6 +167,8 @@ public sealed class CollabBatchLedgerTests
                   "created": "2026-11-29T11:00:00+00:00",
                   "sealed": "2026-11-29T11:05:00+00:00",
                   "triggered": false,
+                  "open_key": "open-v2",
+                  "seal_key": "seal-v2",
                   "seq": 20
                 }
               ]
@@ -183,6 +186,11 @@ public sealed class CollabBatchLedgerTests
         Assert.Equal(CollabBatchState.Sealed, batch.State);
         Assert.Equal(1, batch.ExpectedMemberCount);
         Assert.Equal(CollabBatchExceptionPolicy.WakeImmediately, batch.ExceptionalRules[CollabBatchExceptionKind.Error]);
+        Assert.Equal("open-v2", batch.OpenKey);
+        Assert.Equal("seal-v2", batch.SealKey);
+        Assert.Same(batch, ledger.FindBatchByOpenKey("owner-item", "open-v2"));
+        Assert.Same(batch, ledger.FindBatchBySealKey("owner-item", "seal-v2"));
+        Assert.Null(ledger.FindBatchByOpenKey("stranger", "open-v2"));
         var member = Assert.Single(batch.Members);
         Assert.Equal("task-v2", member.TaskId);
         Assert.Equal("worker-v2", member.SessionId);
@@ -207,6 +215,7 @@ public sealed class CollabBatchLedgerTests
             var batch = NewBatch();
             batchId = batch.BatchId;
             batch.ExceptionalRules[CollabBatchExceptionKind.Error] = CollabBatchExceptionPolicy.WakeImmediately;
+            batch.SealKey = "seal-test";
             var reported = NewMember("task_2_efgh", "worker-a");
             reported.Reported = true;
             reported.ReportStatus = "agreed";
@@ -238,6 +247,11 @@ public sealed class CollabBatchLedgerTests
             Assert.Equal(CollabBatchState.Sealed, batch.State);
             Assert.Equal(2, batch.ExpectedMemberCount);
             Assert.NotNull(batch.SealedAt);
+            Assert.Equal("open-test", batch.OpenKey);
+            Assert.Equal("seal-test", batch.SealKey);
+            Assert.Same(batch, reopened.FindBatchByOpenKey("parent-item", "open-test"));
+            Assert.Same(batch, reopened.FindBatchBySealKey("parent-item", "seal-test"));
+            Assert.Null(reopened.FindBatchByOpenKey("stranger", "open-test"));
             Assert.Equal(2, batch.Members.Count);
 
             var first = Assert.Single(batch.Members, m => m.TaskId == "task_2_efgh");
