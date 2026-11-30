@@ -133,6 +133,9 @@ internal sealed class CollabLedger : IDisposable
     private const int MaxInMemoryEvents = MaxPersistedEvents * 2;
     /// <summary>Writes use <see cref="CollabLedgerDocument.CurrentVersion"/>; the published v2 shape is imported.</summary>
     private const int MaxReadableVersion = 2;
+    private const string RestartInterruptionActivity = "Interrupted by restart";
+    private const string RestartInterruptionResult =
+        "Octopus restarted before this task finished; the delegate's turn was not resumed. Delegate it again if it is still needed.";
     private static readonly TimeSpan PersistRetention = TimeSpan.FromDays(14);
 
     private static readonly CollabLedgerJsonContext Json = new(new JsonSerializerOptions
@@ -460,6 +463,11 @@ internal sealed class CollabLedger : IDisposable
         EnsureSequenceCapacityLocked(allowSaturateInRestore: true);
         var wasFinished = task.IsFinished;
         task.Status = status;
+        if (wasFinished && !task.IsFinished)
+        {
+            // A reopened task is a new turn: the previous run's typed result must not leak into its projection.
+            ClearReportedResult(task, keepResultDeliveryId: false);
+        }
         // The retirement handoff must outlive the cancellation it triggers: a successor terminal link may still
         // accept work queued for the retired one. Only a transition back out of a terminal state ends the window.
         if (wasFinished && !task.IsFinished)
@@ -494,6 +502,21 @@ internal sealed class CollabLedger : IDisposable
             BumpTaskOwnershipEpoch(task.TaskId);
         }
         Touch(task);
+    }
+
+    /// <summary>
+    /// Drops the visible result of a completed/reported turn. Reopening clears the delivery too; answering a
+    /// <c>needs_input</c> question keeps it as the anchor for the still-running turn.
+    /// </summary>
+    public void ClearReportedResult(CollabTaskRecord task, bool keepResultDeliveryId)
+    {
+        task.Outcome = null;
+        task.ExitReason = null;
+        task.ReportedSummary = null;
+        task.ResultSummary = null;
+        task.Artifacts.Clear();
+        task.ModifiedFiles.Clear();
+        if (!keepResultDeliveryId) task.ResultDeliveryId = null;
     }
 
     public void SetParentTask(string childTaskId, string parentTaskId)
@@ -622,8 +645,11 @@ internal sealed class CollabLedger : IDisposable
         _terminalCallerRetiredLinkByTask[taskId] = retiredCallerLinkId ?? string.Empty;
     }
 
-    public bool CanReopenFromCallerTerminalRetirement(string taskId, string? callerTerminalLinkId) =>
+    public bool CanReopenFromCallerTerminalRetirement(string taskId, string? callerTerminalLinkId, string? callerItemId = null) =>
         !string.IsNullOrWhiteSpace(taskId)
+        && (callerItemId is null
+            || (Tasks.TryGetValue(taskId, out var task)
+                && string.Equals(task.CallerItemId, callerItemId, StringComparison.Ordinal)))
         && !string.IsNullOrWhiteSpace(callerTerminalLinkId)
         && _terminalCallerRetiredLinkByTask.TryGetValue(taskId, out var retiredLinkId)
         && !string.Equals(retiredLinkId, callerTerminalLinkId, StringComparison.Ordinal);
@@ -1319,6 +1345,55 @@ internal sealed class CollabLedger : IDisposable
             idx = list.FindIndex(p => !p.SettledExplicitly && string.Equals(p.ThreadId, threadId, StringComparison.Ordinal));
         }
         return idx >= 0 ? list[idx] : null;
+    }
+
+    /// <summary>The exact open delivery on this thread, or null. Unlike the settlement fallback, it never substitutes another turn.</summary>
+    public PendingExpectation? FindPendingByDelivery(string targetItemId, string threadId, string deliveryId)
+    {
+        if (string.IsNullOrWhiteSpace(deliveryId) || !Pending.TryGetValue(targetItemId, out var list)) return null;
+        return list.FirstOrDefault(p =>
+            !p.SettledExplicitly
+            && string.Equals(p.DeliveryId, deliveryId, StringComparison.Ordinal)
+            && string.Equals(p.ThreadId, threadId, StringComparison.Ordinal));
+    }
+
+    /// <summary>A delivery already settled by an intermediate report, kept only for same-turn routing.</summary>
+    public PendingExpectation? FindSettledPendingByDelivery(string targetItemId, string threadId, string deliveryId)
+    {
+        if (string.IsNullOrWhiteSpace(deliveryId) || !Pending.TryGetValue(targetItemId, out var list)) return null;
+        return list.FirstOrDefault(p =>
+            p.SettledExplicitly
+            && string.Equals(p.DeliveryId, deliveryId, StringComparison.Ordinal)
+            && string.Equals(p.ThreadId, threadId, StringComparison.Ordinal));
+    }
+
+    /// <summary>A task-backed pending first, then a thread-only follow-up from the same caller on this thread.</summary>
+    public PendingExpectation? FindPendingForTaskOrCaller(string targetItemId, string threadId, string? taskId, string? callerItemId)
+    {
+        if (!Pending.TryGetValue(targetItemId, out var list)) return null;
+        var taskPending = list.FirstOrDefault(p =>
+            !p.SettledExplicitly
+            && string.Equals(p.ThreadId, threadId, StringComparison.Ordinal)
+            && !string.IsNullOrWhiteSpace(taskId)
+            && string.Equals(p.TaskId, taskId, StringComparison.Ordinal));
+        if (taskPending is not null) return taskPending;
+        return list.FirstOrDefault(p =>
+            !p.SettledExplicitly
+            && string.Equals(p.ThreadId, threadId, StringComparison.Ordinal)
+            && string.IsNullOrWhiteSpace(p.TaskId)
+            && !string.IsNullOrWhiteSpace(callerItemId)
+            && string.Equals(p.CallerItemId, callerItemId, StringComparison.Ordinal));
+    }
+
+    /// <summary>An unsettled pending whose task is one of the running tasks on this thread.</summary>
+    public PendingExpectation? FindPendingForRunningTasks(string targetItemId, string threadId, IReadOnlySet<string> taskIds)
+    {
+        if (taskIds.Count == 0 || !Pending.TryGetValue(targetItemId, out var list)) return null;
+        return list.FirstOrDefault(p =>
+            !p.SettledExplicitly
+            && string.Equals(p.ThreadId, threadId, StringComparison.Ordinal)
+            && p.TaskId is { Length: > 0 } tid
+            && taskIds.Contains(tid));
     }
 
     public PendingExpectation? MarkPendingDeferred(string targetItemId, string? threadId, string? taskId, string? deliveryId = null)
@@ -2108,6 +2183,13 @@ internal sealed class CollabLedger : IDisposable
                 Status = t.Status.ToString(),
                 Activity = t.LatestActivity,
                 Result = t.ResultSummary,
+                ReportedSummary = t.ReportedSummary,
+                DeliveryId = t.DeliveryId,
+                ResultDeliveryId = t.ResultDeliveryId,
+                Outcome = t.Outcome,
+                ExitReason = t.ExitReason,
+                Artifacts = t.Artifacts.Count > 0 ? [.. t.Artifacts] : null,
+                ModifiedFiles = t.ModifiedFiles.Count > 0 ? [.. t.ModifiedFiles] : null,
                 Created = t.CreatedAt,
                 Completed = t.CompletedAt,
                 Seq = t.UpdatedSeq,
@@ -2134,6 +2216,12 @@ internal sealed class CollabLedger : IDisposable
                     Round = m.Round,
                     Text = m.Text,
                     Status = m.Status,
+                    Outcome = m.Outcome,
+                    Summary = m.Summary,
+                    Artifacts = m.Artifacts.Count > 0 ? [.. m.Artifacts] : null,
+                    ModifiedFiles = m.ModifiedFiles.Count > 0 ? [.. m.ModifiedFiles] : null,
+                    DeliveryId = m.DeliveryId,
+                    ExitReason = m.ExitReason,
                     User = m.IsUserInterjection,
                     At = m.Timestamp,
                 })],
@@ -2212,6 +2300,13 @@ internal sealed class CollabLedger : IDisposable
                 Status = Enum.TryParse<CollabTaskStatus>(t.Status, out var status) ? status : CollabTaskStatus.Cancelled,
                 LatestActivity = t.Activity,
                 ResultSummary = t.Result,
+                ReportedSummary = ImportReportedSummary(doc, t),
+                DeliveryId = t.DeliveryId,
+                ResultDeliveryId = t.ResultDeliveryId,
+                Outcome = t.Outcome,
+                ExitReason = t.ExitReason,
+                Artifacts = t.Artifacts is { Count: > 0 } ta ? [.. ta] : [],
+                ModifiedFiles = t.ModifiedFiles is { Count: > 0 } tm ? [.. tm] : [],
                 CreatedAt = t.Created ?? DateTimeOffset.UtcNow,
                 CompletedAt = t.Completed,
                 UpdatedSeq = t.Seq,
@@ -2219,8 +2314,7 @@ internal sealed class CollabLedger : IDisposable
             Tasks[task.TaskId] = task;
             if (!task.IsFinished)
             {
-                SetTaskStatus(task, CollabTaskStatus.Cancelled, "Interrupted by restart",
-                    "Octopus restarted before this task finished; the delegate's turn was not resumed. Delegate it again if it is still needed.");
+                SetTaskStatus(task, CollabTaskStatus.Cancelled, RestartInterruptionActivity, RestartInterruptionResult);
             }
         }
 
@@ -2250,6 +2344,12 @@ internal sealed class CollabLedger : IDisposable
                     Round = m.Round,
                     Text = m.Text,
                     Status = m.Status ?? "continue",
+                    Outcome = m.Outcome,
+                    Summary = m.Summary,
+                    Artifacts = m.Artifacts is { Count: > 0 } ma ? [.. ma] : [],
+                    ModifiedFiles = m.ModifiedFiles is { Count: > 0 } mm ? [.. mm] : [],
+                    DeliveryId = m.DeliveryId,
+                    ExitReason = m.ExitReason,
                     IsUserInterjection = m.User,
                     Timestamp = m.At ?? DateTimeOffset.UtcNow,
                 })],
@@ -2335,6 +2435,52 @@ internal sealed class CollabLedger : IDisposable
 
         // A crash between "dispatching" being written and the bridge confirming it is not evidence of delivery.
         // Restore marks it ambiguous so a later retry never silently turns it into a second prompt.
+    }
+
+    /// <summary>
+    /// Older ledgers have no <c>reported_summary</c>. Recover it only from an attributable report, before restart
+    /// cancellation replaces the legacy result text. A report message is preferred; when it has aged out of the
+    /// persisted tail, the task's own result is used only if the task already names a report delivery and outcome.
+    /// Tasks without an attributable report, and files whose result was already overwritten by restart, stay null.
+    /// </summary>
+    private static string? ImportReportedSummary(CollabLedgerDocument doc, CollabTaskDocument task)
+    {
+        if (!string.IsNullOrWhiteSpace(task.ReportedSummary)) return task.ReportedSummary;
+        if (string.IsNullOrWhiteSpace(task.ResultDeliveryId)
+            || string.IsNullOrWhiteSpace(task.ThreadId)
+            || string.IsNullOrWhiteSpace(task.Target)
+            || string.IsNullOrWhiteSpace(task.Outcome))
+        {
+            return null;
+        }
+        var thread = doc.Threads.FirstOrDefault(th => string.Equals(th.ThreadId, task.ThreadId, StringComparison.Ordinal));
+        if (thread is not null)
+        {
+            for (var i = thread.Messages.Count - 1; i >= 0; i--)
+            {
+                var message = thread.Messages[i];
+                if (string.Equals(message.DeliveryId, task.ResultDeliveryId, StringComparison.Ordinal)
+                    && string.Equals(message.From, task.Target, StringComparison.Ordinal)
+                    && string.Equals(message.Outcome, task.Outcome, StringComparison.Ordinal)
+                    && !string.IsNullOrWhiteSpace(message.Summary))
+                {
+                    return message.Summary;
+                }
+            }
+        }
+        // The 40-message persist tail can drop the report message. The task's result is still the authored report
+        // summary when the record was not already overwritten by a lifecycle transition. A real interruption leaves
+        // a cancelled task with interruption activity and the diagnostic result; authored text may quote the same
+        // diagnostic while the task is still running and attributable.
+        if (string.IsNullOrWhiteSpace(task.Result)
+            || (Enum.TryParse<CollabTaskStatus>(task.Status, ignoreCase: true, out var parsedStatus)
+                && parsedStatus == CollabTaskStatus.Cancelled)
+            || string.Equals(task.Activity, RestartInterruptionActivity, StringComparison.Ordinal)
+            || task.Activity is "Cancelled" or "Stopped" or "Failed")
+        {
+            return null;
+        }
+        return task.Result;
     }
 
     public void Dispose()

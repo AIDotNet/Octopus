@@ -639,6 +639,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     bool ICollabSessionBridge.TracksActiveTurn => true;
     bool ICollabSessionBridge.HasActiveTurn => Volatile.Read(ref _isTurnActive);
     CollabTurnRef? ICollabSessionBridge.ActiveCollabTurn => Volatile.Read(ref _isTurnActive) ? Volatile.Read(ref _activeCollabTurn) : null;
+    bool ICollabSessionBridge.TracksActiveDelivery => true;
+    string? ICollabSessionBridge.ActiveTurnDeliveryId =>
+        Volatile.Read(ref _isTurnActive) && Volatile.Read(ref _activeCollabTurn) is { } active
+            ? active.DeliveryId
+            : null;
     bool ICollabSessionBridge.SupportsExactDeliveryWithdrawal => true;
 
     void ICollabSessionBridge.NotifyDeferredTurnReady(CollabTurnRef turn) => SetUi(() =>

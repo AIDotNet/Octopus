@@ -38,6 +38,13 @@ internal sealed class CollabTaskDocument
     [JsonPropertyName("status")] public string? Status { get; set; }
     [JsonPropertyName("activity")] public string? Activity { get; set; }
     [JsonPropertyName("result")] public string? Result { get; set; }
+    [JsonPropertyName("reported_summary")] public string? ReportedSummary { get; set; }
+    [JsonPropertyName("delivery_id")] public string? DeliveryId { get; set; }
+    [JsonPropertyName("result_delivery_id")] public string? ResultDeliveryId { get; set; }
+    [JsonPropertyName("outcome")] public string? Outcome { get; set; }
+    [JsonPropertyName("exit_reason")] public string? ExitReason { get; set; }
+    [JsonPropertyName("artifacts")] public List<string>? Artifacts { get; set; }
+    [JsonPropertyName("modified_files")] public List<string>? ModifiedFiles { get; set; }
     [JsonPropertyName("created")] public DateTimeOffset? Created { get; set; }
     [JsonPropertyName("completed")] public DateTimeOffset? Completed { get; set; }
     [JsonPropertyName("seq")] public long Seq { get; set; }
@@ -68,6 +75,12 @@ internal sealed class CollabMessageDocument
     [JsonPropertyName("round")] public int Round { get; set; }
     [JsonPropertyName("text")] public string Text { get; set; } = "";
     [JsonPropertyName("status")] public string? Status { get; set; }
+    [JsonPropertyName("outcome")] public string? Outcome { get; set; }
+    [JsonPropertyName("summary")] public string? Summary { get; set; }
+    [JsonPropertyName("artifacts")] public List<string>? Artifacts { get; set; }
+    [JsonPropertyName("modified_files")] public List<string>? ModifiedFiles { get; set; }
+    [JsonPropertyName("delivery_id")] public string? DeliveryId { get; set; }
+    [JsonPropertyName("exit_reason")] public string? ExitReason { get; set; }
     [JsonPropertyName("user")] public bool User { get; set; }
     [JsonPropertyName("at")] public DateTimeOffset? At { get; set; }
 }
