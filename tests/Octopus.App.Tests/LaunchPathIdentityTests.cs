@@ -75,6 +75,31 @@ public sealed class LaunchPathIdentityTests
     }
 
     [Fact]
+    public void Windows_root_relative_values_use_one_drive_separator()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        Assert.Equal(@"D:\accounts\work", LaunchPathIdentity.Resolve(@"\accounts\work", @"D:\workspace"));
+        Assert.Equal(@"D:\accounts\work", LaunchPathIdentity.Resolve(@"/accounts/work", @"D:\workspace"));
+        Assert.True(LaunchPathIdentity.Same(@"\accounts\work", @"D:\accounts\work", @"D:\workspace"));
+        Assert.True(LaunchPathIdentity.Same(@"/accounts/work", @"D:\accounts\work", @"D:\workspace"));
+    }
+
+    [Fact]
+    public void TryDrive_returns_the_drive_without_a_separator()
+    {
+        // Assert against the actual helper: it returns "D:", so the root construction must add exactly one separator.
+        var method = typeof(LaunchPathIdentity).GetMethod(
+            "TryDrive",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        object[] arguments = [@"D:\child", ""];
+        Assert.True((bool)method.Invoke(null, arguments)!);
+        Assert.Equal("D:", arguments[1]);
+    }
+
+    [Fact]
     public void Raw_child_markers_match_the_resolved_identity()
     {
         var root = Directory.CreateTempSubdirectory("octopus-path-oracle-").FullName;
@@ -93,6 +118,10 @@ public sealed class LaunchPathIdentityTests
             Marker(Path.Combine(parent, "relative"), "parent-relative");
             Marker(Path.Combine(childOne, "relative"), "child-one-relative");
             Marker(Path.Combine(childTwo, "relative"), "child-two-relative");
+            foreach (var (child, label) in new[] { (childOne, "child-one"), (childTwo, "child-two") })
+            {
+                Marker(Path.Combine(child, "nominal"), label + "-nominal");
+            }
 
             var inputs = new List<string> { "relative", Path.Combine(childOne, "relative") };
             if (!OperatingSystem.IsWindows())
@@ -111,6 +140,26 @@ public sealed class LaunchPathIdentityTests
             {
                 drive = Path.GetPathRoot(childOne)![..2];
                 inputs.Add(drive + "relative");
+
+                // Both separator spellings of a drive-root-relative value resolve under the child's current drive,
+                // not the parent cwd.
+                inputs.Add(childOne[2..] + "\\relative");
+                inputs.Add(childOne[2..].Replace('\\', '/') + "/relative");
+
+                // Ordinary NTFS spelling normalizes trailing spaces/dots to the same nominal directory.
+                inputs.Add("nominal ");
+                inputs.Add("nominal.");
+
+                // Extended-length names opt out; distinct markers prove they stay literal.
+                var extended = @"\\?\" + Path.Combine(childOne, "extended");
+                var extendedSpaced = extended + " ";
+                var extendedDotted = extended + ".";
+                Directory.CreateDirectory(extendedSpaced);
+                Directory.CreateDirectory(extendedDotted);
+                File.WriteAllText(extendedSpaced + "\\marker", "extended-space");
+                File.WriteAllText(extendedDotted + "\\marker", "extended-dot");
+                inputs.Add(extendedSpaced);
+                inputs.Add(extendedDotted);
             }
 
             // The parent's current directory used to leak into drive-relative resolution. Predict with the parent
@@ -133,7 +182,7 @@ public sealed class LaunchPathIdentityTests
                 Environment.CurrentDirectory = previous;
             }
 
-            var script = WriteProbe(root);
+            var script = OperatingSystem.IsWindows() ? "" : WriteProbe(root);
             foreach (var child in new[] { childOne, childTwo })
             {
                 foreach (var input in inputs)
@@ -163,22 +212,19 @@ public sealed class LaunchPathIdentityTests
 
     private static string WriteProbe(string root)
     {
-        if (OperatingSystem.IsWindows())
-        {
-            var script = Path.Combine(root, "probe.cmd");
-            File.WriteAllText(script, "@type \"%~1\"\r\n");
-            return script;
-        }
         var shell = Path.Combine(root, "probe.sh");
         File.WriteAllText(shell, "#!/bin/sh\n/bin/cat \"$1\"\n");
-        File.SetUnixFileMode(shell, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(shell, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
         return shell;
     }
 
     private static string RunProbe(string script, string workingDirectory, string input, bool windows)
     {
         var separator = windows ? "\\" : "/";
-        var psi = new System.Diagnostics.ProcessStartInfo(windows ? "cmd.exe" : "/bin/sh")
+        var psi = new System.Diagnostics.ProcessStartInfo(windows ? "powershell.exe" : "/bin/sh")
         {
             WorkingDirectory = workingDirectory,
             RedirectStandardOutput = true,
@@ -187,15 +233,18 @@ public sealed class LaunchPathIdentityTests
         };
         if (windows)
         {
-            psi.ArgumentList.Add("/d");
-            psi.ArgumentList.Add("/c");
-            psi.ArgumentList.Add(script);
+            // PowerShell's .NET file API accepts extended (\\?\) paths, unlike cmd's type.
+            psi.Environment["OCTOPUS_PATH_ORACLE_MARKER"] = input + separator + "marker";
+            psi.ArgumentList.Add("-NoProfile");
+            psi.ArgumentList.Add("-NonInteractive");
+            psi.ArgumentList.Add("-Command");
+            psi.ArgumentList.Add("[Console]::Out.Write([IO.File]::ReadAllText($env:OCTOPUS_PATH_ORACLE_MARKER))");
         }
         else
         {
             psi.ArgumentList.Add(script);
+            psi.ArgumentList.Add(input + separator + "marker");
         }
-        psi.ArgumentList.Add(input + separator + "marker");
         using var process = System.Diagnostics.Process.Start(psi)!;
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();

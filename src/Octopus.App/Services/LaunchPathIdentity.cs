@@ -64,7 +64,8 @@ public static class LaunchPathIdentity
             {
                 return false;
             }
-            path = Path.Combine(childDrive + ":\\", value.TrimStart('\\', '/'));
+            // TryDrive returns the drive including its colon ("D:"); append only the separator so the root is D:\.
+            path = Path.Combine(childDrive + Path.DirectorySeparatorChar, value.TrimStart('\\', '/'));
         }
         else
         {
