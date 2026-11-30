@@ -433,6 +433,8 @@ public sealed class AcpPromptAttachment
     public string? Base64Data { get; set; }
     /// <summary>Optional inline text payload used when emitting ACP <c>type: "resource"</c> embedded context blocks.</summary>
     public string? TextContent { get; set; }
+    /// <summary>Draft context traveling with an external image until the desktop composer sends it.</summary>
+    public string? ExternalCaptureContext { get; set; }
     public AcpContentAnnotations? Annotations { get; set; }
 }
 

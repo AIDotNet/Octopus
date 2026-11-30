@@ -172,6 +172,19 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         }
     }
 
+    public bool SupportsExternalCaptures => ExternalCaptureDraftReceiver.IsSupported;
+
+    public bool AcceptExternalCaptures
+    {
+        get => _settings.Current.AcceptExternalCaptures;
+        set
+        {
+            if (value == AcceptExternalCaptures) return;
+            _settings.Update(s => s.AcceptExternalCaptures = value);
+            OnPropertyChanged();
+        }
+    }
+
     public bool LaunchAtLogin
     {
         get => _settings.Current.Startup.LaunchAtLogin;
@@ -496,6 +509,7 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(Language));
         OnPropertyChanged(nameof(LaunchAtLogin));
+        OnPropertyChanged(nameof(AcceptExternalCaptures));
         OnPropertyChanged(nameof(RestoreItemsOnStartup));
         OnPropertyChanged(nameof(ResumeAgentsOnRestart));
         OnPropertyChanged(nameof(TrayEnabled));

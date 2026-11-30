@@ -26,6 +26,9 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         DataTemplates.AddRange(TimelineView.DataTemplates);
         ComposerInput.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnTabKeyDown, RoutingStrategies.Tunnel);
+        AddHandler(PointerPressedEvent, (_, _) => RememberExternalCaptureTarget(), RoutingStrategies.Tunnel,
+            handledEventsToo: true);
+        GotFocus += (_, _) => RememberExternalCaptureTarget();
         ModelSearchBox.AddHandler(KeyDownEvent, OnModelSearchKeyDown, RoutingStrategies.Tunnel);
         ModelPickerPopover.PropertyChanged += OnModelPopoverPropertyChanged;
         TimelineView.LinkOpenRequested += OnTimelineLinkOpenRequested;
@@ -227,9 +230,18 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         }
     }
 
+    private void RememberExternalCaptureTarget()
+    {
+        if (_isAttached && _isHostVisible && IsEffectivelyVisible && _model is { } model)
+        {
+            ExternalCaptureDraftReceiver.Remember(model);
+        }
+    }
+
     private void PinAndScrollToBottomOnEntry()
     {
         if (_model is null) return;
+        RememberExternalCaptureTarget();
         _model.IsPinnedToBottom = true;
         TimelineView.QueueScrollToBottom(force: true);
     }
@@ -436,6 +448,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         }
         if (effectivelyVisible)
         {
+            RememberExternalCaptureTarget();
             _model?.EnsureStarted();
             if (_model?.IsPinnedToBottom == true)
             {

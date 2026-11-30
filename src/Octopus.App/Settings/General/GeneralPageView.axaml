@@ -33,6 +33,12 @@
                              settings:SettingHelp.Tip="{l:AppLangResource SettingsResumeAgentsHint}">
                 <arc:Switch x:Name="ResumeAgentsSwitch" IsChecked="{Binding ResumeAgentsOnRestart, Mode=TwoWay}" IsEnabled="{Binding RestoreItemsOnStartup}" />
             </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsAcceptExternalCaptures}"
+                             IsVisible="{Binding SupportsExternalCaptures}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsAcceptExternalCapturesHint}">
+                <arc:Switch IsChecked="{Binding AcceptExternalCaptures, Mode=TwoWay}"
+                            AutomationProperties.Name="{l:AppLangResource SettingsAcceptExternalCaptures}" />
+            </arc:SettingsRow>
             <arc:SettingsRow Header="{l:AppLangResource SettingsTrayShow}"
                              settings:SettingHelp.Tip="{l:AppLangResource SettingsTrayShowHint}">
                 <arc:Switch x:Name="TrayEnabledSwitch" IsChecked="{Binding TrayEnabled, Mode=TwoWay}" />

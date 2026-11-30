@@ -209,6 +209,14 @@ public static class SettingsSearchCatalog
             "Restore projects, terminals, and optionally resume agent sessions when Octopus restarts.",
             "restore resume startup restart session tab 恢复 重启 会话",
             "Restore items on startup", "启动时恢复", "Resume agents on restart"),
+        .. (OperatingSystem.IsMacOS() ? new[]
+        {
+            Option("general.external-captures", "general", "通用", "General",
+                "接收外部截图", "Accept external captures",
+                "允许截图工具把图片和上下文放入对话草稿。",
+                "Allow screenshot tools to add images and context to a chat draft.",
+                "screenshot capture 截图 草稿", "接收外部截图", "Accept external captures"),
+        } : []),
         Option("general.tray", "general", "通用", "General",
             "系统托盘与关闭窗口行为", "System Tray & Close Window Action",
             "控制是否在系统托盘显示图标，以及点击窗口关闭按钮时最小化到托盘还是退出应用。",

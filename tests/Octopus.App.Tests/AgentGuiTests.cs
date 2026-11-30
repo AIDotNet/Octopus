@@ -712,6 +712,58 @@ public class AgentGuiTests
     }
 
     [AvaloniaFact]
+    public async Task External_capture_removal_and_send_keep_the_image_and_context_together()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-external-capture-").FullName;
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+        AppHost.Get<ISettingsStore>().Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+
+        var project = AppHost.Get<IProjectService>().AddProject(tempDir, "external-capture");
+        var item = AppHost.Get<IItemOpener>().OpenAgent("opencode")!;
+        var registry = AppHost.Get<ITabContentRegistry>();
+        var view = Assert.IsType<AgentGuiTabView>(registry.GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 920, Height = 640, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready);
+            var session = factory.Created.Last();
+            vm.InputText = "Draft before capture";
+            vm.AddAttachment(new AcpPromptAttachment { DisplayName = "notes.txt" });
+            var first = vm.TryAddExternalCapture(new("Test Tool", "Remove this private text", ExternalCaptureTests.Png, false));
+            Assert.NotNull(first);
+            Assert.True(first.IsExternalCapture);
+            Assert.Equal("Test Tool", first.Label);
+            Assert.Equal("Draft before capture", vm.InputText);
+            Assert.Empty(session.SentPrompts);
+
+            first.RemoveChipCommand!.Execute(null);
+            Assert.Equal("notes.txt", Assert.Single(vm.Attachments).Label);
+
+            const string context = "Source window\nPage URL: https://example.test\nFull OCR text";
+            var second = vm.TryAddExternalCapture(new("Test Tool", context, ExternalCaptureTests.Png, true));
+            Assert.NotNull(second);
+            await vm.SendPromptAsync();
+
+            var sent = Assert.Single(session.SentPrompts);
+            Assert.Equal("Draft before capture\n\n" + context, sent.Text);
+            Assert.Contains(sent.Attachments!, attachment => attachment.DisplayName == "notes.txt");
+            var image = Assert.Single(sent.Attachments!, attachment => attachment.Kind == "image");
+            Assert.Equal("image/png", image.MimeType);
+            Assert.Equal(ExternalCaptureTests.Png, Convert.FromBase64String(image.Base64Data!));
+            Assert.Empty(vm.Attachments);
+        }
+        finally
+        {
+            await vm.CloseAsync();
+            vm.Dispose();
+            window.Close();
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Compact_gui_supports_history_picker_navigation_smart_scroll_queuing_and_image_gating()
     {
         var tempDir = Directory.CreateTempSubdirectory("octopus-acp-ux-").FullName;

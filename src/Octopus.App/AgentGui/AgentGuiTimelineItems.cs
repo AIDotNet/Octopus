@@ -10,6 +10,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Acp.Protocol;
 using Octopus.App.Common;
+using Octopus.App.Files.Images;
 using Octopus.App.Localization;
 using Octopus.App.Plugins;
 using Octopus.App.Services;
@@ -264,6 +265,21 @@ public sealed class AttachmentChipViewModel
     }
 
     public AcpPromptAttachment Attachment { get; }
+    public bool IsExternalCapture => Attachment.ExternalCaptureContext is not null;
+    private Bitmap? _externalCaptureThumbnail;
+    public Bitmap? ExternalCaptureThumbnail
+    {
+        get
+        {
+            if (!IsExternalCapture || Attachment.Base64Data is not { } data) return null;
+            if (_externalCaptureThumbnail is not null) return _externalCaptureThumbnail;
+            var bytes = Convert.FromBase64String(data);
+            if (ImageProbe.TryRead(bytes) is not { Format: ImageFormat.Png } info) return null;
+            using var stream = new MemoryStream(bytes, writable: false);
+            return _externalCaptureThumbnail = ImageDecoders.DecodeStill(stream, info, maxSide: 320);
+        }
+    }
+
     public string Label
     {
         get
@@ -272,6 +288,7 @@ public sealed class AttachmentChipViewModel
                 ? Attachment.Path
                 : Attachment.DisplayName;
             if (string.IsNullOrWhiteSpace(raw)) return "";
+            if (IsExternalCapture) return raw;
             if (Attachment.Kind is "file" or "folder" or "image" && Path.IsPathRooted(raw))
             {
                 var trimmed = Path.TrimEndingDirectorySeparator(raw);

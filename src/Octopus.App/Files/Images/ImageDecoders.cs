@@ -101,9 +101,9 @@ public static class ImageDecoders
     /// A still picture, decoded straight to <see cref="MaxStillSide"/> when it is bigger than that (never decoded at full
     /// size first), otherwise as it is.
     /// </summary>
-    public static Bitmap DecodeStill(Stream stream, ImageInfo info)
+    public static Bitmap DecodeStill(Stream stream, ImageInfo info, int maxSide = MaxStillSide)
     {
-        var target = Fit(info.Width, info.Height, MaxStillSide);
+        var target = Fit(info.Width, info.Height, maxSide);
         if (target.Width == info.Width && target.Height == info.Height) return new Bitmap(stream);
         return info.Width >= info.Height
             ? Bitmap.DecodeToWidth(stream, target.Width, BitmapInterpolationMode.HighQuality)

@@ -513,6 +513,9 @@
     <unit id="TrayWaiting"><segment><source>Octopus · {0} waiting for you</source><target state="translated">Octopus · {0} 个智能体在等你</target></segment></unit>
     <unit id="TrayShow"><segment><source>Show Octopus</source><target state="translated">显示 Octopus</target></segment></unit>
     <unit id="TrayQuit"><segment><source>Quit Octopus</source><target state="translated">退出 Octopus</target></segment></unit>
+    <unit id="SettingsAcceptExternalCaptures"><segment><source>Accept external captures</source><target state="translated">接收外部截图</target></segment></unit>
+    <unit id="SettingsAcceptExternalCapturesHint"><segment><source>Allow screenshot tools running under your account to add an image and context to a chat draft. You still choose when to send it.</source><target state="translated">允许以当前账号运行的截图工具把图片和上下文放入对话草稿。由你决定何时发送。</target></segment></unit>
+    <unit id="RemoveExternalCapture"><segment><source>Remove capture and context</source><target state="translated">移除截图和上下文</target></segment></unit>
     <unit id="SettingsLaunchAtLogin"><segment><source>Launch at login</source><target state="translated">开机自启动</target></segment></unit>
     <unit id="SettingsLaunchAtLoginHint"><segment><source>Automatically start Octopus when you sign in to your computer.</source><target state="translated">登录系统后自动启动 Octopus。</target></segment></unit>
     <unit id="SettingsRestoreAgents"><segment><source>Restore agents on startup</source><target state="translated">启动时恢复智能体</target></segment></unit>

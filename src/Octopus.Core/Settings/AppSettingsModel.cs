@@ -18,6 +18,7 @@ public sealed class AppSettingsModel
     public UpdateSettings Updates { get; set; } = new();
     public TraySettings Tray { get; set; } = new();
     public StartupSettings Startup { get; set; } = new();
+    public bool AcceptExternalCaptures { get; set; }
     public RemoteSettings Remote { get; set; } = new();
     public WorkspaceSettings Workspaces { get; set; } = new();
     public WorkspaceCleanupSettings WorkspaceCleanup { get; set; } = new();

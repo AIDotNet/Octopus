@@ -665,7 +665,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         IsDirectRelayMode ? AppLangResourceKind.CollabRouteDirectRelay : AppLangResourceKind.CollabRouteOrchestrate);
 
     [RelayCommand]
-    private void ToggleRouteMode() => IsDirectRelayMode = !IsDirectRelayMode;
+    private void ToggleRouteMode()
+    {
+        if (!Attachments.Any(chip => chip.IsExternalCapture)) IsDirectRelayMode = !IsDirectRelayMode;
+    }
 
     // ICollabSessionBridge implementation
     string ICollabSessionBridge.ItemId => _item.Id;
@@ -2388,7 +2391,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         // Direct relay mode: send straight to every @-mentioned existing session (one shared thread) without burning a
         // turn here.
         var directTargets = captured.Attachments.Where(a => a.Kind == "session").Select(a => a.Path).Distinct(StringComparer.Ordinal).ToList();
-        if (IsDirectRelayMode && _collab is not null && directTargets.Count > 0)
+        if (IsDirectRelayMode && _collab is not null && directTargets.Count > 0
+            && !captured.Attachments.Any(attachment => attachment.ExternalCaptureContext is not null))
         {
             if (captured.CollabTurn is { HasIdentity: true } relayedDraft)
             {
@@ -2838,6 +2842,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 var refs = collabMentions.Select(a => new CollabMentionReference(a.Kind, a.Path, a.DisplayName, a.MimeType)).ToList();
                 promptToSend = text + _collab.FormatMentionContextBlock(_item.Id, refs);
                 acpAttachments = attached.Where(a => a.Kind is not ("session" or "agent")).ToList();
+            }
+            foreach (var attachment in acpAttachments)
+            {
+                if (attachment.ExternalCaptureContext is not { } context) continue;
+                promptToSend = promptToSend.Length == 0 ? context : promptToSend + "\n\n" + context;
             }
             var pluginMentions = acpAttachments.Where(a => a.Kind == "plugin").ToList();
             if (pluginMentions.Count > 0 && _pluginAgents is not null)
@@ -3687,6 +3696,34 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         return true;
     }
 
+    internal bool CanReceiveExternalCapture => !_disposed && Composer.SupportsImageAttachments
+        && _projects.FindItem(_item.Id) is { TabClosed: false };
+
+    internal AttachmentChipViewModel? TryAddExternalCapture(ExternalCapture capture)
+    {
+        if (!CanReceiveExternalCapture) return null;
+        var attachedBytes = Attachments.Where(chip => chip.IsExternalCapture)
+            .Sum(chip => (long)(chip.Attachment.Base64Data?.Length ?? 0));
+        var captureBase64Size = 4L * ((capture.Png.Length + 2) / 3);
+        var maxBase64Size = 4L * ((ExternalCaptureProtocol.MaxPngBytes + 2) / 3);
+        if (attachedBytes + captureBase64Size > maxBase64Size) return null;
+        if (Attachments.Count(chip => chip.IsExternalCapture) >= 4) return null;
+
+        IsDirectRelayMode = false;
+        var chip = AddAttachmentChip(new AcpPromptAttachment
+        {
+            Kind = "image",
+            DisplayName = capture.Source,
+            MimeType = "image/png",
+            Base64Data = Convert.ToBase64String(capture.Png),
+            ExternalCaptureContext = capture.Context,
+        });
+        if (_projects.Current?.Id != _project.Id) _projects.SetCurrent(_project.Id);
+        _projects.ActivateItem(_item.Id);
+        FocusComposerRequested?.Invoke(this, EventArgs.Empty);
+        return chip;
+    }
+
     /// <summary>Opens a file referenced by a tool call inside an Octopus code tab.</summary>
     public void OpenToolFile(string path)
     {
@@ -4045,12 +4082,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         PublishMentionTokens();
     }
 
-    public void AddAttachment(AcpPromptAttachment attachment)
+    public void AddAttachment(AcpPromptAttachment attachment) => AddAttachmentChip(attachment);
+
+    private AttachmentChipViewModel AddAttachmentChip(AcpPromptAttachment attachment)
     {
-        Attachments.Add(AttachmentChipViewModel.Removable(attachment, RemoveAttachment));
+        var chip = AttachmentChipViewModel.Removable(attachment, RemoveAttachment);
+        Attachments.Add(chip);
         OnPropertyChanged(nameof(HasAttachments));
         OnPropertyChanged(nameof(HasSessionMention));
         NotifyComposerActionStateChanged();
+        return chip;
     }
 
     private void RemoveAttachment(AttachmentChipViewModel chip)

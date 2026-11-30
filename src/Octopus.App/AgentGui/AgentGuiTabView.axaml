@@ -2338,18 +2338,51 @@
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="gui:AttachmentChipViewModel">
-                                    <Border Margin="0,0,4,2" Padding="5,2" CornerRadius="5"
-                                            Background="{arc:ArcDesignTokenResource SurfaceMuted}"
-                                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1"
-                                            arc:Tooltip.Tip="{Binding Tooltip}">
-                                        <StackPanel Orientation="Horizontal" Spacing="4">
-                                            <lucide:LucideIcon Kind="{Binding Icon}" Size="11" VerticalAlignment="Center" />
-                                            <TextBlock Classes="hint" Text="{Binding Label}" VerticalAlignment="Center" />
-                                            <Button Classes="row" Width="14" Height="14" Command="{Binding RemoveChipCommand}">
-                                                <lucide:LucideIcon Kind="X" Size="10" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                            </Button>
-                                        </StackPanel>
-                                    </Border>
+                                    <Panel>
+                                        <Border IsVisible="{Binding !IsExternalCapture}" Margin="0,0,4,2" Padding="5,2" CornerRadius="5"
+                                                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1"
+                                                arc:Tooltip.Tip="{Binding Tooltip}">
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <lucide:LucideIcon Kind="{Binding Icon}" Size="11" VerticalAlignment="Center" />
+                                                <TextBlock Classes="hint" Text="{Binding Label}" VerticalAlignment="Center" />
+                                                <Button Classes="row" Width="14" Height="14" Command="{Binding RemoveChipCommand}">
+                                                    <lucide:LucideIcon Kind="X" Size="10" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Button>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border IsVisible="{Binding IsExternalCapture}"
+                                                Width="158" Margin="0,0,7,3" Padding="5"
+                                                CornerRadius="7" BorderThickness="1"
+                                                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                arc:Tooltip.Tip="{Binding Label}">
+                                            <Grid RowDefinitions="82,Auto" RowSpacing="3">
+                                                <Border x:Name="ExternalCaptureThumbnail" ClipToBounds="True" CornerRadius="4">
+                                                    <Image Source="{Binding ExternalCaptureThumbnail}" Stretch="UniformToFill"
+                                                           VerticalAlignment="Top">
+                                                        <Image.OpacityMask>
+                                                            <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                                                                <GradientStop Offset="0.66" Color="Black" />
+                                                                <GradientStop Offset="1" Color="#00000000" />
+                                                            </LinearGradientBrush>
+                                                        </Image.OpacityMask>
+                                                    </Image>
+                                                </Border>
+                                                <Button Classes="row" Width="22" Height="22" Margin="3"
+                                                        HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                        Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                        Command="{Binding RemoveChipCommand}"
+                                                        AutomationProperties.Name="{l:AppLangResource RemoveExternalCapture}">
+                                                    <lucide:LucideIcon Kind="X" Size="11" />
+                                                </Button>
+                                                <Grid Grid.Row="1" ColumnDefinitions="Auto,*" ColumnSpacing="4">
+                                                    <lucide:LucideIcon Kind="Image" Size="11" VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="1" Classes="hint" Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                                                </Grid>
+                                            </Grid>
+                                        </Border>
+                                    </Panel>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
