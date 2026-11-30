@@ -1398,13 +1398,21 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 existingAccount = chosenExistingAccount;
                 if (!IsSessionRunning(existingItem))
                 {
-                    if (AccountProfileConflict(existingDefinition, chosenExistingAccount) is { } conflict)
+                    var existingSurface = existingItem.Surface ?? AgentSurfaceResolver.Resolve(
+                        existingDefinition,
+                        _settings.Current.Agents,
+                        explicitOverride: null,
+                        acpAvailable: _index.FindProjectOf(existingItem.Id) is not { } existingProject
+                            || ProjectLocation.IsOnThisComputer(existingProject));
+                    if (ColdLaunchAccountConflict(
+                            existingDefinition,
+                            _settings.Current.Agents.ProfileOf(existingDefinition.Id),
+                            chosenExistingAccount,
+                            existingItem.Launch,
+                            existingSurface,
+                            ChildWorkingDirectory(existingItem)) is { } conflict)
                     {
                         return ToolError(conflict);
-                    }
-                    if (SavedLaunchAccountConflict(existingDefinition, existingItem, chosenExistingAccount) is { } savedConflict)
-                    {
-                        return ToolError(savedConflict);
                     }
                     if (existingDefinition.Accounts is { Mode: AccountModes.GlobalKeyring })
                     {
@@ -1419,7 +1427,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     && !string.IsNullOrWhiteSpace(chosenExistingAccount.Directory))
                 {
                     var launched = LaunchedAccountDirectory(existingItem, envName);
-                    if (string.IsNullOrWhiteSpace(launched) || !SameDirectory(launched, chosenExistingAccount.Directory))
+                    if (string.IsNullOrWhiteSpace(launched)
+                        || !SameLaunchDirectory(launched, chosenExistingAccount.Directory, ChildWorkingDirectory(existingItem)))
                     {
                         return ToolError($"Session '{existingItem.Id}' was launched with a different configuration directory than account '{chosenExistingAccount.Id}'; the running account cannot be verified. Delegate a new session to use that account.");
                     }
@@ -1567,10 +1576,6 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             if (error is not null) return ToolError(error);
             var chosenAccount = account!;
             selectedAccount = chosenAccount;
-            if (AccountProfileConflict(definition, chosenAccount) is { } conflict)
-            {
-                return ToolError(conflict);
-            }
             if (definition.Accounts is { Mode: AccountModes.GlobalKeyring })
             {
                 var active = _accounts!.GetActiveGlobalAccountId(definition.Id);
@@ -1589,6 +1594,27 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             _settings.Current.Agents,
             requestedSurface,
             acpAvailable: ProjectLocation.IsOnThisComputer(callerProject));
+        var targetCwd = string.IsNullOrWhiteSpace(callerItem.WorkingDirectory) ? callerProject.Path : callerItem.WorkingDirectory!;
+
+        // Account selection is checked against the launch this surface will actually build, after the target surface
+        // and working directory are known. Only the ACP surface applies the definition's final ACP environment.
+        if (selectedAccount is not null
+            && ColdLaunchAccountConflict(
+                definition,
+                _settings.Current.Agents.ProfileOf(definition.Id),
+                selectedAccount,
+                new AgentLaunchOptions
+                {
+                    Model = request.Model,
+                    Effort = request.Effort,
+                    AccountId = selectedAccount.Id,
+                    Permission = isolation == CollabIsolationMode.ReadOnly ? PermissionModes.Plan : null,
+                },
+                resolvedSurface,
+                targetCwd) is { } launchConflict)
+        {
+            return ToolError(launchConflict);
+        }
 
         if (resolvedSurface == AgentSurface.Terminal && !collabCfg.EnableTerminalBridge)
         {
@@ -1647,9 +1673,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             taskTitle = $"{definition.Name} · {TruncateTitle(goal, 28)}";
         }
 
-        // Resolve working directory & optional Git Worktree isolation.
+        // Resolve the workspace & optional Git Worktree isolation.
         var targetWorkspaceId = callerItem.WorkspaceId;
-        var targetCwd = string.IsNullOrWhiteSpace(callerItem.WorkingDirectory) ? callerProject.Path : callerItem.WorkingDirectory!;
         string? worktreeBranch = null;
         string? worktreeNote = null;
 
@@ -3941,10 +3966,19 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     };
 
     /// <summary>
-    /// Refuses an explicit account when ordinary profile configuration would put another config directory after the
-    /// account environment in the compiled launch. An empty result means the account can be guaranteed.
+    /// Checks the final configuration directory an explicit account selection would launch with on the resolved
+    /// surface. The launch builders apply the account environment first, then feature, profile and per-tab overrides;
+    /// the ACP builder applies the definition's ACP environment last. Only the last value of the account variable
+    /// decides the directory. Values are resolved against the child working directory and keys follow the platform's
+    /// environment comparison. An empty result means the requested account is the effective identity.
     /// </summary>
-    private string? AccountProfileConflict(AgentDefinition definition, AgentAccountRecord account)
+    private string? ColdLaunchAccountConflict(
+        AgentDefinition definition,
+        AgentProfile profile,
+        AgentAccountRecord account,
+        AgentLaunchOptions? launch,
+        AgentSurface surface,
+        string workingDirectory)
     {
         if (definition.Accounts is not { Mode: AccountModes.EnvDir, Env: { Length: > 0 } envName }
             || string.IsNullOrWhiteSpace(account.Directory))
@@ -3952,70 +3986,139 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             return null;
         }
 
-        var profile = _settings.Current.Agents.ProfileOf(definition.Id);
-        var configured = profile.Env.TryGetValue(envName, out var profileValue) ? profileValue : null;
-        if (configured is null)
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        string? effective = null;
+        var protectedKey = false;
+
+        void Apply(IReadOnlyDictionary<string, string>? environment)
         {
-            foreach (var feature in definition.Capabilities.Features)
+            if (environment is not null && TryGetPlatformEnvironment(environment, envName, comparer, out var value))
             {
-                if (string.IsNullOrEmpty(feature.Env)
-                    || !string.Equals(feature.Env, envName, StringComparison.Ordinal)
-                    || !profile.Features.TryGetValue(feature.Id, out var raw)
-                    || string.IsNullOrWhiteSpace(raw))
+                effective = value;
+                protectedKey = true;
+            }
+        }
+
+        Apply(definition.Capabilities.BaseEnv);
+
+        // The account service leaves the variable unset for the implicit default account when other accounts exist,
+        // so the agent's own default directory is used. Later layers still win over that unset.
+        var accountKeyUnset = account.IsDefaultOrigin && (_accounts?.GetAccounts(definition).Count ?? 1) > 1;
+        if (!accountKeyUnset)
+        {
+            effective = account.Directory;
+            protectedKey = true;
+        }
+
+        if (surface == AgentSurface.Terminal)
+        {
+            Apply(TerminalPermissionEnvironment(definition, profile, launch));
+        }
+        Apply(FeatureEnvironment(definition.Capabilities.Features, profile, envName, comparer));
+        Apply(profile.Env);
+        Apply(launch?.Env);
+        if (surface == AgentSurface.Gui)
+        {
+            Apply(definition.Acp?.Env);
+        }
+
+        if (accountKeyUnset && !protectedKey)
+        {
+            effective = null;
+        }
+
+        if (effective is null)
+        {
+            return account.IsDefaultOrigin
+                ? null
+                : $"The launch for account '{account.Id}' would leave '{envName}' unset; the requested account cannot be guaranteed. Clear the launch override or select the matching account.";
+        }
+        if (string.IsNullOrWhiteSpace(effective)
+            || !SameLaunchDirectory(effective, account.Directory, workingDirectory))
+        {
+            return $"The launch would select a different configuration directory ('{envName}') than account '{account.Id}'; the requested account cannot be guaranteed. Clear the launch override or select the matching account.";
+        }
+        return null;
+    }
+
+    /// <summary>The permission-mode environment the terminal compiler applies before feature and profile values.</summary>
+    private IReadOnlyDictionary<string, string>? TerminalPermissionEnvironment(
+        AgentDefinition definition,
+        AgentProfile profile,
+        AgentLaunchOptions? launch)
+    {
+        var capability = definition.Capabilities.Permission;
+        if (capability is null)
+        {
+            return null;
+        }
+        var wanted = string.IsNullOrEmpty(profile.Permission)
+            ? _settings.Current.Agents.DefaultPermission
+            : profile.Permission;
+        var permission = !string.IsNullOrEmpty(wanted) && capability.Modes.ContainsKey(wanted)
+            ? wanted
+            : capability.Default;
+        if (!string.IsNullOrEmpty(launch?.Permission) && capability.Modes.ContainsKey(launch.Permission))
+        {
+            permission = launch.Permission;
+        }
+        return permission is not null && capability.Modes.TryGetValue(permission, out var spec) ? spec.Env : null;
+    }
+
+    private static IReadOnlyDictionary<string, string>? FeatureEnvironment(
+        IReadOnlyList<AgentFeature> features,
+        AgentProfile profile,
+        string envName,
+        StringComparer comparer)
+    {
+        Dictionary<string, string>? environment = null;
+        foreach (var feature in features)
+        {
+            if (string.IsNullOrEmpty(feature.Env)
+                || !comparer.Equals(feature.Env, envName)
+                || !profile.Features.TryGetValue(feature.Id, out var raw)
+                || string.IsNullOrWhiteSpace(raw))
+            {
+                continue;
+            }
+            var value = feature.Type switch
+            {
+                "bool" => string.Equals(raw.Trim(), "true", StringComparison.OrdinalIgnoreCase)
+                    ? (string.IsNullOrEmpty(feature.EnvValue) ? "true" : feature.EnvValue)
+                    : null,
+                "list" => FeatureListValue(raw),
+                _ => raw,
+            };
+            if (value is not null)
+            {
+                (environment ??= new(StringComparer.Ordinal))[feature.Env] = value;
+            }
+        }
+        return environment;
+    }
+
+    private static bool TryGetPlatformEnvironment(
+        IReadOnlyDictionary<string, string> environment,
+        string name,
+        StringComparer comparer,
+        out string value)
+    {
+        if (environment.TryGetValue(name, out value!))
+        {
+            return true;
+        }
+        if (!ReferenceEquals(comparer, StringComparer.Ordinal))
+        {
+            foreach (var (key, candidate) in environment)
+            {
+                if (comparer.Equals(key, name))
                 {
-                    continue;
-                }
-                var value = feature.Type switch
-                {
-                    "bool" => string.Equals(raw.Trim(), "true", StringComparison.OrdinalIgnoreCase)
-                        ? (string.IsNullOrEmpty(feature.EnvValue) ? "true" : feature.EnvValue)
-                        : null,
-                    "list" => FeatureListValue(raw),
-                    _ => raw,
-                };
-                if (value is not null)
-                {
-                    configured = value;
+                    value = candidate;
+                    return true;
                 }
             }
         }
-        if (configured is null || SameDirectory(configured, account.Directory))
-        {
-            return null;
-        }
-        return $"Profile '{envName}' for '{definition.Name}' selects a different configuration directory; the requested account '{account.Id}' cannot be guaranteed. Clear that profile override or select the matching account.";
-    }
-
-    /// <summary>
-    /// A stopped tab is started again from its saved launch options. The per-tab environment is applied after the
-    /// profile, and a GUI launch applies the definition's ACP environment last, so either can select another config
-    /// directory than the account the receipt would name. Both surfaces replay the per-tab override, so checking the
-    /// saved item covers a wake on either surface.
-    /// </summary>
-    private static string? SavedLaunchAccountConflict(AgentDefinition definition, ProjectItem item, AgentAccountRecord account)
-    {
-        if (definition.Accounts is not { Mode: AccountModes.EnvDir, Env: { Length: > 0 } envName }
-            || string.IsNullOrWhiteSpace(account.Directory))
-        {
-            return null;
-        }
-
-        if (item.Launch?.Env is { } launchEnv
-            && launchEnv.TryGetValue(envName, out var launchValue)
-            && (string.IsNullOrWhiteSpace(launchValue) || !SameDirectory(launchValue, account.Directory)))
-        {
-            return $"Session '{item.Id}' saves a different configuration directory ('{envName}') for its own launch; the requested account '{account.Id}' cannot be guaranteed. Clear that tab override or select the matching account.";
-        }
-
-        if (item.Surface == AgentSurface.Gui
-            && definition.Acp is { } acp
-            && acp.Env.TryGetValue(envName, out var acpValue)
-            && (string.IsNullOrWhiteSpace(acpValue) || !SameDirectory(acpValue, account.Directory)))
-        {
-            return $"The GUI launch environment for '{definition.Name}' selects a different configuration directory ('{envName}'); the requested account '{account.Id}' cannot be guaranteed. Remove that environment override or select the matching account.";
-        }
-
-        return null;
+        return false;
     }
 
     private static string? FeatureListValue(string raw)
@@ -4024,28 +4127,52 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         return items.Length == 0 ? null : string.Join(',', items);
     }
 
-    private static bool SameDirectory(string left, string right)
+    /// <summary>The directory a stopped tab launches in, used to resolve relative launch values.</summary>
+    private string ChildWorkingDirectory(ProjectItem item)
     {
-        static string Normalize(string path)
+        if (!string.IsNullOrWhiteSpace(item.WorkingDirectory))
         {
-            var value = path.Trim();
-            if (value == "~" || value.StartsWith("~/", StringComparison.Ordinal) || value.StartsWith("~\\", StringComparison.Ordinal))
-            {
-                var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                value = value.Length <= 1 ? home : Path.Combine(home, value[2..]);
-            }
-            try
-            {
-                return Path.GetFullPath(value).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            }
-            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-            {
-                return value;
-            }
+            return item.WorkingDirectory!;
         }
+        return _index.FindProjectOf(item.Id)?.Path ?? Environment.CurrentDirectory;
+    }
 
+    /// <summary>
+    /// Compares a configured directory with the account directory the way the child resolves it: relative values use
+    /// the child working directory, and literal spaces are part of the name. Platform path comparison applies.
+    /// </summary>
+    private static bool SameLaunchDirectory(string left, string right, string workingDirectory)
+    {
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return string.Equals(Normalize(left), Normalize(right), comparison);
+        return string.Equals(ResolveLaunchPath(left, workingDirectory), ResolveLaunchPath(right, workingDirectory), comparison);
+    }
+
+    private static string ResolveLaunchPath(string path, string workingDirectory)
+    {
+        var value = path;
+        if (value == "~" || value.StartsWith("~/", StringComparison.Ordinal) || value.StartsWith("~\\", StringComparison.Ordinal))
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            value = value.Length <= 1 ? home : Path.Combine(home, value[2..]);
+        }
+        try
+        {
+            var basePath = string.IsNullOrWhiteSpace(workingDirectory)
+                ? Environment.CurrentDirectory
+                : Path.GetFullPath(workingDirectory);
+            var full = Path.GetFullPath(value, basePath);
+            var root = Path.GetPathRoot(full) ?? "";
+            while (full.Length > root.Length
+                && (full.EndsWith(Path.DirectorySeparatorChar) || full.EndsWith(Path.AltDirectorySeparatorChar)))
+            {
+                full = full[..^1];
+            }
+            return full;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return value;
+        }
     }
 
     /// <summary>
@@ -4072,8 +4199,9 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             return _sessions.Find(item.Id)?.LaunchedAccountDirectory;
         }
         var terminal = _terminalSessions?.Find(item.Id);
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         return terminal is { IsRunning: true }
-            && terminal.Spec.Environment.TryGetValue(envName, out var directory)
+            && TryGetPlatformEnvironment(terminal.Spec.Environment, envName, comparer, out var directory)
             && !string.IsNullOrWhiteSpace(directory)
                 ? directory
                 : null;
