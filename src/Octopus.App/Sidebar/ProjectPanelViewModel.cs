@@ -91,25 +91,19 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         _convergence = convergence;
         _dialogs = dialogs;
         _sandboxes?.BindingChanged += OnSandboxBindingChanged;
-        _collab?.Changed += _ => UiContext.Run(RefreshCollabBadges);
-        _devices?.Changed += (_, _) => UiContext.Run(NotifyDeviceState);
-        _accounts?.Changed += (_, _) => UiContext.Run(Rebuild);
-        _providers?.Changed += (_, _) => UiContext.Run(Rebuild);
-        _settings?.Changed += (_, _) => UiContext.Run(Rebuild);
+        _collab?.Changed += OnCollabChanged;
+        _devices?.Changed += OnDevicesChanged;
+        _accounts?.Changed += OnRebuildEvent;
+        _providers?.Changed += OnRebuildEvent;
+        _agentProfileSignature = AgentProfileSignature();
+        _settings?.Changed += OnSettingsChanged;
         if (_subagents is not null)
         {
-            _subagents.Changed += (_, id) => SyncSubagents(id);
-            _subagents.Tick += (_, _) =>
-            {
-                var now = DateTimeOffset.Now;
-                foreach (var list in _subagentLists.Values)
-                {
-                    list.Tick(now);
-                }
-            };
+            _subagents.Changed += OnSubagentsChanged;
+            _subagents.Tick += OnSubagentsTick;
         }
         _activity = activity;
-        _activity.Changed += (_, id) => UpdateActivityRecursive(id);
+        _activity.Changed += OnActivityChanged;
         _projects = projects;
         _opener = opener;
         _catalog = catalog;
@@ -121,6 +115,38 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         Rebuild();
     }
 
+    private string _agentProfileSignature = "";
+
+    private void OnCollabChanged(string? itemId) => UiContext.Run(RefreshCollabBadges);
+    private void OnDevicesChanged(object? sender, EventArgs e) => UiContext.Run(NotifyDeviceState);
+    private void OnRebuildEvent(object? sender, EventArgs e) => UiContext.Run(Rebuild);
+    private void OnSettingsChanged(object? sender, EventArgs e) => UiContext.Run(() =>
+    {
+        var sig = AgentProfileSignature();
+        if (string.Equals(sig, _agentProfileSignature, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _agentProfileSignature = sig;
+        Rebuild();
+    });
+
+    private string AgentProfileSignature() =>
+        _settings is null
+            ? ""
+            : string.Join("|", _settings.Current.Agents.Profiles
+                .OrderBy(p => p.Key, StringComparer.Ordinal)
+                .Select(p => $"{p.Key}:{p.Value.Enabled}:{p.Value.DefaultAccountId}:{p.Value.DefaultBackend}"));
+    private void OnSubagentsChanged(object? sender, string id) => SyncSubagents(id);
+    private void OnSubagentsTick(object? sender, EventArgs e)
+    {
+        var now = DateTimeOffset.Now;
+        foreach (var list in _subagentLists.Values)
+        {
+            list.Tick(now);
+        }
+    }
+    private void OnActivityChanged(object? sender, string id) => UpdateActivityRecursive(id);
     private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.Run(Rebuild);
 
     private void OnSandboxBindingChanged(object? sender, SandboxBindingChangedEventArgs e) => UiContext.Run(Rebuild);
@@ -129,6 +155,19 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     {
         ArcLanguage.Changed -= OnLanguageChanged;
         _sandboxes?.BindingChanged -= OnSandboxBindingChanged;
+        _collab?.Changed -= OnCollabChanged;
+        _devices?.Changed -= OnDevicesChanged;
+        _accounts?.Changed -= OnRebuildEvent;
+        _providers?.Changed -= OnRebuildEvent;
+        _settings?.Changed -= OnSettingsChanged;
+        if (_subagents is not null)
+        {
+            _subagents.Changed -= OnSubagentsChanged;
+            _subagents.Tick -= OnSubagentsTick;
+        }
+        _activity.Changed -= OnActivityChanged;
+        _projects.Changed -= OnProjectsChanged;
+        WeakReferenceMessenger.Default.UnregisterAll(this);
     }
 
     /// <summary>The project's terminals and agents in one list, in the order the user arranged them.</summary>
