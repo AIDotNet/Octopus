@@ -23,15 +23,15 @@ public readonly record struct TerminalImageDimension(TerminalImageDimensionUnit 
     public static TerminalImageDimension Auto => new(TerminalImageDimensionUnit.Auto, 0);
 }
 
-/// <summary>Immutable decoded image payload retained inside the LRU store (UI thread creates Bitmaps lazily).</summary>
+/// <summary>Decoded image payload retained inside the LRU store (UI thread creates Bitmaps lazily).</summary>
 public sealed class TerminalInlineImageData
 {
     public required uint ImageId { get; init; }
     public required TerminalInlineImageFormat Format { get; init; }
     public required byte[] Bytes { get; init; }
-    public required int PixelWidth { get; init; }
-    public required int PixelHeight { get; init; }
-    public required long EstimatedMemoryBytes { get; init; }
+    public required int PixelWidth { get; set; }
+    public required int PixelHeight { get; set; }
+    public required long EstimatedMemoryBytes { get; set; }
     public long LastAccessTick { get; set; }
 }
 
@@ -133,15 +133,16 @@ public sealed class TerminalInlineImageStore
 
         switch (formatCode)
         {
-            case 100: // PNG
-                if (!TryReadPngDimensions(payload, out var pngW, out var pngH))
+            case 100: // PNG per spec, but the header is authoritative for any decodable payload.
+                TryReadImageDimensions(payload, out var encW, out var encH);
+                if (encW <= 0 || encH <= 0)
                 {
                     if (width <= 0 || height <= 0) return 0;
                 }
                 else
                 {
-                    width = pngW;
-                    height = pngH;
+                    width = encW;
+                    height = encH;
                 }
                 format = TerminalInlineImageFormat.Encoded;
                 finalBytes = payload;
@@ -177,7 +178,7 @@ public sealed class TerminalInlineImageStore
                 return 0;
         }
 
-        if (estBytes > MaxSingleImageBytes) return 0;
+        if (estBytes > MaxSingleImageBytes || estBytes > MaxMemoryBytes) return 0;
 
         uint id;
         lock (_gate)
@@ -209,10 +210,12 @@ public sealed class TerminalInlineImageStore
     {
         if (encodedBytes.Length == 0 || encodedBytes.Length > MaxSingleImageBytes) return 0;
         TryReadImageDimensions(encodedBytes, out var w, out var h);
+        // Without a readable header assume ~16x expansion on decode; encoded*4 let a large
+        // JPEG-class image claim far less memory than its decoded bitmap really occupies.
         var estBytes = w > 0 && h > 0
             ? Math.Max(encodedBytes.Length, (long)w * h * 4L)
-            : encodedBytes.Length * 4L;
-        if (estBytes > MaxSingleImageBytes) return 0;
+            : encodedBytes.Length * 16L;
+        if (estBytes > MaxSingleImageBytes || estBytes > MaxMemoryBytes) return 0;
 
         uint id;
         lock (_gate)
@@ -234,6 +237,51 @@ public sealed class TerminalInlineImageStore
         }
         Changed?.Invoke();
         return id;
+    }
+
+    /// <summary>
+    /// Reconciles the accounted memory of an encoded image with the bitmap the decoder actually
+    /// produced. Returns false when the image is no longer retained (evicted, replaced, or larger
+    /// than the configured limits once its true dimensions are known).
+    /// </summary>
+    internal bool ReportDecodedImageSize(TerminalInlineImageData image, int pixelWidth, int pixelHeight)
+    {
+        if (pixelWidth <= 0 || pixelHeight <= 0) return true;
+        bool retained;
+        var changed = false;
+        lock (_gate)
+        {
+            if (!_images.TryGetValue(image.ImageId, out var current) || !ReferenceEquals(current, image)) return false;
+            var accounted = Math.Max(image.Bytes.Length, (long)pixelWidth * pixelHeight * 4L);
+            if (accounted > _maxSingleImageBytes || accounted > _maxMemoryBytes)
+            {
+                _images.Remove(image.ImageId);
+                _totalBytes = Math.Max(0, _totalBytes - image.EstimatedMemoryBytes);
+                _placements.RemoveAll(p => p.ImageId == image.ImageId);
+                retained = false;
+                changed = true;
+            }
+            else
+            {
+                if (accounted != image.EstimatedMemoryBytes)
+                {
+                    _totalBytes = Math.Max(0, _totalBytes - image.EstimatedMemoryBytes + accounted);
+                    image.EstimatedMemoryBytes = accounted;
+                    EvictIfNeededLocked();
+                    changed = true;
+                }
+                if (image.PixelWidth != pixelWidth || image.PixelHeight != pixelHeight)
+                {
+                    image.PixelWidth = pixelWidth;
+                    image.PixelHeight = pixelHeight;
+                    changed = true;
+                }
+                retained = _images.TryGetValue(image.ImageId, out var after) && ReferenceEquals(after, image);
+            }
+            if (changed) Interlocked.Increment(ref _version);
+        }
+        if (changed) Changed?.Invoke();
+        return retained;
     }
 
     public void AddPlacement(
@@ -418,9 +466,107 @@ public sealed class TerminalInlineImageStore
         {
             width = data[6] | (data[7] << 8);
             height = data[8] | (data[9] << 8);
-            return;
+            if (width > 0 && height > 0) return;
         }
+        if (TryReadJpegDimensions(data, out width, out height)) return;
+        if (TryReadWebpDimensions(data, out width, out height)) return;
+        if (TryReadBmpDimensions(data, out width, out height)) return;
         width = 0;
         height = 0;
+    }
+
+    /// <summary>Walks JPEG segments to the first SOF marker (C0-CF except DHT/JPG/DAC) and reads its dimensions.</summary>
+    private static bool TryReadJpegDimensions(ReadOnlySpan<byte> data, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        if (data.Length < 4 || data[0] != 0xFF || data[1] != 0xD8) return false; // SOI
+        var pos = 2;
+        while (pos + 1 < data.Length)
+        {
+            if (data[pos] != 0xFF) { pos++; continue; }
+            while (pos < data.Length && data[pos] == 0xFF) pos++; // fill bytes before a marker
+            if (pos >= data.Length) return false;
+            var marker = data[pos++];
+            if (marker == 0x00 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD9)) continue; // stuffed byte or standalone marker
+            if (marker == 0xDA) return false; // SOS: scan data starts, no SOF seen
+            if (pos + 2 > data.Length) return false;
+            var segmentLength = (data[pos] << 8) | data[pos + 1];
+            if (segmentLength < 2) return false;
+            if (marker is >= 0xC0 and <= 0xCF and not 0xC4 and not 0xC8 and not 0xCC)
+            {
+                if (segmentLength < 7 || pos + segmentLength > data.Length) return false;
+                height = (data[pos + 3] << 8) | data[pos + 4];
+                width = (data[pos + 5] << 8) | data[pos + 6];
+                return width > 0 && height > 0;
+            }
+            pos += segmentLength;
+        }
+        return false;
+    }
+
+    /// <summary>Reads dimensions from a WebP RIFF container (VP8 lossy, VP8L lossless, or VP8X extended).</summary>
+    private static bool TryReadWebpDimensions(ReadOnlySpan<byte> data, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        if (data.Length < 20
+            || data[0] != (byte)'R' || data[1] != (byte)'I' || data[2] != (byte)'F' || data[3] != (byte)'F'
+            || data[8] != (byte)'W' || data[9] != (byte)'E' || data[10] != (byte)'B' || data[11] != (byte)'P')
+        {
+            return false;
+        }
+        if (data[12] == (byte)'V' && data[13] == (byte)'P' && data[14] == (byte)'8' && data[15] == (byte)' ')
+        {
+            // Lossy bitstream: 3-byte frame tag, 0x9D012A start code, then 14-bit width/height.
+            if (data.Length < 30 || data[23] != 0x9D || data[24] != 0x01 || data[25] != 0x2A) return false;
+            width = (data[26] | (data[27] << 8)) & 0x3FFF;
+            height = (data[28] | (data[29] << 8)) & 0x3FFF;
+        }
+        else if (data[12] == (byte)'V' && data[13] == (byte)'P' && data[14] == (byte)'8' && data[15] == (byte)'L')
+        {
+            // Lossless bitstream: 0x2F signature, then 14-bit (width-1, height-1) packed little-endian.
+            if (data.Length < 25 || data[20] != 0x2F) return false;
+            var bits = data[21] | (data[22] << 8) | (data[23] << 16) | (data[24] << 24);
+            width = (bits & 0x3FFF) + 1;
+            height = ((bits >> 14) & 0x3FFF) + 1;
+        }
+        else if (data[12] == (byte)'V' && data[13] == (byte)'P' && data[14] == (byte)'8' && data[15] == (byte)'X')
+        {
+            // Extended header: 1 byte flags + 3 reserved, then 24-bit (canvas width-1, height-1).
+            if (data.Length < 30) return false;
+            width = (data[24] | (data[25] << 8) | (data[26] << 16)) + 1;
+            height = (data[27] | (data[28] << 8) | (data[29] << 16)) + 1;
+        }
+        else
+        {
+            return false;
+        }
+        return width > 0 && height > 0;
+    }
+
+    /// <summary>Reads dimensions from a BMP file header (BITMAPCOREHEADER or BITMAPINFOHEADER and later).</summary>
+    private static bool TryReadBmpDimensions(ReadOnlySpan<byte> data, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        if (data.Length < 26 || data[0] != (byte)'B' || data[1] != (byte)'M') return false;
+        var dibSize = data[14] | (data[15] << 8) | (data[16] << 16) | (data[17] << 24);
+        if (dibSize == 12) // BITMAPCOREHEADER: u16 width/height
+        {
+            width = data[18] | (data[19] << 8);
+            height = data[20] | (data[21] << 8);
+        }
+        else if (dibSize >= 40) // BITMAPINFOHEADER and later: i32 width/height (negative height = top-down)
+        {
+            width = data[18] | (data[19] << 8) | (data[20] << 16) | (data[21] << 24);
+            var h = data[22] | (data[23] << 8) | (data[24] << 16) | (data[25] << 24);
+            height = h == int.MinValue ? 0 : Math.Abs(h);
+        }
+        else
+        {
+            return false;
+        }
+        return width > 0 && height > 0;
     }
 }

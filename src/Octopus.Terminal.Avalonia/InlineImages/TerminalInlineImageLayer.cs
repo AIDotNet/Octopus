@@ -106,7 +106,7 @@ public sealed class TerminalInlineImageLayer : ITerminalRenderLayer, IDisposable
                     }
                 }
 
-                var bitmap = GetOrCreateBitmap(img);
+                var bitmap = GetOrCreateBitmap(store, img);
                 if (bitmap is null) continue;
 
                 var (drawW, drawH) = ResolveDisplaySize(placement, bitmap.PixelSize, cellW, cellH, viewportRect.Width, viewportRect.Height);
@@ -187,7 +187,7 @@ public sealed class TerminalInlineImageLayer : ITerminalRenderLayer, IDisposable
         _ => 0,
     };
 
-    private Bitmap? GetOrCreateBitmap(TerminalInlineImageData img)
+    private Bitmap? GetOrCreateBitmap(TerminalInlineImageStore store, TerminalInlineImageData img)
     {
         if (_bitmaps.TryGetValue(img.ImageId, out var cached))
         {
@@ -231,6 +231,15 @@ public sealed class TerminalInlineImageLayer : ITerminalRenderLayer, IDisposable
         }
 
         if (decoded is null) return null;
+
+        // The decoded bitmap is what actually consumes memory: reconcile the store's accounting
+        // with the real pixel size and drop the bitmap if the image no longer fits the limits.
+        if (img.Format == TerminalInlineImageFormat.Encoded
+            && !store.ReportDecodedImageSize(img, decoded.PixelSize.Width, decoded.PixelSize.Height))
+        {
+            decoded.Dispose();
+            return null;
+        }
         _bitmaps[img.ImageId] = new CachedBitmap(img, decoded) { LastUsed = ++_accessClock };
 
         while (_bitmaps.Count > MaxCachedBitmaps)
