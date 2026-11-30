@@ -165,10 +165,17 @@ public sealed class SandboxLifecycleCoordinator : IDisposable
             {
                 return true;
             }
-            // A live session answers for itself; a dead or never-started one does not block reaping.
-            if (_tabs?.Find(item.Id) is { } content && await content.HasLiveSessionAsync().ConfigureAwait(false))
+            // A live session answers for itself; a dead or never-started one does not block reaping. A tab
+            // content that throws while answering counts as dead: one bad plugin must not abort the sweep.
+            try
             {
-                return true;
+                if (_tabs?.Find(item.Id) is { } content && await content.HasLiveSessionAsync().ConfigureAwait(false))
+                {
+                    return true;
+                }
+            }
+            catch
+            {
             }
         }
         return false;
@@ -201,15 +208,20 @@ public sealed class SandboxLifecycleCoordinator : IDisposable
     private async Task RunIdleSweepLoopAsync(CancellationToken cancellationToken)
     {
         using var timer = new PeriodicTimer(_sweepInterval, _time);
-        try
+        while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
         {
-            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+            try
             {
                 await SweepIdleOnceAsync(cancellationToken).ConfigureAwait(false);
             }
-        }
-        catch (OperationCanceledException)
-        {
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                // A failed sweep is retried on the next tick rather than ending the loop for good.
+            }
         }
     }
 
