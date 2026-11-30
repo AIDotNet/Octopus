@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Octopus.Core.Usage;
 
 /// <summary>Actions taken when an estimated usage budget limit is exceeded.</summary>
@@ -133,6 +135,8 @@ public sealed class UsageBudgetGuard : IUsageBudgetGuard
     private UsageBudgetStatus _status;
     private int _bypassRemainingRuns;
     private DateTimeOffset? _bypassUntilUtc;
+    private string? _bypassPeriodScope;
+    private string? _bypassPeriodKey;
     private long _turnCount;
     private double _avgTurnTokens;
     private string? _spikeAlert;
@@ -244,9 +248,14 @@ public sealed class UsageBudgetGuard : IUsageBudgetGuard
 
             if (IsBypassActiveLocked(now))
             {
-                if (consumeOneTimeBypass && _bypassRemainingRuns > 0 && (_bypassUntilUtc is null || _bypassUntilUtc <= now))
+                if (consumeOneTimeBypass && _bypassRemainingRuns > 0)
                 {
                     _bypassRemainingRuns--;
+                    if (_bypassRemainingRuns <= 0)
+                    {
+                        _bypassPeriodScope = null;
+                        _bypassPeriodKey = null;
+                    }
                     notifyStatus = _status = EvaluateLocked(now);
                 }
                 decision = new UsageBudgetDecision(true, IsWarningOnly: true);
@@ -269,23 +278,42 @@ public sealed class UsageBudgetGuard : IUsageBudgetGuard
         return decision;
     }
 
+    /// <summary>
+    /// Grants <paramref name="runs"/> consuming launches despite a tripped guard. The bypass is bound to the
+    /// budget period of the scope tripped right now (day / ISO week / month; agent and project limits are daily)
+    /// and is discarded automatically once that period rolls over. Mutually exclusive with
+    /// <see cref="GrantTemporaryBypass"/>: granting runs cancels a pending temporary window.
+    /// </summary>
     public void GrantOneTimeBypass(int runs = 1)
     {
         UsageBudgetStatus next;
         lock (_gate)
         {
+            var now = _clock();
+            ExpireStaleBypassLocked(now);
+            _bypassUntilUtc = null;
+            _bypassPeriodScope = BypassPeriodScopeLocked(now);
+            _bypassPeriodKey = ComputePeriodKey(_bypassPeriodScope, now);
             _bypassRemainingRuns = Math.Max(1, _bypassRemainingRuns + Math.Max(1, runs));
-            next = _status = EvaluateLocked(_clock());
+            next = _status = EvaluateLocked(now);
         }
         Changed?.Invoke(this, next);
     }
 
+    /// <summary>
+    /// Lifts the guard until <paramref name="duration"/> has elapsed (30 minutes when non-positive).
+    /// Mutually exclusive with <see cref="GrantOneTimeBypass"/>: pending one-time runs are discarded, so nothing
+    /// keeps bypassing once the window expires.
+    /// </summary>
     public void GrantTemporaryBypass(TimeSpan duration)
     {
         UsageBudgetStatus next;
         lock (_gate)
         {
             var now = _clock();
+            _bypassRemainingRuns = 0;
+            _bypassPeriodScope = null;
+            _bypassPeriodKey = null;
             _bypassUntilUtc = now + (duration > TimeSpan.Zero ? duration : TimeSpan.FromMinutes(30));
             next = _status = EvaluateLocked(now);
         }
@@ -299,6 +327,8 @@ public sealed class UsageBudgetGuard : IUsageBudgetGuard
         {
             _bypassRemainingRuns = 0;
             _bypassUntilUtc = null;
+            _bypassPeriodScope = null;
+            _bypassPeriodKey = null;
             next = _status = EvaluateLocked(_clock());
         }
         Changed?.Invoke(this, next);
@@ -307,8 +337,46 @@ public sealed class UsageBudgetGuard : IUsageBudgetGuard
     private bool IsBypassActiveLocked(DateTimeOffset now) =>
         _bypassRemainingRuns > 0 || (_bypassUntilUtc is { } until && until > now);
 
+    /// <summary>Drops a one-time bypass whose budget period has rolled over since it was granted.</summary>
+    private void ExpireStaleBypassLocked(DateTimeOffset now)
+    {
+        if (_bypassRemainingRuns <= 0 || _bypassPeriodScope is null) return;
+        if (_bypassPeriodKey == ComputePeriodKey(_bypassPeriodScope, now)) return;
+        _bypassRemainingRuns = 0;
+        _bypassPeriodScope = null;
+        _bypassPeriodKey = null;
+    }
+
+    /// <summary>The budget period a new one-time bypass belongs to: the tripped scope's period, or the finest enabled one.</summary>
+    private string BypassPeriodScopeLocked(DateTimeOffset now) =>
+        EvaluateLocked(now).Scope switch
+        {
+            "weekly" => "weekly",
+            "monthly" => "monthly",
+            "daily" or "agent" or "project" => "daily",
+            _ => _settings.DailyLimitUsd is > 0 || _settings.PerAgentDailyLimits.Count > 0 || _settings.PerProjectDailyLimits.Count > 0
+                ? "daily"
+                : _settings.WeeklyLimitUsd is > 0 ? "weekly"
+                : _settings.MonthlyLimitUsd is > 0 ? "monthly"
+                : "daily",
+        };
+
+    /// <summary>Period identity in local time, matching how the spend snapshot's "today" is counted.</summary>
+    private static string ComputePeriodKey(string scope, DateTimeOffset now)
+    {
+        var local = now.ToLocalTime();
+        return scope switch
+        {
+            // Rolling 7-day/30-day windows have no fixed boundary; the calendar week/month bounds bypass lifetime.
+            "weekly" => string.Create(CultureInfo.InvariantCulture, $"{ISOWeek.GetYear(local.Date):D4}-W{ISOWeek.GetWeekOfYear(local.Date):D2}"),
+            "monthly" => local.ToString("yyyy-MM", CultureInfo.InvariantCulture),
+            _ => local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        };
+    }
+
     private UsageBudgetStatus EvaluateLocked(DateTimeOffset now, string? targetAgentId = null, string? targetProjectPath = null)
     {
+        ExpireStaleBypassLocked(now);
         var bypassActive = IsBypassActiveLocked(now);
         var forecastToday = ComputeTodayForecast(_spend.TodayUsd, now.ToLocalTime());
         var action = _settings.EffectiveAction();
