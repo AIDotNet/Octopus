@@ -1,6 +1,8 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Avalonia.Headless.XUnit;
 using Octopus.Agents;
+using Octopus.Agents.Signals;
 using Octopus.App.Collab;
 using Octopus.App.Composition;
 using Octopus.App.Services;
@@ -415,6 +417,113 @@ public sealed class CollabCliMcpVersionClosureTests
         {
             Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, previousForwarder);
             Environment.SetEnvironmentVariable(canary, previousCanary);
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Detached_gated_claude_route_preserves_signal_item_id_while_withholding_collab_credentials()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        var paths = AppHost.Get<IAppPaths>();
+        var catalog = AppHost.Get<IAgentCatalog>();
+        var scanner = AppHost.Get<IAgentScanner>();
+        var settings = AppHost.Get<ISettingsStore>();
+        var projects = AppHost.Get<IProjectService>();
+        var server = AppHost.Get<CollabMcpServer>();
+        var signalHub = AppHost.Get<ISignalHub>();
+        var launcher = AppHost.Get<IItemLaunchService>();
+        var root = Directory.CreateTempSubdirectory("octopus-pr85-signal-detach-").FullName;
+        var previousForwarder = Environment.GetEnvironmentVariable(ItemLaunchService.ForwarderVariable);
+        try
+        {
+            var forwarder = WriteInert(root, "inert-forwarder");
+            Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, forwarder);
+            settings.Current.Terminal.Shell = "/bin/bash";
+            Assert.True(server.Start());
+            Assert.True(signalHub.Start());
+
+            const string stubName = "pr85-signal-carrier";
+            var claudeJson = JsonNode.Parse(JsonSerializer.Serialize(catalog.Find("claude")!, AgentJsonContext.Default.AgentDefinition))!.AsObject();
+            claudeJson["detect"] = new JsonObject { ["executables"] = new JsonArray(stubName) };
+            claudeJson["cliMcp"]!["minVersion"] = "2.4.0";
+            var agentsDir = Directory.CreateDirectory(Path.Combine(paths.DataDirectory, "agents")).FullName;
+            File.WriteAllText(Path.Combine(agentsDir, "claude.json"), claudeJson.ToJsonString());
+            catalog.Reload();
+
+            string WriteClaudeStub(string folder)
+            {
+                var dir = Directory.CreateDirectory(Path.Combine(root, folder)).FullName;
+                var file = Path.Combine(dir, stubName);
+                File.WriteAllText(file, "#!/bin/sh\n"
+                    + "printf '%s\\0' \"$@\" > \"$PR85_OUT/argv.bin\"\n"
+                    + "printf '%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n' \"$0\" \"${OCTOPUS_COLLAB_TOKEN-absent}\" \"${OCTOPUS_COLLAB_URL-absent}\" \"${OCTOPUS_ITEM_ID-absent}\" \"${OCTOPUS_SIGNAL_ENDPOINT-absent}\" \"${OCTOPUS_SIGNAL_TOKEN-absent}\" > \"$PR85_OUT/child.log\"\n");
+                File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                return file;
+            }
+
+            var current = WriteClaudeStub("current");
+            var previous = WriteClaudeStub("previous");
+            var currentDir = Path.GetDirectoryName(current)!;
+            var previousDir = Path.GetDirectoryName(previous)!;
+            var cwd = Directory.CreateDirectory(Path.Combine(root, "working directory")).FullName;
+            var home = Directory.CreateDirectory(Path.Combine(root, "login home")).FullName;
+            var startupLog = Path.Combine(cwd, "startup.log");
+
+            File.WriteAllText(Path.Combine(home, ".bash_profile"),
+                "echo started >> \"$PR85_OUT/startup.log\"\n"
+                + "export PATH=\"$PR85_PREVIOUS:$PATH\"\n");
+
+            UseInstallation(scanner, "claude", current, "2.5.0");
+            settings.Current.Agents.Profiles["claude"] = new AgentProfile
+            {
+                Command = stubName,
+                Env = new Dictionary<string, string>
+                {
+                    ["HOME"] = home,
+                    ["CLAUDE_CONFIG_DIR"] = home,
+                    ["PATH"] = currentDir + ":/usr/bin:/bin",
+                    ["PR85_OUT"] = cwd,
+                    ["PR85_PREVIOUS"] = previousDir,
+                },
+            };
+
+            var project = projects.AddProject(cwd);
+            var item = NewItem(projects, project, "claude");
+            using (var plan = launcher.PlanLaunch(project, item, allowResume: false, leaseId: "signal-detach"))
+            {
+                Assert.False(File.Exists(startupLog));
+                var cmd = plan.Spec.Arguments[^1];
+                Assert.Contains("unset _oct_p OCTOPUS_COLLAB_URL OCTOPUS_COLLAB_TOKEN;", cmd, StringComparison.Ordinal);
+                Assert.DoesNotContain("OCTOPUS_ITEM_ID;", cmd, StringComparison.Ordinal);
+
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await using var pty = new MiniPtyConnectionFactory().Start(plan.Spec, columns: 80, rows: 24);
+                await foreach (var _ in pty.ReadOutputAsync(timeout.Token)) { }
+                Assert.Equal(0, (await pty.Exited.WaitAsync(timeout.Token)).ExitCode);
+            }
+
+            Assert.Single(File.ReadAllLines(startupLog));
+            var child = File.ReadAllLines(Path.Combine(cwd, "child.log"));
+            Assert.Equal(previous, child[0]);
+            Assert.Equal("absent", child[1]); // OCTOPUS_COLLAB_TOKEN
+            Assert.Equal("absent", child[2]); // OCTOPUS_COLLAB_URL
+            Assert.Equal(item.Id, child[3]);  // OCTOPUS_ITEM_ID preserved for Signal
+            Assert.NotEqual("absent", child[4]); // OCTOPUS_SIGNAL_ENDPOINT
+            Assert.NotEqual("absent", child[5]); // OCTOPUS_SIGNAL_TOKEN
+
+            var argv = File.ReadAllText(Path.Combine(cwd, "argv.bin")).Split('\0')[..^1];
+            Assert.Contains("--settings", argv);
+            Assert.Contains("--plugin-dir", argv);
+            Assert.DoesNotContain("--mcp-config", argv);
+            Assert.Equal(Prompt, argv.Last());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, previousForwarder);
             try { Directory.Delete(root, recursive: true); } catch (IOException) { }
         }
     }

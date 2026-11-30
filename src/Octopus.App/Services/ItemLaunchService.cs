@@ -337,11 +337,19 @@ public sealed class ItemLaunchService(
                 foreach (var (k, v) in collab.Environment) attachedEnv[k] = v;
                 var attachedCommand = compiler.Compile(request with { Signals = new SignalAttachment(attachedArgs, attachedEnv) });
 
+                // Preserve any environment key that the detached command itself requires (such as Signal's
+                // OCTOPUS_ITEM_ID) while always removing collaboration-only credentials and URL on detach.
+                var detachedUnsetVariables = collab.Environment.Keys
+                    .Where(key => !detachedCommand.Environment.ContainsKey(key)
+                        || string.Equals(key, CollabMcpServer.TokenEnvVariable, StringComparison.Ordinal)
+                        || string.Equals(key, CollabMcpServer.UrlEnvVariable, StringComparison.Ordinal))
+                    .ToList();
+
                 var conditionalSpec = planner.PlanConditionalAgent(
                     UseSystemProxy(attachedCommand, current.Agents.UseSystemProxy),
                     UseSystemProxy(detachedCommand, current.Agents.UseSystemProxy),
                     conditionalExpectedExecutable,
-                    [.. collab.Environment.Keys],
+                    detachedUnsetVariables,
                     cwd,
                     current.Terminal.Shell);
                 return new TerminalLaunch(conditionalSpec, useLease ? collab.Lease : null);
