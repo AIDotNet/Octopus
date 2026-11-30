@@ -1747,8 +1747,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
 
             // An explicit default selection must keep Claude's default auth file in use; inherited or overridden
-            // CLAUDE_CONFIG_DIR is removed after every other environment layer.
+            // CLAUDE_CONFIG_DIR is removed after every other environment layer. An ordinary tab or an omitted
+            // selector keeps the user's configured account directory.
             var defaultAccountEnv = resolvedAccountRecord?.IsDefaultOrigin == true
+                && !string.IsNullOrWhiteSpace(_item.Launch?.AccountId)
                 && _definition.Accounts is { Mode: AccountModes.EnvDir, Env: { Length: > 0 } authEnv }
                     ? authEnv
                     : null;

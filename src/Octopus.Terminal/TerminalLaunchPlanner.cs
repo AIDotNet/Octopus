@@ -38,13 +38,14 @@ public sealed class TerminalLaunchPlanner(
         var shell = ResolveShell(shellPath);
         var resolvedDirectory = ResolveDirectory(workingDirectory);
         var commandLine = commandBuilder.Build(command.Executable, command.Arguments, shell.Kind);
-        var builtEnv = environment.Build(command.Environment);
         var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var builtEnv = new Dictionary<string, string>(environment.Build(command.Environment), comparer);
         var unsets = new List<string>(command.UnsetEnvironment ?? []);
         var shellSetEnv = new Dictionary<string, string>(comparer);
         string? launchedAccountDirectory = null;
 
         var defaultAccountUnset = false;
+        string? defaultAccountHome = null;
         if (command.DefaultAccountEnvironment is { Length: > 0 } defaultEnv
             && command.DefaultAccountDirectory is { Length: > 0 } defaultDirectory)
         {
@@ -57,6 +58,7 @@ public sealed class TerminalLaunchPlanner(
             }
             defaultAccountUnset = true;
             launchedAccountDirectory = defaultDirectory;
+            defaultAccountHome = HomeOfDirectory(defaultDirectory);
         }
 
         if (unsets.Count > 0)
@@ -112,6 +114,20 @@ public sealed class TerminalLaunchPlanner(
                 }
             }
         }
+        if (defaultAccountHome is not null)
+        {
+            // A real interactive startup file can change HOME after the parent environment is fixed. The explicit
+            // default account's auth file lives under the account home, so restore that home for the agent command;
+            // otherwise the child would read a different ~/.claude.json than the receipt claims.
+            var homeNames = OperatingSystem.IsWindows()
+                ? new[] { "USERPROFILE", "HOME" }
+                : new[] { "HOME" };
+            foreach (var name in homeNames)
+            {
+                builtEnv[name] = defaultAccountHome;
+                shellSetEnv[name] = defaultAccountHome;
+            }
+        }
         if (unsets.Count > 0 || shellSetEnv.Count > 0)
         {
             commandLine = commandBuilder.WrapEnvironment(
@@ -129,6 +145,13 @@ public sealed class TerminalLaunchPlanner(
             resolvedDirectory,
             builtEnv,
             AccountDirectory: launchedAccountDirectory);
+    }
+
+    private static string? HomeOfDirectory(string directory)
+    {
+        var trimmed = directory.TrimEnd('/', '\\');
+        var parent = Path.GetDirectoryName(trimmed);
+        return string.IsNullOrWhiteSpace(parent) ? null : parent;
     }
 
     private static bool TryGetNonBlank(

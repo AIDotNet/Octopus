@@ -45,7 +45,11 @@ public static class AgentLaunchEnvironment
     /// </summary>
     public static string? EffectiveHome(IReadOnlyDictionary<string, string>? environment)
     {
-        var home = Read(environment, "HOME") ?? Read(environment, "USERPROFILE");
+        // Node (and therefore Claude Code) reads USERPROFILE on Windows and HOME elsewhere; prefer the same primary
+        // key the child will use, then fall back to the other spelling before the OS profile.
+        var primary = OperatingSystem.IsWindows() ? "USERPROFILE" : "HOME";
+        var secondary = OperatingSystem.IsWindows() ? "HOME" : "USERPROFILE";
+        var home = Read(environment, primary) ?? Read(environment, secondary);
         if (!string.IsNullOrWhiteSpace(home))
         {
             return home;

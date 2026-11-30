@@ -4098,7 +4098,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             if (expectedHome is not null
                 && (effectiveHome is null || !LaunchPathIdentity.Same(effectiveHome, expectedHome, workingDirectory)))
             {
-                return $"The launch would use home directory '{effectiveHome ?? "unknown"}' while the default account's authentication file lives under '{expectedHome}'; account '{account.Id}' cannot be guaranteed. Clear the HOME override or select the matching account.";
+                return $"The launch configures a different home directory than the default account's authentication home; account '{account.Id}' cannot be guaranteed. Clear the HOME/USERPROFILE override or select the matching account.";
             }
             return null;
         }
