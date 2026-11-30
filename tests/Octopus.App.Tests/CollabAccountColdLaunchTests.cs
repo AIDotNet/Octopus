@@ -1323,12 +1323,16 @@ public sealed class CollabAccountColdLaunchTests
         using var run = new Run();
         AppHost.Get<IAccountStore>().Update(doc => doc.Accounts.RemoveAll(a => a.AgentId == "claude" && !a.IsDefaultOrigin));
         var selectedHome = Directory.CreateDirectory(Path.Combine(run.Root, "ordinary-home")).FullName;
+        var otherHome = Directory.CreateDirectory(Path.Combine(run.Root, "ordinary-other-home")).FullName;
         var configured = Directory.CreateDirectory(Path.Combine(run.Root, "ordinary-config")).FullName;
         File.WriteAllText(Path.Combine(selectedHome, "marker"), "home");
+        File.WriteAllText(Path.Combine(otherHome, "marker"), "other-home");
         File.WriteAllText(Path.Combine(configured, "marker"), "configured");
         run.Profile.DefaultAccountId = "default";
+        // Give HOME and USERPROFILE conflicting marker directories alongside CLAUDE_CONFIG_DIR; the ordinary tab must
+        // preserve CLAUDE_CONFIG_DIR and the real launched child must read it from its actual environment.
         run.Profile.Env["HOME"] = selectedHome;
-        run.Profile.Env["USERPROFILE"] = selectedHome;
+        run.Profile.Env["USERPROFILE"] = otherHome;
         run.Profile.Env["CLAUDE_CONFIG_DIR"] = configured;
 
         var definition = AppHost.Get<IAgentCatalog>().Find("claude")!;
@@ -1364,15 +1368,19 @@ public sealed class CollabAccountColdLaunchTests
     }
 
     [AvaloniaTheory, FreshApp]
-    [InlineData("gui")]
-    [InlineData("terminal")]
-    public async Task Explicit_sole_default_reads_auth_from_account_home(string surface)
+    [InlineData("gui", false)]
+    [InlineData("terminal", false)]
+    [InlineData("gui", true)]
+    [InlineData("terminal", true)]
+    public async Task Explicit_sole_default_reads_auth_from_account_home(string surface, bool conflictingSecondaryHome)
     {
         using var run = new Run();
         var selectedHome = Directory.CreateDirectory(Path.Combine(run.Root, "default-home")).FullName;
+        var otherHome = Directory.CreateDirectory(Path.Combine(run.Root, "other-home")).FullName;
         var selectedConfig = Directory.CreateDirectory(Path.Combine(selectedHome, ".claude")).FullName;
         var configured = Directory.CreateDirectory(Path.Combine(run.Root, "other-config")).FullName;
         File.WriteAllText(Path.Combine(selectedHome, "marker"), "home");
+        File.WriteAllText(Path.Combine(otherHome, "marker"), "other-home");
         File.WriteAllText(Path.Combine(configured, "marker"), "configured");
         AppHost.Get<IAccountStore>().Update(doc =>
         {
@@ -1383,8 +1391,20 @@ public sealed class CollabAccountColdLaunchTests
         definition.Accounts!.DefaultDir = selectedConfig;
         definition.Acp!.Mode = "native";
         run.Profile.DefaultAccountId = "default";
-        run.Profile.Env["HOME"] = selectedHome;
-        run.Profile.Env["USERPROFILE"] = selectedHome;
+        if (conflictingSecondaryHome)
+        {
+            // Isolate primary-key precedence positively: align the platform's primary home key (USERPROFILE on Windows,
+            // HOME on Unix) with the default account home while pointing the secondary key at another marker directory.
+            var primary = OperatingSystem.IsWindows() ? "USERPROFILE" : "HOME";
+            var secondary = OperatingSystem.IsWindows() ? "HOME" : "USERPROFILE";
+            run.Profile.Env[primary] = selectedHome;
+            run.Profile.Env[secondary] = otherHome;
+        }
+        else
+        {
+            run.Profile.Env["HOME"] = selectedHome;
+            run.Profile.Env["USERPROFILE"] = selectedHome;
+        }
         run.Profile.Env["CLAUDE_CONFIG_DIR"] = configured;
 
         var receiver = WriteAuthEnvironmentReader(run.Root, "default-reader");
@@ -1410,15 +1430,22 @@ public sealed class CollabAccountColdLaunchTests
             run.Profile.Command = shellBuilder.Quote(receiver, ShellKind.Posix);
         }
 
+        var acp = AppHost.Get<FakeAcpSessionFactory>();
+        acp.ConfigureNext = session => session.PromptHandler = async (_, _, _, token) =>
+        {
+            await Task.Delay(Timeout.Infinite, token);
+            return new Octopus.Acp.Protocol.AcpPromptResult { StopReason = "cancelled" };
+        };
         var result = await run.Call(surface, "claude", account: "default");
         Assert.False(Error(result), (string)result["content"]![0]!["text"]!);
-        Assert.Equal("default", (string?)Body(result)["account_id"]);
+        var body = Body(result);
+        Assert.Equal("default", (string?)body["account_id"]);
 
         string marker;
+        var pty = AppHost.Get<FakeTerminalConnectionFactory>();
         if (surface == "gui")
         {
-            var acp = AppHost.Get<FakeAcpSessionFactory>();
-            Assert.True(Frames.Until(() => acp.Created.Count > 0, milliseconds: 5000), "ACP launch was not recorded");
+            Assert.True(Frames.Until(() => acp.Created.Count > 0 && acp.Created.Last().IsConnected, milliseconds: 5000), "ACP launch was not recorded");
             var plan = acp.Created.Last().Plan;
             Assert.Equal(receiver, plan.Executable);
             Assert.False(plan.Environment.ContainsKey("CLAUDE_CONFIG_DIR"));
@@ -1426,13 +1453,98 @@ public sealed class CollabAccountColdLaunchTests
         }
         else
         {
-            var pty = AppHost.Get<FakeTerminalConnectionFactory>();
             Assert.True(Frames.Until(() => pty.Started.Count > 0, milliseconds: 5000), "PTY launch was not recorded");
             var spec = pty.Started.Last();
             Assert.False(spec.Environment.ContainsKey("CLAUDE_CONFIG_DIR"));
             marker = await RunCommand(spec.FileName, spec.WorkingDirectory!, spec.Arguments, spec.Environment);
         }
         Assert.Equal("home", marker);
+
+        // Warm retry against the running session must deduplicate cleanly with no extra launch.
+        var acpBefore = acp.Created.Count;
+        var ptyBefore = pty.Started.Count;
+        var retry = await run.Call(surface, "claude", account: "default");
+        Assert.False(Error(retry), (string)retry["content"]![0]!["text"]!);
+        var retryBody = Body(retry);
+        Assert.True((bool?)retryBody["deduplicated"]);
+        Assert.Equal((string?)body["session_id"], (string?)retryBody["session_id"]);
+        Assert.Equal("default", (string?)retryBody["account_id"]);
+        Assert.Equal(acpBefore, acp.Created.Count);
+        Assert.Equal(ptyBefore, pty.Started.Count);
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("gui")]
+    [InlineData("terminal")]
+    public async Task Warm_default_tab_with_conflicting_primary_home_is_refused(string surface)
+    {
+        using var run = new Run();
+        var selectedHome = Directory.CreateDirectory(Path.Combine(run.Root, "warm-default-home")).FullName;
+        var otherHome = Directory.CreateDirectory(Path.Combine(run.Root, "warm-other-home")).FullName;
+        var selectedConfig = Directory.CreateDirectory(Path.Combine(selectedHome, ".claude")).FullName;
+        var otherConfig = Directory.CreateDirectory(Path.Combine(otherHome, ".claude")).FullName;
+        File.WriteAllText(Path.Combine(selectedHome, "marker"), "home");
+        File.WriteAllText(Path.Combine(otherHome, "marker"), "other-home");
+        AppHost.Get<IAccountStore>().Update(doc =>
+        {
+            doc.Accounts.RemoveAll(a => a.AgentId == "claude" && !a.IsDefaultOrigin);
+            doc.Accounts.Single(a => a.AgentId == "claude" && a.IsDefaultOrigin).Directory = otherConfig;
+        });
+        var definition = AppHost.Get<IAgentCatalog>().Find("claude")!;
+        definition.Accounts!.DefaultDir = otherConfig;
+        definition.Acp!.Mode = "native";
+        var primary = OperatingSystem.IsWindows() ? "USERPROFILE" : "HOME";
+        var secondary = OperatingSystem.IsWindows() ? "HOME" : "USERPROFILE";
+        run.Profile.DefaultAccountId = "default";
+        run.Profile.Env[primary] = otherHome;
+        run.Profile.Env[secondary] = selectedHome;
+
+        var receiver = WriteAuthEnvironmentReader(run.Root, "warm-default-reader");
+        run.Profile.Command = new ShellCommandBuilder().Quote(receiver, ShellKind.Posix);
+
+        var item = new ProjectItem
+        {
+            Kind = ProjectItemKind.Agent,
+            AgentId = "claude",
+            Title = "Warm default mismatch",
+            WorkingDirectory = run.Project.Path,
+            Surface = surface == "gui" ? AgentSurface.Gui : AgentSurface.Terminal,
+            Launch = new AgentLaunchOptions { AccountId = "default" },
+        };
+        run.Projects.AddItem(run.Project, item, activate: false);
+        await StartTab(run, item, surface);
+
+        string marker;
+        if (surface == "gui")
+        {
+            var plan = Assert.Single(AppHost.Get<FakeAcpSessionFactory>().Created).Plan;
+            marker = await RunCommand(plan.Executable, plan.WorkingDirectory, plan.Arguments, plan.Environment);
+        }
+        else
+        {
+            var spec = Assert.Single(AppHost.Get<FakeTerminalConnectionFactory>().Started);
+            marker = await RunCommand(spec.FileName, spec.WorkingDirectory!, spec.Arguments, spec.Environment);
+        }
+        Assert.Equal("other-home", marker);
+
+        // Now point the default account at selectedHome; the running child still belongs to otherHome and must be refused.
+        AppHost.Get<IAccountStore>().Update(doc =>
+            doc.Accounts.Single(a => a.AgentId == "claude" && a.IsDefaultOrigin).Directory = selectedConfig);
+        definition.Accounts!.DefaultDir = selectedConfig;
+
+        var acpCount = AppHost.Get<FakeAcpSessionFactory>().Created.Count;
+        var ptyCount = AppHost.Get<FakeTerminalConnectionFactory>().Started.Count;
+        var result = await run.Call(surface, item.Id, account: "default");
+
+        Assert.True(Error(result));
+        var text = (string)result["content"]![0]!["text"]!;
+        Assert.Contains("home directory", text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(selectedHome, text, StringComparison.Ordinal);
+        Assert.DoesNotContain(otherHome, text, StringComparison.Ordinal);
+        Assert.Empty(run.Coordinator.GetTasksForItem(run.Parent.Id));
+        Assert.Empty(run.Coordinator.GetThreadsForItem(run.Parent.Id));
+        Assert.Equal(acpCount, AppHost.Get<FakeAcpSessionFactory>().Created.Count);
+        Assert.Equal(ptyCount, AppHost.Get<FakeTerminalConnectionFactory>().Started.Count);
     }
 
     [AvaloniaTheory, FreshApp]

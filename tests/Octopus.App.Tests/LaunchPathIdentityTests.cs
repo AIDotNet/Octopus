@@ -100,6 +100,20 @@ public sealed class LaunchPathIdentityTests
     }
 
     [Fact]
+    public void StripWindowsExtendedPrefix_normalizes_drive_and_unc_targets_without_corrupting_volume_guids()
+    {
+        var method = typeof(LaunchPathIdentity).GetMethod(
+            "StripWindowsExtendedPrefix",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        Assert.Equal(@"C:\root\target-A", (string)method.Invoke(null, [@"\\?\C:\root\target-A"])!);
+        Assert.Equal(@"C:\root\target ", (string)method.Invoke(null, [@"\\?\C:\root\target "])!);
+        Assert.Equal(@"\\server\share\dir", (string)method.Invoke(null, [@"\\?\UNC\server\share\dir"])!);
+        Assert.Equal(@"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\dir",
+            (string)method.Invoke(null, [@"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\dir"])!);
+        Assert.Equal(@"C:\root\target-A", (string)method.Invoke(null, [@"C:\root\target-A"])!);
+    }
+
+    [Fact]
     public void Raw_child_markers_match_the_resolved_identity()
     {
         var root = Directory.CreateTempSubdirectory("octopus-path-oracle-").FullName;
@@ -276,6 +290,114 @@ public sealed class LaunchPathIdentityTests
         var lines = stdout.Result.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
         Assert.True(lines.Length >= 2, $"probe output missing effective directory: {stdout.Result}");
         return (lines[0].Trim(), lines[1]);
+    }
+
+    [Fact]
+    public void Windows_nominal_junction_does_not_alias_adjacent_literal_space_directory()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        var root = Directory.CreateTempSubdirectory("octopus-path-junction-").FullName;
+        var nominal = Path.Combine(root, "nominal");
+        var targetA = Path.Combine(root, "target-A");
+        var spaced = nominal + " ";
+        var literalSpaced = @"\\?\" + spaced;
+        var literalDotted = @"\\?\" + nominal + ".";
+        try
+        {
+            Directory.CreateDirectory(targetA);
+            File.WriteAllText(Path.Combine(targetA, "marker"), "junction-target-A");
+            Directory.CreateDirectory(literalSpaced);
+            File.WriteAllText(Path.Combine(literalSpaced, "marker"), "literal-space-B");
+            Directory.CreateDirectory(literalDotted);
+            File.WriteAllText(Path.Combine(literalDotted, "marker"), "literal-dot-C");
+
+            var mklink = new System.Diagnostics.ProcessStartInfo(
+                Environment.GetEnvironmentVariable("ComSpec") ?? "cmd.exe")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                Arguments = "/d /v:off /c mklink /J \"%OCTOPUS_TEST_JUNCTION%\" \"%OCTOPUS_TEST_TARGET%\"",
+            };
+            mklink.Environment["OCTOPUS_TEST_JUNCTION"] = nominal;
+            mklink.Environment["OCTOPUS_TEST_TARGET"] = targetA;
+            using (var proc = System.Diagnostics.Process.Start(mklink)!)
+            {
+                var err = proc.StandardError.ReadToEnd();
+                proc.WaitForExit();
+                Assert.True(proc.ExitCode == 0, $"mklink /J failed: {err}");
+            }
+
+            // Ordinary nominal and trailing-dot spellings follow the junction to target-A.
+            var nominalProbe = RunProbe("", root, "nominal", windows: true);
+            Assert.Equal("junction-target-A", nominalProbe.Marker);
+            Assert.Equal(targetA, LaunchPathIdentity.Resolve("nominal", root));
+            Assert.True(LaunchPathIdentity.Same("nominal", targetA, root));
+            Assert.True(LaunchPathIdentity.Same("nominal", nominalProbe.EffectiveDirectory, root));
+            Assert.False(LaunchPathIdentity.Same("nominal", spaced, root));
+
+            var dottedProbe = RunProbe("", root, "nominal.", windows: true);
+            Assert.Equal("junction-target-A", dottedProbe.Marker);
+            Assert.Equal(targetA, LaunchPathIdentity.Resolve("nominal.", root));
+            Assert.True(LaunchPathIdentity.Same("nominal.", targetA, root));
+            Assert.False(LaunchPathIdentity.Same("nominal.", spaced, root));
+
+            // Relative and absolute ordinary literal-space spellings open directory B and must not follow or equal A.
+            foreach (var input in new[] { "nominal ", spaced })
+            {
+                var probe = RunProbe("", root, input, windows: true);
+                Assert.Equal("literal-space-B", probe.Marker);
+                Assert.Equal(spaced, LaunchPathIdentity.Resolve(input, root));
+                Assert.True(LaunchPathIdentity.Same(input, probe.EffectiveDirectory, root));
+                Assert.True(LaunchPathIdentity.Same(input, spaced, root));
+                Assert.False(LaunchPathIdentity.Same(input, nominal, root));
+                Assert.False(LaunchPathIdentity.Same(input, targetA, root));
+            }
+
+            // Extended literal-space and literal-dot spellings stay literal and distinct from the junction target.
+            var extSpaceProbe = RunProbe("", root, literalSpaced, windows: true);
+            Assert.Equal("literal-space-B", extSpaceProbe.Marker);
+            Assert.Equal(literalSpaced, LaunchPathIdentity.Resolve(literalSpaced, root));
+            Assert.True(LaunchPathIdentity.Same(literalSpaced, extSpaceProbe.EffectiveDirectory, root));
+            Assert.False(LaunchPathIdentity.Same(literalSpaced, nominal, root));
+            Assert.False(LaunchPathIdentity.Same(literalSpaced, targetA, root));
+
+            var extDotProbe = RunProbe("", root, literalDotted, windows: true);
+            Assert.Equal("literal-dot-C", extDotProbe.Marker);
+            Assert.Equal(literalDotted, LaunchPathIdentity.Resolve(literalDotted, root));
+            Assert.True(LaunchPathIdentity.Same(literalDotted, extDotProbe.EffectiveDirectory, root));
+            Assert.False(LaunchPathIdentity.Same(literalDotted, nominal, root));
+            Assert.False(LaunchPathIdentity.Same(literalDotted, targetA, root));
+        }
+        finally
+        {
+            if (Directory.Exists(nominal) && File.GetAttributes(nominal).HasFlag(FileAttributes.ReparsePoint))
+            {
+                Directory.Delete(nominal, recursive: false);
+            }
+            if (Directory.Exists(literalSpaced))
+            {
+                File.Delete(Path.Combine(literalSpaced, "marker"));
+                Directory.Delete(literalSpaced, recursive: false);
+            }
+            if (Directory.Exists(literalDotted))
+            {
+                File.Delete(Path.Combine(literalDotted, "marker"));
+                Directory.Delete(literalDotted, recursive: false);
+            }
+            if (Directory.Exists(targetA))
+            {
+                File.Delete(Path.Combine(targetA, "marker"));
+                Directory.Delete(targetA, recursive: false);
+            }
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: false);
+            }
+        }
     }
 
     [Fact]

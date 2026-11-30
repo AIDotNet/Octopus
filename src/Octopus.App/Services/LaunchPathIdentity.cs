@@ -72,13 +72,9 @@ public static class LaunchPathIdentity
             path = Path.Combine(basePath, value);
         }
         var extended = OperatingSystem.IsWindows() && IsExtendedPath(path);
-        resolved = ResolveComponents(path, depth: 0);
+        resolved = ResolveComponents(path, depth: 0, extended: extended);
         if (OperatingSystem.IsWindows() && !extended)
         {
-            // .NET opens a normal Windows path through its extended-length form, so a trailing ASCII space stays a
-            // literal directory name (it does not alias "name"). Trailing dots are still normalized. Do not call
-            // Path.GetFullPath here: it would strip the literal spaces before the child ever sees them.
-            resolved = TrimWindowsTrailingDots(resolved);
             resolved = resolved.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
         }
         return true;
@@ -101,54 +97,66 @@ public static class LaunchPathIdentity
         path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal);
 
     /// <summary>
-    /// Win32 normalizes trailing dots in normal path segments. Trailing spaces are literal for the .NET file APIs
-    /// the child uses, so they are preserved. Extended-length paths opt out and keep every segment literal.
+    /// Converts an absolute Windows path to its extended-length device form so <see cref="Directory.Exists"/> and
+    /// <see cref="FileSystemInfo"/> inspect the exact entry rather than normalizing away trailing ASCII spaces.
     /// </summary>
-    private static string TrimWindowsTrailingDots(string path)
+    private static string ToExactWindowsProbePath(string path)
     {
-        var root = Path.GetPathRoot(path) ?? "";
-        if (path.Length <= root.Length)
+        if (!OperatingSystem.IsWindows() || IsExtendedPath(path))
         {
             return path;
         }
-        var parts = path[root.Length..].Split(
-            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
-            StringSplitOptions.RemoveEmptyEntries);
-        var builder = new System.Text.StringBuilder(root);
-        foreach (var part in parts)
+        var normalized = path.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
+        if (normalized.StartsWith(@"\\", StringComparison.Ordinal))
         {
-            var trimmed = part.TrimEnd('.');
-            if (trimmed.Length == 0)
-            {
-                // Keep a segment that consists only of dots instead of collapsing the path; such names are rejected
-                // by Win32 in practice, so the comparison stays conservative.
-                trimmed = part;
-            }
-            if (builder.Length > 0
-                && builder[^1] != Path.DirectorySeparatorChar
-                && builder[^1] != Path.AltDirectorySeparatorChar)
-            {
-                builder.Append(Path.DirectorySeparatorChar);
-            }
-            builder.Append(trimmed);
+            return @"\\?\UNC\" + normalized[2..];
         }
-        return builder.ToString();
+        if (TryDrive(normalized, out _)
+            && normalized.Length >= 3
+            && normalized[2] == Path.DirectorySeparatorChar)
+        {
+            return @"\\?\" + normalized;
+        }
+        return normalized;
     }
 
-    private static string ResolveComponents(string path, int depth)
+    /// <summary>
+    /// Removes the <c>\\?\</c> prefix that link inspection or Win32 target resolution may attach so ordinary paths
+    /// stay in the ordinary comparison namespace.
+    /// </summary>
+    private static string StripWindowsExtendedPrefix(string path)
+    {
+        if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
+        {
+            return @"\\" + path[8..];
+        }
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal)
+            && path.Length >= 7
+            && TryDrive(path[4..], out _)
+            && path[6] == '\\')
+        {
+            return path[4..];
+        }
+        return path;
+    }
+
+    private static string ResolveComponents(string path, int depth, bool extended)
     {
         if (depth > 40)
         {
             return TrimTrailingSeparators(path);
         }
         var root = Path.GetPathRoot(path) ?? "";
-        var current = root;
+        var current = OperatingSystem.IsWindows() && !extended
+            ? root.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar)
+            : root;
         var rest = path[root.Length..];
         var parts = rest.Split(
             [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
             StringSplitOptions.RemoveEmptyEntries);
-        foreach (var part in parts)
+        foreach (var rawPart in parts)
         {
+            var part = rawPart;
             if (part == ".")
             {
                 continue;
@@ -158,23 +166,45 @@ public static class LaunchPathIdentity
                 current = Parent(current) ?? root;
                 continue;
             }
+            if (OperatingSystem.IsWindows() && !extended)
+            {
+                // Win32 normalizes trailing dots on ordinary segments before opening a child file, while trailing
+                // ASCII spaces stay literal when followed by a file name (Path.Combine(dir, file)). Trim dots before
+                // link inspection so "nominal." follows a "nominal" junction while "nominal " probes the literal
+                // spaced entry instead of aliasing an adjacent "nominal" junction.
+                var trimmed = part.TrimEnd('.');
+                if (trimmed.Length > 0)
+                {
+                    part = trimmed;
+                }
+            }
             var next = Path.Combine(current, part);
-            current = TryResolveLink(next, depth) ?? next;
+            current = TryResolveLink(next, depth, extended) ?? next;
         }
         return TrimTrailingSeparators(current);
     }
 
-    private static string? TryResolveLink(string path, int depth)
+    private static string? TryResolveLink(string path, int depth, bool extended)
     {
         try
         {
-            FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+            var probePath = ToExactWindowsProbePath(path);
+            FileSystemInfo info = Directory.Exists(probePath) ? new DirectoryInfo(probePath) : new FileInfo(probePath);
             if (info.LinkTarget is null)
             {
                 return null;
             }
             var target = info.ResolveLinkTarget(returnFinalTarget: true);
-            return target is null ? null : ResolveComponents(target.FullName, depth + 1);
+            if (target is null)
+            {
+                return null;
+            }
+            var targetPath = target.FullName;
+            if (OperatingSystem.IsWindows() && !extended)
+            {
+                targetPath = StripWindowsExtendedPrefix(targetPath);
+            }
+            return ResolveComponents(targetPath, depth + 1, extended);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
