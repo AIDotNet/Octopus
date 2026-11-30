@@ -120,8 +120,10 @@ public sealed partial class BudgetSettingsViewModel : ObservableObject, IDisposa
     [ObservableProperty] public partial string TrippedReason { get; private set; } = "";
     [ObservableProperty] public partial bool IsTripped { get; private set; }
     [ObservableProperty] public partial bool IsBypassActive { get; private set; }
+    [ObservableProperty] public partial string BypassDetailText { get; private set; } = "";
     [ObservableProperty] public partial string SpikeAlertText { get; private set; } = "";
     public bool HasSpikeAlert => SpikeAlertText.Length > 0;
+    public bool HasBypassDetail => BypassDetailText.Length > 0;
     public bool ShowFallbackModel => SelectedActionKey == UsageBudgetActions.FallbackModel;
 
     public bool Enabled
@@ -226,7 +228,17 @@ public sealed partial class BudgetSettingsViewModel : ObservableObject, IDisposa
         IsBypassActive = status.IsBypassActive;
         TrippedReason = status.SummaryReason;
         SpikeAlertText = status.SpikeAlert ?? "";
+        BypassDetailText = !status.IsBypassActive
+            ? ""
+            : status.BypassUntilUtc is { } until
+                ? PluginText.Get(
+                    $"临时解除生效至 {until.ToLocalTime():HH:mm}，之后自动恢复拦截。",
+                    $"Temporary bypass until {until.ToLocalTime():HH:mm}; strict blocking resumes afterwards.")
+                : PluginText.Get(
+                    $"一次性放行剩余 {status.BypassRemainingRuns} 次，仅当前预算周期内有效。",
+                    $"One-time bypass: {status.BypassRemainingRuns} run(s) left, valid for the current budget period only.");
         OnPropertyChanged(nameof(HasSpikeAlert));
+        OnPropertyChanged(nameof(HasBypassDetail));
 
         if (!status.Enabled)
         {

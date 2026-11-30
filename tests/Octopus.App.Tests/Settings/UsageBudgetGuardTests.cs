@@ -108,4 +108,152 @@ public sealed class UsageBudgetGuardTests
         guard.ClearSpikeAlert();
         Assert.Null(guard.CurrentStatus.SpikeAlert);
     }
+
+    [Fact]
+    public void Issue120_OneTimeThenTemporaryBypass_WindowExpiryLeavesNoGhostBypass()
+    {
+        var now = new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero);
+        var guard = new UsageBudgetGuard(
+            new UsageBudgetSettings { Enabled = true, DailyLimitUsd = 5.0, Action = UsageBudgetActions.PauseAllAgents },
+            clock: () => now);
+        guard.ReportSpend(new UsageSpendSnapshot(TodayUsd: 6.0, WeekUsd: 6.0, MonthUsd: 6.0));
+        Assert.True(guard.CurrentStatus.IsTripped);
+
+        guard.GrantOneTimeBypass(1);
+        Assert.Equal(1, guard.CurrentStatus.BypassRemainingRuns);
+
+        // Latest grant wins: the temporary window discards the pending one-time run instead of freezing it.
+        guard.GrantTemporaryBypass(TimeSpan.FromMinutes(30));
+        Assert.Equal(0, guard.CurrentStatus.BypassRemainingRuns);
+        Assert.True(guard.CheckLaunch("claude").Allowed);
+
+        // After the window expires nothing may keep bypassing; strict blocking resumes.
+        now = now.AddMinutes(31);
+        Assert.False(guard.CheckLaunch("claude", consumeOneTimeBypass: true).Allowed);
+
+        guard.ReportSpend(new UsageSpendSnapshot(TodayUsd: 6.0, WeekUsd: 6.0, MonthUsd: 6.0));
+        Assert.False(guard.CurrentStatus.IsBypassActive);
+        Assert.Equal(0, guard.CurrentStatus.BypassRemainingRuns);
+    }
+
+    [Fact]
+    public void Issue120_OneTimeBypassGrantedDuringTempWindow_ReplacesWindowAndConsumesOnce()
+    {
+        var now = new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero);
+        var guard = new UsageBudgetGuard(
+            new UsageBudgetSettings { Enabled = true, DailyLimitUsd = 5.0, Action = UsageBudgetActions.PauseAllAgents },
+            clock: () => now);
+        guard.ReportSpend(new UsageSpendSnapshot(TodayUsd: 6.0, WeekUsd: 6.0, MonthUsd: 6.0));
+
+        guard.GrantTemporaryBypass(TimeSpan.FromMinutes(30));
+        Assert.NotNull(guard.CurrentStatus.BypassUntilUtc);
+
+        // Granting one-time runs cancels the window instead of stacking a hidden allowance behind it.
+        guard.GrantOneTimeBypass(1);
+        Assert.Null(guard.CurrentStatus.BypassUntilUtc);
+        Assert.Equal(1, guard.CurrentStatus.BypassRemainingRuns);
+
+        Assert.True(guard.CheckLaunch("claude", consumeOneTimeBypass: true).Allowed);
+        Assert.False(guard.CheckLaunch("claude", consumeOneTimeBypass: true).Allowed);
+    }
+
+    [Fact]
+    public void Issue120_OneTimeBypass_ExpiresWhenItsBudgetPeriodRollsOver()
+    {
+        var now = new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero);
+        var guard = new UsageBudgetGuard(
+            new UsageBudgetSettings
+            {
+                Enabled = true,
+                DailyLimitUsd = 5.0,
+                WeeklyLimitUsd = 10.0,
+                Action = UsageBudgetActions.PauseAllAgents,
+            },
+            clock: () => now);
+
+        guard.ReportSpend(new UsageSpendSnapshot(TodayUsd: 6.0, WeekUsd: 12.0, MonthUsd: 12.0));
+        Assert.Equal("daily", guard.CurrentStatus.Scope);
+
+        guard.GrantOneTimeBypass(1);
+        Assert.Equal(1, guard.CurrentStatus.BypassRemainingRuns);
+
+        // Next day: the daily bucket resets but the rolling 7-day spend is still over budget.
+        // The bypass belonged to yesterday's daily period and must not leak into the new trip.
+        now = now.AddDays(1);
+        guard.ReportSpend(new UsageSpendSnapshot(TodayUsd: 0.5, WeekUsd: 12.0, MonthUsd: 12.0));
+
+        Assert.Equal("weekly", guard.CurrentStatus.Scope);
+        Assert.Equal(0, guard.CurrentStatus.BypassRemainingRuns);
+        Assert.False(guard.CurrentStatus.IsBypassActive);
+        Assert.False(guard.CheckLaunch("claude", consumeOneTimeBypass: true).Allowed);
+    }
+
+    [Fact]
+    public void Issue120_OneTimeBypassForWeeklyTrip_SurvivesWithinPeriodAndExpiresOnRollover()
+    {
+        var now = new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero); // Monday
+        var guard = new UsageBudgetGuard(
+            new UsageBudgetSettings { Enabled = true, WeeklyLimitUsd = 10.0, Action = UsageBudgetActions.PauseAllAgents },
+            clock: () => now);
+
+        guard.ReportSpend(new UsageSpendSnapshot(TodayUsd: 3.0, WeekUsd: 12.0, MonthUsd: 12.0));
+        Assert.Equal("weekly", guard.CurrentStatus.Scope);
+        guard.GrantOneTimeBypass(1);
+
+        // Same calendar week: the bypass is still pending.
+        now = now.AddDays(3);
+        guard.ReportSpend(new UsageSpendSnapshot(TodayUsd: 0.5, WeekUsd: 12.0, MonthUsd: 12.0));
+        Assert.Equal(1, guard.CurrentStatus.BypassRemainingRuns);
+        Assert.True(guard.CurrentStatus.IsBypassActive);
+
+        // Next calendar week: the rolling window still trips but the bypass has expired.
+        now = now.AddDays(8);
+        guard.ReportSpend(new UsageSpendSnapshot(TodayUsd: 0.5, WeekUsd: 12.0, MonthUsd: 12.0));
+        Assert.Equal(0, guard.CurrentStatus.BypassRemainingRuns);
+        Assert.False(guard.CheckLaunch("claude", consumeOneTimeBypass: true).Allowed);
+    }
+
+    [Fact]
+    public void Issue120_OneTimeBypassForMonthlyTrip_ExpiresOnMonthRollover()
+    {
+        var now = new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero);
+        var guard = new UsageBudgetGuard(
+            new UsageBudgetSettings { Enabled = true, MonthlyLimitUsd = 10.0, Action = UsageBudgetActions.PauseAllAgents },
+            clock: () => now);
+
+        guard.ReportSpend(new UsageSpendSnapshot(TodayUsd: 3.0, WeekUsd: 6.0, MonthUsd: 12.0));
+        Assert.Equal("monthly", guard.CurrentStatus.Scope);
+        guard.GrantOneTimeBypass(1);
+
+        // Same calendar month: still pending.
+        now = now.AddDays(10);
+        guard.ReportSpend(new UsageSpendSnapshot(TodayUsd: 0.5, WeekUsd: 6.0, MonthUsd: 12.0));
+        Assert.Equal(1, guard.CurrentStatus.BypassRemainingRuns);
+
+        // Next calendar month: expired even though the rolling window still trips.
+        now = now.AddDays(20);
+        guard.ReportSpend(new UsageSpendSnapshot(TodayUsd: 0.5, WeekUsd: 6.0, MonthUsd: 12.0));
+        Assert.Equal(0, guard.CurrentStatus.BypassRemainingRuns);
+        Assert.False(guard.CheckLaunch("claude", consumeOneTimeBypass: true).Allowed);
+    }
+
+    [Fact]
+    public void Issue120_OneTimeBypassGrantedBeforeTrip_IsBoundToFinestEnabledPeriod()
+    {
+        var now = new DateTimeOffset(2026, 6, 15, 12, 0, 0, TimeSpan.Zero);
+        var guard = new UsageBudgetGuard(
+            new UsageBudgetSettings { Enabled = true, DailyLimitUsd = 5.0, Action = UsageBudgetActions.PauseAllAgents },
+            clock: () => now);
+
+        // Nothing is tripped, so the bypass binds to the finest enabled period: the day.
+        guard.ReportSpend(new UsageSpendSnapshot(TodayUsd: 1.0, WeekUsd: 1.0, MonthUsd: 1.0));
+        guard.GrantOneTimeBypass(1);
+        Assert.Equal(1, guard.CurrentStatus.BypassRemainingRuns);
+
+        now = now.AddDays(1);
+        guard.ReportSpend(new UsageSpendSnapshot(TodayUsd: 6.0, WeekUsd: 7.0, MonthUsd: 7.0));
+        Assert.True(guard.CurrentStatus.IsTripped);
+        Assert.Equal(0, guard.CurrentStatus.BypassRemainingRuns);
+        Assert.False(guard.CheckLaunch("claude", consumeOneTimeBypass: true).Allowed);
+    }
 }
