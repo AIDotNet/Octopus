@@ -75,6 +75,12 @@ public interface ICollabCoordinator
     void NotifyTurnDeferred(string itemId, CollabTurnRef turn) { }
 
     /// <summary>
+    /// Records typed progress from a remote turn that is not final (continue/needs_input) without settling it. #86 owns
+    /// this conservative consumer state; the canonical public reply contract remains #88.
+    /// </summary>
+    void NotifyTurnProgress(string itemId, CollabTurnRef turn, AcpStructuredResultMessage result) { }
+
+    /// <summary>
     /// Called when a session's turn ends without an answer: stopped by the user (<paramref name="failed"/> false) or broken
     /// by an error (true). Settles any task waiting on that session and tells its delegator. With
     /// <paramref name="cancelDelegationsSince"/>, also cancels the tasks this session delegated since that moment.
@@ -862,6 +868,31 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             _ledger.MarkPendingDeferred(itemId, turn.ThreadId, turn.TaskId, turn.DeliveryId);
         }
+    }
+
+    public void NotifyTurnProgress(string itemId, CollabTurnRef turn, AcpStructuredResultMessage result)
+    {
+        var outcome = CollabResults.NormalizeOutcome(result.Outcome);
+        if (outcome is not CollabResults.Continue and not CollabResults.NeedsInput) return;
+        CollabTaskRecord? task = null;
+        lock (_ledger.Gate)
+        {
+            task = turn.TaskId is { Length: > 0 } taskId && _ledger.Tasks.TryGetValue(taskId, out var byId)
+                ? byId
+                : _ledger.Tasks.Values.FirstOrDefault(t =>
+                    !t.IsFinished
+                    && t.TargetItemId == itemId
+                    && (turn.ThreadId is null || t.ThreadId == turn.ThreadId));
+            if (task is null || task.IsFinished) return;
+            ApplyStructuredResult(task, result);
+            task.Outcome = outcome;
+            task.ExitReason = string.IsNullOrWhiteSpace(result.ExitReason) ? outcome : result.ExitReason;
+            task.LatestActivity = outcome == CollabResults.NeedsInput ? "Waiting for caller input" : "Continuing";
+            if (!string.IsNullOrWhiteSpace(result.Summary)) task.ResultSummary = result.Summary;
+            _ledger.Touch(task);
+        }
+        _ledger.SignalWaiters();
+        RaiseChangedForItems(CollabChangeKind.Topology, task.CallerItemId, itemId);
     }
 
     /// <summary>Asks the host turn's own session to publish its final answer once its last child task finished.</summary>
@@ -2004,6 +2035,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 ["task_id"] = t.TaskId,
                 ["session_id"] = t.TargetItemId,
+                ["delivery_id"] = t.DeliveryId,
                 ["agent_id"] = t.TargetAgentId,
                 ["title"] = t.Title,
                 ["status"] = t.Status.ToString().ToLowerInvariant(),
@@ -3070,6 +3102,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 Goal = goal,
                 Isolation = CollabIsolationMode.Shared,
                 ThreadId = threadId,
+                DeliveryId = initialDeliveryId,
                 Status = CollabTaskStatus.Running,
                 LatestActivity = $"Starting {definition.Name} on {hostName}",
             };
@@ -3123,6 +3156,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             ["task_id"] = taskId,
             ["session_id"] = created.Id,
             ["thread_id"] = threadId,
+            ["delivery_id"] = initialDeliveryId,
             ["agent_id"] = definition.Id,
             ["title"] = title,
             ["surface"] = "gui",

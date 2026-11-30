@@ -1041,9 +1041,8 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
                     answer = !string.IsNullOrWhiteSpace(finished.Text)
                         ? finished.Text
                         : "(The remote session finished its turn with no text output.)";
-                    // A legacy host that sent no typed stop may end normally; do not claim a definite agreement.
-                    if (string.Equals(finished.StopReason, "end_turn", StringComparison.Ordinal)
-                        || string.Equals(finished.StopKind, AcpStopKinds.EndTurn, StringComparison.Ordinal))
+                    // Only an explicit typed end_turn proves agreement. A legacy raw reason or display text alone does not.
+                    if (string.Equals(finished.StopKind, AcpStopKinds.EndTurn, StringComparison.Ordinal))
                     {
                         exitReason = CollabExitReasons.Agreed;
                     }
@@ -1128,7 +1127,13 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
             }
             else if (outcome.Deferred)
             {
-                _coordinator.NotifyTurnDeferred(ItemId, new CollabTurnRef(outcome.ThreadId, outcome.TaskId, outcome.DeliveryId));
+                var progressTurn = new CollabTurnRef(outcome.ThreadId, outcome.TaskId, outcome.DeliveryId);
+                if (outcome.StructuredResult is { } progress
+                    && CollabResults.NormalizeOutcome(progress.Outcome) is CollabResults.Continue or CollabResults.NeedsInput)
+                {
+                    _coordinator.NotifyTurnProgress(ItemId, progressTurn, progress);
+                }
+                _coordinator.NotifyTurnDeferred(ItemId, progressTurn);
             }
             else if (outcome.Answer is not null)
             {

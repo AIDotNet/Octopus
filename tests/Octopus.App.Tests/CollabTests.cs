@@ -755,6 +755,8 @@ public sealed class CollabTests
         var taskId = res["task_id"]!.GetValue<string>();
         var threadId = res["thread_id"]!.GetValue<string>();
         var deliveryId = host.Created[^1].CollabDeliveryId!;
+        Assert.Equal(deliveryId, res["delivery_id"]!.GetValue<string>());
+        Assert.Equal(deliveryId, coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == taskId).DeliveryId);
 
         host.Push(childId, Octopus.Remote.Protocol.AcpStates.Working, UserEntry("u1", host.Created[^1].Prompt!));
         host.Push(childId, Octopus.Remote.Protocol.AcpStates.Ready,
@@ -846,18 +848,36 @@ public sealed class CollabTests
         host.Push(continuing.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
             AnswerEntryWithStructuredResult("a-" + continuing.ChildId, "more", continuing.ThreadId, continuing.TaskId, continuing.DeliveryId,
                 continuing.DeliveryId, outcome: "continue", summary: "More."));
-        await Task.Delay(300, ct);
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == continuing.TaskId).Outcome == CollabResults.Continue, ct);
         var continued = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == continuing.TaskId);
         Assert.Equal(CollabTaskStatus.Running, continued.Status);
-        Assert.Null(continued.Outcome);
+        Assert.Equal("Continuing", continued.LatestActivity);
 
         var needsInput = await StartAsync("Needs input");
         host.Push(needsInput.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
             AnswerEntryWithStructuredResult("a-" + needsInput.ChildId, "which?", needsInput.ThreadId, needsInput.TaskId, needsInput.DeliveryId,
                 needsInput.DeliveryId, outcome: "needs_input", summary: "Which one?"));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == needsInput.TaskId).Outcome == CollabResults.NeedsInput, ct);
+        var waitingTask = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == needsInput.TaskId);
+        Assert.Equal(CollabTaskStatus.Running, waitingTask.Status);
+        Assert.Equal("Waiting for caller input", waitingTask.LatestActivity);
+        Assert.Equal(CollabResults.NeedsInput, waitingTask.ExitReason);
+
+        // Answering the question and a stale echo of the same turn must not settle it or invent a second report.
+        var answer = await coordinator.CallToolAsync(parent.Id, "send_message", new JsonObject
+        {
+            ["target_session_id"] = needsInput.ChildId,
+            ["thread_id"] = needsInput.ThreadId,
+            ["message"] = "Use staging.",
+        }, ct);
+        Assert.Null(answer["isError"]);
+        host.Push(needsInput.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a-" + needsInput.ChildId, "which?", needsInput.ThreadId, needsInput.TaskId, needsInput.DeliveryId,
+                needsInput.DeliveryId, outcome: "needs_input", summary: "Which one?"));
         await Task.Delay(300, ct);
-        Assert.Equal(CollabTaskStatus.Running,
-            coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == needsInput.TaskId).Status);
+        var answered = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == needsInput.TaskId);
+        Assert.Equal(CollabTaskStatus.Running, answered.Status);
+        Assert.Equal(CollabResults.NeedsInput, answered.Outcome);
 
         var unknownOutcome = await StartAsync("Unknown outcome");
         host.Push(unknownOutcome.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,

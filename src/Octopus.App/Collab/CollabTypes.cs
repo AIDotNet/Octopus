@@ -136,6 +136,8 @@ public sealed class CollabTaskRecord
     public string? WorktreeBranch { get; init; }
     public string? WorktreePath { get; init; }
     public string? ThreadId { get; init; }
+    /// <summary>The delegation delivery this task was created for; null when it reused an existing session.</summary>
+    public string? DeliveryId { get; init; }
     public CollabTaskStatus Status { get; set; } = CollabTaskStatus.Running;
     public string? LatestActivity { get; set; }
     public string? ResultSummary { get; set; }

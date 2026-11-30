@@ -31,6 +31,7 @@ internal sealed class CollabTaskDocument
     [JsonPropertyName("worktree_branch")] public string? WorktreeBranch { get; set; }
     [JsonPropertyName("worktree_path")] public string? WorktreePath { get; set; }
     [JsonPropertyName("thread_id")] public string? ThreadId { get; set; }
+    [JsonPropertyName("delivery_id")] public string? DeliveryId { get; set; }
     [JsonPropertyName("status")] public string? Status { get; set; }
     [JsonPropertyName("activity")] public string? Activity { get; set; }
     [JsonPropertyName("result")] public string? Result { get; set; }
