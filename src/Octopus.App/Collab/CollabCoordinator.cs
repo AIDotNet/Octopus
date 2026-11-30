@@ -2243,6 +2243,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 {
                     return;
                 }
+                _ledger.AddThreadParticipant(existingThread, callerId);
             }
             else
             {
@@ -2260,7 +2261,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
             var task = _ledger.Tasks.Values.FirstOrDefault(t =>
                 string.Equals(t.ThreadId, threadId, StringComparison.Ordinal)
-                && string.Equals(t.TargetItemId, responderItemId, StringComparison.Ordinal));
+                && string.Equals(t.TargetItemId, responderItemId, StringComparison.Ordinal)
+                && string.Equals(t.CallerItemId, callerId, StringComparison.Ordinal));
             if (task is null)
             {
                 var taskId = !string.IsNullOrWhiteSpace(active.TaskId) && !_ledger.Tasks.ContainsKey(active.TaskId)

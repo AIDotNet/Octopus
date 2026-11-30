@@ -853,6 +853,213 @@ public sealed class CollabRemoteProducerTests
     }
 
     [AvaloniaFact, FreshApp]
+    public async Task Shared_origin_thread_reports_attribute_the_active_contributor_on_reused_host_gui()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        AppHost.Get<ISettingsStore>().Current.Agents.Collab.MaxNegotiationHops = 16;
+
+        var scripts = new ConcurrentQueue<TurnScript>();
+        var receipts = new ConcurrentQueue<JsonObject>();
+        HostMcpClient? mcp = null;
+        string? sharedToken = null;
+        ICollabSessionBridge? sharedBridge = null;
+
+        var fakes = AppHost.Get<FakeAcpSessionFactory>();
+        fakes.ConfigureNext = session =>
+        {
+            session.PromptHandler = async (_, prompt, _, _) =>
+            {
+                if (CollabEnvelope.TryExtractCorrelation(prompt) is not { ExpectsReply: true } correlation)
+                {
+                    return new AcpPromptResult { StopReason = "end_turn" };
+                }
+                if (!scripts.TryDequeue(out var script))
+                {
+                    return new AcpPromptResult { StopReason = "end_turn" };
+                }
+                if (script.Actions is { Length: > 0 } actions)
+                {
+                    var activeDelivery = sharedBridge?.ActiveTurnDeliveryId;
+                    foreach (var action in actions)
+                    {
+                        var reply = await mcp!.ReplyThreadAsync(
+                            sharedToken!,
+                            correlation.ThreadId!,
+                            action.Message,
+                            action.Outcome,
+                            action.Summary,
+                            action.Artifacts,
+                            action.ModifiedFiles,
+                            action.OmitDeliveryId ? null : (action.ExplicitDeliveryId ?? activeDelivery),
+                            action.OmitDeliveryId,
+                            ct);
+                        receipts.Enqueue(reply);
+                    }
+                }
+                return new AcpPromptResult { StopReason = "end_turn" };
+            };
+        };
+
+        var hostProjects = new ProjectService(new InMemoryProjectStore(), AppHost.Get<PathComparer>());
+        var hostProject = hostProjects.AddProject(Directory.CreateTempSubdirectory("octopus-shared-host-proj-").FullName);
+        var sharedGui = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Shared host worker", Surface = AgentSurface.Gui };
+        hostProjects.AddItem(hostProject, sharedGui);
+
+        var hostPaths = new TestPaths(Directory.CreateTempSubdirectory("octopus-shared-host-state-").FullName);
+        using var hostCoordinator = new CollabCoordinator(
+            hostProjects,
+            AppHost.Get<IAgentCatalog>(),
+            AppHost.Get<IAgentScanner>(),
+            AppHost.Get<ISettingsStore>(),
+            new CollabMcpServer(),
+            store: new CollabStateStore(hostPaths));
+        Assert.True(hostCoordinator.Server.Start());
+        await using var host = new HostSide(hostProjects, hostCoordinator, name: "Shared Host");
+
+        var sharedVm = Assert.IsType<AgentGuiTabViewModel>(host.Tabs.GetOrCreate(hostProject, sharedGui).DataContext);
+        sharedVm.EnsureStarted();
+        await Until(() => sharedVm.State == AgentGuiState.Ready, "shared host GUI connects");
+
+        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false });
+        mcp = new HostMcpClient(hostCoordinator.Server.EndpointUrl!, http);
+        sharedToken = hostCoordinator.Server.IssueToken(sharedGui.Id);
+        sharedBridge = sharedVm;
+
+        await using var peer = await PairedOriginPeer.CreateAndPairAsync(host, "Origin Peer", "Lead A", hostProject, "Shared Host", ct);
+        var owner = peer.Caller;
+        var contributor = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Contributor B", Surface = AgentSurface.Gui };
+        peer.Projects.AddItem(peer.HomeProject, contributor, activate: false);
+        var ownerCaller = "remote:Origin Peer:Claude Code · Lead A";
+        var contributorCaller = "remote:Origin Peer:Claude Code · Contributor B";
+
+        scripts.Enqueue(new TurnScript(Actions:
+        [
+            new ReportAction("needs_input", "A needs clarification.", "Which branch?",
+                Artifacts: ["opaque://owner-progress"], ModifiedFiles: ["src/Owner.cs"]),
+        ]));
+        var delegated = Body(await peer.Coordinator.CallToolAsync(owner.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = sharedGui.Id,
+            ["goal"] = "Review for the owner",
+        }, ct));
+        Assert.True(delegated["reused_existing_session"]?.GetValue<bool>());
+        var ownerTaskId = delegated["task_id"]!.GetValue<string>();
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+        var ownerDelivery = delegated["delivery_id"]!.GetValue<string>();
+
+        await Until(() => !receipts.IsEmpty, "owner progress receipt");
+        Assert.True(receipts.TryDequeue(out var ownerReply));
+        Assert.False(McpIsError(ownerReply!));
+        var ownerReceipt = McpBody(ownerReply);
+        Assert.Equal(ownerDelivery, ownerReceipt["delivery_id"]?.GetValue<string>());
+        Assert.Equal(ownerCaller, ownerReceipt["recipient_session_id"]?.GetValue<string>());
+        await Until(() => peer.Coordinator.GetTasksForItem(owner.Id).Single(t => t.TaskId == ownerTaskId).Outcome == CollabResults.NeedsInput,
+            "origin mirrors owner needs_input progress");
+
+        var ownerHostTask = hostCoordinator.GetTasksForItem(ownerCaller).Single();
+        Assert.Equal(CollabTaskStatus.Running, ownerHostTask.Status);
+        Assert.Equal(CollabResults.NeedsInput, ownerHostTask.Outcome);
+        Assert.Equal(ownerDelivery, ownerHostTask.DeliveryId);
+        Assert.Equal(ownerDelivery, ownerHostTask.ResultDeliveryId);
+        Assert.Equal("A needs clarification.", ownerHostTask.ResultSummary);
+        Assert.Equal(["opaque://owner-progress"], ownerHostTask.Artifacts);
+        Assert.Equal(["src/Owner.cs"], ownerHostTask.ModifiedFiles);
+
+        scripts.Enqueue(new TurnScript(Actions:
+        [
+            new ReportAction("continue", "B explicit progress.", "Contributor checkpoint.",
+                Artifacts: ["opaque://contributor-explicit"], ModifiedFiles: ["src/Contributor.cs"]),
+        ]));
+        var contributorSend = Body(await peer.Coordinator.CallToolAsync(contributor.Id, "send_message", new JsonObject
+        {
+            ["target_session_id"] = sharedGui.Id,
+            ["thread_id"] = threadId,
+            ["message"] = "Review the contributor path too",
+            ["expect_reply"] = true,
+        }, ct));
+        Assert.Null(contributorSend["isError"]);
+
+        await Until(() => !receipts.IsEmpty, "contributor explicit progress receipt");
+        Assert.True(receipts.TryDequeue(out var contributorExplicitReply));
+        Assert.False(McpIsError(contributorExplicitReply!));
+        var explicitReceipt = McpBody(contributorExplicitReply);
+        var explicitContributorDelivery = explicitReceipt["delivery_id"]!.GetValue<string>();
+        Assert.NotEqual(ownerDelivery, explicitContributorDelivery);
+        Assert.Equal(contributorCaller, explicitReceipt["recipient_session_id"]?.GetValue<string>());
+        Assert.Equal("awaiting_mirror", explicitReceipt["delivery"]?.GetValue<string>());
+        Assert.Equal("accepted", explicitReceipt["local_publication"]?.GetValue<string>());
+        await Until(() => peer.Coordinator.FindThread(threadId)!.Messages.Any(m => m.DeliveryId == explicitContributorDelivery),
+            "origin mirrors contributor explicit progress");
+
+        var ownerAfterExplicit = hostCoordinator.GetTasksForItem(ownerCaller).Single();
+        Assert.Equal(CollabTaskStatus.Running, ownerAfterExplicit.Status);
+        Assert.Equal(CollabResults.NeedsInput, ownerAfterExplicit.Outcome);
+        Assert.Equal(ownerDelivery, ownerAfterExplicit.DeliveryId);
+        Assert.Equal(ownerDelivery, ownerAfterExplicit.ResultDeliveryId);
+        Assert.Equal("A needs clarification.", ownerAfterExplicit.ResultSummary);
+        Assert.Equal(["opaque://owner-progress"], ownerAfterExplicit.Artifacts);
+        Assert.Equal(["src/Owner.cs"], ownerAfterExplicit.ModifiedFiles);
+
+        var contributorHostTask = hostCoordinator.GetTasksForItem(contributorCaller).Single();
+        Assert.NotEqual(ownerAfterExplicit.TaskId, contributorHostTask.TaskId);
+        Assert.Equal(sharedGui.Id, contributorHostTask.TargetItemId);
+        Assert.Equal(threadId, contributorHostTask.ThreadId);
+        Assert.Equal(CollabTaskStatus.Running, contributorHostTask.Status);
+        Assert.Equal(CollabResults.Continue, contributorHostTask.Outcome);
+        Assert.Equal(explicitContributorDelivery, contributorHostTask.DeliveryId);
+        Assert.Equal(explicitContributorDelivery, contributorHostTask.ResultDeliveryId);
+        Assert.Equal("B explicit progress.", contributorHostTask.ResultSummary);
+        Assert.Equal(["opaque://contributor-explicit"], contributorHostTask.Artifacts);
+        Assert.Equal(["src/Contributor.cs"], contributorHostTask.ModifiedFiles);
+        Assert.Contains(contributorCaller, hostCoordinator.FindThread(threadId)!.ParticipantItemIds);
+
+        scripts.Enqueue(new TurnScript(Actions:
+        [
+            new ReportAction("continue", "B inferred progress.", "Contributor follow-up checkpoint.",
+                Artifacts: ["opaque://contributor-inferred"], OmitDeliveryId: true),
+        ]));
+        var contributorFollowup = Body(await peer.Coordinator.CallToolAsync(contributor.Id, "send_message", new JsonObject
+        {
+            ["target_session_id"] = sharedGui.Id,
+            ["thread_id"] = threadId,
+            ["message"] = "Continue the contributor path",
+            ["expect_reply"] = true,
+        }, ct));
+        Assert.Null(contributorFollowup["isError"]);
+
+        await Until(() => !receipts.IsEmpty, "contributor inferred progress receipt");
+        Assert.True(receipts.TryDequeue(out var contributorInferredReply));
+        Assert.False(McpIsError(contributorInferredReply!));
+        var inferredReceipt = McpBody(contributorInferredReply);
+        var inferredContributorDelivery = inferredReceipt["delivery_id"]!.GetValue<string>();
+        Assert.NotEqual(ownerDelivery, inferredContributorDelivery);
+        Assert.NotEqual(explicitContributorDelivery, inferredContributorDelivery);
+        Assert.Equal(contributorCaller, inferredReceipt["recipient_session_id"]?.GetValue<string>());
+        Assert.Equal("awaiting_mirror", inferredReceipt["delivery"]?.GetValue<string>());
+        Assert.Equal("accepted", inferredReceipt["local_publication"]?.GetValue<string>());
+        await Until(() => peer.Coordinator.FindThread(threadId)!.Messages.Any(m => m.DeliveryId == inferredContributorDelivery),
+            "origin mirrors contributor inferred progress");
+
+        var ownerAfterInferred = hostCoordinator.GetTasksForItem(ownerCaller).Single();
+        Assert.Equal(CollabTaskStatus.Running, ownerAfterInferred.Status);
+        Assert.Equal(CollabResults.NeedsInput, ownerAfterInferred.Outcome);
+        Assert.Equal(ownerDelivery, ownerAfterInferred.DeliveryId);
+        Assert.Equal(ownerDelivery, ownerAfterInferred.ResultDeliveryId);
+        Assert.Equal("A needs clarification.", ownerAfterInferred.ResultSummary);
+        Assert.Equal(["opaque://owner-progress"], ownerAfterInferred.Artifacts);
+        Assert.Equal(["src/Owner.cs"], ownerAfterInferred.ModifiedFiles);
+
+        var contributorAfterInferred = hostCoordinator.GetTasksForItem(contributorCaller).Single();
+        Assert.Equal(contributorHostTask.TaskId, contributorAfterInferred.TaskId);
+        Assert.Equal(CollabTaskStatus.Running, contributorAfterInferred.Status);
+        Assert.Equal(CollabResults.Continue, contributorAfterInferred.Outcome);
+        Assert.Equal(explicitContributorDelivery, contributorAfterInferred.DeliveryId);
+        Assert.Equal(inferredContributorDelivery, contributorAfterInferred.ResultDeliveryId);
+        Assert.Equal("B inferred progress.", contributorAfterInferred.ResultSummary);
+        Assert.Equal(["opaque://contributor-inferred"], contributorAfterInferred.Artifacts);
+    }
+
+    [AvaloniaFact, FreshApp]
     public async Task Legacy_host_and_legacy_prompt_keep_compatibility_without_forging_typed_reports()
     {
         var ct = TestContext.Current.CancellationToken;
