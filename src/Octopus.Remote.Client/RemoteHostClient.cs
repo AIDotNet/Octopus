@@ -309,6 +309,9 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public Task<BotMessage> ImportBotAsync(string shareLink, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.BotImport, new ImportBotMessage { ShareLink = shareLink }, RemoteJsonContext.Default.ImportBotMessage, RemoteJsonContext.Default.BotMessage, cancellationToken);
 
+    public Task<BotDefaultModelsMessage> ListBotDefaultModelsAsync(BotDefaultModelsRequest request, CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.BotDefaultModels, request, RemoteJsonContext.Default.BotDefaultModelsRequest, RemoteJsonContext.Default.BotDefaultModelsMessage, cancellationToken);
+
     public Task<BotMessage> UpdateBotAsync(UpdateBotMessage request, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.BotUpdate, request, RemoteJsonContext.Default.UpdateBotMessage, RemoteJsonContext.Default.BotMessage, cancellationToken);
 

@@ -360,7 +360,7 @@ public sealed class BotService : IBotService
         Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Bots, updated));
     }
 
-    public void UpdateBotSettings(string botId, Action<BotDefinition> mutate)
+    public void UpdateBotSettings(string botId, Action<BotDefinition> mutate, bool modelExplicit = false)
     {
         EnsureLoaded();
         if (FindBot(botId) is null) return;
@@ -373,7 +373,7 @@ public sealed class BotService : IBotService
             var previousModel = target.Model;
             mutate(target);
             var agentChanged = !string.Equals(previousAgent, target.AgentId, StringComparison.OrdinalIgnoreCase);
-            if (agentChanged && string.Equals(previousModel, target.Model, StringComparison.Ordinal))
+            if (agentChanged && !modelExplicit && string.Equals(previousModel, target.Model, StringComparison.Ordinal))
                 target.Model = null;
             target.Model = string.IsNullOrWhiteSpace(target.Model) ? null : target.Model.Trim();
 
