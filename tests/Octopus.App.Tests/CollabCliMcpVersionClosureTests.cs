@@ -243,6 +243,176 @@ public sealed class CollabCliMcpVersionClosureTests
         }
     }
 
+    [AvaloniaFact, FreshApp]
+    public void Login_startup_path_change_withholds_a_gated_bare_route()
+    {
+        var paths = AppHost.Get<IAppPaths>();
+        var catalog = AppHost.Get<IAgentCatalog>();
+        var scanner = AppHost.Get<IAgentScanner>();
+        var settings = AppHost.Get<ISettingsStore>();
+        var projects = AppHost.Get<IProjectService>();
+        var server = AppHost.Get<CollabMcpServer>();
+        var launcher = AppHost.Get<IItemLaunchService>();
+        var root = Directory.CreateTempSubdirectory("octopus-pr85-login-").FullName;
+        var previousForwarder = Environment.GetEnvironmentVariable(ItemLaunchService.ForwarderVariable);
+        try
+        {
+            var forwarder = Path.Combine(root, "inert forwarder");
+            File.WriteAllText(forwarder, "#!/bin/sh\nexit 1\n");
+            Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, forwarder);
+            settings.Current.Terminal.Shell = "/bin/bash";
+            Assert.True(server.Start());
+
+            const string id = "pr85-login-path";
+            WriteDefinition(catalog, paths, id,
+                """{"mode":"claudeConfig","minVersion":"2.0.0"}""",
+                Detect("closure-login"));
+            var currentDirectory = Path.Combine(root, "current");
+            var previousDirectory = Path.Combine(root, "previous");
+            var current = WriteInert(currentDirectory, "closure-login");
+            _ = WriteInert(previousDirectory, "closure-login");
+            UseInstallation(scanner, id, current, "2.5.0");
+            UseProfile(settings, id, "closure-login");
+            var project = projects.AddProject(root);
+
+            var switchedHome = Directory.CreateDirectory(Path.Combine(root, "switched-home")).FullName;
+            File.WriteAllText(Path.Combine(switchedHome, ".bash_profile"),
+                $"export PATH=\"{previousDirectory}:/usr/bin:/bin\"\n");
+            var switched = NewItem(projects, project, id);
+            switched.Launch!.Env = new Dictionary<string, string>
+            {
+                ["HOME"] = switchedHome,
+                ["PATH"] = currentDirectory + ":/usr/bin:/bin",
+            };
+            using (var launch = launcher.PlanLaunch(project, switched, allowResume: false, leaseId: "login-switched"))
+            {
+                Assert.Null(launch.Lease);
+                Assert.False(launch.Spec.Environment.ContainsKey(CollabMcpServer.TokenEnvVariable));
+            }
+
+            var stableHome = Directory.CreateDirectory(Path.Combine(root, "stable-home")).FullName;
+            File.WriteAllText(Path.Combine(stableHome, ".bash_profile"),
+                $"export PATH=\"{currentDirectory}:/usr/bin:/bin\"\n");
+            var stable = NewItem(projects, project, id);
+            stable.Launch!.Env = new Dictionary<string, string>
+            {
+                ["HOME"] = stableHome,
+                ["PATH"] = currentDirectory + ":/usr/bin:/bin",
+            };
+            using (var launch = launcher.PlanLaunch(project, stable, allowResume: false, leaseId: "login-stable"))
+            {
+                Assert.NotNull(launch.Lease);
+                Assert.True(launch.Spec.Environment.ContainsKey(CollabMcpServer.TokenEnvVariable));
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, previousForwarder);
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Cleanup_retains_an_unregistered_historical_lease_that_could_split_another_way()
+    {
+        var paths = AppHost.Get<IAppPaths>();
+        var injector = AppHost.Get<CollabCliMcpInjector>();
+        var projects = AppHost.Get<IProjectService>();
+        var projectRoot = Directory.CreateTempSubdirectory("octopus-pr85-missing-owner-").FullName;
+        var root = Directory.CreateDirectory(Path.Combine(paths.CacheDirectory, "collab-mcp")).FullName;
+        try
+        {
+            var project = projects.AddProject(projectRoot);
+            AddItemWithId(projects, project, "pair");
+
+            var owned = WriteLegacyPlugin(root, "pair-slot17-plugin");
+            var unregisteredPeer = WriteLegacyPlugin(root, "pair-review-slot17-plugin");
+            var disjoint = WriteLegacyPlugin(root, "stranger-slot17-plugin");
+
+            injector.CleanupItem("pair");
+
+            Assert.False(Directory.Exists(owned));
+            Assert.True(Directory.Exists(unregisteredPeer));
+            Assert.True(Directory.Exists(disjoint));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+            try { Directory.Delete(projectRoot, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Cleanup_retains_a_deterministic_name_that_collides_with_a_registered_lease()
+    {
+        var paths = AppHost.Get<IAppPaths>();
+        var injector = AppHost.Get<CollabCliMcpInjector>();
+        var projects = AppHost.Get<IProjectService>();
+        var projectRoot = Directory.CreateTempSubdirectory("octopus-pr85-name-overlap-").FullName;
+        var root = Directory.CreateDirectory(Path.Combine(paths.CacheDirectory, "collab-mcp")).FullName;
+        try
+        {
+            var project = projects.AddProject(projectRoot);
+            AddItemWithId(projects, project, "pair");
+            AddItemWithId(projects, project, "pair-slot17");
+
+            var pairLease = WriteLegacyPlugin(root, "pair-slot17-plugin");
+            injector.CleanupItem("pair-slot17");
+
+            Assert.True(Directory.Exists(pairLease));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+            try { Directory.Delete(projectRoot, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Cleanup_keeps_another_items_live_claude_config()
+    {
+        var paths = AppHost.Get<IAppPaths>();
+        var catalog = AppHost.Get<IAgentCatalog>();
+        var settings = AppHost.Get<ISettingsStore>();
+        var projects = AppHost.Get<IProjectService>();
+        var server = AppHost.Get<CollabMcpServer>();
+        var launcher = AppHost.Get<IItemLaunchService>();
+        var injector = AppHost.Get<CollabCliMcpInjector>();
+        var root = Directory.CreateTempSubdirectory("octopus-pr85-live-config-").FullName;
+        var previousForwarder = Environment.GetEnvironmentVariable(ItemLaunchService.ForwarderVariable);
+        try
+        {
+            var forwarder = Path.Combine(root, "inert forwarder");
+            File.WriteAllText(forwarder, "#!/bin/sh\nexit 1\n");
+            Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, forwarder);
+            Assert.True(server.Start());
+
+            WriteDefinition(catalog, paths, "pair", """{"mode":"claudeConfig"}""", Detect("claude"));
+            UseProfile(settings, "pair", WriteInert(root, "claude"));
+            var project = projects.AddProject(root);
+            var live = AddItemWithId(projects, project, "pair");
+            live.AgentId = "pair";
+            AddItemWithId(projects, project, "pair-slot17");
+
+            using var livePlan = launcher.PlanLaunch(project, live, allowResume: false, leaseId: "slot17");
+            Assert.NotNull(livePlan.Lease);
+            var arguments = string.Join(" ", livePlan.Spec.Arguments);
+            Assert.Contains("--mcp-config", arguments, StringComparison.Ordinal);
+            var configPath = Path.Combine(paths.CacheDirectory, "collab-mcp", "pair-slot17.json");
+            Assert.True(File.Exists(configPath));
+
+            injector.CleanupItem("pair-slot17");
+
+            Assert.True(File.Exists(configPath));
+            Assert.Equal(1, server.GetActiveLeaseCount("pair"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, previousForwarder);
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
+
     private const string LegacyMcpJson = """
         {"mcpServers":{"octopus-collab":{"type":"stdio","command":"/fixture/forwarder","args":["--mcp"],"env":{"OCTOPUS_COLLAB_URL":"${env:OCTOPUS_COLLAB_URL}","OCTOPUS_COLLAB_TOKEN":"${env:OCTOPUS_COLLAB_TOKEN}","OCTOPUS_ITEM_ID":"${env:OCTOPUS_ITEM_ID}"}}}}
         """;

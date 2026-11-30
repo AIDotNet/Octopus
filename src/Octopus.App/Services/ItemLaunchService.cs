@@ -240,7 +240,14 @@ public sealed class ItemLaunchService(
         // (bare names through its PATH, relative names against its working directory) and use the version only when
         // that is the probed file; otherwise a route with a minimum fails closed.
         var installation = scanner.Find(definition.Id);
+        var requiresVersionEvidence = collabInjector?.RequiresVersionEvidence(definition) == true;
         var launchExecutable = AgentExecutables.ResolveLaunchExecutable(command.Executable, cwd, command.Environment);
+        if (requiresVersionEvidence && AgentExecutables.IsBareName(command.Executable))
+        {
+            // A login shell may change PATH before it runs the bare command. Ask the same shell, with the same
+            // environment and working directory, which file it would start; an unresolved result fails closed.
+            launchExecutable = ResolveThroughLoginShell(command, cwd);
+        }
         var installedVersion = AgentExecutables.IsSameExecutable(installation?.Path, launchExecutable)
             ? installation?.Version
             : null;
@@ -259,6 +266,13 @@ public sealed class ItemLaunchService(
         var memoryAttachment = projectMemory is not null && appPaths is not null
             ? projectMemory.PlanCliAttachment(definition.Id, cwd, appPaths.CacheDirectory)
             : null;
+        // The login shell proved this is the scanned file. Pin that file so startup cannot silently select another.
+        var attestedExecutable = requiresVersionEvidence
+            && collab is not null
+            && installedVersion is not null
+            && AgentExecutables.IsBareName(command.Executable)
+                ? launchExecutable
+                : null;
         try
         {
             if (signal is not null || collab is not null || userMcp is not null || memoryAttachment is not null)
@@ -306,6 +320,10 @@ public sealed class ItemLaunchService(
                     foreach (var (k, v) in collab.Environment) mergedEnv[k] = v;
                 }
                 command = compiler.Compile(request with { Signals = new SignalAttachment(mergedArgs, mergedEnv) });
+            }
+            if (attestedExecutable is not null)
+            {
+                command = command with { Executable = attestedExecutable };
             }
             var spec = planner.PlanAgent(UseSystemProxy(command, current.Agents.UseSystemProxy), cwd, current.Terminal.Shell);
             return new TerminalLaunch(spec, useLease ? collab?.Lease : null);
@@ -459,6 +477,50 @@ public sealed class ItemLaunchService(
             }
         }
         return environment;
+    }
+
+    /// <summary>
+    /// Runs the same interactive login shell the launch will use, with the same environment and working directory,
+    /// to learn which file a bare command actually selects after startup files change PATH.
+    /// </summary>
+    private string? ResolveThroughLoginShell(AgentCommand command, string cwd)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            // Native Windows PATH/PATHEXT startup behavior has no local evidence here; a floor fails closed instead.
+            return null;
+        }
+        try
+        {
+            var probe = new AgentCommand("command", ["-v", command.Executable], command.Environment);
+            var spec = planner.PlanAgent(probe, cwd, settings.Current.Terminal.Shell);
+            var result = new ProcessRunner()
+                .RunAsync(spec.FileName, spec.Arguments, spec.Environment, spec.WorkingDirectory, TimeSpan.FromSeconds(5))
+                .GetAwaiter()
+                .GetResult();
+            if (!result.Succeeded)
+            {
+                return null;
+            }
+            var line = result.StandardOutput
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .LastOrDefault();
+            if (line is null || !Path.IsPathRooted(line))
+            {
+                return null;
+            }
+            return AgentExecutables.ResolveLaunchExecutable(line, cwd, command.Environment);
+        }
+        catch (Exception ex) when (ex is ArgumentException
+            or IOException
+            or InvalidOperationException
+            or System.ComponentModel.Win32Exception
+            or TimeoutException
+            or OperationCanceledException
+            or NotSupportedException)
+        {
+            return null;
+        }
     }
 
     private SignalAttachment? Attach(AgentDefinition definition, ProjectItem item, string cwd, AgentCommand command)

@@ -59,6 +59,17 @@ public class AgentExecutablesTests
     }
 
     [Fact]
+    public void Bare_names_exclude_paths()
+    {
+        Assert.True(AgentExecutables.IsBareName("tool"));
+        Assert.False(AgentExecutables.IsBareName("./tool"));
+        Assert.False(AgentExecutables.IsBareName("bin/tool"));
+        Assert.False(AgentExecutables.IsBareName(@"C:\bin\tool.exe"));
+        Assert.False(AgentExecutables.IsBareName(" "));
+        Assert.False(AgentExecutables.IsBareName(null));
+    }
+
+    [Fact]
     public void Launch_path_uses_the_child_path_and_working_directory()
     {
         using var dir = new TempDir();

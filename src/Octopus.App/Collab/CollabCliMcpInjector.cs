@@ -213,6 +213,20 @@ public sealed class CollabCliMcpInjector(
         return capability;
     }
 
+    /// <summary>True when attaching this route is gated by a minimum version and therefore needs attested launch evidence.</summary>
+    internal bool RequiresVersionEvidence(AgentDefinition definition)
+    {
+        var capability = definition.CliMcp ?? catalog.FindBuiltIn(definition.Id)?.CliMcp;
+        if (capability is null
+            || !AgentCliMcpModes.IsSupported(capability.Mode)
+            || string.IsNullOrWhiteSpace(capability.MinVersion))
+        {
+            return false;
+        }
+        return definition.CliMcp is not null
+            || (!definition.HasMalformedDetection && definition.Detect?.Executables is { Count: > 0 });
+    }
+
     internal void ReleaseLease(string itemId, string? leaseId, long? expectedGeneration = null)
     {
         if (string.IsNullOrWhiteSpace(itemId) || string.IsNullOrWhiteSpace(leaseId)) return;
@@ -465,9 +479,19 @@ public sealed class CollabCliMcpInjector(
         var dir = Path.Combine(paths.CacheDirectory, FolderName);
         if (IsSymlinkOrReparsePoint(dir)) return;
         var stem = Sanitize(itemId);
-        DeleteArtifact(Path.Combine(dir, $"{stem}.json"));
+        var configName = $"{stem}.json";
+        var pluginName = $"{stem}-plugin";
+        if (!IsLiveArtifactOfAnotherItem(configName, itemId)
+            && !(registeredItems is not null && CouldBelongToAnotherItem(stem, itemId, registeredItems)))
+        {
+            DeleteArtifact(Path.Combine(dir, configName));
+        }
         // Older builds with the deferred Cursor route may have left a plugin directory for this item.
-        DeleteArtifact(Path.Combine(dir, $"{stem}-plugin"));
+        if (!IsLiveArtifactOfAnotherItem(pluginName, itemId)
+            && !(registeredItems is not null && CouldBelongToAnotherItem(stem, itemId, registeredItems)))
+        {
+            DeleteArtifact(Path.Combine(dir, pluginName));
+        }
         if (registeredItems is not null)
         {
             DeleteLeasePluginDirectories(dir, itemId, stem, registeredItems);
@@ -475,10 +499,86 @@ public sealed class CollabCliMcpInjector(
     }
 
     /// <summary>
+    /// True when <paramref name="stem"/> is also the item/lease stem of another live artifact, or another registered
+    /// item makes <c>stem</c> their lease artifact. A collision is not evidence of ownership, so keep the file.
+    /// </summary>
+    private bool IsLiveArtifactOfAnotherItem(string fileName, string itemId)
+    {
+        foreach (var (otherItem, leaseId) in server.ActiveLeases())
+        {
+            if (string.Equals(otherItem, itemId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            // A default lease writes <item>.json; a per-process lease writes <item>-<lease>.json. Treat both spellings
+            // as live for safety, including an explicit "cli" lease that the default naming would otherwise miss.
+            var leaseStem = ArtifactStem(otherItem, leaseId);
+            var defaultStem = ArtifactStem(otherItem, null);
+            if (string.Equals(fileName, leaseStem + ".json", StringComparison.Ordinal)
+                || string.Equals(fileName, leaseStem + "-plugin", StringComparison.Ordinal)
+                || string.Equals(fileName, defaultStem + ".json", StringComparison.Ordinal)
+                || string.Equals(fileName, defaultStem + "-plugin", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        lock (_gate)
+        {
+            foreach (var (otherItem, leases) in _trackedLeases)
+            {
+                if (string.Equals(otherItem, itemId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                foreach (var entry in leases.Values)
+                {
+                    if (entry.ArtifactPath is { } path
+                        && string.Equals(Path.GetFileName(path), fileName, StringComparison.Ordinal))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static bool CouldBelongToAnotherItem(
+        string stem,
+        string itemId,
+        HashSet<(string RawId, string Stem)> registeredItems)
+    {
+        foreach (var other in registeredItems)
+        {
+            if (string.Equals(other.RawId, itemId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            if (string.Equals(other.Stem, stem, StringComparison.Ordinal))
+            {
+                return true;
+            }
+            if (stem.StartsWith(other.Stem + "-", StringComparison.Ordinal))
+            {
+                var lease = stem[(other.Stem.Length + 1)..];
+                if (IsLeaseToken(lease))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static bool IsLeaseToken(string lease) =>
+        lease.Length is > 0 and <= 128
+        && lease.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_');
+
+    /// <summary>
     /// Removes plugin directories that a previous leased Cursor launch left under <c>&lt;item&gt;-&lt;lease&gt;-plugin</c>.
-    /// A fresh process has no lease map, so the name and the surviving item ids are the ownership evidence. A name
-    /// that could also be another item's lease artifact is preserved, as is anything without the exact published
-    /// manifest shape or that is a link.
+    /// A fresh process has no lease map, so the name, the surviving item ids and the live leases are the ownership
+    /// evidence. A name that could also be another item's lease artifact is preserved, as is anything with a
+    /// hyphenated remainder, a live owner, anything without the exact published manifest shape, or a link.
     /// </summary>
     private void DeleteLeasePluginDirectories(
         string dir,
@@ -508,14 +608,16 @@ public sealed class CollabCliMcpInjector(
                 continue;
             }
             var lease = name[prefix.Length..^suffix.Length];
-            if (lease.Length == 0 || !lease.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_'))
+            if (!IsLeaseToken(lease))
             {
                 continue;
             }
-            // Another registered item with this prefix turns the name into its own lease artifact; keep it. Raw ids
-            // also distinguish two items whose sanitized names collide.
-            if (registeredItems.Any(other => other.RawId != itemId
-                && name.StartsWith(other.Stem + "-", StringComparison.Ordinal)))
+            // A hyphen in the remainder can split into a different item id and lease. Another registered item with
+            // this prefix, a same-stem alias, or a live artifact is also a competing owner: keep the directory.
+            if (lease.Contains('-')
+                || IsLiveArtifactOfAnotherItem(name, itemId)
+                || registeredItems.Any(other => other.RawId != itemId
+                    && name.StartsWith(other.Stem + "-", StringComparison.Ordinal)))
             {
                 continue;
             }

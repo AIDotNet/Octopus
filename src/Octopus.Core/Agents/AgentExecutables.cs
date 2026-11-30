@@ -76,6 +76,13 @@ public static class AgentExecutables
         }
     }
 
+    /// <summary>True for a name the shell must resolve through PATH, with no directory part of its own.</summary>
+    public static bool IsBareName(string? executable) =>
+        !string.IsNullOrWhiteSpace(executable)
+        && !Path.IsPathRooted(executable)
+        && !executable.Contains('/')
+        && !executable.Contains('\\');
+
     /// <summary>
     /// Resolves the file a terminal child will actually start: an absolute path as written, a relative path against the
     /// child's working directory, and a bare name against the child's PATH (relative PATH entries also use that
