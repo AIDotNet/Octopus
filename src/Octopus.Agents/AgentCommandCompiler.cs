@@ -222,7 +222,17 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
             }
         }
 
-        return new AgentCommand(executable, args, env, unsets);
+        // An explicit env-directory account must survive interactive shell startup files, which run after the process
+        // environment is installed and before the agent command. The terminal planner re-exports this final value.
+        IReadOnlyList<string>? forced = null;
+        if (def.Accounts is { Mode: AccountModes.EnvDir, Env: { Length: > 0 } envName }
+            && !string.IsNullOrWhiteSpace(launch?.AccountId)
+            && !(unsets?.Contains(envName, StringComparer.Ordinal) ?? false))
+        {
+            forced = [envName];
+        }
+
+        return new AgentCommand(executable, args, env, unsets, forced);
     }
 
     public string Preview(AgentCompileRequest request)

@@ -39,7 +39,10 @@ public sealed class TerminalLaunchPlanner(
         var resolvedDirectory = ResolveDirectory(workingDirectory);
         var commandLine = commandBuilder.Build(command.Executable, command.Arguments, shell.Kind);
         var builtEnv = environment.Build(command.Environment);
-        if (command.UnsetEnvironment is { Count: > 0 } unsets)
+        var unsets = command.UnsetEnvironment ?? [];
+        var shellSetEnv = new Dictionary<string, string>(
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        if (unsets.Count > 0)
         {
             // Remove from the parent PTY environment AND unset/re-export inside the interactive login shell so ~/.zshrc
             // or $PROFILE cannot re-inject API keys or overwrite the isolated account directory variable.
@@ -54,8 +57,29 @@ public sealed class TerminalLaunchPlanner(
                 }
             }
             builtEnv = filtered;
-            var shellSetEnv = FilterCommandLineSafeEnvironment(command.Environment);
-            commandLine = commandBuilder.WrapEnvironment(commandLine, shell.Kind, unsets, shellSetEnv);
+            foreach (var (k, v) in FilterCommandLineSafeEnvironment(command.Environment))
+            {
+                shellSetEnv[k] = v;
+            }
+        }
+        if (command.ForceEnvironment is { Count: > 0 } forced)
+        {
+            // An explicit account directory is re-exported after startup files so a shell profile cannot replace it.
+            foreach (var name in forced)
+            {
+                if (builtEnv.TryGetValue(name, out var value) && !string.IsNullOrWhiteSpace(value))
+                {
+                    shellSetEnv[name] = value;
+                }
+            }
+        }
+        if (unsets.Count > 0 || shellSetEnv.Count > 0)
+        {
+            commandLine = commandBuilder.WrapEnvironment(
+                commandLine,
+                shell.Kind,
+                unsets.Count > 0 ? unsets : null,
+                shellSetEnv.Count > 0 ? shellSetEnv : null);
         }
         // Re-apply the target folder inside the login/interactive shell so /etc/profile (Git Bash), $PROFILE
         // (PowerShell), ~/.bashrc / ~/.zshrc, or packaged shell launchers cannot leave the agent in C:\Users\...

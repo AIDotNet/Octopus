@@ -777,6 +777,127 @@ public sealed class CollabAccountColdLaunchTests
     [AvaloniaTheory, FreshApp]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task Stopped_named_retry_revalidates_the_reused_child(bool matching)
+    {
+        using var run = new Run();
+        var first = Body(await run.Call("terminal", "claude"));
+        var child = run.Projects.FindItem((string)first["session_id"]!)!;
+        Assert.Equal("work", (string?)first["account_id"]);
+        await AppHost.Get<ITabContentRegistry>().ReleaseAsync(child.Id);
+        var registry = AppHost.Get<Octopus.Terminal.Avalonia.TerminalSessionRegistry>();
+        Assert.True(Frames.Until(() => registry.Find(child.Id)?.IsRunning != true));
+        if (!matching)
+        {
+            run.Profile.Env["CLAUDE_CONFIG_DIR"] = run.Personal;
+        }
+
+        var repeat = await run.Call("terminal", "claude");
+
+        if (matching)
+        {
+            var body = Body(repeat);
+            Assert.True((bool?)body["deduplicated"]);
+            Assert.Equal(child.Id, (string?)body["session_id"]);
+            Assert.Equal("work", (string?)body["account_id"]);
+        }
+        else
+        {
+            Assert.True(Error(repeat));
+        }
+    }
+
+    private static async Task<string> RunCommand(string file, string dir, IEnumerable<string> argv, IReadOnlyDictionary<string, string>? env = null)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo(file)
+        {
+            WorkingDirectory = dir,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (var argument in argv)
+        {
+            psi.ArgumentList.Add(argument);
+        }
+        if (env is not null)
+        {
+            psi.Environment.Clear();
+            foreach (var (key, value) in env)
+            {
+                psi.Environment[key] = value;
+            }
+        }
+        using var process = System.Diagnostics.Process.Start(psi)!;
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+        var error = await stderr;
+        Assert.True(process.ExitCode == 0, $"inert process exit={process.ExitCode} error={error}");
+        return (await stdout).Trim();
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Explicit_terminal_account_survives_interactive_shell_startup(bool omit)
+    {
+        if (!File.Exists("/bin/zsh"))
+        {
+            return;
+        }
+        var fixture = Directory.CreateTempSubdirectory("octopus-shell-account-").FullName;
+        var chosen = Directory.CreateDirectory(Path.Combine(fixture, "default")).FullName;
+        var other = Directory.CreateDirectory(Path.Combine(fixture, "other")).FullName;
+        File.WriteAllText(Path.Combine(chosen, "account.marker"), "work");
+        File.WriteAllText(Path.Combine(other, "account.marker"), "personal");
+        var zdot = Directory.CreateDirectory(Path.Combine(fixture, "zsh")).FullName;
+        File.WriteAllText(
+            Path.Combine(zdot, ".zshrc"),
+            "export CLAUDE_CONFIG_DIR='" + other + "'\n");
+        var previousConfig = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
+        var previousZdot = Environment.GetEnvironmentVariable("ZDOTDIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("CLAUDE_CONFIG_DIR", chosen);
+            Environment.SetEnvironmentVariable("ZDOTDIR", zdot);
+            using var run = new Run();
+            AppHost.Get<ISettingsStore>().Update(s => s.Terminal.Shell = "/bin/zsh");
+            AppHost.Get<IAccountStore>().Update(doc => doc.Accounts.RemoveAll(a => a.AgentId == "claude"));
+            var definition = AppHost.Get<IAgentCatalog>().Find("claude")!;
+            definition.Accounts!.DefaultDir = chosen;
+            var receiver = Path.Combine(run.Root, "review-receive");
+            File.WriteAllText(receiver, "#!/bin/sh\n/bin/cat \"$CLAUDE_CONFIG_DIR/account.marker\"\n");
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(receiver, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+            run.Profile.Command = receiver;
+
+            var result = await run.Call("terminal", "claude", account: omit ? null : "default");
+
+            Assert.False(Error(result));
+            var body = Body(result);
+            Assert.Equal(omit ? null : "default", (string?)body["account_id"]);
+            var spec = AppHost.Get<FakeTerminalConnectionFactory>().Started.Last();
+            Assert.Equal("/bin/zsh", spec.FileName);
+            if (!omit)
+            {
+                Assert.Contains(spec.Arguments, argument => argument.Contains("CLAUDE_CONFIG_DIR", StringComparison.Ordinal));
+            }
+            var marker = await RunCommand(spec.FileName, spec.WorkingDirectory!, spec.Arguments, spec.Environment);
+            Assert.Equal(omit ? "personal" : "work", marker);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("CLAUDE_CONFIG_DIR", previousConfig);
+            Environment.SetEnvironmentVariable("ZDOTDIR", previousZdot);
+            Directory.Delete(fixture, recursive: true);
+        }
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task Sole_default_terminal_uses_the_inherited_environment(bool different)
     {
         var fixture = Directory.CreateTempSubdirectory("octopus-sole-default-").FullName;

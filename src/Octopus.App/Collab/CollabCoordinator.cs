@@ -1394,75 +1394,15 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 {
                     return ToolError("Account selection is unavailable for this existing session.");
                 }
-                var currentAccountId = existingItem.Launch?.AccountId;
-                if (string.IsNullOrWhiteSpace(currentAccountId))
-                {
-                    // A null launch account is the user's default, but it does not record which account that was. Resolving
-                    // today's preference here would claim an identity the running session may never have used.
-                    return ToolError($"Session '{existingItem.Id}' started without an explicit account; its running identity cannot be verified. Delegate a new session to select an account.");
-                }
                 var (account, error) = ResolveDelegationAccount(
                     existingDefinition,
                     request.Account,
-                    currentAccountId);
+                    existingItem.Launch?.AccountId);
                 if (error is not null) return ToolError(error);
-                var chosenExistingAccount = account!;
-                existingAccount = chosenExistingAccount;
-                var existingProject = _index.FindProjectOf(existingItem.Id) ?? _index.FindProjectOf(callerItemId);
-                var existingProfile = _settings.Current.Agents.ProfileOf(existingDefinition.Id);
-                if (!IsSessionRunning(existingItem))
+                existingAccount = account!;
+                if (await ValidateExistingTargetAccountAsync(existingItem, existingAccount, ct).ConfigureAwait(false) is { } conflict)
                 {
-                    if (existingProject is null)
-                    {
-                        return ToolError("Session project could not be resolved.");
-                    }
-                    var effectiveAccountId = EffectiveAccountId(existingDefinition, existingProfile, existingProject, existingItem.Launch);
-                    if (!AccountIdsEqual(effectiveAccountId, chosenExistingAccount.Id))
-                    {
-                        return ToolError(BackendAccountConflict(chosenExistingAccount.Id, effectiveAccountId));
-                    }
-                    var existingSurface = Workspace.AgentTabSurface.Resolve(
-                        existingProject,
-                        existingItem,
-                        existingDefinition,
-                        CanUseSandboxGui(existingProject, existingItem));
-                    var existingWorkingDirectory = existingSurface == AgentSurface.Gui
-                        ? CachedGuiWorkingDirectory(existingItem)
-                            ?? AgentLaunchPaths.EffectiveWorkingDirectory(existingProject, existingItem)
-                        : AgentLaunchPaths.EffectiveWorkingDirectory(existingProject, existingItem);
-                    var inheritedEnvironment = chosenExistingAccount.IsDefaultOrigin
-                        ? await InheritedLaunchEnvironmentAsync(existingSurface, ct).ConfigureAwait(false)
-                        : null;
-                    if (ColdLaunchAccountConflict(
-                            existingDefinition,
-                            existingProfile,
-                            chosenExistingAccount,
-                            WithAccountId(existingItem.Launch, effectiveAccountId),
-                            existingProject,
-                            existingSurface,
-                            existingWorkingDirectory,
-                            relativeWorkingDirectoryKnown: true,
-                            inheritedEnvironment) is { } conflict)
-                    {
-                        return ToolError(conflict);
-                    }
-                    if (existingDefinition.Accounts is { Mode: AccountModes.GlobalKeyring })
-                    {
-                        var active = _accounts!.GetActiveGlobalAccountId(existingDefinition.Id);
-                        if (!string.Equals(active, chosenExistingAccount.Id, StringComparison.OrdinalIgnoreCase))
-                        {
-                            return ToolError($"Session '{existingItem.Id}' is stopped with saved account '{chosenExistingAccount.Id}', but the active machine-wide keychain account for '{existingDefinition.Name}' is '{active ?? "none"}'. Switch it in Settings before waking this session.");
-                        }
-                    }
-                }
-                else if (existingDefinition.Accounts is { Mode: AccountModes.EnvDir, Env: { Length: > 0 } envName }
-                    && !string.IsNullOrWhiteSpace(chosenExistingAccount.Directory))
-                {
-                    var conflict = WarmLaunchAccountConflict(existingItem, chosenExistingAccount, envName);
-                    if (conflict is not null)
-                    {
-                        return ToolError(conflict);
-                    }
+                    return ToolError(conflict);
                 }
             }
             var title = request.Title ?? TruncateTitle(goal);
@@ -1682,6 +1622,13 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             && _index.FindItem(dup.TargetItemId) is { } dupItem
             && _index.FindProjectOf(dup.TargetItemId) is { } dupProject)
         {
+            // A named retry resolves today's launch for preflight but must acknowledge and wake the child it actually
+            // reuses. Re-check that child before starting it or returning the ledger's account id.
+            if (selectedAccount is not null
+                && await ValidateExistingTargetAccountAsync(dupItem, selectedAccount, ct).ConfigureAwait(false) is { } dupConflict)
+            {
+                return ToolError(dupConflict);
+            }
             await InvokeOnUiAsync(() =>
             {
                 var control = _tabRegistryFactory?.Invoke()?.GetOrCreate(dupProject, dupItem);
@@ -4255,6 +4202,86 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             ? project.Workspaces.FirstOrDefault(w => w.Id == item.WorkspaceId)
             : null;
         return !_sandboxes.IsSandboxed(project, workspace) || _sandboxes.SupportsAcpStdio(project, workspace);
+    }
+
+    /// <summary>
+    /// Verifies that an existing target's actual surface, backend and config directory match the account a receipt
+    /// would name. Shared by direct routing and named deduplication so both re-check the child they touch.
+    /// </summary>
+    private async Task<string?> ValidateExistingTargetAccountAsync(
+        ProjectItem item,
+        AgentAccountRecord requested,
+        CancellationToken cancellationToken)
+    {
+        if (item.AgentId is not { } agentId || _catalog.Find(agentId) is not { } definition)
+        {
+            return "Account selection is unavailable for this existing session.";
+        }
+        var currentAccountId = item.Launch?.AccountId;
+        if (string.IsNullOrWhiteSpace(currentAccountId))
+        {
+            // A null launch account is the user's default, but it does not record which account that was.
+            return $"Session '{item.Id}' started without an explicit account; its running identity cannot be verified. Delegate a new session to select an account.";
+        }
+        if (!string.Equals(currentAccountId, requested.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"This session already uses account '{currentAccountId}'; a running session keeps its identity. Delegate a new session to use '{requested.Id}'.";
+        }
+        var project = _index.FindProjectOf(item.Id);
+        if (project is null)
+        {
+            return "Session project could not be resolved.";
+        }
+        var profile = _settings.Current.Agents.ProfileOf(definition.Id);
+        if (!IsSessionRunning(item))
+        {
+            var effectiveAccountId = EffectiveAccountId(definition, profile, project, item.Launch);
+            if (!AccountIdsEqual(effectiveAccountId, requested.Id))
+            {
+                return BackendAccountConflict(requested.Id, effectiveAccountId);
+            }
+            var surface = Workspace.AgentTabSurface.Resolve(
+                project,
+                item,
+                definition,
+                CanUseSandboxGui(project, item));
+            var workingDirectory = surface == AgentSurface.Gui
+                ? CachedGuiWorkingDirectory(item)
+                    ?? AgentLaunchPaths.EffectiveWorkingDirectory(project, item)
+                : AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
+            var inheritedEnvironment = requested.IsDefaultOrigin
+                ? await InheritedLaunchEnvironmentAsync(surface, cancellationToken).ConfigureAwait(false)
+                : null;
+            var conflict = ColdLaunchAccountConflict(
+                definition,
+                profile,
+                requested,
+                WithAccountId(item.Launch, effectiveAccountId),
+                project,
+                surface,
+                workingDirectory,
+                relativeWorkingDirectoryKnown: true,
+                inheritedEnvironment);
+            if (conflict is not null)
+            {
+                return conflict;
+            }
+            if (definition.Accounts is { Mode: AccountModes.GlobalKeyring })
+            {
+                var active = _accounts!.GetActiveGlobalAccountId(definition.Id);
+                if (!string.Equals(active, requested.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    return $"Session '{item.Id}' is stopped with saved account '{requested.Id}', but the active machine-wide keychain account for '{definition.Name}' is '{active ?? "none"}'. Switch it in Settings before waking this session.";
+                }
+            }
+            return null;
+        }
+        if (definition.Accounts is { Mode: AccountModes.EnvDir, Env: { Length: > 0 } envName }
+            && !string.IsNullOrWhiteSpace(requested.Directory))
+        {
+            return WarmLaunchAccountConflict(item, requested, envName);
+        }
+        return null;
     }
 
     private string? WarmLaunchAccountConflict(ProjectItem item, AgentAccountRecord account, string envName)
