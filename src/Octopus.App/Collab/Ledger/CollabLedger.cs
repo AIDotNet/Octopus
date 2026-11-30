@@ -161,6 +161,8 @@ internal sealed class CollabLedger : IDisposable
     /// written: the timer, explicit flush and dirty disposal all leave the original file untouched.
     /// </summary>
     private bool _preserveStoreDocument;
+    /// <summary>True when preservation was triggered specifically by a document version newer than this build supports.</summary>
+    private bool _futureVersionLoaded;
 
     public CollabLedger(CollabStateStore? store) => _store = store;
 
@@ -849,6 +851,9 @@ internal sealed class CollabLedger : IDisposable
     /// <summary>True when the store held bytes this build cannot safely overwrite (newer version, unknown fields or unreadable).</summary>
     public bool IsStorePreserved => _preserveStoreDocument;
 
+    /// <summary>True when the store held a document from a newer app version, so its inbox was not read.</summary>
+    public bool HasUnsupportedFutureDocument => _futureVersionLoaded;
+
     /// <summary>The event a caller already produced with this tool + key, or null when the key is new.</summary>
     public CollabInboxEvent? FindIdempotentEvent(string callerItemId, string tool, string key)
     {
@@ -990,16 +995,34 @@ internal sealed class CollabLedger : IDisposable
     /// <summary>
     /// Events this owner may read after <paramref name="afterSeq"/>, oldest first. <see cref="Inbox"/> is kept sorted by
     /// <see cref="CollabInboxEvent.Seq"/> so a limited read never hides a lower sequence behind the cursor.
+    /// When <paramref name="filterIds"/> is non-empty, only events matching a named thread or task id are returned.
+    /// An uncommitted <c>reserving</c> event stops the page so readers never observe an unconfirmed write or advance
+    /// their cursor past it before its flush settles.
     /// Call with <see cref="Gate"/> held.
     /// </summary>
-    public List<CollabInboxEvent> ReadEventsAfter(string ownerItemId, long afterSeq, int limit)
+    public List<CollabInboxEvent> ReadEventsAfter(
+        string ownerItemId,
+        long afterSeq,
+        int limit,
+        IReadOnlySet<string>? filterIds = null)
     {
         List<CollabInboxEvent> result = [];
         if (string.IsNullOrWhiteSpace(ownerItemId) || limit <= 0) return result;
+        var filter = filterIds is { Count: > 0 } ? filterIds : null;
         foreach (var e in Inbox)
         {
             if (e.Seq > afterSeq && string.Equals(e.OwnerItemId, ownerItemId, StringComparison.Ordinal))
             {
+                if (filter is not null
+                    && !(e.ThreadId is { } threadId && filter.Contains(threadId))
+                    && !(e.TaskId is { } taskId && filter.Contains(taskId)))
+                {
+                    continue;
+                }
+                if (string.Equals(e.State, "reserving", StringComparison.Ordinal))
+                {
+                    break;
+                }
                 result.Add(e);
                 if (result.Count >= limit) break;
             }
@@ -1901,9 +1924,13 @@ internal sealed class CollabLedger : IDisposable
         try
         {
             using var json = JsonDocument.Parse(text);
-            if (!TryReadSupportedDocument(json.RootElement, out _))
+            if (!TryReadSupportedDocument(json.RootElement, out var version))
             {
-                lock (Gate) { _preserveStoreDocument = true; }
+                lock (Gate)
+                {
+                    _preserveStoreDocument = true;
+                    if (version > MaxReadableVersion) _futureVersionLoaded = true;
+                }
                 return;
             }
         }
@@ -1925,7 +1952,11 @@ internal sealed class CollabLedger : IDisposable
         }
         if (doc is null || doc.Version < 1 || doc.Version > MaxReadableVersion)
         {
-            lock (Gate) { _preserveStoreDocument = true; }
+            lock (Gate)
+            {
+                _preserveStoreDocument = true;
+                if (doc is not null && doc.Version > MaxReadableVersion) _futureVersionLoaded = true;
+            }
             return;
         }
         if (!TryComputeMaxEventSequence(doc.Inbox, out var maxEventSeq))

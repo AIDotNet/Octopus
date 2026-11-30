@@ -37,7 +37,7 @@ public interface ICollabOperations
     Task<JsonObject> DelegateTaskAsync(string callerItemId, CollabDelegateRequest request, CancellationToken ct);
     Task<JsonObject> SendMessageAsync(string callerItemId, CollabSendRequest request, CancellationToken ct);
     Task<JsonObject> ReplyThreadAsync(string callerItemId, CollabReplyRequest request, CancellationToken ct);
-    Task<JsonObject> AwaitEventsAsync(string callerItemId, IReadOnlyCollection<string> ids, int timeoutSeconds, CancellationToken ct);
+    Task<JsonObject> AwaitEventsAsync(string callerItemId, IReadOnlyCollection<string> ids, int timeoutSeconds, CancellationToken ct, long? afterSeq = null);
     Task<JsonObject> CancelDelegatedTaskAsync(string callerItemId, string taskId, string? reason, CancellationToken ct);
     /// <summary>Read-only report of the orchestration guarantees this bus provides (one boolean, pinned by tests).</summary>
     JsonObject DescribeCapabilities();
@@ -172,6 +172,43 @@ public readonly struct CollabToolArgs(JsonObject? args)
 
     public int? Int(string key) =>
         args is not null && args.TryGetPropertyValue(key, out var node) && node is JsonValue v && v.TryGetValue<int>(out var n) ? n : null;
+
+    public long? Long(string key) =>
+        args is not null && args.TryGetPropertyValue(key, out var node) && node is JsonValue v && TryReadInt64(v, out var n) ? n : null;
+
+    /// <summary>
+    /// Reads an optional non-negative 64-bit integer argument while keeping omission distinct from a malformed or
+    /// negative value (null, string, boolean, fraction, array, object, or &lt; 0).
+    /// </summary>
+    public bool TryOptionalNonNegativeLong(string key, out long? value, out string? error)
+    {
+        value = null;
+        error = null;
+        if (args is null || !args.TryGetPropertyValue(key, out var node))
+        {
+            return true;
+        }
+        if (node is JsonValue v && TryReadInt64(v, out var n) && n >= 0)
+        {
+            value = n;
+            return true;
+        }
+        error = $"'{key}' must be a non-negative integer when present.";
+        return false;
+    }
+
+    private static bool TryReadInt64(JsonValue value, out long result)
+    {
+        if (value.TryGetValue<long>(out result)) return true;
+        if (value.TryGetValue<int>(out var i32)) { result = i32; return true; }
+        if (value.TryGetValue<uint>(out var u32)) { result = u32; return true; }
+        if (value.TryGetValue<short>(out var i16)) { result = i16; return true; }
+        if (value.TryGetValue<ushort>(out var u16)) { result = u16; return true; }
+        if (value.TryGetValue<byte>(out var u8)) { result = u8; return true; }
+        if (value.TryGetValue<sbyte>(out var i8)) { result = i8; return true; }
+        result = 0;
+        return false;
+    }
 
     public bool? Bool(string key) =>
         args is not null && args.TryGetPropertyValue(key, out var node) && node is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;
