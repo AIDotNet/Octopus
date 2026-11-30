@@ -235,14 +235,50 @@ public class TerminalLaunchPlannerTests
     }
 
     [Fact]
+    public void PlanConditionalAgent_keeps_arbitrary_user_environment_values_out_of_shell_argv()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        const string userVariable = "USER_SUPPLIED_PLAIN_VALUE";
+        const string syntheticUserValue = "synthetic-user-profile-value-for-argv-test";
+        var planner = new TerminalLaunchPlanner(new FakeResolver(), new ShellCommandBuilder(), new DirtyEnvironment());
+        var home = Path.Combine(Path.GetTempPath(), "conditional user env home");
+        var accountDirectory = Path.Combine(home, ".claude");
+        var environment = new Dictionary<string, string>
+        {
+            [userVariable] = syntheticUserValue,
+        };
+        var attached = new AgentCommand(
+            "claude",
+            ["--mcp-config", "/tmp/attached.json"],
+            environment,
+            DefaultAccountEnvironment: "CLAUDE_CONFIG_DIR",
+            DefaultAccountDirectory: accountDirectory);
+        var detached = new AgentCommand(
+            "claude",
+            [],
+            environment,
+            DefaultAccountEnvironment: "CLAUDE_CONFIG_DIR",
+            DefaultAccountDirectory: accountDirectory);
+
+        var spec = planner.PlanConditionalAgent(attached, detached, "/tmp/scanned-claude", [], Path.GetTempPath());
+        var shellArgv = string.Join('\0', spec.Arguments);
+
+        Assert.Equal(syntheticUserValue, spec.Environment[userVariable]);
+        Assert.Contains("unset CLAUDE_CONFIG_DIR;", spec.Arguments[^1], StringComparison.Ordinal);
+        Assert.DoesNotContain(syntheticUserValue, shellArgv, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void PlanConditionalAgent_preserves_default_account_environment_and_evidence()
     {
         if (OperatingSystem.IsWindows())
         {
             return;
         }
-        var builder = new ShellCommandBuilder();
-        var planner = new TerminalLaunchPlanner(new FakeResolver(), builder, new DirtyEnvironment());
+        var planner = new TerminalLaunchPlanner(new FakeResolver(), new ShellCommandBuilder(), new DirtyEnvironment());
         var home = Path.Combine(Path.GetTempPath(), "conditional account home");
         var accountDirectory = Path.Combine(home, ".claude");
         var attached = new AgentCommand(
@@ -266,7 +302,8 @@ public class TerminalLaunchPlannerTests
         Assert.Equal(accountDirectory, spec.AccountDirectory);
         Assert.Equal(home, actualHome);
         Assert.Contains("unset CLAUDE_CONFIG_DIR;", spec.Arguments[^1], StringComparison.Ordinal);
-        Assert.Contains($"export HOME={builder.Quote(home, ShellKind.Posix)};", spec.Arguments[^1], StringComparison.Ordinal);
+        Assert.Contains("export HOME=\"${OCTOPUS_PROTECTED_ENV_", spec.Arguments[^1], StringComparison.Ordinal);
+        Assert.DoesNotContain(home, spec.Arguments[^1], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -276,8 +313,7 @@ public class TerminalLaunchPlannerTests
         {
             return;
         }
-        var builder = new ShellCommandBuilder();
-        var planner = new TerminalLaunchPlanner(new FakeResolver(), builder, new FakeEnvironment());
+        var planner = new TerminalLaunchPlanner(new FakeResolver(), new ShellCommandBuilder(), new FakeEnvironment());
         var accountDirectory = Path.Combine(Path.GetTempPath(), "conditional work account");
         var forcedValues = new Dictionary<string, string> { ["CLAUDE_CONFIG_DIR"] = accountDirectory };
         var attached = new AgentCommand(
@@ -298,7 +334,8 @@ public class TerminalLaunchPlannerTests
 
         Assert.Equal(ordinary.AccountDirectory, spec.AccountDirectory);
         Assert.Equal(accountDirectory, spec.AccountDirectory);
-        Assert.Contains($"export CLAUDE_CONFIG_DIR={builder.Quote(accountDirectory, ShellKind.Posix)};", spec.Arguments[^1], StringComparison.Ordinal);
+        Assert.Contains("export CLAUDE_CONFIG_DIR=\"${OCTOPUS_PROTECTED_ENV_", spec.Arguments[^1], StringComparison.Ordinal);
+        Assert.DoesNotContain(accountDirectory, spec.Arguments[^1], StringComparison.Ordinal);
     }
 
     [Fact]

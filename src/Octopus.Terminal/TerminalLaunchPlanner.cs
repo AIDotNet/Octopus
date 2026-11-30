@@ -1,3 +1,4 @@
+using System.Text;
 using Octopus.Core.Agents;
 using Octopus.Core.Terminals;
 using Octopus.Platform;
@@ -11,6 +12,8 @@ public sealed class TerminalLaunchPlanner(
     ITerminalEnvironment environment,
     IExecutableLocator? locator = null) : ITerminalLaunchPlanner
 {
+    private const string ProtectedEnvironmentVariablePrefix = "OCTOPUS_PROTECTED_ENV_";
+
     /// <inheritdoc />
     public LaunchSpec PlanShell(string? workingDirectory, string? shellPath = null) =>
         PlanShell(workingDirectory, shellPath, enableShellIntegration: false, scriptRoot: null);
@@ -53,12 +56,16 @@ public sealed class TerminalLaunchPlanner(
     private (IReadOnlyDictionary<string, string> Environment, string CommandLine, string? AccountDirectory) ApplyAgentEnvironment(
         AgentCommand command,
         ShellInfo shell,
-        string commandLine)
+        string commandLine,
+        bool protectShellEnvironmentValues = false)
     {
         var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         var builtEnv = new Dictionary<string, string>(environment.Build(command.Environment), comparer);
         var unsets = new List<string>(command.UnsetEnvironment ?? []);
         var shellSetEnv = new Dictionary<string, string>(comparer);
+        var useProtectedEnvironmentReferences = protectShellEnvironmentValues && shell.Kind == ShellKind.Posix;
+        var protectedShellSetEnv = useProtectedEnvironmentReferences ? new List<(string Name, string ValueVariable)>() : null;
+        var protectedShellSetIndex = useProtectedEnvironmentReferences ? new Dictionary<string, int>(comparer) : null;
         string? launchedAccountDirectory = null;
 
         var defaultAccountUnset = false;
@@ -100,7 +107,7 @@ public sealed class TerminalLaunchPlanner(
                 {
                     continue;
                 }
-                shellSetEnv[k] = v;
+                SetShellEnvironmentValue(k, v);
             }
         }
         if (command.ForceEnvironment is { Count: > 0 } forced)
@@ -127,7 +134,7 @@ public sealed class TerminalLaunchPlanner(
                 }
                 if (value is not null)
                 {
-                    shellSetEnv[name] = value;
+                    SetShellEnvironmentValue(name, value);
                 }
             }
         }
@@ -142,18 +149,81 @@ public sealed class TerminalLaunchPlanner(
             foreach (var name in homeNames)
             {
                 builtEnv[name] = defaultAccountHome;
-                shellSetEnv[name] = defaultAccountHome;
+                SetShellEnvironmentValue(name, defaultAccountHome);
             }
         }
-        if (unsets.Count > 0 || shellSetEnv.Count > 0)
+        if (unsets.Count > 0 || shellSetEnv.Count > 0 || protectedShellSetEnv?.Count > 0)
         {
-            commandLine = commandBuilder.WrapEnvironment(
-                commandLine,
-                shell.Kind,
-                unsets.Count > 0 ? unsets : null,
-                shellSetEnv.Count > 0 ? shellSetEnv : null);
+            commandLine = protectedShellSetEnv is not null
+                ? WrapProtectedPosixEnvironment(commandLine, unsets, protectedShellSetEnv)
+                : commandBuilder.WrapEnvironment(
+                    commandLine,
+                    shell.Kind,
+                    unsets.Count > 0 ? unsets : null,
+                    shellSetEnv.Count > 0 ? shellSetEnv : null);
         }
         return (builtEnv, commandLine, launchedAccountDirectory);
+
+        void SetShellEnvironmentValue(string name, string value)
+        {
+            if (protectedShellSetEnv is null || protectedShellSetIndex is null)
+            {
+                shellSetEnv[name] = value;
+                return;
+            }
+            if (!IsValidPosixEnvName(name))
+            {
+                return;
+            }
+            if (protectedShellSetIndex.TryGetValue(name, out var assignmentIndex))
+            {
+                builtEnv[protectedShellSetEnv[assignmentIndex].ValueVariable] = value;
+                return;
+            }
+
+            var suffix = 0;
+            string valueVariable;
+            do
+            {
+                valueVariable = ProtectedEnvironmentVariablePrefix + suffix.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                suffix++;
+            } while (builtEnv.ContainsKey(valueVariable) || unsets.Contains(valueVariable, comparer));
+            builtEnv[valueVariable] = value;
+            protectedShellSetIndex[name] = protectedShellSetEnv.Count;
+            protectedShellSetEnv.Add((name, valueVariable));
+        }
+    }
+
+    private static string WrapProtectedPosixEnvironment(
+        string commandLine,
+        IReadOnlyList<string> unsetVariables,
+        IReadOnlyList<(string Name, string ValueVariable)> setVariables)
+    {
+        var unsets = unsetVariables.Where(IsValidPosixEnvName).Distinct(StringComparer.Ordinal).ToList();
+        var sets = setVariables
+            .Where(variable => IsValidPosixEnvName(variable.Name) && IsValidPosixEnvName(variable.ValueVariable))
+            .ToList();
+        var builder = new StringBuilder();
+        if (unsets.Count > 0)
+        {
+            builder.Append("unset");
+            foreach (var name in unsets) builder.Append(' ').Append(name);
+            builder.Append("; ");
+        }
+        foreach (var (name, valueVariable) in sets)
+        {
+            builder.Append("export ").Append(name).Append("=\"${").Append(valueVariable).Append("}\"; ");
+        }
+        if (sets.Count > 0)
+        {
+            builder.Append("unset");
+            foreach (var valueVariable in sets.Select(variable => variable.ValueVariable).Distinct(StringComparer.Ordinal))
+            {
+                builder.Append(' ').Append(valueVariable);
+            }
+            builder.Append("; ");
+        }
+        return builder.Append(commandLine).ToString();
     }
 
     private static string? HomeOfDirectory(string directory)
@@ -213,7 +283,11 @@ public sealed class TerminalLaunchPlanner(
             detachedCommand,
             expectedExecutablePath,
             detachedUnsetVariables);
-        var (builtEnv, wrappedCommandLine, launchedAccountDirectory) = ApplyAgentEnvironment(attachedCommand, shell, commandLine);
+        var (builtEnv, wrappedCommandLine, launchedAccountDirectory) = ApplyAgentEnvironment(
+            attachedCommand,
+            shell,
+            commandLine,
+            protectShellEnvironmentValues: true);
         wrappedCommandLine = commandBuilder.WrapWorkingDirectory(wrappedCommandLine, shell.Kind, resolvedDirectory);
         return new LaunchSpec(
             shell.Path,

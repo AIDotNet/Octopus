@@ -429,6 +429,8 @@ public sealed class CollabCliMcpVersionClosureTests
         {
             return;
         }
+        const string userVariable = "OCT85_USER_VALUE";
+        const string syntheticUserValue = "synthetic-user-profile-value-for-pty-test";
         var paths = AppHost.Get<IAppPaths>();
         var catalog = AppHost.Get<IAgentCatalog>();
         var scanner = AppHost.Get<IAgentScanner>();
@@ -470,12 +472,15 @@ public sealed class CollabCliMcpVersionClosureTests
                 + "printf 'home=%s\\n' \"$HOME\" >> \"$OCT85_OUT/child.log\"\n"
                 + "if [ -z \"${CLAUDE_CONFIG_DIR+x}\" ]; then echo config=absent; else echo config=present; fi >> \"$OCT85_OUT/child.log\"\n"
                 + "if [ -n \"$OCTOPUS_COLLAB_TOKEN\" ] && [ -n \"$OCTOPUS_COLLAB_URL\" ]; then echo collab=attached; else echo collab=detached; fi >> \"$OCT85_OUT/child.log\"\n"
+                + "if [ \"$OCT85_USER_VALUE\" = 'synthetic-user-profile-value-for-pty-test' ]; then echo user=match; else echo user=mismatch; fi >> \"$OCT85_OUT/child.log\"\n"
+                + "if env | grep -q '^OCTOPUS_PROTECTED_ENV_'; then echo protected=present; else echo protected=absent; fi >> \"$OCT85_OUT/child.log\"\n"
                 + "printf '%s\\0' \"$@\" > \"$OCT85_OUT/argv.bin\"\n");
             File.SetUnixFileMode(current, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             File.WriteAllText(Path.Combine(accountHome, ".bash_profile"),
                 "echo started >> \"$OCT85_OUT/startup.log\"\n"
                 + "export HOME=\"$OCT85_STRAY_HOME\"\n"
                 + "export CLAUDE_CONFIG_DIR=\"$OCT85_STRAY_CONFIG\"\n"
+                + "export OCT85_USER_VALUE=startup-overridden\n"
                 + "export PATH=\"$OCT85_CURRENT:/usr/bin:/bin\"\n");
 
             accountStore.Update(doc =>
@@ -501,6 +506,7 @@ public sealed class CollabCliMcpVersionClosureTests
                     ["OCT85_CURRENT"] = currentDir,
                     ["OCT85_STRAY_HOME"] = strayHome,
                     ["OCT85_STRAY_CONFIG"] = strayConfig,
+                    [userVariable] = syntheticUserValue,
                 },
             };
 
@@ -531,7 +537,7 @@ public sealed class CollabCliMcpVersionClosureTests
             var actualExe = childLines.Length > 0 ? Path.GetFullPath(childLines[0], cwd) : null;
             var actualHome = childLines.Length > 1 && childLines[1].StartsWith("home=", StringComparison.Ordinal) ? childLines[1]["home=".Length..] : null;
             var commandLine = planned?.Arguments[^1] ?? "";
-            var quotedAccountHome = new ShellCommandBuilder().Quote(accountHome, ShellKind.Posix);
+            var shellArgv = planned is null ? "" : string.Join('\0', planned.Arguments);
 
             Assert.Multiple(
                 () => Assert.False(startupExistedAtPlan),
@@ -544,7 +550,9 @@ public sealed class CollabCliMcpVersionClosureTests
                 () => Assert.False(planned?.Environment.ContainsKey("CLAUDE_CONFIG_DIR") ?? true),
                 () => Assert.Contains("-ef", commandLine, StringComparison.Ordinal),
                 () => Assert.Contains("CLAUDE_CONFIG_DIR", commandLine, StringComparison.Ordinal),
-                () => Assert.Contains($"export HOME={quotedAccountHome};", commandLine, StringComparison.Ordinal),
+                () => Assert.Contains("export HOME=\"${OCTOPUS_PROTECTED_ENV_", commandLine, StringComparison.Ordinal),
+                () => Assert.DoesNotContain(accountHome, shellArgv, StringComparison.Ordinal),
+                () => Assert.DoesNotContain(syntheticUserValue, shellArgv, StringComparison.Ordinal),
                 () => Assert.DoesNotContain(token ?? "no-token", commandLine, StringComparison.Ordinal),
                 () => Assert.Equal(0, exitCode),
                 () => Assert.Single(startupLines),
@@ -552,6 +560,8 @@ public sealed class CollabCliMcpVersionClosureTests
                 () => Assert.Equal(accountHome, actualHome),
                 () => Assert.Equal("config=absent", childLines.ElementAtOrDefault(2)),
                 () => Assert.Equal("collab=attached", childLines.ElementAtOrDefault(3)),
+                () => Assert.Equal("user=match", childLines.ElementAtOrDefault(4)),
+                () => Assert.Equal("protected=absent", childLines.ElementAtOrDefault(5)),
                 () => Assert.Equal(Prompt, argv.LastOrDefault()),
                 () => Assert.Contains("--mcp-config", argv),
                 () => Assert.DoesNotContain(argv, arg => token is not null && arg.Contains(token, StringComparison.Ordinal)));
@@ -570,6 +580,8 @@ public sealed class CollabCliMcpVersionClosureTests
         {
             return;
         }
+        const string userVariable = "PR85_USER_VALUE";
+        const string syntheticUserValue = "synthetic-detached-user-value";
         var paths = AppHost.Get<IAppPaths>();
         var catalog = AppHost.Get<IAgentCatalog>();
         var scanner = AppHost.Get<IAgentScanner>();
@@ -602,7 +614,9 @@ public sealed class CollabCliMcpVersionClosureTests
                 var file = Path.Combine(dir, stubName);
                 File.WriteAllText(file, "#!/bin/sh\n"
                     + "printf '%s\\0' \"$@\" > \"$PR85_OUT/argv.bin\"\n"
-                    + "printf '%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n' \"$0\" \"${OCTOPUS_COLLAB_TOKEN-absent}\" \"${OCTOPUS_COLLAB_URL-absent}\" \"${OCTOPUS_ITEM_ID-absent}\" \"${OCTOPUS_SIGNAL_ENDPOINT-absent}\" \"${OCTOPUS_SIGNAL_TOKEN-absent}\" > \"$PR85_OUT/child.log\"\n");
+                    + "printf '%s\\n%s\\n%s\\n%s\\n%s\\n%s\\n' \"$0\" \"${OCTOPUS_COLLAB_TOKEN-absent}\" \"${OCTOPUS_COLLAB_URL-absent}\" \"${OCTOPUS_ITEM_ID-absent}\" \"${OCTOPUS_SIGNAL_ENDPOINT-absent}\" \"${OCTOPUS_SIGNAL_TOKEN-absent}\" > \"$PR85_OUT/child.log\"\n"
+                    + "if [ \"$PR85_USER_VALUE\" = 'synthetic-detached-user-value' ]; then echo user=match; else echo user=mismatch; fi >> \"$PR85_OUT/child.log\"\n"
+                    + "if env | grep -q '^OCTOPUS_PROTECTED_ENV_'; then echo protected=present; else echo protected=absent; fi >> \"$PR85_OUT/child.log\"\n");
                 File.SetUnixFileMode(file, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
                 return file;
             }
@@ -630,6 +644,7 @@ public sealed class CollabCliMcpVersionClosureTests
                     ["PATH"] = currentDir + ":/usr/bin:/bin",
                     ["PR85_OUT"] = cwd,
                     ["PR85_PREVIOUS"] = previousDir,
+                    [userVariable] = syntheticUserValue,
                 },
             };
 
@@ -641,6 +656,7 @@ public sealed class CollabCliMcpVersionClosureTests
                 var cmd = plan.Spec.Arguments[^1];
                 Assert.Contains("unset _oct_p OCTOPUS_COLLAB_URL OCTOPUS_COLLAB_TOKEN;", cmd, StringComparison.Ordinal);
                 Assert.DoesNotContain("OCTOPUS_ITEM_ID;", cmd, StringComparison.Ordinal);
+                Assert.DoesNotContain(syntheticUserValue, string.Join('\0', plan.Spec.Arguments), StringComparison.Ordinal);
 
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 await using var pty = new MiniPtyConnectionFactory().Start(plan.Spec, columns: 80, rows: 24);
@@ -656,6 +672,8 @@ public sealed class CollabCliMcpVersionClosureTests
             Assert.Equal(item.Id, child[3]);  // OCTOPUS_ITEM_ID preserved for Signal
             Assert.NotEqual("absent", child[4]); // OCTOPUS_SIGNAL_ENDPOINT
             Assert.NotEqual("absent", child[5]); // OCTOPUS_SIGNAL_TOKEN
+            Assert.Equal("user=match", child[6]);
+            Assert.Equal("protected=absent", child[7]);
 
             var argv = File.ReadAllText(Path.Combine(cwd, "argv.bin")).Split('\0')[..^1];
             Assert.Contains("--settings", argv);
