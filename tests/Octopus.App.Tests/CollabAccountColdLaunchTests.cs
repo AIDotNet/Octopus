@@ -806,6 +806,31 @@ public sealed class CollabAccountColdLaunchTests
         }
     }
 
+    [AvaloniaTheory, FreshApp]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Stopped_named_retry_respects_the_disabled_terminal_bridge(bool omit)
+    {
+        using var run = new Run();
+        var first = Body(await run.Call("terminal", "claude"));
+        var child = run.Projects.FindItem((string)first["session_id"]!)!;
+        await AppHost.Get<ITabContentRegistry>().ReleaseAsync(child.Id);
+        var registry = AppHost.Get<Octopus.Terminal.Avalonia.TerminalSessionRegistry>();
+        Assert.True(Frames.Until(() => registry.Find(child.Id)?.IsRunning != true));
+        AppHost.Get<ISettingsStore>().Update(s => s.Agents.Collab.EnableTerminalBridge = false);
+        var pty = AppHost.Get<FakeTerminalConnectionFactory>();
+        var starts = pty.Started.Count;
+        var tasks = run.Coordinator.GetTasksForItem(run.Parent.Id).Count;
+        var threads = run.Coordinator.GetThreadsForItem(run.Parent.Id).Count;
+
+        var repeat = await run.Call("terminal", "claude", account: omit ? null : "work");
+
+        Assert.True(Error(repeat));
+        Assert.Equal(starts, pty.Started.Count);
+        Assert.Equal(tasks, run.Coordinator.GetTasksForItem(run.Parent.Id).Count);
+        Assert.Equal(threads, run.Coordinator.GetThreadsForItem(run.Parent.Id).Count);
+    }
+
     [AvaloniaFact, FreshApp]
     public async Task Stopped_named_retry_uses_the_actual_terminal_over_the_requested_gui()
     {
@@ -895,6 +920,15 @@ public sealed class CollabAccountColdLaunchTests
             Assert.False(spec.Environment.ContainsKey("CLAUDE_CONFIG_DIR"));
             var marker = await RunCommand(spec.FileName, spec.WorkingDirectory!, spec.Arguments, spec.Environment);
             Assert.Equal("work", marker);
+
+            // The live process got its directory after startup; retrying must reuse that evidence, not the absent spec env.
+            var starts = AppHost.Get<FakeTerminalConnectionFactory>().Started.Count;
+            var retry = await run.Call("terminal", "claude", account: "default");
+            var retryBody = Body(retry);
+            Assert.True((bool?)retryBody["deduplicated"]);
+            Assert.Equal((string?)Body(result)["session_id"], (string?)retryBody["session_id"]);
+            Assert.Equal("default", (string?)retryBody["account_id"]);
+            Assert.Equal(starts, AppHost.Get<FakeTerminalConnectionFactory>().Started.Count);
         }
         finally
         {

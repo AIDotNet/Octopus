@@ -329,6 +329,18 @@ public sealed class ItemLaunchService(
                 AccountId = resolvedAccountId,
                 BackendRef = resolvedBackendRef,
             };
+            if (forceEnvironmentValues is not null)
+            {
+                foreach (var (name, value) in forceEnvironmentValues)
+                {
+                    if (!spec.Environment.ContainsKey(name))
+                    {
+                        // The process environment has no directory; the shell wrapper establishes this one after startup.
+                        spec = spec with { AccountDirectory = value };
+                        break;
+                    }
+                }
+            }
             return new TerminalLaunch(spec, useLease ? collab?.Lease : null);
         }
         catch

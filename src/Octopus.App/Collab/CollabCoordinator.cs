@@ -1387,6 +1387,13 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 return ToolError("Cannot delegate a task to yourself.");
             }
+            if (_index.FindProjectOf(existingItem.Id) is { } directProject
+                && existingItem.AgentId is { } directAgentId
+                && _catalog.Find(directAgentId) is { } directDefinition
+                && StoppedTerminalBridgeConflict(directProject, existingItem, directDefinition) is { } directBridgeConflict)
+            {
+                return ToolError(directBridgeConflict);
+            }
             AgentAccountRecord? existingAccount = null;
             if (!string.IsNullOrWhiteSpace(request.Account))
             {
@@ -1576,6 +1583,12 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             && _index.FindItem(dup.TargetItemId) is { } dupItem
             && _index.FindProjectOf(dup.TargetItemId) is { } dupProject)
         {
+            // A stopped terminal would be launched again; the current bridge setting decides whether collaboration can
+            // deliver its original prompt, for omitted selectors too.
+            if (StoppedTerminalBridgeConflict(dupProject, dupItem, definition) is { } bridgeConflict)
+            {
+                return ToolError(bridgeConflict);
+            }
             // A named retry must acknowledge and wake the child it actually reuses. Validate that child before any
             // prospective new-launch check, starting a stopped tab, or returning the ledger's account id.
             if (selectedAccount is not null
@@ -4192,6 +4205,24 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         return null;
     }
 
+    private string? StoppedTerminalBridgeConflict(Project project, ProjectItem item, AgentDefinition definition)
+    {
+        if (_settings.Current.Agents.Collab.EnableTerminalBridge)
+        {
+            return null;
+        }
+        var surface = Workspace.AgentTabSurface.Resolve(
+            project,
+            item,
+            definition,
+            CanUseSandboxGui(project, item));
+        if (surface != AgentSurface.Terminal || IsSessionRunning(item))
+        {
+            return null;
+        }
+        return $"Agent '{definition.Name}' resolves to Terminal mode, but Terminal CLI collaboration bridge is disabled in settings.";
+    }
+
     private bool CanUseSandboxGui(Project project, ProjectItem item)
     {
         if (_sandboxes is null)
@@ -4338,9 +4369,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         if (terminal is { IsRunning: true })
         {
             var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-            var directory = TryGetPlatformEnvironment(terminal.Spec.Environment, envName, comparer, out var configured)
-                ? configured
-                : null;
+            var directory = terminal.Spec.AccountDirectory
+                ?? (TryGetPlatformEnvironment(terminal.Spec.Environment, envName, comparer, out var configured)
+                    ? configured
+                    : null);
             return new LaunchEvidence(
                 directory,
                 terminal.Spec.WorkingDirectory,
