@@ -62,10 +62,12 @@ public sealed class TerminalLaunchPlanner(
                 shellSetEnv[k] = v;
             }
         }
+        string? launchedAccountDirectory = null;
         if (command.ForceEnvironment is { Count: > 0 } forced)
         {
             // An explicit account directory is re-exported after startup files so a shell profile cannot replace it.
-            // When the inherited environment has no value, the compiler supplies the selected account directory.
+            // When the inherited environment has no value (absent, empty or whitespace), the compiler supplies the
+            // selected account directory and this plan records the value that the shell command actually establishes.
             foreach (var name in forced)
             {
                 string? value = null;
@@ -78,6 +80,7 @@ public sealed class TerminalLaunchPlanner(
                     && !string.IsNullOrWhiteSpace(forcedValue))
                 {
                     value = forcedValue;
+                    launchedAccountDirectory = forcedValue;
                 }
                 if (value is not null)
                 {
@@ -100,7 +103,8 @@ public sealed class TerminalLaunchPlanner(
             shell.Path,
             shells.GetCommandArguments(shell, commandLine),
             resolvedDirectory,
-            builtEnv);
+            builtEnv,
+            AccountDirectory: launchedAccountDirectory);
     }
 
     /// <inheritdoc />
