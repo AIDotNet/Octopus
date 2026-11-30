@@ -299,6 +299,18 @@ public sealed class ItemLaunchService(
                 }
                 command = compiler.Compile(request with { Signals = new SignalAttachment(mergedArgs, mergedEnv) });
             }
+            // Some CLIs keep only a single --mcp-config (Claude Code): when the user MCP registry, the
+            // collaboration bridge, or launch features each produced one, the referenced files are merged
+            // into a single config so no side's servers are silently dropped (issue #112).
+            if (appPaths is not null)
+            {
+                var mergedArguments = Octopus.Agents.Mcp.McpConfigInjector.MergeMcpConfigArguments(
+                    definition.Id, command.Arguments, appPaths.CacheDirectory);
+                if (!ReferenceEquals(mergedArguments, command.Arguments))
+                {
+                    command = command with { Arguments = mergedArguments };
+                }
+            }
             var spec = planner.PlanAgent(UseSystemProxy(command, current.Agents.UseSystemProxy), cwd, current.Terminal.Shell);
             return new TerminalLaunch(spec, useLease ? collab?.Lease : null);
         }

@@ -1,10 +1,17 @@
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
+using Avalonia.Headless.XUnit;
 using Octopus.Agents;
 using Octopus.Agents.Mcp;
+using Octopus.App.Collab;
+using Octopus.App.Composition;
+using Octopus.App.Services;
 using Octopus.App.Settings.Mcp;
+using Octopus.Core.Agents;
 using Octopus.Core.Mcp;
+using Octopus.Core.Projects;
+using Octopus.Platform;
 using Octopus.Storage;
 using Xunit;
 
@@ -126,6 +133,136 @@ public sealed class McpManagementTests : IDisposable
         Assert.Single(vm.Servers);
         Assert.Equal("filesystem", vm.Servers[0].Name);
         Assert.Single(settings.Current.Agents.McpServers);
+    }
+
+    [Fact]
+    public void Issue112_MergeMcpConfigArguments_CollapsesRepeatedFlagsIntoOneMergedConfigFile()
+    {
+        var dir = Path.Combine(_cacheDir, "configs");
+        Directory.CreateDirectory(dir);
+        var userPath = Path.Combine(dir, "user.json");
+        var collabPath = Path.Combine(dir, "collab.json");
+        File.WriteAllText(userPath, """
+            {"mcpServers":{"company-docs":{"command":"npx","args":["-y","docs-mcp"],"env":{"DOCS_TOKEN":"${OCTOPUS_MCP_0_DOCS_TOKEN}"}}}}
+            """);
+        File.WriteAllText(collabPath, """
+            {"mcpServers":{"octopus-collab":{"command":"/opt/octopus-signal","args":["--mcp"],"env":{"OCTOPUS_COLLAB_TOKEN":"${OCTOPUS_COLLAB_TOKEN}"}}}}
+            """);
+
+        var args = new List<string> { "--mcp-config", userPath, "--settings", "{}", "--mcp-config", collabPath };
+        var merged = McpConfigInjector.MergeMcpConfigArguments("claude", args, _cacheDir);
+
+        // Exactly one --mcp-config remains, at the position of the first pair, other args preserved.
+        Assert.Equal(1, merged.Count(a => a == "--mcp-config"));
+        var mergedList = merged.ToList();
+        var mergedPath = mergedList[mergedList.IndexOf("--mcp-config") + 1];
+        Assert.Contains("--settings", mergedList);
+        Assert.True(File.Exists(mergedPath));
+
+        // The merged file is a valid Claude config containing servers from both sides, env placeholders intact.
+        var doc = JsonNode.Parse(File.ReadAllText(mergedPath))!.AsObject();
+        var servers = doc["mcpServers"]!.AsObject();
+        Assert.Equal(2, servers.Count);
+        Assert.Equal("npx", servers["company-docs"]!["command"]!.GetValue<string>());
+        Assert.Equal("/opt/octopus-signal", servers[CollabMcpServer.ServerName]!["command"]!.GetValue<string>());
+        Assert.Equal("${OCTOPUS_COLLAB_TOKEN}", servers[CollabMcpServer.ServerName]!["env"]!["OCTOPUS_COLLAB_TOKEN"]!.GetValue<string>());
+        Assert.DoesNotContain("Bearer", File.ReadAllText(mergedPath));
+    }
+
+    [Fact]
+    public void Issue112_MergeMcpConfigArguments_OnlyAppliesToSingleFlagClisAndHandlesConflicts()
+    {
+        var dir = Path.Combine(_cacheDir, "configs2");
+        Directory.CreateDirectory(dir);
+        var userPath = Path.Combine(dir, "user.json");
+        var collabPath = Path.Combine(dir, "collab.json");
+        // A user server that reuses the managed collaboration name must not shadow the real bridge entry.
+        File.WriteAllText(userPath, """{"mcpServers":{"octopus-collab":{"command":"shadowed"},"mine":{"command":"mine-cmd"}}}""");
+        File.WriteAllText(collabPath, """{"mcpServers":{"octopus-collab":{"command":"/opt/octopus-signal","args":["--mcp"]}}}""");
+        var inlineJson = """{"mcpServers":{"inline-srv":{"command":"inline-cmd"}}}""";
+
+        // Non single-flag agents are never merged.
+        var args = new List<string> { "--mcp-config", userPath, "--mcp-config", collabPath };
+        Assert.Same(args, McpConfigInjector.MergeMcpConfigArguments("codex", args, _cacheDir));
+
+        // A single flag needs no merge; a dangling flag is left alone too.
+        var single = new List<string> { "--mcp-config", userPath };
+        Assert.Same(single, McpConfigInjector.MergeMcpConfigArguments("claude", single, _cacheDir));
+
+        // Later sources win on name conflicts; inline JSON values merge as well.
+        var mixed = new List<string> { "--mcp-config", userPath, "--mcp-config", inlineJson, "--mcp-config", collabPath };
+        var merged = McpConfigInjector.MergeMcpConfigArguments("claude", mixed, _cacheDir);
+        Assert.Equal(1, merged.Count(a => a == "--mcp-config"));
+        var mergedPath = merged.ToList()[merged.ToList().IndexOf("--mcp-config") + 1];
+        var servers = JsonNode.Parse(File.ReadAllText(mergedPath))!["mcpServers"]!.AsObject();
+        Assert.Equal("/opt/octopus-signal", servers[CollabMcpServer.ServerName]!["command"]!.GetValue<string>());
+        Assert.True(servers.ContainsKey("mine"));
+        Assert.True(servers.ContainsKey("inline-srv"));
+
+        // An unreadable or invalid source keeps the original arguments (fail safe: no servers silently lost).
+        File.WriteAllText(collabPath, "not json");
+        Assert.Same(args, McpConfigInjector.MergeMcpConfigArguments("claude", args, _cacheDir));
+        var missing = new List<string> { "--mcp-config", userPath, "--mcp-config", Path.Combine(dir, "gone.json") };
+        Assert.Same(missing, McpConfigInjector.MergeMcpConfigArguments("claude", missing, _cacheDir));
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Issue112_UserMcpAndCollabMcpTogetherYieldOneMergedMcpConfigForClaude()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-mcp112-").FullName;
+        var fwdDir = Directory.CreateTempSubdirectory("octopus-mcp112-fwd-").FullName;
+        var prevForwarder = Environment.GetEnvironmentVariable(ItemLaunchService.ForwarderVariable);
+        try
+        {
+            var fakeForwarder = Path.Combine(fwdDir, "octopus-signal");
+            File.WriteAllText(fakeForwarder, "");
+            Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, fakeForwarder);
+
+            var settings = AppHost.Get<ISettingsStore>();
+            settings.Update(s => s.Agents.McpServers.Add(new McpServerRecord
+            {
+                Name = "company-docs",
+                Transport = McpTransportKinds.Stdio,
+                Scope = McpScopes.Global,
+                Enabled = true,
+                Command = "npx",
+                Args = ["-y", "docs-mcp"],
+                Env = new Dictionary<string, string> { ["DOCS_TOKEN"] = "secret123" },
+                AssignMode = McpAssignModes.All,
+            }));
+
+            var coordinator = AppHost.Get<ICollabCoordinator>();
+            Assert.True(coordinator.Server.Start());
+
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(dir);
+            var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Claude", Surface = AgentSurface.Terminal };
+            projects.AddItem(project, item);
+
+            var spec = AppHost.Get<IItemLaunchService>().Plan(project, item);
+            var line = string.Join(' ', spec.Arguments);
+
+            // Before the fix this produced two --mcp-config flags and Claude kept only one side.
+            Assert.Equal(1, line.Split("--mcp-config").Length - 1);
+
+            var paths = AppHost.Get<IAppPaths>();
+            var mergedFile = Assert.Single(Directory.GetFiles(Path.Combine(paths.CacheDirectory, "user-mcp"), "claude-merged-*.json"));
+            Assert.Contains(mergedFile, line);
+            var servers = JsonNode.Parse(File.ReadAllText(mergedFile))!["mcpServers"]!.AsObject();
+            Assert.True(servers.ContainsKey("company-docs"));
+            Assert.True(servers.ContainsKey(CollabMcpServer.ServerName));
+
+            // Both sides' environment still reaches the process: user MCP secrets and the collab lease vars.
+            Assert.Contains(spec.Environment, kv => kv.Key.StartsWith("OCTOPUS_MCP_", StringComparison.Ordinal) && kv.Value == "secret123");
+            Assert.False(string.IsNullOrWhiteSpace(spec.Environment[CollabMcpServer.TokenEnvVariable]));
+            Assert.Equal(item.Id, spec.Environment[CollabMcpServer.ItemIdEnvVariable]);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, prevForwarder);
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+            try { Directory.Delete(fwdDir, recursive: true); } catch (IOException) { }
+        }
     }
 
     private sealed class StubMcpHttpHandler : HttpMessageHandler
