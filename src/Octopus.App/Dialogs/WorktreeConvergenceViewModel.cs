@@ -202,11 +202,36 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
             ? PluginText.Get($"✓ 目标分支 {Preflight.TargetBranch} 工作区干净", $"✓ Target branch '{Preflight.TargetBranch}' is clean")
             : PluginText.Get($"⚠ 目标分支 {Preflight.TargetBranch} 有 {Preflight.TargetUncommittedCount} 处未提交改动", $"⚠ Target '{Preflight.TargetBranch}' has {Preflight.TargetUncommittedCount} uncommitted change(s)");
 
-    public string PreflightCleanupSummary => Preflight is null || Preflight.BranchesToDelete.Count == 0
-        ? PluginText.Get("不会删除任何 worktree 或分支", "No worktrees or branches will be deleted")
-        : PluginText.Get(
-            $"将清理 {Preflight.BranchesToDelete.Count} 个 worktree / 分支：{string.Join(", ", Preflight.BranchesToDelete)}",
-            $"Will remove {Preflight.BranchesToDelete.Count} worktree(s)/branch(es): {string.Join(", ", Preflight.BranchesToDelete)}");
+    public string PreflightCleanupSummary
+    {
+        get
+        {
+            if (Preflight is null || (Preflight.WorktreesToRemove.Count == 0 && Preflight.BranchesToDelete.Count == 0 && Preflight.BranchesToPreserve.Count == 0))
+            {
+                return PluginText.Get("不会移除 worktree，也不会删除分支", "No worktrees will be removed and no branches deleted");
+            }
+            var parts = new List<string>();
+            if (Preflight.WorktreesToRemove.Count > 0)
+            {
+                parts.Add(PluginText.Get(
+                    $"移除 {Preflight.WorktreesToRemove.Count} 个 worktree",
+                    $"remove {Preflight.WorktreesToRemove.Count} worktree(s)"));
+            }
+            if (Preflight.BranchesToDelete.Count > 0)
+            {
+                parts.Add(PluginText.Get(
+                    $"删除 {Preflight.BranchesToDelete.Count} 个分支：{string.Join(", ", Preflight.BranchesToDelete)}",
+                    $"delete {Preflight.BranchesToDelete.Count} branch(es): {string.Join(", ", Preflight.BranchesToDelete)}"));
+            }
+            if (Preflight.BranchesToPreserve.Count > 0)
+            {
+                parts.Add(PluginText.Get(
+                    $"保留 {Preflight.BranchesToPreserve.Count} 个含未合并提交的分支：{string.Join(", ", Preflight.BranchesToPreserve)}",
+                    $"keep {Preflight.BranchesToPreserve.Count} unmerged branch(es): {string.Join(", ", Preflight.BranchesToPreserve)}"));
+            }
+            return PluginText.Get($"将{string.Join("；", parts)}", $"Will {string.Join("; ", parts)}");
+        }
+    }
 
     public string PreflightWarningsText => Preflight is { Warnings.Count: > 0 }
         ? string.Join("\n", Preflight.Warnings.Select(w => $"⚠ {w}"))
@@ -235,7 +260,7 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
     public string LabelIntegrationBranch => PluginText.Get("整合分支名", "Integration branch");
     public string LabelRebase => PluginText.Get("合并前先 Rebase 到最新目标分支", "Rebase onto latest target before merge");
     public string LabelRemoveMerged => PluginText.Get("合并完成后清理已合并 worktree 和分支", "Clean up merged worktrees & branches");
-    public string LabelForceDeleteUnmerged => PluginText.Get("强制删除含未合并提交的分支（不可恢复）", "Force-delete branches with unmerged commits (unrecoverable)");
+    public string LabelForceDeleteUnmerged => PluginText.Get("强制删除含未合并提交的分支（仅能通过记录的 tip 恢复）", "Force-delete branches with unmerged commits (recoverable only via the recorded tip)");
     public string LabelCompareAgainst => PluginText.Get("对比基准", "Compare vs");
     public string LabelAskAgentCompare => PluginText.Get("让智能体对比 A/B", "Ask Agent to Compare A/B");
     public string LabelAskAgentConflict => PluginText.Get("让智能体解决冲突", "Ask Agent to Resolve Conflict");
@@ -378,10 +403,18 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
         if (_dialogs is not null)
         {
             var keepBranches = Rows.Where(r => r.IsKeep).Select(r => r.Branch).ToList();
+            var worktreeLabels = Preflight.WorktreesToRemove
+                .Select(p => Rows.FirstOrDefault(r => string.Equals(r.Snapshot.Workspace.Path, p, StringComparison.Ordinal))?.Branch ?? p)
+                .ToList();
+            var worktreeLines = worktreeLabels.Count > 0
+                ? PluginText.Get(
+                    $"将移除的 worktree ({worktreeLabels.Count})：\n• {string.Join("\n• ", worktreeLabels)}",
+                    $"Worktrees to remove ({worktreeLabels.Count}):\n• {string.Join("\n• ", worktreeLabels)}")
+                : "";
             var deleteLines = Preflight.BranchesToDelete.Count > 0
                 ? PluginText.Get(
-                    $"\n\n即将删除的 worktree 与分支 ({Preflight.BranchesToDelete.Count})：\n• {string.Join("\n• ", Preflight.BranchesToDelete)}",
-                    $"\n\nWorktrees & branches to delete ({Preflight.BranchesToDelete.Count}):\n• {string.Join("\n• ", Preflight.BranchesToDelete)}")
+                    $"\n\n将删除的分支 ({Preflight.BranchesToDelete.Count})：\n• {string.Join("\n• ", Preflight.BranchesToDelete)}",
+                    $"\n\nBranches to delete ({Preflight.BranchesToDelete.Count}):\n• {string.Join("\n• ", Preflight.BranchesToDelete)}")
                 : "";
             var keepLines = keepBranches.Count > 0
                 ? PluginText.Get(
@@ -401,9 +434,9 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
 
             var confirmed = await _dialogs.ConfirmAsync(
                 PluginText.Get("确认收敛与清理", "Confirm Worktree Convergence"),
-                keepLines + deleteLines + unmergedLines,
+                keepLines + worktreeLines + deleteLines + unmergedLines,
                 ExecuteButtonText,
-                isDanger: Preflight.BranchesToDelete.Count > 0);
+                isDanger: Preflight.WorktreesToRemove.Count > 0);
             if (!confirmed) return null;
         }
 

@@ -199,6 +199,11 @@ public sealed class WorkspaceConvergenceTests : IDisposable
         Assert.Contains("feat-discard", preflight.UnmergedBranches ?? []);
         Assert.Contains(preflight.Warnings, w => w.Contains("not merged"));
 
+        // The worktree will be removed, but the unmerged branch is listed as preserved, not deleted.
+        Assert.Contains(wsDiscard.Path, preflight.WorktreesToRemove);
+        Assert.DoesNotContain("feat-discard", preflight.BranchesToDelete);
+        Assert.Contains("feat-discard", preflight.BranchesToPreserve);
+
         var res = await service.ExecuteAsync(request, ct);
         Assert.True(res.Succeeded, res.Error);
         Assert.Contains("feat-discard", res.PreservedBranches ?? []);
@@ -224,14 +229,21 @@ public sealed class WorkspaceConvergenceTests : IDisposable
         var project = new Project { Name = "demo", Path = _repo, Workspaces = [wsDiscard] };
         var service = CreateService();
 
-        var res = await service.ExecuteAsync(new ConvergenceRequest(
+        var request = new ConvergenceRequest(
             project,
             "main",
             ConvergenceStrategy.SequentialMerge,
             RebaseBeforeMerge: false,
             KeepWorkspaceIds: [],
             DiscardWorkspaceIds: [wsDiscard.Id],
-            ForceDeleteUnmergedBranches: true), ct);
+            ForceDeleteUnmergedBranches: true);
+
+        var preflight = await service.EvaluatePreflightAsync(request, ct);
+        Assert.True(preflight.CanProceed, preflight.BlockingReason);
+        Assert.Contains("feat-discard", preflight.BranchesToDelete);
+        Assert.Empty(preflight.BranchesToPreserve);
+
+        var res = await service.ExecuteAsync(request, ct);
 
         Assert.True(res.Succeeded, res.Error);
         Assert.Empty(GitOutput(_repo, "branch --list feat-discard"));
@@ -239,6 +251,7 @@ public sealed class WorkspaceConvergenceTests : IDisposable
         Assert.True(tips.ContainsKey("feat-discard"));
         Assert.Matches("[0-9a-f]{7,40}", tips["feat-discard"]);
         Assert.Contains("restore:", res.Summary);
+        Assert.Contains("feat-discard", res.Summary);
         Assert.Empty(res.PreservedBranches ?? []);
     }
 

@@ -47,13 +47,20 @@ public sealed record ConvergencePreflightReport(
     int TargetUncommittedCount,
     bool TargetHasActiveOperation,
     IReadOnlyList<string> WorktreesToRemove,
+    /// <summary>Branches that will actually be deleted — unmerged tips are excluded unless the request opted in to force-deletion.</summary>
     IReadOnlyList<string> BranchesToDelete,
     string? BlockingReason,
     IReadOnlyList<string> Warnings,
     /// <summary>Branches scheduled for deletion whose tip is not merged into <see cref="TargetBranch"/>; kept unless the caller opts in to force-deletion.</summary>
-    IReadOnlyList<string>? UnmergedBranches = null)
+    IReadOnlyList<string>? UnmergedBranches = null,
+    /// <summary>Whether the evaluated request opted in to force-deleting unmerged branches.</summary>
+    bool ForceDeleteUnmergedBranches = false)
 {
     public bool CanProceed => string.IsNullOrEmpty(BlockingReason);
+
+    /// <summary>Unmerged branches whose worktree will be removed but which the run will keep on disk.</summary>
+    public IReadOnlyList<string> BranchesToPreserve =>
+        ForceDeleteUnmergedBranches ? [] : (UnmergedBranches ?? []);
 }
 
 public sealed record ConvergenceRequest(
@@ -309,16 +316,23 @@ public sealed class WorkspaceConvergenceService(
                 : $"Branch '{branch}' has commits not merged into '{targetBranch}'; its worktree will be removed but the branch kept. Enable force-delete to remove it.");
         }
 
+        // The delete list must reflect what will actually happen: unmerged branches are preserved unless
+        // the caller opted in to force-deletion — showing them as deleted would mislead the UI.
+        var effectiveDelete = request.ForceDeleteUnmergedBranches
+            ? branchesToDelete
+            : branchesToDelete.Where(b => !unmergedBranches.Contains(b, StringComparer.Ordinal)).ToList();
+
         return new ConvergencePreflightReport(
             targetBranch,
             clean,
             uncommitted,
             opState.IsActive,
             worktreesToRemove,
-            branchesToDelete,
+            effectiveDelete,
             blocking,
             warnings,
-            unmergedBranches);
+            unmergedBranches,
+            request.ForceDeleteUnmergedBranches);
     }
 
     public async Task<ConvergenceResult> ExecuteAsync(ConvergenceRequest request, CancellationToken cancellationToken = default)
@@ -434,6 +448,7 @@ public sealed class WorkspaceConvergenceService(
         }
 
         var preservedBranches = new List<string>();
+        var deletedBranches = new List<string>();
         var deletedBranchTips = new Dictionary<string, string>(StringComparer.Ordinal);
 
         foreach (var ws in toRemove)
@@ -453,6 +468,7 @@ public sealed class WorkspaceConvergenceService(
             removedWorkspaces.Add(ws.Branch);
             if (rm.BranchDeleted)
             {
+                deletedBranches.Add(ws.Branch);
                 if (tip is not null) deletedBranchTips[ws.Branch] = tip;
             }
             else
@@ -472,9 +488,12 @@ public sealed class WorkspaceConvergenceService(
         {
             summaryParts.Add($"cleaned up {removedWorkspaces.Count} worktree(s): {string.Join(", ", removedWorkspaces)}");
         }
-        if (deletedBranchTips.Count > 0)
+        if (deletedBranches.Count > 0)
         {
-            summaryParts.Add($"deleted branch(es): {string.Join(", ", deletedBranchTips.Select(kv => $"{kv.Key} (restore: git branch {kv.Key} {kv.Value[..Math.Min(12, kv.Value.Length)]})"))}");
+            var restore = deletedBranchTips.Count > 0
+                ? $" (restore: {string.Join(", ", deletedBranchTips.Select(kv => $"git branch {kv.Key} {kv.Value[..Math.Min(12, kv.Value.Length)]}"))})"
+                : "";
+            summaryParts.Add($"deleted {deletedBranches.Count} branch(es): {string.Join(", ", deletedBranches)}{restore}");
         }
         if (preservedBranches.Count > 0)
         {
