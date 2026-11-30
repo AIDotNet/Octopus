@@ -404,6 +404,36 @@ public sealed class AgentUsagePluginTests
     }
 
     [Fact]
+    public async Task Devin_ProbeRecovery_ClearsThePreviousQueryError()
+    {
+        var (harness, manager, agents) = await StartAsync((_, a) => a.FailNextProbes["devin"] = true);
+        await using var _ = harness;
+        var plugin = manager.Find(Id)!;
+
+        await Harness.WaitUntil(() => harness.Usage.Get("devin")?.Snapshot["retry"]?.GetValue<bool>() == true, 10_000);
+
+        async Task<string> DevinTabText()
+        {
+            var clicked = JsonNode.Parse(await plugin.InvokeAsync("indicator.click:octopus.agent-usage.indicator", [], TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken))!;
+            var instance = clicked["instanceId"]!.GetValue<string>();
+            var onSelect = Find(clicked["tree"], "Tabs")!["p"]!["onSelect"]!["$h"]!.GetValue<string>();
+            await plugin.InvokeAsync("view.event", [instance, onSelect, new JsonArray("devin")], TimeSpan.FromSeconds(5));
+            var tree = JsonNode.Parse(await plugin.InvokeAsync("view.render", [instance], TimeSpan.FromSeconds(5)))!;
+            return tree.ToJsonString(new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        }
+
+        var failedText = await DevinTabText();
+        Assert.True(failedText.Contains("查询失败") || failedText.Contains("Query failed"), failedText);
+
+        await manager.ExecuteCommandAsync("octopus.agent-usage.refresh", cancellationToken: TestContext.Current.CancellationToken);
+        await Harness.WaitUntil(() => harness.Usage.Get("devin")?.Snapshot["plan"]?.GetValue<string>() == "Pro", 10_000);
+
+        var recoveredText = await DevinTabText();
+        Assert.DoesNotContain("查询失败", recoveredText);
+        Assert.DoesNotContain("Query failed", recoveredText);
+    }
+
+    [Fact]
     public async Task Agy_And_Copilot_ProbeResults_BecomeQuotaSnapshots()
     {
         var (harness, manager, agents) = await StartAsync((_, a) =>
@@ -801,6 +831,9 @@ public sealed class AgentUsagePluginTests
         /// <summary>Every probe the plugin asked for: "agent:account" (the account empty for the default).</summary>
         public ConcurrentQueue<string> Probes { get; } = new();
 
+        /// <summary>Agent ids whose next probe should fail once, then succeed normally.</summary>
+        public ConcurrentDictionary<string, bool> FailNextProbes { get; } = new();
+
         /// <summary>The accounts the host "finds" for an agent: (key, label).</summary>
         public ConcurrentDictionary<string, (string Key, string Label)[]> Accounts { get; } = new();
 
@@ -832,10 +865,15 @@ public sealed class AgentUsagePluginTests
             });
             router.Request("agents.runProbe", (call, _) =>
             {
-                Probes.Enqueue($"{call.String("agentId")}:{call.String("account")}");
+                var agentId = call.String("agentId");
+                Probes.Enqueue($"{agentId}:{call.String("account")}");
+                if (agentId is not null && FailNextProbes.TryRemove(agentId, out var _))
+                {
+                    return Task.FromResult(PluginReply.Of(new JsonObject { ["ok"] = false, ["error"] = "NotDeclared" }));
+                }
                 var futureIso = DateTimeOffset.UtcNow.AddHours(3).ToString("O");
                 var futureWeekIso = DateTimeOffset.UtcNow.AddDays(5).ToString("O");
-                return Task.FromResult(PluginReply.Of(call.String("agentId") switch
+                return Task.FromResult(PluginReply.Of(agentId switch
                 {
                     // As this machine's codex app-server answered in P0 (design 13 §3), with a weekly window added.
                     "codex" => new JsonObject
