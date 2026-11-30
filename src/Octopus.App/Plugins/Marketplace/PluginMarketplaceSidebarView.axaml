@@ -26,8 +26,8 @@
                             Padding="{TemplateBinding Padding}">
                         <Border.Transitions>
                             <Transitions>
-                                <BrushTransition Property="Background" Duration="0:0:0.14" />
-                                <BrushTransition Property="BorderBrush" Duration="0:0:0.14" />
+                                <arc:ArcBrushTransition Property="Background" Duration="0:0:0.14" />
+                                <arc:ArcBrushTransition Property="BorderBrush" Duration="0:0:0.14" />
                             </Transitions>
                         </Border.Transitions>
                         <ContentPresenter Content="{TemplateBinding Content}"

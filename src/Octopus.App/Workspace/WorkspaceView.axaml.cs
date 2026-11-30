@@ -27,7 +27,7 @@ public partial class WorkspaceView : UserControl
     /// <summary>Space between the last tab and the "+", and between the "+" and whatever follows it.</summary>
     private const double AddGap = 2;
     /// <summary>Maximum number of project/bot dock layouts kept attached in <c>LayoutHost</c> to avoid visual-tree rebuilds on switch.</summary>
-    private const int MaxResidentLayouts = 6;
+    private const int MaxResidentLayouts = 12;
 
     private static readonly Type? DockTabType = Type.GetType("TKCode.Arc.DockTab, TKCode.Arc.Dock");
     private static readonly Type? DockGroupViewType = Type.GetType("TKCode.Arc.DockGroupView, TKCode.Arc.Dock");
@@ -35,22 +35,12 @@ public partial class WorkspaceView : UserControl
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Grid, StripAddButton> _addButtons = [];
     private readonly List<Control> _residentLayouts = [];
     private Control? _currentHostedLayout;
-    private Control? _outgoingLayout;
     private MotionValue<double>? _switchProgress;
-    private ScaleTransform? _incomingScale;
     private TranslateTransform? _incomingTranslate;
-    private TransformGroup? _incomingTransform;
-    private ScaleTransform? _outgoingScale;
-    private TranslateTransform? _outgoingTranslate;
-    private TransformGroup? _outgoingTransform;
     private int _switchGeneration;
     private bool _isSwitchingLayout;
     private bool _switchAnimateSpatial;
     private double _incomingStartY;
-    private double _outgoingStartY;
-    private double _outgoingStartScale;
-    private double _outgoingDeltaY;
-    private double _outgoingStartOpacity;
     private WorkspaceViewModel? _model;
 
     /// <summary>
@@ -187,7 +177,7 @@ public partial class WorkspaceView : UserControl
 
     private void RemoveDisposedLayout(Control control)
     {
-        if (ReferenceEquals(_outgoingLayout, control) || ReferenceEquals(_currentHostedLayout, control))
+        if (ReferenceEquals(_currentHostedLayout, control))
         {
             FinishLayoutTransition();
         }
@@ -266,8 +256,7 @@ public partial class WorkspaceView : UserControl
                     {
                         var candidate = _residentLayouts[i];
                         if (!ReferenceEquals(candidate, next)
-                            && !ReferenceEquals(candidate, previous)
-                            && !ReferenceEquals(candidate, _outgoingLayout))
+                            && !ReferenceEquals(candidate, previous))
                         {
                             _residentLayouts.RemoveAt(i);
                             LayoutHost.Children.Remove(candidate);
@@ -342,32 +331,20 @@ public partial class WorkspaceView : UserControl
 
     private void StartLayoutTransition(Control previous, Control next, int direction, ArcMotionLevel level)
     {
-        // Finalize any older outgoing layout left behind by a rapid mid-flight switch.
-        if (_outgoingLayout is { } staleOutgoing && !ReferenceEquals(staleOutgoing, previous) && !ReferenceEquals(staleOutgoing, next))
-        {
-            ResetLayoutVisual(staleOutgoing, visible: false, hitTestVisible: false);
-        }
-
-        // Capture where the previous layout currently sits so mid-flight retargeting stays continuous.
-        _outgoingStartOpacity = Math.Clamp(previous.Opacity, 0.0, 1.0);
-        if (_outgoingStartOpacity <= 0.01)
-        {
-            _outgoingStartOpacity = 1.0;
-        }
-        (_outgoingStartY, _outgoingStartScale) = ReadTransformState(previous);
-
+        // Hide the outgoing layout (and all non-active resident layouts) immediately so Skia never composites
+        // two full-screen DockLayout visual trees simultaneously through offscreen SaveLayer buffers.
         var children = LayoutHost.Children;
         for (var i = 0; i < children.Count; i++)
         {
             var child = children[i];
-            if (!ReferenceEquals(child, previous) && !ReferenceEquals(child, next))
+            if (!ReferenceEquals(child, next))
             {
                 ResetLayoutVisual(child, visible: false, hitTestVisible: false);
             }
         }
+        _ = previous;
 
         _currentHostedLayout = next;
-        _outgoingLayout = previous;
 
         if (_switchProgress is null)
         {
@@ -379,36 +356,19 @@ public partial class WorkspaceView : UserControl
         var signedDirection = direction == 0 ? 1 : Math.Sign(direction);
         _switchAnimateSpatial = full;
         _incomingStartY = full ? signedDirection * ProjectSwitchMotion.WorkspaceEnterOffset : 0.0;
-        _outgoingDeltaY = full ? -signedDirection * ProjectSwitchMotion.WorkspaceExitOffset : 0.0;
-
-        // Incoming layout stays on top and immediately interactive; outgoing layout fades out cleanly underneath.
-        previous.IsVisible = true;
-        previous.IsHitTestVisible = false;
-        previous.ZIndex = 0;
 
         next.IsVisible = true;
         next.IsHitTestVisible = true;
-        next.ZIndex = 1;
+        next.ZIndex = 0;
 
         if (full)
         {
-            _incomingScale ??= new ScaleTransform(1, 1);
             _incomingTranslate ??= new TranslateTransform();
-            _incomingTransform ??= new TransformGroup { Children = [_incomingScale, _incomingTranslate] };
-
-            _outgoingScale ??= new ScaleTransform(1, 1);
-            _outgoingTranslate ??= new TranslateTransform();
-            _outgoingTransform ??= new TransformGroup { Children = [_outgoingScale, _outgoingTranslate] };
-
-            next.RenderTransformOrigin = RelativePoint.Center;
-            previous.RenderTransformOrigin = RelativePoint.Center;
-            next.RenderTransform = _incomingTransform;
-            previous.RenderTransform = _outgoingTransform;
+            next.RenderTransform = _incomingTranslate;
         }
         else
         {
             next.RenderTransform = null;
-            previous.RenderTransform = null;
         }
 
         var generation = ++_switchGeneration;
@@ -437,26 +397,6 @@ public partial class WorkspaceView : UserControl
         }
     }
 
-    private static (double Y, double Scale) ReadTransformState(Control control)
-    {
-        if (control.RenderTransform is TranslateTransform tr)
-        {
-            return (tr.Y, 1.0);
-        }
-        if (control.RenderTransform is TransformGroup group)
-        {
-            var y = 0.0;
-            var scale = 1.0;
-            foreach (var child in group.Children)
-            {
-                if (child is TranslateTransform t) y = t.Y;
-                else if (child is ScaleTransform s) scale = s.ScaleX;
-            }
-            return (y, scale);
-        }
-        return (0.0, 1.0);
-    }
-
     private void ApplySwitchFrame(double value)
     {
         if (!_isSwitchingLayout)
@@ -467,24 +407,9 @@ public partial class WorkspaceView : UserControl
         if (_currentHostedLayout is { } incoming)
         {
             incoming.Opacity = t;
-            if (_switchAnimateSpatial && _incomingTranslate is not null && _incomingScale is not null)
+            if (_switchAnimateSpatial && _incomingTranslate is not null)
             {
                 _incomingTranslate.Y = _incomingStartY * (1.0 - t);
-                var scale = ProjectSwitchMotion.WorkspaceDepthScale + (1.0 - ProjectSwitchMotion.WorkspaceDepthScale) * t;
-                _incomingScale.ScaleX = scale;
-                _incomingScale.ScaleY = scale;
-            }
-        }
-        if (_outgoingLayout is { } outgoing)
-        {
-            // Quadratic fade-out underneath the incoming layout prevents a noticeable background dip at the midpoint.
-            outgoing.Opacity = _outgoingStartOpacity * (1.0 - t * t);
-            if (_switchAnimateSpatial && _outgoingTranslate is not null && _outgoingScale is not null)
-            {
-                _outgoingTranslate.Y = _outgoingStartY + _outgoingDeltaY * t;
-                var scale = _outgoingStartScale + (ProjectSwitchMotion.WorkspaceDepthScale - _outgoingStartScale) * t;
-                _outgoingScale.ScaleX = scale;
-                _outgoingScale.ScaleY = scale;
             }
         }
     }
@@ -495,30 +420,11 @@ public partial class WorkspaceView : UserControl
         _isSwitchingLayout = false;
         _switchProgress?.Stop();
 
-        if (_outgoingLayout is { } outgoing)
-        {
-            _outgoingLayout = null;
-            if (!ReferenceEquals(outgoing, _currentHostedLayout))
-            {
-                ResetLayoutVisual(outgoing, visible: false, hitTestVisible: false);
-            }
-        }
         if (_currentHostedLayout is { } incoming)
         {
             ResetLayoutVisual(incoming, visible: true, hitTestVisible: true);
         }
         _incomingTranslate?.Y = 0;
-        if (_incomingScale is not null)
-        {
-            _incomingScale.ScaleX = 1;
-            _incomingScale.ScaleY = 1;
-        }
-        _outgoingTranslate?.Y = 0;
-        if (_outgoingScale is not null)
-        {
-            _outgoingScale.ScaleX = 1;
-            _outgoingScale.ScaleY = 1;
-        }
     }
 
     private void DisposeSwitchMotion()

@@ -142,7 +142,25 @@ public sealed class PluginAgentBridge(
         foreach (var vm in tabs.GetOpenAgentGuis())
         {
             var itemId = ((ICollabSessionBridge)vm).ItemId;
-            arr.Add((JsonNode)SessionJson(vm, string.Equals(itemId, activeItemId, StringComparison.Ordinal)));
+            JsonNode node;
+            try
+            {
+                node = SessionJson(vm, string.Equals(itemId, activeItemId, StringComparison.Ordinal));
+            }
+            catch (Exception ex)
+            {
+                // One broken session must not blank the whole dashboard: show it with whatever is safe to read.
+                node = new JsonObject
+                {
+                    ["itemId"] = itemId,
+                    ["agentId"] = vm.AgentId,
+                    ["agentName"] = vm.AgentName,
+                    ["title"] = vm.AgentName,
+                    ["state"] = "error",
+                    ["statusDetail"] = ex.Message,
+                };
+            }
+            arr.Add(node);
         }
         return arr;
     }

@@ -82,21 +82,21 @@ public class ProjectSwitchAnimationTests
             Assert.True(Frames.Until(() => !betaLayout.IsVisible && alphaLayout.IsVisible && alphaLayout.RenderTransform is null && alphaLayout.Opacity >= 0.99));
             Frames.Pump();
 
-            // Move down the rail: Alpha -> Beta (direction +1, incoming glides up from +Y -> 0 with subtle depth scale).
+            // Move down the rail: Alpha -> Beta (direction +1, single-layer incoming glide up from +Y -> 0; outgoing hidden immediately to avoid dual full-screen SaveLayer compositing).
             projects.SetCurrent(beta.Id);
             Assert.Equal(1, workspaceVm.LastLayoutSwitchDirection);
             Assert.True(betaLayout.IsVisible);
             Assert.True(betaLayout.IsHitTestVisible);
-            Assert.True(alphaLayout.IsVisible);
+            Assert.False(alphaLayout.IsVisible);
             Assert.False(alphaLayout.IsHitTestVisible);
+            Assert.Null(alphaLayout.RenderTransform);
 
             var sawIntermediate = false;
             var sawPositiveIncomingY = false;
-            var sawIncomingDepthScale = false;
-            var sawNegativeOutgoingY = false;
+            var sawAnyScaleTransform = false;
             Assert.True(Frames.Until(() => !alphaLayout.IsVisible && betaLayout.RenderTransform is null && betaLayout.Opacity >= 0.99, () =>
             {
-                if (alphaLayout.IsVisible && betaLayout.Opacity > 0.01 && betaLayout.Opacity < 0.99)
+                if (betaLayout.Opacity > 0.01 && betaLayout.Opacity < 0.99)
                 {
                     sawIntermediate = true;
                 }
@@ -105,21 +105,15 @@ public class ProjectSwitchAnimationTests
                 {
                     sawPositiveIncomingY = true;
                 }
-                if (inScale < 0.999)
+                if (Math.Abs(inScale - 1.0) > 0.0001)
                 {
-                    sawIncomingDepthScale = true;
-                }
-                var (outY, _) = ReadTransform(alphaLayout);
-                if (outY < -0.5)
-                {
-                    sawNegativeOutgoingY = true;
+                    sawAnyScaleTransform = true;
                 }
             }));
 
-            Assert.True(sawIntermediate, "Expected intermediate cross-fade frames during Alpha -> Beta switch.");
+            Assert.True(sawIntermediate, "Expected intermediate entrance fade frames during Alpha -> Beta switch.");
             Assert.True(sawPositiveIncomingY, "Expected incoming layout to glide upward from +Y when moving down the rail.");
-            Assert.True(sawIncomingDepthScale, "Expected incoming layout to settle smoothly from subtle depth scale.");
-            Assert.True(sawNegativeOutgoingY, "Expected outgoing layout to glide upward toward -Y when moving down the rail.");
+            Assert.False(sawAnyScaleTransform, "Expected workspace entrance to avoid ScaleTransform resampling.");
             Assert.Equal(1.0, betaLayout.Opacity, precision: 3);
             Assert.Null(betaLayout.RenderTransform);
             Assert.Equal(0, betaLayout.ZIndex);
@@ -374,5 +368,125 @@ public class ProjectSwitchAnimationTests
             window.Close();
             Dispatcher.UIThread.RunJobs();
         }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Cold_project_switch_defers_background_tab_creation_until_activated()
+    {
+        var window = Open();
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var registry = AppHost.Get<ITabContentRegistry>();
+            var workspaceVm = AppHost.Get<WorkspaceViewModel>();
+
+            // Create Alpha as current, and Beta inactive with 3 tabs (1 active, 2 background).
+            var alpha = AddProject("Alpha");
+            var betaDir = Directory.CreateTempSubdirectory("octopus-switch-lazy-beta-").FullName;
+            var file1 = Path.Combine(betaDir, "one.txt");
+            var file2 = Path.Combine(betaDir, "two.txt");
+            var file3 = Path.Combine(betaDir, "three.txt");
+            File.WriteAllText(file1, "1");
+            File.WriteAllText(file2, "2");
+            File.WriteAllText(file3, "3");
+            var beta = projects.AddProject(betaDir, "Beta", activate: false);
+
+            var item1 = new ProjectItem { Kind = ProjectItemKind.File, FilePath = file1, Title = "one.txt" };
+            var item2 = new ProjectItem { Kind = ProjectItemKind.File, FilePath = file2, Title = "two.txt" };
+            var item3 = new ProjectItem { Kind = ProjectItemKind.File, FilePath = file3, Title = "three.txt" };
+            beta.Items.Add(item1);
+            beta.Items.Add(item2);
+            beta.Items.Add(item3);
+            beta.ActiveItemId = item2.Id;
+
+            Assert.Equal(alpha.Id, projects.Current?.Id);
+            Assert.Null(registry.Find(item1.Id));
+            Assert.Null(registry.Find(item2.Id));
+            Assert.Null(registry.Find(item3.Id));
+
+            // Cold switch to Beta: only the active tab (item2) is materialized immediately; background tabs stay deferred.
+            projects.SetCurrent(beta.Id);
+            Dispatcher.UIThread.RunJobs();
+
+            var betaLayout = Assert.IsType<DockLayout>(workspaceVm.CurrentLayout);
+            Assert.NotNull(betaLayout.Workspace.FindPane(item1.Id));
+            Assert.NotNull(betaLayout.Workspace.FindPane(item2.Id));
+            Assert.NotNull(betaLayout.Workspace.FindPane(item3.Id));
+            Assert.NotNull(registry.Find(item2.Id));
+            Assert.Null(registry.Find(item1.Id));
+            Assert.Null(registry.Find(item3.Id));
+
+            // Activating a deferred background tab materializes its content on demand.
+            projects.ActivateItem(item3.Id);
+            Dispatcher.UIThread.RunJobs();
+            Assert.NotNull(registry.Find(item3.Id));
+            Assert.Null(registry.Find(item1.Id));
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Switching_back_to_cached_project_restores_file_tree_immediately_without_losing_expanded_folders()
+    {
+        var window = Open();
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var shell = AppHost.Get<ShellViewModel>();
+            shell.IsRightPanelOpen = true;
+            var main = window.GetVisualDescendants().OfType<Grid>().First(g => g.Name == "Main");
+            Assert.True(Frames.Until(() => Math.Abs(main.ColumnDefinitions[4].Width.Value - shell.RightPanelWidth) < 0.01));
+            Frames.Pump();
+
+            var alphaDir = Directory.CreateTempSubdirectory("octopus-switch-tree-a-").FullName;
+            Directory.CreateDirectory(Path.Combine(alphaDir, "src"));
+            File.WriteAllText(Path.Combine(alphaDir, "src", "App.cs"), "class App {}");
+            var alpha = projects.AddProject(alphaDir, "Alpha");
+
+            var explorer = window.GetVisualDescendants().OfType<ExplorerPanelView>().Single();
+            Assert.True(Frames.Until(() => explorer.Model.Files.Roots.Any(n => n.Name == "src")));
+            var srcNode = explorer.Model.Files.Roots.Single(n => n.Name == "src");
+            srcNode.IsExpanded = true;
+
+            var beta = AddProject("Beta");
+            Assert.True(Frames.Until(() => explorer.Model.Files.Roots.Any(n => n.Name == "Beta.txt")));
+
+            // Switch back to Alpha: cached FileTree restores synchronously on Frame 0 (no empty flash, keeps IsExpanded).
+            projects.SetCurrent(alpha.Id);
+            var restoredSrc = Assert.Single(explorer.Model.Files.Roots, n => n.Name == "src");
+            Assert.Same(srcNode, restoredSrc);
+            Assert.True(restoredSrc.IsExpanded);
+            _ = beta;
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void CollabProjectIndex_reuses_structural_snapshot_on_CurrentProject_switch()
+    {
+        var projects = AppHost.Get<IProjectService>();
+        using var index = new Octopus.App.Collab.CollabProjectIndex(projects);
+        var alpha = AddProject("Alpha");
+        var beta = AddProject("Beta");
+
+        var beforeProjects = index.Projects;
+        var beforeGroups = index.Groups;
+        var beforeAlphaItems = index.ItemsOf(alpha);
+
+        projects.SetCurrent(alpha.Id);
+
+        Assert.Same(alpha, index.Current);
+        Assert.Same(beforeProjects, index.Projects);
+        Assert.Same(beforeGroups, index.Groups);
+        Assert.Same(beforeAlphaItems, index.ItemsOf(alpha));
+        _ = beta;
     }
 }

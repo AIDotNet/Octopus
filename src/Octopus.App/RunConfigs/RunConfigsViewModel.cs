@@ -257,13 +257,38 @@ public sealed partial class RunConfigsViewModel : ObservableObject, IDisposable
                     IsEditing = false;
                     _explicitWorkspaceId = null;
                 }
+                if (!_isActive)
+                {
+                    _dirty = true;
+                    return;
+                }
                 Refresh(_explicitWorkspaceId);
             });
         }
     }
 
+    private bool _isActive = true;
+    private bool _dirty;
+
+    /// <summary>When false (popover closed), project-change events only mark the list dirty instead of rebuilding synchronously.</summary>
+    public bool IsActive
+    {
+        get => _isActive;
+        set
+        {
+            if (_isActive == value) return;
+            _isActive = value;
+            if (value && _dirty)
+            {
+                _dirty = false;
+                Refresh(_explicitWorkspaceId);
+            }
+        }
+    }
+
     public void Refresh(string? workspaceId = null)
     {
+        _dirty = false;
         _explicitWorkspaceId = workspaceId;
         ErrorMessage = null;
         var project = _projects.Current;

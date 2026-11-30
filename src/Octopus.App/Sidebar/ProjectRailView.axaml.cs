@@ -82,7 +82,7 @@ public partial class ProjectRailView : UserControl
         OverflowDockHost.PointerExited += OnOverflowPointerExited;
         OverflowDockHost.AddHandler(PointerPressedEvent, OnOverflowPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         ArcLanguage.Changed += OnLanguageChanged;
-        LayoutUpdated += OnRailLayoutUpdated;
+        RailEntriesHost.SizeChanged += OnRailHostSizeChanged;
         // Squares and folders are buttons that take the press themselves: listen on the way down.
         AddHandler(PointerPressedEvent, OnPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(PointerMovedEvent, OnMoved, RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -131,6 +131,7 @@ public partial class ProjectRailView : UserControl
         _boundModel?.PropertyChanged -= OnModelPropertyChanged;
         _boundModel?.AccessibilityAnnouncementRequested -= OnAccessibilityAnnouncementRequested;
         _boundModel?.ActiveSelectionChanged -= OnActiveSelectionChanged;
+        _boundModel?.Entries.CollectionChanged -= OnEntriesCollectionChanged;
         _boundDevices?.Changed -= OnDevicesChanged;
         _boundDevices = null;
         _boundModel = Model;
@@ -139,6 +140,7 @@ public partial class ProjectRailView : UserControl
             _boundModel.PropertyChanged += OnModelPropertyChanged;
             _boundModel.AccessibilityAnnouncementRequested += OnAccessibilityAnnouncementRequested;
             _boundModel.ActiveSelectionChanged += OnActiveSelectionChanged;
+            _boundModel.Entries.CollectionChanged += OnEntriesCollectionChanged;
             _lastAnnouncement = _boundModel.LiveAnnouncement;
             AttachMarketplaceMenus();
             _overflowOpenness?.Jump(_boundModel.IsOverflowOpen ? 1 : 0);
@@ -156,7 +158,10 @@ public partial class ProjectRailView : UserControl
 
     private void OnActiveSelectionChanged(object? sender, EventArgs e) => SchedulePillSync(animate: true);
 
-    private void OnRailLayoutUpdated(object? sender, EventArgs e)
+    private void OnEntriesCollectionChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) =>
+        SchedulePillSync(animate: false);
+
+    private void OnRailHostSizeChanged(object? sender, SizeChangedEventArgs e)
     {
         if (!this.IsAttachedToVisualTree()) return;
         SyncActivePill(animate: false);

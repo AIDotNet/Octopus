@@ -23,16 +23,10 @@ internal static class ProjectSwitchMotion
     public static readonly TimeSpan ReducedDuration = TimeSpan.FromMilliseconds(150);
 
     /// <summary>Vertical entry travel (px) for the incoming workspace dock layout.</summary>
-    public const double WorkspaceEnterOffset = 28.0;
-
-    /// <summary>Vertical exit travel (px) for the outgoing workspace dock layout.</summary>
-    public const double WorkspaceExitOffset = 18.0;
-
-    /// <summary>Subtle depth scale factor at the start of incoming / end of outgoing workspace layouts.</summary>
-    public const double WorkspaceDepthScale = 0.985;
+    public const double WorkspaceEnterOffset = 16.0;
 
     /// <summary>Vertical entry travel (px) for the left project panel and right explorer panel.</summary>
-    public const double SidePanelEnterOffset = 18.0;
+    public const double SidePanelEnterOffset = 12.0;
 
     /// <summary>
     /// Computes the vertical switch direction matching the visual order of projects on the rail:
@@ -48,8 +42,7 @@ internal static class ProjectSwitchMotion
             return 0;
         }
 
-        var prevIndex = FindVisualOrderIndex(projects, previousProjectId);
-        var nextIndex = FindVisualOrderIndex(projects, nextProjectId);
+        var (prevIndex, nextIndex) = FindVisualOrderIndices(projects, previousProjectId, nextProjectId);
         if (prevIndex < 0 || nextIndex < 0 || prevIndex == nextIndex)
         {
             return 0;
@@ -95,66 +88,115 @@ internal static class ProjectSwitchMotion
         return nextIndex > prevIndex ? 1 : -1;
     }
 
-    private static int FindVisualOrderIndex(IProjectService projects, string projectId)
+    private static (int PrevIndex, int NextIndex) FindVisualOrderIndices(IProjectService projects, string previousProjectId, string nextProjectId)
     {
         var activeDeviceKey = projects.ActiveDeviceKey;
-        var groupIndex = new Dictionary<string, int>(StringComparer.Ordinal);
-        for (var i = 0; i < projects.Groups.Count; i++)
+        var groups = projects.Groups;
+        var projectList = projects.Projects;
+
+        // Fast path: no project groups exist, so visual order is simply visible projects followed by hidden projects.
+        if (groups.Count == 0)
         {
-            groupIndex[projects.Groups[i].Id] = i;
+            var visibleCount = 0;
+            var hiddenCount = 0;
+            var prevVisible = -1;
+            var nextVisible = -1;
+            var prevHidden = -1;
+            var nextHidden = -1;
+            for (var i = 0; i < projectList.Count; i++)
+            {
+                var project = projectList[i];
+                if (!DeviceKeys.Matches(project, activeDeviceKey))
+                {
+                    continue;
+                }
+                if (project.IsHidden)
+                {
+                    if (prevHidden < 0 && string.Equals(project.Id, previousProjectId, StringComparison.Ordinal)) prevHidden = hiddenCount;
+                    if (nextHidden < 0 && string.Equals(project.Id, nextProjectId, StringComparison.Ordinal)) nextHidden = hiddenCount;
+                    hiddenCount++;
+                }
+                else
+                {
+                    if (prevVisible < 0 && string.Equals(project.Id, previousProjectId, StringComparison.Ordinal)) prevVisible = visibleCount;
+                    if (nextVisible < 0 && string.Equals(project.Id, nextProjectId, StringComparison.Ordinal)) nextVisible = visibleCount;
+                    visibleCount++;
+                    if (prevVisible >= 0 && nextVisible >= 0)
+                    {
+                        return (prevVisible, nextVisible);
+                    }
+                }
+            }
+            var resolvedPrev = prevVisible >= 0 ? prevVisible : (prevHidden >= 0 ? visibleCount + prevHidden : -1);
+            var resolvedNext = nextVisible >= 0 ? nextVisible : (nextHidden >= 0 ? visibleCount + nextHidden : -1);
+            return (resolvedPrev, resolvedNext);
         }
 
         // Visual order matches ProjectRailViewModel: ungrouped visible projects, then grouped visible projects by group order, then hidden projects.
-        var ungrouped = new List<string>();
-        var grouped = new List<string>[projects.Groups.Count];
-        for (var i = 0; i < grouped.Length; i++)
-        {
-            grouped[i] = [];
-        }
-        var hidden = new List<string>();
+        var prevBucket = -1;
+        var prevPos = -1;
+        var nextBucket = -1;
+        var nextPos = -1;
+        var bucketCount = groups.Count + 2; // 0 = ungrouped, 1..groups.Count = grouped, groups.Count + 1 = hidden
+        var counts = new int[bucketCount];
 
-        foreach (var project in projects.Projects)
+        for (var i = 0; i < projectList.Count; i++)
         {
+            var project = projectList[i];
             if (!DeviceKeys.Matches(project, activeDeviceKey))
             {
                 continue;
             }
+            int bucket;
             if (project.IsHidden)
             {
-                hidden.Add(project.Id);
-                continue;
+                bucket = groups.Count + 1;
             }
-            if (project.GroupId is { } gid && groupIndex.TryGetValue(gid, out var gIdx))
+            else if (project.GroupId is { } gid)
             {
-                grouped[gIdx].Add(project.Id);
+                bucket = 0;
+                for (var g = 0; g < groups.Count; g++)
+                {
+                    if (string.Equals(groups[g].Id, gid, StringComparison.Ordinal))
+                    {
+                        bucket = g + 1;
+                        break;
+                    }
+                }
             }
             else
             {
-                ungrouped.Add(project.Id);
+                bucket = 0;
             }
-        }
 
-        var index = 0;
-        foreach (var id in ungrouped)
-        {
-            if (string.Equals(id, projectId, StringComparison.Ordinal)) return index;
-            index++;
-        }
-        foreach (var list in grouped)
-        {
-            foreach (var id in list)
+            var pos = counts[bucket]++;
+            if (prevBucket < 0 && string.Equals(project.Id, previousProjectId, StringComparison.Ordinal))
             {
-                if (string.Equals(id, projectId, StringComparison.Ordinal)) return index;
-                index++;
+                prevBucket = bucket;
+                prevPos = pos;
+            }
+            if (nextBucket < 0 && string.Equals(project.Id, nextProjectId, StringComparison.Ordinal))
+            {
+                nextBucket = bucket;
+                nextPos = pos;
             }
         }
-        foreach (var id in hidden)
+
+        if (prevBucket < 0 || nextBucket < 0)
         {
-            if (string.Equals(id, projectId, StringComparison.Ordinal)) return index;
-            index++;
+            return (-1, -1);
         }
 
-        return -1;
+        var offset = 0;
+        var prevIndex = -1;
+        var nextIndex = -1;
+        for (var b = 0; b < bucketCount; b++)
+        {
+            if (b == prevBucket) prevIndex = offset + prevPos;
+            if (b == nextBucket) nextIndex = offset + nextPos;
+            offset += counts[b];
+        }
+        return (prevIndex, nextIndex);
     }
 
     /// <summary>

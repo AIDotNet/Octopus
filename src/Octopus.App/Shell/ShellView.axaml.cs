@@ -38,6 +38,10 @@ public partial class ShellView : UserControl
         AddHandler(DeviceSwitcherRequest.RequestedEvent, OnDeviceSwitcherRequested);
         // A "+" in a tab strip names its group for the next new tab; the choice ends with the menu.
         LauncherPopover.Closed += (_, _) => _model?.Workspace.SetNewTabGroup(null);
+        RunConfigsPopover.Closed += (_, _) =>
+        {
+            if (_model?.RunConfigs is { } rc) rc.IsActive = false;
+        };
         CollapsedLead.SizeChanged += (_, _) => UpdateInsets();
         Toolbar.SizeChanged += (_, _) => UpdateInsets();
         TopRight.SizeChanged += (_, _) => UpdateInsets();
@@ -83,10 +87,26 @@ public partial class ShellView : UserControl
             _rightOpen = _model.IsRightPanelOpen;
             _left.Jump(_model.LeftColumnWidth.Value);
             _right.Jump(_model.RightColumnWidth.Value);
+            if (_model.RunConfigs is { } runConfigs)
+            {
+                runConfigs.IsActive = false;
+            }
+            SyncActiveSidebars();
             ApplyProject();
             SyncPluginSidebarLayout();
         }
         UpdateInsets();
+    }
+
+    private void SyncActiveSidebars()
+    {
+        if (_model is null) return;
+        var leftVisible = !_leftCollapsed || _left.IsSliding;
+        _model.Panel.IsActive = leftVisible && _model.ShowClassicProjectSidebar;
+        if (_model.CodexSidebar is { } codex)
+        {
+            codex.IsActive = leftVisible && _model.ShowCodexProjectSidebar;
+        }
     }
 
     private void OnProjectContextChanged(object? sender, EventArgs e) => ApplyProject();
@@ -111,13 +131,16 @@ public partial class ShellView : UserControl
         if (e.PropertyName is nameof(ShellViewModel.IsSidebarCollapsed) or nameof(ShellViewModel.LeftColumnWidth))
         {
             SyncLeft();
+            SyncActiveSidebars();
         }
         if (e.PropertyName is nameof(ShellViewModel.IsRightPanelOpen) or nameof(ShellViewModel.RightColumnWidth))
         {
             SyncRight();
         }
-        if (e.PropertyName is nameof(ShellViewModel.IsBotMode) or nameof(ShellViewModel.IsBotGroupActive) or nameof(ShellViewModel.IsPluginMarketplaceMode))
+        if (e.PropertyName is nameof(ShellViewModel.IsBotMode) or nameof(ShellViewModel.IsBotGroupActive) or nameof(ShellViewModel.IsPluginMarketplaceMode)
+            or nameof(ShellViewModel.ShowClassicProjectSidebar) or nameof(ShellViewModel.ShowCodexProjectSidebar))
         {
+            SyncActiveSidebars();
             SyncRightPanelActive();
             UpdateInsets();
         }
@@ -200,6 +223,7 @@ public partial class ShellView : UserControl
         CollapsedLead.IsVisible = true;
         CollapsedLead.Opacity = 0;
         CollapsedLead.IsHitTestVisible = false;
+        SyncActiveSidebars();
     }
 
     private void OnLeftFrame(double width)
@@ -218,6 +242,7 @@ public partial class ShellView : UserControl
         CollapsedLead.IsVisible = !visible;
         CollapsedLead.Opacity = visible ? 0 : 1;
         CollapsedLead.IsHitTestVisible = !visible;
+        SyncActiveSidebars();
         ThawWorkspace();
         UpdateInsets();
     }
@@ -420,6 +445,7 @@ public partial class ShellView : UserControl
         {
             return;
         }
+        _model.RunConfigs.IsActive = true;
         _model.RunConfigs.Refresh(e.WorkspaceId);
         var onRight = e.Anchor.TranslatePoint(default, this) is { } point && point.X > Bounds.Width / 2;
         RunConfigsPopover.Alignment = onRight ? PopoverAlignment.End : PopoverAlignment.Start;

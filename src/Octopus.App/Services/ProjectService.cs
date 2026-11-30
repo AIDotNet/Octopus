@@ -1002,9 +1002,20 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         }
     }
 
+    private static readonly bool TraceProjectSwitch =
+        string.Equals(Environment.GetEnvironmentVariable("OCTOPUS_TRACE_SWITCH"), "1", StringComparison.Ordinal);
+
     private void Raise(ProjectChangeKind kind, Project? project = null, ProjectItem? item = null, bool save = true)
     {
+        var startTs = TraceProjectSwitch && kind == ProjectChangeKind.CurrentProject
+            ? System.Diagnostics.Stopwatch.GetTimestamp()
+            : 0L;
         Changed?.Invoke(this, new ProjectChangedEventArgs(kind, project, item));
+        if (startTs != 0L)
+        {
+            var elapsedMs = System.Diagnostics.Stopwatch.GetElapsedTime(startTs).TotalMilliseconds;
+            Console.Error.WriteLine($"[Octopus.Switch] SetCurrent({project?.Name ?? "null"}) dispatch={elapsedMs:0.2}ms");
+        }
         if (save)
         {
             ScheduleSave();
