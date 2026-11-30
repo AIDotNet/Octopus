@@ -50,6 +50,159 @@ public sealed class CollabReportsClosureTests
     }
 
     [AvaloniaFact, FreshApp]
+    public async Task Contributor_request_does_not_reopen_a_completed_lead_task()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var pair = await CollabReportsFixture.CreateAsync("octopus-reports-closure-completed-");
+        var contributor = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Contributor", Surface = AgentSurface.Gui };
+        AppHost.Get<IProjectService>().AddItem(pair.Project, contributor, activate: false);
+        var contributorBridge = new CollabReportsFixture.RecordingBridge(contributor.Id, "claude", contributor.Title, pair.Project.Path);
+        pair.Coordinator.RegisterGuiSession(contributorBridge);
+
+        var delegated = CollabReportsFixture.Ok(await pair.DelegateAsync("lead assigned job"));
+        var taskId = delegated["task_id"]!.GetValue<string>();
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+        var creationDelivery = delegated["delivery_id"]!.GetValue<string>();
+
+        var final = CollabReportsFixture.Ok(await pair.Coordinator.CallToolAsync(
+            pair.Worker.Id,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["message"] = "lead job done",
+                ["outcome"] = "agreed",
+                ["summary"] = "Lead job done",
+                ["delivery_id"] = creationDelivery,
+            },
+            ct));
+        Assert.Equal(pair.Parent.Id, final["delivered_to"]!.GetValue<string>());
+
+        var completed = TaskNode(await ReadAsync(pair, taskId, threadId), taskId);
+        Assert.Equal("completed", completed["status"]!.GetValue<string>());
+        Assert.Equal("Agreed & completed", completed["latest_activity"]!.GetValue<string>());
+        var completedJson = WithoutNew(completed).ToJsonString();
+
+        CollabReportsFixture.Ok(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "send_message",
+            new JsonObject { ["target_session_id"] = contributor.Id, ["thread_id"] = threadId, ["message"] = "join this review", ["expect_reply"] = false },
+            ct));
+        CollabReportsFixture.Ok(await pair.Coordinator.CallToolAsync(
+            contributor.Id,
+            "send_message",
+            new JsonObject { ["target_session_id"] = pair.Worker.Id, ["thread_id"] = threadId, ["message"] = "separate request from contributor" },
+            ct));
+
+        var after = await ReadAsync(pair, taskId, threadId);
+        var taskAfter = TaskNode(after, taskId);
+        Assert.Equal(completedJson, WithoutNew(taskAfter).ToJsonString());
+        Assert.Equal(creationDelivery, taskAfter["result_delivery_id"]!.GetValue<string>());
+        Assert.Equal("agreed", taskAfter["outcome"]!.GetValue<string>());
+        Assert.Equal("separate request from contributor", ThreadNode(after, threadId)["latest_message"]!.GetValue<string>());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Omitted_report_wakes_the_delivery_it_settles()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var pair = await CollabReportsFixture.CreateAsync("octopus-reports-closure-omitted-");
+        var contributor = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Contributor", Surface = AgentSurface.Gui };
+        AppHost.Get<IProjectService>().AddItem(pair.Project, contributor, activate: false);
+        var contributorBridge = new CollabReportsFixture.RecordingBridge(contributor.Id, "claude", contributor.Title, pair.Project.Path);
+        pair.Coordinator.RegisterGuiSession(contributorBridge);
+
+        var delegated = CollabReportsFixture.Ok(await pair.DelegateAsync("lead assigned job"));
+        var taskId = delegated["task_id"]!.GetValue<string>();
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+        var creationDelivery = delegated["delivery_id"]!.GetValue<string>();
+
+        CollabReportsFixture.Ok(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "send_message",
+            new JsonObject { ["target_session_id"] = contributor.Id, ["thread_id"] = threadId, ["message"] = "join this review", ["expect_reply"] = false },
+            ct));
+        CollabReportsFixture.Ok(await pair.Coordinator.CallToolAsync(
+            contributor.Id,
+            "send_message",
+            new JsonObject { ["target_session_id"] = pair.Worker.Id, ["thread_id"] = threadId, ["message"] = "separate request from contributor" },
+            ct));
+
+        var leadPrompts = pair.ParentBridge.Prompts.Count;
+        var contributorPrompts = contributorBridge.Prompts.Count;
+        var report = CollabReportsFixture.Ok(await pair.Coordinator.CallToolAsync(
+            pair.Worker.Id,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["message"] = "lead job response",
+                ["outcome"] = "needs_input",
+                ["summary"] = "Need lead input",
+                ["artifacts"] = new JsonArray("  reports/雪  "),
+            },
+            ct));
+        Assert.Equal(creationDelivery, report["delivery_id"]!.GetValue<string>());
+        Assert.Equal(pair.Parent.Id, report["delivered_to"]!.GetValue<string>());
+
+        await WaitForPromptsAsync(pair.ParentBridge, leadPrompts + 1);
+        var read = await ReadAsync(pair, taskId, threadId);
+        var task = TaskNode(read, taskId);
+        Assert.Equal("running", task["status"]!.GetValue<string>());
+        Assert.Equal("needs_input", task["outcome"]!.GetValue<string>());
+        Assert.Equal(creationDelivery, task["result_delivery_id"]!.GetValue<string>());
+        Assert.Equal(pair.Parent.Id, pair.Coordinator.FindThread(threadId)!.Messages.Last().ToItemId);
+        Assert.Equal(leadPrompts + 1, pair.ParentBridge.Prompts.Count);
+        Assert.Equal(contributorPrompts, contributorBridge.Prompts.Count);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Attributable_end_turn_wakes_the_settled_caller()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var pair = await CollabReportsFixture.CreateAsync("octopus-reports-closure-stop-");
+        var contributor = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Contributor", Surface = AgentSurface.Gui };
+        AppHost.Get<IProjectService>().AddItem(pair.Project, contributor, activate: false);
+        var contributorBridge = new CollabReportsFixture.RecordingBridge(contributor.Id, "claude", contributor.Title, pair.Project.Path);
+        pair.Coordinator.RegisterGuiSession(contributorBridge);
+
+        var delegated = CollabReportsFixture.Ok(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = pair.Worker.Id, ["title"] = "Task", ["goal"] = "lead assigned job" },
+            ct));
+        var taskId = delegated["task_id"]!.GetValue<string>();
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+        var creationDelivery = delegated["delivery_id"]!.GetValue<string>();
+
+        CollabReportsFixture.Ok(await pair.Coordinator.CallToolAsync(
+            pair.Parent.Id,
+            "send_message",
+            new JsonObject { ["target_session_id"] = contributor.Id, ["thread_id"] = threadId, ["message"] = "join this review", ["expect_reply"] = false },
+            ct));
+        CollabReportsFixture.Ok(await pair.Coordinator.CallToolAsync(
+            contributor.Id,
+            "send_message",
+            new JsonObject { ["target_session_id"] = pair.Worker.Id, ["thread_id"] = threadId, ["message"] = "separate request from contributor" },
+            ct));
+
+        var leadPrompts = pair.ParentBridge.Prompts.Count;
+        var contributorPrompts = contributorBridge.Prompts.Count;
+        pair.Coordinator.NotifyTurnCompleted(pair.Worker.Id, "lead job response",
+            new CollabTurnRef(threadId, taskId, creationDelivery));
+
+        await WaitForPromptsAsync(pair.ParentBridge, leadPrompts + 1);
+        var read = await ReadAsync(pair, taskId, threadId);
+        var task = TaskNode(read, taskId);
+        Assert.Equal("completed", task["status"]!.GetValue<string>());
+        Assert.Null(task["outcome"]);
+        Assert.Equal(creationDelivery, task["result_delivery_id"]!.GetValue<string>());
+        Assert.Equal(pair.Parent.Id, pair.Coordinator.FindThread(threadId)!.Messages.Last().ToItemId);
+        Assert.Equal(leadPrompts + 1, pair.ParentBridge.Prompts.Count);
+        Assert.Equal(contributorPrompts, contributorBridge.Prompts.Count);
+    }
+
+    [AvaloniaFact, FreshApp]
     public async Task Contributor_delivery_does_not_fail_the_leads_needs_input_task()
     {
         var ct = TestContext.Current.CancellationToken;

@@ -89,6 +89,9 @@ internal sealed class CollabLedger : IDisposable
     private const int MaxPersistedTasks = 500;
     private const int MaxPersistedThreads = 300;
     private const int MaxPersistedMessagesPerThread = 40;
+    private const string RestartInterruptionActivity = "Interrupted by restart";
+    private const string RestartInterruptionResult =
+        "Octopus restarted before this task finished; the delegate's turn was not resumed. Delegate it again if it is still needed.";
     private static readonly TimeSpan PersistRetention = TimeSpan.FromDays(14);
 
     private static readonly CollabLedgerJsonContext Json = new(new JsonSerializerOptions
@@ -1688,8 +1691,7 @@ internal sealed class CollabLedger : IDisposable
             Tasks[task.TaskId] = task;
             if (!task.IsFinished)
             {
-                SetTaskStatus(task, CollabTaskStatus.Cancelled, "Interrupted by restart",
-                    "Octopus restarted before this task finished; the delegate's turn was not resumed. Delegate it again if it is still needed.");
+                SetTaskStatus(task, CollabTaskStatus.Cancelled, RestartInterruptionActivity, RestartInterruptionResult);
             }
         }
 
@@ -1745,8 +1747,10 @@ internal sealed class CollabLedger : IDisposable
     }
 
     /// <summary>
-    /// Older ledgers have no <c>reported_summary</c>. Recover it only from the exact report message the task already
-    /// names, before restart cancellation replaces the legacy result text. Tasks without an attributable report stay null.
+    /// Older ledgers have no <c>reported_summary</c>. Recover it only from an attributable report, before restart
+    /// cancellation replaces the legacy result text. A report message is preferred; when it has aged out of the
+    /// persisted tail, the task's own result is used only if the task already names a report delivery and outcome.
+    /// Tasks without an attributable report, and files whose result was already overwritten by restart, stay null.
     /// </summary>
     private static string? ImportReportedSummary(CollabLedgerDocument doc, CollabTaskDocument task)
     {
@@ -1759,19 +1763,30 @@ internal sealed class CollabLedger : IDisposable
             return null;
         }
         var thread = doc.Threads.FirstOrDefault(th => string.Equals(th.ThreadId, task.ThreadId, StringComparison.Ordinal));
-        if (thread is null) return null;
-        for (var i = thread.Messages.Count - 1; i >= 0; i--)
+        if (thread is not null)
         {
-            var message = thread.Messages[i];
-            if (string.Equals(message.DeliveryId, task.ResultDeliveryId, StringComparison.Ordinal)
-                && string.Equals(message.From, task.Target, StringComparison.Ordinal)
-                && string.Equals(message.Outcome, task.Outcome, StringComparison.Ordinal)
-                && !string.IsNullOrWhiteSpace(message.Summary))
+            for (var i = thread.Messages.Count - 1; i >= 0; i--)
             {
-                return message.Summary;
+                var message = thread.Messages[i];
+                if (string.Equals(message.DeliveryId, task.ResultDeliveryId, StringComparison.Ordinal)
+                    && string.Equals(message.From, task.Target, StringComparison.Ordinal)
+                    && string.Equals(message.Outcome, task.Outcome, StringComparison.Ordinal)
+                    && !string.IsNullOrWhiteSpace(message.Summary))
+                {
+                    return message.Summary;
+                }
             }
         }
-        return null;
+        // The 40-message persist tail can drop the report message. The task's result is still the exact report
+        // summary when the old file has not already been loaded and restarted or cancelled by the broken path.
+        if (string.IsNullOrWhiteSpace(task.Result)
+            || string.Equals(task.Activity, RestartInterruptionActivity, StringComparison.Ordinal)
+            || task.Activity is "Cancelled" or "Stopped" or "Failed"
+            || task.Result.Contains(RestartInterruptionResult, StringComparison.Ordinal))
+        {
+            return null;
+        }
+        return task.Result;
     }
 
     public void Dispose()

@@ -950,9 +950,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         return true;
     }
 
-    /// <summary>A follow-up reopens a completed task, or one its caller's terminal retirement cancelled for a successor link.</summary>
+    /// <summary>A follow-up reopens its own completed task, or one its caller's terminal retirement cancelled for a successor link.</summary>
     private bool CanReopenSettledTask(CollabTaskRecord task, PendingExpectation pending) =>
-        task.Status == CollabTaskStatus.Completed
+        (task.Status == CollabTaskStatus.Completed
+            && string.Equals(task.CallerItemId, pending.CallerItemId, StringComparison.Ordinal))
         || (task.Status == CollabTaskStatus.Cancelled
             && _ledger.CanReopenFromCallerTerminalRetirement(task.TaskId, pending.CallerTerminalLinkId));
 
@@ -1811,6 +1812,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             artifacts: artifacts,
             modifiedFiles: modifiedFiles,
             explicitDeliveryId: request.DeliveryId,
+            claimsReport: !string.IsNullOrWhiteSpace(request.Outcome)
+                || !string.IsNullOrWhiteSpace(request.Summary)
+                || request.Artifacts.Count > 0
+                || request.ModifiedFiles.Count > 0,
             ct: ct).ConfigureAwait(false);
         if (!result.Succeeded)
         {
@@ -2263,6 +2268,12 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             foreach (var task in _ledger.Tasks.Values)
             {
                 if (task.ThreadId != thread.ThreadId || task.TargetItemId != targetItemId) continue;
+                // A different participant's follow-up may use the thread, but it does not own this caller's completed task.
+                if (task.Status == CollabTaskStatus.Completed
+                    && !string.Equals(task.CallerItemId, callerItemId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
                 // A successor terminal link may take over work its predecessor's retirement cancelled; a user
                 // cancellation has no retirement marker and stays final.
                 if (task.Status == CollabTaskStatus.Completed
@@ -2401,6 +2412,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         string? explicitDeliveryId = null,
         string? linkedCallerItemId = null,
         string? linkedTaskId = null,
+        bool claimsReport = false,
         CancellationToken ct = default)
     {
         var responderItem = _index.FindItem(responderItemId);
@@ -2415,7 +2427,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var recordSummary = TruncateBody(string.IsNullOrWhiteSpace(summary) ? message : summary.Trim(), _policy.MaxReplyChars);
 
         string? recipientId = null;
-        string? settledRecipientId = null;
+        var settledRecipientId = isImplicitFallback ? linkedCallerItemId : null;
         var settledCallerItemId = linkedCallerItemId;
         var settledTaskId = linkedTaskId;
         int round;
@@ -2458,9 +2470,14 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     settledDeliveryId = settled.DeliveryId;
                     settledCallerItemId = settled.CallerItemId;
                     settledTaskId = settled.TaskId;
-                    // Only an explicitly named delivery carries its sender; an inferred settlement still answers the
-                    // participant who most recently wrote to this responder.
-                    if (!string.IsNullOrWhiteSpace(explicitDeliveryId)) settledRecipientId = settled.CallerItemId;
+                    // A named delivery, a typed report, or a task-backed delivery settles a specific sender. A plain
+                    // inferred conversational reply still answers the participant who most recently wrote to this responder.
+                    if (!string.IsNullOrWhiteSpace(explicitDeliveryId)
+                        || claimsReport
+                        || !string.IsNullOrWhiteSpace(settled.TaskId))
+                    {
+                        settledRecipientId = settled.CallerItemId;
+                    }
                     _ledger.RemoveActiveWakeupByDeliveryId(responderItemId, settled.DeliveryId);
                 }
             }
