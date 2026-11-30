@@ -293,6 +293,12 @@ public interface ICollabSessionBridge
     /// </summary>
     CollabTurnRef? ActiveCollabTurn => null;
 
+    /// <summary>True when <see cref="ActiveTurnDeliveryId"/> is evidence for the foreground turn on this bridge.</summary>
+    bool TracksActiveDelivery => false;
+
+    /// <summary>The delivery id admitted to the foreground turn, or null when none. Used to bind an omitted report.</summary>
+    string? ActiveTurnDeliveryId => null;
+
     /// <summary>True when this bridge withdraws queued prompts by exact delivery id without falling back to broad thread/task deletion.</summary>
     bool SupportsExactDeliveryWithdrawal => false;
 

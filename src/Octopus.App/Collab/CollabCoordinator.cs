@@ -2423,7 +2423,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     {
         var responderItem = _index.FindItem(responderItemId);
         var responderLabel = responderItem is not null ? FormatCallerLabel(responderItem) : responderItemId;
-        var canReportStructured = _sessions.Find(responderItemId)?.CanReportStructuredResult ?? false;
+        var responderBridge = _sessions.Find(responderItemId);
+        var canReportStructured = responderBridge?.CanReportStructuredResult ?? false;
+        var tracksActiveDelivery = responderBridge is { TracksActiveDelivery: true };
+        var activeTurnDeliveryId = responderBridge?.ActiveTurnDeliveryId;
         var recordOutcome = isImplicitFallback ? null : outcome;
         var exitReason = isImplicitFallback
             ? (canReportStructured ? CollabResults.TentativeImplicitReport : CollabResults.AmbiguousTerminalOutput)
@@ -2551,8 +2554,22 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                         var runningTaskIds = runningTasks.Select(t => t.TaskId).ToHashSet(StringComparer.Ordinal);
                         settled = _ledger.FindPendingForRunningTasks(responderItemId, threadId, runningTaskIds);
                     }
-                    settled ??= _ledger.FindPendingForExplicitSettlement(responderItemId, threadId, null);
-                    if (settled is not null) ApplySettled(settled);
+                    if (settled is null && !string.IsNullOrWhiteSpace(activeTurnDeliveryId))
+                    {
+                        // Only the turn actually admitted to the foreground can be reported without an explicit id.
+                        settled = _ledger.FindPendingByDelivery(responderItemId, threadId, activeTurnDeliveryId);
+                    }
+                    if (settled is null && !tracksActiveDelivery)
+                    {
+                        // Legacy/remote bridges have no active-turn evidence; keep their old thread fallback.
+                        settled = _ledger.FindPendingForExplicitSettlement(responderItemId, threadId, null);
+                    }
+                    if (settled is not null)
+                    {
+                        ApplySettled(settled);
+                    }
+                    // No active delivery match: keep this an unbound supplemental reply. Never fall through to another
+                    // participant's queued pending expectation.
                 }
             }
 

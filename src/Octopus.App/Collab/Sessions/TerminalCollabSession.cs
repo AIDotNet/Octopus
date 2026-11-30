@@ -105,6 +105,24 @@ internal sealed class TerminalCollabSession(
     public bool IsConnected => !_disposed && terminals.Find(itemId)?.IsRunning == true;
     public string? CurrentStatusDetail => null;
     public bool CanInferPendingOwnership => false;
+    public bool TracksActiveDelivery => true;
+
+    /// <summary>The first turn in, on the running link, is the foreground turn; queued prompts are not yet admitted.</summary>
+    public string? ActiveTurnDeliveryId
+    {
+        get
+        {
+            lock (_gate)
+            {
+                if (_disposed || _activeSession is null) return null;
+                var current = terminals.Find(itemId);
+                if (!ReferenceEquals(current, _activeSession) || current is not { IsRunning: true }) return null;
+                var active = _turns.FirstOrDefault(turn =>
+                    ReferenceEquals(turn.Session, _activeSession) && turn.Generation == _activeGeneration);
+                return active is { IsManual: false, DeliveryId: { Length: > 0 } deliveryId } ? deliveryId : null;
+            }
+        }
+    }
     public bool CanReportStructuredResult => false;
 
     internal bool ReserveInitialTurn(TerminalSession term, string? threadId, string? taskId, bool expectReply, string? deliveryId = null)

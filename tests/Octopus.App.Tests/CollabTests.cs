@@ -1,11 +1,13 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
 using Avalonia.Headless.XUnit;
 using Octopus.Agents;
 using Octopus.Agents.Signals;
 using Octopus.App.Collab;
+using Octopus.App.Collab.Ledger;
 using Octopus.App.Composition;
 using Octopus.App.Services;
 using Octopus.App.Settings.Agents;
@@ -34,6 +36,8 @@ public sealed class CollabTests
         public List<string> CancelledDeliveryIds { get; } = [];
         public string Summary { get; set; } = "Recent summary from fake GUI bridge.";
         public bool SupportsExactDeliveryWithdrawal => true;
+        public bool TracksActiveDelivery { get; set; }
+        public string? ActiveTurnDeliveryId { get; set; }
 
         public Task<bool> DeliverCollabPromptAsync(string promptText, string? threadId = null, string? taskId = null, CancellationToken cancellationToken = default)
         {
@@ -127,6 +131,98 @@ public sealed class CollabTests
         var args = new JsonObject { ["timeout_seconds"] = timeoutSeconds };
         if (ids.Length > 0) args["ids"] = new JsonArray(ids.Select(i => (JsonNode)JsonValue.Create(i)!).ToArray());
         return coordinator.CallToolAsync(callerId, "await_events", args, ct);
+    }
+
+    private static string PendingDelivery(CollabCoordinator coordinator, string target, string caller, string threadId)
+    {
+        var ledger = (CollabLedger)typeof(CollabCoordinator)
+            .GetField("_ledger", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(coordinator)!;
+        lock (ledger.Gate)
+        {
+            return ledger.Pending[target]
+                .Single(p => p.CallerItemId == caller && p.ThreadId == threadId && !p.SettledExplicitly)
+                .DeliveryId!;
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Omitted_final_after_completion_does_not_consume_another_callers_queued_delivery()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (parent, _, coordinator, dir) = await SetUpParentAsync("octopus-pr88-omitted-");
+        var delegated = await DelegateAsync(coordinator, parent.Id, "First active request", ct);
+        var childId = delegated["session_id"]!.GetValue<string>();
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+        var original = delegated["delivery_id"]!.GetValue<string>();
+        var childBridge = new FakeGuiBridge(childId, "codex", "Worker", dir)
+        {
+            TracksActiveDelivery = true,
+            ActiveTurnDeliveryId = original,
+        };
+        coordinator.RegisterGuiSession(childBridge);
+
+        var contributor = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "agy", Title = "Contributor", Surface = AgentSurface.Gui };
+        AppHost.Get<IProjectService>().AddItem(AppHost.Get<IProjectService>().FindProjectOf(parent.Id)!, contributor, activate: false);
+        coordinator.RegisterGuiSession(new FakeGuiBridge(contributor.Id, "agy", contributor.Title, dir));
+        var sent = await coordinator.CallToolAsync(
+            contributor.Id,
+            "send_message",
+            new JsonObject
+            {
+                ["target_session_id"] = childId,
+                ["thread_id"] = threadId,
+                ["message"] = "future request",
+                ["expect_reply"] = true,
+            },
+            ct);
+        Assert.Null(sent["isError"]);
+        var other = PendingDelivery(coordinator, childId, contributor.Id, threadId);
+        Assert.NotEqual(original, other);
+
+        var final = await coordinator.CallToolAsync(
+            childId,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["delivery_id"] = original,
+                ["message"] = "first report",
+                ["outcome"] = "agreed",
+            },
+            ct);
+        Assert.Null(final["isError"]);
+
+        var omitted = await coordinator.CallToolAsync(
+            childId,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["message"] = "first report",
+                ["outcome"] = "agreed",
+            },
+            ct);
+        // The duplicate is an unbound supplemental entry: it must not consume the contributor's queued delivery.
+        Assert.Null(omitted["isError"]);
+        Assert.Null(omitted["delivery_id"]);
+        Assert.Equal(other, PendingDelivery(coordinator, childId, contributor.Id, threadId));
+
+        var contributorReport = await coordinator.CallToolAsync(
+            childId,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["delivery_id"] = other,
+                ["message"] = "future result",
+                ["outcome"] = "blocked",
+            },
+            ct);
+        Assert.Null(contributorReport["isError"]);
+        var task = coordinator.GetTasksForItem(parent.Id).Single();
+        Assert.Equal(CollabTaskStatus.Completed, task.Status);
+        Assert.Equal(original, task.ResultDeliveryId);
     }
 
     [AvaloniaFact, FreshApp]
