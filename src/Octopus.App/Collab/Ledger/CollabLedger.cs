@@ -809,6 +809,11 @@ internal sealed class CollabLedger : IDisposable
         string? tool = null,
         string? idempotencyKey = null)
     {
+        if (_preserveStoreDocument)
+        {
+            throw new InvalidOperationException(
+                "The collaboration store is read-only because its document could not be safely read or round-tripped.");
+        }
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerItemId);
         ArgumentException.ThrowIfNullOrWhiteSpace(kind);
         var wantsIdempotency = !string.IsNullOrWhiteSpace(idempotencyKey);
@@ -828,6 +833,10 @@ internal sealed class CollabLedger : IDisposable
             }
         }
 
+        if (_eventSeq == long.MaxValue)
+        {
+            throw new InvalidOperationException("The collaboration inbox sequence is exhausted; no further event can be appended.");
+        }
         var seq = ++_eventSeq;
         var created = new CollabInboxEvent(
             $"evt_{seq}_{Guid.NewGuid().ToString("N")[..4]}",
@@ -1705,7 +1714,21 @@ internal sealed class CollabLedger : IDisposable
 
     public void Restore()
     {
-        if (_store?.LoadText() is not { Length: > 0 } text) return;
+        if (_store is null) return;
+        var read = _store.Load();
+        if (read.Status == CollabStateReadStatus.Unreadable)
+        {
+            lock (Gate) { _preserveStoreDocument = true; }
+            return;
+        }
+        if (read.Status == CollabStateReadStatus.Missing) return;
+        var text = read.Text ?? "";
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            // An existing empty or whitespace-only file is not a first run; never replace unreadable content.
+            lock (Gate) { _preserveStoreDocument = true; }
+            return;
+        }
 
         try
         {
@@ -1737,6 +1760,12 @@ internal sealed class CollabLedger : IDisposable
             lock (Gate) { _preserveStoreDocument = true; }
             return;
         }
+        if (!HasAssignableEventSequences(doc.Inbox))
+        {
+            // Two events tied at long.MaxValue cannot both keep a positive paging cursor and be made distinct.
+            lock (Gate) { _preserveStoreDocument = true; }
+            return;
+        }
 
         var recovered = 0;
         lock (Gate)
@@ -1763,7 +1792,7 @@ internal sealed class CollabLedger : IDisposable
             if (versionNode.ValueKind != JsonValueKind.Number || !versionNode.TryGetInt32(out version)) return false;
         }
         if (version < 1 || version > MaxReadableVersion) return false;
-        return HasOnlyKnownShape(root);
+        return HasOnlyKnownShape(root) && HasSafeValues(root);
     }
 
     private static bool HasOnlyKnownShape(JsonElement root)
@@ -1771,8 +1800,118 @@ internal sealed class CollabLedger : IDisposable
         if (!HasOnly(root, TopLevelFields)) return false;
         if (root.TryGetProperty("tasks", out var tasks) && !EveryObjectHasOnly(tasks, TaskFields)) return false;
         if (root.TryGetProperty("threads", out var threads) && !EveryObjectHasOnly(threads, ThreadFields, "messages", MessageFields)) return false;
-        if (root.TryGetProperty("inbox", out var inbox) && !EveryObjectHasOnly(inbox, EventFields)) return false;
-        if (root.TryGetProperty("idempotency", out var idempotency) && !EveryObjectHasOnly(idempotency, IdempotencyFields)) return false;
+        if (root.TryGetProperty("inbox", out var inbox) && inbox.ValueKind != JsonValueKind.Null
+            && !EveryObjectHasOnly(inbox, EventFields))
+        {
+            return false;
+        }
+        if (root.TryGetProperty("idempotency", out var idempotency) && idempotency.ValueKind != JsonValueKind.Null
+            && !EveryObjectHasOnly(idempotency, IdempotencyFields))
+        {
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Values the ledger dereferences while importing must be present and of the right kind. This runs before any
+    /// rows are applied, so a malformed supported-version document is preserved instead of throwing or half-loading.
+    /// </summary>
+    private static bool HasSafeValues(JsonElement root)
+    {
+        if (root.TryGetProperty("tasks", out var tasks) && !EveryObjectHasStrings(tasks, "task_id", "caller", "target", "agent", "goal"))
+        {
+            return false;
+        }
+        if (root.TryGetProperty("threads", out var threads))
+        {
+            if (threads.ValueKind != JsonValueKind.Array) return false;
+            foreach (var thread in threads.EnumerateArray())
+            {
+                if (thread.ValueKind != JsonValueKind.Object) return false;
+                if (!IsString(thread, "thread_id") || !IsString(thread, "initiator")) return false;
+                if (thread.TryGetProperty("participants", out var participants))
+                {
+                    if (participants.ValueKind != JsonValueKind.Array) return false;
+                    foreach (var participant in participants.EnumerateArray())
+                    {
+                        if (participant.ValueKind != JsonValueKind.String) return false;
+                    }
+                }
+                if (!thread.TryGetProperty("messages", out var messages)) continue;
+                if (messages.ValueKind != JsonValueKind.Array) return false;
+                foreach (var message in messages.EnumerateArray())
+                {
+                    if (message.ValueKind != JsonValueKind.Object) return false;
+                    if (!IsString(message, "id") || !IsString(message, "from")
+                        || !IsString(message, "from_label") || !IsString(message, "text"))
+                    {
+                        return false;
+                    }
+                    if (message.TryGetProperty("round", out var round) && round.ValueKind != JsonValueKind.Number) return false;
+                    if (message.TryGetProperty("user", out var user)
+                        && user.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        if (root.TryGetProperty("seen", out var seen))
+        {
+            if (seen.ValueKind != JsonValueKind.Object) return false;
+            foreach (var caller in seen.EnumerateObject())
+            {
+                if (caller.Value.ValueKind != JsonValueKind.Object) return false;
+                foreach (var entry in caller.Value.EnumerateObject())
+                {
+                    if (entry.Value.ValueKind != JsonValueKind.Number || !entry.Value.TryGetInt64(out _)) return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static bool EveryObjectHasStrings(JsonElement value, params string[] required)
+    {
+        if (value.ValueKind != JsonValueKind.Array) return false;
+        foreach (var item in value.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object || !required.All(field => IsString(item, field))) return false;
+        }
+        return true;
+    }
+
+    private static bool IsString(JsonElement value, string property) =>
+        value.TryGetProperty(property, out var node) && node.ValueKind == JsonValueKind.String;
+
+    /// <summary>
+    /// Every retained event must end with a distinct positive sequence so it can be paged. Ties are repaired by
+    /// shifting; if the last positive sequence is already <see cref="long.MaxValue"/> there is no honest value
+    /// left for another event, so the document is preserved instead of applying a wrapped sequence.
+    /// </summary>
+    private static bool HasAssignableEventSequences(IReadOnlyList<CollabEventDocument>? events)
+    {
+        if (events is null) return true;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var sequences = new List<(long Seq, string EventId)>();
+        foreach (var e in events)
+        {
+            if (string.IsNullOrWhiteSpace(e.EventId) || string.IsNullOrWhiteSpace(e.Owner) || e.Seq <= 0) continue;
+            if (!seen.Add(e.EventId)) continue;
+            sequences.Add((e.Seq, e.EventId));
+        }
+        sequences.Sort(static (left, right) =>
+        {
+            var bySeq = left.Seq.CompareTo(right.Seq);
+            return bySeq != 0 ? bySeq : string.CompareOrdinal(left.EventId, right.EventId);
+        });
+        long assigned = 0;
+        foreach (var (seq, _) in sequences)
+        {
+            if (assigned == long.MaxValue) return false;
+            assigned = Math.Max(seq, assigned + 1);
+        }
         return true;
     }
 
