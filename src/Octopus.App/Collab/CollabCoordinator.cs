@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Octopus.Agents;
+using Octopus.Agents.Accounts;
 using Octopus.Agents.Signals;
 using Octopus.App.Activity;
 using Octopus.App.Collab.Ledger;
@@ -236,9 +237,16 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     private readonly ICollabPolicy _policy;
     private readonly Func<ICollabRemoteHosts?>? _remoteHostsFactory;
     private readonly Octopus.Core.Usage.IUsageBudgetGuard? _budgetGuard;
+    private readonly IAgentAccountService? _accounts;
+    private readonly Octopus.Agents.Providers.IAgentBackendResolver? _backends;
+    private readonly Octopus.Sandbox.ISandboxManager? _sandboxes;
+    private readonly Octopus.Acp.Process.AcpLaunchResolver? _acpLaunchResolver;
+    private readonly Octopus.Platform.ITerminalEnvironment? _terminalEnvironment;
     // Item-scoped observers for targeted UI ribbon invalidation (PERF-01).
     private readonly object _observerGate = new();
     private readonly Dictionary<string, List<Action<string?, CollabChangeKind>>> _itemObservers = new(StringComparer.Ordinal);
+    private const int MaxStructuredReferences = 64;
+    private const int MaxStructuredReferenceChars = 512;
     private bool _disposed;
 
     public CollabCoordinator(
@@ -257,7 +265,12 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         Func<ICollabRemoteHosts?>? remoteHostsFactory = null,
         IEnumerable<ICollabTool>? tools = null,
         ICollabPolicy? policy = null,
-        Octopus.Core.Usage.IUsageBudgetGuard? budgetGuard = null)
+        Octopus.Core.Usage.IUsageBudgetGuard? budgetGuard = null,
+        IAgentAccountService? accounts = null,
+        Octopus.Agents.Providers.IAgentBackendResolver? backends = null,
+        Octopus.Sandbox.ISandboxManager? sandboxes = null,
+        Octopus.Acp.Process.AcpLaunchResolver? acpLaunchResolver = null,
+        Octopus.Platform.ITerminalEnvironment? terminalEnvironment = null)
     {
         _projects = projects;
         // Subscribed before this coordinator's own handler, so that handler already sees the new snapshot.
@@ -273,6 +286,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         _workspaceManagerFactory = workspaceManagerFactory;
         _remoteHostsFactory = remoteHostsFactory;
         _budgetGuard = budgetGuard;
+        _accounts = accounts;
+        _backends = backends;
+        _sandboxes = sandboxes;
+        _acpLaunchResolver = acpLaunchResolver;
+        _terminalEnvironment = terminalEnvironment;
         _tools = new CollabToolRegistry(tools ?? CollabToolRegistry.BuiltIn);
         _policy = policy ?? new DefaultCollabPolicy(settings);
         _ledger = new CollabLedger(store);
@@ -948,11 +966,12 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         return true;
     }
 
-    /// <summary>A follow-up reopens a completed task, or one its caller's terminal retirement cancelled for a successor link.</summary>
+    /// <summary>A follow-up reopens its own completed task, or one its caller's terminal retirement cancelled for a successor link.</summary>
     private bool CanReopenSettledTask(CollabTaskRecord task, PendingExpectation pending) =>
-        task.Status == CollabTaskStatus.Completed
+        (task.Status == CollabTaskStatus.Completed
+            && string.Equals(task.CallerItemId, pending.CallerItemId, StringComparison.Ordinal))
         || (task.Status == CollabTaskStatus.Cancelled
-            && _ledger.CanReopenFromCallerTerminalRetirement(task.TaskId, pending.CallerTerminalLinkId));
+            && _ledger.CanReopenFromCallerTerminalRetirement(task.TaskId, pending.CallerTerminalLinkId, pending.CallerItemId));
 
     private bool IsStaleUnacceptedDeliveryLocked(
         string targetItemId,
@@ -966,7 +985,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             if (task.IsFinished)
             {
                 if (string.IsNullOrWhiteSpace(pending.CallerTerminalLinkId)
-                    || !_ledger.CanReopenFromCallerTerminalRetirement(taskId, pending.CallerTerminalLinkId))
+                    || !_ledger.CanReopenFromCallerTerminalRetirement(taskId, pending.CallerTerminalLinkId, pending.CallerItemId))
                 {
                     return true;
                 }
@@ -1349,6 +1368,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             return ToolError("""{"error":"isolation_unavailable","message":"Strict isolation was requested, but this host cannot guarantee that a delegate stays inside its workspace. Worktree, read_only and shared isolation are best-effort. Retry with strict_isolation omitted or false if best-effort isolation is acceptable."}""");
         }
+        if (request.Account is not null && string.IsNullOrWhiteSpace(request.Account))
+        {
+            return ToolError("'account' must be a nonblank string when present.");
+        }
 
         if (_budgetGuard is not null)
         {
@@ -1379,9 +1402,42 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 return ToolError("Cannot delegate a task to yourself.");
             }
+            var directProject = _index.FindProjectOf(existingItem.Id);
+            if (directProject is not null
+                && ProjectLocation.IsOnRemoteHost(directProject)
+                && !string.IsNullOrWhiteSpace(request.Account))
+            {
+                return ToolError("Account selection applies to agents started on this computer; a remote project uses the remote host's accounts.");
+            }
+            if (directProject is not null
+                && existingItem.AgentId is { } directAgentId
+                && _catalog.Find(directAgentId) is { } directDefinition
+                && StoppedTerminalBridgeConflict(directProject, existingItem, directDefinition) is { } directBridgeConflict)
+            {
+                return ToolError(directBridgeConflict);
+            }
+            AgentAccountRecord? existingAccount = null;
+            if (!string.IsNullOrWhiteSpace(request.Account))
+            {
+                if (existingItem.AgentId is not { } existingAgentId || _catalog.Find(existingAgentId) is not { } existingDefinition)
+                {
+                    return ToolError("Account selection is unavailable for this existing session.");
+                }
+                var (account, error) = ResolveDelegationAccount(
+                    existingDefinition,
+                    request.Account,
+                    existingItem.Launch?.AccountId);
+                if (error is not null) return ToolError(error);
+                existingAccount = account!;
+                if (await ValidateExistingTargetAccountAsync(existingItem, existingAccount, ct).ConfigureAwait(false) is { } conflict)
+                {
+                    return ToolError(conflict);
+                }
+            }
             var title = request.Title ?? TruncateTitle(goal);
             var taskId = _ledger.NextId("task");
             var threadId = _ledger.NextId("t");
+            var reusedDeliveryId = _ledger.NextId("dlv");
             var taskRecord = new CollabTaskRecord
             {
                 TaskId = taskId,
@@ -1392,6 +1448,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 Goal = goal,
                 Isolation = CollabIsolationMode.Shared,
                 ThreadId = threadId,
+                DeliveryId = reusedDeliveryId,
+                AccountId = existingAccount?.Id,
                 Status = CollabTaskStatus.Running,
                 LatestActivity = "Dispatched to existing session",
             };
@@ -1413,6 +1471,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     maxTurnsOverride: null,
                     isDirectUserRelay: false,
                     taskId: taskId,
+                    deliveryId: reusedDeliveryId,
                     ct: ct).ConfigureAwait(false);
             }
             catch
@@ -1454,14 +1513,23 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 currentStatus = _ledger.Tasks.TryGetValue(taskId, out var current) ? current.Status : taskRecord.Status;
             }
             RaiseChangedForItems(CollabChangeKind.Topology, callerItemId, existingItem.Id);
-            return ToolOk(new JsonObject
+            var existingResponse = new JsonObject
             {
                 ["task_id"] = taskId,
                 ["session_id"] = existingItem.Id,
                 ["thread_id"] = sent.Thread?.ThreadId ?? threadId,
+                ["delivery_id"] = reusedDeliveryId,
                 ["reused_existing_session"] = true,
                 ["status"] = currentStatus.ToString().ToLowerInvariant(),
-            });
+                // Strict confinement is never substantiated here; this receipt is a best-effort delegation.
+                ["isolation_enforced"] = false,
+            };
+            if (existingAccount is not null)
+            {
+                existingResponse["account_id"] = existingAccount.Id;
+                existingResponse["account_label"] = existingAccount.Label;
+            }
+            return ToolOk(existingResponse);
         }
 
         // Case 2: Spawn a new child agent session nested under callerItemId.
@@ -1470,12 +1538,24 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             return ToolError($"Unknown target session or agent '{target}'. Call list_peers to see valid session_ids and available agents.");
         }
+        if (!string.IsNullOrWhiteSpace(request.Account) && definition.Accounts is null)
+        {
+            return ToolError($"Agent '{definition.Name}' does not support account selection.");
+        }
+        if (!string.IsNullOrWhiteSpace(request.Account) && _accounts is null)
+        {
+            return ToolError("Account selection is unavailable on this computer.");
+        }
 
         if (request.ProjectId is { Length: > 0 } projectId)
         {
             var remoteProject = VisibleRemoteProjects().FirstOrDefault(p => p.Id == projectId);
             if (remoteProject is not null)
             {
+                if (!string.IsNullOrWhiteSpace(request.Account))
+                {
+                    return ToolError("Account selection applies to agents started on this computer; a remote project uses the remote host's accounts.");
+                }
                 return await DelegateToRemoteAsync(callerItemId, remoteProject, definition, request, callerActiveTurn, callerTerminalLinkId, ct).ConfigureAwait(false);
             }
             if (_index.FindProjectOf(callerItemId)?.Id != projectId)
@@ -1495,21 +1575,18 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             return ToolError("Agents cannot be spawned inside this remote/SSH project.");
         }
 
-        var isolation = ParseIsolation(request.Isolation) ?? collabCfg.DefaultIsolation;
-        var isolationKey = IsolationToKey(isolation);
-        var requestedSurface = ParseSurface(request.Surface);
-        var resolvedSurface = AgentSurfaceResolver.Resolve(
-            definition,
-            _settings.Current.Agents,
-            requestedSurface,
-            acpAvailable: ProjectLocation.IsOnThisComputer(callerProject));
-
-        if (resolvedSurface == AgentSurface.Terminal && !collabCfg.EnableTerminalBridge)
+        AgentAccountRecord? selectedAccount = null;
+        if (!string.IsNullOrWhiteSpace(request.Account))
         {
-            return ToolError($"Agent '{definition.Name}' resolves to Terminal mode, but Terminal CLI collaboration bridge is disabled in settings.");
+            var (account, error) = ResolveDelegationAccount(definition, request.Account);
+            if (error is not null) return ToolError(error);
+            selectedAccount = account!;
         }
 
+        var isolation = ParseIsolation(request.Isolation) ?? collabCfg.DefaultIsolation;
+        var isolationKey = IsolationToKey(isolation);
         var trimmedGoal = goal.Trim();
+
         CollabTaskRecord? dup;
         lock (_ledger.Gate)
         {
@@ -1518,12 +1595,26 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 && t.CallerItemId == callerItemId
                 && string.Equals(t.TargetAgentId, definition.Id, StringComparison.OrdinalIgnoreCase)
                 && t.Isolation == isolation
+                && string.Equals(t.AccountId, selectedAccount?.Id, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(t.Goal.Trim(), trimmedGoal, StringComparison.Ordinal));
         }
         if (dup is not null
             && _index.FindItem(dup.TargetItemId) is { } dupItem
             && _index.FindProjectOf(dup.TargetItemId) is { } dupProject)
         {
+            // A stopped terminal would be launched again; the current bridge setting decides whether collaboration can
+            // deliver its original prompt, for omitted selectors too.
+            if (StoppedTerminalBridgeConflict(dupProject, dupItem, definition) is { } bridgeConflict)
+            {
+                return ToolError(bridgeConflict);
+            }
+            // A named retry must acknowledge and wake the child it actually reuses. Validate that child before any
+            // prospective new-launch check, starting a stopped tab, or returning the ledger's account id.
+            if (selectedAccount is not null
+                && await ValidateExistingTargetAccountAsync(dupItem, selectedAccount, ct).ConfigureAwait(false) is { } dupConflict)
+            {
+                return ToolError(dupConflict);
+            }
             await InvokeOnUiAsync(() =>
             {
                 var control = _tabRegistryFactory?.Invoke()?.GetOrCreate(dupProject, dupItem);
@@ -1536,17 +1627,89 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     termView.EnsureStarted(startWhenHidden: true);
                 }
             }).ConfigureAwait(false);
-            return ToolOk(new JsonObject
+            var dupResponse = new JsonObject
             {
                 ["task_id"] = dup.TaskId,
                 ["session_id"] = dup.TargetItemId,
                 ["thread_id"] = dup.ThreadId,
+                ["delivery_id"] = dup.DeliveryId,
                 ["agent_id"] = dup.TargetAgentId,
                 ["title"] = dup.Title,
                 ["status"] = dup.Status.ToString().ToLowerInvariant(),
                 ["deduplicated"] = true,
+                ["isolation_enforced"] = false,
                 ["note"] = "An identical task is already running on this agent; wait for it with await_events or cancel it with cancel_task before re-delegating.",
-            });
+            };
+            if (dup.AccountId is not null)
+            {
+                dupResponse["account_id"] = dup.AccountId;
+                var label = _accounts?.GetAccounts(definition)
+                    .FirstOrDefault(a => string.Equals(a.Id, dup.AccountId, StringComparison.OrdinalIgnoreCase))?.Label;
+                if (!string.IsNullOrWhiteSpace(label))
+                {
+                    dupResponse["account_label"] = label;
+                }
+            }
+            return ToolOk(dupResponse);
+        }
+
+        // No duplicate: this request will create a child. A machine-wide keychain account is shared by every session;
+        // switching it here would change other live tabs. This check runs after dedup so a named retry of the child
+        // that is already running keeps working after the user switches the active account.
+        if (selectedAccount is not null && definition.Accounts is { Mode: AccountModes.GlobalKeyring })
+        {
+            var active = _accounts!.GetActiveGlobalAccountId(definition.Id);
+            if (!string.Equals(active, selectedAccount.Id, StringComparison.OrdinalIgnoreCase))
+            {
+                return ToolError($"Account '{selectedAccount.Id}' is a machine-wide keychain account for '{definition.Name}'. Delegating would change the active account used by other sessions; switch it in Settings first.");
+            }
+        }
+
+        var requestedSurface = ParseSurface(request.Surface);
+        var resolvedSurface = AgentSurfaceResolver.Resolve(
+            definition,
+            _settings.Current.Agents,
+            requestedSurface,
+            acpAvailable: ProjectLocation.IsOnThisComputer(callerProject)
+                && CanUseSandboxGui(callerProject, callerItem.WorkspaceId));
+        var targetCwd = AgentLaunchPaths.EffectiveWorkingDirectory(callerProject, callerItem.WorkingDirectory);
+
+        // No duplicate: this request will create a child, so check the launch the resolved surface will build.
+        if (selectedAccount is not null)
+        {
+            var profile = _settings.Current.Agents.ProfileOf(definition.Id);
+            var launchForCheck = new AgentLaunchOptions
+            {
+                Model = request.Model,
+                Effort = request.Effort,
+                AccountId = selectedAccount.Id,
+                Permission = isolation == CollabIsolationMode.ReadOnly ? PermissionModes.Plan : null,
+            };
+            var effectiveAccountId = EffectiveAccountId(definition, profile, callerProject, launchForCheck);
+            if (!AccountIdsEqual(effectiveAccountId, selectedAccount.Id))
+            {
+                return ToolError(BackendAccountConflict(selectedAccount.Id, effectiveAccountId));
+            }
+            if (ColdLaunchAccountConflict(
+                    definition,
+                    profile,
+                    selectedAccount,
+                    WithAccountId(launchForCheck, effectiveAccountId),
+                    callerProject,
+                    resolvedSurface,
+                    targetCwd,
+                    relativeWorkingDirectoryKnown: isolation != CollabIsolationMode.Worktree,
+                    selectedAccount.IsDefaultOrigin
+                        ? await InheritedLaunchEnvironmentAsync(resolvedSurface, ct).ConfigureAwait(false)
+                        : null) is { } launchConflict)
+            {
+                return ToolError(launchConflict);
+            }
+        }
+
+        if (resolvedSurface == AgentSurface.Terminal && !collabCfg.EnableTerminalBridge)
+        {
+            return ToolError($"Agent '{definition.Name}' resolves to Terminal mode, but Terminal CLI collaboration bridge is disabled in settings.");
         }
 
         var taskIdNew = _ledger.NextId("task");
@@ -1558,9 +1721,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             taskTitle = $"{definition.Name} · {TruncateTitle(goal, 28)}";
         }
 
-        // Resolve working directory & optional Git Worktree isolation.
+        // Resolve the workspace & optional Git Worktree isolation.
         var targetWorkspaceId = callerItem.WorkspaceId;
-        var targetCwd = string.IsNullOrWhiteSpace(callerItem.WorkingDirectory) ? callerProject.Path : callerItem.WorkingDirectory!;
         string? worktreeBranch = null;
         string? worktreeNote = null;
 
@@ -1616,7 +1778,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var contextFiles = request.ContextFiles;
         var initialPrompt = CollabEnvelope.Delegation(
             taskIdNew, threadIdNew, callerLabel, goal, contextFiles,
-            worktreeBranch: worktreeBranch, readOnly: isolation == CollabIsolationMode.ReadOnly);
+            worktreeBranch: worktreeBranch, readOnly: isolation == CollabIsolationMode.ReadOnly,
+            deliveryId: initialDeliveryId);
 
         var childItem = new ProjectItem
         {
@@ -1632,6 +1795,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 Model = request.Model,
                 Effort = request.Effort,
+                AccountId = selectedAccount?.Id,
                 Permission = isolation == CollabIsolationMode.ReadOnly ? PermissionModes.Plan : null,
                 Surface = resolvedSurface,
                 Prompt = initialPrompt,
@@ -1678,6 +1842,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             WorktreeBranch = worktreeBranch,
             WorktreePath = worktreeBranch is not null ? targetCwd : null,
             ThreadId = threadIdNew,
+            DeliveryId = initialDeliveryId,
+            AccountId = selectedAccount?.Id,
             Status = CollabTaskStatus.Running,
             LatestActivity = $"Starting {definition.Name} ({resolvedSurface})",
         };
@@ -1724,15 +1890,23 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             ["task_id"] = taskIdNew,
             ["session_id"] = childItem.Id,
             ["thread_id"] = threadIdNew,
+            ["delivery_id"] = initialDeliveryId,
             ["agent_id"] = definition.Id,
             ["title"] = taskTitle,
             ["surface"] = resolvedSurface == AgentSurface.Gui ? "gui" : "terminal",
             ["isolation"] = isolationKey,
             ["working_directory"] = targetCwd,
             ["status"] = "running",
+            // Spawned worktree/read_only/shared work is best-effort; strict confinement is refused before this point.
+            ["isolation_enforced"] = false,
         };
         if (worktreeBranch is not null) response["worktree_branch"] = worktreeBranch;
         if (worktreeNote is not null) response["note"] = worktreeNote;
+        if (selectedAccount is not null)
+        {
+            response["account_id"] = selectedAccount.Id;
+            response["account_label"] = selectedAccount.Label;
+        }
         return ToolOk(response);
     }
 
@@ -1768,15 +1942,60 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         });
     }
 
-    public async Task<JsonObject> ReplyThreadAsync(string callerItemId, string threadId, string message, string status, CancellationToken ct)
+    public async Task<JsonObject> ReplyThreadAsync(string callerItemId, CollabReplyRequest request, CancellationToken ct)
     {
+        var threadId = request.ThreadId;
+        var message = request.Message;
         if (string.IsNullOrWhiteSpace(threadId) || string.IsNullOrWhiteSpace(message))
         {
             return ToolError("Both 'thread_id' and 'message' are required.");
         }
-        if (status is not ("continue" or "agreed" or "blocked")) status = "continue";
+        if (request.DeliveryId is not null && string.IsNullOrWhiteSpace(request.DeliveryId))
+        {
+            return ToolError("'delivery_id' must not be blank; omit it to use the open turn or pass an open delivery id.");
+        }
 
-        var result = await RecordReplyAndWakeAsync(callerItemId, threadId, message.Trim(), status, isImplicitFallback: false, ct: ct).ConfigureAwait(false);
+        var status = CollabResults.NormalizeStatus(request.Status);
+        // An unrecognised legacy status keeps its old meaning: continue.
+        var outcome = CollabResults.NormalizeOutcome(request.Outcome);
+        if (!string.IsNullOrWhiteSpace(request.Outcome) && outcome is null)
+        {
+            return ToolError($"Invalid outcome '{request.Outcome}'. Use 'agreed', 'continue', 'blocked' or 'needs_input'.");
+        }
+        if (status is null && outcome is null) status = "continue";
+        outcome ??= CollabResults.OutcomeFromStatus(status!);
+        var expectedStatus = CollabResults.StatusFromOutcome(outcome);
+        if (status is not null && !string.Equals(status, expectedStatus, StringComparison.Ordinal))
+        {
+            return ToolError($"outcome '{outcome}' is not compatible with status '{status}'; omit one or send '{expectedStatus}'.");
+        }
+        status = expectedStatus;
+
+        var summary = string.IsNullOrWhiteSpace(request.Summary) ? message.Trim() : request.Summary.Trim();
+        var referenceError = ValidateStructuredReferences(request.Artifacts, "artifacts")
+            ?? ValidateStructuredReferences(request.ModifiedFiles, "modified_files");
+        if (referenceError is not null) return ToolError(referenceError);
+        var artifacts = ExactStructuredReferences(request.Artifacts);
+        var modifiedFiles = ExactStructuredReferences(request.ModifiedFiles);
+
+        var result = await RecordReplyAndWakeAsync(
+            callerItemId,
+            threadId,
+            message.Trim(),
+            status,
+            isImplicitFallback: false,
+            outcome: outcome,
+            summary: summary,
+            artifacts: artifacts,
+            modifiedFiles: modifiedFiles,
+            explicitDeliveryId: request.DeliveryId,
+            pureConversation: request.DeliveryId is null
+                && string.IsNullOrWhiteSpace(request.Status)
+                && string.IsNullOrWhiteSpace(request.Outcome)
+                && string.IsNullOrWhiteSpace(request.Summary)
+                && request.Artifacts.Count == 0
+                && request.ModifiedFiles.Count == 0,
+            ct: ct).ConfigureAwait(false);
         if (!result.Succeeded)
         {
             return ToolError(result.Error ?? "Failed to reply to thread.");
@@ -1800,6 +2019,14 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             ["delivered_to"] = delivered ? result.RecipientItemId : null,
             ["recipient_session_id"] = result.RecipientItemId,
             ["wakeup_delivered"] = delivered,
+            ["reply_id"] = result.MessageId,
+            ["delivery_id"] = result.BoundDeliveryId,
+            ["outcome"] = result.Outcome,
+            ["summary"] = result.Summary,
+            ["artifacts"] = ToJsonArray(result.Artifacts),
+            ["modified_files"] = ToJsonArray(result.ModifiedFiles),
+            ["exit_reason"] = result.ExitReason,
+            ["structured_result"] = StructuredResultJson(result.Outcome, result.Summary, result.Artifacts, result.ModifiedFiles),
         };
         if (result.DeliveryOutcome == ReplyDeliveryOutcome.Failed)
         {
@@ -1916,6 +2143,16 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             if (!t.IsFinished)
             {
                 hasPending = true;
+                // An explicit needs_input report keeps the task open; a task-only waiter must still see it now.
+                if (isNew && t.Outcome is not null)
+                {
+                    hasUpdate = true;
+                    observedTasks[t.TaskId] = t.UpdatedSeq;
+                    if (t.ThreadId is { Length: > 0 } pendingTid && _ledger.Threads.TryGetValue(pendingTid, out var pendingThread))
+                    {
+                        observedThreads[pendingTid] = Math.Max(observedThreads.GetValueOrDefault(pendingTid), pendingThread.UpdatedSeq);
+                    }
+                }
             }
             else if (isNew)
             {
@@ -1929,7 +2166,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             if (!explicitlyNamed && t.IsFinished && !isNew) continue;
 
             reported.Add((t.TaskId, t.UpdatedSeq));
-            tasksArr.Add((JsonNode)new JsonObject
+            var taskPayload = new JsonObject
             {
                 ["task_id"] = t.TaskId,
                 ["session_id"] = t.TargetItemId,
@@ -1939,7 +2176,23 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 ["new"] = isNew,
                 ["latest_activity"] = t.LatestActivity,
                 ["result"] = t.ResultSummary,
-            });
+                ["delivery_id"] = t.DeliveryId,
+                ["result_delivery_id"] = t.ResultDeliveryId,
+                ["outcome"] = t.Outcome,
+                ["exit_reason"] = t.ExitReason,
+                ["artifacts"] = t.Artifacts.Count > 0 ? ToJsonArray(t.Artifacts) : null,
+                ["modified_files"] = t.ModifiedFiles.Count > 0 ? ToJsonArray(t.ModifiedFiles) : null,
+                ["account_id"] = t.AccountId,
+            };
+            if (t.Outcome is not null || t.ExitReason is not null || t.Artifacts.Count > 0 || t.ModifiedFiles.Count > 0)
+            {
+                taskPayload["structured_result"] = StructuredResultJson(
+                    t.Outcome,
+                    t.ReportedSummary ?? t.ResultSummary ?? "",
+                    t.Artifacts,
+                    t.ModifiedFiles);
+            }
+            tasksArr.Add((JsonNode)taskPayload);
         }
 
         foreach (var th in _ledger.Threads.Values.OrderBy(th => th.UpdatedAt))
@@ -1961,7 +2214,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             if (!explicitlyNamed && !isNew && (th.IsClosed || latest?.FromItemId != callerItemId)) continue;
 
             reported.Add((th.ThreadId, th.UpdatedSeq));
-            threadsArr.Add((JsonNode)new JsonObject
+            var threadPayload = new JsonObject
             {
                 ["thread_id"] = th.ThreadId,
                 ["title"] = th.Title,
@@ -1971,7 +2224,18 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 ["max_hops"] = th.MaxHops,
                 ["latest_from"] = latest?.FromLabel,
                 ["latest_message"] = latest?.Text,
-            });
+                ["delivery_id"] = latest?.DeliveryId,
+                ["exit_reason"] = latest?.ExitReason,
+            };
+            if (latest is not null && (latest.Outcome is not null || latest.ExitReason is not null))
+            {
+                threadPayload["structured_result"] = StructuredResultJson(
+                    latest.Outcome,
+                    latest.Summary ?? latest.Text,
+                    latest.Artifacts,
+                    latest.ModifiedFiles);
+            }
+            threadsArr.Add((JsonNode)threadPayload);
         }
 
         var payload = new JsonObject
@@ -2106,6 +2370,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         int? maxTurnsOverride,
         bool isDirectUserRelay,
         string? taskId = null,
+        string? deliveryId = null,
         CancellationToken ct = default)
     {
         if (callerItemId == targetItemId)
@@ -2183,11 +2448,17 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             foreach (var task in _ledger.Tasks.Values)
             {
                 if (task.ThreadId != thread.ThreadId || task.TargetItemId != targetItemId) continue;
+                // A different participant's follow-up may use the thread, but it does not own this caller's completed task.
+                if (task.Status == CollabTaskStatus.Completed
+                    && !string.Equals(task.CallerItemId, callerItemId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
                 // A successor terminal link may take over work its predecessor's retirement cancelled; a user
                 // cancellation has no retirement marker and stays final.
                 if (task.Status == CollabTaskStatus.Completed
                     || (task.Status == CollabTaskStatus.Cancelled
-                        && _ledger.CanReopenFromCallerTerminalRetirement(task.TaskId, callerTerminalLinkId)))
+                        && _ledger.CanReopenFromCallerTerminalRetirement(task.TaskId, callerTerminalLinkId, callerItemId)))
                 {
                     reopenCompletedTask = true;
                     break;
@@ -2196,7 +2467,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         }
 
         var targetIsRemote = _index.FindProjectOf(targetItemId) is { } tp && ProjectLocation.IsOnRemoteHost(tp);
-        var envelope = CollabEnvelope.Message(thread.ThreadId, callerLabel, round, thread.MaxHops, message, expectReply, targetIsRemote);
+        var envelopeDeliveryId = string.IsNullOrWhiteSpace(deliveryId) ? _ledger.NextId("dlv") : deliveryId;
+        var envelope = CollabEnvelope.Message(thread.ThreadId, callerLabel, round, thread.MaxHops, message, expectReply, targetIsRemote, envelopeDeliveryId);
         var delivered = await DeliverEnvelopeCoreAsync(
             targetItemId,
             envelope,
@@ -2206,33 +2478,156 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             callerItemId: callerItemId,
             wakeup: null,
             reopenCompletedTask: reopenCompletedTask,
+            reservedDeliveryId: envelopeDeliveryId,
             ct: ct).ConfigureAwait(false);
         if (!delivered)
         {
             return (false, thread, $"Could not deliver message to '{targetLabel}' (session not running).");
         }
 
+        lock (_ledger.Gate)
+        {
+            MarkNeedsInputAnsweredLocked(thread.ThreadId, targetItemId, callerItemId, expectReply);
+        }
         _ledger.SignalWaiters();
         RaiseChangedForItems(CollabChangeKind.Topology, callerItemId, targetItemId);
         return (true, thread, null);
     }
 
-    private async Task<(bool Succeeded, int Round, string? RecipientItemId, ReplyDeliveryOutcome DeliveryOutcome, string? DeliveryError, string? Error)> RecordReplyAndWakeAsync(
+    /// <summary>The caller's answer reached the child: clear the open question and show the next activity.</summary>
+    private void MarkNeedsInputAnsweredLocked(string threadId, string targetItemId, string callerItemId, bool expectsResponse)
+    {
+        foreach (var task in _ledger.Tasks.Values)
+        {
+            if (task.ThreadId == threadId
+                && task.TargetItemId == targetItemId
+                && task.CallerItemId == callerItemId
+                && !task.IsFinished
+                && task.Outcome == CollabResults.NeedsInput)
+            {
+                // Keep ResultDeliveryId so an inline answer's own final report can still bind to this turn.
+                _ledger.ClearReportedResult(task, keepResultDeliveryId: true);
+                task.LatestActivity = expectsResponse ? "Caller answered; waiting for delegate response" : "Caller replied";
+                _ledger.Touch(task);
+            }
+        }
+    }
+
+    private sealed record ReplyRecord(
+        bool Succeeded,
+        string? Error,
+        int Round,
+        string? RecipientItemId,
+        ReplyDeliveryOutcome DeliveryOutcome,
+        string? DeliveryError,
+        string? MessageId,
+        string? BoundDeliveryId,
+        string? Outcome,
+        string Summary,
+        IReadOnlyList<string> Artifacts,
+        IReadOnlyList<string> ModifiedFiles,
+        string? ExitReason)
+    {
+        public static ReplyRecord Fail(string error) =>
+            new(false, error, 0, null, ReplyDeliveryOutcome.Failed, null, null, null, null, "", [], [], null);
+    }
+
+    private static JsonArray ToJsonArray(IReadOnlyList<string> values)
+    {
+        var arr = new JsonArray();
+        foreach (var value in values) arr.Add((JsonNode)JsonValue.Create(value));
+        return arr;
+    }
+
+    private static JsonObject StructuredResultJson(
+        string? outcome,
+        string summary,
+        IReadOnlyList<string> artifacts,
+        IReadOnlyList<string> modifiedFiles) => new()
+        {
+            ["outcome"] = outcome,
+            ["summary"] = summary,
+            ["artifacts"] = ToJsonArray(artifacts),
+            ["modified_files"] = ToJsonArray(modifiedFiles),
+        };
+
+    /// <summary>Opaque references are stored exactly as sent: no trimming, truncation, or deduplication.</summary>
+    private static IReadOnlyList<string> ExactStructuredReferences(IEnumerable<string>? values)
+    {
+        if (values is null) return [];
+        var exact = new List<string>();
+        foreach (var value in values)
+        {
+            if (!string.IsNullOrWhiteSpace(value)) exact.Add(value);
+        }
+        return exact;
+    }
+
+    /// <summary>Rejects over-limit submissions before any state changes; accepted values are never altered.</summary>
+    private static string? ValidateStructuredReferences(IEnumerable<string>? values, string field)
+    {
+        if (values is null) return null;
+        var count = 0;
+        foreach (var value in values)
+        {
+            if (string.IsNullOrWhiteSpace(value)) continue;
+            count++;
+            if (value.Length > MaxStructuredReferenceChars)
+            {
+                return $"'{field}' entry is longer than {MaxStructuredReferenceChars} characters; nothing was recorded.";
+            }
+        }
+        return count > MaxStructuredReferences
+            ? $"'{field}' has more than {MaxStructuredReferences} entries; nothing was recorded."
+            : null;
+    }
+
+    private static bool HasFinalReportForDelivery(CollabThreadRecord thread, string deliveryId) =>
+        thread.Messages.Any(message =>
+            string.Equals(message.DeliveryId, deliveryId, StringComparison.Ordinal)
+            && message.Outcome is CollabResults.Agreed or CollabResults.Blocked);
+
+    private async Task<ReplyRecord> RecordReplyAndWakeAsync(
         string responderItemId,
         string threadId,
         string message,
         string status,
         bool isImplicitFallback,
+        string? outcome = null,
+        string? summary = null,
+        IReadOnlyList<string>? artifacts = null,
+        IReadOnlyList<string>? modifiedFiles = null,
         string? explicitDeliveryId = null,
+        string? linkedCallerItemId = null,
+        string? linkedTaskId = null,
+        bool pureConversation = false,
         CancellationToken ct = default)
     {
         var responderItem = _index.FindItem(responderItemId);
         var responderLabel = responderItem is not null ? FormatCallerLabel(responderItem) : responderItemId;
+        var responderBridge = _sessions.Find(responderItemId);
+        var canReportStructured = responderBridge?.CanReportStructuredResult ?? false;
+        var tracksActiveDelivery = responderBridge is { TracksActiveDelivery: true };
+        var activeTurnDeliveryId = responderBridge?.ActiveTurnDeliveryId;
+        var recordOutcome = isImplicitFallback ? null : outcome;
+        var exitReason = isImplicitFallback
+            ? (canReportStructured ? CollabResults.TentativeImplicitReport : CollabResults.AmbiguousTerminalOutput)
+            : CollabResults.ExitReasonForOutcome(outcome);
+        var recordArtifacts = ExactStructuredReferences(artifacts);
+        var recordModifiedFiles = ExactStructuredReferences(modifiedFiles);
+        var recordSummary = TruncateBody(string.IsNullOrWhiteSpace(summary) ? message : summary.Trim(), _policy.MaxReplyChars);
+        var expectsResponse = !isImplicitFallback && !pureConversation
+            && recordOutcome is CollabResults.Continue or CollabResults.NeedsInput;
+
         string? recipientId = null;
+        var settledRecipientId = isImplicitFallback ? linkedCallerItemId : null;
+        var settledCallerItemId = linkedCallerItemId;
+        var settledTaskId = linkedTaskId;
         int round;
         int maxHops;
         string threadTitle;
         long replySeq;
+        string? messageId = null;
         List<(string TaskId, long Seq)> matchingTasks = [];
         string? settledDeliveryId = null;
         var callerActivelyAwaiting = false;
@@ -2241,22 +2636,186 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             if (!_ledger.Threads.TryGetValue(threadId, out var thread))
             {
-                return (false, 0, null, ReplyDeliveryOutcome.Failed, null, $"Unknown collaboration thread '{threadId}'.");
+                return ReplyRecord.Fail($"Unknown collaboration thread '{threadId}'.");
             }
             if (!thread.ParticipantItemIds.Contains(responderItemId, StringComparer.Ordinal))
             {
-                return (false, 0, null, ReplyDeliveryOutcome.Failed, null, $"You are not a participant of thread '{threadId}'.");
+                return ReplyRecord.Fail($"You are not a participant of thread '{threadId}'.");
             }
+
+            void ApplySettled(PendingExpectation settled)
+            {
+                settled.SettledExplicitly = true;
+                settledDeliveryId = settled.DeliveryId;
+                settledCallerItemId = settled.CallerItemId;
+                settledTaskId = settled.TaskId;
+                settledRecipientId = settled.CallerItemId;
+                _ledger.RemoveActiveWakeupByDeliveryId(responderItemId, settled.DeliveryId);
+            }
+
+            var runningTasks = _ledger.Tasks.Values
+                .Where(t => t.ThreadId == threadId && t.TargetItemId == responderItemId && !t.IsFinished)
+                .OrderByDescending(t => t.UpdatedSeq)
+                .ToList();
+            var admittedDeliveryId = tracksActiveDelivery ? activeTurnDeliveryId : null;
+            var admittedOpen = !string.IsNullOrWhiteSpace(admittedDeliveryId)
+                && !HasFinalReportForDelivery(thread, admittedDeliveryId);
+
             // Mark matching pending expectation settled so an explicit reply_thread won't fire again at end_turn
             // while preserving queued follow-ups for other threads/tasks on the same worker.
-            if (!isImplicitFallback)
+            if (isImplicitFallback)
             {
-                var settled = _ledger.FindPendingForExplicitSettlement(responderItemId, threadId, explicitDeliveryId);
-                if (settled is not null)
+                settledDeliveryId = string.IsNullOrWhiteSpace(explicitDeliveryId) ? null : explicitDeliveryId;
+            }
+            else if (pureConversation)
+            {
+                // A pure conversational reply answers the latest speaker; it does not consume a delivery or change a task.
+            }
+            else if (tracksActiveDelivery && !admittedOpen)
+            {
+                // A typed repeat of a closed turn must not append, advance hops, rewrite thread outcome or wake a
+                // different participant. A genuine follow-up needs a new admitted delivery (send_message or a new turn).
+                return ReplyRecord.Fail(
+                    "This turn's delivery is already closed; a typed report needs an open turn or a new follow-up.");
+            }
+            else
+            {
+                if (!string.IsNullOrWhiteSpace(explicitDeliveryId))
                 {
-                    settled.SettledExplicitly = true;
-                    settledDeliveryId = settled.DeliveryId;
-                    _ledger.RemoveActiveWakeupByDeliveryId(responderItemId, settled.DeliveryId);
+                    if (tracksActiveDelivery
+                        && !string.IsNullOrWhiteSpace(admittedDeliveryId)
+                        && !string.Equals(explicitDeliveryId, admittedDeliveryId, StringComparison.Ordinal))
+                    {
+                        return ReplyRecord.Fail(
+                            $"delivery_id '{explicitDeliveryId}' is not the active turn; the admitted delivery is '{admittedDeliveryId}'.");
+                    }
+                    var settled = _ledger.FindPendingByDelivery(responderItemId, threadId, explicitDeliveryId);
+                    if (settled is not null)
+                    {
+                        ApplySettled(settled);
+                    }
+                    else
+                    {
+                        var anchored = runningTasks.FirstOrDefault(t =>
+                            string.Equals(t.ResultDeliveryId, explicitDeliveryId, StringComparison.Ordinal)
+                            || string.Equals(t.DeliveryId, explicitDeliveryId, StringComparison.Ordinal));
+                        if (anchored is not null)
+                        {
+                            // The same turn may report progress and then a final result under one delivery.
+                            settledDeliveryId = explicitDeliveryId;
+                            settledCallerItemId = anchored.CallerItemId;
+                            settledTaskId = anchored.TaskId;
+                            settledRecipientId = anchored.CallerItemId;
+                        }
+                        else if (_ledger.Tasks.Values.Any(t =>
+                                     t.ThreadId == threadId
+                                     && t.TargetItemId == responderItemId
+                                     && t.IsFinished
+                                     && (string.Equals(t.ResultDeliveryId, explicitDeliveryId, StringComparison.Ordinal)
+                                         || string.Equals(t.DeliveryId, explicitDeliveryId, StringComparison.Ordinal))))
+                        {
+                            return ReplyRecord.Fail(
+                                $"delivery_id '{explicitDeliveryId}' was already settled for this turn; a new turn needs a new delivery.");
+                        }
+                        else if (tracksActiveDelivery
+                            && admittedOpen
+                            && string.Equals(explicitDeliveryId, admittedDeliveryId, StringComparison.Ordinal)
+                            && _ledger.FindSettledPendingByDelivery(responderItemId, threadId, explicitDeliveryId) is { } prior)
+                        {
+                            // The same admitted turn reported progress already; its final may still use that id.
+                            settledDeliveryId = explicitDeliveryId;
+                            settledCallerItemId = prior.CallerItemId;
+                            settledTaskId = prior.TaskId;
+                            settledRecipientId = prior.CallerItemId;
+                        }
+                        else
+                        {
+                            return ReplyRecord.Fail($"delivery_id '{explicitDeliveryId}' is not an open delivery for this thread; no reply was recorded.");
+                        }
+                    }
+                }
+                else if (tracksActiveDelivery)
+                {
+                    // A live local GUI/PTY has active-turn evidence. An omitted report binds only to the admitted
+                    // turn, stays bound through progress, and becomes unbound after that turn's final/end-turn.
+                    if (admittedOpen)
+                    {
+                        var pending = _ledger.FindPendingByDelivery(responderItemId, threadId, admittedDeliveryId!);
+                        if (pending is not null)
+                        {
+                            ApplySettled(pending);
+                        }
+                        else
+                        {
+                            settledDeliveryId = admittedDeliveryId;
+                            var prior = _ledger.FindSettledPendingByDelivery(responderItemId, threadId, admittedDeliveryId!);
+                            if (prior is not null)
+                            {
+                                settledCallerItemId = prior.CallerItemId;
+                                settledTaskId = prior.TaskId;
+                                settledRecipientId = prior.CallerItemId;
+                            }
+                            else
+                            {
+                                var task = runningTasks.FirstOrDefault(t =>
+                                    string.Equals(t.ResultDeliveryId, admittedDeliveryId, StringComparison.Ordinal)
+                                    || string.Equals(t.DeliveryId, admittedDeliveryId, StringComparison.Ordinal));
+                                if (task is not null)
+                                {
+                                    settledCallerItemId = task.CallerItemId;
+                                    settledTaskId = task.TaskId;
+                                    settledRecipientId = task.CallerItemId;
+                                }
+                            }
+                        }
+                    }
+                }
+                else if (runningTasks.Count == 1)
+                {
+                    var task = runningTasks[0];
+                    var pending = _ledger.FindPendingForTaskOrCaller(responderItemId, threadId, task.TaskId, task.CallerItemId);
+                    if (pending is not null)
+                    {
+                        ApplySettled(pending);
+                    }
+                    else
+                    {
+                        // Inline answers consume no new pending. Keep the running turn's delivery as the anchor for its
+                        // own final report instead of falling through to an unrelated participant's pending.
+                        var anchor = string.IsNullOrWhiteSpace(task.ResultDeliveryId) ? task.DeliveryId : task.ResultDeliveryId;
+                        if (!string.IsNullOrWhiteSpace(anchor))
+                        {
+                            settledDeliveryId = anchor;
+                            settledCallerItemId = task.CallerItemId;
+                            settledTaskId = task.TaskId;
+                            settledRecipientId = task.CallerItemId;
+                        }
+                    }
+                }
+                else
+                {
+                    PendingExpectation? settled = null;
+                    if (runningTasks.Count > 1)
+                    {
+                        var runningTaskIds = runningTasks.Select(t => t.TaskId).ToHashSet(StringComparer.Ordinal);
+                        settled = _ledger.FindPendingForRunningTasks(responderItemId, threadId, runningTaskIds);
+                    }
+                    if (settled is null && !string.IsNullOrWhiteSpace(activeTurnDeliveryId))
+                    {
+                        // Only the turn actually admitted to the foreground can be reported without an explicit id.
+                        settled = _ledger.FindPendingByDelivery(responderItemId, threadId, activeTurnDeliveryId);
+                    }
+                    if (settled is null && !tracksActiveDelivery)
+                    {
+                        // Legacy/remote bridges have no active-turn evidence; keep their old thread fallback.
+                        settled = _ledger.FindPendingForExplicitSettlement(responderItemId, threadId, null);
+                    }
+                    if (settled is not null)
+                    {
+                        ApplySettled(settled);
+                    }
+                    // No active delivery match: keep this an unbound supplemental reply. Never fall through to another
+                    // participant's queued pending expectation.
                 }
             }
 
@@ -2272,11 +2831,16 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             round = thread.Hops;
             maxHops = thread.MaxHops;
             threadTitle = thread.Title;
-            recipientId = ResolveReplyRecipientLocked(thread, responderItemId);
+            recipientId = !string.IsNullOrWhiteSpace(settledRecipientId)
+                && !string.Equals(settledRecipientId, responderItemId, StringComparison.Ordinal)
+                && thread.ParticipantItemIds.Contains(settledRecipientId, StringComparer.Ordinal)
+                    ? settledRecipientId
+                    : ResolveReplyRecipientLocked(thread, responderItemId);
 
+            messageId = _ledger.NextId("msg");
             _ledger.AppendMessage(thread, new CollabMessageRecord
             {
-                MessageId = _ledger.NextId("msg"),
+                MessageId = messageId,
                 ThreadId = threadId,
                 FromItemId = responderItemId,
                 FromLabel = responderLabel,
@@ -2286,18 +2850,55 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 Round = round,
                 Text = TruncateBody(message, _policy.MaxReplyChars),
                 Status = status,
+                Outcome = recordOutcome,
+                Summary = recordSummary,
+                Artifacts = [.. recordArtifacts],
+                ModifiedFiles = [.. recordModifiedFiles],
+                DeliveryId = settledDeliveryId,
+                ExitReason = exitReason,
             });
             replySeq = thread.UpdatedSeq;
 
-            foreach (var task in _ledger.Tasks.Values)
+            // A reply answers one delivery. Only that delivery's task, or a thread-only follow-up from the same
+            // caller, may change; a pure conversation or another participant's request must leave tasks alone.
+            var taskOwnerItemId = settledCallerItemId;
+            if (!pureConversation)
             {
-                if (task.ThreadId == threadId && task.TargetItemId == responderItemId && !task.IsFinished)
+                foreach (var task in _ledger.Tasks.Values)
                 {
-                    _ledger.SetTaskStatus(
-                        task,
-                        status == "blocked" ? CollabTaskStatus.Failed : CollabTaskStatus.Completed,
-                        isImplicitFallback ? "Turn ended (reported automatically)" : status == "agreed" ? "Agreed & completed" : "Replied to parent",
-                        TruncateBody(message, _policy.MaxReplyChars));
+                    if (task.ThreadId != threadId || task.TargetItemId != responderItemId || task.IsFinished) continue;
+                    if (!string.IsNullOrWhiteSpace(settledTaskId))
+                    {
+                        if (!string.Equals(task.TaskId, settledTaskId, StringComparison.Ordinal)) continue;
+                    }
+                    else if (string.IsNullOrWhiteSpace(taskOwnerItemId)
+                        || !string.Equals(task.CallerItemId, taskOwnerItemId, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    if (recordOutcome is CollabResults.NeedsInput or CollabResults.Continue)
+                    {
+                        task.LatestActivity = recordOutcome == CollabResults.NeedsInput
+                            ? "Waiting for caller input"
+                            : "Continuing";
+                        task.ResultSummary = recordSummary;
+                    }
+                    else
+                    {
+                        _ledger.SetTaskStatus(
+                            task,
+                            status == "blocked" ? CollabTaskStatus.Failed : CollabTaskStatus.Completed,
+                            isImplicitFallback ? "Turn ended (reported automatically)" : status == "agreed" ? "Agreed & completed" : "Blocked",
+                            recordSummary);
+                    }
+                    task.Outcome = recordOutcome;
+                    task.ExitReason = exitReason;
+                    task.ReportedSummary = recordSummary;
+                    task.ResultDeliveryId = settledDeliveryId;
+                    task.Artifacts = [.. recordArtifacts];
+                    task.ModifiedFiles = [.. recordModifiedFiles];
+                    _ledger.Touch(task);
                     matchingTasks.Add((task.TaskId, task.UpdatedSeq));
                 }
             }
@@ -2309,6 +2910,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 var taskIds = matchingTasks.Select(m => m.TaskId).ToList();
                 callerActivelyAwaiting = _ledger.Waiters.Any(w =>
                     !w.IsCancelled && w.CallerItemId == recipientId && w.Matches(threadId, taskIds));
+                // An inline answer reaches the waiter just as a wakeup prompt does: stop showing the question as open.
+                if (callerActivelyAwaiting && !pureConversation)
+                {
+                    MarkNeedsInputAnsweredLocked(threadId, recipientId, responderItemId, expectsResponse);
+                }
             }
         }
         FlushReadyDeferredTurns();
@@ -2322,13 +2928,13 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         _ledger.SignalWaiters(threadId, settledTaskIds);
         RaiseChangedForItems(CollabChangeKind.Topology, responderItemId, recipientId);
 
-        var outcome = ReplyDeliveryOutcome.Skipped;
+        var deliveryOutcome = ReplyDeliveryOutcome.Skipped;
         string? deliveryError = null;
         if (recipientId is not null)
         {
             if (callerActivelyAwaiting)
             {
-                outcome = ReplyDeliveryOutcome.DeliveredViaAwait;
+                deliveryOutcome = ReplyDeliveryOutcome.DeliveredViaAwait;
             }
             else if (_policy.WakeCallerOnReply)
             {
@@ -2351,21 +2957,43 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     expectReply: shouldExpectFollowUp,
                     callerItemId: responderItemId,
                     wakeup: queuedWakeup,
-                    reopenCompletedTask: false,
+                    reopenCompletedTask: shouldExpectFollowUp,
                     ct: ct).ConfigureAwait(false);
                 if (delivered)
                 {
-                    outcome = ReplyDeliveryOutcome.Delivered;
+                    deliveryOutcome = ReplyDeliveryOutcome.Delivered;
+                    lock (_ledger.Gate)
+                    {
+                        if (!pureConversation)
+                        {
+                            MarkNeedsInputAnsweredLocked(threadId, recipientId, responderItemId, expectsResponse);
+                        }
+                    }
+                    _ledger.SignalWaiters();
+                    RaiseChangedForItems(CollabChangeKind.Topology, responderItemId, recipientId);
                 }
                 else
                 {
-                    outcome = ReplyDeliveryOutcome.Failed;
+                    deliveryOutcome = ReplyDeliveryOutcome.Failed;
                     deliveryError = "wakeup_not_accepted";
                 }
             }
         }
 
-        return (true, round, recipientId, outcome, deliveryError, null);
+        return new ReplyRecord(
+            true,
+            null,
+            round,
+            recipientId,
+            deliveryOutcome,
+            deliveryError,
+            messageId,
+            settledDeliveryId,
+            recordOutcome,
+            recordSummary,
+            recordArtifacts,
+            recordModifiedFiles,
+            exitReason);
     }
 
     public void NotifyTurnCompleted(string itemId, string? finalAssistantText) =>
@@ -2433,6 +3061,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 status: _policy.ImplicitReplyStatus,
                 isImplicitFallback: true,
                 explicitDeliveryId: pending.DeliveryId,
+                linkedCallerItemId: pending.CallerItemId,
+                linkedTaskId: pending.TaskId,
                 ct: CancellationToken.None));
             return;
         }
@@ -2480,12 +3110,13 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         string callerItemId,
         QueuedWakeup? wakeup,
         bool reopenCompletedTask,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? reservedDeliveryId = null)
     {
         if (_index.FindItem(targetItemId) is not { } targetItem || _index.FindProjectOf(targetItemId) is not { } targetProject) return false;
         if (await _sessions.EnsureAsync(targetProject, targetItem, ct).ConfigureAwait(false) is not { } bridge) return false;
 
-        var deliveryId = wakeup?.DeliveryId ?? _ledger.NextId("dlv");
+        var deliveryId = wakeup?.DeliveryId ?? reservedDeliveryId ?? _ledger.NextId("dlv");
         var lifetime = _deliveryTracker.GetOrCreateLifetime(bridge);
         if (!_deliveryTracker.TryBeginDelivery(lifetime, targetItemId, deliveryId, ct, out var capturedGen, out var inFlight)
             || inFlight is null)
@@ -2788,7 +3419,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var title = request.Title?.Trim();
         if (string.IsNullOrWhiteSpace(title)) title = $"{definition.Name} · {TruncateTitle(goal, 28)}";
         var callerLabel = FormatCallerLabel(callerItem);
-        var prompt = CollabEnvelope.Delegation(taskId, threadId, callerLabel, goal, request.ContextFiles, fromDevice: LocalDeviceName);
+        var prompt = CollabEnvelope.Delegation(taskId, threadId, callerLabel, goal, request.ContextFiles, fromDevice: LocalDeviceName, deliveryId: initialDeliveryId);
 
         ItemMessage created;
         try
@@ -2939,6 +3570,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             ["host"] = hostName,
             ["working_directory"] = project.Path,
             ["status"] = followed ? "running" : "failed",
+            // The host cannot enforce confinement over the wire; this is a best-effort remote delegation.
+            ["isolation_enforced"] = false,
         };
         if (requestedIsolation is null && _settings.Current.Agents.Collab.DefaultIsolation != CollabIsolationMode.Shared)
         {
@@ -3842,6 +4475,568 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         "terminal" or "cli" => AgentSurface.Terminal,
         _ => null,
     };
+
+    /// <summary>
+    /// Checks the final configuration directory an explicit account selection would launch with on the resolved
+    /// surface. The launch builders apply the account environment first, then feature, profile and per-tab overrides;
+    /// the ACP builder applies the definition's ACP environment last. Only the last value of the account variable
+    /// decides the directory. Values are resolved against the child working directory and keys follow the platform's
+    /// environment comparison. An empty result means the requested account is the effective identity.
+    /// </summary>
+    private string? ColdLaunchAccountConflict(
+        AgentDefinition definition,
+        AgentProfile profile,
+        AgentAccountRecord account,
+        AgentLaunchOptions? launch,
+        Project project,
+        AgentSurface surface,
+        string workingDirectory,
+        bool relativeWorkingDirectoryKnown,
+        IReadOnlyDictionary<string, string>? inheritedEnvironment)
+    {
+        if (definition.Accounts is not { Mode: AccountModes.EnvDir, Env: { Length: > 0 } envName }
+            || string.IsNullOrWhiteSpace(account.Directory))
+        {
+            return null;
+        }
+
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var resolved = _accounts!.Describe(definition, profile, project, launch);
+        string? effective = null;
+        var protectedKey = false;
+        var homeEnvironment = new Dictionary<string, string>(comparer);
+
+        void ApplyHome(IReadOnlyDictionary<string, string>? environment)
+        {
+            if (environment is null)
+            {
+                return;
+            }
+            foreach (var name in new[] { "HOME", "USERPROFILE" })
+            {
+                if (TryGetPlatformEnvironment(environment, name, comparer, out var value))
+                {
+                    homeEnvironment[name] = value;
+                }
+            }
+        }
+
+        void Apply(IReadOnlyDictionary<string, string>? environment)
+        {
+            if (environment is not null && TryGetPlatformEnvironment(environment, envName, comparer, out var value))
+            {
+                effective = value;
+                protectedKey = true;
+            }
+        }
+
+        // The ACP resolver and the terminal planner both start from the inherited login/shell environment; it is not
+        // a protected layer, so an account-isolation unset removes it unless a later layer sets the variable.
+        ApplyHome(inheritedEnvironment);
+        if (inheritedEnvironment is not null
+            && TryGetPlatformEnvironment(inheritedEnvironment, envName, comparer, out var inheritedValue))
+        {
+            effective = inheritedValue;
+        }
+        ApplyHome(definition.Capabilities.BaseEnv);
+        Apply(definition.Capabilities.BaseEnv);
+        ApplyHome(resolved.Environment);
+        Apply(resolved.Environment);
+        var accountKeyUnset = resolved.UnsetEnvironment?.Any(name => comparer.Equals(name, envName)) == true;
+
+        if (surface == AgentSurface.Terminal)
+        {
+            var permissionEnvironment = TerminalPermissionEnvironment(definition, profile, launch);
+            ApplyHome(permissionEnvironment);
+            Apply(permissionEnvironment);
+        }
+        ApplyHome(FeatureEnvironment(definition.Capabilities.Features, profile, "HOME", comparer));
+        ApplyHome(FeatureEnvironment(definition.Capabilities.Features, profile, "USERPROFILE", comparer));
+        Apply(FeatureEnvironment(definition.Capabilities.Features, profile, envName, comparer));
+        ApplyHome(profile.Env);
+        Apply(profile.Env);
+        ApplyHome(launch?.Env);
+        Apply(launch?.Env);
+        if (surface == AgentSurface.Gui)
+        {
+            ApplyHome(definition.Acp?.Env);
+            Apply(definition.Acp?.Env);
+        }
+
+        if (account.IsDefaultOrigin)
+        {
+            // An explicit default selection keeps CLAUDE_CONFIG_DIR absent; what remains is the home directory the
+            // child will read ~/.claude.json from. A profile/launch HOME override selects a different account identity.
+            var expectedHome = AgentLaunchEnvironment.HomeOfDirectory(account.Directory);
+            var effectiveHome = AgentLaunchEnvironment.EffectiveHome(homeEnvironment);
+            if (expectedHome is not null
+                && (effectiveHome is null || !LaunchPathIdentity.Same(effectiveHome, expectedHome, workingDirectory)))
+            {
+                return $"The launch configures a different home directory than the default account's authentication home; account '{account.Id}' cannot be guaranteed. Clear the HOME/USERPROFILE override or select the matching account.";
+            }
+            return null;
+        }
+
+        // The ACP resolver strips account-isolation unsets after all overrides; the terminal compiler keeps a
+        // variable that any layer already set.
+        if (accountKeyUnset && !protectedKey)
+        {
+            effective = null;
+        }
+
+        if (effective is null)
+        {
+            return $"The launch for account '{account.Id}' would leave '{envName}' unset; the requested account cannot be guaranteed. Clear the launch override or select the matching account.";
+        }
+        if (string.IsNullOrWhiteSpace(effective))
+        {
+            return $"The launch would select a blank configuration directory ('{envName}') for account '{account.Id}'; the requested account cannot be guaranteed. Clear the launch override or select the matching account.";
+        }
+        if (!relativeWorkingDirectoryKnown && !Path.IsPathFullyQualified(effective))
+        {
+            return $"The launch would resolve a relative configuration directory ('{envName}') in a worktree that does not exist yet; account '{account.Id}' cannot be guaranteed before creation. Use the account's absolute directory or a shared launch.";
+        }
+        if (!LaunchPathIdentity.Same(effective, account.Directory, workingDirectory))
+        {
+            return $"The launch would select a different configuration directory ('{envName}') than account '{account.Id}'; the requested account cannot be guaranteed. Clear the launch override or select the matching account.";
+        }
+        return null;
+    }
+
+    /// <summary>The permission-mode environment the terminal compiler applies before feature and profile values.</summary>
+    private IReadOnlyDictionary<string, string>? TerminalPermissionEnvironment(
+        AgentDefinition definition,
+        AgentProfile profile,
+        AgentLaunchOptions? launch)
+    {
+        var capability = definition.Capabilities.Permission;
+        if (capability is null)
+        {
+            return null;
+        }
+        var wanted = string.IsNullOrEmpty(profile.Permission)
+            ? _settings.Current.Agents.DefaultPermission
+            : profile.Permission;
+        var permission = !string.IsNullOrEmpty(wanted) && capability.Modes.ContainsKey(wanted)
+            ? wanted
+            : capability.Default;
+        if (!string.IsNullOrEmpty(launch?.Permission) && capability.Modes.ContainsKey(launch.Permission))
+        {
+            permission = launch.Permission;
+        }
+        return permission is not null && capability.Modes.TryGetValue(permission, out var spec) ? spec.Env : null;
+    }
+
+    private static IReadOnlyDictionary<string, string>? FeatureEnvironment(
+        IReadOnlyList<AgentFeature> features,
+        AgentProfile profile,
+        string envName,
+        StringComparer comparer)
+    {
+        Dictionary<string, string>? environment = null;
+        foreach (var feature in features)
+        {
+            if (string.IsNullOrEmpty(feature.Env)
+                || !comparer.Equals(feature.Env, envName)
+                || !AgentLaunchEnvironment.TryGetFeatureValue(feature, profile, out var value))
+            {
+                continue;
+            }
+            (environment ??= new(StringComparer.Ordinal))[feature.Env] = value;
+        }
+        return environment;
+    }
+
+    private static bool TryGetPlatformEnvironment(
+        IReadOnlyDictionary<string, string> environment,
+        string name,
+        StringComparer comparer,
+        out string value)
+    {
+        if (environment.TryGetValue(name, out value!))
+        {
+            return true;
+        }
+        if (!ReferenceEquals(comparer, StringComparer.Ordinal))
+        {
+            foreach (var (key, candidate) in environment)
+            {
+                if (comparer.Equals(key, name))
+                {
+                    value = candidate;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private string? EffectiveAccountId(
+        AgentDefinition definition,
+        AgentProfile profile,
+        Project project,
+        AgentLaunchOptions? launch)
+    {
+        if (_backends is not null)
+        {
+            return _backends.ResolveEffectiveAccountId(definition, profile, project, launch);
+        }
+        if (AgentBackendRefs.TryParseAccount(launch?.BackendRef, out var backendAccount)
+            && (_accounts?.GetAccounts(definition).Any(a => string.Equals(a.Id, backendAccount, StringComparison.OrdinalIgnoreCase)) ?? false))
+        {
+            return backendAccount;
+        }
+        return launch?.AccountId;
+    }
+
+    private static bool AccountIdsEqual(string? effective, string requested) =>
+        string.Equals(effective, requested, StringComparison.OrdinalIgnoreCase);
+
+    private static string BackendAccountConflict(string requested, string? effective) =>
+        effective is null
+            ? $"The saved launch backend selects a provider or tunnel, not account '{requested}'; the requested account cannot be guaranteed. Select the matching backend or a new session."
+            : $"The saved launch backend selects account '{effective}', not '{requested}'; the requested account cannot be guaranteed. Select the matching account or a new session.";
+
+    private static AgentLaunchOptions WithAccountId(AgentLaunchOptions? source, string? accountId) => new()
+    {
+        Model = source?.Model,
+        Effort = source?.Effort,
+        Fast = source?.Fast,
+        Permission = source?.Permission,
+        AccountId = accountId,
+        BackendRef = source?.BackendRef,
+        Surface = source?.Surface,
+        Prompt = source?.Prompt,
+        CollabThreadId = source?.CollabThreadId,
+        CollabTaskId = source?.CollabTaskId,
+        CollabDeliveryId = source?.CollabDeliveryId,
+        Resume = source?.Resume ?? false,
+        SessionId = source?.SessionId,
+        Env = source?.Env,
+        TunnelProvider = source?.TunnelProvider,
+        TunnelLoopbackBaseUrl = source?.TunnelLoopbackBaseUrl,
+    };
+
+    private string? CachedGuiWorkingDirectory(ProjectItem item)
+    {
+        var registry = _tabRegistryFactory?.Invoke();
+        if (registry is null)
+        {
+            return null;
+        }
+        foreach (var model in registry.GetOpenAgentGuis())
+        {
+            if (string.Equals(model.Item.Id, item.Id, StringComparison.Ordinal))
+            {
+                return model.WorkingDirectory;
+            }
+        }
+        return null;
+    }
+
+    private async Task<IReadOnlyDictionary<string, string>?> InheritedLaunchEnvironmentAsync(
+        AgentSurface surface,
+        CancellationToken cancellationToken)
+    {
+        if (surface == AgentSurface.Gui && _acpLaunchResolver is not null)
+        {
+            return await _acpLaunchResolver.GetLoginEnvironmentAsync(cancellationToken).ConfigureAwait(false);
+        }
+        if (surface == AgentSurface.Terminal && _terminalEnvironment is not null)
+        {
+            return _terminalEnvironment.Build();
+        }
+        return null;
+    }
+
+    private string? StoppedTerminalBridgeConflict(Project project, ProjectItem item, AgentDefinition definition)
+    {
+        // The terminal bridge setting is local to this computer. A session on another host is delivered by that
+        // host's own bridge, so this setting must not reject direct reuse of it.
+        if (ProjectLocation.IsOnRemoteHost(project))
+        {
+            return null;
+        }
+        if (_settings.Current.Agents.Collab.EnableTerminalBridge)
+        {
+            return null;
+        }
+        var surface = Workspace.AgentTabSurface.Resolve(
+            project,
+            item,
+            definition,
+            CanUseSandboxGui(project, item));
+        if (surface != AgentSurface.Terminal || IsSessionRunning(item))
+        {
+            return null;
+        }
+        return $"Agent '{definition.Name}' resolves to Terminal mode, but Terminal CLI collaboration bridge is disabled in settings.";
+    }
+
+    private bool CanUseSandboxGui(Project project, ProjectItem item) =>
+        CanUseSandboxGui(project, item.WorkspaceId);
+
+    private bool CanUseSandboxGui(Project project, string? workspaceId)
+    {
+        if (_sandboxes is null)
+        {
+            return true;
+        }
+        var workspace = !string.IsNullOrEmpty(workspaceId)
+            ? project.Workspaces.FirstOrDefault(w => w.Id == workspaceId)
+            : null;
+        return !_sandboxes.IsSandboxed(project, workspace) || _sandboxes.SupportsAcpStdio(project, workspace);
+    }
+
+    /// <summary>
+    /// Verifies that an existing target's actual surface, backend and config directory match the account a receipt
+    /// would name. Shared by direct routing and named deduplication so both re-check the child they touch.
+    /// </summary>
+    private async Task<string?> ValidateExistingTargetAccountAsync(
+        ProjectItem item,
+        AgentAccountRecord requested,
+        CancellationToken cancellationToken)
+    {
+        if (item.AgentId is not { } agentId || _catalog.Find(agentId) is not { } definition)
+        {
+            return "Account selection is unavailable for this existing session.";
+        }
+        var currentAccountId = item.Launch?.AccountId;
+        if (string.IsNullOrWhiteSpace(currentAccountId))
+        {
+            // A null launch account is the user's default, but it does not record which account that was.
+            return $"Session '{item.Id}' started without an explicit account; its running identity cannot be verified. Delegate a new session to select an account.";
+        }
+        if (!string.Equals(currentAccountId, requested.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"This session already uses account '{currentAccountId}'; a running session keeps its identity. Delegate a new session to use '{requested.Id}'.";
+        }
+        var project = _index.FindProjectOf(item.Id);
+        if (project is null)
+        {
+            return "Session project could not be resolved.";
+        }
+        var profile = _settings.Current.Agents.ProfileOf(definition.Id);
+        if (!IsSessionRunning(item))
+        {
+            var effectiveAccountId = EffectiveAccountId(definition, profile, project, item.Launch);
+            if (!AccountIdsEqual(effectiveAccountId, requested.Id))
+            {
+                return BackendAccountConflict(requested.Id, effectiveAccountId);
+            }
+            var surface = Workspace.AgentTabSurface.Resolve(
+                project,
+                item,
+                definition,
+                CanUseSandboxGui(project, item));
+            var workingDirectory = surface == AgentSurface.Gui
+                ? CachedGuiWorkingDirectory(item)
+                    ?? AgentLaunchPaths.EffectiveWorkingDirectory(project, item)
+                : AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
+            var inheritedEnvironment = requested.IsDefaultOrigin
+                ? await InheritedLaunchEnvironmentAsync(surface, cancellationToken).ConfigureAwait(false)
+                : null;
+            var conflict = ColdLaunchAccountConflict(
+                definition,
+                profile,
+                requested,
+                WithAccountId(item.Launch, effectiveAccountId),
+                project,
+                surface,
+                workingDirectory,
+                relativeWorkingDirectoryKnown: true,
+                inheritedEnvironment);
+            if (conflict is not null)
+            {
+                return conflict;
+            }
+            if (definition.Accounts is { Mode: AccountModes.GlobalKeyring })
+            {
+                var active = _accounts!.GetActiveGlobalAccountId(definition.Id);
+                if (!string.Equals(active, requested.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    return $"Session '{item.Id}' is stopped with saved account '{requested.Id}', but the active machine-wide keychain account for '{definition.Name}' is '{active ?? "none"}'. Switch it in Settings before waking this session.";
+                }
+            }
+            return null;
+        }
+        if (definition.Accounts is null)
+        {
+            return null;
+        }
+        // GlobalKeyring sessions carry account identity and backend in their evidence too: a running child launched
+        // through a managed provider or tunnel must not be accepted as the requested keychain account.
+        var envName = definition.Accounts is { Mode: AccountModes.EnvDir, Env: { Length: > 0 } variable }
+            ? variable
+            : null;
+        return WarmLaunchAccountConflict(item, requested, envName);
+    }
+
+    private string? WarmLaunchAccountConflict(ProjectItem item, AgentAccountRecord account, string? envName)
+    {
+        var evidence = LaunchedEvidence(item, envName ?? account.Directory ?? "");
+        if (evidence is null)
+        {
+            return $"Session '{item.Id}' is running, but its launch evidence is unavailable; account '{account.Id}' cannot be verified. Delegate a new session to use that account.";
+        }
+        var evidenceAccountId = evidence.AccountId;
+        if (!string.IsNullOrWhiteSpace(evidence.BackendRef)
+            && !AgentBackendRefs.TryParseAccount(evidence.BackendRef, out _))
+        {
+            return $"Session '{item.Id}' was launched through a non-account backend; account '{account.Id}' cannot be verified. Delegate a new session to use that account.";
+        }
+        if (evidenceAccountId is null && AgentBackendRefs.TryParseAccount(evidence.BackendRef, out var backendAccount))
+        {
+            evidenceAccountId = backendAccount;
+        }
+        if (!string.IsNullOrWhiteSpace(evidenceAccountId)
+            && !string.Equals(evidenceAccountId, account.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            return BackendAccountConflict(account.Id, evidenceAccountId);
+        }
+        if (envName is null && string.IsNullOrWhiteSpace(evidenceAccountId) && string.IsNullOrWhiteSpace(evidence.BackendRef))
+        {
+            return $"Session '{item.Id}' is running without a recorded account identity; account '{account.Id}' cannot be verified. Delegate a new session to use that account.";
+        }
+        if (envName is not null && account.IsDefaultOrigin)
+        {
+            var expectedHome = AgentLaunchEnvironment.HomeOfDirectory(account.Directory);
+            if (evidence.AccountEnvironmentPresent)
+            {
+                return $"Session '{item.Id}' is running with '{envName}' set, which redirects Claude's default authentication file; account '{account.Id}' cannot be verified. Delegate a new session to use that account.";
+            }
+            if (string.IsNullOrWhiteSpace(evidence.Home)
+                || (expectedHome is not null && !LaunchPathIdentity.Same(
+                    evidence.Home,
+                    expectedHome,
+                    evidence.WorkingDirectory ?? Environment.CurrentDirectory)))
+            {
+                return $"Session '{item.Id}' is running with a home directory that does not belong to default account '{account.Id}'; the running account cannot be verified. Delegate a new session to use that account.";
+            }
+        }
+        if (envName is null || string.IsNullOrWhiteSpace(account.Directory))
+        {
+            return null;
+        }
+        if (string.IsNullOrWhiteSpace(evidence.AccountDirectory))
+        {
+            return evidence.AccountDirectory is null
+                ? $"Session '{item.Id}' was launched with a different configuration directory than account '{account.Id}'; the running account cannot be verified. Delegate a new session to use that account."
+                : $"Session '{item.Id}' was launched with a blank configuration directory; account '{account.Id}' cannot be verified. Delegate a new session to use that account.";
+        }
+        if (string.IsNullOrWhiteSpace(evidence.WorkingDirectory) && !Path.IsPathFullyQualified(evidence.AccountDirectory))
+        {
+            return $"Session '{item.Id}' was launched with a relative configuration directory and no recorded working directory; account '{account.Id}' cannot be verified. Delegate a new session to use that account.";
+        }
+        if (!LaunchPathIdentity.Same(
+                evidence.AccountDirectory,
+                account.Directory,
+                evidence.WorkingDirectory ?? Environment.CurrentDirectory))
+        {
+            return $"Session '{item.Id}' was launched with a different configuration directory than account '{account.Id}'; the running account cannot be verified. Delegate a new session to use that account.";
+        }
+        return null;
+    }
+
+    private sealed record LaunchEvidence(
+        string? AccountDirectory,
+        string? WorkingDirectory,
+        string? AccountId,
+        string? BackendRef,
+        string? Home,
+        bool AccountEnvironmentPresent);
+
+    private LaunchEvidence? LaunchedEvidence(ProjectItem item, string envName)
+    {
+        // A live terminal owns the spec of its actual process, so it wins when the app also has a bus entry for the
+        // item. Otherwise a connected GUI bridge carries the plan it started with.
+        var terminal = _terminalSessions?.Find(item.Id);
+        if (terminal is { IsRunning: true })
+        {
+            var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+            var configured = TryGetPlatformEnvironment(terminal.Spec.Environment, envName, comparer, out var configuredValue);
+            var directory = terminal.Spec.AccountDirectory
+                ?? (configured ? configuredValue : null);
+            return new LaunchEvidence(
+                directory,
+                terminal.Spec.WorkingDirectory,
+                terminal.Spec.AccountId,
+                terminal.Spec.BackendRef,
+                AgentLaunchEnvironment.EffectiveHome(terminal.Spec.Environment),
+                configured);
+        }
+        if (_sessions.Find(item.Id) is not { IsConnected: true } bridge)
+        {
+            return null;
+        }
+        // One snapshot, so all the facts always describe the same connection/generation.
+        var snapshot = bridge.LaunchedEvidence;
+        return snapshot is not null
+            ? new LaunchEvidence(
+                snapshot.AccountDirectory,
+                snapshot.WorkingDirectory,
+                snapshot.AccountId,
+                snapshot.BackendRef,
+                snapshot.Home,
+                snapshot.AccountEnvironmentPresent)
+            : new LaunchEvidence(
+                bridge.LaunchedAccountDirectory,
+                bridge.LaunchedWorkingDirectory,
+                bridge.LaunchedAccountId,
+                bridge.LaunchedBackendRef,
+                null,
+                false);
+    }
+
+    /// <summary>
+    /// A GUI bridge that is not connected and a terminal without a live connection are both stopped for the purpose
+    /// of warming an existing tab; only a live session keeps its already-recorded identity without a new launch.
+    /// </summary>
+    private bool IsSessionRunning(ProjectItem item)
+    {
+        if (_sessions.Find(item.Id) is { IsConnected: true })
+        {
+            return true;
+        }
+        return _terminalSessions?.Find(item.Id)?.IsRunning == true;
+    }
+
+    /// <summary>
+    /// Resolves a requested account id through the agent catalog and account service. Only non-secret metadata is used;
+    /// a running session keeps the identity it started with.
+    /// </summary>
+    private (AgentAccountRecord? Account, string? Error) ResolveDelegationAccount(
+        AgentDefinition definition,
+        string? requestedId,
+        string? currentAccountId = null)
+    {
+        if (string.IsNullOrWhiteSpace(requestedId)) return (null, null);
+        if (definition.Accounts is null)
+        {
+            return (null, $"Agent '{definition.Name}' does not support account selection.");
+        }
+        if (_accounts is null)
+        {
+            return (null, "Account selection is unavailable on this computer.");
+        }
+
+        var available = _accounts.GetAccounts(definition);
+        if (available.Count == 0)
+        {
+            return (null, $"Agent '{definition.Id}' has no configured accounts to select.");
+        }
+        var account = available.FirstOrDefault(a => string.Equals(a.Id, requestedId.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (account is null)
+        {
+            return (null, $"Unknown account '{requestedId}' for agent '{definition.Id}'. Known account ids: {string.Join(", ", available.Select(a => a.Id))}.");
+        }
+        if (!string.IsNullOrWhiteSpace(currentAccountId)
+            && !string.Equals(currentAccountId, account.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            return (null, $"This session already uses account '{currentAccountId}'; a running session keeps its identity. Delegate a new session to use '{account.Id}'.");
+        }
+        return (account, null);
+    }
 
     private static string TruncateTitle(string text, int max = 32)
     {

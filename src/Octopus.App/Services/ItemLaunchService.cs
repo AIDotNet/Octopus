@@ -170,6 +170,10 @@ public sealed class ItemLaunchService(
         IReadOnlyDictionary<string, string>? backendEnv = null;
         IReadOnlyList<string>? unsetEnv = null;
         string? modelPrefix = null;
+        string? resolvedAccountId = null;
+        string? resolvedBackendRef = null;
+        string? resolvedAccountDirectory = null;
+        AgentAccountRecord? resolvedAccountRecord = null;
         IReadOnlyList<string>? backendArgs = null;
         if (item.Launch?.TunnelProvider is { } tunnelSpec
             && !string.IsNullOrWhiteSpace(item.Launch.TunnelLoopbackBaseUrl)
@@ -180,6 +184,7 @@ public sealed class ItemLaunchService(
             backendEnv = materialized.Environment;
             unsetEnv = materialized.UnsetEnvironment;
             modelPrefix = materialized.ModelPrefix;
+            resolvedBackendRef = AgentBackendRefs.Tunnel(tunnelSpec.GrantToken);
             backendArgs = materialized.ExtraArgs;
         }
         else if (backends is not null)
@@ -188,6 +193,10 @@ public sealed class ItemLaunchService(
             backendEnv = resolved.Environment;
             unsetEnv = resolved.UnsetEnvironment;
             modelPrefix = resolved.ModelPrefix;
+            resolvedAccountId = resolved.Account?.Id;
+            resolvedBackendRef = resolved.BackendRef;
+            resolvedAccountDirectory = resolved.Account?.Directory;
+            resolvedAccountRecord = resolved.Account;
             backendArgs = resolved.ExtraArgs;
         }
         else if (accounts is not null)
@@ -195,6 +204,40 @@ public sealed class ItemLaunchService(
             var resolvedAccount = accounts.Resolve(definition, profile, project, launch);
             backendEnv = resolvedAccount.Environment;
             unsetEnv = resolvedAccount.UnsetEnvironment;
+            resolvedAccountId = resolvedAccount.Account?.Id;
+            resolvedAccountDirectory = resolvedAccount.Account?.Directory;
+            resolvedAccountRecord = resolvedAccount.Account;
+            if (resolvedAccount.Account is { } account)
+            {
+                resolvedBackendRef = AgentBackendRefs.Account(account.Id);
+            }
+        }
+        IReadOnlyDictionary<string, string>? forceEnvironmentValues = null;
+        string? defaultAccountEnvironment = null;
+        string? defaultAccountDirectory = null;
+        if (!string.IsNullOrWhiteSpace(launch.AccountId)
+            && definition.Accounts is { Mode: AccountModes.EnvDir, Env: { Length: > 0 } accountEnvName }
+            && !string.IsNullOrWhiteSpace(resolvedAccountDirectory)
+            && !(backendEnv?.ContainsKey(accountEnvName) ?? false))
+        {
+            if (resolvedAccountRecord?.IsDefaultOrigin == true)
+            {
+                // Claude reads ~/.claude.json only while CLAUDE_CONFIG_DIR is unset. The terminal planner keeps it
+                // unset after startup files run (or protects an inherited matching value) and records the directory
+                // the process will actually use, so a warm retry can still verify the default account.
+                defaultAccountEnvironment = accountEnvName;
+                defaultAccountDirectory = resolvedAccountDirectory;
+            }
+            else if (!(unsetEnv?.Contains(accountEnvName, StringComparer.Ordinal) ?? false))
+            {
+                // The sole-default account service leaves the variable to the shell. An explicit managed account
+                // still needs the intended directory after startup files run; keep it out of the process environment
+                // and export it later.
+                forceEnvironmentValues = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    [accountEnvName] = resolvedAccountDirectory,
+                };
+            }
         }
         var request = new AgentCompileRequest(
             definition,
@@ -206,7 +249,10 @@ public sealed class ItemLaunchService(
             AccountEnvironment: backendEnv,
             UnsetEnvironment: unsetEnv,
             ModelPrefix: modelPrefix,
-            BackendArgs: backendArgs);
+            ForceEnvironmentValues: forceEnvironmentValues,
+            BackendArgs: backendArgs,
+            DefaultAccountEnvironment: defaultAccountEnvironment,
+            DefaultAccountDirectory: defaultAccountDirectory);
         var command = compiler.Compile(request);
         if (sandboxProfile is not null)
         {
@@ -230,7 +276,9 @@ public sealed class ItemLaunchService(
                 containerShell,
                 containerArgs,
                 sandboxProfile.MountPolicy.ContainerWorkdir,
-                containerEnv));
+                containerEnv,
+                resolvedAccountId,
+                resolvedBackendRef));
         }
         // The signal channel (design/plugins/11-补充能力.md §1): status line, hooks and notify reach Octopus through
         // the forwarder. Nothing of the user's own configuration is changed; without a hub or forwarder the agent
@@ -311,7 +359,11 @@ public sealed class ItemLaunchService(
                     command = command with { Arguments = mergedArguments };
                 }
             }
-            var spec = planner.PlanAgent(UseSystemProxy(command, current.Agents.UseSystemProxy), cwd, current.Terminal.Shell);
+            var spec = planner.PlanAgent(UseSystemProxy(command, current.Agents.UseSystemProxy), cwd, current.Terminal.Shell) with
+            {
+                AccountId = resolvedAccountId,
+                BackendRef = resolvedBackendRef,
+            };
             return new TerminalLaunch(spec, useLease ? collab?.Lease : null);
         }
         catch
@@ -324,16 +376,8 @@ public sealed class ItemLaunchService(
         }
     }
 
-    private static string EffectiveWorkingDirectory(Project project, ProjectItem item)
-    {
-        var cwd = string.IsNullOrWhiteSpace(item.WorkingDirectory) ? project.Path : item.WorkingDirectory;
-        // A deleted worktree directory falls back to the project root so restored tabs still open cleanly.
-        if (ProjectLocation.IsOnThisComputer(project) && !Directory.Exists(cwd) && Directory.Exists(project.Path))
-        {
-            return project.Path;
-        }
-        return cwd;
-    }
+    private static string EffectiveWorkingDirectory(Project project, ProjectItem item) =>
+        AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
 
     private static bool HasUsableSessionId(ProjectItem item, AgentDefinition definition) =>
         !string.IsNullOrWhiteSpace(item.Launch?.SessionId) && definition.Capabilities.Resume?.ById is { Count: > 0 };

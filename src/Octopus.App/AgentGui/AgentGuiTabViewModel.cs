@@ -321,6 +321,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private readonly IItemActivityService? _activity;
     private readonly IAgentAccountService? _accounts;
     private readonly Octopus.Agents.Providers.IAgentBackendResolver? _backends;
+    private LaunchedSessionEvidence? _launchedEvidence;
     private readonly Func<IWorkspaceCommands?>? _workspaceCommands;
     private readonly ISubagentService? _subagents;
     private readonly IModelDiscovery? _modelDiscovery;
@@ -497,8 +498,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             onConfigSelectChanged: ApplyConfigSelectAsync,
             onConfigBoolChanged: ApplyConfigBoolAsync);
 
-        var preferredCwd = !string.IsNullOrWhiteSpace(item.WorkingDirectory) ? item.WorkingDirectory! : project.Path;
-        WorkingDirectory = Directory.Exists(preferredCwd) || !Directory.Exists(project.Path) ? preferredCwd : project.Path;
+        WorkingDirectory = AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
         WorkingDirectoryName = Path.GetFileName(WorkingDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         if (string.IsNullOrEmpty(WorkingDirectoryName)) WorkingDirectoryName = WorkingDirectory;
 
@@ -636,9 +636,19 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     string ICollabSessionBridge.DisplayTitle => _item.DisplayTitle;
     bool ICollabSessionBridge.IsConnected => _session?.IsConnected == true;
     string? ICollabSessionBridge.CurrentStatusDetail => StatusDetail;
+    string? ICollabSessionBridge.LaunchedAccountDirectory => ReadLaunchedEvidence()?.AccountDirectory;
+    string? ICollabSessionBridge.LaunchedWorkingDirectory => ReadLaunchedEvidence()?.WorkingDirectory;
+    string? ICollabSessionBridge.LaunchedAccountId => ReadLaunchedEvidence()?.AccountId;
+    string? ICollabSessionBridge.LaunchedBackendRef => ReadLaunchedEvidence()?.BackendRef;
+    CollabLaunchEvidence? ICollabSessionBridge.LaunchedEvidence => ReadLaunchedEvidence();
     bool ICollabSessionBridge.TracksActiveTurn => true;
     bool ICollabSessionBridge.HasActiveTurn => Volatile.Read(ref _isTurnActive);
     CollabTurnRef? ICollabSessionBridge.ActiveCollabTurn => Volatile.Read(ref _isTurnActive) ? Volatile.Read(ref _activeCollabTurn) : null;
+    bool ICollabSessionBridge.TracksActiveDelivery => true;
+    string? ICollabSessionBridge.ActiveTurnDeliveryId =>
+        Volatile.Read(ref _isTurnActive) && Volatile.Read(ref _activeCollabTurn) is { } active
+            ? active.DeliveryId
+            : null;
     bool ICollabSessionBridge.SupportsExactDeliveryWithdrawal => true;
 
     void ICollabSessionBridge.NotifyDeferredTurnReady(CollabTurnRef turn) => SetUi(() =>
@@ -1654,6 +1664,28 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _ = ConnectAsync();
     }
 
+    /// <summary>
+    /// The configuration directory the child actually uses. An absent variable for the default account means its
+    /// conventional directory; a variable that is present but blank is reported as blank evidence, never as the
+    /// default directory.
+    /// </summary>
+    private string? CaptureLaunchedAccountDirectory(
+        IReadOnlyDictionary<string, string> environment,
+        AgentAccountRecord? account)
+    {
+        if (_definition.Accounts is not { Mode: AccountModes.EnvDir, Env: { Length: > 0 } envName })
+        {
+            return null;
+        }
+        if (environment.TryGetValue(envName, out var directory))
+        {
+            return directory;
+        }
+        return account?.IsDefaultOrigin == true && !string.IsNullOrWhiteSpace(account.Directory)
+            ? account.Directory
+            : null;
+    }
+
     /// <summary>Starts or reconnects the underlying ACP child session.</summary>
     public async Task ConnectAsync()
     {
@@ -1690,6 +1722,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             IReadOnlyList<string>? unsetEnv = null;
             ModelProviderRecord? resolvedProvider = null;
             string? resolvedModelPrefix = null;
+            string? resolvedAccountId = null;
+            string? resolvedBackendRef = null;
+            AgentAccountRecord? resolvedAccountRecord = null;
             IReadOnlyList<string>? resolvedExtraArgs = null;
             if (_backends is not null)
             {
@@ -1698,6 +1733,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 unsetEnv = resolvedBackend.UnsetEnvironment;
                 resolvedProvider = resolvedBackend.Provider;
                 resolvedModelPrefix = resolvedBackend.ModelPrefix;
+                resolvedAccountId = resolvedBackend.Account?.Id;
+                resolvedBackendRef = resolvedBackend.BackendRef;
+                resolvedAccountRecord = resolvedBackend.Account;
                 resolvedExtraArgs = resolvedBackend.ExtraArgs;
             }
             else if (_accounts is not null && _definition.Accounts is not null)
@@ -1705,7 +1743,22 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 var resolvedAcc = _accounts.Resolve(_definition, profile, _project, _item.Launch);
                 accountEnv = resolvedAcc.Environment;
                 unsetEnv = resolvedAcc.UnsetEnvironment;
+                resolvedAccountId = resolvedAcc.Account?.Id;
+                resolvedAccountRecord = resolvedAcc.Account;
+                if (resolvedAcc.Account is { } resolvedAccount)
+                {
+                    resolvedBackendRef = AgentBackendRefs.Account(resolvedAccount.Id);
+                }
             }
+
+            // An explicit default selection must keep Claude's default auth file in use; inherited or overridden
+            // CLAUDE_CONFIG_DIR is removed after every other environment layer. An ordinary tab or an omitted
+            // selector keeps the user's configured account directory.
+            var defaultAccountEnv = resolvedAccountRecord?.IsDefaultOrigin == true
+                && !string.IsNullOrWhiteSpace(_item.Launch?.AccountId)
+                && _definition.Accounts is { Mode: AccountModes.EnvDir, Env: { Length: > 0 } authEnv }
+                    ? authEnv
+                    : null;
 
             var effectiveInitialModel = !string.IsNullOrWhiteSpace(_desiredModelId)
                 && !string.IsNullOrWhiteSpace(resolvedModelPrefix)
@@ -1752,9 +1805,22 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 launchEnv: mergedLaunchEnv,
                 initialModelId: effectiveInitialModel,
                 initialEffortId: _desiredEffortId,
-                extraArgs: resolvedExtraArgs).ConfigureAwait(false);
+                extraArgs: resolvedExtraArgs,
+                forceUnsetEnvironment: defaultAccountEnv is null ? null : [defaultAccountEnv]).ConfigureAwait(false);
 
             SetUi(() => StatusDetail = null);
+
+            // Evidence is per connection generation: the plan is known before the session is published, so a retry
+            // concurrent with startup reads a coherent account identity instead of a connected session with null
+            // evidence. It is republished only by this successful connect, never by a stale one.
+            var launchedEvidence = new LaunchedSessionEvidence(
+                generation,
+                CaptureLaunchedAccountDirectory(plan.Environment, resolvedAccountRecord),
+                plan.WorkingDirectory,
+                resolvedAccountId,
+                resolvedBackendRef,
+                AgentLaunchEnvironment.EffectiveHome(plan.Environment),
+                defaultAccountEnv is not null && plan.Environment.ContainsKey(defaultAccountEnv));
 
             var additionalDirectories = ResolveAdditionalDirectories();
             var userMcpServers = new Octopus.Agents.Mcp.McpConfigInjector().ResolveForAgent(agentSettings.McpServers, AgentId, WorkingDirectory);
@@ -1808,6 +1874,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     leasesCommitted = true;
                     _sessionEventHandler = createdHandler;
                     _session = session;
+                    _launchedEvidence = launchedEvidence;
                     published = true;
                 }
             }
@@ -1890,6 +1957,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 await CleanupFailedSessionAsync(session, createdHandler).ConfigureAwait(false);
                 return;
             }
+            // Evidence is written once, atomically with the session it belongs to; a later profile edit does not
+            // rewrite what the live child process was actually started with.
 
             // Feed managed provider models immediately into the GUI model picker; otherwise fall back to third-party discovery.
             if (resolvedProvider is not null)
@@ -2098,6 +2167,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 _session = null;
                 _sessionEventHandler = null;
+                _launchedEvidence = null;
             }
         }
         try { await session.DisposeAsync().ConfigureAwait(false); } catch { }
@@ -6537,6 +6607,39 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private sealed record ConnectAttempt(long Generation, CancellationTokenSource Cancellation);
 
+    private sealed record LaunchedSessionEvidence(
+        long Generation,
+        string? AccountDirectory,
+        string? WorkingDirectory,
+        string? AccountId,
+        string? BackendRef,
+        string? Home,
+        bool AccountEnvironmentPresent);
+
+    /// <summary>
+    /// One coherent snapshot of the live connection's launch facts. A reconnect publishes a new generation, so a
+    /// reader never mixes the previous connection's account with the new connection's session.
+    /// </summary>
+    private CollabLaunchEvidence? ReadLaunchedEvidence()
+    {
+        lock (_credentialLeaseGate)
+        {
+            if (_session?.IsConnected != true
+                || _launchedEvidence is not { } evidence
+                || evidence.Generation != Volatile.Read(ref _credentialSessionGeneration))
+            {
+                return null;
+            }
+            return new CollabLaunchEvidence(
+                evidence.AccountDirectory,
+                evidence.WorkingDirectory,
+                evidence.AccountId,
+                evidence.BackendRef,
+                evidence.Home,
+                evidence.AccountEnvironmentPresent);
+        }
+    }
+
     /// <summary>Whether this connect attempt still owns the tab's session generation and cancellation source.</summary>
     private bool IsCurrentConnectLocked(long generation, CancellationTokenSource cancellation) =>
         !_disposed
@@ -6623,6 +6726,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             oldHandler = _sessionEventHandler;
             _session = null;
             _sessionEventHandler = null;
+            _launchedEvidence = null;
         }
 
         collabLease?.Dispose();
@@ -6680,6 +6784,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             oldHandler = _sessionEventHandler;
             _session = null;
             _sessionEventHandler = null;
+            _launchedEvidence = null;
             connectCts = _connectCts;
             _connectCts = null;
             turnCts = _turnCts;
@@ -6730,6 +6835,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             oldHandler = _sessionEventHandler;
             _session = null;
             _sessionEventHandler = null;
+            _launchedEvidence = null;
             connectCts = _connectCts;
             _connectCts = null;
             turnCts = _turnCts;
