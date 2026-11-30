@@ -2476,19 +2476,23 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             // A duplicate may recover a projection lost in the crash window, but it never dispatches a wakeup.
             _ledger.Flush();
-            var state = ReadEventState(reservation.EventId) ?? "recorded";
+            var (state, storedPayload) = ReadEventStateAndPayload(reservation.EventId);
+            var effectiveState = state ?? "recorded";
+            var delivery = DeliveryStateFromEvent(effectiveState, storedPayload ?? reservation.Payload);
+            var duplicateDelivered = delivery is "delivered" or "delivered_via_await";
             var duplicate = new JsonObject
             {
                 ["thread_id"] = reservation.ThreadId,
-                ["round"] = reservation.Round,
+                ["round"] = result.Round,
                 ["status"] = reservation.Status,
                 ["recorded"] = true,
                 ["deduplicated"] = true,
                 ["event_id"] = reservation.EventId,
                 ["seq"] = reservation.Seq,
-                ["delivery"] = DeliveryStateFromEvent(state),
-                ["delivered_to"] = state == "delivered" ? recipient : null,
+                ["delivery"] = delivery,
+                ["delivered_to"] = duplicateDelivered ? recipient : null,
                 ["recipient_session_id"] = recipient,
+                ["wakeup_delivered"] = duplicateDelivered,
                 ["reply_id"] = reservation.MessageId,
                 ["delivery_id"] = reservation.DeliveryId,
                 ["outcome"] = storedOutcome,
@@ -2498,7 +2502,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 ["exit_reason"] = reservation.ExitReason,
                 ["structured_result"] = structuredResult,
             };
-            duplicate["note"] = state switch
+            duplicate["note"] = effectiveState switch
             {
                 "ambiguous" or "dispatching" => "The original report was recorded and a wakeup was in flight when the app stopped; its outcome is unconfirmed and it was not resent. The parent can read the recorded thread state with await_events.",
                 "recorded" => "The original report is recorded but no wakeup was ever dispatched; it was not resent. The parent can read the recorded thread state with await_events.",
@@ -2581,20 +2585,45 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         }
     }
 
-    private string? ReadEventState(string eventId)
+    private (string? State, JsonObject? Payload) ReadEventStateAndPayload(string eventId)
     {
-        lock (_ledger.Gate) { return _ledger.FindEvent(eventId)?.State; }
+        lock (_ledger.Gate)
+        {
+            var found = _ledger.FindEvent(eventId);
+            return found is null ? (null, null) : (found.State, ParseEventPayload(found.Payload));
+        }
     }
 
-    private bool SetDurableEventState(string eventId, string state)
+    private void UpdateDurableEventPayloadLocked(string eventId, Action<JsonObject> mutate)
     {
-        lock (_ledger.Gate) { _ledger.TrySetEventState(eventId, state); }
+        if (_ledger.FindEvent(eventId) is not { } existing) return;
+        var payload = ParseEventPayload(existing.Payload) ?? new JsonObject();
+        mutate(payload);
+        _ledger.TrySetEventState(eventId, existing.State, payload.ToJsonString());
+    }
+
+    private bool SetDurableEventState(string eventId, string state, string? delivery = null)
+    {
+        lock (_ledger.Gate)
+        {
+            string? updatedPayload = null;
+            if (!string.IsNullOrWhiteSpace(delivery) && _ledger.FindEvent(eventId) is { } existing)
+            {
+                var payload = ParseEventPayload(existing.Payload) ?? new JsonObject();
+                payload["delivery"] = delivery;
+                updatedPayload = payload.ToJsonString();
+            }
+            _ledger.TrySetEventState(eventId, state, updatedPayload);
+        }
         return _ledger.Flush();
     }
 
-    private static string DeliveryStateFromEvent(string state) => state switch
+    private static string DeliveryStateFromEvent(string state, JsonObject? payload = null) => state switch
     {
-        "delivered" => "delivered",
+        "delivered" => string.Equals(payload?["delivery"]?.GetValue<string>(), "delivered_via_await", StringComparison.Ordinal)
+            ? "delivered_via_await"
+            : "delivered",
+        "delivered_via_await" => "delivered_via_await",
         "failed" => "failed",
         "ambiguous" or "dispatching" => "ambiguous",
         _ => "skipped",
@@ -3226,13 +3255,18 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
             // A retry of a durable report whose message already reached the thread (or aged out of the 40-message
             // persisted tail) must not append or settle again.
-            alreadyProjected = !string.IsNullOrWhiteSpace(messageId)
-                && (thread.Messages.Any(m => string.Equals(m.MessageId, messageId, StringComparison.Ordinal))
-                    || (reservedRound is { } rr && thread.Messages.Count > 0 && rr < thread.Messages[0].Round));
+            var projectedMessage = !string.IsNullOrWhiteSpace(messageId)
+                ? thread.Messages.FirstOrDefault(m => string.Equals(m.MessageId, messageId, StringComparison.Ordinal))
+                : null;
+            alreadyProjected = projectedMessage is not null
+                || (!string.IsNullOrWhiteSpace(messageId)
+                    && reservedRound is { } rr
+                    && thread.Messages.Count > 0
+                    && rr < thread.Messages[0].Round);
 
             if (alreadyProjected)
             {
-                round = thread.Hops;
+                round = projectedMessage?.Round ?? reservedRound ?? thread.Hops;
                 maxHops = thread.MaxHops;
                 threadTitle = thread.Title;
                 recipientId = !string.IsNullOrWhiteSpace(recipientOverride)
@@ -3543,6 +3577,13 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 });
                 replySeq = thread.UpdatedSeq;
 
+                if (durableEventId is not null && round != reservedRound)
+                {
+                    // A concurrent message advanced the thread while save #1 was in flight; persist the settled round
+                    // so live and post-restart replays match the first acknowledgement.
+                    UpdateDurableEventPayloadLocked(durableEventId, p => p["round"] = round);
+                }
+
                 // A reply answers one delivery. Only that delivery's task, or a thread-only follow-up from the same
                 // caller, may change; a pure conversation, a claimed turn or another participant's request leaves tasks alone.
                 var taskOwnerItemId = settledCallerItemId;
@@ -3686,12 +3727,20 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
         if (durableEventId is not null && dispatch)
         {
-            SetDurableEventState(durableEventId, deliveryOutcome switch
+            var finalState = deliveryOutcome switch
             {
                 ReplyDeliveryOutcome.Delivered or ReplyDeliveryOutcome.DeliveredViaAwait => "delivered",
                 ReplyDeliveryOutcome.Failed => "failed",
                 _ => "skipped",
-            });
+            };
+            var finalDelivery = deliveryOutcome switch
+            {
+                ReplyDeliveryOutcome.Delivered => "delivered",
+                ReplyDeliveryOutcome.DeliveredViaAwait => "delivered_via_await",
+                ReplyDeliveryOutcome.Failed => "failed",
+                _ => "skipped",
+            };
+            SetDurableEventState(durableEventId, finalState, finalDelivery);
         }
 
         return new ReplyRecord(

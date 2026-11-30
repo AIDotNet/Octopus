@@ -730,4 +730,148 @@ public sealed class CollabKeyedReportConcurrencyTests
         Assert.Equal(Str(liveRetry, "event_id"), Str(restartRetry, "event_id"));
         Assert.Single(f.ParentBridge.Deliveries);
     }
+
+    private static void AssertSameSettledReceipt(JsonObject first, JsonObject replay)
+    {
+        Assert.False(first["deduplicated"]!.GetValue<bool>());
+        Assert.True(replay["deduplicated"]!.GetValue<bool>());
+        foreach (var field in new[]
+        {
+            "thread_id", "round", "status", "recorded", "event_id", "seq", "delivery",
+            "delivered_to", "recipient_session_id", "wakeup_delivered", "reply_id",
+            "delivery_id", "outcome", "summary", "artifacts", "modified_files",
+            "exit_reason", "structured_result",
+        })
+        {
+            Assert.True(JsonNode.DeepEquals(first[field], replay[field]),
+                $"Mismatch on '{field}': first={first[field]?.ToJsonString()} replay={replay[field]?.ToJsonString()}");
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Concurrent_send_during_save_keeps_settled_receipt_round_across_live_and_restarted_replays()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var f = new Fixture();
+        var delegated = await f.Delegate();
+        var thread = Str(delegated, "thread_id");
+        var delivery = Str(delegated, "delivery_id");
+        await Task.Delay(550, ct);
+
+        f.Paths.BlockNextSave();
+        var writing = f.Report(thread, "final report", "agreed", "round-key", delivery);
+        Assert.True(await Task.Run(() => f.Paths.BlockEntered.Wait(TimeSpan.FromSeconds(5))));
+        try
+        {
+            Assert.False((await f.Send(thread, "a concurrent follow-up")).ContainsKey("error"));
+        }
+        finally
+        {
+            f.Paths.BlockRelease.Set();
+        }
+
+        var first = await writing;
+        Assert.Equal(3, first["round"]!.GetValue<int>());
+        var liveReplay = await f.Report(thread, "mutated retry", "blocked", "round-key", delivery);
+        AssertSameSettledReceipt(first, liveReplay);
+
+        // Even after later messages age the original message past the 40-message persisted tail, restart replay keeps round 3.
+        for (var i = 0; i < 41; i++)
+        {
+            Assert.False((await f.Report(thread, "tail " + i, "continue", null)).ContainsKey("error"));
+        }
+        var wakesBeforeRestart = f.ParentBridge.DeliveredPrompts.Count;
+        f.Restart();
+        var restored = await f.Report(thread, "mutated after restart", "blocked", "round-key", delivery);
+        AssertSameSettledReceipt(first, restored);
+        Assert.Equal(wakesBeforeRestart, f.ParentBridge.DeliveredPrompts.Count);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Inline_await_delivery_replays_delivered_via_await_live_and_after_restart()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var f = new Fixture();
+        var delegated = await f.Delegate();
+        var thread = Str(delegated, "thread_id");
+        var task = Str(delegated, "task_id");
+        var delivery = Str(delegated, "delivery_id");
+        await f.View(f.Parent.Id, task, thread);
+
+        var watching = f.Call(f.Parent.Id, "await_events", new JsonObject
+        {
+            ["ids"] = new JsonArray(task, thread),
+            ["timeout_seconds"] = 5,
+        });
+        for (var i = 0; i < 80 && f.C.PendingAwaitCount == 0; i++) await Task.Delay(25, ct);
+        Assert.True(f.C.PendingAwaitCount > 0);
+        Assert.False(watching.IsCompleted);
+
+        var first = await f.Report(thread, "inline", "agreed", "inline-key", delivery);
+        await watching;
+        Assert.Equal("delivered_via_await", Str(first, "delivery"));
+        Assert.Equal(f.Parent.Id, Str(first, "delivered_to"));
+        Assert.True(first["wakeup_delivered"]!.GetValue<bool>());
+        Assert.Empty(f.ParentBridge.DeliveredPrompts);
+
+        var liveReplay = await f.Report(thread, "mutated inline", "blocked", "inline-key", delivery);
+        AssertSameSettledReceipt(first, liveReplay);
+
+        // Disk keeps canonical ledger event state "delivered" while preserving delivery="delivered_via_await" in payload.
+        var disk = JsonNode.Parse(File.ReadAllText(f.Store.FilePath))!;
+        var row = disk["inbox"]!.AsArray().Single(e => Str(e!, "event_id") == Str(first, "event_id"))!;
+        Assert.Equal("delivered", Str(row, "state"));
+
+        f.Restart();
+        var restored = await f.Report(thread, "mutated after restart", "blocked", "inline-key", delivery);
+        AssertSameSettledReceipt(first, restored);
+        Assert.Empty(f.ParentBridge.DeliveredPrompts);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Concurrent_send_and_inline_await_delivery_both_persist_across_replay_and_restart()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var f = new Fixture();
+        var delegated = await f.Delegate();
+        var thread = Str(delegated, "thread_id");
+        var task = Str(delegated, "task_id");
+        var delivery = Str(delegated, "delivery_id");
+        await f.View(f.Parent.Id, task, thread);
+        await Task.Delay(550, ct);
+
+        f.Paths.BlockNextSave();
+        var writing = f.Report(thread, "inline after concurrent send", "agreed", "both-key", delivery);
+        Assert.True(await Task.Run(() => f.Paths.BlockEntered.Wait(TimeSpan.FromSeconds(5))));
+        Task<JsonObject> watching;
+        try
+        {
+            Assert.False((await f.Send(thread, "concurrent send before inline wait")).ContainsKey("error"));
+            watching = f.Call(f.Parent.Id, "await_events", new JsonObject
+            {
+                ["ids"] = new JsonArray(task, thread),
+                ["timeout_seconds"] = 5,
+            });
+            for (var i = 0; i < 80 && f.C.PendingAwaitCount == 0; i++) await Task.Delay(25, ct);
+            Assert.True(f.C.PendingAwaitCount > 0);
+        }
+        finally
+        {
+            f.Paths.BlockRelease.Set();
+        }
+
+        var first = await writing;
+        await watching;
+        Assert.Equal(3, first["round"]!.GetValue<int>());
+        Assert.Equal("delivered_via_await", Str(first, "delivery"));
+        Assert.Empty(f.ParentBridge.DeliveredPrompts);
+
+        var liveReplay = await f.Report(thread, "changed", "blocked", "both-key", delivery);
+        AssertSameSettledReceipt(first, liveReplay);
+
+        f.Restart();
+        var restored = await f.Report(thread, "changed after restart", "blocked", "both-key", delivery);
+        AssertSameSettledReceipt(first, restored);
+        Assert.Empty(f.ParentBridge.DeliveredPrompts);
+    }
 }
