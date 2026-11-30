@@ -1402,6 +1402,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     {
                         return ToolError(conflict);
                     }
+                    if (SavedLaunchAccountConflict(existingDefinition, existingItem, chosenExistingAccount) is { } savedConflict)
+                    {
+                        return ToolError(savedConflict);
+                    }
                     if (existingDefinition.Accounts is { Mode: AccountModes.GlobalKeyring })
                     {
                         var active = _accounts!.GetActiveGlobalAccountId(existingDefinition.Id);
@@ -3980,6 +3984,38 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             return null;
         }
         return $"Profile '{envName}' for '{definition.Name}' selects a different configuration directory; the requested account '{account.Id}' cannot be guaranteed. Clear that profile override or select the matching account.";
+    }
+
+    /// <summary>
+    /// A stopped tab is started again from its saved launch options. The per-tab environment is applied after the
+    /// profile, and a GUI launch applies the definition's ACP environment last, so either can select another config
+    /// directory than the account the receipt would name. Both surfaces replay the per-tab override, so checking the
+    /// saved item covers a wake on either surface.
+    /// </summary>
+    private static string? SavedLaunchAccountConflict(AgentDefinition definition, ProjectItem item, AgentAccountRecord account)
+    {
+        if (definition.Accounts is not { Mode: AccountModes.EnvDir, Env: { Length: > 0 } envName }
+            || string.IsNullOrWhiteSpace(account.Directory))
+        {
+            return null;
+        }
+
+        if (item.Launch?.Env is { } launchEnv
+            && launchEnv.TryGetValue(envName, out var launchValue)
+            && (string.IsNullOrWhiteSpace(launchValue) || !SameDirectory(launchValue, account.Directory)))
+        {
+            return $"Session '{item.Id}' saves a different configuration directory ('{envName}') for its own launch; the requested account '{account.Id}' cannot be guaranteed. Clear that tab override or select the matching account.";
+        }
+
+        if (item.Surface == AgentSurface.Gui
+            && definition.Acp is { } acp
+            && acp.Env.TryGetValue(envName, out var acpValue)
+            && (string.IsNullOrWhiteSpace(acpValue) || !SameDirectory(acpValue, account.Directory)))
+        {
+            return $"The GUI launch environment for '{definition.Name}' selects a different configuration directory ('{envName}'); the requested account '{account.Id}' cannot be guaranteed. Remove that environment override or select the matching account.";
+        }
+
+        return null;
     }
 
     private static string? FeatureListValue(string raw)

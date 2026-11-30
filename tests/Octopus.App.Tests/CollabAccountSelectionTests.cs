@@ -334,6 +334,43 @@ public sealed class CollabAccountSelectionTests
     }
 
     [AvaloniaTheory, FreshApp]
+    [InlineData("gui")]
+    [InlineData("terminal")]
+    public async Task Stopped_tab_saved_config_directory_must_match_the_selected_account(string surface)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = CreateFixture("octopus-c4-account-stopped-env-");
+        var projects = AppHost.Get<IProjectService>();
+        var tab = new ProjectItem
+        {
+            Kind = ProjectItemKind.Agent,
+            AgentId = "claude",
+            Title = "Stopped with another directory",
+            Surface = surface == "gui" ? AgentSurface.Gui : AgentSurface.Terminal,
+            Launch = new AgentLaunchOptions
+            {
+                AccountId = "work",
+                Env = new() { ["CLAUDE_CONFIG_DIR"] = fixture.DefaultDir },
+            },
+        };
+        projects.AddItem(fixture.Project, tab, activate: false);
+
+        // A stopped tab is launched again from its saved options, where the per-tab environment is applied after the
+        // account and profile environments. Waking it would run the default directory while claiming the work account.
+        var response = await fixture.Coordinator.CallToolAsync(
+            fixture.Parent.Id,
+            "delegate_task",
+            new JsonObject { ["target"] = tab.Id, ["goal"] = "Wake the saved tab.", ["surface"] = surface, ["account"] = "work" },
+            ct);
+
+        Assert.True(response["isError"]?.GetValue<bool>());
+        Assert.Contains("configuration directory", response["content"]![0]!["text"]!.GetValue<string>(), StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(fixture.Coordinator.GetTasksForItem(fixture.Parent.Id));
+        Assert.Empty(fixture.Coordinator.GetThreadsForItem(fixture.Parent.Id));
+        Assert.DoesNotContain(fixture.Project.Items, i => i.ParentItemId == fixture.Parent.Id);
+    }
+
+    [AvaloniaTheory, FreshApp]
     [InlineData("object")]
     [InlineData("number")]
     [InlineData("null")]
