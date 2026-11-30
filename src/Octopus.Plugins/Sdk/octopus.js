@@ -831,6 +831,16 @@ export const indicators = Object.freeze({
 export const agents = Object.freeze({
   list: () => request('agents.list'),
   launch: (agentId, options) => request('agents.launch', { agentId, ...options }),
+  /**
+   * Launches an agent on an explicit local surface: 'gui' or 'terminal'. Feature-detect this function before use;
+   * older SDKs do not have it, and agents.launch silently ignores a surface option there.
+   */
+  launchOnSurface(agentId, options = {}) {
+    if (options.surface !== 'gui' && options.surface !== 'terminal') {
+      throw new OctopusError('InvalidArgument', 'agents.launchOnSurface requires options.surface to be "gui" or "terminal".');
+    }
+    return request('agents.launchOnSurface', { agentId, ...options });
+  },
   onSignal: (agentId, channel, listener) => onHost('agents.signal', { agentId, channel })(listener),
   lastSignal: (agentId, channel, itemId) => sync('agents.lastSignal', { agentId, channel, itemId }) ?? undefined,
   runProbe: (agentId, probe, options = {}) => request('agents.runProbe', { agentId, probe, ...options }),

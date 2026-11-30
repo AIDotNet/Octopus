@@ -7,6 +7,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Microsoft.Extensions.DependencyInjection;
+using Octopus.Agents;
 using Octopus.App.Activity;
 using Octopus.App.Plugins.Rendering;
 using Octopus.App.Services;
@@ -15,6 +16,7 @@ using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Plugins.Runtime;
 using Octopus.Plugins.Runtime.Modules;
+using Octopus.Sandbox;
 using Octopus.Storage;
 using TKCode.Arc;
 
@@ -244,6 +246,11 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         {
             call.Plugin.Grants.Require("agents.launch");
             return OnUi(() => Task.FromResult(LaunchAgent(call)));
+        });
+        router.Request("agents.launchOnSurface", (call, _) =>
+        {
+            call.Plugin.Grants.Require("agents.launch");
+            return OnUi(() => Task.FromResult(LaunchAgentOnSurface(call)));
         });
     }
 
@@ -714,6 +721,58 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
             Prompt = call.String("prompt"),
         };
         var item = services.GetRequiredService<IItemOpener>().OpenAgent(call.RequiredString("agentId"), options)
+            ?? throw new PluginApiException("NotFound", "The agent is not available or no project is open.");
+        return PluginReply.Of(item.Id);
+    }
+
+    private static AgentSurface RequiredSurface(PluginCall call) => call.String("surface") switch
+    {
+        "gui" => AgentSurface.Gui,
+        "terminal" => AgentSurface.Terminal,
+        null => throw PluginApiException.Invalid("\"surface\" is required and must be \"gui\" or \"terminal\"."),
+        _ => throw PluginApiException.Invalid("\"surface\" must be \"gui\" or \"terminal\"."),
+    };
+
+    private ProjectWorkspace? ActiveLaunchWorkspace(Project project)
+    {
+        if (project.ActiveItemId is { } activeId
+            && project.Items.FirstOrDefault(i => i.Id == activeId)?.WorkspaceId is { Length: > 0 } workspaceId)
+        {
+            return Projects.FindWorkspace(project, workspaceId);
+        }
+        return null;
+    }
+
+    private PluginReply LaunchAgentOnSurface(PluginCall call)
+    {
+        var agentId = call.RequiredString("agentId");
+        var surface = RequiredSurface(call);
+        var project = Projects.Current
+            ?? throw new PluginApiException("NotFound", "No project is open.");
+        if (!ProjectLocation.IsOnThisComputer(project))
+        {
+            throw new PluginApiException("Unsupported", "Explicit agent surface launches are supported only in projects on this computer.");
+        }
+        var definition = services.GetRequiredService<IAgentCatalog>().Find(agentId)
+            ?? throw new PluginApiException("NotFound", $"The agent \"{agentId}\" is not available.");
+        var workspace = ActiveLaunchWorkspace(project);
+        var sandboxes = services.GetService<ISandboxManager>();
+        var sandboxed = sandboxes?.IsSandboxed(project, workspace) == true;
+        var acpAvailable = !sandboxed || sandboxes!.SupportsAcpStdio(project, workspace);
+        var resolved = AgentSurfaceResolver.Resolve(definition, services.GetRequiredService<ISettingsStore>().Current.Agents, surface, acpAvailable);
+        if (resolved != surface)
+        {
+            throw new PluginApiException("Unsupported", $"The \"{surface.ToString().ToLowerInvariant()}\" surface is not supported for {agentId} here.");
+        }
+
+        var options = new AgentLaunchOptions
+        {
+            Model = call.String("model"),
+            Effort = call.String("effort"),
+            Prompt = call.String("prompt"),
+            Surface = surface,
+        };
+        var item = services.GetRequiredService<IItemOpener>().OpenAgent(agentId, options)
             ?? throw new PluginApiException("NotFound", "The agent is not available or no project is open.");
         return PluginReply.Of(item.Id);
     }

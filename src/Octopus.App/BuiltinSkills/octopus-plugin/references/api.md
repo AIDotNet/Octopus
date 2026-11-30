@@ -208,6 +208,7 @@ ctx.subscriptions.push(
 ### 3.6 Other `agents` APIs
 
 - `await agents.list()`, `await agents.launch(agentId, options)` (`agents.launch`)
+- `await agents.launchOnSurface(agentId, { surface, model?, effort?, prompt? })` (`agents.launch`): launches a local agent explicitly on `surface: "gui"` or `surface: "terminal"` and resolves to the new item id. Detect support before use with `typeof agents.launchOnSurface === "function"`; older SDKs omit the function and `agents.launch` ignores a `surface` option. The host validates the requested surface before creating the item and returns `Unsupported` without launching for remote/SSH projects or when the GUI surface is not actually supported locally.
 - `agents.onSignal(agentId, channel, cb)`, `agents.lastSignal(agentId, channel, itemId)`
 - `await agents.runProbe(agentId, probe, options)`, `agents.accounts(agentId)`, `await agents.discoverAccounts(agentId)`
 - `agents.registerUsageProvider(agentId)`, `agents.usage(agentId, account)`, `agents.onDidChangeUsage(cb)`
