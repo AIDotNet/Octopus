@@ -239,12 +239,16 @@ public class ProtocolTests
     [InlineData("192.168.1.20", true)]
     [InlineData("169.254.10.10", true)]
     [InlineData("8.8.8.8", false)]
-    [InlineData("100.64.0.1", false)]
+    [InlineData("100.63.255.254", false)]
+    [InlineData("100.64.0.1", true)]
+    [InlineData("100.127.255.254", true)]
+    [InlineData("100.128.0.1", false)]
     [InlineData("::1", true)]
     [InlineData("fe80::1", true)]
     [InlineData("fd12:3456::1", true)]
     [InlineData("2001:db8::1", false)]
     [InlineData("::ffff:192.168.1.20", true)]
+    [InlineData("::ffff:100.64.0.1", true)]
     [InlineData("::ffff:8.8.8.8", false)]
     public void Only_this_computer_and_private_networks_count_as_local(string address, bool local) =>
         Assert.Equal(local, LocalNetwork.IsLocal(IPAddress.Parse(address)));
@@ -674,6 +678,101 @@ public class ProtocolTests
             qHost.Start();
             Assert.Equal("over-quic", (await Echo(qDevice, "echo", new EchoMessage { Text = "over-quic", Times = 1 })).Text);
         }
+    }
+
+    [Fact]
+    public async Task WebRtc_p2p_ignores_unauthenticated_close_and_third_party_endpoints_while_honoring_peer_close()
+    {
+        var (p2pA, p2pB) = await WebRtcP2pTransport.CreateLoopbackPairAsync().WaitAsync(Limit);
+        await using var _ = p2pA;
+
+        var originalRemoteA = p2pA.RemoteEndPoint;
+        var listeningEndPointA = p2pB.RemoteEndPoint;
+
+        using var rogue = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        rogue.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+
+        // Send unauthenticated close and data packets from a third-party UDP socket.
+        var forgedClose = new byte[] { (byte)'O', (byte)'P', (byte)'2', (byte)'P', IceP2pEndpoint.KindClose };
+        var forgedData = new byte[32];
+        IceP2pEndpoint.Magic.CopyTo(forgedData, 0);
+        forgedData[4] = IceP2pEndpoint.KindData;
+        await rogue.SendToAsync(forgedClose, SocketFlags.None, listeningEndPointA).WaitAsync(Limit);
+        await rogue.SendToAsync(forgedData, SocketFlags.None, listeningEndPointA).WaitAsync(Limit);
+
+        // Give the receive loop a chance to process the rogue datagrams, then verify traffic still flows cleanly.
+        await p2pB.SendAsync("hello-after-rogue"u8.ToArray()).AsTask().WaitAsync(Limit);
+        var received = await p2pA.ReceiveAsync(1024).AsTask().WaitAsync(Limit);
+        Assert.Equal("hello-after-rogue"u8.ToArray(), received);
+        Assert.Equal(originalRemoteA, p2pA.RemoteEndPoint);
+
+        await p2pA.SendAsync("reply-to-peer"u8.ToArray()).AsTask().WaitAsync(Limit);
+        var reply = await p2pB.ReceiveAsync(1024).AsTask().WaitAsync(Limit);
+        Assert.Equal("reply-to-peer"u8.ToArray(), reply);
+
+        // Legitimate authenticated close from peer still terminates the transport cleanly.
+        await p2pB.DisposeAsync().AsTask().WaitAsync(Limit);
+        Assert.Null(await p2pA.ReceiveAsync(1024).AsTask().WaitAsync(Limit));
+    }
+
+    [Fact]
+    public async Task WebRtc_p2p_bounds_fragment_count_reassemblers_and_receive_window_while_allowing_max_message()
+    {
+        var (p2pA, p2pB) = await WebRtcP2pTransport.CreateLoopbackPairAsync().WaitAsync(Limit);
+        await using (p2pA)
+        await using (p2pB)
+        {
+            var smallPayload = new byte[32];
+
+            // 1. Out-of-range fragCount values (including 65535 and 0) are rejected before buffering or allocating.
+            Assert.Null(p2pA.ProcessIncomingPacket(p2pB.BuildDataDatagramForTest(1, 0, ushort.MaxValue, 1, smallPayload)));
+            Assert.Null(p2pA.ProcessIncomingPacket(p2pB.BuildDataDatagramForTest(1, 0, WebRtcP2pTransport.MaxFragmentCount + 1, 1, smallPayload)));
+            Assert.Null(p2pA.ProcessIncomingPacket(p2pB.BuildDataDatagramForTest(1, 0, 0, 1, smallPayload)));
+            Assert.Equal(0, p2pA.OutOfOrderCount);
+            Assert.Equal(0, p2pA.ReassemblerCount);
+            Assert.Equal(0, p2pA.ReassemblyBytes);
+
+            // 2. Arbitrary far-future seq numbers are outside the receive window and are not buffered.
+            for (uint i = 0; i < 500; i++)
+            {
+                p2pA.ProcessIncomingPacket(p2pB.BuildDataDatagramForTest((ushort)(i + 1), 0, 2, 1_000_000u + i, smallPayload));
+            }
+            Assert.Equal(0, p2pA.OutOfOrderCount);
+
+            // Even contiguous out-of-order seqs (while seq=1 is missing) are capped at MaxReceiveWindowPackets.
+            for (uint i = 0; i < WebRtcP2pTransport.MaxReceiveWindowPackets + 100; i++)
+            {
+                p2pA.ProcessIncomingPacket(p2pB.BuildDataDatagramForTest((ushort)(i + 1), 0, 2, 2u + i, smallPayload));
+            }
+            Assert.Equal(WebRtcP2pTransport.MaxReceiveWindowPackets - 1, p2pA.OutOfOrderCount);
+
+            // 3. Many distinct incomplete msgIds in-order are bounded by MaxIncompleteReassemblers and MaxTotalReassemblyBytes.
+            var (boundA, boundB) = await WebRtcP2pTransport.CreateLoopbackPairAsync().WaitAsync(Limit);
+            await using (boundA)
+            await using (boundB)
+            {
+                for (uint i = 0; i < 200; i++)
+                {
+                    boundA.ProcessIncomingPacket(boundB.BuildDataDatagramForTest((ushort)(i + 1), 0, 2, 1u + i, smallPayload));
+                }
+                Assert.True(boundA.ReassemblerCount <= WebRtcP2pTransport.MaxIncompleteReassemblers);
+                Assert.True(boundA.ReassemblyBytes <= WebRtcP2pTransport.MaxTotalReassemblyBytes);
+            }
+        }
+
+        // 4. Maximum valid fragmented message transfers cleanly end-to-end; oversized SendAsync is rejected.
+        var (maxA, maxB) = await WebRtcP2pTransport.CreateLoopbackPairAsync().WaitAsync(Limit);
+        await using var ___ = maxA;
+        await using var ____ = maxB;
+
+        await Assert.ThrowsAsync<ArgumentException>(async () =>
+            await maxA.SendAsync(new byte[WebRtcP2pTransport.MaxMessageBytes + 1]).AsTask().WaitAsync(Limit));
+
+        var maxPayload = new byte[WebRtcP2pTransport.MaxMessageBytes];
+        Random.Shared.NextBytes(maxPayload);
+        await maxA.SendAsync(maxPayload).AsTask().WaitAsync(Limit);
+        var receivedMax = await maxB.ReceiveAsync(WebRtcP2pTransport.MaxMessageBytes).AsTask().WaitAsync(Limit);
+        Assert.Equal(maxPayload, receivedMax);
     }
 
     private sealed class CustomProvider(string scheme, IMessageTransport transport) : ITransportProvider
