@@ -38,6 +38,23 @@ public sealed class TerminalLaunchPlanner(
         var shell = ResolveShell(shellPath);
         var resolvedDirectory = ResolveDirectory(workingDirectory);
         var commandLine = commandBuilder.Build(command.Executable, command.Arguments, shell.Kind);
+        var (builtEnv, wrappedCommandLine, launchedAccountDirectory) = ApplyAgentEnvironment(command, shell, commandLine);
+        // Re-apply the target folder inside the login/interactive shell so /etc/profile (Git Bash), $PROFILE
+        // (PowerShell), ~/.bashrc / ~/.zshrc, or packaged shell launchers cannot leave the agent in C:\Users\...
+        wrappedCommandLine = commandBuilder.WrapWorkingDirectory(wrappedCommandLine, shell.Kind, resolvedDirectory);
+        return new LaunchSpec(
+            shell.Path,
+            shells.GetCommandArguments(shell, wrappedCommandLine),
+            resolvedDirectory,
+            builtEnv,
+            AccountDirectory: launchedAccountDirectory);
+    }
+
+    private (IReadOnlyDictionary<string, string> Environment, string CommandLine, string? AccountDirectory) ApplyAgentEnvironment(
+        AgentCommand command,
+        ShellInfo shell,
+        string commandLine)
+    {
         var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         var builtEnv = new Dictionary<string, string>(environment.Build(command.Environment), comparer);
         var unsets = new List<string>(command.UnsetEnvironment ?? []);
@@ -136,15 +153,7 @@ public sealed class TerminalLaunchPlanner(
                 unsets.Count > 0 ? unsets : null,
                 shellSetEnv.Count > 0 ? shellSetEnv : null);
         }
-        // Re-apply the target folder inside the login/interactive shell so /etc/profile (Git Bash), $PROFILE
-        // (PowerShell), ~/.bashrc / ~/.zshrc, or packaged shell launchers cannot leave the agent in C:\Users\...
-        commandLine = commandBuilder.WrapWorkingDirectory(commandLine, shell.Kind, resolvedDirectory);
-        return new LaunchSpec(
-            shell.Path,
-            shells.GetCommandArguments(shell, commandLine),
-            resolvedDirectory,
-            builtEnv,
-            AccountDirectory: launchedAccountDirectory);
+        return (builtEnv, commandLine, launchedAccountDirectory);
     }
 
     private static string? HomeOfDirectory(string directory)
@@ -199,35 +208,19 @@ public sealed class TerminalLaunchPlanner(
         }
 
         var resolvedDirectory = ResolveDirectory(workingDirectory);
-        var builtEnv = environment.Build(attachedCommand.Environment);
         var commandLine = BuildPosixConditionalInvocation(
             attachedCommand,
             detachedCommand,
             expectedExecutablePath,
             detachedUnsetVariables);
-
-        if (attachedCommand.UnsetEnvironment is { Count: > 0 } unsets)
-        {
-            var filtered = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var (k, v) in builtEnv) filtered[k] = v;
-            foreach (var name in unsets)
-            {
-                if (!attachedCommand.Environment.ContainsKey(name))
-                {
-                    filtered.Remove(name);
-                }
-            }
-            builtEnv = filtered;
-            var shellSetEnv = FilterCommandLineSafeEnvironment(attachedCommand.Environment);
-            commandLine = commandBuilder.WrapEnvironment(commandLine, shell.Kind, unsets, shellSetEnv);
-        }
-
-        commandLine = commandBuilder.WrapWorkingDirectory(commandLine, shell.Kind, resolvedDirectory);
+        var (builtEnv, wrappedCommandLine, launchedAccountDirectory) = ApplyAgentEnvironment(attachedCommand, shell, commandLine);
+        wrappedCommandLine = commandBuilder.WrapWorkingDirectory(wrappedCommandLine, shell.Kind, resolvedDirectory);
         return new LaunchSpec(
             shell.Path,
-            shells.GetCommandArguments(shell, commandLine),
+            shells.GetCommandArguments(shell, wrappedCommandLine),
             resolvedDirectory,
-            builtEnv);
+            builtEnv,
+            AccountDirectory: launchedAccountDirectory);
     }
 
     private string BuildPosixConditionalInvocation(

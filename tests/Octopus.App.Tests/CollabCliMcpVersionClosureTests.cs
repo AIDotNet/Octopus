@@ -8,6 +8,7 @@ using Octopus.App.Composition;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using Octopus.Core.Terminals;
 using Octopus.Platform;
 using Octopus.Storage;
 using Octopus.Terminal.MiniPty;
@@ -417,6 +418,147 @@ public sealed class CollabCliMcpVersionClosureTests
         {
             Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, previousForwarder);
             Environment.SetEnvironmentVariable(canary, previousCanary);
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Conditional_default_account_launch_preserves_environment_and_public_evidence()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        var paths = AppHost.Get<IAppPaths>();
+        var catalog = AppHost.Get<IAgentCatalog>();
+        var scanner = AppHost.Get<IAgentScanner>();
+        var settings = AppHost.Get<ISettingsStore>();
+        var projects = AppHost.Get<IProjectService>();
+        var server = AppHost.Get<CollabMcpServer>();
+        var launcher = AppHost.Get<IItemLaunchService>();
+        var accountStore = AppHost.Get<IAccountStore>();
+        var root = Directory.CreateTempSubdirectory("octopus-conditional-account-").FullName;
+        var previousForwarder = Environment.GetEnvironmentVariable(ItemLaunchService.ForwarderVariable);
+        try
+        {
+            var forwarder = WriteInert(root, "inert-forwarder");
+            Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, forwarder);
+            settings.Current.Terminal.Shell = "/bin/bash";
+            Assert.True(server.Start());
+
+            const string stubName = "conditional-account-carrier";
+            var claudeJson = JsonNode.Parse(JsonSerializer.Serialize(catalog.Find("claude")!, AgentJsonContext.Default.AgentDefinition))!.AsObject();
+            claudeJson["detect"] = new JsonObject { ["executables"] = new JsonArray(stubName) };
+            claudeJson["cliMcp"]!["minVersion"] = "2.4.0";
+            var agentsDir = Directory.CreateDirectory(Path.Combine(paths.DataDirectory, "agents")).FullName;
+            File.WriteAllText(Path.Combine(agentsDir, "claude.json"), claudeJson.ToJsonString());
+            catalog.Reload();
+
+            var currentDir = Directory.CreateDirectory(Path.Combine(root, "current")).FullName;
+            var current = Path.Combine(currentDir, stubName);
+            var cwd = Directory.CreateDirectory(Path.Combine(root, "working directory")).FullName;
+            var accountHome = Directory.CreateDirectory(Path.Combine(root, "account home")).FullName;
+            var accountDirectory = Directory.CreateDirectory(Path.Combine(accountHome, ".claude")).FullName;
+            var strayHome = Directory.CreateDirectory(Path.Combine(root, "stray home")).FullName;
+            var strayConfig = Directory.CreateDirectory(Path.Combine(root, "stray config")).FullName;
+            var startupLog = Path.Combine(cwd, "startup.log");
+            var childLog = Path.Combine(cwd, "child.log");
+            var argvLog = Path.Combine(cwd, "argv.bin");
+
+            File.WriteAllText(current, "#!/bin/sh\n"
+                + "printf '%s\\n' \"$0\" > \"$OCT85_OUT/child.log\"\n"
+                + "printf 'home=%s\\n' \"$HOME\" >> \"$OCT85_OUT/child.log\"\n"
+                + "if [ -z \"${CLAUDE_CONFIG_DIR+x}\" ]; then echo config=absent; else echo config=present; fi >> \"$OCT85_OUT/child.log\"\n"
+                + "if [ -n \"$OCTOPUS_COLLAB_TOKEN\" ] && [ -n \"$OCTOPUS_COLLAB_URL\" ]; then echo collab=attached; else echo collab=detached; fi >> \"$OCT85_OUT/child.log\"\n"
+                + "printf '%s\\0' \"$@\" > \"$OCT85_OUT/argv.bin\"\n");
+            File.SetUnixFileMode(current, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            File.WriteAllText(Path.Combine(accountHome, ".bash_profile"),
+                "echo started >> \"$OCT85_OUT/startup.log\"\n"
+                + "export HOME=\"$OCT85_STRAY_HOME\"\n"
+                + "export CLAUDE_CONFIG_DIR=\"$OCT85_STRAY_CONFIG\"\n"
+                + "export PATH=\"$OCT85_CURRENT:/usr/bin:/bin\"\n");
+
+            accountStore.Update(doc =>
+            {
+                doc.Accounts.RemoveAll(a => a.AgentId == "claude");
+                doc.Accounts.Add(new()
+                {
+                    AgentId = "claude",
+                    Id = AgentAccountRecord.DefaultId,
+                    Label = "Default",
+                    Directory = accountDirectory,
+                    Origin = AccountOrigin.Default,
+                });
+            });
+            UseInstallation(scanner, "claude", current, "2.5.0");
+            settings.Current.Agents.Profiles["claude"] = new AgentProfile
+            {
+                Command = stubName,
+                Env = new Dictionary<string, string>
+                {
+                    ["HOME"] = accountHome,
+                    ["OCT85_OUT"] = cwd,
+                    ["OCT85_CURRENT"] = currentDir,
+                    ["OCT85_STRAY_HOME"] = strayHome,
+                    ["OCT85_STRAY_CONFIG"] = strayConfig,
+                },
+            };
+
+            var project = projects.AddProject(cwd);
+            var item = NewItem(projects, project, "claude");
+            item.Launch!.AccountId = AgentAccountRecord.DefaultId;
+            LaunchSpec? planned = null;
+            var hadLease = false;
+            var startupExistedAtPlan = false;
+            string? token = null;
+            int? exitCode = null;
+            using (var plan = launcher.PlanLaunch(project, item, allowResume: false, leaseId: "conditional-account"))
+            {
+                planned = plan.Spec;
+                hadLease = plan.Lease is not null;
+                startupExistedAtPlan = File.Exists(startupLog);
+                token = plan.Spec.Environment.TryGetValue(CollabMcpServer.TokenEnvVariable, out var value) ? value : null;
+
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await using var pty = new MiniPtyConnectionFactory().Start(plan.Spec, columns: 80, rows: 24);
+                await foreach (var _ in pty.ReadOutputAsync(timeout.Token)) { }
+                exitCode = (await pty.Exited.WaitAsync(timeout.Token)).ExitCode;
+            }
+
+            var startupLines = File.Exists(startupLog) ? File.ReadAllLines(startupLog) : Array.Empty<string>();
+            var childLines = File.Exists(childLog) ? File.ReadAllLines(childLog) : Array.Empty<string>();
+            var argv = File.Exists(argvLog) ? File.ReadAllText(argvLog).Split('\0')[..^1] : Array.Empty<string>();
+            var actualExe = childLines.Length > 0 ? Path.GetFullPath(childLines[0], cwd) : null;
+            var actualHome = childLines.Length > 1 && childLines[1].StartsWith("home=", StringComparison.Ordinal) ? childLines[1]["home=".Length..] : null;
+            var commandLine = planned?.Arguments[^1] ?? "";
+            var quotedAccountHome = new ShellCommandBuilder().Quote(accountHome, ShellKind.Posix);
+
+            Assert.Multiple(
+                () => Assert.False(startupExistedAtPlan),
+                () => Assert.True(hadLease),
+                () => Assert.NotNull(token),
+                () => Assert.Equal(AgentAccountRecord.DefaultId, planned?.AccountId),
+                () => Assert.Equal(AgentBackendRefs.Account(AgentAccountRecord.DefaultId), planned?.BackendRef),
+                () => Assert.Equal(accountDirectory, planned?.AccountDirectory),
+                () => Assert.Equal(accountHome, planned is not null && planned.Environment.TryGetValue("HOME", out var homeValue) ? homeValue : null),
+                () => Assert.False(planned?.Environment.ContainsKey("CLAUDE_CONFIG_DIR") ?? true),
+                () => Assert.Contains("-ef", commandLine, StringComparison.Ordinal),
+                () => Assert.Contains("CLAUDE_CONFIG_DIR", commandLine, StringComparison.Ordinal),
+                () => Assert.Contains($"export HOME={quotedAccountHome};", commandLine, StringComparison.Ordinal),
+                () => Assert.DoesNotContain(token ?? "no-token", commandLine, StringComparison.Ordinal),
+                () => Assert.Equal(0, exitCode),
+                () => Assert.Single(startupLines),
+                () => Assert.Equal(current, actualExe),
+                () => Assert.Equal(accountHome, actualHome),
+                () => Assert.Equal("config=absent", childLines.ElementAtOrDefault(2)),
+                () => Assert.Equal("collab=attached", childLines.ElementAtOrDefault(3)),
+                () => Assert.Equal(Prompt, argv.LastOrDefault()),
+                () => Assert.Contains("--mcp-config", argv),
+                () => Assert.DoesNotContain(argv, arg => token is not null && arg.Contains(token, StringComparison.Ordinal)));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, previousForwarder);
             try { Directory.Delete(root, recursive: true); } catch (IOException) { }
         }
     }
