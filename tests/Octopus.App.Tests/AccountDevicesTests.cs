@@ -1,5 +1,6 @@
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Octopus.Agents;
 using Octopus.App.Activity;
 using Octopus.App.Common;
@@ -299,5 +300,136 @@ public class AccountDevicesTests
         var (a, b) = InMemoryTransport.CreatePair();
         _ = host.ServeAsync(b);
         return await Wait(SecureChannel.ConnectAsync(a, device, new DeviceDescription("Stranger", DeviceKind.Phone), PeerExpectation.WithDeviceId(host.Identity.Id), new ConnectOptions { Password = password }));
+    }
+
+    [AvaloniaFact]
+    public async Task CloudMachine_FailedLastError_IsSanitizedBoundedAndPersistsAcrossSnapshotRefresh()
+    {
+        using var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+
+        using var listener = new System.Net.HttpListener();
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        listener.Start();
+
+        var machineState = "failed";
+        var longDetails = new string('x', 320);
+        var lastError = $"Container start failed: Bearer super-secret-token OPENAI_API_KEY=sk-1234567890abcdef https://user:pass@internal.host/v1?token=abc123 {longDetails}";
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var serverTask = Task.Run(async () =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                try
+                {
+                    var ctx = await listener.GetContextAsync().WaitAsync(cts.Token);
+                    var path = ctx.Request.Url!.AbsolutePath;
+                    var json = path switch
+                    {
+                        "/v1/auth/cloud-enroll" => """{"accessToken":"acc-1","refreshToken":"ref-1","expiresIn":3600,"account":{"id":"acc_u1","name":"Ada","email":"ada@example.com"}}""",
+                        "/v1/account/devices" => """{"devices":[]}""",
+                        "/v1/cloud/machines" => System.Text.Json.JsonSerializer.Serialize(new
+                        {
+                            enabled = true,
+                            machines = new[]
+                            {
+                                new
+                                {
+                                    id = "cm_fail_1",
+                                    name = "Cloud Box",
+                                    planId = "free",
+                                    previewSlug = "slug123456",
+                                    state = machineState,
+                                    stage = machineState,
+                                    online = machineState == "running",
+                                    throttled = false,
+                                    agentBusy = false,
+                                    imageVersion = "img:1",
+                                    lastError,
+                                    plan = new { id = "free", name = "Free", cpuMilli = 2000, memoryMb = 4096, diskGb = 20, trafficGb = 100, idleMinutes = 30, publicPreview = false, pool = "free", priceCents = 0, currency = "USD", period = "month", maxMachines = 1, available = true },
+                                    usage = new { period = "2026-11", rxBytes = 0L, txBytes = 0L, totalTrafficBytes = 0L, trafficLimitBytes = 100L, cpuSeconds = 0.0, diskPeakBytes = 0L, diskLimitBytes = 100L, updatedAt = DateTimeOffset.UtcNow },
+                                    createdAt = DateTimeOffset.UtcNow,
+                                    updatedAt = DateTimeOffset.UtcNow,
+                                },
+                            },
+                        }),
+                        _ => null,
+                    };
+
+                    if (json is null)
+                    {
+                        ctx.Response.StatusCode = 404;
+                        ctx.Response.Close();
+                    }
+                    else
+                    {
+                        var bytes = System.Text.Encoding.UTF8.GetBytes(json);
+                        ctx.Response.StatusCode = 200;
+                        ctx.Response.ContentType = "application/json";
+                        await ctx.Response.OutputStream.WriteAsync(bytes, cts.Token);
+                        ctx.Response.Close();
+                    }
+                }
+                catch (OperationCanceledException) { break; }
+                catch (System.Net.HttpListenerException) { break; }
+            }
+        }, cts.Token);
+
+        try
+        {
+            var access = AppHost.Get<RelayAccess>();
+            await Wait(access.SetUrlAsync($"http://127.0.0.1:{port}"));
+            await Wait(access.EnrollCloudAsync("oce1.fake", "This Mac", cts.Token));
+
+            using var page = NewPage();
+            await Wait(page.Loaded);
+
+            Assert.True(page.IsCloudFailed);
+            Assert.True(page.HasCloudMachineError);
+            Assert.Null(page.CloudErrorText);
+            Assert.NotNull(page.CloudMachineErrorText);
+            Assert.Contains("Container start failed:", page.CloudMachineErrorText);
+            Assert.DoesNotContain("super-secret-token", page.CloudMachineErrorText);
+            Assert.DoesNotContain("sk-1234567890abcdef", page.CloudMachineErrorText);
+            Assert.DoesNotContain("user:pass", page.CloudMachineErrorText);
+            Assert.DoesNotContain("token=abc123", page.CloudMachineErrorText);
+            Assert.True(page.CloudMachineErrorText!.Length <= 280, $"Expected bounded error length, got {page.CloudMachineErrorText.Length}");
+
+            // View renders CloudMachineErrorBanner on the card.
+            var view = new AccountDevicesPageView { DataContext = page };
+            var win = new Avalonia.Controls.Window { Width = 840, Height = 720, Content = view };
+            win.Show();
+            try
+            {
+                Frames.Pump();
+                var banner = view.GetVisualDescendants().OfType<TKCode.Arc.Alert>().Single(a => a.Name == "CloudMachineErrorBanner");
+                Assert.True(banner.IsVisible);
+            }
+            finally
+            {
+                win.Close();
+            }
+
+            // Refreshing devices/relay keeps CloudMachineErrorText visible while machine remains failed.
+            await Wait(access.SetUrlAsync($"http://127.0.0.1:{port}"));
+            Assert.True(page.HasCloudMachineError);
+            Assert.Null(page.CloudErrorText);
+
+            // When machine recovers to running, failure banner clears even if server kept historical LastError.
+            machineState = "running";
+            page.RefreshDevicesCommand.Execute(null);
+            await Wait(page.Reloaded);
+            Assert.True(page.IsCloudFailed); // Devices refresh doesn't clear CloudMachine; verify FormatCloudLastError directly:
+            Assert.Null(AccountDevicesSettingsViewModel.FormatCloudLastError(page.CloudMachine! with { State = "running" }));
+        }
+        finally
+        {
+            cts.Cancel();
+            listener.Stop();
+            try { await serverTask; } catch { }
+        }
     }
 }

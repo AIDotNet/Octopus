@@ -358,7 +358,11 @@ public sealed class PluginViewTests
               "colors": { "Background": "#F8FAFED9", "Surface": "#FFFFFFCC", "Foreground": "#1D1D1F" },
               "workbench": {
                 "window.background": "#00000000",
-                "sideBar.background": "#FFFFFF54"
+                "sideBar.background": "#FFFFFF54",
+                "workspace.background": "#FFFFFF66",
+                "capsule.background": "#FFFFFF24",
+                "input.background": "#FFFFFF20",
+                "settings.background": "#FFFFFF70"
               },
               "chrome": {
                 "layout": "floating-islands",
@@ -370,6 +374,8 @@ public sealed class PluginViewTests
                 "glass": {
                   "backdrop": "vibrancy",
                   "material": "liquid",
+                  "tintOpacity": 0.58,
+                  "workspaceOpacity": 0.80,
                   "terminalOpacity": 0.90,
                   "specularRim": { "enabled": true, "intensity": 0.78, "pointerFollow": true }
                 }
@@ -380,17 +386,33 @@ public sealed class PluginViewTests
         var themes = AppHost.Get<PluginThemes>();
         ArcTheme.Apply(b => b.Appearance(ArcAppearance.Light));
 
+        PluginThemes.UpdateWindowGlassRuntime(nativeBackdropActive: true, windowActive: true, reduceTransparency: false, reduceMotion: false);
         themes.Choose(ThemeAppearance.Light, "test.glass/test.glass.light");
         themes.Apply();
         Assert.Null(themes.Problem);
         Assert.Equal(Avalonia.Media.Color.FromArgb(0xD9, 0xF8, 0xFA, 0xFE), Token(ArcDesignTokenKind.Background));
         Assert.NotNull(PluginThemes.CurrentGlass);
         Assert.Equal(0.90, Octopus.Terminal.Avalonia.TerminalPalettes.BackgroundOpacityFor(dark: false), 3);
-        Assert.Equal(Avalonia.Media.Color.FromArgb(0, 0, 0, 0), ((Avalonia.Media.ISolidColorBrush)Avalonia.Application.Current!.Resources["OctopusThemeWindowBackground"]!).Color);
-        Assert.Equal(Avalonia.Media.Color.FromArgb(0x54, 0xFF, 0xFF, 0xFF), ((Avalonia.Media.ISolidColorBrush)Avalonia.Application.Current!.Resources["OctopusThemeSideBarBackground"]!).Color);
+        Assert.Equal(Avalonia.Media.Color.FromArgb(0, 0, 0, 0), ThemeResource("OctopusThemeWindowBackground"));
+        Assert.Equal(Avalonia.Media.Color.FromArgb(0x54, 0xFF, 0xFF, 0xFF), ThemeResource("OctopusThemeSideBarBackground"));
+        Assert.Equal(Avalonia.Media.Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF), ThemeResource("OctopusThemeWorkspaceBackground"));
+        Assert.Equal(Avalonia.Media.Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF), ThemeResource("OctopusThemeCapsuleBackground"));
         Assert.Equal(new Avalonia.CornerRadius(16), Avalonia.Application.Current!.Resources["OctopusThemeIslandCornerRadius"]);
         Assert.Equal(new Avalonia.CornerRadius(20), Avalonia.Application.Current!.Resources["OctopusThemeComposerCornerRadius"]);
+        var expectedTopInset = OperatingSystem.IsMacOS() ? 0 : 8;
+        Assert.Equal(new Avalonia.Thickness(0, expectedTopInset, 14, 0), Avalonia.Application.Current!.Resources["OctopusThemeTopRightMargin"]);
+        Assert.Equal(new Avalonia.Thickness(8, expectedTopInset, 0, 0), Avalonia.Application.Current!.Resources["OctopusThemeCollapsedLeadMargin"]);
 
+        PluginThemes.UpdateWindowGlassRuntime(nativeBackdropActive: false, windowActive: true, reduceTransparency: false, reduceMotion: false);
+        Assert.Equal(Avalonia.Media.Color.FromArgb(0x94, 0xFF, 0xFF, 0xFF), ThemeResource("OctopusThemeSideBarBackground"));
+        Assert.Equal(Avalonia.Media.Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF), ThemeResource("OctopusThemeWorkspaceBackground"));
+        Assert.Equal(Avalonia.Media.Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF), ThemeResource("OctopusThemeCapsuleBackground"));
+
+        PluginThemes.UpdateWindowGlassRuntime(nativeBackdropActive: false, windowActive: true, reduceTransparency: true, reduceMotion: false);
+        Assert.Equal(Avalonia.Media.Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF), ThemeResource("OctopusThemeInputBackground"));
+        Assert.Equal(Avalonia.Media.Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF), ThemeResource("OctopusThemeSettingsBackground"));
+
+        PluginThemes.UpdateWindowGlassRuntime(nativeBackdropActive: false, windowActive: true, reduceTransparency: false, reduceMotion: false);
         themes.Choose(ThemeAppearance.Light, null);
         themes.Apply();
         Assert.Null(PluginThemes.CurrentGlass);
@@ -607,4 +629,7 @@ public sealed class PluginViewTests
             _ => null,
         };
     }
+
+    private static Avalonia.Media.Color? ThemeResource(string key) =>
+        ((Avalonia.Media.ISolidColorBrush)Application.Current!.Resources[key]!).Color;
 }
