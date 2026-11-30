@@ -2429,19 +2429,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         // The local ledger records this reply; the same typed result rides the running turn so a remote mirror can
         // settle its own task with the identical delivery id and references.
         var publishedDeliveryId = result.BoundDeliveryId ?? request.DeliveryId;
-        var publication = pureConversation || string.IsNullOrWhiteSpace(publishedDeliveryId)
-            ? CollabReportPublication.NotAttempted
-            : _sessions.Find(callerItemId)?.ReportStructuredResult(
-                new CollabTurnRef(threadId, null, publishedDeliveryId),
-                new AcpStructuredResultMessage
-                {
-                    Outcome = result.Outcome,
-                    Summary = result.Summary,
-                    Artifacts = result.Artifacts.Count > 0 ? [.. result.Artifacts] : null,
-                    ModifiedFiles = result.ModifiedFiles.Count > 0 ? [.. result.ModifiedFiles] : null,
-                    DeliveryId = publishedDeliveryId,
-                    ExitReason = result.ExitReason,
-                }) ?? CollabReportPublication.NotAttempted;
+        var publication = PublishStructuredReply(callerItemId, threadId, publishedDeliveryId, pureConversation, result);
 
         var foreignHostReport = result.RecipientItemId?.StartsWith("remote:", StringComparison.Ordinal) == true;
         var mirrorPublished = publication == CollabReportPublication.Published;
@@ -2504,6 +2492,30 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             payload["note"] = "Reply recorded in thread; recipient wake-up was skipped by policy.";
         }
         return ToolOk(payload);
+    }
+
+    private CollabReportPublication PublishStructuredReply(
+        string callerItemId,
+        string threadId,
+        string? publishedDeliveryId,
+        bool pureConversation,
+        ReplyRecord result)
+    {
+        if (pureConversation || string.IsNullOrWhiteSpace(publishedDeliveryId))
+        {
+            return CollabReportPublication.NotAttempted;
+        }
+        return _sessions.Find(callerItemId)?.ReportStructuredResult(
+            new CollabTurnRef(threadId, null, publishedDeliveryId),
+            new AcpStructuredResultMessage
+            {
+                Outcome = result.Outcome,
+                Summary = result.Summary,
+                Artifacts = result.Artifacts.Count > 0 ? [.. result.Artifacts] : null,
+                ModifiedFiles = result.ModifiedFiles.Count > 0 ? [.. result.ModifiedFiles] : null,
+                DeliveryId = publishedDeliveryId,
+                ExitReason = result.ExitReason,
+            }) ?? CollabReportPublication.NotAttempted;
     }
 
     private const string ReplyThreadToolName = "reply_thread";
@@ -2894,6 +2906,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 lock (_ledger.Gate) { _ledger.TrySetEventState(reservation.EventId, "recorded"); }
             }
 
+            var recipientBeforeProjection = reservation.Payload["recipient"]?.GetValue<string>()?.StartsWith("remote:", StringComparison.Ordinal) == true;
             result = await RecordReplyAndWakeAsync(
                 callerItemId,
                 reservation.ThreadId,
@@ -2915,6 +2928,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 messageId: string.IsNullOrWhiteSpace(reservation.MessageId) ? null : reservation.MessageId,
                 reservedRound: reservation.Round,
                 dispatch: !reservation.Duplicate,
+                deferDurableDeliveryState: recipientBeforeProjection,
                 ct: ct).ConfigureAwait(false);
         }
         finally
@@ -2933,13 +2947,33 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var storedOutcome = reservation.Outcome;
         var storedSummary = reservation.Summary;
         var structuredResult = StructuredResultJson(storedOutcome, storedSummary, reservation.Artifacts, reservation.ModifiedFiles);
+        var foreignHostReport = recipient?.StartsWith("remote:", StringComparison.Ordinal) == true;
+        var publishedDeliveryId = result.BoundDeliveryId ?? reservation.DeliveryId;
+        var publication = reservation.Duplicate
+            ? CollabReportPublication.NotAttempted
+            : PublishStructuredReply(callerItemId, reservation.ThreadId, publishedDeliveryId, pureConversation: false, result);
+        var mirrorPublished = publication == CollabReportPublication.Published;
+        if (!reservation.Duplicate && foreignHostReport)
+        {
+            SetDurableEventState(
+                reservation.EventId,
+                mirrorPublished ? "skipped" : "failed",
+                mirrorPublished ? "awaiting_mirror" : "failed",
+                mirrorPublished ? "accepted" : "not_published",
+                mirrorPublished
+                    ? null
+                    : publication == CollabReportPublication.TurnClosed
+                        ? "mirror_turn_closed"
+                        : "mirror_not_published");
+        }
         if (reservation.Duplicate)
         {
             // A duplicate may recover a projection lost in the crash window, but it never dispatches a wakeup.
             _ledger.Flush();
             var (state, storedPayload) = ReadEventStateAndPayload(reservation.EventId);
             var effectiveState = state ?? "recorded";
-            var delivery = DeliveryStateFromEvent(effectiveState, storedPayload ?? reservation.Payload);
+            var eventPayload = storedPayload ?? reservation.Payload;
+            var delivery = DeliveryStateFromEvent(effectiveState, eventPayload);
             var duplicateDelivered = delivery is "delivered" or "delivered_via_await";
             var duplicate = new JsonObject
             {
@@ -2963,6 +2997,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 ["exit_reason"] = reservation.ExitReason,
                 ["structured_result"] = structuredResult,
             };
+            if (foreignHostReport)
+            {
+                duplicate["recipient_id"] = recipient;
+                duplicate["local_publication"] = eventPayload?["local_publication"]?.GetValue<string>() ?? "not_published";
+            }
             duplicate["note"] = effectiveState switch
             {
                 "ambiguous" or "dispatching" => "The original report was recorded and a wakeup was in flight when the app stopped; its outcome is unconfirmed and it was not resent. The parent can read the recorded thread state with await_events.",
@@ -2972,13 +3011,16 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             return ToolOk(duplicate);
         }
 
-        var deliveryState = result.DeliveryOutcome switch
-        {
-            ReplyDeliveryOutcome.Delivered => "delivered",
-            ReplyDeliveryOutcome.DeliveredViaAwait => "delivered_via_await",
-            ReplyDeliveryOutcome.Failed => "failed",
-            _ => "skipped",
-        };
+        var deliveryState = foreignHostReport
+            ? (mirrorPublished ? "awaiting_mirror" : "failed")
+            : result.DeliveryOutcome switch
+            {
+                ReplyDeliveryOutcome.Delivered => "delivered",
+                ReplyDeliveryOutcome.DeliveredViaAwait => "delivered_via_await",
+                ReplyDeliveryOutcome.AwaitingMirror => "awaiting_mirror",
+                ReplyDeliveryOutcome.Failed => "failed",
+                _ => "skipped",
+            };
         var delivered = result.DeliveryOutcome is ReplyDeliveryOutcome.Delivered or ReplyDeliveryOutcome.DeliveredViaAwait;
         var payload = new JsonObject
         {
@@ -3002,7 +3044,25 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             ["exit_reason"] = reservation.ExitReason,
             ["structured_result"] = structuredResult,
         };
-        if (result.DeliveryOutcome == ReplyDeliveryOutcome.Failed)
+        if (foreignHostReport)
+        {
+            payload["recipient_id"] = result.RecipientItemId;
+            payload["local_publication"] = mirrorPublished ? "accepted" : "not_published";
+            if (mirrorPublished)
+            {
+                payload["note"] = "Reply recorded durably; the originating computer receives it through its mirrored turn. No remote acknowledgment is implied.";
+            }
+            else
+            {
+                payload["delivery_error"] = publication == CollabReportPublication.TurnClosed
+                    ? "mirror_turn_closed"
+                    : "mirror_not_published";
+                payload["note"] = publication == CollabReportPublication.TurnClosed
+                    ? "Reply recorded durably in the host ledger, but its GUI turn had already ended; nothing was published to the originating computer. No remote acknowledgment is implied."
+                    : "Reply recorded durably in the host ledger, but no live GUI turn accepted it for publication; nothing was published to the originating computer. No remote acknowledgment is implied.";
+            }
+        }
+        else if (result.DeliveryOutcome == ReplyDeliveryOutcome.Failed)
         {
             payload["recipient_id"] = result.RecipientItemId;
             payload["delivery_error"] = result.DeliveryError ?? "Wakeup prompt could not be delivered to the recipient session.";
@@ -3063,15 +3123,23 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         _ledger.TrySetEventState(eventId, existing.State, payload.ToJsonString());
     }
 
-    private bool SetDurableEventState(string eventId, string state, string? delivery = null)
+    private bool SetDurableEventState(
+        string eventId,
+        string state,
+        string? delivery = null,
+        string? localPublication = null,
+        string? deliveryError = null)
     {
         lock (_ledger.Gate)
         {
             string? updatedPayload = null;
-            if (!string.IsNullOrWhiteSpace(delivery) && _ledger.FindEvent(eventId) is { } existing)
+            if ((!string.IsNullOrWhiteSpace(delivery) || !string.IsNullOrWhiteSpace(localPublication) || !string.IsNullOrWhiteSpace(deliveryError))
+                && _ledger.FindEvent(eventId) is { } existing)
             {
                 var payload = ParseEventPayload(existing.Payload) ?? new JsonObject();
-                payload["delivery"] = delivery;
+                if (!string.IsNullOrWhiteSpace(delivery)) payload["delivery"] = delivery;
+                if (!string.IsNullOrWhiteSpace(localPublication)) payload["local_publication"] = localPublication;
+                if (!string.IsNullOrWhiteSpace(deliveryError)) payload["delivery_error"] = deliveryError;
                 updatedPayload = payload.ToJsonString();
             }
             _ledger.TrySetEventState(eventId, state, updatedPayload);
@@ -3103,6 +3171,9 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         "delivered_via_await" => "delivered_via_await",
         "failed" => "failed",
         "ambiguous" or "dispatching" => "ambiguous",
+        "skipped" => string.Equals(payload?["delivery"]?.GetValue<string>(), "awaiting_mirror", StringComparison.Ordinal)
+            ? "awaiting_mirror"
+            : "skipped",
         _ => "skipped",
     };
 
@@ -3857,6 +3928,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         string? messageId = null,
         int? reservedRound = null,
         bool dispatch = true,
+        bool deferDurableDeliveryState = false,
         CancellationToken ct = default)
     {
         var responderItem = _index.FindItem(responderItemId);
@@ -4441,7 +4513,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             }
         }
 
-        if (durableEventId is not null && dispatch)
+        if (durableEventId is not null && dispatch && !deferDurableDeliveryState)
         {
             var finalState = deliveryOutcome switch
             {
