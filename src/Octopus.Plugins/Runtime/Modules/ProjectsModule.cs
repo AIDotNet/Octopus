@@ -31,6 +31,7 @@ public sealed class ProjectsModule : IPluginApiModule
         ["locationKind"] = project.LocationKind,
         ["sshHost"] = project.SshHost,
         ["remoteHost"] = project.RemoteHost,
+        ["workspaces"] = new JsonArray((project.WorkspacePaths ?? []).Select(p => (JsonNode)JsonValue.Create(p)).ToArray()),
     };
 
     public void Register(PluginApiRouter router)

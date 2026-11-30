@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Octopus.Agents;
 using Octopus.Core.Plugins;
+using Octopus.Core.Usage;
 using Octopus.FileSystem;
 using Octopus.Platform;
 using Octopus.Plugins.Catalog;
@@ -632,6 +633,102 @@ public sealed class AgentUsagePluginTests
         }
     }
 
+    [Fact]
+    public async Task History_SpendReport_CarriesPerProjectTotals_AndFeedsTheBudgetGuard()
+    {
+        var home = Directory.CreateTempSubdirectory("octopus-usage-home-").FullName;
+        try
+        {
+            var today = DateTimeOffset.UtcNow;
+            var iso = today.ToString("O");
+
+            // Claude writes the working directory on every assistant row.
+            var claudeLog = Path.Combine(home, ".claude", "projects", "repo-app", "sess-1.jsonl");
+            Directory.CreateDirectory(Path.GetDirectoryName(claudeLog)!);
+            File.WriteAllLines(claudeLog, [
+                $$$$"""{"type":"assistant","timestamp":"{{{{iso}}}}","requestId":"r1","cwd":"/repo/app-ws","message":{"model":"claude-sonnet-9","usage":{"input_tokens":10000,"output_tokens":500,"cache_creation_input_tokens":0,"cache_read_input_tokens":5000}}}""",
+            ]);
+
+            // Antigravity CLI transcripts carry no working directory: that spend lands in the "?" bucket.
+            var agyLog = Path.Combine(home, ".gemini", "antigravity-cli", "brain", "conv-1", ".system_generated", "logs", "transcript.jsonl");
+            Directory.CreateDirectory(Path.GetDirectoryName(agyLog)!);
+            File.WriteAllLines(agyLog, [
+                $$"""{"step_index":2,"type":"PLANNER_RESPONSE","created_at":"{{iso}}","model":"gemini-4-neon-xhigh","status":"DONE","input_tokens":10000,"output_tokens":500,"cache_read_tokens":20000}""",
+            ]);
+
+            // Grok keeps no cwd inside usage.json either, but encodes it in sessions/<encoded cwd>/<id>/usage.json.
+            var grokUsage = Path.Combine(home, ".grok", "sessions", "%2Frepo%2Fother", "sess-g1", "usage.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(grokUsage)!);
+            File.WriteAllText(grokUsage, $$"""
+                {
+                  "sessionId": "sess-g1",
+                  "updatedAt": "{{iso}}",
+                  "session": { "inputTokens": 20000, "outputTokens": 1000, "cachedReadTokens": 5000, "cacheCreationTokens": 0, "totalTokens": 21000, "modelCalls": 2, "costUsdTicks": 5000000000, "primaryModelId": "grok-4.7-build" },
+                  "turns": []
+                }
+                """);
+
+            const string priceJson = """
+                {
+                  "anthropic": { "models": { "claude-sonnet-9": { "cost": { "input": 3, "output": 15, "cache_read": 0.3, "cache_write": 3.75 } } } },
+                  "google": { "models": { "gemini-4-neon": { "cost": { "input": 3, "output": 15, "cache_read": 0.15 } } } },
+                  "xai": { "models": { "grok-4-7": { "cost": { "input": 2, "output": 6, "cache_read": 0.5 } } } }
+                }
+                """;
+
+            // No project-key resolver here: the plugin itself must attribute the workspace cwd to the project root.
+            var guard = new UsageBudgetGuard(new UsageBudgetSettings
+            {
+                Enabled = true,
+                Action = UsageBudgetActions.PauseAllAgents,
+                PerProjectDailyLimits = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase) { ["/repo/app"] = 0.01 },
+            });
+            await using var harness = new Harness
+            {
+                BudgetGuard = guard,
+                PriceCatalog = _ => Task.FromResult<Stream>(new MemoryStream(Encoding.UTF8.GetBytes(priceJson))),
+            };
+            CopyDirectory(PackageSource(), Path.Combine(harness.BuiltinRoot, Id));
+            var pluginCatalog = new PluginCatalog(harness.Paths, harness.State, PluginHostInfo.Current(new SemanticVersion(1, 0, 0)),
+                new PluginCatalogOptions { BuiltinRoots = [harness.BuiltinRoot] });
+            var agentCatalog = new AgentCatalog(harness);
+            harness.ExtraModules.Add(new FakeAgents(includeFsScopes: false));
+            harness.ExtraModules.Add(new ProjectsModule(new EmptyProjectContext(
+                [new PluginProjectInfo("project-app", "App", "/repo/app", null, WorkspacePaths: ["/repo/app-ws"])])));
+            harness.ExtraModules.Add(new FsModule(
+                new FileAccessService(), new PluginAccessPolicy(), new NoTrashService(), harness.Paths, harness,
+                new EmptyProjectContext(), agentCatalog, pluginCatalog, home: new UserHome(home)));
+
+            var manager = await harness.StartAsync();
+            await manager.FireAsync("onAgentInstalled:claude");
+            await Harness.WaitUntil(() => manager.Find(Id)?.State is PluginHostState.Running or PluginHostState.Failed);
+            var plugin = manager.Find(Id)!;
+            Assert.True(plugin.State == PluginHostState.Running, plugin.LastError);
+
+            // The plugin scans ~2 s after activation and reports the spend again when the scan lands.
+            await Harness.WaitUntil(() => guard.CurrentSpend.PerProjectTodayUsd is { Count: >= 3 }, 15_000,
+                () => $"perProjectToday = {System.Text.Json.JsonSerializer.Serialize(guard.CurrentSpend.PerProjectTodayUsd)}");
+            var perProject = guard.CurrentSpend.PerProjectTodayUsd!;
+
+            // claude|claude-sonnet-9 in /repo/app: (10000*3 + 500*15 + 5000*0.3)/1e6 = $0.039 -> over the $0.01 limit.
+            Assert.Equal(0.039, perProject["/repo/app"], 3);
+            // grok in /repo/other: costUsdTicks is exact ($0.50).
+            Assert.Equal(0.5, perProject["/repo/other"], 3);
+            // agy with no recorded directory: (10000*3 + 500*15 + 20000*0.15)/1e6 = $0.0405 under "?".
+            Assert.Equal(0.0405, perProject["?"], 3);
+
+            // And the project limit actually trips through the whole chain.
+            var status = guard.CurrentStatus;
+            Assert.True(status.IsTripped);
+            Assert.Equal("project", status.Scope);
+            Assert.Equal("/repo/app", status.ScopeKey);
+        }
+        finally
+        {
+            try { Directory.Delete(home, true); } catch (IOException) { }
+        }
+    }
+
     private static JsonNode? FindButtonByIcon(JsonNode? node, string icon)
     {
         if (node is not JsonObject obj) return null;
@@ -643,10 +740,10 @@ public sealed class AgentUsagePluginTests
         return null;
     }
 
-    private sealed class EmptyProjectContext : IPluginProjectContext
+    private sealed class EmptyProjectContext(IReadOnlyList<PluginProjectInfo>? all = null) : IPluginProjectContext
     {
         public PluginProjectInfo? Current => null;
-        public IReadOnlyList<PluginProjectInfo> All => [];
+        public IReadOnlyList<PluginProjectInfo> All { get; } = all ?? [];
         public event EventHandler? CurrentChanged { add { } remove { } }
     }
 

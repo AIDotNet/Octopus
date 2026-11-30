@@ -58,7 +58,8 @@ internal static class PluginsAppModule
         services.AddSingleton<IUsageBudgetGuard>(sp =>
         {
             var settings = sp.GetRequiredService<ISettingsStore>();
-            var guard = new UsageBudgetGuard(settings.Current.UsageBudget);
+            var projects = sp.GetService<IProjectService>();
+            var guard = new UsageBudgetGuard(settings.Current.UsageBudget, projectKeyResolver: projects is null ? null : projects.ProjectKeyOf);
             settings.Changed += (_, _) => guard.UpdateSettings(settings.Current.UsageBudget);
             return guard;
         });
@@ -132,7 +133,8 @@ public sealed class AppProjectContext : IPluginProjectContext
         _projects = projects;
         projects.Changed += (_, e) =>
         {
-            if (e.Kind is ProjectChangeKind.Projects or ProjectChangeKind.CurrentProject) Refresh();
+            // Workspaces are part of the snapshot now: plugins attribute spend in a branch workspace to its project.
+            if (e.Kind is ProjectChangeKind.Projects or ProjectChangeKind.CurrentProject or ProjectChangeKind.Workspaces) Refresh();
         };
         Refresh();
     }
@@ -158,7 +160,8 @@ public sealed class AppProjectContext : IPluginProjectContext
         var kind = project.RemoteHost is { Length: > 0 } ? "remote"
             : project.SshHost is { Length: > 0 } ? "ssh"
             : "local";
-        return new PluginProjectInfo(project.Id, project.Name, project.Path, project.Color, key, kind, project.SshHost, project.RemoteHost);
+        return new PluginProjectInfo(project.Id, project.Name, project.Path, project.Color, key, kind, project.SshHost, project.RemoteHost,
+            WorkspacePaths: [.. project.Workspaces.Select(w => w.Path)]);
     }
 }
 

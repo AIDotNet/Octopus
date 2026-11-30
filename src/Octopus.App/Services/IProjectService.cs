@@ -90,6 +90,13 @@ public interface IProjectService
 
     Project? FindProjectOf(string itemId);
     ProjectItem? FindItem(string itemId);
+    /// <summary>
+    /// The canonical key one working directory has for per-project spend accounting: the path of the local project it
+    /// belongs to — the directory is the project root or inside it, or inside one of its branch workspaces — the
+    /// normalized directory itself when no local project owns it, and null when there is no directory. Keys that are
+    /// not paths at all (the <c>"?"</c> unattributed bucket) come back unchanged.
+    /// </summary>
+    string? ProjectKeyOf(string? path);
     /// <summary>True for an item that was loaded from the saved file in this run (not created in it).</summary>
     bool WasRestored(string itemId);
 

@@ -41,7 +41,11 @@ public sealed class UsageBudgetSettings
     /// <summary>Optional per-agent daily USD caps (keyed by agent ID, e.g. <c>claude</c>, <c>codex</c>).</summary>
     public Dictionary<string, double> PerAgentDailyLimits { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Optional per-project daily USD caps (keyed by project root path).</summary>
+    /// <summary>
+    /// Optional per-project daily USD caps. Keys are working directories after project-key normalization: a project
+    /// root path covers sessions in it, under it and in its branch workspaces; an unowned directory is a key of its
+    /// own; <c>"?"</c> is the bucket of spend with no recorded directory at all.
+    /// </summary>
     public Dictionary<string, double> PerProjectDailyLimits { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Multiplier over rolling average turn tokens that triggers a single-turn spike alert (0 disables).</summary>
@@ -130,6 +134,12 @@ public sealed class UsageBudgetGuard : IUsageBudgetGuard
 {
     private readonly Lock _gate = new();
     private readonly Func<DateTimeOffset> _clock;
+    /// <summary>
+    /// Maps a working directory to the canonical project key spend is counted under (a project root, or the directory
+    /// itself when it belongs to no project). The app supplies one backed by the project list; without it, reported
+    /// keys are used as they come.
+    /// </summary>
+    private readonly Func<string?, string?>? _projectKeyResolver;
     private UsageBudgetSettings _settings;
     private UsageSpendSnapshot _spend = new(0, 0, 0);
     private UsageBudgetStatus _status;
@@ -141,10 +151,11 @@ public sealed class UsageBudgetGuard : IUsageBudgetGuard
     private double _avgTurnTokens;
     private string? _spikeAlert;
 
-    public UsageBudgetGuard(UsageBudgetSettings? initialSettings = null, Func<DateTimeOffset>? clock = null)
+    public UsageBudgetGuard(UsageBudgetSettings? initialSettings = null, Func<DateTimeOffset>? clock = null, Func<string?, string?>? projectKeyResolver = null)
     {
         _settings = initialSettings ?? new UsageBudgetSettings();
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
+        _projectKeyResolver = projectKeyResolver;
         _status = EvaluateLocked(_clock());
     }
 
@@ -186,7 +197,7 @@ public sealed class UsageBudgetGuard : IUsageBudgetGuard
                     : new Dictionary<string, double>(snapshot.PerAgentTodayUsd, StringComparer.OrdinalIgnoreCase),
                 snapshot.PerProjectTodayUsd is null
                     ? null
-                    : new Dictionary<string, double>(snapshot.PerProjectTodayUsd, StringComparer.OrdinalIgnoreCase),
+                    : NormalizeProjectSpend(snapshot.PerProjectTodayUsd),
                 snapshot.UpdatedAt ?? _clock());
             next = EvaluateLocked(_clock());
             _status = next;
@@ -374,9 +385,29 @@ public sealed class UsageBudgetGuard : IUsageBudgetGuard
         };
     }
 
+    /// <summary>
+    /// Canonical project keys for a reported spend map: every reported directory goes through the project-key
+    /// resolver, so spend recorded under a branch workspace or a subdirectory merges into its project's row.
+    /// </summary>
+    private Dictionary<string, double> NormalizeProjectSpend(IReadOnlyDictionary<string, double> spend)
+    {
+        var result = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, usd) in spend)
+        {
+            if (string.IsNullOrWhiteSpace(key)) continue;
+            var normalized = _projectKeyResolver?.Invoke(key) ?? key;
+            if (string.IsNullOrWhiteSpace(normalized)) continue;
+            result[normalized] = (result.TryGetValue(normalized, out var existing) ? existing : 0) + Math.Max(0, usd);
+        }
+        return result;
+    }
+
     private UsageBudgetStatus EvaluateLocked(DateTimeOffset now, string? targetAgentId = null, string? targetProjectPath = null)
     {
         ExpireStaleBypassLocked(now);
+        // A launch reports its working directory: resolve it to the same canonical key the spend map uses, so a launch
+        // in a branch workspace is measured against its project's limit and spend.
+        if (!string.IsNullOrWhiteSpace(targetProjectPath)) targetProjectPath = _projectKeyResolver?.Invoke(targetProjectPath) ?? targetProjectPath;
         var bypassActive = IsBypassActiveLocked(now);
         var forecastToday = ComputeTodayForecast(_spend.TodayUsd, now.ToLocalTime());
         var action = _settings.EffectiveAction();
@@ -456,7 +487,7 @@ public sealed class UsageBudgetGuard : IUsageBudgetGuard
             }
         }
 
-        // Check per-project daily limit
+        // Check per-project daily limit (either for the resolved target project key, or any key for global status)
         if (trippedScope is null && _settings.PerProjectDailyLimits.Count > 0 && _spend.PerProjectTodayUsd is { Count: > 0 } projSpend)
         {
             if (!string.IsNullOrWhiteSpace(targetProjectPath))
@@ -468,6 +499,20 @@ public sealed class UsageBudgetGuard : IUsageBudgetGuard
                     scopeKey = targetProjectPath;
                     limit = pLimit;
                     current = pSpend;
+                }
+            }
+            else
+            {
+                foreach (var (project, pLimit) in _settings.PerProjectDailyLimits)
+                {
+                    if (pLimit > 0 && projSpend.TryGetValue(project, out var pSpend) && pSpend >= pLimit)
+                    {
+                        trippedScope = "project";
+                        scopeKey = project;
+                        limit = pLimit;
+                        current = pSpend;
+                        break;
+                    }
                 }
             }
         }

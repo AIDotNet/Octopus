@@ -8,7 +8,9 @@ public sealed record PluginProjectInfo(
     string DeviceKey = "local",
     string LocationKind = "local",
     string? SshHost = null,
-    string? RemoteHost = null);
+    string? RemoteHost = null,
+    /// <summary>Directories of the project's branch workspaces; a session running in one belongs to the project.</summary>
+    IReadOnlyList<string>? WorkspacePaths = null);
 
 /// <summary>The projects as plugins see them; implemented by the app (the plugin layer does not know its project service).</summary>
 public interface IPluginProjectContext
