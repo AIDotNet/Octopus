@@ -1954,6 +1954,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             return ToolError("'delivery_id' must not be blank; omit it to use the open turn or pass an open delivery id.");
         }
+        if (request.IdempotencyKey is not null && string.IsNullOrWhiteSpace(request.IdempotencyKey))
+        {
+            return ToolError("'idempotency_key' must not be blank; omit it for an unkeyed reply or pass a non-blank key.");
+        }
 
         var status = CollabResults.NormalizeStatus(request.Status);
         // An unrecognised legacy status keeps its old meaning: continue.
@@ -1971,12 +1975,32 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         }
         status = expectedStatus;
 
-        var summary = string.IsNullOrWhiteSpace(request.Summary) ? message.Trim() : request.Summary.Trim();
+        // Bound the summary once at the tool boundary so receipt, durable event and thread/task projections match.
+        var summary = TruncateBody(
+            string.IsNullOrWhiteSpace(request.Summary) ? message.Trim() : request.Summary.Trim(),
+            _policy.MaxReplyChars);
         var referenceError = ValidateStructuredReferences(request.Artifacts, "artifacts")
             ?? ValidateStructuredReferences(request.ModifiedFiles, "modified_files");
         if (referenceError is not null) return ToolError(referenceError);
         var artifacts = ExactStructuredReferences(request.Artifacts);
         var modifiedFiles = ExactStructuredReferences(request.ModifiedFiles);
+
+        var key = string.IsNullOrWhiteSpace(request.IdempotencyKey) ? null : request.IdempotencyKey.Trim();
+        if (key is not null)
+        {
+            return await ReplyThreadDurableAsync(
+                callerItemId,
+                threadId,
+                message.Trim(),
+                status,
+                outcome!,
+                summary,
+                artifacts,
+                modifiedFiles,
+                string.IsNullOrWhiteSpace(request.DeliveryId) ? null : request.DeliveryId.Trim(),
+                key,
+                ct).ConfigureAwait(false);
+        }
 
         var result = await RecordReplyAndWakeAsync(
             callerItemId,
@@ -2040,6 +2064,570 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         }
         return ToolOk(payload);
     }
+
+    private const string ReplyThreadToolName = "reply_thread";
+
+    private sealed record DurableReplyReservation(
+        string EventId,
+        long Seq,
+        string ThreadId,
+        string MessageId,
+        int Round,
+        bool Duplicate,
+        string Message,
+        string Status,
+        string? Outcome,
+        string Summary,
+        IReadOnlyList<string> Artifacts,
+        IReadOnlyList<string> ModifiedFiles,
+        string? DeliveryId,
+        string? ExitReason,
+        string? TaskOwnerCallerId,
+        string? TaskOwnerTaskId,
+        bool TaskProjectionBlocked,
+        JsonObject Payload);
+
+    /// <summary>
+    /// Records an explicit keyed report durably before acknowledging it: the event (and its idempotency key) is flushed
+    /// first, then the thread/task projection happens, then any wakeup. A failed first write records nothing and returns
+    /// an error. A retried key returns the original event and its stored structured result without appending or waking again.
+    /// </summary>
+    private async Task<JsonObject> ReplyThreadDurableAsync(
+        string callerItemId,
+        string threadId,
+        string message,
+        string status,
+        string outcome,
+        string summary,
+        IReadOnlyList<string> artifacts,
+        IReadOnlyList<string> modifiedFiles,
+        string? deliveryId,
+        string key,
+        CancellationToken ct)
+    {
+        var responderBridge = _sessions.Find(callerItemId);
+        var tracksActiveDelivery = responderBridge is { TracksActiveDelivery: true };
+        var activeTurnDeliveryId = responderBridge?.ActiveTurnDeliveryId;
+
+        DurableReplyReservation reservation;
+        lock (_ledger.Gate)
+        {
+            if (!_ledger.Threads.TryGetValue(threadId, out var thread))
+            {
+                return ToolError($"Unknown collaboration thread '{threadId}'.");
+            }
+            if (!thread.ParticipantItemIds.Contains(callerItemId, StringComparer.Ordinal))
+            {
+                return ToolError($"You are not a participant of thread '{threadId}'.");
+            }
+
+            if (_ledger.FindIdempotentEvent(callerItemId, ReplyThreadToolName, key) is { } existing)
+            {
+                if (string.Equals(existing.State, "reserving", StringComparison.Ordinal))
+                {
+                    // The first call with this key has not finished its durable write. Acknowledging it here would be a
+                    // false success if that write fails, and mutating the thread here could duplicate it.
+                    return ToolError("A report with this idempotency_key is still being saved; retry shortly.");
+                }
+                if (!string.IsNullOrWhiteSpace(existing.ThreadId)
+                    && !string.Equals(existing.ThreadId, threadId, StringComparison.Ordinal))
+                {
+                    return ToolError($"idempotency_key '{key}' was already used for thread '{existing.ThreadId}'; use a new key for a different thread.");
+                }
+                var stored = ParseEventPayload(existing.Payload);
+                var storedMessage = stored?["message"]?.GetValue<string>() ?? message;
+                var durableSummary = stored?["summary"]?.GetValue<string>();
+                if (string.IsNullOrWhiteSpace(durableSummary)) durableSummary = storedMessage;
+                reservation = new DurableReplyReservation(
+                    existing.EventId,
+                    existing.Seq,
+                    string.IsNullOrWhiteSpace(existing.ThreadId) ? threadId : existing.ThreadId,
+                    stored?["message_id"]?.GetValue<string>() ?? "",
+                    stored?["round"]?.GetValue<int>() ?? thread.Hops,
+                    Duplicate: true,
+                    storedMessage,
+                    stored?["status"]?.GetValue<string>() ?? status,
+                    stored?["outcome"]?.GetValue<string>(),
+                    durableSummary,
+                    ParseStringArray(stored, "artifacts"),
+                    ParseStringArray(stored, "modified_files"),
+                    stored?["delivery_id"]?.GetValue<string>() ?? existing.DeliveryId,
+                    stored?["exit_reason"]?.GetValue<string>(),
+                    stored?["task_owner"]?.GetValue<string>(),
+                    stored?["task_owner_task"]?.GetValue<string>(),
+                    stored?["task_projection_blocked"]?.GetValue<bool>() ?? false,
+                    stored ?? []);
+            }
+            else
+            {
+                if (_ledger.IsStorePreserved)
+                {
+                    return ToolError("Could not save the report to the collaboration ledger because the existing store could not be safely read or round-tripped; nothing was recorded.");
+                }
+
+                var runningTasks = _ledger.Tasks.Values
+                    .Where(t => t.ThreadId == threadId && t.TargetItemId == callerItemId && !t.IsFinished)
+                    .OrderByDescending(t => t.UpdatedSeq)
+                    .ToList();
+                var admittedDeliveryId = tracksActiveDelivery ? activeTurnDeliveryId : null;
+                var admittedOpen = !string.IsNullOrWhiteSpace(admittedDeliveryId)
+                    && !HasFinalReportForDelivery(thread, admittedDeliveryId);
+                if (tracksActiveDelivery && !admittedOpen)
+                {
+                    return ToolError("This turn's delivery is already closed; a typed report needs an open turn or a new follow-up.");
+                }
+
+                var taskProjectionBlocked = false;
+                string? effectiveDeliveryId = null;
+                string? taskOwnerCallerId = null;
+                string? taskOwnerTaskId = null;
+                string? settledRecipientId = null;
+
+                if (!string.IsNullOrWhiteSpace(deliveryId))
+                {
+                    if (tracksActiveDelivery
+                        && !string.IsNullOrWhiteSpace(admittedDeliveryId)
+                        && !string.Equals(deliveryId, admittedDeliveryId, StringComparison.Ordinal))
+                    {
+                        return ToolError($"delivery_id '{deliveryId}' is not the active turn; the admitted delivery is '{admittedDeliveryId}'.");
+                    }
+                    if (_ledger.IsDeliveryClaimedByOther(deliveryId))
+                    {
+                        return ToolError($"delivery_id '{deliveryId}' is already being settled by another report; no reply was recorded.");
+                    }
+                    var bound = _ledger.FindPendingByDelivery(callerItemId, threadId, deliveryId);
+                    if (bound is not null)
+                    {
+                        effectiveDeliveryId = bound.DeliveryId;
+                        taskOwnerCallerId = bound.CallerItemId;
+                        taskOwnerTaskId = bound.TaskId;
+                        settledRecipientId = bound.CallerItemId;
+                    }
+                    else
+                    {
+                        var anchored = runningTasks.FirstOrDefault(t =>
+                            string.Equals(t.ResultDeliveryId, deliveryId, StringComparison.Ordinal)
+                            || string.Equals(t.DeliveryId, deliveryId, StringComparison.Ordinal));
+                        if (anchored is not null)
+                        {
+                            effectiveDeliveryId = deliveryId;
+                            taskOwnerCallerId = anchored.CallerItemId;
+                            taskOwnerTaskId = anchored.TaskId;
+                            settledRecipientId = anchored.CallerItemId;
+                        }
+                        else if (_ledger.Tasks.Values.Any(t =>
+                                     t.ThreadId == threadId
+                                     && t.TargetItemId == callerItemId
+                                     && t.IsFinished
+                                     && (string.Equals(t.ResultDeliveryId, deliveryId, StringComparison.Ordinal)
+                                         || string.Equals(t.DeliveryId, deliveryId, StringComparison.Ordinal))))
+                        {
+                            return ToolError($"delivery_id '{deliveryId}' was already settled for this turn; a new turn needs a new delivery.");
+                        }
+                        else if (tracksActiveDelivery
+                            && admittedOpen
+                            && string.Equals(deliveryId, admittedDeliveryId, StringComparison.Ordinal)
+                            && _ledger.FindSettledPendingByDelivery(callerItemId, threadId, deliveryId) is { } prior)
+                        {
+                            effectiveDeliveryId = deliveryId;
+                            taskOwnerCallerId = prior.CallerItemId;
+                            taskOwnerTaskId = prior.TaskId;
+                            settledRecipientId = prior.CallerItemId;
+                        }
+                        else
+                        {
+                            return ToolError($"delivery_id '{deliveryId}' is not an open delivery for this thread; no reply was recorded.");
+                        }
+                    }
+                }
+                else if (tracksActiveDelivery)
+                {
+                    // Resolve the admitted foreground turn before flushing so later requests cannot be stolen.
+                    var pending = _ledger.FindPendingByDelivery(callerItemId, threadId, admittedDeliveryId!);
+                    if (pending is not null)
+                    {
+                        if (_ledger.IsDeliveryClaimedByOther(pending.DeliveryId))
+                        {
+                            taskProjectionBlocked = true;
+                            taskOwnerCallerId = pending.CallerItemId;
+                            taskOwnerTaskId = pending.TaskId;
+                        }
+                        else
+                        {
+                            effectiveDeliveryId = pending.DeliveryId;
+                            taskOwnerCallerId = pending.CallerItemId;
+                            taskOwnerTaskId = pending.TaskId;
+                            settledRecipientId = pending.CallerItemId;
+                        }
+                    }
+                    else if (_ledger.IsDeliveryClaimedByOther(admittedDeliveryId))
+                    {
+                        taskProjectionBlocked = true;
+                    }
+                    else
+                    {
+                        effectiveDeliveryId = admittedDeliveryId;
+                        var prior = _ledger.FindSettledPendingByDelivery(callerItemId, threadId, admittedDeliveryId!);
+                        if (prior is not null)
+                        {
+                            taskOwnerCallerId = prior.CallerItemId;
+                            taskOwnerTaskId = prior.TaskId;
+                            settledRecipientId = prior.CallerItemId;
+                        }
+                        else if (runningTasks.FirstOrDefault(t =>
+                            string.Equals(t.ResultDeliveryId, admittedDeliveryId, StringComparison.Ordinal)
+                            || string.Equals(t.DeliveryId, admittedDeliveryId, StringComparison.Ordinal)) is { } task)
+                        {
+                            taskOwnerCallerId = task.CallerItemId;
+                            taskOwnerTaskId = task.TaskId;
+                            settledRecipientId = task.CallerItemId;
+                        }
+                    }
+                }
+                else if (runningTasks.Count == 1)
+                {
+                    var task = runningTasks[0];
+                    var pending = _ledger.FindPendingForTaskOrCaller(callerItemId, threadId, task.TaskId, task.CallerItemId);
+                    if (pending is not null)
+                    {
+                        if (_ledger.IsDeliveryClaimedByOther(pending.DeliveryId))
+                        {
+                            // Another durable writer already holds this turn; persist the blocked decision so neither
+                            // this projection nor any replay can finish the claimed task.
+                            taskProjectionBlocked = true;
+                            taskOwnerCallerId = pending.CallerItemId;
+                            taskOwnerTaskId = pending.TaskId;
+                        }
+                        else
+                        {
+                            effectiveDeliveryId = pending.DeliveryId;
+                            taskOwnerCallerId = pending.CallerItemId;
+                            taskOwnerTaskId = pending.TaskId;
+                            settledRecipientId = pending.CallerItemId;
+                        }
+                    }
+                    else
+                    {
+                        var anchor = string.IsNullOrWhiteSpace(task.ResultDeliveryId) ? task.DeliveryId : task.ResultDeliveryId;
+                        if (!string.IsNullOrWhiteSpace(anchor))
+                        {
+                            if (_ledger.IsDeliveryClaimedByOther(anchor))
+                            {
+                                taskProjectionBlocked = true;
+                                taskOwnerCallerId = task.CallerItemId;
+                                taskOwnerTaskId = task.TaskId;
+                            }
+                            else
+                            {
+                                effectiveDeliveryId = anchor;
+                                taskOwnerCallerId = task.CallerItemId;
+                                taskOwnerTaskId = task.TaskId;
+                                settledRecipientId = task.CallerItemId;
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    // Resolve any open turn now, before the flush. A delivery that arrives while this write is pending
+                    // belongs to a later request, not to this report.
+                    PendingExpectation? bound = null;
+                    if (runningTasks.Count > 1)
+                    {
+                        var runningTaskIds = runningTasks.Select(t => t.TaskId).ToHashSet(StringComparer.Ordinal);
+                        bound = _ledger.FindPendingForRunningTasks(callerItemId, threadId, runningTaskIds);
+                    }
+                    if (bound is null && !string.IsNullOrWhiteSpace(activeTurnDeliveryId))
+                    {
+                        bound = _ledger.FindPendingByDelivery(callerItemId, threadId, activeTurnDeliveryId);
+                    }
+                    if (bound is null)
+                    {
+                        bound = _ledger.FindPendingForExplicitSettlement(callerItemId, threadId, null);
+                    }
+                    if (bound is not null && _ledger.IsDeliveryClaimedByOther(bound.DeliveryId))
+                    {
+                        taskProjectionBlocked = true;
+                        taskOwnerCallerId = bound.CallerItemId;
+                        taskOwnerTaskId = bound.TaskId;
+                    }
+                    else if (bound is not null)
+                    {
+                        effectiveDeliveryId = bound.DeliveryId;
+                        taskOwnerCallerId = bound.CallerItemId;
+                        taskOwnerTaskId = bound.TaskId;
+                        settledRecipientId = bound.CallerItemId;
+                    }
+                }
+
+                var recipientId = !string.IsNullOrWhiteSpace(settledRecipientId)
+                    && !string.Equals(settledRecipientId, callerItemId, StringComparison.Ordinal)
+                    && thread.ParticipantItemIds.Contains(settledRecipientId, StringComparer.Ordinal)
+                        ? settledRecipientId
+                        : ResolveReplyRecipientLocked(thread, callerItemId);
+                var messageId = _ledger.NextId("msg");
+                var round = thread.Hops + 1;
+                var exitReason = CollabResults.ExitReasonForOutcome(outcome);
+                var eventPayload = new JsonObject
+                {
+                    ["message"] = message,
+                    ["status"] = status,
+                    ["round"] = round,
+                    ["message_id"] = messageId,
+                    ["recipient"] = recipientId,
+                    ["outcome"] = outcome,
+                    ["summary"] = summary,
+                    ["artifacts"] = ToJsonArray(artifacts),
+                    ["modified_files"] = ToJsonArray(modifiedFiles),
+                    ["delivery_id"] = effectiveDeliveryId,
+                    ["exit_reason"] = exitReason,
+                    ["task_owner"] = taskOwnerCallerId,
+                    ["task_owner_task"] = taskOwnerTaskId,
+                    ["task_projection_blocked"] = taskProjectionBlocked ? true : null,
+                };
+                CollabInboxEvent created;
+                try
+                {
+                    created = _ledger.AppendEvent(
+                        recipientId ?? callerItemId,
+                        callerItemId,
+                        "report",
+                        threadId,
+                        taskId: taskOwnerTaskId,
+                        deliveryId: effectiveDeliveryId,
+                        // "reserving" is not an acknowledgement: a concurrent retry must wait until the flush succeeds.
+                        state: "reserving",
+                        payload: eventPayload.ToJsonString(),
+                        tool: ReplyThreadToolName,
+                        idempotencyKey: key);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return ToolError(ex.Message);
+                }
+                if (!_ledger.TryClaimDelivery(created.EventId, effectiveDeliveryId))
+                {
+                    _ledger.RemoveEvent(created.EventId);
+                    return ToolError($"delivery_id '{effectiveDeliveryId}' is already being settled by another report; no reply was recorded.");
+                }
+                reservation = new DurableReplyReservation(
+                    created.EventId,
+                    created.Seq,
+                    threadId,
+                    messageId,
+                    round,
+                    Duplicate: false,
+                    message,
+                    status,
+                    outcome,
+                    summary,
+                    artifacts,
+                    modifiedFiles,
+                    effectiveDeliveryId,
+                    exitReason,
+                    taskOwnerCallerId,
+                    taskOwnerTaskId,
+                    taskProjectionBlocked,
+                    eventPayload);
+            }
+        }
+
+        if (!reservation.Duplicate)
+        {
+            if (!_ledger.Flush())
+            {
+                lock (_ledger.Gate) { _ledger.RemoveEvent(reservation.EventId); }
+                return ToolError("Could not save the report to the collaboration ledger; nothing was recorded. Retry with the same idempotency_key.");
+            }
+            lock (_ledger.Gate) { _ledger.TrySetEventState(reservation.EventId, "recorded"); }
+        }
+
+        var result = await RecordReplyAndWakeAsync(
+            callerItemId,
+            reservation.ThreadId,
+            reservation.Message,
+            reservation.Status,
+            isImplicitFallback: false,
+            outcome: reservation.Outcome,
+            summary: reservation.Summary,
+            artifacts: reservation.Artifacts,
+            modifiedFiles: reservation.ModifiedFiles,
+            resolvedDeliveryId: reservation.DeliveryId,
+            settlementResolved: true,
+            linkedCallerItemId: reservation.TaskOwnerCallerId,
+            linkedTaskId: reservation.TaskOwnerTaskId,
+            recipientOverride: reservation.Payload["recipient"]?.GetValue<string>(),
+            taskProjectionBlocked: reservation.TaskProjectionBlocked,
+            durableEventId: reservation.EventId,
+            messageId: string.IsNullOrWhiteSpace(reservation.MessageId) ? null : reservation.MessageId,
+            reservedRound: reservation.Round,
+            dispatch: !reservation.Duplicate,
+            ct: ct).ConfigureAwait(false);
+        if (!result.Succeeded)
+        {
+            return ToolError(result.Error ?? "Failed to reply to thread.");
+        }
+
+        var recipient = reservation.Payload["recipient"]?.GetValue<string>();
+        var storedOutcome = reservation.Outcome;
+        var storedSummary = reservation.Summary;
+        var structuredResult = StructuredResultJson(storedOutcome, storedSummary, reservation.Artifacts, reservation.ModifiedFiles);
+        if (reservation.Duplicate)
+        {
+            // A duplicate may recover a projection lost in the crash window, but it never dispatches a wakeup.
+            _ledger.Flush();
+            var (state, storedPayload) = ReadEventStateAndPayload(reservation.EventId);
+            var effectiveState = state ?? "recorded";
+            var delivery = DeliveryStateFromEvent(effectiveState, storedPayload ?? reservation.Payload);
+            var duplicateDelivered = delivery is "delivered" or "delivered_via_await";
+            var duplicate = new JsonObject
+            {
+                ["thread_id"] = reservation.ThreadId,
+                ["round"] = result.Round,
+                ["status"] = reservation.Status,
+                ["recorded"] = true,
+                ["deduplicated"] = true,
+                ["event_id"] = reservation.EventId,
+                ["seq"] = reservation.Seq,
+                ["delivery"] = delivery,
+                ["delivered_to"] = duplicateDelivered ? recipient : null,
+                ["recipient_session_id"] = recipient,
+                ["wakeup_delivered"] = duplicateDelivered,
+                ["reply_id"] = reservation.MessageId,
+                ["delivery_id"] = reservation.DeliveryId,
+                ["outcome"] = storedOutcome,
+                ["summary"] = storedSummary,
+                ["artifacts"] = ToJsonArray(reservation.Artifacts),
+                ["modified_files"] = ToJsonArray(reservation.ModifiedFiles),
+                ["exit_reason"] = reservation.ExitReason,
+                ["structured_result"] = structuredResult,
+            };
+            duplicate["note"] = effectiveState switch
+            {
+                "ambiguous" or "dispatching" => "The original report was recorded and a wakeup was in flight when the app stopped; its outcome is unconfirmed and it was not resent. The parent can read the recorded thread state with await_events.",
+                "recorded" => "The original report is recorded but no wakeup was ever dispatched; it was not resent. The parent can read the recorded thread state with await_events.",
+                _ => "Duplicate report (same idempotency_key): the original event was returned; no second message or wakeup was sent.",
+            };
+            return ToolOk(duplicate);
+        }
+
+        var deliveryState = result.DeliveryOutcome switch
+        {
+            ReplyDeliveryOutcome.Delivered => "delivered",
+            ReplyDeliveryOutcome.DeliveredViaAwait => "delivered_via_await",
+            ReplyDeliveryOutcome.Failed => "failed",
+            _ => "skipped",
+        };
+        var delivered = result.DeliveryOutcome is ReplyDeliveryOutcome.Delivered or ReplyDeliveryOutcome.DeliveredViaAwait;
+        var payload = new JsonObject
+        {
+            ["thread_id"] = reservation.ThreadId,
+            ["round"] = result.Round,
+            ["status"] = reservation.Status,
+            ["recorded"] = true,
+            ["deduplicated"] = false,
+            ["event_id"] = reservation.EventId,
+            ["seq"] = reservation.Seq,
+            ["delivery"] = deliveryState,
+            ["delivered_to"] = delivered ? result.RecipientItemId : null,
+            ["recipient_session_id"] = result.RecipientItemId,
+            ["wakeup_delivered"] = delivered,
+            ["reply_id"] = result.MessageId ?? reservation.MessageId,
+            ["delivery_id"] = result.BoundDeliveryId,
+            ["outcome"] = storedOutcome,
+            ["summary"] = storedSummary,
+            ["artifacts"] = ToJsonArray(reservation.Artifacts),
+            ["modified_files"] = ToJsonArray(reservation.ModifiedFiles),
+            ["exit_reason"] = reservation.ExitReason,
+            ["structured_result"] = structuredResult,
+        };
+        if (result.DeliveryOutcome == ReplyDeliveryOutcome.Failed)
+        {
+            payload["recipient_id"] = result.RecipientItemId;
+            payload["delivery_error"] = result.DeliveryError ?? "Wakeup prompt could not be delivered to the recipient session.";
+            payload["note"] = "Reply recorded durably, but the wakeup prompt could not be delivered to the recipient session.";
+        }
+        else if (result.DeliveryError == "dispatch_marker_not_saved")
+        {
+            payload["note"] = "Reply recorded durably; the wakeup was not attempted because its dispatch marker could not be saved. The parent can read the recorded thread state with await_events.";
+        }
+        else if (result.DeliveryOutcome == ReplyDeliveryOutcome.Skipped && result.RecipientItemId is not null)
+        {
+            payload["note"] = "Reply recorded durably; recipient wake-up was skipped by policy. The parent can read the recorded thread state with await_events.";
+        }
+        return ToolOk(payload);
+    }
+
+    private static IReadOnlyList<string> ParseStringArray(JsonObject? payload, string key)
+    {
+        if (payload?[key] is not JsonArray arr) return [];
+        var values = new List<string>();
+        foreach (var item in arr)
+        {
+            if (item is JsonValue value && value.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text))
+            {
+                values.Add(text);
+            }
+        }
+        return values;
+    }
+
+    private static JsonObject? ParseEventPayload(string? payload)
+    {
+        if (string.IsNullOrWhiteSpace(payload)) return null;
+        try
+        {
+            return JsonNode.Parse(payload) as JsonObject;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
+    private (string? State, JsonObject? Payload) ReadEventStateAndPayload(string eventId)
+    {
+        lock (_ledger.Gate)
+        {
+            var found = _ledger.FindEvent(eventId);
+            return found is null ? (null, null) : (found.State, ParseEventPayload(found.Payload));
+        }
+    }
+
+    private void UpdateDurableEventPayloadLocked(string eventId, Action<JsonObject> mutate)
+    {
+        if (_ledger.FindEvent(eventId) is not { } existing) return;
+        var payload = ParseEventPayload(existing.Payload) ?? new JsonObject();
+        mutate(payload);
+        _ledger.TrySetEventState(eventId, existing.State, payload.ToJsonString());
+    }
+
+    private bool SetDurableEventState(string eventId, string state, string? delivery = null)
+    {
+        lock (_ledger.Gate)
+        {
+            string? updatedPayload = null;
+            if (!string.IsNullOrWhiteSpace(delivery) && _ledger.FindEvent(eventId) is { } existing)
+            {
+                var payload = ParseEventPayload(existing.Payload) ?? new JsonObject();
+                payload["delivery"] = delivery;
+                updatedPayload = payload.ToJsonString();
+            }
+            _ledger.TrySetEventState(eventId, state, updatedPayload);
+        }
+        return _ledger.Flush();
+    }
+
+    private static string DeliveryStateFromEvent(string state, JsonObject? payload = null) => state switch
+    {
+        "delivered" => string.Equals(payload?["delivery"]?.GetValue<string>(), "delivered_via_await", StringComparison.Ordinal)
+            ? "delivered_via_await"
+            : "delivered",
+        "delivered_via_await" => "delivered_via_await",
+        "failed" => "failed",
+        "ambiguous" or "dispatching" => "ambiguous",
+        _ => "skipped",
+    };
 
     public async Task<JsonObject> AwaitEventsAsync(string callerItemId, IReadOnlyCollection<string> ids, int timeoutSeconds, CancellationToken ct)
     {
@@ -2598,9 +3186,18 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         IReadOnlyList<string>? artifacts = null,
         IReadOnlyList<string>? modifiedFiles = null,
         string? explicitDeliveryId = null,
+        string? resolvedDeliveryId = null,
+        bool settlementResolved = false,
         string? linkedCallerItemId = null,
         string? linkedTaskId = null,
+        string? recipientOverride = null,
         bool pureConversation = false,
+        bool taskProjectionBlocked = false,
+        string? supersededDeliveryId = null,
+        string? durableEventId = null,
+        string? messageId = null,
+        int? reservedRound = null,
+        bool dispatch = true,
         CancellationToken ct = default)
     {
         var responderItem = _index.FindItem(responderItemId);
@@ -2627,141 +3224,270 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         int maxHops;
         string threadTitle;
         long replySeq;
-        string? messageId = null;
+        string? appendedMessageId = null;
         List<(string TaskId, long Seq)> matchingTasks = [];
         string? settledDeliveryId = null;
         var callerActivelyAwaiting = false;
+        var alreadyProjected = false;
 
         lock (_ledger.Gate)
         {
             if (!_ledger.Threads.TryGetValue(threadId, out var thread))
             {
+                if (durableEventId is not null) _ledger.ReleaseDeliveryClaim(durableEventId);
                 return ReplyRecord.Fail($"Unknown collaboration thread '{threadId}'.");
             }
             if (!thread.ParticipantItemIds.Contains(responderItemId, StringComparer.Ordinal))
             {
+                if (durableEventId is not null) _ledger.ReleaseDeliveryClaim(durableEventId);
                 return ReplyRecord.Fail($"You are not a participant of thread '{threadId}'.");
             }
 
-            void ApplySettled(PendingExpectation settled)
+            if (!string.IsNullOrWhiteSpace(supersededDeliveryId)
+                && _ledger.FindPendingByDelivery(responderItemId, threadId, supersededDeliveryId) is null)
             {
-                settled.SettledExplicitly = true;
-                settledDeliveryId = settled.DeliveryId;
-                settledCallerItemId = settled.CallerItemId;
-                settledTaskId = settled.TaskId;
-                settledRecipientId = settled.CallerItemId;
-                _ledger.RemoveActiveWakeupByDeliveryId(responderItemId, settled.DeliveryId);
+                // This automatic fallback observed a turn that an explicit report already settled. It may have been
+                // scheduled before that report acknowledged, but applying it last must not rewrite the authoritative
+                // thread result, summary, delivery or status.
+                return new ReplyRecord(
+                    true, null, thread.Hops, null, ReplyDeliveryOutcome.Skipped, null, null, null, null, "", [], [], null);
             }
 
-            var runningTasks = _ledger.Tasks.Values
-                .Where(t => t.ThreadId == threadId && t.TargetItemId == responderItemId && !t.IsFinished)
-                .OrderByDescending(t => t.UpdatedSeq)
-                .ToList();
-            var admittedDeliveryId = tracksActiveDelivery ? activeTurnDeliveryId : null;
-            var admittedOpen = !string.IsNullOrWhiteSpace(admittedDeliveryId)
-                && !HasFinalReportForDelivery(thread, admittedDeliveryId);
+            // A retry of a durable report whose message already reached the thread (or aged out of the 40-message
+            // persisted tail) must not append or settle again.
+            var projectedMessage = !string.IsNullOrWhiteSpace(messageId)
+                ? thread.Messages.FirstOrDefault(m => string.Equals(m.MessageId, messageId, StringComparison.Ordinal))
+                : null;
+            alreadyProjected = projectedMessage is not null
+                || (!string.IsNullOrWhiteSpace(messageId)
+                    && reservedRound is { } rr
+                    && thread.Messages.Count > 0
+                    && rr < thread.Messages[0].Round);
 
-            // Mark matching pending expectation settled so an explicit reply_thread won't fire again at end_turn
-            // while preserving queued follow-ups for other threads/tasks on the same worker.
-            if (isImplicitFallback)
+            if (alreadyProjected)
             {
-                settledDeliveryId = string.IsNullOrWhiteSpace(explicitDeliveryId) ? null : explicitDeliveryId;
-            }
-            else if (pureConversation)
-            {
-                // A pure conversational reply answers the latest speaker; it does not consume a delivery or change a task.
-            }
-            else if (tracksActiveDelivery && !admittedOpen)
-            {
-                // A typed repeat of a closed turn must not append, advance hops, rewrite thread outcome or wake a
-                // different participant. A genuine follow-up needs a new admitted delivery (send_message or a new turn).
-                return ReplyRecord.Fail(
-                    "This turn's delivery is already closed; a typed report needs an open turn or a new follow-up.");
+                round = projectedMessage?.Round ?? reservedRound ?? thread.Hops;
+                maxHops = thread.MaxHops;
+                threadTitle = thread.Title;
+                recipientId = !string.IsNullOrWhiteSpace(recipientOverride)
+                    && !string.Equals(recipientOverride, responderItemId, StringComparison.Ordinal)
+                    && thread.ParticipantItemIds.Contains(recipientOverride, StringComparer.Ordinal)
+                        ? recipientOverride
+                        : ResolveReplyRecipientLocked(thread, responderItemId);
+                replySeq = thread.UpdatedSeq;
+                appendedMessageId = messageId;
+                settledDeliveryId = resolvedDeliveryId;
             }
             else
             {
-                if (!string.IsNullOrWhiteSpace(explicitDeliveryId))
+                void ApplySettled(PendingExpectation settled)
                 {
-                    if (tracksActiveDelivery
-                        && !string.IsNullOrWhiteSpace(admittedDeliveryId)
-                        && !string.Equals(explicitDeliveryId, admittedDeliveryId, StringComparison.Ordinal))
+                    settled.SettledExplicitly = true;
+                    settledDeliveryId = settled.DeliveryId;
+                    settledCallerItemId = settled.CallerItemId;
+                    settledTaskId = settled.TaskId;
+                    settledRecipientId = settled.CallerItemId;
+                    _ledger.RemoveActiveWakeupByDeliveryId(responderItemId, settled.DeliveryId);
+                }
+
+                var runningTasks = _ledger.Tasks.Values
+                    .Where(t => t.ThreadId == threadId && t.TargetItemId == responderItemId && !t.IsFinished)
+                    .OrderByDescending(t => t.UpdatedSeq)
+                    .ToList();
+                var admittedDeliveryId = tracksActiveDelivery ? activeTurnDeliveryId : null;
+                var admittedOpen = !string.IsNullOrWhiteSpace(admittedDeliveryId)
+                    && !HasFinalReportForDelivery(thread, admittedDeliveryId);
+
+                // Mark matching pending expectation settled so an explicit reply_thread won't fire again at end_turn
+                // while preserving queued follow-ups for other threads/tasks on the same worker.
+                if (isImplicitFallback)
+                {
+                    if (!string.IsNullOrWhiteSpace(explicitDeliveryId)
+                        && _ledger.IsDeliveryClaimedByOther(explicitDeliveryId, durableEventId))
                     {
-                        return ReplyRecord.Fail(
-                            $"delivery_id '{explicitDeliveryId}' is not the active turn; the admitted delivery is '{admittedDeliveryId}'.");
-                    }
-                    var settled = _ledger.FindPendingByDelivery(responderItemId, threadId, explicitDeliveryId);
-                    if (settled is not null)
-                    {
-                        ApplySettled(settled);
+                        taskProjectionBlocked = true;
+                        settledDeliveryId = null;
                     }
                     else
                     {
-                        var anchored = runningTasks.FirstOrDefault(t =>
-                            string.Equals(t.ResultDeliveryId, explicitDeliveryId, StringComparison.Ordinal)
-                            || string.Equals(t.DeliveryId, explicitDeliveryId, StringComparison.Ordinal));
-                        if (anchored is not null)
+                        settledDeliveryId = string.IsNullOrWhiteSpace(explicitDeliveryId) ? null : explicitDeliveryId;
+                    }
+                }
+                else if (pureConversation)
+                {
+                    // A pure conversational reply answers the latest speaker; it does not consume a delivery or change a task.
+                }
+                else if (settlementResolved)
+                {
+                    // A durable report resolved its settlement before the flush (including "no delivery"); it must
+                    // never infer a delivery that arrived later.
+                    if (!string.IsNullOrWhiteSpace(resolvedDeliveryId))
+                    {
+                        var intended = _ledger.FindPendingByDelivery(responderItemId, threadId, resolvedDeliveryId);
+                        if (intended is not null)
                         {
-                            // The same turn may report progress and then a final result under one delivery.
-                            settledDeliveryId = explicitDeliveryId;
-                            settledCallerItemId = anchored.CallerItemId;
-                            settledTaskId = anchored.TaskId;
-                            settledRecipientId = anchored.CallerItemId;
+                            if (_ledger.IsDeliveryClaimedByOther(intended.DeliveryId, durableEventId))
+                            {
+                                taskProjectionBlocked = true;
+                                settledCallerItemId ??= intended.CallerItemId;
+                                settledTaskId ??= intended.TaskId;
+                            }
+                            else
+                            {
+                                ApplySettled(intended);
+                            }
                         }
-                        else if (_ledger.Tasks.Values.Any(t =>
-                                     t.ThreadId == threadId
-                                     && t.TargetItemId == responderItemId
-                                     && t.IsFinished
-                                     && (string.Equals(t.ResultDeliveryId, explicitDeliveryId, StringComparison.Ordinal)
-                                         || string.Equals(t.DeliveryId, explicitDeliveryId, StringComparison.Ordinal))))
+                        else if (!taskProjectionBlocked)
                         {
-                            return ReplyRecord.Fail(
-                                $"delivery_id '{explicitDeliveryId}' was already settled for this turn; a new turn needs a new delivery.");
-                        }
-                        else if (tracksActiveDelivery
-                            && admittedOpen
-                            && string.Equals(explicitDeliveryId, admittedDeliveryId, StringComparison.Ordinal)
-                            && _ledger.FindSettledPendingByDelivery(responderItemId, threadId, explicitDeliveryId) is { } prior)
-                        {
-                            // The same admitted turn reported progress already; its final may still use that id.
-                            settledDeliveryId = explicitDeliveryId;
-                            settledCallerItemId = prior.CallerItemId;
-                            settledTaskId = prior.TaskId;
-                            settledRecipientId = prior.CallerItemId;
-                        }
-                        else
-                        {
-                            return ReplyRecord.Fail($"delivery_id '{explicitDeliveryId}' is not an open delivery for this thread; no reply was recorded.");
+                            settledDeliveryId = resolvedDeliveryId;
                         }
                     }
                 }
-                else if (tracksActiveDelivery)
+                else if (tracksActiveDelivery && !admittedOpen)
                 {
-                    // A live local GUI/PTY has active-turn evidence. An omitted report binds only to the admitted
-                    // turn, stays bound through progress, and becomes unbound after that turn's final/end-turn.
-                    if (admittedOpen)
+                    // A typed repeat of a closed turn must not append, advance hops, rewrite thread outcome or wake a
+                    // different participant. A genuine follow-up needs a new admitted delivery (send_message or a new turn).
+                    return ReplyRecord.Fail(
+                        "This turn's delivery is already closed; a typed report needs an open turn or a new follow-up.");
+                }
+                else
+                {
+                    if (!string.IsNullOrWhiteSpace(explicitDeliveryId))
                     {
-                        var pending = _ledger.FindPendingByDelivery(responderItemId, threadId, admittedDeliveryId!);
-                        if (pending is not null)
+                        if (tracksActiveDelivery
+                            && !string.IsNullOrWhiteSpace(admittedDeliveryId)
+                            && !string.Equals(explicitDeliveryId, admittedDeliveryId, StringComparison.Ordinal))
                         {
-                            ApplySettled(pending);
+                            return ReplyRecord.Fail(
+                                $"delivery_id '{explicitDeliveryId}' is not the active turn; the admitted delivery is '{admittedDeliveryId}'.");
+                        }
+                        if (_ledger.IsDeliveryClaimedByOther(explicitDeliveryId, durableEventId))
+                        {
+                            return ReplyRecord.Fail(
+                                $"delivery_id '{explicitDeliveryId}' is already being settled by another report; no reply was recorded.");
+                        }
+                        var settled = _ledger.FindPendingByDelivery(responderItemId, threadId, explicitDeliveryId);
+                        if (settled is not null)
+                        {
+                            ApplySettled(settled);
                         }
                         else
                         {
-                            settledDeliveryId = admittedDeliveryId;
-                            var prior = _ledger.FindSettledPendingByDelivery(responderItemId, threadId, admittedDeliveryId!);
-                            if (prior is not null)
+                            var anchored = runningTasks.FirstOrDefault(t =>
+                                string.Equals(t.ResultDeliveryId, explicitDeliveryId, StringComparison.Ordinal)
+                                || string.Equals(t.DeliveryId, explicitDeliveryId, StringComparison.Ordinal));
+                            if (anchored is not null)
                             {
+                                // The same turn may report progress and then a final result under one delivery.
+                                settledDeliveryId = explicitDeliveryId;
+                                settledCallerItemId = anchored.CallerItemId;
+                                settledTaskId = anchored.TaskId;
+                                settledRecipientId = anchored.CallerItemId;
+                            }
+                            else if (_ledger.Tasks.Values.Any(t =>
+                                         t.ThreadId == threadId
+                                         && t.TargetItemId == responderItemId
+                                         && t.IsFinished
+                                         && (string.Equals(t.ResultDeliveryId, explicitDeliveryId, StringComparison.Ordinal)
+                                             || string.Equals(t.DeliveryId, explicitDeliveryId, StringComparison.Ordinal))))
+                            {
+                                return ReplyRecord.Fail(
+                                    $"delivery_id '{explicitDeliveryId}' was already settled for this turn; a new turn needs a new delivery.");
+                            }
+                            else if (tracksActiveDelivery
+                                && admittedOpen
+                                && string.Equals(explicitDeliveryId, admittedDeliveryId, StringComparison.Ordinal)
+                                && _ledger.FindSettledPendingByDelivery(responderItemId, threadId, explicitDeliveryId) is { } prior)
+                            {
+                                // The same admitted turn reported progress already; its final may still use that id.
+                                settledDeliveryId = explicitDeliveryId;
                                 settledCallerItemId = prior.CallerItemId;
                                 settledTaskId = prior.TaskId;
                                 settledRecipientId = prior.CallerItemId;
                             }
                             else
                             {
-                                var task = runningTasks.FirstOrDefault(t =>
-                                    string.Equals(t.ResultDeliveryId, admittedDeliveryId, StringComparison.Ordinal)
-                                    || string.Equals(t.DeliveryId, admittedDeliveryId, StringComparison.Ordinal));
-                                if (task is not null)
+                                return ReplyRecord.Fail($"delivery_id '{explicitDeliveryId}' is not an open delivery for this thread; no reply was recorded.");
+                            }
+                        }
+                    }
+                    else if (tracksActiveDelivery)
+                    {
+                        // A live local GUI/PTY has active-turn evidence. An omitted report binds only to the admitted
+                        // turn, stays bound through progress, and becomes unbound after that turn's final/end-turn.
+                        if (admittedOpen)
+                        {
+                            var pending = _ledger.FindPendingByDelivery(responderItemId, threadId, admittedDeliveryId!);
+                            if (pending is not null)
+                            {
+                                if (_ledger.IsDeliveryClaimedByOther(pending.DeliveryId, durableEventId))
                                 {
+                                    taskProjectionBlocked = true;
+                                }
+                                else
+                                {
+                                    ApplySettled(pending);
+                                }
+                            }
+                            else if (_ledger.IsDeliveryClaimedByOther(admittedDeliveryId, durableEventId))
+                            {
+                                taskProjectionBlocked = true;
+                            }
+                            else
+                            {
+                                settledDeliveryId = admittedDeliveryId;
+                                var prior = _ledger.FindSettledPendingByDelivery(responderItemId, threadId, admittedDeliveryId!);
+                                if (prior is not null)
+                                {
+                                    settledCallerItemId = prior.CallerItemId;
+                                    settledTaskId = prior.TaskId;
+                                    settledRecipientId = prior.CallerItemId;
+                                }
+                                else
+                                {
+                                    var task = runningTasks.FirstOrDefault(t =>
+                                        string.Equals(t.ResultDeliveryId, admittedDeliveryId, StringComparison.Ordinal)
+                                        || string.Equals(t.DeliveryId, admittedDeliveryId, StringComparison.Ordinal));
+                                    if (task is not null)
+                                    {
+                                        settledCallerItemId = task.CallerItemId;
+                                        settledTaskId = task.TaskId;
+                                        settledRecipientId = task.CallerItemId;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else if (runningTasks.Count == 1)
+                    {
+                        var task = runningTasks[0];
+                        var pending = _ledger.FindPendingForTaskOrCaller(responderItemId, threadId, task.TaskId, task.CallerItemId);
+                        if (pending is not null)
+                        {
+                            if (_ledger.IsDeliveryClaimedByOther(pending.DeliveryId, durableEventId))
+                            {
+                                // Another durable writer holds this turn: append unbound text without finishing the task.
+                                taskProjectionBlocked = true;
+                            }
+                            else
+                            {
+                                ApplySettled(pending);
+                            }
+                        }
+                        else
+                        {
+                            // Inline answers consume no new pending. Keep the running turn's delivery as the anchor for its
+                            // own final report instead of falling through to an unrelated participant's pending.
+                            var anchor = string.IsNullOrWhiteSpace(task.ResultDeliveryId) ? task.DeliveryId : task.ResultDeliveryId;
+                            if (!string.IsNullOrWhiteSpace(anchor))
+                            {
+                                if (_ledger.IsDeliveryClaimedByOther(anchor, durableEventId))
+                                {
+                                    taskProjectionBlocked = true;
+                                }
+                                else
+                                {
+                                    settledDeliveryId = anchor;
                                     settledCallerItemId = task.CallerItemId;
                                     settledTaskId = task.TaskId;
                                     settledRecipientId = task.CallerItemId;
@@ -2769,143 +3495,143 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                             }
                         }
                     }
-                }
-                else if (runningTasks.Count == 1)
-                {
-                    var task = runningTasks[0];
-                    var pending = _ledger.FindPendingForTaskOrCaller(responderItemId, threadId, task.TaskId, task.CallerItemId);
-                    if (pending is not null)
-                    {
-                        ApplySettled(pending);
-                    }
                     else
                     {
-                        // Inline answers consume no new pending. Keep the running turn's delivery as the anchor for its
-                        // own final report instead of falling through to an unrelated participant's pending.
-                        var anchor = string.IsNullOrWhiteSpace(task.ResultDeliveryId) ? task.DeliveryId : task.ResultDeliveryId;
-                        if (!string.IsNullOrWhiteSpace(anchor))
+                        PendingExpectation? settled = null;
+                        if (runningTasks.Count > 1)
                         {
-                            settledDeliveryId = anchor;
-                            settledCallerItemId = task.CallerItemId;
-                            settledTaskId = task.TaskId;
-                            settledRecipientId = task.CallerItemId;
+                            var runningTaskIds = runningTasks.Select(t => t.TaskId).ToHashSet(StringComparer.Ordinal);
+                            settled = _ledger.FindPendingForRunningTasks(responderItemId, threadId, runningTaskIds);
                         }
+                        if (settled is null && !string.IsNullOrWhiteSpace(activeTurnDeliveryId))
+                        {
+                            // Only the turn actually admitted to the foreground can be reported without an explicit id.
+                            settled = _ledger.FindPendingByDelivery(responderItemId, threadId, activeTurnDeliveryId);
+                        }
+                        if (settled is null && !tracksActiveDelivery)
+                        {
+                            // Legacy/remote bridges have no active-turn evidence; keep their old thread fallback.
+                            settled = _ledger.FindPendingForExplicitSettlement(responderItemId, threadId, null);
+                        }
+                        if (settled is not null)
+                        {
+                            if (_ledger.IsDeliveryClaimedByOther(settled.DeliveryId, durableEventId))
+                            {
+                                taskProjectionBlocked = true;
+                            }
+                            else
+                            {
+                                ApplySettled(settled);
+                            }
+                        }
+                        // No active delivery match: keep this an unbound supplemental reply. Never fall through to another
+                        // participant's queued pending expectation.
                     }
                 }
-                else
+
+                // A late report may append its message, but it must not turn a cancelled negotiation back into a
+                // successful one; cancellation is already the authoritative outcome for this thread.
+                if (thread.Status != CollabThreadStatus.Cancelled)
                 {
-                    PendingExpectation? settled = null;
-                    if (runningTasks.Count > 1)
+                    thread.Status = status switch
                     {
-                        var runningTaskIds = runningTasks.Select(t => t.TaskId).ToHashSet(StringComparer.Ordinal);
-                        settled = _ledger.FindPendingForRunningTasks(responderItemId, threadId, runningTaskIds);
-                    }
-                    if (settled is null && !string.IsNullOrWhiteSpace(activeTurnDeliveryId))
-                    {
-                        // Only the turn actually admitted to the foreground can be reported without an explicit id.
-                        settled = _ledger.FindPendingByDelivery(responderItemId, threadId, activeTurnDeliveryId);
-                    }
-                    if (settled is null && !tracksActiveDelivery)
-                    {
-                        // Legacy/remote bridges have no active-turn evidence; keep their old thread fallback.
-                        settled = _ledger.FindPendingForExplicitSettlement(responderItemId, threadId, null);
-                    }
-                    if (settled is not null)
-                    {
-                        ApplySettled(settled);
-                    }
-                    // No active delivery match: keep this an unbound supplemental reply. Never fall through to another
-                    // participant's queued pending expectation.
+                        "continue" when thread.Hops >= thread.MaxHops => CollabThreadStatus.PausedBudget,
+                        "agreed" => CollabThreadStatus.Agreed,
+                        "blocked" => CollabThreadStatus.Blocked,
+                        _ => CollabThreadStatus.Active,
+                    };
                 }
-            }
 
-            thread.Status = status switch
-            {
-                "continue" when thread.Hops >= thread.MaxHops => CollabThreadStatus.PausedBudget,
-                "agreed" => CollabThreadStatus.Agreed,
-                "blocked" => CollabThreadStatus.Blocked,
-                _ => CollabThreadStatus.Active,
-            };
+                // A durable report reserved its round before the event was flushed; keep it when it is still the next one.
+                var nextRound = Math.Max(thread.Hops + 1, reservedRound ?? 0);
+                thread.Hops = nextRound;
+                round = nextRound;
+                maxHops = thread.MaxHops;
+                threadTitle = thread.Title;
+                var preferredRecipient = !string.IsNullOrWhiteSpace(recipientOverride) ? recipientOverride : settledRecipientId;
+                recipientId = !string.IsNullOrWhiteSpace(preferredRecipient)
+                    && !string.Equals(preferredRecipient, responderItemId, StringComparison.Ordinal)
+                    && thread.ParticipantItemIds.Contains(preferredRecipient, StringComparer.Ordinal)
+                        ? preferredRecipient
+                        : ResolveReplyRecipientLocked(thread, responderItemId);
 
-            thread.Hops++;
-            round = thread.Hops;
-            maxHops = thread.MaxHops;
-            threadTitle = thread.Title;
-            recipientId = !string.IsNullOrWhiteSpace(settledRecipientId)
-                && !string.Equals(settledRecipientId, responderItemId, StringComparison.Ordinal)
-                && thread.ParticipantItemIds.Contains(settledRecipientId, StringComparer.Ordinal)
-                    ? settledRecipientId
-                    : ResolveReplyRecipientLocked(thread, responderItemId);
-
-            messageId = _ledger.NextId("msg");
-            _ledger.AppendMessage(thread, new CollabMessageRecord
-            {
-                MessageId = messageId,
-                ThreadId = threadId,
-                FromItemId = responderItemId,
-                FromLabel = responderLabel,
-                FromAgentId = responderItem?.AgentId,
-                ToItemId = recipientId,
-                ToLabel = recipientId is not null && _index.FindItem(recipientId) is { } rec ? FormatCallerLabel(rec) : null,
-                Round = round,
-                Text = TruncateBody(message, _policy.MaxReplyChars),
-                Status = status,
-                Outcome = recordOutcome,
-                Summary = recordSummary,
-                Artifacts = [.. recordArtifacts],
-                ModifiedFiles = [.. recordModifiedFiles],
-                DeliveryId = settledDeliveryId,
-                ExitReason = exitReason,
-            });
-            replySeq = thread.UpdatedSeq;
-
-            // A reply answers one delivery. Only that delivery's task, or a thread-only follow-up from the same
-            // caller, may change; a pure conversation or another participant's request must leave tasks alone.
-            var taskOwnerItemId = settledCallerItemId;
-            if (!pureConversation)
-            {
-                foreach (var task in _ledger.Tasks.Values)
+                appendedMessageId = messageId ?? _ledger.NextId("msg");
+                _ledger.AppendMessage(thread, new CollabMessageRecord
                 {
-                    if (task.ThreadId != threadId || task.TargetItemId != responderItemId || task.IsFinished) continue;
-                    if (!string.IsNullOrWhiteSpace(settledTaskId))
-                    {
-                        if (!string.Equals(task.TaskId, settledTaskId, StringComparison.Ordinal)) continue;
-                    }
-                    else if (string.IsNullOrWhiteSpace(taskOwnerItemId)
-                        || !string.Equals(task.CallerItemId, taskOwnerItemId, StringComparison.Ordinal))
-                    {
-                        continue;
-                    }
+                    MessageId = appendedMessageId,
+                    ThreadId = threadId,
+                    FromItemId = responderItemId,
+                    FromLabel = responderLabel,
+                    FromAgentId = responderItem?.AgentId,
+                    ToItemId = recipientId,
+                    ToLabel = recipientId is not null && _index.FindItem(recipientId) is { } rec ? FormatCallerLabel(rec) : null,
+                    Round = round,
+                    Text = TruncateBody(message, _policy.MaxReplyChars),
+                    Status = status,
+                    Outcome = recordOutcome,
+                    Summary = recordSummary,
+                    Artifacts = [.. recordArtifacts],
+                    ModifiedFiles = [.. recordModifiedFiles],
+                    DeliveryId = settledDeliveryId,
+                    ExitReason = exitReason,
+                });
+                replySeq = thread.UpdatedSeq;
 
-                    if (recordOutcome is CollabResults.NeedsInput or CollabResults.Continue)
+                if (durableEventId is not null && round != reservedRound)
+                {
+                    // A concurrent message advanced the thread while save #1 was in flight; persist the settled round
+                    // so live and post-restart replays match the first acknowledgement.
+                    UpdateDurableEventPayloadLocked(durableEventId, p => p["round"] = round);
+                }
+
+                // A reply answers one delivery. Only that delivery's task, or a thread-only follow-up from the same
+                // caller, may change; a pure conversation, a claimed turn or another participant's request leaves tasks alone.
+                var taskOwnerItemId = settledCallerItemId;
+                if (!pureConversation && !taskProjectionBlocked)
+                {
+                    foreach (var task in _ledger.Tasks.Values)
                     {
-                        task.LatestActivity = recordOutcome == CollabResults.NeedsInput
-                            ? "Waiting for caller input"
-                            : "Continuing";
-                        task.ResultSummary = recordSummary;
+                        if (task.ThreadId != threadId || task.TargetItemId != responderItemId || task.IsFinished) continue;
+                        if (!string.IsNullOrWhiteSpace(settledTaskId))
+                        {
+                            if (!string.Equals(task.TaskId, settledTaskId, StringComparison.Ordinal)) continue;
+                        }
+                        else if (string.IsNullOrWhiteSpace(taskOwnerItemId)
+                            || !string.Equals(task.CallerItemId, taskOwnerItemId, StringComparison.Ordinal))
+                        {
+                            continue;
+                        }
+
+                        if (recordOutcome is CollabResults.NeedsInput or CollabResults.Continue)
+                        {
+                            task.LatestActivity = recordOutcome == CollabResults.NeedsInput
+                                ? "Waiting for caller input"
+                                : "Continuing";
+                            task.ResultSummary = recordSummary;
+                        }
+                        else
+                        {
+                            _ledger.SetTaskStatus(
+                                task,
+                                status == "blocked" ? CollabTaskStatus.Failed : CollabTaskStatus.Completed,
+                                isImplicitFallback ? "Turn ended (reported automatically)" : status == "agreed" ? "Agreed & completed" : "Blocked",
+                                recordSummary);
+                        }
+                        task.Outcome = recordOutcome;
+                        task.ExitReason = exitReason;
+                        task.ReportedSummary = recordSummary;
+                        task.ResultDeliveryId = settledDeliveryId;
+                        task.Artifacts = [.. recordArtifacts];
+                        task.ModifiedFiles = [.. recordModifiedFiles];
+                        _ledger.Touch(task);
+                        matchingTasks.Add((task.TaskId, task.UpdatedSeq));
                     }
-                    else
-                    {
-                        _ledger.SetTaskStatus(
-                            task,
-                            status == "blocked" ? CollabTaskStatus.Failed : CollabTaskStatus.Completed,
-                            isImplicitFallback ? "Turn ended (reported automatically)" : status == "agreed" ? "Agreed & completed" : "Blocked",
-                            recordSummary);
-                    }
-                    task.Outcome = recordOutcome;
-                    task.ExitReason = exitReason;
-                    task.ReportedSummary = recordSummary;
-                    task.ResultDeliveryId = settledDeliveryId;
-                    task.Artifacts = [.. recordArtifacts];
-                    task.ModifiedFiles = [.. recordModifiedFiles];
-                    _ledger.Touch(task);
-                    matchingTasks.Add((task.TaskId, task.UpdatedSeq));
                 }
             }
 
             // If the recipient is already blocked in await_events watching this thread/task,
             // _ledger.SignalWaiters() will deliver the reply inline — skip queueing a duplicate wakeup turn.
-            if (recipientId is not null)
+            if (recipientId is not null && dispatch)
             {
                 var taskIds = matchingTasks.Select(m => m.TaskId).ToList();
                 callerActivelyAwaiting = _ledger.Waiters.Any(w =>
@@ -2916,25 +3642,44 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     MarkNeedsInputAnsweredLocked(threadId, recipientId, responderItemId, expectsResponse);
                 }
             }
+
+            // The reservation has done its job once the thread projection is decided; failed writes and failed
+            // projections released it earlier.
+            if (durableEventId is not null) _ledger.ReleaseDeliveryClaim(durableEventId);
         }
         FlushReadyDeferredTurns();
 
-        if (!string.IsNullOrWhiteSpace(settledDeliveryId))
+        if (!alreadyProjected && !string.IsNullOrWhiteSpace(settledDeliveryId))
         {
             _deliveryTracker.UntrackDelivery(_sessions.Find(responderItemId), settledDeliveryId);
         }
 
-        var settledTaskIds = matchingTasks.Count > 0 ? matchingTasks.Select(m => m.TaskId).ToList() : null;
-        _ledger.SignalWaiters(threadId, settledTaskIds);
-        RaiseChangedForItems(CollabChangeKind.Topology, responderItemId, recipientId);
+        if (!alreadyProjected)
+        {
+            var settledTaskIds = matchingTasks.Count > 0 ? matchingTasks.Select(m => m.TaskId).ToList() : null;
+            _ledger.SignalWaiters(threadId, settledTaskIds);
+            RaiseChangedForItems(CollabChangeKind.Topology, responderItemId, recipientId);
+        }
+
+        var dispatchMarkerSaved = true;
+        if (durableEventId is not null && dispatch)
+        {
+            // Written before the bridge is called: after a crash this becomes "ambiguous", never a silent re-send.
+            // If it cannot be saved, do not dispatch: an untracked wake could never be recovered as ambiguous.
+            dispatchMarkerSaved = SetDurableEventState(durableEventId, "dispatching");
+        }
 
         var deliveryOutcome = ReplyDeliveryOutcome.Skipped;
         string? deliveryError = null;
-        if (recipientId is not null)
+        if (recipientId is not null && dispatch)
         {
             if (callerActivelyAwaiting)
             {
                 deliveryOutcome = ReplyDeliveryOutcome.DeliveredViaAwait;
+            }
+            else if (!dispatchMarkerSaved)
+            {
+                deliveryError = "dispatch_marker_not_saved";
             }
             else if (_policy.WakeCallerOnReply)
             {
@@ -2980,6 +3725,24 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             }
         }
 
+        if (durableEventId is not null && dispatch)
+        {
+            var finalState = deliveryOutcome switch
+            {
+                ReplyDeliveryOutcome.Delivered or ReplyDeliveryOutcome.DeliveredViaAwait => "delivered",
+                ReplyDeliveryOutcome.Failed => "failed",
+                _ => "skipped",
+            };
+            var finalDelivery = deliveryOutcome switch
+            {
+                ReplyDeliveryOutcome.Delivered => "delivered",
+                ReplyDeliveryOutcome.DeliveredViaAwait => "delivered_via_await",
+                ReplyDeliveryOutcome.Failed => "failed",
+                _ => "skipped",
+            };
+            SetDurableEventState(durableEventId, finalState, finalDelivery);
+        }
+
         return new ReplyRecord(
             true,
             null,
@@ -2987,7 +3750,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             recipientId,
             deliveryOutcome,
             deliveryError,
-            messageId,
+            appendedMessageId,
             settledDeliveryId,
             recordOutcome,
             recordSummary,
@@ -3013,6 +3776,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         }
 
         PendingExpectation? pending = null;
+        PendingExpectation? claimedPending = null;
         var deferred = false;
         lock (_ledger.Gate)
         {
@@ -3021,7 +3785,13 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 : (_ledger.Pending.TryGetValue(itemId, out var list)
                     ? list.FirstOrDefault(p => !p.SettledExplicitly && !p.Deferred)
                     : null);
-            if (candidate is { TaskId: { Length: > 0 } candidateTaskId } && _ledger.HasUnfinishedChildTask(candidateTaskId))
+            if (candidate is not null && _ledger.IsDeliveryClaimedByOther(candidate.DeliveryId))
+            {
+                // A durable report is already reserving this turn. Do not consume the pending or finish its task;
+                // record the automatic text as an unbound tentative message and leave settlement to the owner.
+                claimedPending = candidate;
+            }
+            else if (candidate is { TaskId: { Length: > 0 } candidateTaskId } && _ledger.HasUnfinishedChildTask(candidateTaskId))
             {
                 candidate.Deferred = true;
                 deferred = true;
@@ -3038,6 +3808,30 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         }
         if (deferred) return;
 
+        var summary = string.IsNullOrWhiteSpace(finalAssistantText)
+            ? "(Target session finished its turn with no final text output.)"
+            : TruncateBody(finalAssistantText.Trim(), _policy.MaxReplyChars);
+
+        if (claimedPending is not null)
+        {
+            if (claimedPending.ThreadId is { Length: > 0 } claimedThreadId)
+            {
+                _ = Task.Run(() => RecordReplyAndWakeAsync(
+                    itemId,
+                    claimedThreadId,
+                    summary,
+                    status: _policy.ImplicitReplyStatus,
+                    isImplicitFallback: true,
+                    linkedCallerItemId: claimedPending.CallerItemId,
+                    linkedTaskId: claimedPending.TaskId,
+                    taskProjectionBlocked: true,
+                    supersededDeliveryId: claimedPending.DeliveryId,
+                    dispatch: false,
+                    ct: CancellationToken.None));
+            }
+            return;
+        }
+
         var currentBridge = _sessions.Find(itemId);
         _deliveryTracker.UntrackDelivery(currentBridge, pending?.DeliveryId);
         if (!string.IsNullOrWhiteSpace(turn?.DeliveryId)
@@ -3047,10 +3841,6 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         }
 
         if (pending is null) return;
-
-        var summary = string.IsNullOrWhiteSpace(finalAssistantText)
-            ? "(Target session finished its turn with no final text output.)"
-            : TruncateBody(finalAssistantText.Trim(), _policy.MaxReplyChars);
 
         if (pending.ThreadId is { } tid)
         {
