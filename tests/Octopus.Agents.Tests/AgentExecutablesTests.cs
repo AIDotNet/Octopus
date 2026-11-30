@@ -34,6 +34,31 @@ public class AgentExecutablesTests
     }
 
     [Fact]
+    public void Same_file_requires_a_path_and_resolves_links()
+    {
+        using var dir = new TempDir();
+        var tool = Path.Combine(dir.Path, "tool");
+        File.WriteAllText(tool, "");
+        var other = Path.Combine(dir.Path, "other");
+        File.WriteAllText(other, "");
+
+        Assert.True(AgentExecutables.IsSameExecutable(tool, tool));
+        Assert.True(AgentExecutables.IsSameExecutable(tool, Path.Combine(dir.Path, ".", "tool")));
+        Assert.False(AgentExecutables.IsSameExecutable(tool, other));
+        Assert.False(AgentExecutables.IsSameExecutable(tool, "tool"));
+        Assert.False(AgentExecutables.IsSameExecutable(null, tool));
+        Assert.False(AgentExecutables.IsSameExecutable(tool, null));
+
+        if (!OperatingSystem.IsWindows())
+        {
+            var link = Path.Combine(dir.Path, "tool-link");
+            File.CreateSymbolicLink(link, tool);
+            Assert.True(AgentExecutables.IsSameExecutable(link, tool));
+            Assert.True(AgentExecutables.IsSameExecutable(tool, link));
+        }
+    }
+
+    [Fact]
     public void Malformed_null_detect_or_executables_fails_closed()
     {
         var nullDetect = new AgentDefinition { Id = "broken", Name = "Broken", Detect = null! };

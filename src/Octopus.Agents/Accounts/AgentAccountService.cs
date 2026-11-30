@@ -722,7 +722,8 @@ public sealed class AgentAccountService : IAgentAccountService
             var name = i >= 0 ? installedPath[(i + 1)..] : installedPath;
             if (name.Length > 0) return name;
         }
-        return def.Detect.Executables.Count > 0 ? def.Detect.Executables[0] : def.Id;
+        var first = def.Detect?.Executables?.FirstOrDefault(name => !string.IsNullOrWhiteSpace(name));
+        return string.IsNullOrWhiteSpace(first) ? def.Id : first;
     }
 
     private static AgentAccountRecord CloneRecord(AgentAccountRecord r) => new()

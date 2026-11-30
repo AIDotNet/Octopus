@@ -47,6 +47,48 @@ public static class AgentExecutables
         return false;
     }
 
+    /// <summary>
+    /// True when an explicit profile command names the same file the scanner probed, so that the probe's version is
+    /// evidence for the executable this launch will run. A bare name is not enough: PATH may resolve another program
+    /// with that name, so a route with a minimum version fails closed rather than borrowing the probed file's version.
+    /// </summary>
+    public static bool IsSameExecutable(string? scannedPath, string? effectiveExecutable)
+    {
+        if (string.IsNullOrWhiteSpace(scannedPath) || string.IsNullOrWhiteSpace(effectiveExecutable))
+        {
+            return false;
+        }
+
+        var candidate = effectiveExecutable.Trim();
+        if (!candidate.Contains('/') && !candidate.Contains('\\'))
+        {
+            return false;
+        }
+
+        try
+        {
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            return string.Equals(CanonicalPath(scannedPath.Trim()), CanonicalPath(candidate), comparison);
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private static string CanonicalPath(string path)
+    {
+        var full = Path.GetFullPath(path);
+        try
+        {
+            return File.ResolveLinkTarget(full, returnFinalTarget: true)?.FullName ?? full;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return full;
+        }
+    }
+
     /// <summary>Last path segment, for either slash spelling. A profile command may name a Windows path on any OS.</summary>
     private static string FileName(string path)
     {

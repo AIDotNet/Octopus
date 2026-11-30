@@ -149,6 +149,30 @@ public class CatalogTests
     }
 
     [Fact]
+    public void Malformed_detection_loads_as_an_empty_detect_block()
+    {
+        using var dir = new TempDir();
+        var agents = Path.Combine(dir.Path, "data", "agents");
+        Directory.CreateDirectory(agents);
+        File.WriteAllText(Path.Combine(agents, "null-detect.json"),
+            """{ "id": "null-detect", "name": "Null detect", "detect": null }""");
+        File.WriteAllText(Path.Combine(agents, "null-executables.json"),
+            """{ "id": "null-executables", "name": "Null executables", "detect": { "executables": null } }""");
+
+        var catalog = new AgentCatalog(new TestPaths(dir.Path));
+
+        Assert.Empty(catalog.LoadErrors);
+        foreach (var id in new[] { "null-detect", "null-executables" })
+        {
+            var definition = catalog.Find(id)!;
+            Assert.True(definition.IsCustom);
+            Assert.NotNull(definition.Detect);
+            Assert.Empty(definition.Detect.Executables);
+            Assert.Equal(["--version"], definition.Detect.VersionArgs);
+        }
+    }
+
+    [Fact]
     public void Built_in_definition_stays_available_after_a_user_override()
     {
         using var dir = new TempDir();

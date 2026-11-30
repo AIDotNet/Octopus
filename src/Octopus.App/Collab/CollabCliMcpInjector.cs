@@ -427,9 +427,77 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
     {
         var dir = Path.Combine(paths.CacheDirectory, FolderName);
         if (IsSymlinkOrReparsePoint(dir)) return;
-        DeleteArtifact(Path.Combine(dir, $"{Sanitize(itemId)}.json"));
+        var stem = Sanitize(itemId);
+        DeleteArtifact(Path.Combine(dir, $"{stem}.json"));
         // Older builds with the deferred Cursor route may have left a plugin directory for this item.
-        DeleteArtifact(Path.Combine(dir, $"{Sanitize(itemId)}-plugin"));
+        DeleteArtifact(Path.Combine(dir, $"{stem}-plugin"));
+        DeleteLeasePluginDirectories(dir, stem);
+    }
+
+    /// <summary>
+    /// Removes plugin directories that a previous leased Cursor launch left under <c>&lt;item&gt;-&lt;lease&gt;-plugin</c>.
+    /// A fresh process has no lease map, so the name is the only link back to the item. Only real directories that
+    /// still carry the collaboration plugin files are removed; links and other names are left alone.
+    /// </summary>
+    private void DeleteLeasePluginDirectories(string dir, string stem)
+    {
+        const string suffix = "-plugin";
+        string[] entries;
+        try
+        {
+            entries = Directory.GetFileSystemEntries(dir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+
+        var prefix = stem + "-";
+        foreach (var entry in entries)
+        {
+            var name = Path.GetFileName(entry);
+            if (!name.StartsWith(prefix, StringComparison.Ordinal)
+                || !name.EndsWith(suffix, StringComparison.Ordinal)
+                || name.Length <= prefix.Length + suffix.Length)
+            {
+                continue;
+            }
+            var lease = name[prefix.Length..^suffix.Length];
+            if (lease.Length == 0 || !lease.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_'))
+            {
+                continue;
+            }
+            // Never follow a link, and never remove a directory that does not look like the retired plugin writer's.
+            if (IsSymlinkOrReparsePoint(entry) || !Directory.Exists(entry) || !IsLegacyCollaborationPlugin(entry))
+            {
+                continue;
+            }
+            DeleteArtifact(entry);
+        }
+    }
+
+    private static bool IsLegacyCollaborationPlugin(string directory)
+    {
+        var mcpPath = Path.Combine(directory, "mcp.json");
+        var manifestPath = Path.Combine(directory, ".cursor-plugin", "plugin.json");
+        return ContainsServerMarker(mcpPath) || ContainsServerMarker(manifestPath);
+    }
+
+    private static bool ContainsServerMarker(string path)
+    {
+        if (IsSymlinkOrReparsePoint(path))
+        {
+            return false;
+        }
+        try
+        {
+            return File.Exists(path)
+                && File.ReadAllText(path).Contains(CollabMcpServer.ServerName, StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private void DeleteArtifact(string path)

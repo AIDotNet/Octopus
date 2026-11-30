@@ -208,6 +208,7 @@ public sealed class AgentCatalog : IAgentCatalog
 
     private static bool Validate(AgentDefinition def, string source, List<string> errors)
     {
+        NormalizeDetection(def);
         if (string.IsNullOrWhiteSpace(def.Id))
         {
             errors.Add($"{source}: missing id");
@@ -218,5 +219,22 @@ public sealed class AgentCatalog : IAgentCatalog
             def.Name = def.Id;
         }
         return true;
+    }
+
+    /// <summary>
+    /// A hand-written or migrated file can carry <c>"detect": null</c> or a null list. Keep the definition usable for
+    /// editing and launch planning: no names means nothing is detected, and the defaults match an omitted block.
+    /// </summary>
+    private static void NormalizeDetection(AgentDefinition def)
+    {
+        def.Detect ??= new AgentDetect();
+        var detect = def.Detect;
+        detect.Executables ??= [];
+        detect.Executables = detect.Executables.Where(name => !string.IsNullOrWhiteSpace(name)).ToList();
+        detect.VersionArgs ??= ["--version"];
+        detect.ExtraDirs ??= [];
+        detect.ExtraDirs = detect.ExtraDirs.Where(directory => !string.IsNullOrWhiteSpace(directory)).ToList();
+        detect.ProbeEnv ??= [];
+        detect.InstallHints ??= [];
     }
 }
