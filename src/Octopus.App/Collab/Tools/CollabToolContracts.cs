@@ -61,6 +61,11 @@ public sealed record CollabDelegateRequest(string Target, string Goal)
     public IReadOnlyList<string> ContextFiles { get; init; } = [];
     /// <summary>A remote project to start the agent in (another computer); null for the caller's own project.</summary>
     public string? ProjectId { get; init; }
+    /// <summary>
+    /// Guarantees a remote delegate must have, checked against the host's hello before any work starts there
+    /// (<c>reply_correlation</c>). Empty means best effort: an older host still runs the task with the text fallback.
+    /// </summary>
+    public IReadOnlyList<string> RemoteGuarantees { get; init; } = [];
     /// <summary>An account id from the agent's configured accounts; null keeps the user's default selection.</summary>
     public string? Account { get; init; }
 }
@@ -225,6 +230,34 @@ public readonly struct CollabToolArgs(JsonObject? args)
             }
         }
         return list;
+    }
+
+    /// <summary>
+    /// Reads an optional string array strictly: absent means no value, a present non-array, null entry or blank entry is
+    /// an error. Used where silently dropping a malformed value would weaken a guarantee.
+    /// </summary>
+    public bool TryStringList(string key, out IReadOnlyList<string> list, out string? error)
+    {
+        list = [];
+        error = null;
+        if (args is null || !args.TryGetPropertyValue(key, out var node)) return true;
+        if (node is not JsonArray arr)
+        {
+            error = "must be an array of strings";
+            return false;
+        }
+        var values = new List<string>(arr.Count);
+        for (var i = 0; i < arr.Count; i++)
+        {
+            if (arr[i] is not JsonValue v || !v.TryGetValue<string>(out var value) || string.IsNullOrWhiteSpace(value))
+            {
+                error = $"entry {i} must be a non-empty string";
+                return false;
+            }
+            values.Add(value.Trim());
+        }
+        list = values;
+        return true;
     }
 }
 

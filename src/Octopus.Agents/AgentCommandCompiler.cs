@@ -298,7 +298,8 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
                 return name;
             }
         }
-        return def.Detect.Executables.Count > 0 ? def.Detect.Executables[0] : def.Id;
+        var first = def.Detect?.Executables?.FirstOrDefault(name => !string.IsNullOrWhiteSpace(name));
+        return string.IsNullOrWhiteSpace(first) ? def.Id : first;
     }
 
     private static void ApplyFeature(AgentFeature feature, AgentProfile profile, List<string> args, Dictionary<string, string> env)

@@ -27,6 +27,8 @@ public sealed class AgentDefinition
     public AgentProviderCapability? ProviderSupport { get; set; }
     /// <summary>How this agent runs via the Agent Client Protocol (ACP) for GUI mode; null when unsupported (terminal only).</summary>
     public AgentAcpDefinition? Acp { get; set; }
+    /// <summary>How this CLI accepts a private per-session MCP server; null when it has no such route.</summary>
+    public AgentCliMcpCapability? CliMcp { get; set; }
     /// <summary>Probe name to the fixed query Octopus may run with the agent's executable; null when there are none.</summary>
     public Dictionary<string, AgentProbe>? Probes { get; set; }
 
@@ -41,6 +43,13 @@ public sealed class AgentDefinition
     /// <summary>True for a definition loaded from the user's agents folder.</summary>
     [JsonIgnore]
     public bool IsCustom { get; set; }
+
+    /// <summary>
+    /// True when the file explicitly carried <c>"detect": null</c> or a null detection list. The catalog fills in an
+    /// empty block so editing and planning work, but inherited metadata must not make such a file look detected.
+    /// </summary>
+    [JsonIgnore]
+    public bool HasMalformedDetection { get; set; }
 
     /// <summary>The plugin that provides this definition (its id); null for a built-in or the user's own.</summary>
     [JsonIgnore]

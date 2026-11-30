@@ -50,11 +50,21 @@ public sealed class DelegateTaskTool : ICollabTool
                 ["items"] = new JsonObject { ["type"] = "string" },
                 ["description"] = "Optional list of relevant workspace file paths to highlight for the delegate.",
             },
+            ["remote_guarantees"] = new JsonObject
+            {
+                ["type"] = "array",
+                ["items"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("reply_correlation", "stop_reasons") },
+                ["description"] = "Optional guarantees a delegate on another computer must have. Checked against that host before any work starts; omitted means best effort, which older hosts still serve. 'reply_correlation': the mirror follows this delivery through the host's structured turn attribution instead of the prompt text. 'stop_reasons': the host sends a typed stop kind so a manual stop, an ordinary end and a lost agent stay distinct.",
+            },
         },
     };
 
     public Task<JsonObject> CallAsync(ICollabOperations ops, string callerItemId, CollabToolArgs args, CancellationToken ct)
     {
+        if (!args.TryStringList("remote_guarantees", out var guarantees, out var guaranteeError))
+        {
+            return Task.FromResult(CollabToolResult.Error($"'remote_guarantees' {guaranteeError}."));
+        }
         var strictIsolation = args.Bool("strict_isolation");
         if (args.Has("strict_isolation") && strictIsolation is null)
         {
@@ -75,6 +85,7 @@ public sealed class DelegateTaskTool : ICollabTool
             Effort = args.Str("effort"),
             ContextFiles = args.StringList("context_files"),
             ProjectId = args.Str("project_id"),
+            RemoteGuarantees = guarantees,
             Account = account,
         }, ct);
     }

@@ -93,6 +93,30 @@ public static class AcpNoticeKinds
     public const string StopReason = "stop_reason";
 }
 
+/// <summary>
+/// Typed reasons an assistant turn stopped, carried beside the raw ACP <see cref="AcpEntryMessage.StopReason"/>.
+/// Clients treat an unknown or absent kind conservatively; they never infer more than the host said.
+/// </summary>
+public static class AcpStopKinds
+{
+    /// <summary>The agent ended the turn on its own.</summary>
+    public const string EndTurn = "end_turn";
+    /// <summary>A person pressed Stop, or a collaborator cancelled this turn.</summary>
+    public const string ManualStop = "manual_stop";
+    /// <summary>The turn was cancelled and the host cannot say by whom.</summary>
+    public const string Cancelled = "cancelled";
+    /// <summary>The agent hit its token limit.</summary>
+    public const string MaxTokens = "max_tokens";
+    /// <summary>The agent hit its turn-request limit.</summary>
+    public const string MaxTurnRequests = "max_turn_requests";
+    /// <summary>The agent refused the prompt.</summary>
+    public const string Refusal = "refusal";
+    /// <summary>The turn failed; <see cref="AcpEntryMessage.ErrorText"/> says why.</summary>
+    public const string Error = "error";
+    /// <summary>The agent's process or connection ended mid-turn.</summary>
+    public const string TransportLost = "transport_lost";
+}
+
 /// <summary>A conversation as it is when a device attaches.</summary>
 public sealed class AcpSnapshotMessage
 {
@@ -175,6 +199,11 @@ public sealed class AcpEntryMessage
     public string? ErrorText { get; set; }
     /// <summary>Assistant: why the turn stopped when it did not end normally (for example, <c>cancelled</c>). Null on normal completion or older hosts.</summary>
     public string? StopReason { get; set; }
+    /// <summary>
+    /// Assistant: typed why the turn stopped (one of <see cref="AcpStopKinds"/>), so a mirror can tell a manual stop
+    /// from an ordinary end or a lost agent. Null on older hosts, or when the host could not classify the reason.
+    /// </summary>
+    public string? StopKind { get; set; }
     /// <summary>Assistant: how long the turn took, as the host words it ("12s").</summary>
     public string? Duration { get; set; }
     /// <summary>User: the names of the attached files and images.</summary>
@@ -195,6 +224,29 @@ public sealed class AcpEntryMessage
     public AcpQuestionMessage? Question { get; set; }
     /// <summary>Optional structured collaboration attribution preserved across display text or snapshot truncation; null for ordinary turns or older hosts.</summary>
     public AcpCollabCorrelationMessage? Collab { get; set; }
+    /// <summary>Optional typed result of the delivery; null for ordinary turns, older hosts, or unconfirmed output.</summary>
+    public AcpStructuredResultMessage? StructuredResult { get; set; }
+}
+
+/// <summary>
+/// Optional typed result of a collaboration delivery, carried beside <see cref="AcpEntryMessage.Collab"/>.
+/// It is the peer face of the local <c>structured_result</c> contract: references stay opaque, and an absent outcome
+/// means the surface could not confirm one (for example unconfirmed PTY output) rather than success.
+/// </summary>
+public sealed class AcpStructuredResultMessage
+{
+    /// <summary><c>agreed</c>, <c>continue</c>, <c>blocked</c>, <c>needs_input</c>, or a report outcome such as <c>ambiguous_terminal_output</c>; null when unconfirmed.</summary>
+    public string? Outcome { get; set; }
+    /// <summary>A concise result summary; null when the surface only has display text.</summary>
+    public string? Summary { get; set; }
+    /// <summary>Opaque references (paths or URLs) as the delegate sent them; peers never open or resolve them.</summary>
+    public List<string>? Artifacts { get; set; }
+    /// <summary>Files the delegate said it changed, as sent; peers never open them.</summary>
+    public List<string>? ModifiedFiles { get; set; }
+    /// <summary>The delivery this result settles; must match <see cref="AcpCollabCorrelationMessage.DeliveryId"/> when both are present.</summary>
+    public string? DeliveryId { get; set; }
+    /// <summary>Typed why the reported attempt ended (see <c>CollabExitReasons</c> on the app side); null when unconfirmed.</summary>
+    public string? ExitReason { get; set; }
 }
 
 /// <summary>Structured collaboration attribution carried alongside a timeline entry independently of display text.</summary>

@@ -17,7 +17,8 @@ public sealed class ReplyThreadTool : ICollabTool
         + "same session returns the original 'event_id' with 'deduplicated': true and never appends a second message or sends a second wakeup. "
         + "Also returns the typed result: 'outcome' (agreed|continue|blocked|needs_input), 'summary', 'artifacts', 'modified_files', 'exit_reason', 'reply_id', "
         + "the settled 'delivery_id', and 'structured_result'. An explicit 'delivery_id' must name an open delivery on this thread. "
-        + "A reply with only thread_id/message is conversational and changes no task. Legacy 'status' continues to keep the task Running; "
+        + "A reply that omits status, outcome, summary, artifacts, modified_files and delivery_id is conversational and changes no task; "
+        + "idempotency_key only controls durable retries and does not make it a report. Legacy 'status' continues to keep the task Running; "
         + "'agreed'/'blocked' finish it, and 'needs_input' waits for the caller's answer.";
 
     public JsonObject InputSchema => new()
