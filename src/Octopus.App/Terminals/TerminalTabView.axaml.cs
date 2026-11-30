@@ -262,6 +262,8 @@ public partial class TerminalTabView : UserControl, ITabContent
 
     public Task<bool> HasRunningChildAsync() => Terminal.HasRunningChildAsync();
 
+    public Task<bool> HasLiveSessionAsync() => Task.FromResult(Terminal.IsRunning);
+
     public Task CloseAsync() => Terminal.CloseAsync();
 
     public Task RestartAsync() => Terminal.RestartAsync();

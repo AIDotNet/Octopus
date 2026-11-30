@@ -363,6 +363,8 @@ public partial class AgentGuiTabView : UserControl, ITabContent
 
     public Task<bool> HasRunningChildAsync() => _model?.HasRunningChildAsync() ?? Task.FromResult(false);
 
+    public Task<bool> HasLiveSessionAsync() => Task.FromResult(_model?.HasLiveSession == true);
+
     public Task CloseAsync() => _model?.CloseAsync() ?? Task.CompletedTask;
 
     public Task RestartAsync() => _model?.RestartAsync() ?? Task.CompletedTask;

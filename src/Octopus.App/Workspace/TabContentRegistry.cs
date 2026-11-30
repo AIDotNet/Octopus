@@ -681,6 +681,7 @@ public sealed class TabContentRegistry(
     private sealed class DetachedAgent(AgentGuiTabViewModel model) : ITabContent
     {
         public Task<bool> HasRunningChildAsync() => model.HasRunningChildAsync();
+        public Task<bool> HasLiveSessionAsync() => Task.FromResult(model.HasLiveSession);
         public Task CloseAsync() => model.CloseAsync();
         public Task RestartAsync() => model.RestartAsync();
         public void FocusContent() { }
