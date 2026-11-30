@@ -806,6 +806,104 @@ public sealed class CollabAccountColdLaunchTests
         }
     }
 
+    [AvaloniaFact, FreshApp]
+    public async Task Stopped_named_retry_uses_the_actual_terminal_over_the_requested_gui()
+    {
+        using var run = new Run();
+        var first = Body(await run.Call("terminal", "claude"));
+        var child = run.Projects.FindItem((string)first["session_id"]!)!;
+        Assert.Equal("work", (string?)first["account_id"]);
+        await AppHost.Get<ITabContentRegistry>().ReleaseAsync(child.Id);
+        var registry = AppHost.Get<Octopus.Terminal.Avalonia.TerminalSessionRegistry>();
+        Assert.True(Frames.Until(() => registry.Find(child.Id)?.IsRunning != true));
+        run.Profile.Env["CLAUDE_CONFIG_DIR"] = run.Work;
+        AppHost.Get<IAgentCatalog>().Find("claude")!.Acp!.Env["CLAUDE_CONFIG_DIR"] = run.Personal;
+        var pty = AppHost.Get<FakeTerminalConnectionFactory>();
+        var starts = pty.Started.Count;
+
+        var repeat = await run.Call("gui", "claude");
+
+        var body = Body(repeat);
+        Assert.True((bool?)body["deduplicated"]);
+        Assert.Equal(child.Id, (string?)body["session_id"]);
+        Assert.Equal("work", (string?)body["account_id"]);
+        Assert.True(Frames.Until(() => pty.Started.Count == starts + 1));
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Live_named_retry_uses_the_actual_terminal_over_the_prospective_profile()
+    {
+        using var run = new Run();
+        var first = Body(await run.Call("terminal", "claude"));
+        var child = run.Projects.FindItem((string)first["session_id"]!)!;
+        Assert.Equal("work", (string?)first["account_id"]);
+        run.Profile.Env["CLAUDE_CONFIG_DIR"] = run.Personal;
+        var pty = AppHost.Get<FakeTerminalConnectionFactory>();
+        var starts = pty.Started.Count;
+
+        var repeat = await run.Call("terminal", "claude");
+
+        var body = Body(repeat);
+        Assert.True((bool?)body["deduplicated"]);
+        Assert.Equal(child.Id, (string?)body["session_id"]);
+        Assert.Equal("work", (string?)body["account_id"]);
+        Assert.Equal(starts, pty.Started.Count);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Explicit_sole_default_with_an_initially_unset_shell_variable()
+    {
+        if (!File.Exists("/bin/zsh"))
+        {
+            return;
+        }
+        var fixture = Directory.CreateTempSubdirectory("octopus-shell-absent-").FullName;
+        var chosen = Directory.CreateDirectory(Path.Combine(fixture, "default team's dir")).FullName;
+        var other = Directory.CreateDirectory(Path.Combine(fixture, "other")).FullName;
+        File.WriteAllText(Path.Combine(chosen, "account.marker"), "work");
+        File.WriteAllText(Path.Combine(other, "account.marker"), "personal");
+        var zdot = Directory.CreateDirectory(Path.Combine(fixture, "zsh")).FullName;
+        File.WriteAllText(
+            Path.Combine(zdot, ".zshrc"),
+            "export CLAUDE_CONFIG_DIR='" + other.Replace("'", "'\"'\"'") + "'\n");
+        var previousConfig = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
+        var previousZdot = Environment.GetEnvironmentVariable("ZDOTDIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("CLAUDE_CONFIG_DIR", null);
+            Environment.SetEnvironmentVariable("ZDOTDIR", zdot);
+            using var run = new Run();
+            AppHost.Get<ISettingsStore>().Update(s => s.Terminal.Shell = "/bin/zsh");
+            AppHost.Get<IAccountStore>().Update(doc => doc.Accounts.RemoveAll(a => a.AgentId == "claude"));
+            var definition = AppHost.Get<IAgentCatalog>().Find("claude")!;
+            definition.Accounts!.DefaultDir = chosen;
+            var receiver = Path.Combine(run.Root, "review-receive");
+            File.WriteAllText(
+                receiver,
+                "#!/bin/sh\nvalue=\"${CLAUDE_CONFIG_DIR-}\"\nif [ -z \"$value\" ]; then value='" + chosen.Replace("'", "'\"'\"'") + "'; fi\n/bin/cat \"$value/account.marker\"\n");
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(receiver, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+            run.Profile.Command = receiver;
+
+            var result = await run.Call("terminal", "claude", account: "default");
+
+            Assert.False(Error(result));
+            Assert.Equal("default", (string?)Body(result)["account_id"]);
+            var spec = AppHost.Get<FakeTerminalConnectionFactory>().Started.Last();
+            Assert.False(spec.Environment.ContainsKey("CLAUDE_CONFIG_DIR"));
+            var marker = await RunCommand(spec.FileName, spec.WorkingDirectory!, spec.Arguments, spec.Environment);
+            Assert.Equal("work", marker);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("CLAUDE_CONFIG_DIR", previousConfig);
+            Environment.SetEnvironmentVariable("ZDOTDIR", previousZdot);
+            Directory.Delete(fixture, recursive: true);
+        }
+    }
+
     private static async Task<string> RunCommand(string file, string dir, IEnumerable<string> argv, IReadOnlyDictionary<string, string>? env = null)
     {
         var psi = new System.Diagnostics.ProcessStartInfo(file)

@@ -105,4 +105,5 @@ public sealed record AgentCommand(
     IReadOnlyList<string> Arguments,
     IReadOnlyDictionary<string, string> Environment,
     IReadOnlyList<string>? UnsetEnvironment = null,
-    IReadOnlyList<string>? ForceEnvironment = null);
+    IReadOnlyList<string>? ForceEnvironment = null,
+    IReadOnlyDictionary<string, string>? ForceEnvironmentValues = null);

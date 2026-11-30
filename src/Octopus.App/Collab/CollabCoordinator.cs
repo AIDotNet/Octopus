@@ -1559,6 +1559,57 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
         var isolation = ParseIsolation(request.Isolation) ?? collabCfg.DefaultIsolation;
         var isolationKey = IsolationToKey(isolation);
+        var trimmedGoal = goal.Trim();
+
+        CollabTaskRecord? dup;
+        lock (_ledger.Gate)
+        {
+            dup = _ledger.Tasks.Values.FirstOrDefault(t =>
+                !t.IsFinished
+                && t.CallerItemId == callerItemId
+                && string.Equals(t.TargetAgentId, definition.Id, StringComparison.OrdinalIgnoreCase)
+                && t.Isolation == isolation
+                && string.Equals(t.AccountId, selectedAccount?.Id, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(t.Goal.Trim(), trimmedGoal, StringComparison.Ordinal));
+        }
+        if (dup is not null
+            && _index.FindItem(dup.TargetItemId) is { } dupItem
+            && _index.FindProjectOf(dup.TargetItemId) is { } dupProject)
+        {
+            // A named retry must acknowledge and wake the child it actually reuses. Validate that child before any
+            // prospective new-launch check, starting a stopped tab, or returning the ledger's account id.
+            if (selectedAccount is not null
+                && await ValidateExistingTargetAccountAsync(dupItem, selectedAccount, ct).ConfigureAwait(false) is { } dupConflict)
+            {
+                return ToolError(dupConflict);
+            }
+            await InvokeOnUiAsync(() =>
+            {
+                var control = _tabRegistryFactory?.Invoke()?.GetOrCreate(dupProject, dupItem);
+                if (control is AgentGui.AgentGuiTabView guiView)
+                {
+                    guiView.EnsureStarted();
+                }
+                else if (control is Terminals.TerminalTabView termView)
+                {
+                    termView.EnsureStarted(startWhenHidden: true);
+                }
+            }).ConfigureAwait(false);
+            var dupResponse = new JsonObject
+            {
+                ["task_id"] = dup.TaskId,
+                ["session_id"] = dup.TargetItemId,
+                ["thread_id"] = dup.ThreadId,
+                ["agent_id"] = dup.TargetAgentId,
+                ["title"] = dup.Title,
+                ["status"] = dup.Status.ToString().ToLowerInvariant(),
+                ["deduplicated"] = true,
+                ["note"] = "An identical task is already running on this agent; wait for it with await_events or cancel it with cancel_task before re-delegating.",
+            };
+            if (dup.AccountId is not null) dupResponse["account_id"] = dup.AccountId;
+            return ToolOk(dupResponse);
+        }
+
         var requestedSurface = ParseSurface(request.Surface);
         var resolvedSurface = AgentSurfaceResolver.Resolve(
             definition,
@@ -1567,8 +1618,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             acpAvailable: ProjectLocation.IsOnThisComputer(callerProject));
         var targetCwd = AgentLaunchPaths.EffectiveWorkingDirectory(callerProject, callerItem.WorkingDirectory);
 
-        // Account selection is checked against the launch this surface will actually build, after the target surface
-        // and working directory are known. Only the ACP surface applies the definition's final ACP environment.
+        // No duplicate: this request will create a child, so check the launch the resolved surface will build.
         if (selectedAccount is not null)
         {
             var profile = _settings.Current.Agents.ProfileOf(definition.Id);
@@ -1604,56 +1654,6 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         if (resolvedSurface == AgentSurface.Terminal && !collabCfg.EnableTerminalBridge)
         {
             return ToolError($"Agent '{definition.Name}' resolves to Terminal mode, but Terminal CLI collaboration bridge is disabled in settings.");
-        }
-
-        var trimmedGoal = goal.Trim();
-        CollabTaskRecord? dup;
-        lock (_ledger.Gate)
-        {
-            dup = _ledger.Tasks.Values.FirstOrDefault(t =>
-                !t.IsFinished
-                && t.CallerItemId == callerItemId
-                && string.Equals(t.TargetAgentId, definition.Id, StringComparison.OrdinalIgnoreCase)
-                && t.Isolation == isolation
-                && string.Equals(t.AccountId, selectedAccount?.Id, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(t.Goal.Trim(), trimmedGoal, StringComparison.Ordinal));
-        }
-        if (dup is not null
-            && _index.FindItem(dup.TargetItemId) is { } dupItem
-            && _index.FindProjectOf(dup.TargetItemId) is { } dupProject)
-        {
-            // A named retry resolves today's launch for preflight but must acknowledge and wake the child it actually
-            // reuses. Re-check that child before starting it or returning the ledger's account id.
-            if (selectedAccount is not null
-                && await ValidateExistingTargetAccountAsync(dupItem, selectedAccount, ct).ConfigureAwait(false) is { } dupConflict)
-            {
-                return ToolError(dupConflict);
-            }
-            await InvokeOnUiAsync(() =>
-            {
-                var control = _tabRegistryFactory?.Invoke()?.GetOrCreate(dupProject, dupItem);
-                if (control is AgentGui.AgentGuiTabView guiView)
-                {
-                    guiView.EnsureStarted();
-                }
-                else if (control is Terminals.TerminalTabView termView)
-                {
-                    termView.EnsureStarted(startWhenHidden: true);
-                }
-            }).ConfigureAwait(false);
-            var dupResponse = new JsonObject
-            {
-                ["task_id"] = dup.TaskId,
-                ["session_id"] = dup.TargetItemId,
-                ["thread_id"] = dup.ThreadId,
-                ["agent_id"] = dup.TargetAgentId,
-                ["title"] = dup.Title,
-                ["status"] = dup.Status.ToString().ToLowerInvariant(),
-                ["deduplicated"] = true,
-                ["note"] = "An identical task is already running on this agent; wait for it with await_events or cancel it with cancel_task before re-delegating.",
-            };
-            if (dup.AccountId is not null) dupResponse["account_id"] = dup.AccountId;
-            return ToolOk(dupResponse);
         }
 
         var taskIdNew = _ledger.NextId("task");

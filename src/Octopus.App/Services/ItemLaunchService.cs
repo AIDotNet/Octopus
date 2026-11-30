@@ -171,6 +171,7 @@ public sealed class ItemLaunchService(
         string? modelPrefix = null;
         string? resolvedAccountId = null;
         string? resolvedBackendRef = null;
+        string? resolvedAccountDirectory = null;
         if (item.Launch?.TunnelProvider is { } tunnelSpec
             && !string.IsNullOrWhiteSpace(item.Launch.TunnelLoopbackBaseUrl)
             && materializer is not null)
@@ -190,6 +191,7 @@ public sealed class ItemLaunchService(
             modelPrefix = resolved.ModelPrefix;
             resolvedAccountId = resolved.Account?.Id;
             resolvedBackendRef = resolved.BackendRef;
+            resolvedAccountDirectory = resolved.Account?.Directory;
         }
         else if (accounts is not null)
         {
@@ -197,10 +199,25 @@ public sealed class ItemLaunchService(
             backendEnv = resolvedAccount.Environment;
             unsetEnv = resolvedAccount.UnsetEnvironment;
             resolvedAccountId = resolvedAccount.Account?.Id;
+            resolvedAccountDirectory = resolvedAccount.Account?.Directory;
             if (resolvedAccount.Account is { } account)
             {
                 resolvedBackendRef = AgentBackendRefs.Account(account.Id);
             }
+        }
+        IReadOnlyDictionary<string, string>? forceEnvironmentValues = null;
+        if (!string.IsNullOrWhiteSpace(launch.AccountId)
+            && definition.Accounts is { Mode: AccountModes.EnvDir, Env: { Length: > 0 } accountEnvName }
+            && !string.IsNullOrWhiteSpace(resolvedAccountDirectory)
+            && !(backendEnv?.ContainsKey(accountEnvName) ?? false)
+            && !(unsetEnv?.Contains(accountEnvName, StringComparer.Ordinal) ?? false))
+        {
+            // The sole-default account service leaves the variable to the shell. An explicit selection still needs the
+            // intended directory after startup files run; keep it out of the process environment and export it later.
+            forceEnvironmentValues = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [accountEnvName] = resolvedAccountDirectory,
+            };
         }
         var request = new AgentCompileRequest(
             definition,
@@ -211,7 +228,8 @@ public sealed class ItemLaunchService(
             AdditionalDirectories: sandboxProfile is not null ? null : ResolveAdditionalDirectories(project, cwd),
             AccountEnvironment: backendEnv,
             UnsetEnvironment: unsetEnv,
-            ModelPrefix: modelPrefix);
+            ModelPrefix: modelPrefix,
+            ForceEnvironmentValues: forceEnvironmentValues);
         var command = compiler.Compile(request);
         if (sandboxProfile is not null)
         {

@@ -65,9 +65,21 @@ public sealed class TerminalLaunchPlanner(
         if (command.ForceEnvironment is { Count: > 0 } forced)
         {
             // An explicit account directory is re-exported after startup files so a shell profile cannot replace it.
+            // When the inherited environment has no value, the compiler supplies the selected account directory.
             foreach (var name in forced)
             {
-                if (builtEnv.TryGetValue(name, out var value) && !string.IsNullOrWhiteSpace(value))
+                string? value = null;
+                if (builtEnv.TryGetValue(name, out var built) && !string.IsNullOrWhiteSpace(built))
+                {
+                    value = built;
+                }
+                else if (command.ForceEnvironmentValues is { } values
+                    && values.TryGetValue(name, out var forcedValue)
+                    && !string.IsNullOrWhiteSpace(forcedValue))
+                {
+                    value = forcedValue;
+                }
+                if (value is not null)
                 {
                     shellSetEnv[name] = value;
                 }

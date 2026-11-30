@@ -232,7 +232,7 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
             forced = [envName];
         }
 
-        return new AgentCommand(executable, args, env, unsets, forced);
+        return new AgentCommand(executable, args, env, unsets, forced, request.ForceEnvironmentValues);
     }
 
     public string Preview(AgentCompileRequest request)
