@@ -800,18 +800,18 @@ internal sealed class CollabLedger : IDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerItemId);
         ArgumentException.ThrowIfNullOrWhiteSpace(kind);
-        var wantsIdempotency = !string.IsNullOrWhiteSpace(tool) || !string.IsNullOrWhiteSpace(idempotencyKey);
+        var wantsIdempotency = !string.IsNullOrWhiteSpace(idempotencyKey);
         if (wantsIdempotency)
         {
             if (string.IsNullOrWhiteSpace(actorItemId))
             {
                 throw new ArgumentException("An idempotent inbox event needs a non-blank actor.", nameof(actorItemId));
             }
-            if (string.IsNullOrWhiteSpace(tool) || string.IsNullOrWhiteSpace(idempotencyKey))
+            if (string.IsNullOrWhiteSpace(tool))
             {
-                throw new ArgumentException("Idempotency needs both a tool and a key.", nameof(idempotencyKey));
+                throw new ArgumentException("An idempotent inbox event needs a tool.", nameof(tool));
             }
-            if (FindIdempotentEvent(actorItemId, tool, idempotencyKey) is { } existing)
+            if (FindIdempotentEvent(actorItemId, tool, idempotencyKey!) is { } existing)
             {
                 return existing;
             }

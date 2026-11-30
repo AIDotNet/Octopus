@@ -380,11 +380,14 @@ public sealed class CollabLedgerInboxTests
             Assert.Throws<ArgumentException>(() =>
                 ledger.AppendEvent("owner", null, "report", null, null, null, "recorded", null, "reply_thread", "run"));
             Assert.Throws<ArgumentException>(() =>
-                ledger.AppendEvent("owner", "actor", "report", null, null, null, "recorded", null, "reply_thread", " "));
-            Assert.Throws<ArgumentException>(() =>
                 ledger.AppendEvent("owner", "actor", "report", null, null, null, "recorded", null,
                     idempotencyKey: "run"));
-            Assert.Empty(ledger.Inbox);
+
+            // A tool label without a key is metadata, not a silent idempotency attempt.
+            var toolOnly = ledger.AppendEvent("owner", "actor", "report", null, null, null, "recorded", null, "reply_thread");
+            var toolOnlyAgain = ledger.AppendEvent("owner", "actor", "report", null, null, null, "recorded", null, "reply_thread");
+            Assert.NotSame(toolOnly, toolOnlyAgain);
+            Assert.Equal(2, ledger.Inbox.Count);
         }
     }
 
