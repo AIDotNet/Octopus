@@ -377,7 +377,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private TaskCompletionSource? _cancellingTurn;
     private QueuedPrompt? _urgentPrompt;
     private bool _isTurnActive;
-    private bool _manualStopRequested;
+    private volatile bool _manualStopRequested;
     private string _lastFileFilterQuery = "";
     private readonly List<MentionToken> _draftMentions = [];
     private IReadOnlyList<MentionSpan> _mentionSpans = [];
@@ -2791,7 +2791,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 DrainEventQueue();
                 var closingTurn = _activeTurn ?? assistantTurn;
-                closingTurn.Complete(ex.Message, stopKind: AcpStopKinds.Error);
+                // AcpClosedEvent may have marked this turn TransportLost just before the prompt task failed; keep that
+                // stronger fact instead of rewriting it as a generic error.
+                closingTurn.Complete(ex.Message, stopKind: closingTurn.StopKind ?? AcpStopKinds.Error);
                 if (_uiActiveTurnEpoch == myEpoch)
                 {
                     _activeTurn = null;

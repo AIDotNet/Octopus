@@ -232,7 +232,7 @@ public class RemoteAgentGuiTests
         await Wait(tabs.ReleaseAsync(remoteItem.Id));
     }
 
-    [AvaloniaFact]
+    [AvaloniaFact, FreshApp]
     public async Task Host_marks_ordinary_completion_and_a_manual_stop_on_the_wire()
     {
         var fakes = AppHost.Get<FakeAcpSessionFactory>();
@@ -258,6 +258,12 @@ public class RemoteAgentGuiTests
         await vm.ConnectAsync();
         await Until(() => vm.State == AgentGuiState.Ready, "host GUI connects to the fake agent");
         Frames.Pump();
+
+        var liveUpdates = new List<AcpUpdateMessage>();
+        using var liveProbe = await Wait(host.Workspace.AttachConversationAsync(item.Id, update =>
+        {
+            lock (liveUpdates) liveUpdates.Add(update);
+        }));
 
         static string Wire(AcpEntryMessage entry) =>
             System.Text.Json.JsonSerializer.Serialize(entry, RemoteJsonContext.Default.AcpEntryMessage);
@@ -296,6 +302,11 @@ public class RemoteAgentGuiTests
             Assert.Contains("\"modifiedFiles\":[\"src/App.cs\"]", wire, StringComparison.Ordinal);
             Assert.Contains("\"deliveryId\":\"dlv-wire-1\"", wire, StringComparison.Ordinal);
         }
+        lock (liveUpdates)
+        {
+            Assert.Contains(liveUpdates.SelectMany(u => u.Upserts ?? []),
+                e => e.StructuredResult?.Outcome == "agreed");
+        }
 
         vm.CancelGraceTimeout = TimeSpan.FromMilliseconds(80);
         await host.Workspace.PromptAsync(new AcpPromptMessage { ItemId = item.Id, Text = "manual stop", CollabDeliveryId = "dlv-wire-2" });
@@ -308,6 +319,12 @@ public class RemoteAgentGuiTests
             Assert.Contains("\"stopKind\":\"manual_stop\"", wire, StringComparison.Ordinal);
             Assert.Contains("\"deliveryId\":\"dlv-wire-2\"", wire, StringComparison.Ordinal);
         }
+        lock (liveUpdates)
+        {
+            Assert.Contains(liveUpdates.SelectMany(u => u.Upserts ?? []),
+                e => e.StopKind == AcpStopKinds.ManualStop);
+        }
+        fakes.ConfigureNext = null;
     }
 
     [AvaloniaFact]

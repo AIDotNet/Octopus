@@ -171,7 +171,7 @@ public class RemoteEndToEndTests
         {
             AppVersion = "test",
             Capabilities = collab
-                ? [RemoteMethods.CapabilityWorkspace, RemoteMethods.CapabilityAcpGui, "collab.remote"]
+                ? [RemoteMethods.CapabilityWorkspace, RemoteMethods.CapabilityAcpGui, "collab.remote", "collab.stopReasons"]
                 : [RemoteMethods.CapabilityWorkspace, RemoteMethods.CapabilityAcpGui],
             TerminalBuild = terminalBuild,
         };
@@ -181,12 +181,16 @@ public class RemoteEndToEndTests
         newHost.Devices.Add(device.PublicKey, Laptop);
         await using var client = await Connect(newHost, device, deviceHello: With("build-1", collab: true));
         Assert.Contains(collab, RemoteHello.Shared(client.OwnHello, client.HostHello));
+        Assert.True(client.SupportsCollabRemote);
+        Assert.True(client.SupportsCollabStopReasons);
 
         await using var oldHost = new HostSide(hello: With("build-1", collab: false));
         using var other = DeviceIdentity.Create();
         oldHost.Devices.Add(other.PublicKey, Laptop);
         await using var oldClient = await Connect(oldHost, other, deviceHello: With("build-1", collab: true));
         Assert.DoesNotContain(collab, RemoteHello.Shared(oldClient.OwnHello, oldClient.HostHello));
+        Assert.False(oldClient.SupportsCollabRemote);
+        Assert.False(oldClient.SupportsCollabStopReasons);
     }
 
     [AvaloniaFact]

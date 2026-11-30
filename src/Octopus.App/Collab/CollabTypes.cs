@@ -87,7 +87,7 @@ public static class CollabResults
     };
 
     /// <summary><c>needs_input</c> keeps the thread open, so it uses the legacy <c>continue</c> status.</summary>
-    public static string? StatusFromOutcome(string? outcome) => outcome switch
+    public static string StatusFromOutcome(string? outcome) => outcome switch
     {
         Agreed => Agreed,
         Blocked => Blocked,

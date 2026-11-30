@@ -626,7 +626,13 @@ public sealed class CollabTests
 
         var normal = await StartAsync("Ordinary job");
         host.Push(normal.ChildId, Octopus.Remote.Protocol.AcpStates.Ready, AnswerEntryWithStopKind("a-" + normal.ChildId, "done", "end_turn"));
-        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == normal.TaskId).Status == CollabTaskStatus.Completed, ct);
+        for (var i = 0; i < 60 && coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == normal.TaskId).Status != CollabTaskStatus.Completed; i++)
+        {
+            await Task.Delay(50, ct);
+        }
+        var normalRecord = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == normal.TaskId);
+        Assert.True(normalRecord.Status == CollabTaskStatus.Completed,
+            $"status={normalRecord.Status} outcome={normalRecord.Outcome} exit={normalRecord.ExitReason} activity={normalRecord.LatestActivity}");
         var normalTask = await AwaitTaskAsync(coordinator, parent.Id, normal.TaskId, ct);
         Assert.Equal("completed", normalTask["status"]!.GetValue<string>());
         Assert.Equal("agreed", normalTask["exit_reason"]?.GetValue<string>());
@@ -728,6 +734,10 @@ public sealed class CollabTests
         // A delivery created only in the caller's ledger is unknown here, not cancelled.
         Assert.False(coordinator.IsInitialLaunchDeliveryCancelled(childId, new CollabTurnRef("t_foreign", "task_foreign", "dlv_foreign")));
 
+        // A local taskless steering thread keeps the local cancellation rule: an unknown delivery on an owned thread
+        // is cancelled, unlike a wholly foreign thread.
+        Assert.True(coordinator.IsInitialLaunchDeliveryCancelled(childId, new CollabTurnRef(threadId, null, "dlv_withdrawn")));
+
         // A task this ledger knows to be cancelled keeps the local cancellation guard.
         Assert.True(await coordinator.CancelTaskAsync(taskId, "test"));
         Assert.True(coordinator.IsInitialLaunchDeliveryCancelled(childId, new CollabTurnRef(threadId, taskId, null)));
@@ -812,6 +822,63 @@ public sealed class CollabTests
         Assert.Equal("display fallback", task.ResultSummary);
         Assert.Null(task.Outcome);
         Assert.Empty(task.Artifacts);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Remote_structured_and_stop_facts_are_consumed_conservatively()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (coordinator, parent, _, remote, host) = await SetUpRemoteAsync("octopus-collab-remote-conservative-");
+        using var _ = coordinator;
+
+        async Task<(string ChildId, string TaskId, string ThreadId, string DeliveryId)> StartAsync(string goal)
+        {
+            var res = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task",
+                new JsonObject { ["target"] = "codex", ["goal"] = goal, ["project_id"] = remote.Id }, ct));
+            var childId = res["session_id"]!.GetValue<string>();
+            var delivery = host.Created[^1].CollabDeliveryId!;
+            host.Push(childId, Octopus.Remote.Protocol.AcpStates.Working, UserEntry("u-" + childId, host.Created[^1].Prompt!));
+            return (childId, res["task_id"]!.GetValue<string>(), res["thread_id"]!.GetValue<string>(), delivery);
+        }
+
+        // continue/needs_input cannot be settled by the wire-only PR; they stay open.
+        var continuing = await StartAsync("Continue");
+        host.Push(continuing.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a-" + continuing.ChildId, "more", continuing.ThreadId, continuing.TaskId, continuing.DeliveryId,
+                continuing.DeliveryId, outcome: "continue", summary: "More."));
+        await Task.Delay(300, ct);
+        var continued = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == continuing.TaskId);
+        Assert.Equal(CollabTaskStatus.Running, continued.Status);
+        Assert.Null(continued.Outcome);
+
+        var needsInput = await StartAsync("Needs input");
+        host.Push(needsInput.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a-" + needsInput.ChildId, "which?", needsInput.ThreadId, needsInput.TaskId, needsInput.DeliveryId,
+                needsInput.DeliveryId, outcome: "needs_input", summary: "Which one?"));
+        await Task.Delay(300, ct);
+        Assert.Equal(CollabTaskStatus.Running,
+            coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == needsInput.TaskId).Status);
+
+        var unknownOutcome = await StartAsync("Unknown outcome");
+        host.Push(unknownOutcome.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a-" + unknownOutcome.ChildId, "?", unknownOutcome.ThreadId, unknownOutcome.TaskId, unknownOutcome.DeliveryId,
+                unknownOutcome.DeliveryId, outcome: "mystery", summary: "Unconfirmed."));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == unknownOutcome.TaskId).Status == CollabTaskStatus.Failed, ct);
+        Assert.Equal(CollabExitReasons.Ambiguous,
+            coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == unknownOutcome.TaskId).ExitReason);
+
+        var unknownStop = await StartAsync("Unknown stop");
+        host.Push(unknownStop.ChildId, Octopus.Remote.Protocol.AcpStates.Ready, AnswerEntryWithStopKind("a-" + unknownStop.ChildId, "?", "mystery_stop"));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == unknownStop.TaskId).Status == CollabTaskStatus.Failed, ct);
+        Assert.Null(coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == unknownStop.TaskId).ExitReason);
+
+        var lost = await StartAsync("Lost");
+        var lostEntry = AnswerEntryWithStopKind("a-" + lost.ChildId, "partial", "transport_lost");
+        lostEntry.ErrorText = "socket closed";
+        host.Push(lost.ChildId, Octopus.Remote.Protocol.AcpStates.Ready, lostEntry);
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == lost.TaskId).Status == CollabTaskStatus.Failed, ct);
+        Assert.Equal(CollabExitReasons.ConnectFailed,
+            coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == lost.TaskId).ExitReason);
     }
 
     [AvaloniaFact, FreshApp]

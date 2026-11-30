@@ -1326,12 +1326,14 @@ public sealed class CollabDeliveryOwnershipTests
             manualGate.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
             await manualTurn.WaitAsync(TimeSpan.FromSeconds(4), ct);
 
-            await WaitUntilAsync(
-                () => coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == taskId).Status == CollabTaskStatus.Completed,
-                ct);
+            for (var i = 0; i < 60 && coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == taskId).Status != CollabTaskStatus.Completed; i++)
+            {
+                await Task.Delay(50, ct);
+            }
 
             var task = coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == taskId);
-            Assert.Equal(CollabTaskStatus.Completed, task.Status);
+            Assert.True(task.Status == CollabTaskStatus.Completed,
+                $"status={task.Status} outcome={task.Outcome} exit={task.ExitReason} activity={task.LatestActivity} result={task.ResultSummary}");
             Assert.Equal("review-answer", task.ResultSummary);
 
             List<AcpEntryMessage> upserts;
