@@ -240,6 +240,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     private readonly IAgentAccountService? _accounts;
     private readonly Octopus.Agents.Providers.IAgentBackendResolver? _backends;
     private readonly Octopus.Sandbox.ISandboxManager? _sandboxes;
+    private readonly Octopus.Acp.Process.AcpLaunchResolver? _acpLaunchResolver;
+    private readonly Octopus.Platform.ITerminalEnvironment? _terminalEnvironment;
     // Item-scoped observers for targeted UI ribbon invalidation (PERF-01).
     private readonly object _observerGate = new();
     private readonly Dictionary<string, List<Action<string?, CollabChangeKind>>> _itemObservers = new(StringComparer.Ordinal);
@@ -264,7 +266,9 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         Octopus.Core.Usage.IUsageBudgetGuard? budgetGuard = null,
         IAgentAccountService? accounts = null,
         Octopus.Agents.Providers.IAgentBackendResolver? backends = null,
-        Octopus.Sandbox.ISandboxManager? sandboxes = null)
+        Octopus.Sandbox.ISandboxManager? sandboxes = null,
+        Octopus.Acp.Process.AcpLaunchResolver? acpLaunchResolver = null,
+        Octopus.Platform.ITerminalEnvironment? terminalEnvironment = null)
     {
         _projects = projects;
         // Subscribed before this coordinator's own handler, so that handler already sees the new snapshot.
@@ -283,6 +287,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         _accounts = accounts;
         _backends = backends;
         _sandboxes = sandboxes;
+        _acpLaunchResolver = acpLaunchResolver;
+        _terminalEnvironment = terminalEnvironment;
         _tools = new CollabToolRegistry(tools ?? CollabToolRegistry.BuiltIn);
         _policy = policy ?? new DefaultCollabPolicy(settings);
         _ledger = new CollabLedger(store);
@@ -1420,6 +1426,13 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                         existingItem,
                         existingDefinition,
                         CanUseSandboxGui(existingProject, existingItem));
+                    var existingWorkingDirectory = existingSurface == AgentSurface.Gui
+                        ? CachedGuiWorkingDirectory(existingItem)
+                            ?? AgentLaunchPaths.EffectiveWorkingDirectory(existingProject, existingItem)
+                        : AgentLaunchPaths.EffectiveWorkingDirectory(existingProject, existingItem);
+                    var inheritedEnvironment = chosenExistingAccount.IsDefaultOrigin
+                        ? await InheritedLaunchEnvironmentAsync(existingSurface, ct).ConfigureAwait(false)
+                        : null;
                     if (ColdLaunchAccountConflict(
                             existingDefinition,
                             existingProfile,
@@ -1427,8 +1440,9 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                             WithAccountId(existingItem.Launch, effectiveAccountId),
                             existingProject,
                             existingSurface,
-                            AgentLaunchPaths.EffectiveWorkingDirectory(existingProject, existingItem),
-                            relativeWorkingDirectoryKnown: true) is { } conflict)
+                            existingWorkingDirectory,
+                            relativeWorkingDirectoryKnown: true,
+                            inheritedEnvironment) is { } conflict)
                     {
                         return ToolError(conflict);
                     }
@@ -1638,7 +1652,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     callerProject,
                     resolvedSurface,
                     targetCwd,
-                    relativeWorkingDirectoryKnown: isolation != CollabIsolationMode.Worktree) is { } launchConflict)
+                    relativeWorkingDirectoryKnown: isolation != CollabIsolationMode.Worktree,
+                    selectedAccount.IsDefaultOrigin
+                        ? await InheritedLaunchEnvironmentAsync(resolvedSurface, ct).ConfigureAwait(false)
+                        : null) is { } launchConflict)
             {
                 return ToolError(launchConflict);
             }
@@ -4008,7 +4025,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         Project project,
         AgentSurface surface,
         string workingDirectory,
-        bool relativeWorkingDirectoryKnown)
+        bool relativeWorkingDirectoryKnown,
+        IReadOnlyDictionary<string, string>? inheritedEnvironment)
     {
         if (definition.Accounts is not { Mode: AccountModes.EnvDir, Env: { Length: > 0 } envName }
             || string.IsNullOrWhiteSpace(account.Directory))
@@ -4030,6 +4048,13 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             }
         }
 
+        // The ACP resolver and the terminal planner both start from the inherited login/shell environment; it is not
+        // a protected layer, so an account-isolation unset removes it unless a later layer sets the variable.
+        if (inheritedEnvironment is not null
+            && TryGetPlatformEnvironment(inheritedEnvironment, envName, comparer, out var inheritedValue))
+        {
+            effective = inheritedValue;
+        }
         Apply(definition.Capabilities.BaseEnv);
         Apply(resolved.Environment);
         var accountKeyUnset = resolved.UnsetEnvironment?.Any(name => comparer.Equals(name, envName)) == true;
@@ -4188,6 +4213,38 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         TunnelLoopbackBaseUrl = source?.TunnelLoopbackBaseUrl,
     };
 
+    private string? CachedGuiWorkingDirectory(ProjectItem item)
+    {
+        var registry = _tabRegistryFactory?.Invoke();
+        if (registry is null)
+        {
+            return null;
+        }
+        foreach (var model in registry.GetOpenAgentGuis())
+        {
+            if (string.Equals(model.Item.Id, item.Id, StringComparison.Ordinal))
+            {
+                return model.WorkingDirectory;
+            }
+        }
+        return null;
+    }
+
+    private async Task<IReadOnlyDictionary<string, string>?> InheritedLaunchEnvironmentAsync(
+        AgentSurface surface,
+        CancellationToken cancellationToken)
+    {
+        if (surface == AgentSurface.Gui && _acpLaunchResolver is not null)
+        {
+            return await _acpLaunchResolver.GetLoginEnvironmentAsync(cancellationToken).ConfigureAwait(false);
+        }
+        if (surface == AgentSurface.Terminal && _terminalEnvironment is not null)
+        {
+            return _terminalEnvironment.Build();
+        }
+        return null;
+    }
+
     private bool CanUseSandboxGui(Project project, ProjectItem item)
     {
         if (_sandboxes is null)
@@ -4208,6 +4265,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             return $"Session '{item.Id}' is running, but its launch evidence is unavailable; account '{account.Id}' cannot be verified. Delegate a new session to use that account.";
         }
         var evidenceAccountId = evidence.AccountId;
+        if (!string.IsNullOrWhiteSpace(evidence.BackendRef)
+            && !AgentBackendRefs.TryParseAccount(evidence.BackendRef, out _))
+        {
+            return $"Session '{item.Id}' was launched through a non-account backend; account '{account.Id}' cannot be verified. Delegate a new session to use that account.";
+        }
         if (evidenceAccountId is null && AgentBackendRefs.TryParseAccount(evidence.BackendRef, out var backendAccount))
         {
             evidenceAccountId = backendAccount;

@@ -44,6 +44,10 @@ public sealed class AcpLaunchResolver(
         || string.Equals(transport, "http", StringComparison.OrdinalIgnoreCase)
         || string.Equals(transport, "streamable-http", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>The login environment this resolver starts every ACP process from, shared with launch preflight.</summary>
+    public Task<IReadOnlyDictionary<string, string>> GetLoginEnvironmentAsync(CancellationToken cancellationToken = default) =>
+        loginEnvironment.GetAsync(cancellationToken);
+
     public bool CanLaunchAcp(AgentDefinition? definition, AgentInstallation? installation, AgentSettings settings)
     {
         if (definition?.Acp is not { } acp) return false;

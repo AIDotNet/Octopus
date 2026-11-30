@@ -35,12 +35,17 @@ public sealed class CollabAccountColdLaunchTests
         public string Work { get; }
         public string Personal { get; }
 
-        public Run()
+        public Run(IReadOnlyDictionary<string, string>? terminalEnvironment = null)
         {
             AppHost.ConfigureOverrides = services =>
             {
                 _original?.Invoke(services);
                 services.Replace(ServiceDescriptor.Singleton<IProviderStore>(new InMemoryProviderStore()));
+                if (terminalEnvironment is not null)
+                {
+                    services.Replace(ServiceDescriptor.Singleton<ITerminalEnvironment>(
+                        new FixedTerminalEnvironment(terminalEnvironment)));
+                }
             };
             TestApp.Fresh();
             Assert.IsType<InMemoryAccountStore>(AppHost.Get<IAccountStore>());
@@ -69,6 +74,13 @@ public sealed class CollabAccountColdLaunchTests
                     });
                 }
             });
+            AppHost.Get<IProviderStore>().Update(doc => doc.Providers.Add(new()
+            {
+                Id = "offline",
+                Name = "Offline",
+                BaseUrl = "http://127.0.0.1:1/unused",
+                Protocol = ProviderProtocol.Anthropic,
+            }));
             AppHost.Get<IProviderStore>().Update(doc => doc.Providers.Add(new()
             {
                 Id = "offline",
@@ -121,6 +133,26 @@ public sealed class CollabAccountColdLaunchTests
         {
             TestApp.Dispose();
             AppHost.ConfigureOverrides = _original;
+        }
+    }
+
+    private sealed class FixedTerminalEnvironment(IReadOnlyDictionary<string, string> values) : ITerminalEnvironment
+    {
+        public IReadOnlyDictionary<string, string> Build(IReadOnlyDictionary<string, string>? extra = null)
+        {
+            var environment = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (key, value) in values)
+            {
+                environment[key] = value;
+            }
+            if (extra is not null)
+            {
+                foreach (var (key, value) in extra)
+                {
+                    environment[key] = value;
+                }
+            }
+            return environment;
         }
     }
 
@@ -643,5 +675,148 @@ public sealed class CollabAccountColdLaunchTests
         Assert.True(Error(result));
         Assert.Contains("configuration directory", (string)result["content"]![0]!["text"]!, StringComparison.OrdinalIgnoreCase);
         Assert.Empty(run.Coordinator.GetTasksForItem(run.Parent.Id));
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("gui")]
+    [InlineData("terminal")]
+    public async Task Cold_runtime_tunnel_backend_cannot_claim_the_saved_account(string surface)
+    {
+        using var run = new Run();
+        var item = new ProjectItem
+        {
+            Kind = ProjectItemKind.Agent,
+            AgentId = "claude",
+            Title = "Existing",
+            WorkingDirectory = run.Project.Path,
+            Surface = surface == "gui" ? AgentSurface.Gui : AgentSurface.Terminal,
+            Launch = new AgentLaunchOptions
+            {
+                AccountId = "work",
+                BackendRef = "account:work",
+                Env = new() { ["CLAUDE_CONFIG_DIR"] = run.Work },
+                TunnelProvider = new RemoteTunnelProviderSpec
+                {
+                    GrantToken = "fixture",
+                    DisplayName = "offline tunnel",
+                    Protocol = ProviderProtocol.Anthropic,
+                },
+                TunnelLoopbackBaseUrl = "http://127.0.0.1:1/inert-tunnel",
+            },
+        };
+        run.Projects.AddItem(run.Project, item, activate: false);
+
+        var result = await run.Call(surface, item.Id);
+
+        Assert.True(Error(result));
+        Assert.Empty(run.Coordinator.GetTasksForItem(run.Parent.Id));
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("gui", "provider:offline")]
+    [InlineData("terminal", "provider:offline")]
+    [InlineData("gui", "tunnel:fixture")]
+    [InlineData("terminal", "tunnel:fixture")]
+    public async Task Warm_non_account_backend_cannot_claim_an_account(string surface, string backendRef)
+    {
+        using var run = new Run();
+        var options = new AgentLaunchOptions
+        {
+            AccountId = "work",
+            BackendRef = backendRef,
+            Env = new() { ["CLAUDE_CONFIG_DIR"] = run.Work },
+        };
+        if (backendRef.StartsWith("tunnel:", StringComparison.Ordinal))
+        {
+            options.TunnelProvider = new RemoteTunnelProviderSpec
+            {
+                GrantToken = "fixture",
+                DisplayName = "offline tunnel",
+                Protocol = ProviderProtocol.Anthropic,
+            };
+            options.TunnelLoopbackBaseUrl = "http://127.0.0.1:1/inert-tunnel";
+        }
+        var item = new ProjectItem
+        {
+            Kind = ProjectItemKind.Agent,
+            AgentId = "claude",
+            Title = "Existing",
+            WorkingDirectory = run.Project.Path,
+            Surface = surface == "gui" ? AgentSurface.Gui : AgentSurface.Terminal,
+            Launch = options,
+        };
+        run.Projects.AddItem(run.Project, item, activate: false);
+        await StartTab(run, item, surface);
+
+        var result = await run.Call(surface, item.Id);
+
+        Assert.True(Error(result));
+        Assert.Empty(run.Coordinator.GetTasksForItem(run.Parent.Id));
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Cached_gui_working_directory_is_used_after_the_saved_directory_returns()
+    {
+        using var run = new Run();
+        var saved = Path.Combine(run.Project.Path, "returning-worktree");
+        var account = Path.Combine(saved, "keys");
+        var item = Item(run, "gui", saved, "keys");
+        run.Projects.AddItem(run.Project, item, activate: false);
+        AppHost.Get<ITabContentRegistry>().GetOrCreate(run.Project, item);
+        Directory.CreateDirectory(account);
+        Directory.CreateDirectory(Path.Combine(run.Project.Path, "keys"));
+        SetAccountDirectory("work", account);
+
+        var result = await run.Call("gui", item.Id);
+
+        Assert.True(Error(result));
+        Assert.Contains("configuration directory", (string)result["content"]![0]!["text"]!, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(run.Coordinator.GetTasksForItem(run.Parent.Id));
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Sole_default_terminal_uses_the_inherited_environment(bool different)
+    {
+        var fixture = Directory.CreateTempSubdirectory("octopus-sole-default-").FullName;
+        var chosen = Directory.CreateDirectory(Path.Combine(fixture, "chosen")).FullName;
+        var other = Directory.CreateDirectory(Path.Combine(fixture, "other")).FullName;
+        try
+        {
+            using var run = new Run(new Dictionary<string, string>
+            {
+                ["CLAUDE_CONFIG_DIR"] = different ? other : chosen,
+            });
+            AppHost.Get<IAccountStore>().Update(doc =>
+            {
+                doc.Accounts.RemoveAll(a => a.AgentId == "claude");
+                doc.Accounts.Add(new()
+                {
+                    Id = "default",
+                    AgentId = "claude",
+                    Label = "Implicit",
+                    Directory = chosen,
+                    Origin = AccountOrigin.Default,
+                    Identity = "fixture@example.invalid",
+                });
+            });
+            var definition = AppHost.Get<IAgentCatalog>().Find("claude")!;
+            definition.Accounts!.DefaultDir = chosen;
+
+            var result = await run.Call("terminal", "claude", account: "default");
+
+            Assert.Equal(different, Error(result));
+            if (different)
+            {
+                Assert.Empty(run.Coordinator.GetTasksForItem(run.Parent.Id));
+                return;
+            }
+            Assert.Equal(chosen, LaunchEnvironment("terminal").GetValueOrDefault("CLAUDE_CONFIG_DIR"));
+        }
+        finally
+        {
+            Directory.Delete(fixture, recursive: true);
+        }
     }
 }
