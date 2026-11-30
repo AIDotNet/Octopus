@@ -106,7 +106,11 @@ public interface IFileSearchService
         CancellationToken cancellationToken = default) =>
         SearchContentAsync(root, query, cancellationToken);
 
-    /// <summary>Replaces matching occurrences across files under <paramref name="root"/> with optional backup for undo.</summary>
+    /// <summary>
+    /// Replaces matching occurrences across files under <paramref name="root"/> with optional backup for undo.
+    /// With <paramref name="dryRun"/> nothing is written: the summary reports what would change (the files and the
+    /// exact match count), so a confirmation can promise the real numbers instead of the search's capped ones.
+    /// </summary>
     Task<FileReplaceSummary> ReplaceInFilesAsync(
         string root,
         string query,
@@ -115,6 +119,7 @@ public interface IFileSearchService
         IReadOnlyCollection<string>? targetFiles = null,
         IReadOnlySet<string>? dirtyFiles = null,
         string? backupRootDirectory = null,
+        bool dryRun = false,
         CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("Cross-file replacement is not supported by this search service.");
 

@@ -16,6 +16,8 @@ public sealed class FileSearchService : IFileSearchService
     internal const int MaxLineLength = 300;
     internal const long MaxFileSize = 1024 * 1024;
     private const int BinaryProbeSize = 8192;
+    private const string ManifestFileName = "manifest.tsv";
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(250);
 
     private static readonly HashSet<string> SkippedDirectories = new(StringComparer.OrdinalIgnoreCase)
@@ -140,6 +142,7 @@ public sealed class FileSearchService : IFileSearchService
         IReadOnlyCollection<string>? targetFiles = null,
         IReadOnlySet<string>? dirtyFiles = null,
         string? backupRootDirectory = null,
+        bool dryRun = false,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrEmpty(query))
@@ -162,7 +165,8 @@ public sealed class FileSearchService : IFileSearchService
             var skippedDirty = new List<string>();
             var totalReplacements = 0;
             string? backupDir = null;
-            var backupManifest = new List<string>();
+            var backupIndex = 0;
+            StreamWriter? manifest = null;
 
             var candidates = targetSet is not null
                 ? targetSet
@@ -170,72 +174,81 @@ public sealed class FileSearchService : IFileSearchService
                     .Where(e => !e.IsDirectory && MatchesPathFilters(root, e.FullPath, includeGlobs, excludeGlobs))
                     .Select(e => e.FullPath);
 
-            foreach (var filePath in candidates)
+            try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!File.Exists(filePath)) continue;
-                var info = new FileInfo(filePath);
-                if (info.Length > MaxFileSize) continue;
+                foreach (var filePath in candidates)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!File.Exists(filePath)) continue;
+                    var info = new FileInfo(filePath);
+                    if (info.Length > MaxFileSize) continue;
 
-                byte[] rawBytes;
-                try
-                {
-                    rawBytes = File.ReadAllBytes(filePath);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    continue;
-                }
-                if (IsBinary(rawBytes)) continue;
-
-                var hasUtf8Bom = rawBytes.Length >= 3 && rawBytes[0] == 0xEF && rawBytes[1] == 0xBB && rawBytes[2] == 0xBF;
-                string originalText;
-                try
-                {
-                    var utf8Strict = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-                    originalText = hasUtf8Bom
-                        ? utf8Strict.GetString(rawBytes, 3, rawBytes.Length - 3)
-                        : utf8Strict.GetString(rawBytes);
-                }
-                catch (DecoderFallbackException)
-                {
-                    continue;
-                }
-
-                var (updatedText, count) = ReplaceText(originalText, matcher, replacement, options.UseRegex);
-                if (count == 0 || string.Equals(updatedText, originalText, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                if (dirtySet is not null && dirtySet.Contains(filePath))
-                {
-                    skippedDirty.Add(filePath);
-                    continue;
-                }
-
-                if (!string.IsNullOrWhiteSpace(backupRootDirectory))
-                {
-                    if (backupDir is null)
+                    byte[] rawBytes;
+                    try
                     {
-                        backupDir = Path.Combine(backupRootDirectory, DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss-fff"));
-                        Directory.CreateDirectory(backupDir);
+                        rawBytes = File.ReadAllBytes(filePath);
                     }
-                    var backupFile = Path.Combine(backupDir, $"{backupManifest.Count:D4}.bak");
-                    File.WriteAllBytes(backupFile, rawBytes);
-                    backupManifest.Add($"{Path.GetFileName(backupFile)}\t{filePath}");
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        continue;
+                    }
+                    if (IsBinary(rawBytes)) continue;
+
+                    var hasUtf8Bom = rawBytes.Length >= 3 && rawBytes[0] == 0xEF && rawBytes[1] == 0xBB && rawBytes[2] == 0xBF;
+                    string originalText;
+                    try
+                    {
+                        var utf8Strict = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+                        originalText = hasUtf8Bom
+                            ? utf8Strict.GetString(rawBytes, 3, rawBytes.Length - 3)
+                            : utf8Strict.GetString(rawBytes);
+                    }
+                    catch (DecoderFallbackException)
+                    {
+                        continue;
+                    }
+
+                    var (updatedText, count) = ReplaceText(originalText, matcher, replacement, options.UseRegex);
+                    if (count == 0 || string.Equals(updatedText, originalText, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    if (dirtySet is not null && dirtySet.Contains(filePath))
+                    {
+                        skippedDirty.Add(filePath);
+                        continue;
+                    }
+
+                    if (!dryRun)
+                    {
+                        if (!string.IsNullOrWhiteSpace(backupRootDirectory))
+                        {
+                            if (backupDir is null)
+                            {
+                                backupDir = Path.Combine(backupRootDirectory, DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss-fff"));
+                                Directory.CreateDirectory(backupDir);
+                                // One row per file, flushed as it is written: a failure mid-run can still undo.
+                                manifest = new StreamWriter(Path.Combine(backupDir, ManifestFileName), append: false, Utf8NoBom) { AutoFlush = true };
+                            }
+                            var backupName = $"{backupIndex:D4}.bak";
+                            File.WriteAllBytes(Path.Combine(backupDir, backupName), rawBytes);
+                            // The manifest row lands before the file does: whatever was already replaced stays undoable.
+                            manifest!.WriteLine(ManifestLine(backupName, filePath, TryGetUnixFileMode(filePath)));
+                            backupIndex++;
+                        }
+
+                        var outEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: hasUtf8Bom);
+                        var updatedBytes = outEncoding.GetBytes(updatedText);
+                        WriteAtomic(filePath, updatedBytes);
+                    }
+                    modified.Add(filePath);
+                    totalReplacements += count;
                 }
-
-                var outEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: hasUtf8Bom);
-                var updatedBytes = outEncoding.GetBytes(updatedText);
-                WriteAtomic(filePath, updatedBytes);
-                modified.Add(filePath);
-                totalReplacements += count;
             }
-
-            if (backupDir is not null && backupManifest.Count > 0)
+            finally
             {
-                File.WriteAllLines(Path.Combine(backupDir, "manifest.tsv"), backupManifest, Encoding.UTF8);
+                manifest?.Dispose();
             }
 
             return new FileReplaceSummary(modified.Count, totalReplacements, modified, skippedDirty, backupDir);
@@ -246,23 +259,76 @@ public sealed class FileSearchService : IFileSearchService
         Task.Run(() =>
         {
             if (string.IsNullOrWhiteSpace(backupDirectory)) return 0;
-            var manifestPath = Path.Combine(backupDirectory, "manifest.tsv");
+            var manifestPath = Path.Combine(backupDirectory, ManifestFileName);
             if (!File.Exists(manifestPath)) return 0;
             var restored = 0;
             foreach (var line in File.ReadAllLines(manifestPath, Encoding.UTF8))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var tab = line.IndexOf('\t');
-                if (tab <= 0 || tab >= line.Length - 1) continue;
-                var bakPath = Path.Combine(backupDirectory, line[..tab]);
-                var originalPath = line[(tab + 1)..];
+                if (ParseManifestLine(line) is not { } entry) continue;
+                var bakPath = Path.Combine(backupDirectory, entry.BackupName);
                 if (!File.Exists(bakPath)) continue;
-                var bytes = File.ReadAllBytes(bakPath);
-                WriteAtomic(originalPath, bytes);
+                WriteAtomic(entry.OriginalPath, File.ReadAllBytes(bakPath));
+                if (entry.Mode is { } mode)
+                {
+                    TrySetUnixFileMode(entry.OriginalPath, mode);
+                }
                 restored++;
             }
             return restored;
         }, cancellationToken);
+
+    /// <summary>One manifest row: "name&lt;TAB&gt;path" or "name&lt;TAB&gt;path&lt;TAB&gt;mode" ("-" when there are no permission bits to keep).</summary>
+    private static string ManifestLine(string backupName, string originalPath, UnixFileMode? mode) =>
+        mode is { } m
+            ? $"{backupName}\t{originalPath}\t{(int)m}"
+            : $"{backupName}\t{originalPath}\t-";
+
+    private static (string BackupName, string OriginalPath, UnixFileMode? Mode)? ParseManifestLine(string line)
+    {
+        var first = line.IndexOf('\t');
+        if (first <= 0) return null;
+        var rest = line[(first + 1)..];
+        var last = rest.LastIndexOf('\t');
+        if (last >= 0)
+        {
+            var tail = rest[(last + 1)..];
+            if (tail == "-") return (line[..first], rest[..last], null);
+            if (int.TryParse(tail, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var mode))
+            {
+                return (line[..first], rest[..last], (UnixFileMode)mode);
+            }
+        }
+        return rest.Length > 0 ? (line[..first], rest, null) : null;
+    }
+
+    /// <summary>The file's Unix mode bits at backup time; null on Windows or when they cannot be read.</summary>
+    private static UnixFileMode? TryGetUnixFileMode(string path)
+    {
+        if (OperatingSystem.IsWindows()) return null;
+        try
+        {
+            return File.GetUnixFileMode(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The content is already back by the time the mode is applied: the bits are a best effort.</summary>
+    private static void TrySetUnixFileMode(string path, UnixFileMode mode)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        try
+        {
+            File.SetUnixFileMode(path, mode);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            // The restore of the bytes still counts.
+        }
+    }
 
     private static Regex CompileMatcher(string query, ContentSearchOptions options)
     {
@@ -322,19 +388,56 @@ public sealed class FileSearchService : IFileSearchService
     private static bool IsBinary(byte[] bytes) =>
         Array.IndexOf(bytes, (byte)0, 0, Math.Min(bytes.Length, BinaryProbeSize)) >= 0;
 
+    /// <summary>
+    /// Replaces a file's content without ever leaving it half written: the new bytes go into a temporary file beside
+    /// it, which then takes its place. A link is followed (the file it points to is replaced, the link stays), and on
+    /// systems that have them the file's permission bits are kept — the same contract as the app layer's
+    /// <c>AtomicFileWriter</c>, duplicated here because Octopus.FileSystem cannot depend on Octopus.App.
+    /// </summary>
     private static void WriteAtomic(string path, byte[] bytes)
     {
-        var dir = Path.GetDirectoryName(path);
-        var temp = Path.Combine(string.IsNullOrEmpty(dir) ? "." : dir, $".{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
+        var target = path;
         try
         {
-            File.WriteAllBytes(temp, bytes);
-            File.Move(temp, path, overwrite: true);
+            if (new FileInfo(path).ResolveLinkTarget(returnFinalTarget: true) is { } linked)
+            {
+                target = linked.FullName;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Not a link we can follow: the path itself is written.
+        }
+        var directory = Path.GetDirectoryName(Path.GetFullPath(target));
+        var temp = Path.Combine(string.IsNullOrEmpty(directory) ? "." : directory, $".{Path.GetFileName(target)}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
+            KeepPermissions(target, temp);
+            File.Move(temp, target, overwrite: true);
         }
         catch
         {
             try { if (File.Exists(temp)) File.Delete(temp); } catch { }
             throw;
+        }
+    }
+
+    /// <summary>The replacement keeps the permissions of the file it replaces (an edited script stays runnable), minus set-id bits.</summary>
+    private static void KeepPermissions(string original, string replacement)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        try
+        {
+            File.SetUnixFileMode(replacement, File.GetUnixFileMode(original) & ~(UnixFileMode.SetUser | UnixFileMode.SetGroup));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            // No permission bits to keep, or none this process may set: the new file keeps the default mode.
         }
     }
 
