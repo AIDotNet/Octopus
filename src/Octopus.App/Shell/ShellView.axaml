@@ -218,19 +218,19 @@
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
                                 IsVisible="{Binding ShowStatusProjectContext}">
                         <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                            <lucide:LucideIcon Kind="Laptop" Size="11" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
-                            <TextBlock Classes="hint" FontSize="11" Text="{Binding StatusDeviceName}"
+                            <lucide:LucideIcon Kind="Laptop" Size="11" Foreground="{DynamicResource OctopusThemeStatusBarMutedForeground}" VerticalAlignment="Center" />
+                            <TextBlock Foreground="{DynamicResource OctopusThemeStatusBarMutedForeground}" Classes="hint" FontSize="11" Text="{Binding StatusDeviceName}"
                                        MaxWidth="140" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                         </StackPanel>
-                        <TextBlock Classes="hint" FontSize="11" Text="·" IsVisible="{Binding HasStatusContext}" VerticalAlignment="Center" />
-                        <TextBlock Classes="hint" FontSize="11" Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                        <TextBlock Foreground="{DynamicResource OctopusThemeStatusBarMutedForeground}" Classes="hint" FontSize="11" Text="·" IsVisible="{Binding HasStatusContext}" VerticalAlignment="Center" />
+                        <TextBlock Classes="hint" FontSize="11" Foreground="{DynamicResource OctopusThemeStatusBarForeground}"
                                    IsVisible="{Binding HasStatusContext}" Text="{Binding StatusContextName}"
                                    MaxWidth="220" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                         <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center"
                                     IsVisible="{Binding HasCurrentWorkspaceBranch}">
-                            <TextBlock Classes="hint" FontSize="11" Text="·" Margin="0,0,3,0" VerticalAlignment="Center" />
-                            <lucide:LucideIcon Kind="GitBranch" Size="11" Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
-                            <TextBlock Classes="hint" FontSize="11" Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                            <TextBlock Foreground="{DynamicResource OctopusThemeStatusBarMutedForeground}" Classes="hint" FontSize="11" Text="·" Margin="0,0,3,0" VerticalAlignment="Center" />
+                            <lucide:LucideIcon Kind="GitBranch" Size="11" Foreground="{DynamicResource OctopusThemeStatusBarAccentForeground}" VerticalAlignment="Center" />
+                            <TextBlock Classes="hint" FontSize="11" Foreground="{DynamicResource OctopusThemeStatusBarAccentForeground}"
                                        Text="{Binding CurrentWorkspaceBranch}"
                                        MaxWidth="180" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                         </StackPanel>
@@ -242,7 +242,7 @@
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                     <!-- Right-aligned plugin status bar items -->
                     <plugins:StatusBarPluginStrip x:Name="RightStatusBarPluginStrip" Alignment="Right" Margin="0,0,4,0" />
-                    <TextBlock Classes="hint" FontSize="11" Text="{Binding StatusModeText}"
+                    <TextBlock Foreground="{DynamicResource OctopusThemeStatusBarMutedForeground}" Classes="hint" FontSize="11" Text="{Binding StatusModeText}"
                                IsVisible="{Binding ShowStatusModeText}"
                                Margin="0,0,4,0" VerticalAlignment="Center" />
                     <Button Classes="status-bar-btn" Classes.active="{Binding IsRightPanelOpen}"
