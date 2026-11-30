@@ -169,6 +169,8 @@ public sealed class ItemLaunchService(
         IReadOnlyDictionary<string, string>? backendEnv = null;
         IReadOnlyList<string>? unsetEnv = null;
         string? modelPrefix = null;
+        string? resolvedAccountId = null;
+        string? resolvedBackendRef = null;
         if (item.Launch?.TunnelProvider is { } tunnelSpec
             && !string.IsNullOrWhiteSpace(item.Launch.TunnelLoopbackBaseUrl)
             && materializer is not null)
@@ -178,6 +180,7 @@ public sealed class ItemLaunchService(
             backendEnv = materialized.Environment;
             unsetEnv = materialized.UnsetEnvironment;
             modelPrefix = materialized.ModelPrefix;
+            resolvedBackendRef = AgentBackendRefs.Tunnel(tunnelSpec.GrantToken);
         }
         else if (backends is not null)
         {
@@ -185,12 +188,19 @@ public sealed class ItemLaunchService(
             backendEnv = resolved.Environment;
             unsetEnv = resolved.UnsetEnvironment;
             modelPrefix = resolved.ModelPrefix;
+            resolvedAccountId = resolved.Account?.Id;
+            resolvedBackendRef = resolved.BackendRef;
         }
         else if (accounts is not null)
         {
             var resolvedAccount = accounts.Resolve(definition, profile, project, launch);
             backendEnv = resolvedAccount.Environment;
             unsetEnv = resolvedAccount.UnsetEnvironment;
+            resolvedAccountId = resolvedAccount.Account?.Id;
+            if (resolvedAccount.Account is { } account)
+            {
+                resolvedBackendRef = AgentBackendRefs.Account(account.Id);
+            }
         }
         var request = new AgentCompileRequest(
             definition,
@@ -225,7 +235,9 @@ public sealed class ItemLaunchService(
                 containerShell,
                 containerArgs,
                 sandboxProfile.MountPolicy.ContainerWorkdir,
-                containerEnv));
+                containerEnv,
+                resolvedAccountId,
+                resolvedBackendRef));
         }
         // The signal channel (design/plugins/11-补充能力.md §1): status line, hooks and notify reach Octopus through
         // the forwarder. Nothing of the user's own configuration is changed; without a hub or forwarder the agent
@@ -294,7 +306,11 @@ public sealed class ItemLaunchService(
                 }
                 command = compiler.Compile(request with { Signals = new SignalAttachment(mergedArgs, mergedEnv) });
             }
-            var spec = planner.PlanAgent(UseSystemProxy(command, current.Agents.UseSystemProxy), cwd, current.Terminal.Shell);
+            var spec = planner.PlanAgent(UseSystemProxy(command, current.Agents.UseSystemProxy), cwd, current.Terminal.Shell) with
+            {
+                AccountId = resolvedAccountId,
+                BackendRef = resolvedBackendRef,
+            };
             return new TerminalLaunch(spec, useLease ? collab?.Lease : null);
         }
         catch
@@ -307,16 +323,8 @@ public sealed class ItemLaunchService(
         }
     }
 
-    private static string EffectiveWorkingDirectory(Project project, ProjectItem item)
-    {
-        var cwd = string.IsNullOrWhiteSpace(item.WorkingDirectory) ? project.Path : item.WorkingDirectory;
-        // A deleted worktree directory falls back to the project root so restored tabs still open cleanly.
-        if (ProjectLocation.IsOnThisComputer(project) && !Directory.Exists(cwd) && Directory.Exists(project.Path))
-        {
-            return project.Path;
-        }
-        return cwd;
-    }
+    private static string EffectiveWorkingDirectory(Project project, ProjectItem item) =>
+        AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
 
     private static bool HasUsableSessionId(ProjectItem item, AgentDefinition definition) =>
         !string.IsNullOrWhiteSpace(item.Launch?.SessionId) && definition.Capabilities.Resume?.ById is { Count: > 0 };

@@ -129,7 +129,7 @@ public sealed class AcpLaunchResolver(
                 protectedKeys.Add(k);
             }
         }
-        ApplyFeatureEnvironment(definition.Capabilities.Features, profile, env, protectedKeys);
+        AgentLaunchEnvironment.ApplyFeatureEnvironment(definition.Capabilities.Features, profile, env, protectedKeys);
         foreach (var (k, v) in profile.Env)
         {
             SetMergedEnv(env, k, v);
@@ -365,38 +365,6 @@ public sealed class AcpLaunchResolver(
             sourceLabel,
             installation?.Version,
             initTimeout);
-    }
-
-    private static void ApplyFeatureEnvironment(
-        IReadOnlyList<AgentFeature> features,
-        AgentProfile profile,
-        Dictionary<string, string> env,
-        HashSet<string> protectedKeys)
-    {
-        foreach (var feature in features)
-        {
-            if (string.IsNullOrEmpty(feature.Env)) continue;
-            if (!profile.Features.TryGetValue(feature.Id, out var raw) || string.IsNullOrWhiteSpace(raw)) continue;
-
-            switch (feature.Type)
-            {
-                case "bool":
-                    if (!string.Equals(raw.Trim(), "true", StringComparison.OrdinalIgnoreCase)) continue;
-                    env[feature.Env] = string.IsNullOrEmpty(feature.EnvValue) ? "true" : feature.EnvValue;
-                    protectedKeys.Add(feature.Env);
-                    break;
-                case "list":
-                    var items = raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                    if (items.Length == 0) continue;
-                    env[feature.Env] = string.Join(',', items);
-                    protectedKeys.Add(feature.Env);
-                    break;
-                default:
-                    env[feature.Env] = raw;
-                    protectedKeys.Add(feature.Env);
-                    break;
-            }
-        }
     }
 
     private async Task<string?> TryInstallRegistryBinaryQuietlyAsync(

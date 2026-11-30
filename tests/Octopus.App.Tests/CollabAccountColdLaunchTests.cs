@@ -6,6 +6,7 @@ using Octopus.Agents;
 using Octopus.App.Collab;
 using Octopus.App.Composition;
 using Octopus.App.Services;
+using Octopus.App.Workspace;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Platform;
@@ -86,8 +87,16 @@ public sealed class CollabAccountColdLaunchTests
             Projects.AddItem(Project, Parent);
         }
 
-        public Task<JsonObject> Call(string surface, string target)
+        public Task<JsonObject> Call(string surface, string target, string isolation = "shared", string? account = "work")
         {
+            var arguments = new JsonObject
+            {
+                ["target"] = target,
+                ["goal"] = "Review the existing tab.",
+                ["surface"] = surface,
+                ["isolation"] = isolation,
+            };
+            if (account is not null) arguments["account"] = account;
             var rpc = new JsonObject
             {
                 ["jsonrpc"] = "2.0",
@@ -96,14 +105,7 @@ public sealed class CollabAccountColdLaunchTests
                 ["params"] = new JsonObject
                 {
                     ["name"] = "delegate_task",
-                    ["arguments"] = new JsonObject
-                    {
-                        ["target"] = target,
-                        ["goal"] = "Review the existing tab.",
-                        ["surface"] = surface,
-                        ["isolation"] = "shared",
-                        ["account"] = "work",
-                    },
+                    ["arguments"] = arguments,
                 },
             };
             return CallRpc(rpc);
@@ -370,5 +372,276 @@ public sealed class CollabAccountColdLaunchTests
         var body = Body(result);
         Assert.Equal("work", (string?)body["account_id"]);
         Assert.Equal(run.Work, LaunchEnvironment(surface).GetValueOrDefault("CLAUDE_CONFIG_DIR"));
+    }
+
+    private static ProjectItem Item(Run run, string surface, string? workingDirectory, string directory, string? backendRef = null) => new()
+    {
+        Kind = ProjectItemKind.Agent,
+        AgentId = "claude",
+        Title = "Existing",
+        WorkingDirectory = workingDirectory,
+        Surface = surface == "gui" ? AgentSurface.Gui : AgentSurface.Terminal,
+        Launch = new AgentLaunchOptions
+        {
+            AccountId = "work",
+            BackendRef = backendRef,
+            Env = new() { ["CLAUDE_CONFIG_DIR"] = directory },
+        },
+    };
+
+    private static void SetAccountDirectory(string accountId, string directory) =>
+        AppHost.Get<IAccountStore>().Update(doc =>
+            doc.Accounts.Single(a => a.AgentId == "claude" && a.Id == accountId).Directory = directory);
+
+    private static async Task StartTab(Run run, ProjectItem item, string surface)
+    {
+        var view = AppHost.Get<ITabContentRegistry>().GetOrCreate(run.Project, item);
+        if (surface == "gui")
+        {
+            var model = Assert.IsType<Octopus.App.AgentGui.AgentGuiTabViewModel>(view.DataContext);
+            await model.ConnectAsync();
+            var acp = AppHost.Get<FakeAcpSessionFactory>();
+            Assert.True(Frames.Until(() => acp.Created.Count > 0 && acp.Created.Last().IsConnected, milliseconds: 5000));
+        }
+        else
+        {
+            Assert.IsType<Octopus.App.Terminals.TerminalTabView>(view).EnsureStarted(startWhenHidden: true);
+            var registry = AppHost.Get<Octopus.Terminal.Avalonia.TerminalSessionRegistry>();
+            Assert.True(Frames.Until(() => registry.Find(item.Id)?.IsRunning == true, milliseconds: 5000));
+        }
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("gui")]
+    [InlineData("terminal")]
+    public async Task Missing_saved_working_directory_uses_the_project_for_relative_paths(string surface)
+    {
+        using var run = new Run();
+        var missing = Path.Combine(run.Project.Path, "old-worktree");
+        var account = Directory.CreateDirectory(Path.Combine(run.Project.Path, "saved-account")).FullName;
+        Directory.CreateDirectory(Path.Combine(run.Root, "saved-account"));
+        SetAccountDirectory("work", account);
+        var item = Item(run, surface, missing, "../saved-account");
+        run.Projects.AddItem(run.Project, item, activate: false);
+
+        var result = await run.Call(surface, item.Id);
+
+        Assert.True(Error(result));
+        Assert.Contains("configuration directory", (string)result["content"]![0]!["text"]!, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(run.Coordinator.GetTasksForItem(run.Parent.Id));
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("gui")]
+    [InlineData("terminal")]
+    public async Task Relative_directory_matching_the_existing_child_directory_is_accepted(string surface)
+    {
+        using var run = new Run();
+        var account = Directory.CreateDirectory(Path.Combine(run.Project.Path, "account")).FullName;
+        SetAccountDirectory("work", account);
+        var item = Item(run, surface, run.Project.Path, "account");
+        run.Projects.AddItem(run.Project, item, activate: false);
+
+        var body = Body(await run.Call(surface, item.Id));
+
+        Assert.Equal("work", (string?)body["account_id"]);
+        Assert.Equal("account", LaunchEnvironment(surface).GetValueOrDefault("CLAUDE_CONFIG_DIR"));
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("gui")]
+    [InlineData("terminal")]
+    public async Task Literal_tilde_is_not_expanded(string surface)
+    {
+        using var run = new Run();
+        Directory.CreateDirectory(Path.Combine(run.Project.Path, "~"));
+        SetAccountDirectory("work", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        var item = Item(run, surface, run.Project.Path, "~");
+        run.Projects.AddItem(run.Project, item, activate: false);
+
+        var result = await run.Call(surface, item.Id);
+
+        Assert.True(Error(result));
+        Assert.Contains("configuration directory", (string)result["content"]![0]!["text"]!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("gui")]
+    [InlineData("terminal")]
+    public async Task Literal_tilde_matching_the_account_directory_is_accepted(string surface)
+    {
+        using var run = new Run();
+        var account = Directory.CreateDirectory(Path.Combine(run.Project.Path, "~")).FullName;
+        SetAccountDirectory("work", account);
+        var item = Item(run, surface, run.Project.Path, "~");
+        run.Projects.AddItem(run.Project, item, activate: false);
+
+        var body = Body(await run.Call(surface, item.Id));
+
+        Assert.Equal("work", (string?)body["account_id"]);
+        Assert.Equal("~", LaunchEnvironment(surface).GetValueOrDefault("CLAUDE_CONFIG_DIR"));
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("gui")]
+    [InlineData("terminal")]
+    public async Task Symlink_parent_traversal_is_resolved_by_the_child(string surface)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        using var run = new Run();
+        var account = Directory.CreateDirectory(Path.Combine(run.Project.Path, "keys")).FullName;
+        SetAccountDirectory("work", account);
+        var other = Directory.CreateDirectory(Path.Combine(run.Project.Path, "other")).FullName;
+        var sub = Directory.CreateDirectory(Path.Combine(other, "sub")).FullName;
+        Directory.CreateSymbolicLink(Path.Combine(run.Project.Path, "moved"), sub);
+        Directory.CreateDirectory(Path.Combine(other, "keys"));
+        var item = Item(run, surface, run.Project.Path, "moved/../keys");
+        run.Projects.AddItem(run.Project, item, activate: false);
+
+        var result = await run.Call(surface, item.Id);
+
+        Assert.True(Error(result));
+        Assert.Contains("configuration directory", (string)result["content"]![0]!["text"]!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Saved_null_surface_uses_the_terminal_tab_selection()
+    {
+        using var run = new Run();
+        run.Profile.Surface = AgentSurface.Gui;
+        AppHost.Get<IAgentCatalog>().Find("claude")!.Acp!.Env["CLAUDE_CONFIG_DIR"] = run.Work;
+        var item = new ProjectItem
+        {
+            Kind = ProjectItemKind.Agent,
+            AgentId = "claude",
+            Title = "No saved surface",
+            Surface = null,
+            Launch = new AgentLaunchOptions
+            {
+                AccountId = "work",
+                Env = new() { ["CLAUDE_CONFIG_DIR"] = run.Personal },
+            },
+        };
+        run.Projects.AddItem(run.Project, item, activate: false);
+
+        var result = await run.Call("terminal", item.Id);
+
+        Assert.True(Error(result));
+        Assert.Contains("configuration directory", (string)result["content"]![0]!["text"]!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("gui", "account:personal", true)]
+    [InlineData("terminal", "account:personal", true)]
+    [InlineData("gui", "account:work", false)]
+    [InlineData("terminal", "account:work", false)]
+    public async Task Saved_backend_overrides_the_requested_account(string surface, string backendRef, bool refused)
+    {
+        using var run = new Run();
+        var item = Item(run, surface, run.Project.Path, run.Work, backendRef);
+        run.Projects.AddItem(run.Project, item, activate: false);
+
+        var result = await run.Call(surface, item.Id);
+
+        Assert.Equal(refused, Error(result));
+        if (refused)
+        {
+            Assert.Contains("account", (string)result["content"]![0]!["text"]!, StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(run.Coordinator.GetTasksForItem(run.Parent.Id));
+        }
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("gui", true)]
+    [InlineData("terminal", true)]
+    [InlineData("gui", false)]
+    [InlineData("terminal", false)]
+    public async Task Single_default_account_uses_the_base_environment(string surface, bool different)
+    {
+        using var run = new Run();
+        var chosen = Directory.CreateDirectory(run.Work).FullName;
+        var other = Directory.CreateDirectory(run.Personal).FullName;
+        AppHost.Get<IAccountStore>().Update(doc =>
+        {
+            doc.Accounts.RemoveAll(a => a.AgentId == "claude");
+            doc.Accounts.Add(new()
+            {
+                Id = "default",
+                AgentId = "claude",
+                Label = "Implicit",
+                Directory = chosen,
+                Origin = AccountOrigin.Default,
+                Identity = "fixture@example.invalid",
+            });
+        });
+        AppHost.Get<IAgentCatalog>().Find("claude")!.Capabilities.BaseEnv["CLAUDE_CONFIG_DIR"] =
+            different ? other : chosen;
+
+        var result = await run.Call(surface, "claude", account: "default");
+
+        Assert.Equal(different, Error(result));
+        if (different)
+        {
+            Assert.Empty(run.Coordinator.GetTasksForItem(run.Parent.Id));
+            return;
+        }
+        Assert.Equal(chosen, LaunchEnvironment(surface).GetValueOrDefault("CLAUDE_CONFIG_DIR"));
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("gui")]
+    [InlineData("terminal")]
+    public async Task Worktree_with_a_relative_account_directory_is_refused_before_creation(string surface)
+    {
+        using var run = new Run();
+        run.Profile.Env["CLAUDE_CONFIG_DIR"] = Path.GetFileName(run.Work);
+        var result = await run.Call(surface, "claude", isolation: "worktree");
+
+        Assert.True(Error(result));
+        Assert.Contains("worktree", (string)result["content"]![0]!["text"]!, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(run.Project.Workspaces);
+        Assert.Empty(run.Coordinator.GetTasksForItem(run.Parent.Id));
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("gui")]
+    [InlineData("terminal")]
+    public async Task Warm_relative_directory_uses_the_actual_process_working_directory(string surface)
+    {
+        using var run = new Run();
+        var account = Directory.CreateDirectory(Path.Combine(run.Project.Path, "account")).FullName;
+        SetAccountDirectory("work", account);
+        var item = Item(run, surface, run.Project.Path, "account");
+        run.Projects.AddItem(run.Project, item, activate: false);
+        await StartTab(run, item, surface);
+
+        var body = Body(await run.Call(surface, item.Id));
+
+        Assert.Equal("work", (string?)body["account_id"]);
+        Assert.True((bool?)body["reused_existing_session"]);
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("gui")]
+    [InlineData("terminal")]
+    public async Task Warm_missing_working_directory_uses_the_project_fallback(string surface)
+    {
+        using var run = new Run();
+        var missing = Path.Combine(run.Project.Path, "old-worktree");
+        var account = Directory.CreateDirectory(Path.Combine(run.Project.Path, "saved-account")).FullName;
+        Directory.CreateDirectory(Path.Combine(run.Root, "saved-account"));
+        SetAccountDirectory("work", account);
+        var item = Item(run, surface, missing, "../saved-account");
+        run.Projects.AddItem(run.Project, item, activate: false);
+        await StartTab(run, item, surface);
+
+        var result = await run.Call(surface, item.Id);
+
+        Assert.True(Error(result));
+        Assert.Contains("configuration directory", (string)result["content"]![0]!["text"]!, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(run.Coordinator.GetTasksForItem(run.Parent.Id));
     }
 }

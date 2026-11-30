@@ -6,7 +6,9 @@ public sealed record LaunchSpec(
     string FileName,
     IReadOnlyList<string> Arguments,
     string? WorkingDirectory,
-    IReadOnlyDictionary<string, string> Environment);
+    IReadOnlyDictionary<string, string> Environment,
+    string? AccountId = null,
+    string? BackendRef = null);
 
 /// <summary>A planned terminal launch bound to an optional per-process lease released when that process exits, fails, restarts, or closes.</summary>
 public sealed record TerminalLaunch(LaunchSpec Spec, IDisposable? Lease = null) : IDisposable

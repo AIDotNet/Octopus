@@ -205,6 +205,15 @@ public interface ICollabSessionBridge
     /// </summary>
     string? LaunchedAccountDirectory => null;
 
+    /// <summary>The working directory the live connection's process was actually started in, captured from its plan.</summary>
+    string? LaunchedWorkingDirectory => null;
+
+    /// <summary>The subscription account id the live connection actually resolved at start. Null when unknown.</summary>
+    string? LaunchedAccountId => null;
+
+    /// <summary>The backend reference the live connection actually resolved at start. Null when unknown.</summary>
+    string? LaunchedBackendRef => null;
+
     /// <summary>True when this bridge tracks which turn is currently running (for example, a live ACP GUI tab).</summary>
     bool TracksActiveTurn => false;
 

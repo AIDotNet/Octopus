@@ -294,10 +294,6 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
                     return;
                 }
                 AddTemplate(args, feature.Args, "true");
-                if (!string.IsNullOrEmpty(feature.Env))
-                {
-                    env[feature.Env] = string.IsNullOrEmpty(feature.EnvValue) ? "true" : feature.EnvValue;
-                }
                 break;
             case "list":
                 var items = raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -309,18 +305,14 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
                 {
                     AddTemplate(args, feature.Args, item);
                 }
-                if (!string.IsNullOrEmpty(feature.Env))
-                {
-                    env[feature.Env] = string.Join(',', items);
-                }
                 break;
             default:
                 AddTemplate(args, feature.Args, raw);
-                if (!string.IsNullOrEmpty(feature.Env))
-                {
-                    env[feature.Env] = raw;
-                }
                 break;
+        }
+        if (!string.IsNullOrEmpty(feature.Env) && AgentLaunchEnvironment.TryGetFeatureValue(feature, profile, out var value))
+        {
+            env[feature.Env] = value;
         }
     }
 

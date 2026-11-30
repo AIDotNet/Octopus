@@ -103,6 +103,16 @@ public interface IAgentBackendResolver
     /// <summary>Returns the human-readable display name of <paramref name="backendRef"/> for badges and sidebar subtitles.</summary>
     string? DescribeBackend(AgentDefinition definition, string? backendRef);
 
+    /// <summary>
+    /// The subscription account id the effective backend would launch with, without materializing provider secrets.
+    /// Null when a provider or tunnel backend wins, so an explicit subscription-account claim cannot be guaranteed.
+    /// </summary>
+    string? ResolveEffectiveAccountId(
+        AgentDefinition definition,
+        AgentProfile profile,
+        Project? project = null,
+        AgentLaunchOptions? launch = null);
+
     /// <summary>Resolves and materializes the effective backend for launching an agent process (Terminal or ACP).</summary>
     Task<ResolvedAgentBackend> ResolveAsync(
         AgentDefinition definition,

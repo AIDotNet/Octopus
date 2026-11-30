@@ -319,6 +319,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private readonly IAgentAccountService? _accounts;
     private readonly Octopus.Agents.Providers.IAgentBackendResolver? _backends;
     private string? _launchedAccountDirectory;
+    private string? _launchedWorkingDirectory;
+    private string? _launchedAccountId;
+    private string? _launchedBackendRef;
     private readonly Func<IWorkspaceCommands?>? _workspaceCommands;
     private readonly ISubagentService? _subagents;
     private readonly IModelDiscovery? _modelDiscovery;
@@ -493,8 +496,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             onConfigSelectChanged: ApplyConfigSelectAsync,
             onConfigBoolChanged: ApplyConfigBoolAsync);
 
-        var preferredCwd = !string.IsNullOrWhiteSpace(item.WorkingDirectory) ? item.WorkingDirectory! : project.Path;
-        WorkingDirectory = Directory.Exists(preferredCwd) || !Directory.Exists(project.Path) ? preferredCwd : project.Path;
+        WorkingDirectory = AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
         WorkingDirectoryName = Path.GetFileName(WorkingDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         if (string.IsNullOrEmpty(WorkingDirectoryName)) WorkingDirectoryName = WorkingDirectory;
 
@@ -634,6 +636,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     string? ICollabSessionBridge.CurrentStatusDetail => StatusDetail;
     string? ICollabSessionBridge.LaunchedAccountDirectory =>
         _session?.IsConnected == true ? Volatile.Read(ref _launchedAccountDirectory) : null;
+    string? ICollabSessionBridge.LaunchedWorkingDirectory =>
+        _session?.IsConnected == true ? Volatile.Read(ref _launchedWorkingDirectory) : null;
+    string? ICollabSessionBridge.LaunchedAccountId =>
+        _session?.IsConnected == true ? Volatile.Read(ref _launchedAccountId) : null;
+    string? ICollabSessionBridge.LaunchedBackendRef =>
+        _session?.IsConnected == true ? Volatile.Read(ref _launchedBackendRef) : null;
     bool ICollabSessionBridge.TracksActiveTurn => true;
     bool ICollabSessionBridge.HasActiveTurn => Volatile.Read(ref _isTurnActive);
     CollabTurnRef? ICollabSessionBridge.ActiveCollabTurn => Volatile.Read(ref _isTurnActive) ? Volatile.Read(ref _activeCollabTurn) : null;
@@ -1668,6 +1676,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         if (_disposed) return;
         Interlocked.Exchange(ref _launchedAccountDirectory, null);
+        Interlocked.Exchange(ref _launchedWorkingDirectory, null);
+        Interlocked.Exchange(ref _launchedAccountId, null);
+        Interlocked.Exchange(ref _launchedBackendRef, null);
         HasStarted = true;
         SetUi(() =>
         {
@@ -1700,6 +1711,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             IReadOnlyList<string>? unsetEnv = null;
             ModelProviderRecord? resolvedProvider = null;
             string? resolvedModelPrefix = null;
+            string? resolvedAccountId = null;
+            string? resolvedBackendRef = null;
             if (_backends is not null)
             {
                 var resolvedBackend = await _backends.ResolveAsync(_definition, profile, _project, _item.Launch, ct).ConfigureAwait(false);
@@ -1707,12 +1720,19 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 unsetEnv = resolvedBackend.UnsetEnvironment;
                 resolvedProvider = resolvedBackend.Provider;
                 resolvedModelPrefix = resolvedBackend.ModelPrefix;
+                resolvedAccountId = resolvedBackend.Account?.Id;
+                resolvedBackendRef = resolvedBackend.BackendRef;
             }
             else if (_accounts is not null && _definition.Accounts is not null)
             {
                 var resolvedAcc = _accounts.Resolve(_definition, profile, _project, _item.Launch);
                 accountEnv = resolvedAcc.Environment;
                 unsetEnv = resolvedAcc.UnsetEnvironment;
+                resolvedAccountId = resolvedAcc.Account?.Id;
+                if (resolvedAcc.Account is { } resolvedAccount)
+                {
+                    resolvedBackendRef = AgentBackendRefs.Account(resolvedAccount.Id);
+                }
             }
 
             var effectiveInitialModel = !string.IsNullOrWhiteSpace(_desiredModelId)
@@ -1900,6 +1920,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             // Evidence is per successful connection. A reconnect clears it first and writes its own plan; a later
             // profile edit does not rewrite what the live child process was actually started with.
             Interlocked.Exchange(ref _launchedAccountDirectory, CaptureLaunchedAccountDirectory(plan.Environment));
+            Interlocked.Exchange(ref _launchedWorkingDirectory, plan.WorkingDirectory);
+            Interlocked.Exchange(ref _launchedAccountId, resolvedAccountId);
+            Interlocked.Exchange(ref _launchedBackendRef, resolvedBackendRef);
 
             // Feed managed provider models immediately into the GUI model picker; otherwise fall back to third-party discovery.
             if (resolvedProvider is not null)
