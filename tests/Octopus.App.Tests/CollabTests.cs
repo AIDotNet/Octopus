@@ -2840,8 +2840,9 @@ public sealed class CollabTests
         var claudeItem = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Claude CLI" };
         var claudeAttach = injector.Plan(catalog.Find("claude")!, claudeItem, fakeForwarder, "claude");
         Assert.NotNull(claudeAttach);
-        Assert.Equal(2, claudeAttach!.Arguments.Count);
+        Assert.Equal(3, claudeAttach!.Arguments.Count);
         Assert.Equal("--mcp-config", claudeAttach.Arguments[0]);
+        Assert.Contains(claudeAttach.Arguments, a => a.StartsWith("--allowedTools=mcp__octopus-collab", StringComparison.Ordinal));
         Assert.True(File.Exists(claudeAttach.Arguments[1]));
         var writtenJson = File.ReadAllText(claudeAttach.Arguments[1]);
         Assert.Contains("octopus-collab", writtenJson, StringComparison.Ordinal);
