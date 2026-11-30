@@ -1536,6 +1536,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 ["task_id"] = dup.TaskId,
                 ["session_id"] = dup.TargetItemId,
                 ["thread_id"] = dup.ThreadId,
+                ["delivery_id"] = dup.DeliveryId,
                 ["agent_id"] = dup.TargetAgentId,
                 ["title"] = dup.Title,
                 ["status"] = dup.Status.ToString().ToLowerInvariant(),
@@ -2405,6 +2406,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             : null;
     }
 
+    private static bool HasFinalReportForDelivery(CollabThreadRecord thread, string deliveryId) =>
+        thread.Messages.Any(message =>
+            string.Equals(message.DeliveryId, deliveryId, StringComparison.Ordinal)
+            && message.Outcome is CollabResults.Agreed or CollabResults.Blocked);
+
     private async Task<ReplyRecord> RecordReplyAndWakeAsync(
         string responderItemId,
         string threadId,
@@ -2487,9 +2493,19 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     .Where(t => t.ThreadId == threadId && t.TargetItemId == responderItemId && !t.IsFinished)
                     .OrderByDescending(t => t.UpdatedSeq)
                     .ToList();
+                var admittedDeliveryId = tracksActiveDelivery ? activeTurnDeliveryId : null;
+                var admittedOpen = !string.IsNullOrWhiteSpace(admittedDeliveryId)
+                    && !HasFinalReportForDelivery(thread, admittedDeliveryId);
 
                 if (!string.IsNullOrWhiteSpace(explicitDeliveryId))
                 {
+                    if (tracksActiveDelivery
+                        && !string.IsNullOrWhiteSpace(admittedDeliveryId)
+                        && !string.Equals(explicitDeliveryId, admittedDeliveryId, StringComparison.Ordinal))
+                    {
+                        return ReplyRecord.Fail(
+                            $"delivery_id '{explicitDeliveryId}' is not the active turn; the admitted delivery is '{admittedDeliveryId}'.");
+                    }
                     var settled = _ledger.FindPendingByDelivery(responderItemId, threadId, explicitDeliveryId);
                     if (settled is not null)
                     {
@@ -2518,9 +2534,56 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                             return ReplyRecord.Fail(
                                 $"delivery_id '{explicitDeliveryId}' was already settled for this turn; a new turn needs a new delivery.");
                         }
+                        else if (tracksActiveDelivery
+                            && admittedOpen
+                            && string.Equals(explicitDeliveryId, admittedDeliveryId, StringComparison.Ordinal)
+                            && _ledger.FindSettledPendingByDelivery(responderItemId, threadId, explicitDeliveryId) is { } prior)
+                        {
+                            // The same admitted turn reported progress already; its final may still use that id.
+                            settledDeliveryId = explicitDeliveryId;
+                            settledCallerItemId = prior.CallerItemId;
+                            settledTaskId = prior.TaskId;
+                            settledRecipientId = prior.CallerItemId;
+                        }
                         else
                         {
                             return ReplyRecord.Fail($"delivery_id '{explicitDeliveryId}' is not an open delivery for this thread; no reply was recorded.");
+                        }
+                    }
+                }
+                else if (tracksActiveDelivery)
+                {
+                    // A live local GUI/PTY has active-turn evidence. An omitted report binds only to the admitted
+                    // turn, stays bound through progress, and becomes unbound after that turn's final/end-turn.
+                    if (admittedOpen)
+                    {
+                        var pending = _ledger.FindPendingByDelivery(responderItemId, threadId, admittedDeliveryId!);
+                        if (pending is not null)
+                        {
+                            ApplySettled(pending);
+                        }
+                        else
+                        {
+                            settledDeliveryId = admittedDeliveryId;
+                            var prior = _ledger.FindSettledPendingByDelivery(responderItemId, threadId, admittedDeliveryId!);
+                            if (prior is not null)
+                            {
+                                settledCallerItemId = prior.CallerItemId;
+                                settledTaskId = prior.TaskId;
+                                settledRecipientId = prior.CallerItemId;
+                            }
+                            else
+                            {
+                                var task = runningTasks.FirstOrDefault(t =>
+                                    string.Equals(t.ResultDeliveryId, admittedDeliveryId, StringComparison.Ordinal)
+                                    || string.Equals(t.DeliveryId, admittedDeliveryId, StringComparison.Ordinal));
+                                if (task is not null)
+                                {
+                                    settledCallerItemId = task.CallerItemId;
+                                    settledTaskId = task.TaskId;
+                                    settledRecipientId = task.CallerItemId;
+                                }
+                            }
                         }
                     }
                 }

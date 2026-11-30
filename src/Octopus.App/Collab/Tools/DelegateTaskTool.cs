@@ -7,7 +7,7 @@ public sealed class DelegateTaskTool : ICollabTool
 {
     public string Name => "delegate_task";
 
-    public string Description => "Assign a task asynchronously to another agent (e.g. 'codex', 'agy', 'claude') or to an existing session id. Spawning a new agent nests it visually under your session in Octopus and automatically notifies you upon completion. The receipt includes task_id, session_id, thread_id and the creation delivery_id. A reply_thread with default status 'continue' keeps the task Running; 'agreed'/'blocked' finish it and 'needs_input' waits for your answer.";
+    public string Description => "Assign a task asynchronously to another agent (e.g. 'codex', 'agy', 'claude') or to an existing session id. Spawning a new agent nests it visually under your session in Octopus and automatically notifies you upon completion. A local receipt includes task_id, session_id, thread_id and the creation delivery_id, including a deduplicated identical task; remote delegation follows the remote-host contract. A reply_thread with default status 'continue' keeps the task Running; 'agreed'/'blocked' finish it and 'needs_input' waits for your answer.";
 
     public JsonObject InputSchema => new()
     {

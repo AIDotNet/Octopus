@@ -1122,6 +1122,16 @@ internal sealed class CollabLedger : IDisposable
             && string.Equals(p.ThreadId, threadId, StringComparison.Ordinal));
     }
 
+    /// <summary>A delivery already settled by an intermediate report, kept only for same-turn routing.</summary>
+    public PendingExpectation? FindSettledPendingByDelivery(string targetItemId, string threadId, string deliveryId)
+    {
+        if (string.IsNullOrWhiteSpace(deliveryId) || !Pending.TryGetValue(targetItemId, out var list)) return null;
+        return list.FirstOrDefault(p =>
+            p.SettledExplicitly
+            && string.Equals(p.DeliveryId, deliveryId, StringComparison.Ordinal)
+            && string.Equals(p.ThreadId, threadId, StringComparison.Ordinal));
+    }
+
     /// <summary>A task-backed pending first, then a thread-only follow-up from the same caller on this thread.</summary>
     public PendingExpectation? FindPendingForTaskOrCaller(string targetItemId, string threadId, string? taskId, string? callerItemId)
     {
