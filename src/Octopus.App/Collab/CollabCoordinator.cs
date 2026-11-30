@@ -2351,6 +2351,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var activeTurnDeliveryId = responderBridge?.ActiveTurnDeliveryId;
 
         DurableReplyReservation reservation;
+        string? publicationDeferredEventId = null;
         lock (_ledger.Gate)
         {
             if (!_ledger.Threads.TryGetValue(threadId, out var thread))
@@ -2653,6 +2654,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     _ledger.RemoveEvent(created.EventId);
                     return ToolError($"delivery_id '{effectiveDeliveryId}' is already being settled by another report; no reply was recorded.");
                 }
+                _ledger.DeferEventPublication(created.EventId);
+                publicationDeferredEventId = created.EventId;
                 reservation = new DurableReplyReservation(
                     created.EventId,
                     created.Seq,
@@ -2676,38 +2679,49 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             }
         }
 
-        if (!reservation.Duplicate)
+        ReplyRecord result;
+        try
         {
-            if (!_ledger.Flush())
+            if (!reservation.Duplicate)
             {
-                lock (_ledger.Gate) { _ledger.RemoveEvent(reservation.EventId); }
-                return ToolError("Could not save the report to the collaboration ledger; nothing was recorded. Retry with the same idempotency_key.");
+                if (!_ledger.Flush())
+                {
+                    lock (_ledger.Gate) { _ledger.RemoveEvent(reservation.EventId); }
+                    return ToolError("Could not save the report to the collaboration ledger; nothing was recorded. Retry with the same idempotency_key.");
+                }
+                lock (_ledger.Gate) { _ledger.TrySetEventState(reservation.EventId, "recorded"); }
             }
-            lock (_ledger.Gate) { _ledger.TrySetEventState(reservation.EventId, "recorded"); }
-        }
 
-        var result = await RecordReplyAndWakeAsync(
-            callerItemId,
-            reservation.ThreadId,
-            reservation.Message,
-            reservation.Status,
-            isImplicitFallback: false,
-            outcome: reservation.Outcome,
-            summary: reservation.Summary,
-            artifacts: reservation.Artifacts,
-            modifiedFiles: reservation.ModifiedFiles,
-            resolvedDeliveryId: reservation.DeliveryId,
-            settlementResolved: true,
-            linkedCallerItemId: reservation.TaskOwnerCallerId,
-            linkedTaskId: reservation.TaskOwnerTaskId,
-            recipientOverride: reservation.Payload["recipient"]?.GetValue<string>(),
-            pureConversation: reservation.PureConversation,
-            taskProjectionBlocked: reservation.TaskProjectionBlocked,
-            durableEventId: reservation.EventId,
-            messageId: string.IsNullOrWhiteSpace(reservation.MessageId) ? null : reservation.MessageId,
-            reservedRound: reservation.Round,
-            dispatch: !reservation.Duplicate,
-            ct: ct).ConfigureAwait(false);
+            result = await RecordReplyAndWakeAsync(
+                callerItemId,
+                reservation.ThreadId,
+                reservation.Message,
+                reservation.Status,
+                isImplicitFallback: false,
+                outcome: reservation.Outcome,
+                summary: reservation.Summary,
+                artifacts: reservation.Artifacts,
+                modifiedFiles: reservation.ModifiedFiles,
+                resolvedDeliveryId: reservation.DeliveryId,
+                settlementResolved: true,
+                linkedCallerItemId: reservation.TaskOwnerCallerId,
+                linkedTaskId: reservation.TaskOwnerTaskId,
+                recipientOverride: reservation.Payload["recipient"]?.GetValue<string>(),
+                pureConversation: reservation.PureConversation,
+                taskProjectionBlocked: reservation.TaskProjectionBlocked,
+                durableEventId: reservation.EventId,
+                messageId: string.IsNullOrWhiteSpace(reservation.MessageId) ? null : reservation.MessageId,
+                reservedRound: reservation.Round,
+                dispatch: !reservation.Duplicate,
+                ct: ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (publicationDeferredEventId is not null)
+            {
+                FinishDurableEventPublication(publicationDeferredEventId);
+            }
+        }
         if (!result.Succeeded)
         {
             return ToolError(result.Error ?? "Failed to reply to thread.");
@@ -2863,6 +2877,22 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         return _ledger.Flush();
     }
 
+    private void FinishDurableEventPublication(string eventId)
+    {
+        var madeAmbiguous = false;
+        lock (_ledger.Gate)
+        {
+            if (_ledger.FindEvent(eventId) is { } existing
+                && string.Equals(existing.State, "dispatching", StringComparison.Ordinal))
+            {
+                _ledger.TrySetEventState(eventId, "ambiguous");
+                madeAmbiguous = true;
+            }
+            _ledger.ReleaseEventPublication(eventId);
+        }
+        if (madeAmbiguous) _ledger.Flush();
+    }
+
     private static string DeliveryStateFromEvent(string state, JsonObject? payload = null) => state switch
     {
         "delivered" => string.Equals(payload?["delivery"]?.GetValue<string>(), "delivered_via_await", StringComparison.Ordinal)
@@ -2874,8 +2904,18 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         _ => "skipped",
     };
 
-    public async Task<JsonObject> AwaitEventsAsync(string callerItemId, IReadOnlyCollection<string> ids, int timeoutSeconds, CancellationToken ct)
+    public async Task<JsonObject> AwaitEventsAsync(
+        string callerItemId,
+        IReadOnlyCollection<string> ids,
+        int timeoutSeconds,
+        CancellationToken ct,
+        long? afterSeq = null)
     {
+        if (afterSeq is { } cursor)
+        {
+            return ReadDurableEvents(callerItemId, ids, Math.Max(0, cursor));
+        }
+
         var watched = new HashSet<string>(ids, StringComparer.Ordinal);
         var deadline = DateTimeOffset.UtcNow.AddSeconds(timeoutSeconds);
 
@@ -2947,6 +2987,169 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         List<(string Id, long Seq)> Reported,
         Dictionary<string, long> ObservedThreadSeqs,
         Dictionary<string, long> ObservedTaskSeqs);
+
+    private const int MaxEventsPerRead = 200;
+
+    private sealed record DurableEventSnapshot(
+        string EventId,
+        long Seq,
+        string Kind,
+        string State,
+        string OwnerItemId,
+        string? ActorItemId,
+        DateTimeOffset At,
+        string? ThreadId,
+        string? TaskId,
+        string? DeliveryId,
+        string? Payload);
+
+    /// <summary>
+    /// The opt-in cursor view of await_events: durable events owned by <paramref name="callerItemId"/> with a sequence
+    /// after <paramref name="afterSeq"/>. It never waits, never marks the legacy seen state and never consumes a wakeup,
+    /// so a fresh session can recover reports recorded before a restart. IDs of other sessions are reported as unknown.
+    /// </summary>
+    private JsonObject ReadDurableEvents(string callerItemId, IReadOnlyCollection<string> ids, long afterSeq)
+    {
+        var watched = new HashSet<string>(ids, StringComparer.Ordinal);
+        List<DurableEventSnapshot> events;
+        List<string> unknown;
+        bool storePreserved;
+        bool futureVersion;
+        lock (_ledger.Gate)
+        {
+            storePreserved = _ledger.IsStorePreserved;
+            futureVersion = _ledger.HasUnsupportedFutureDocument;
+            if (storePreserved)
+            {
+                events = [];
+                unknown = [];
+            }
+            else
+            {
+                var known = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var task in _ledger.Tasks.Values)
+                {
+                    if (string.Equals(task.CallerItemId, callerItemId, StringComparison.Ordinal)) known.Add(task.TaskId);
+                }
+                foreach (var thread in _ledger.Threads.Values)
+                {
+                    if (thread.ParticipantItemIds.Contains(callerItemId, StringComparer.Ordinal)) known.Add(thread.ThreadId);
+                }
+                foreach (var e in _ledger.Inbox)
+                {
+                    if (!string.Equals(e.OwnerItemId, callerItemId, StringComparison.Ordinal)
+                        || string.Equals(e.State, "reserving", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    if (!string.IsNullOrWhiteSpace(e.ThreadId)) known.Add(e.ThreadId);
+                    if (!string.IsNullOrWhiteSpace(e.TaskId)
+                        && (!_ledger.Tasks.TryGetValue(e.TaskId, out var ownedTask)
+                            || string.Equals(ownedTask.CallerItemId, callerItemId, StringComparison.Ordinal)))
+                    {
+                        known.Add(e.TaskId);
+                    }
+                }
+                unknown = ids.Where(id => !known.Contains(id)).Distinct(StringComparer.Ordinal).ToList();
+
+                List<CollabInboxEvent> rawEvents;
+                if (watched.Count == 0)
+                {
+                    rawEvents = _ledger.ReadEventsAfter(callerItemId, afterSeq, MaxEventsPerRead, filterIds: null);
+                }
+                else
+                {
+                    var allowedFilter = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var id in watched)
+                    {
+                        if (known.Contains(id)) allowedFilter.Add(id);
+                    }
+                    rawEvents = allowedFilter.Count == 0
+                        ? []
+                        : _ledger.ReadEventsAfter(callerItemId, afterSeq, MaxEventsPerRead, allowedFilter);
+                }
+
+                events = new List<DurableEventSnapshot>(rawEvents.Count);
+                foreach (var e in rawEvents)
+                {
+                    // Guard against disclosing an unrelated caller's task id if a 3-party thread race tagged one.
+                    var visibleTaskId = !string.IsNullOrWhiteSpace(e.TaskId)
+                        && (!_ledger.Tasks.TryGetValue(e.TaskId, out var linkedTask)
+                            || string.Equals(linkedTask.CallerItemId, callerItemId, StringComparison.Ordinal)
+                            || string.Equals(linkedTask.TargetItemId, callerItemId, StringComparison.Ordinal))
+                        ? e.TaskId
+                        : null;
+                    events.Add(new DurableEventSnapshot(
+                        e.EventId,
+                        e.Seq,
+                        e.Kind,
+                        e.State,
+                        e.OwnerItemId,
+                        e.ActorItemId,
+                        e.At,
+                        e.ThreadId,
+                        visibleTaskId,
+                        e.DeliveryId,
+                        e.Payload));
+                }
+            }
+        }
+
+        if (storePreserved)
+        {
+            return ToolError(futureVersion
+                ? "The collaboration ledger on disk was written by a newer app version and was not read; this inbox is unavailable, not empty. Upgrade Octopus to read it."
+                : "The collaboration ledger on disk could not be safely read or round-tripped; this inbox is unavailable, not empty.");
+        }
+
+        var eventsArray = new JsonArray();
+        var cursor = afterSeq;
+        foreach (var e in events)
+        {
+            var item = new JsonObject
+            {
+                ["event_id"] = e.EventId,
+                ["seq"] = e.Seq,
+                ["kind"] = e.Kind,
+                ["state"] = e.State,
+                ["owner_session_id"] = e.OwnerItemId,
+                ["actor_session_id"] = e.ActorItemId,
+                ["at"] = e.At,
+            };
+            if (!string.IsNullOrWhiteSpace(e.ThreadId)) item["thread_id"] = e.ThreadId;
+            if (!string.IsNullOrWhiteSpace(e.TaskId)) item["task_id"] = e.TaskId;
+            if (!string.IsNullOrWhiteSpace(e.DeliveryId)) item["delivery_id"] = e.DeliveryId;
+            if (ParsePublicEventPayload(e.Payload) is { } payload) item["payload"] = payload;
+            else if (!string.IsNullOrWhiteSpace(e.Payload)) item["payload"] = e.Payload;
+            eventsArray.Add((JsonNode)item);
+            if (e.Seq > cursor) cursor = e.Seq;
+        }
+
+        var result = new JsonObject
+        {
+            ["events"] = eventsArray,
+            ["cursor"] = cursor,
+        };
+        if (events.Count == 0) result["note"] = "No durable events after this cursor for this session.";
+        if (unknown.Count > 0)
+        {
+            var arr = new JsonArray();
+            foreach (var id in unknown) arr.Add((JsonNode)JsonValue.Create(id));
+            result["unknown_ids"] = arr;
+        }
+        return ToolOk(result);
+    }
+
+    private static JsonObject? ParsePublicEventPayload(string? payload)
+    {
+        var parsed = ParseEventPayload(payload);
+        if (parsed is null) return null;
+        parsed.Remove("task_owner");
+        parsed.Remove("task_owner_task");
+        parsed.Remove("task_projection_blocked");
+        parsed.Remove("pure_conversation");
+        return parsed;
+    }
 
     /// <summary>
     /// Builds the await_events view for <paramref name="callerItemId"/>. A task or thread counts as an update only when it
