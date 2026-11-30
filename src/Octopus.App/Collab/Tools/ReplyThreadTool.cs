@@ -9,10 +9,12 @@ public sealed class ReplyThreadTool : ICollabTool
 
     public string Description =>
         "Reply explicitly to an active cross-session collaboration thread. Records the reply ('recorded': true) and reports wakeup delivery separately in 'delivery' "
-        + "('delivered', 'delivered_via_await', 'failed', or 'skipped'). 'delivered' means the recipient accepted a wakeup prompt; 'delivered_via_await' means it was already "
-        + "blocked in await_events and received the reply inline; 'failed' means no wakeup prompt could be accepted; 'skipped' means no wakeup was attempted or policy "
-        + "disabled it. 'delivered_to' names the recipient whenever the reply reached it, through an accepted wakeup prompt or an active await_events waiter; otherwise "
-        + "'recipient_session_id' (when applicable), 'delivery_error' (on failure), and 'note' report status (do not resend a duplicate). "
+        + "('delivered', 'delivered_via_await', 'failed', 'ambiguous', or 'skipped'). 'delivered' means the recipient accepted a wakeup prompt; 'delivered_via_await' means it was already "
+        + "blocked in await_events and received the reply inline; 'failed' means no wakeup prompt could be accepted; 'ambiguous' means the wakeup was recorded as in flight but its "
+        + "outcome was never confirmed and it was not resent; 'skipped' means no wakeup was attempted or policy disabled it. 'delivered_to' names the recipient whenever the reply "
+        + "reached it, through an accepted wakeup prompt or an active await_events waiter; otherwise 'recipient_session_id' (when applicable), 'delivery_error' (on failure), and "
+        + "'note' report status (do not resend a duplicate). With 'idempotency_key' the report is written to the ledger before it is acknowledged; retrying the same key from the "
+        + "same session returns the original 'event_id' with 'deduplicated': true and never appends a second message or sends a second wakeup. "
         + "Also returns the typed result: 'outcome' (agreed|continue|blocked|needs_input), 'summary', 'artifacts', 'modified_files', 'exit_reason', 'reply_id', "
         + "the settled 'delivery_id', and 'structured_result'. An explicit 'delivery_id' must name an open delivery on this thread. "
         + "A reply with only thread_id/message is conversational and changes no task. Legacy 'status' continues to keep the task Running; "
@@ -56,6 +58,12 @@ public sealed class ReplyThreadTool : ICollabTool
                 ["type"] = "string",
                 ["description"] = "Optional open delivery id this reply settles (from delegate_task). Omit it to infer the open turn; an explicitly blank value is rejected.",
             },
+            ["idempotency_key"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["description"] = "Optional stable key for this report. The reply is durably recorded before it is acknowledged; the same key from the same session returns the "
+                    + "original event and never appends a second message or sends a second wakeup.",
+            },
         },
     };
 
@@ -79,6 +87,10 @@ public sealed class ReplyThreadTool : ICollabTool
         {
             return Task.FromResult(CollabToolResult.Error(summaryError!));
         }
+        if (!TryOptionalString(args, "idempotency_key", out var idempotencyKey, out var idempotencyError))
+        {
+            return Task.FromResult(CollabToolResult.Error(idempotencyError!));
+        }
         if (!args.TryExactStringList("artifacts", out var artifacts, out var artifactsError))
         {
             return Task.FromResult(CollabToolResult.Error(artifactsError!));
@@ -96,6 +108,7 @@ public sealed class ReplyThreadTool : ICollabTool
             Artifacts = artifacts,
             ModifiedFiles = modifiedFiles,
             DeliveryId = deliveryPresent ? deliveryId : null,
+            IdempotencyKey = idempotencyKey,
         }, ct);
     }
 

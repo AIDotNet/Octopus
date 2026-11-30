@@ -274,12 +274,14 @@ public sealed class CollabStructuredResultTests
     }
 
     [Fact]
-    public void Final_reply_contract_has_no_keyed_promise()
+    public void Reply_contract_exposes_delivery_id_and_opt_in_idempotency_key_without_cursor_read()
     {
         var tool = new Octopus.App.Collab.Tools.ReplyThreadTool();
-        Assert.False(tool.InputSchema["properties"]!.AsObject().ContainsKey("idempotency_key"));
-        Assert.DoesNotContain("idempotency_key", tool.Description, StringComparison.Ordinal);
+        Assert.True(tool.InputSchema["properties"]!.AsObject().ContainsKey("idempotency_key"));
+        Assert.Contains("idempotency_key", tool.Description, StringComparison.Ordinal);
         Assert.True(tool.InputSchema["properties"]!.AsObject().ContainsKey("delivery_id"));
+        var awaitTool = new Octopus.App.Collab.Tools.AwaitEventsTool();
+        Assert.False(awaitTool.InputSchema["properties"]!.AsObject().ContainsKey("after_seq"));
     }
 
     [AvaloniaFact, FreshApp]
