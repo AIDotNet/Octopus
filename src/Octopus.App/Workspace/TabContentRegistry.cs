@@ -574,6 +574,27 @@ public sealed class TabContentRegistry(
         return (await Task.WhenAll(checks)).Any(unsaved => unsaved);
     }
 
+    public IReadOnlySet<string> GetUnsavedFilePaths()
+    {
+        var paths = new HashSet<string>(PathGlob.PlatformIgnoresCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        lock (_gate)
+        {
+            foreach (var entry in _controls.Values)
+            {
+                switch (entry.Control)
+                {
+                    case FileTabView { Model: { HasUnsavedChanges: true, Path.Length: > 0 } model }:
+                        paths.Add(model.Path);
+                        break;
+                    case DiffTabView { Model: { HasUnsavedChanges: true } model }:
+                        paths.Add(model.Request.FullPath);
+                        break;
+                }
+            }
+        }
+        return paths;
+    }
+
     private Func<Task> CreateCapturedReleaseLocked(string itemId, Func<Task> body)
     {
         TaskCompletionSource? completion = null;

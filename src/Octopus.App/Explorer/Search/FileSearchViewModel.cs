@@ -6,6 +6,7 @@ using Octopus.App.Explorer.Files;
 using Octopus.App.Localization;
 using Octopus.App.Plugins;
 using Octopus.App.Services;
+using Octopus.App.Workspace;
 using Octopus.FileSystem;
 using Octopus.Platform;
 
@@ -15,7 +16,8 @@ namespace Octopus.App.Explorer.Search;
 public sealed partial class FileSearchViewModel(
     IFileSearchService service,
     IDialogService? dialogs = null,
-    IAppPaths? appPaths = null) : ObservableObject
+    IAppPaths? appPaths = null,
+    ITabContentRegistry? tabs = null) : ObservableObject
 {
     public static readonly TimeSpan DebounceDelay = TimeSpan.FromMilliseconds(250);
 
@@ -52,8 +54,8 @@ public sealed partial class FileSearchViewModel(
     /// <summary>Raised with the absolute path of a file to open.</summary>
     public event EventHandler<string>? OpenRequested;
 
-    /// <summary>Optional provider of dirty (unsaved) file paths currently open in editors, so Replace skips them safely.</summary>
-    public Func<IReadOnlySet<string>>? DirtyFilesProvider { get; set; }
+    /// <summary>Provider of dirty (unsaved) file paths currently open in editors, so Replace skips them safely.</summary>
+    public Func<IReadOnlySet<string>>? DirtyFilesProvider { get; set; } = tabs is null ? null : tabs.GetUnsavedFilePaths;
 
     public SearchMode Mode => ModeKey == "content" ? SearchMode.Content : SearchMode.Name;
     public bool IsContentMode => Mode == SearchMode.Content;
@@ -338,22 +340,65 @@ public sealed partial class FileSearchViewModel(
         if (files.Count == 0) return;
 
         var dirtyFiles = DirtyFilesProvider?.Invoke();
-        var dirtyCount = dirtyFiles is null ? 0 : files.Count(dirtyFiles.Contains);
         if (dialogs is not null)
         {
-            var body = dirtyCount > 0
+            // The dialog must promise exactly what replace will do: the result list caps matches per file and in
+            // total, so the numbers on screen are not the whole story. Count the real matches first (nothing is
+            // written), then tell the truth.
+            FileReplaceSummary preview;
+            IsReplacing = true;
+            try
+            {
+                preview = await service.ReplaceInFilesAsync(
+                    root,
+                    query,
+                    ReplaceText ?? "",
+                    CurrentOptions,
+                    files,
+                    dirtyFiles,
+                    dryRun: true);
+            }
+            catch (Exception ex)
+            {
+                StatusNotice = PluginText.Get($"统计替换范围失败：{ex.Message}", $"Could not count the replacements: {ex.Message}");
+                return;
+            }
+            finally
+            {
+                IsReplacing = false;
+            }
+
+            if (preview.FilesModified == 0)
+            {
+                StatusNotice = preview.SkippedDirtyFiles.Count > 0
+                    ? PluginText.Get(
+                        $"所有匹配都在 {preview.SkippedDirtyFiles.Count} 个有未保存改动的文件中，未替换任何内容。",
+                        $"Every match is in {preview.SkippedDirtyFiles.Count} files with unsaved edits; nothing was replaced.")
+                    : PluginText.Get(
+                        "没有可替换的匹配（文件可能已变化，请重新搜索）。",
+                        "No replaceable matches (the files may have changed; search again).");
+                return;
+            }
+
+            var scopeNote = IsTruncated
+                ? PluginText.Get("搜索结果已达上限，仅替换下方列出的文件。", "Search results reached the limit; only the listed files are affected. ")
+                : "";
+            var body = preview.SkippedDirtyFiles.Count > 0
                 ? PluginText.Get(
-                    $"将在 {files.Count} 个文件中替换匹配项（其中 {dirtyCount} 个有未保存改动的文件将被跳过）。系统会自动备份改前内容，支持一键撤销。",
-                    $"Replace matches across {files.Count} files ({dirtyCount} files with unsaved edits will be skipped). Originals are backed up for undo.")
+                    $"将在 {preview.FilesModified} 个文件中共替换 {preview.ReplacementsMade} 处匹配（{preview.SkippedDirtyFiles.Count} 个有未保存改动的文件将被跳过）。{scopeNote}系统会自动备份改前内容，支持一键撤销。",
+                    $"Replace {preview.ReplacementsMade} matches across {preview.FilesModified} files ({preview.SkippedDirtyFiles.Count} files with unsaved edits will be skipped). {scopeNote}Originals are backed up for undo.")
                 : PluginText.Get(
-                    $"将在 {files.Count} 个文件中把匹配项替换为 \"{ReplaceText}\"。系统会自动备份改前内容，支持一键撤销。",
-                    $"Replace matches across {files.Count} files with \"{ReplaceText}\". Originals are backed up for undo.");
+                    $"将在 {preview.FilesModified} 个文件中共替换 {preview.ReplacementsMade} 处匹配为 \"{ReplaceText}\"。{scopeNote}系统会自动备份改前内容，支持一键撤销。",
+                    $"Replace {preview.ReplacementsMade} matches across {preview.FilesModified} files with \"{ReplaceText}\". {scopeNote}Originals are backed up for undo.");
             var confirmed = await dialogs.ConfirmAsync(
                 PluginText.Get("确认跨文件替换", "Confirm Replace All"),
                 body,
                 PluginText.Get("全部替换", "Replace All"),
                 isDanger: false);
             if (!confirmed) return;
+
+            // The set may have changed while the dialog was open: ask again just before writing.
+            dirtyFiles = DirtyFilesProvider?.Invoke();
         }
 
         await ExecuteReplaceAsync(root, query, files, dirtyFiles);
