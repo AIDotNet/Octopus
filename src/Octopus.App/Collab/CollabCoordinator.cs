@@ -2724,6 +2724,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             payload["note"] = "Reply recorded in thread; the batch settled and its single aggregate wake is queued until the owner's terminal turn ends.";
         }
+        else if (result.DeliveryOutcome == ReplyDeliveryOutcome.Skipped && result.BatchWakeAlreadyTriggered)
+        {
+            payload["note"] = "Reply recorded in thread; the batch aggregate wake had already been triggered by another settlement call, "
+                + "so this call did not dispatch a wake or send a second one.";
+        }
         else if (result.DeliveryOutcome == ReplyDeliveryOutcome.Skipped && result.RecipientItemId is not null)
         {
             payload["note"] = "Reply recorded in thread; recipient wake-up was skipped by policy.";
@@ -3347,6 +3352,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         else if (result.DeliveryOutcome == ReplyDeliveryOutcome.QueuedForIdle)
         {
             payload["note"] = "Reply recorded durably; the batch settled and its single aggregate wake is queued until the owner's terminal turn ends.";
+        }
+        else if (result.DeliveryOutcome == ReplyDeliveryOutcome.Skipped && result.BatchWakeAlreadyTriggered)
+        {
+            payload["note"] = "Reply recorded durably; the batch aggregate wake had already been triggered by another settlement call, "
+                + "so this call did not dispatch a wake or send a second one. The parent can read the recorded thread state with await_events.";
         }
         else if (result.DeliveryError == "dispatch_marker_not_saved")
         {
@@ -4229,7 +4239,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         bool Deferred,
         bool SaveFailed,
         string? WakeDeliveryId,
-        BatchEvaluation Evaluation);
+        BatchEvaluation Evaluation,
+        bool WakeAttemptedByThisCall);
 
     private sealed record BatchDeliveryResult(bool Delivered, bool Deferred);
 
@@ -4266,7 +4277,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 evaluation = _ledger.EvaluateBatch(batch);
                 if (batch.Triggered || !evaluation.ShouldTrigger)
                 {
-                    return new BatchSettlementResult(batch.Triggered, false, false, false, batch.WakeDeliveryId, evaluation);
+                    return new BatchSettlementResult(batch.Triggered, false, false, false, batch.WakeDeliveryId, evaluation, false);
                 }
                 if (durableReportEventId is not null && _ledger.FindEvent(durableReportEventId) is { } reportEvent)
                 {
@@ -4275,7 +4286,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 }
                 if (durableReportEventId is not null && !reportEventMarkedDispatching)
                 {
-                    return new BatchSettlementResult(false, false, false, true, null, evaluation with { ShouldTrigger = true });
+                    return new BatchSettlementResult(false, false, false, true, null, evaluation with { ShouldTrigger = true }, false);
                 }
                 wakeDeliveryId = _ledger.NextId("bwake");
                 batch.WakeDeliveryId = wakeDeliveryId;
@@ -4297,13 +4308,13 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     batch.WakeDeliveryId = null;
                     _ledger.Touch(batch);
                 }
-                return new BatchSettlementResult(false, false, false, true, null, evaluation with { ShouldTrigger = true });
+                return new BatchSettlementResult(false, false, false, true, null, evaluation with { ShouldTrigger = true }, false);
             }
         }
 
         RaiseChangedForItems(CollabChangeKind.Topology, batch.CallerItemId);
         var delivery = await DeliverBatchSettlementAsync(batch, evaluation, wakeDeliveryId, ct).ConfigureAwait(false);
-        return new BatchSettlementResult(true, delivery.Delivered, delivery.Deferred, false, wakeDeliveryId, evaluation);
+        return new BatchSettlementResult(true, delivery.Delivered, delivery.Deferred, false, wakeDeliveryId, evaluation, true);
     }
 
     private async Task<BatchDeliveryResult> DeliverBatchSettlementAsync(
@@ -4586,7 +4597,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         IReadOnlyList<string> ModifiedFiles,
         string? ExitReason,
         bool BatchReport,
-        bool StorageFailed)
+        bool StorageFailed,
+        bool BatchWakeAlreadyTriggered = false)
     {
         public static ReplyRecord Fail(string error) =>
             new(false, error, 0, null, ReplyDeliveryOutcome.Failed, null, null, null, null, "", [], [], null, false, false);
@@ -5220,6 +5232,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var batchWakeDelivered = false;
         var batchWakeDeferred = false;
         var batchWakeFailed = false;
+        var batchWakeAlreadyTriggered = false;
         var settlementSaveFailed = false;
         if (reportBatch is not null)
         {
@@ -5227,7 +5240,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             batchWakeDelivered = settlement.Delivered;
             batchWakeDeferred = settlement.Deferred;
             settlementSaveFailed = settlement.SaveFailed;
-            batchWakeFailed = settlement.Triggered && !settlement.Delivered && !settlement.Deferred;
+            batchWakeAlreadyTriggered = settlement.Triggered && !settlement.WakeAttemptedByThisCall;
+            batchWakeFailed = settlement.Triggered && settlement.WakeAttemptedByThisCall && !settlement.Delivered && !settlement.Deferred;
         }
 
         var dispatchMarkerSaved = true;
@@ -5256,6 +5270,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 {
                     deliveryOutcome = ReplyDeliveryOutcome.Failed;
                     deliveryError = "batch_settlement_wake_not_delivered";
+                }
+                else if (batchWakeAlreadyTriggered)
+                {
+                    deliveryOutcome = ReplyDeliveryOutcome.Skipped;
                 }
                 else
                 {
@@ -5361,7 +5379,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             recordModifiedFiles,
             exitReason,
             reportBatch is not null,
-            settlementSaveFailed);
+            settlementSaveFailed,
+            batchWakeAlreadyTriggered);
     }
 
     public void NotifyTurnCompleted(string itemId, string? finalAssistantText) =>
