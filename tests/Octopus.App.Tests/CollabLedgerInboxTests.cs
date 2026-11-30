@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Octopus.App.Collab;
 using Octopus.App.Collab.Ledger;
 using Octopus.Platform;
@@ -6,9 +9,10 @@ using Xunit;
 namespace Octopus.App.Tests;
 
 /// <summary>
-/// The durable inbox half of the ledger: v1 documents still load unchanged, v2 round-trips owner-scoped events with
-/// stable ids and a monotonic sequence, idempotency keys are scoped to caller + tool, and unknown future versions are
-/// ignored instead of being half-read. Everything goes through the production <see cref="CollabStateStore"/>.
+/// The durable inbox half of the ledger: v1 documents (including files written by this build) still load in older
+/// readers, the additive inbox round-trips owner-scoped events with stable ids and a monotonic sequence, idempotency
+/// keys are scoped to caller + tool, and unknown future versions are ignored instead of being half-read. Everything
+/// goes through the production <see cref="CollabStateStore"/>.
 /// </summary>
 public sealed class CollabLedgerInboxTests
 {
@@ -25,6 +29,25 @@ public sealed class CollabLedgerInboxTests
 
     private static TempPaths NewPaths() =>
         new(Directory.CreateTempSubdirectory("octopus-0c-ledger-").FullName);
+
+    private static readonly JsonSerializerOptions LegacyJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+    };
+
+    /// <summary>A v1-era reader shape: it knows nothing about the additive inbox or idempotency fields.</summary>
+    private sealed class LegacyV1Document
+    {
+        [JsonPropertyName("version")] public int Version { get; set; }
+        [JsonPropertyName("tasks")] public List<LegacyV1Task> Tasks { get; set; } = [];
+        [JsonPropertyName("threads")] public List<JsonElement> Threads { get; set; } = [];
+        [JsonPropertyName("seen")] public Dictionary<string, Dictionary<string, long>> Seen { get; set; } = [];
+    }
+
+    private sealed class LegacyV1Task
+    {
+        [JsonPropertyName("task_id")] public string TaskId { get; set; } = "";
+    }
 
     private const string RealV1Document = """
         {
@@ -115,13 +138,13 @@ public sealed class CollabLedgerInboxTests
         Assert.True(ledger.Flush());
 
         var saved = File.ReadAllText(store.FilePath);
-        Assert.Contains("\"version\":2", saved, StringComparison.Ordinal);
+        Assert.Contains("\"version\":1", saved, StringComparison.Ordinal);
         Assert.Contains("\"inbox\"", saved, StringComparison.Ordinal);
         Assert.Contains(added.EventId, saved, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void V2_round_trips_events_with_stable_ids_and_owner_scoped_reads()
+    public void The_additive_inbox_round_trips_events_with_stable_ids_and_owner_scoped_reads()
     {
         using var paths = NewPaths();
         var store = new CollabStateStore(paths);
@@ -164,7 +187,7 @@ public sealed class CollabLedgerInboxTests
     }
 
     [Fact]
-    public void An_unrecognized_future_document_is_not_half_read_and_can_be_replaced()
+    public void An_unrecognized_future_document_is_not_half_read_and_is_replaced_by_the_next_write()
     {
         using var paths = NewPaths();
         var store = new CollabStateStore(paths);
@@ -177,15 +200,28 @@ public sealed class CollabLedgerInboxTests
         Assert.Empty(ledger.Threads);
         Assert.Empty(ledger.Inbox);
         Assert.Equal(0L, ledger.LatestEventSeq);
+
+        CollabInboxEvent added;
+        lock (ledger.Gate)
+        {
+            added = ledger.AppendEvent("owner", "actor", "report", null, null, null, "recorded", null);
+        }
+        Assert.True(ledger.Flush());
+        var saved = File.ReadAllText(store.FilePath);
+        Assert.Contains("\"version\":1", saved, StringComparison.Ordinal);
+        Assert.Contains(added.EventId, saved, StringComparison.Ordinal);
+        Assert.DoesNotContain("future", saved, StringComparison.Ordinal);
     }
 
     [Fact]
     public void An_idempotency_key_is_scoped_to_the_caller_and_the_tool()
     {
         using var ledger = new CollabLedger(store: null);
+        string firstId;
         lock (ledger.Gate)
         {
             var first = ledger.AppendEvent("owner", "caller", "report", "t1", null, null, "recorded", null, "reply_thread", "run-1");
+            firstId = first.EventId;
             var again = ledger.AppendEvent("owner", "caller", "report", "t1", null, null, "recorded", null, "reply_thread", "run-1");
             var otherTool = ledger.AppendEvent("owner", "caller", "report", "t1", null, null, "recorded", null, "send_message", "run-1");
             var otherCaller = ledger.AppendEvent("owner", "caller-2", "report", "t1", null, null, "recorded", null, "reply_thread", "run-1");
@@ -200,8 +236,9 @@ public sealed class CollabLedgerInboxTests
         lock (ledger.Gate)
         {
             Assert.True(ledger.RemoveEvent(ledger.Inbox[0].EventId));
+            Assert.Null(ledger.FindIdempotentEvent("caller", "reply_thread", "run-1"));
+            Assert.Null(ledger.FindEvent(firstId));
         }
-        Assert.Null(ledger.FindIdempotentEvent("caller", "reply_thread", "run-1"));
     }
 
     [Fact]
@@ -230,5 +267,261 @@ public sealed class CollabLedgerInboxTests
         using var reader = new CollabLedger(store);
         reader.Restore();
         Assert.Single(reader.Inbox);
+    }
+
+    [Fact]
+    public void Restore_marks_unconfirmed_dispatches_ambiguous_and_flushes_them()
+    {
+        using var paths = NewPaths();
+        var store = new CollabStateStore(paths);
+        WriteDocument(store, """
+            {
+              "version": 1,
+              "id_seq": 1,
+              "event_seq": 3,
+              "tasks": [],
+              "threads": [],
+              "seen": {},
+              "inbox": [
+                {
+                  "event_id": "evt_3_dispatch",
+                  "seq": 3,
+                  "owner": "owner",
+                  "actor": "actor",
+                  "kind": "report",
+                  "state": "dispatching",
+                  "payload": "{\"message\":\"x\"}"
+                }
+              ],
+              "idempotency": [
+                { "caller": "actor", "tool": "reply_thread", "key": "k", "event_id": "evt_3_dispatch" }
+              ]
+            }
+            """);
+
+        using var ledger = new CollabLedger(store);
+        ledger.Restore();
+
+        lock (ledger.Gate)
+        {
+            var restored = Assert.Single(ledger.Inbox);
+            Assert.Equal("ambiguous", restored.State);
+            Assert.Equal("evt_3_dispatch", ledger.FindIdempotentEvent("actor", "reply_thread", "k")!.EventId);
+            Assert.Equal(3L, ledger.LatestEventSeq);
+        }
+        using var saved = JsonDocument.Parse(File.ReadAllText(store.FilePath));
+        Assert.Equal("ambiguous", saved.RootElement.GetProperty("inbox")[0].GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public void Idempotency_keys_survive_restart_and_still_deduplicate()
+    {
+        using var paths = NewPaths();
+        var store = new CollabStateStore(paths);
+        CollabInboxEvent first;
+        using (var writer = new CollabLedger(store))
+        {
+            lock (writer.Gate)
+            {
+                first = writer.AppendEvent(
+                    "owner", "caller", "report", "t1", null, null, "recorded", """{"message":"one"}""",
+                    "reply_thread", "run-1");
+            }
+            Assert.True(writer.Flush());
+        }
+
+        using var reader = new CollabLedger(store);
+        reader.Restore();
+        lock (reader.Gate)
+        {
+            var found = reader.FindIdempotentEvent("caller", "reply_thread", "run-1");
+            Assert.NotNull(found);
+            Assert.Equal(first.EventId, found.EventId);
+            var again = reader.AppendEvent(
+                "owner", "caller", "report", "t1", null, null, "recorded", """{"message":"changed"}""",
+                "reply_thread", "run-1");
+            Assert.Same(found, again);
+            Assert.Single(reader.Inbox);
+        }
+    }
+
+    [Fact]
+    public void TrySetEventState_updates_state_and_only_replaces_payload_when_given()
+    {
+        using var ledger = new CollabLedger(store: null);
+        lock (ledger.Gate)
+        {
+            var created = ledger.AppendEvent("owner", "actor", "report", null, null, null, "recorded", """{"a":1}""");
+            Assert.True(ledger.TrySetEventState(created.EventId, "dispatching"));
+            Assert.Equal("dispatching", created.State);
+            Assert.Equal("""{"a":1}""", created.Payload);
+            Assert.Equal(1L, created.Seq);
+
+            Assert.True(ledger.TrySetEventState(created.EventId, "delivered", """{"a":2}"""));
+            Assert.Equal("delivered", created.State);
+            Assert.Equal("""{"a":2}""", created.Payload);
+            Assert.Equal(1L, created.Seq);
+
+            Assert.False(ledger.TrySetEventState("evt_missing", "failed"));
+            Assert.Single(ledger.Inbox);
+        }
+    }
+
+    [Fact]
+    public void AppendEvent_validates_owner_kind_and_idempotency_identity()
+    {
+        using var ledger = new CollabLedger(store: null);
+        lock (ledger.Gate)
+        {
+            Assert.Throws<ArgumentException>(() =>
+                ledger.AppendEvent("  ", "actor", "report", null, null, null, "recorded", null));
+            Assert.Throws<ArgumentException>(() =>
+                ledger.AppendEvent("owner", "actor", " ", null, null, null, "recorded", null));
+            Assert.Throws<ArgumentException>(() =>
+                ledger.AppendEvent("owner", null, "report", null, null, null, "recorded", null, "reply_thread", "run"));
+            Assert.Throws<ArgumentException>(() =>
+                ledger.AppendEvent("owner", "actor", "report", null, null, null, "recorded", null, "reply_thread", " "));
+            Assert.Throws<ArgumentException>(() =>
+                ledger.AppendEvent("owner", "actor", "report", null, null, null, "recorded", null,
+                    idempotencyKey: "run"));
+            Assert.Empty(ledger.Inbox);
+        }
+    }
+
+    [Fact]
+    public void Retention_caps_events_and_idempotency_without_dangling_references()
+    {
+        using var paths = NewPaths();
+        var store = new CollabStateStore(paths);
+        using var ledger = new CollabLedger(store);
+        lock (ledger.Gate)
+        {
+            for (var i = 0; i < 505; i++)
+            {
+                ledger.AppendEvent(
+                    "owner", "caller", "report", null, null, null, "recorded", null,
+                    "reply_thread", $"key-{i}");
+            }
+        }
+        Assert.True(ledger.Flush());
+
+        var saved = JsonNode.Parse(File.ReadAllText(store.FilePath))!;
+        var inbox = saved["inbox"]!.AsArray();
+        var idempotency = saved["idempotency"]!.AsArray();
+        Assert.Equal(500, inbox.Count);
+        Assert.Equal(500, idempotency.Count);
+        var retainedIds = inbox.Select(e => e!["event_id"]!.GetValue<string>()).ToHashSet(StringComparer.Ordinal);
+        foreach (var entry in idempotency)
+        {
+            Assert.Contains(entry!["event_id"]!.GetValue<string>(), retainedIds);
+        }
+        Assert.DoesNotContain(idempotency, entry => entry!["key"]!.GetValue<string>() == "key-0");
+
+        using var reader = new CollabLedger(store);
+        reader.Restore();
+        lock (reader.Gate)
+        {
+            Assert.Null(reader.FindIdempotentEvent("caller", "reply_thread", "key-0"));
+            Assert.NotNull(reader.FindIdempotentEvent("caller", "reply_thread", "key-504"));
+        }
+    }
+
+    [Fact]
+    public void In_memory_events_and_keys_are_pruned_to_the_retention_cap()
+    {
+        using var paths = NewPaths();
+        var store = new CollabStateStore(paths);
+        using var ledger = new CollabLedger(store);
+        lock (ledger.Gate)
+        {
+            for (var i = 0; i <= 1000; i++)
+            {
+                ledger.AppendEvent(
+                    "owner", "caller", "report", null, null, null, "recorded", null,
+                    "reply_thread", $"key-{i}");
+            }
+        }
+        Assert.True(ledger.Flush());
+        lock (ledger.Gate)
+        {
+            Assert.Equal(500, ledger.Inbox.Count);
+            Assert.Null(ledger.FindIdempotentEvent("caller", "reply_thread", "key-0"));
+            Assert.NotNull(ledger.FindIdempotentEvent("caller", "reply_thread", "key-1000"));
+        }
+    }
+
+    [Fact]
+    public void Restore_filters_nonpositive_sequences_and_sorts_for_pagination()
+    {
+        using var paths = NewPaths();
+        var store = new CollabStateStore(paths);
+        WriteDocument(store, """
+            {
+              "version": 1,
+              "id_seq": 1,
+              "event_seq": 7,
+              "tasks": [],
+              "threads": [],
+              "seen": {},
+              "inbox": [
+                { "event_id": "evt_7", "seq": 7, "owner": "owner", "kind": "report", "state": "recorded" },
+                { "event_id": "evt_3", "seq": 3, "owner": "owner", "kind": "report", "state": "recorded" },
+                { "event_id": "evt_0", "seq": 0, "owner": "owner", "kind": "report", "state": "recorded" },
+                { "event_id": "evt_neg", "seq": -2, "owner": "owner", "kind": "report", "state": "recorded" },
+                { "event_id": "evt_5", "seq": 5, "owner": "owner", "kind": "report", "state": "recorded" },
+                { "event_id": "evt_3", "seq": 3, "owner": "owner", "kind": "report", "state": "recorded" }
+              ],
+              "idempotency": [
+                { "caller": "caller", "tool": "t", "key": "kept", "event_id": "evt_5" },
+                { "caller": "caller", "tool": "t", "key": "dropped-zero", "event_id": "evt_0" }
+              ]
+            }
+            """);
+
+        using var ledger = new CollabLedger(store);
+        ledger.Restore();
+        lock (ledger.Gate)
+        {
+            Assert.Equal(new long[] { 3, 5, 7 }, ledger.Inbox.Select(e => e.Seq).ToArray());
+            Assert.Null(ledger.FindEvent("evt_0"));
+            Assert.Null(ledger.FindEvent("evt_neg"));
+            Assert.Equal(7L, ledger.LatestEventSeq);
+            Assert.NotNull(ledger.FindIdempotentEvent("caller", "t", "kept"));
+            Assert.Null(ledger.FindIdempotentEvent("caller", "t", "dropped-zero"));
+
+            var firstPage = ledger.ReadEventsAfter("owner", 0, 2);
+            Assert.Equal(new long[] { 3, 5 }, firstPage.Select(e => e.Seq).ToArray());
+            var secondPage = ledger.ReadEventsAfter("owner", firstPage[^1].Seq, 2);
+            Assert.Equal(new long[] { 7 }, secondPage.Select(e => e.Seq).ToArray());
+            Assert.Empty(ledger.ReadEventsAfter("owner", 7, 2));
+        }
+    }
+
+    [Fact]
+    public void A_file_with_inbox_remains_readable_by_a_v1_reader()
+    {
+        using var paths = NewPaths();
+        var store = new CollabStateStore(paths);
+        WriteDocument(store, RealV1Document);
+        using (var writer = new CollabLedger(store))
+        {
+            writer.Restore();
+            lock (writer.Gate)
+            {
+                writer.AppendEvent(
+                    "parent-item", "worker-item", "report", "thr_3_efgh", "task_7_abcd", null, "delivered",
+                    """{"message":"A new report"}""", "reply_thread", "worker-run-1");
+            }
+            Assert.True(writer.Flush());
+        }
+
+        var saved = File.ReadAllText(store.FilePath);
+        Assert.Contains("\"inbox\"", saved, StringComparison.Ordinal);
+        var legacy = JsonSerializer.Deserialize<LegacyV1Document>(saved, LegacyJsonOptions);
+        Assert.NotNull(legacy);
+        Assert.Equal(1, legacy.Version);
+        Assert.Equal("task_7_abcd", Assert.Single(legacy.Tasks).TaskId);
+        Assert.Single(legacy.Threads);
+        Assert.Equal(9L, legacy.Seen["parent-item"]["thr_3_efgh"]);
     }
 }
