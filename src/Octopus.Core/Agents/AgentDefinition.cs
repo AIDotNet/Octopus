@@ -44,6 +44,13 @@ public sealed class AgentDefinition
     [JsonIgnore]
     public bool IsCustom { get; set; }
 
+    /// <summary>
+    /// True when the file explicitly carried <c>"detect": null</c> or a null detection list. The catalog fills in an
+    /// empty block so editing and planning work, but inherited metadata must not make such a file look detected.
+    /// </summary>
+    [JsonIgnore]
+    public bool HasMalformedDetection { get; set; }
+
     /// <summary>The plugin that provides this definition (its id); null for a built-in or the user's own.</summary>
     [JsonIgnore]
     public string? Origin { get; set; }

@@ -236,14 +236,14 @@ public sealed class ItemLaunchService(
         // the forwarder. Nothing of the user's own configuration is changed; without a hub or forwarder the agent
         // simply starts as before.
         var signal = Attach(definition, item, cwd, command);
-        // The scanned version belongs to the file the scanner probed. Use it only when this launch runs that file;
-        // a profile command that selects another file leaves the version unknown, and a route with a minimum fails closed.
+        // The scanned version belongs to the file the scanner probed. Resolve what the terminal child will start
+        // (bare names through its PATH, relative names against its working directory) and use the version only when
+        // that is the probed file; otherwise a route with a minimum fails closed.
         var installation = scanner.Find(definition.Id);
-        var installedVersion = string.IsNullOrWhiteSpace(profile.Command)
+        var launchExecutable = AgentExecutables.ResolveLaunchExecutable(command.Executable, cwd, command.Environment);
+        var installedVersion = AgentExecutables.IsSameExecutable(installation?.Path, launchExecutable)
             ? installation?.Version
-            : AgentExecutables.IsSameExecutable(installation?.Path, command.Executable)
-                ? installation?.Version
-                : null;
+            : null;
         var collab = current.Agents.Collab is { Enabled: true, EnableTerminalBridge: true }
             ? (useLease
                 ? collabInjector?.PlanLease(definition, item, ResolveForwarderPath(), command.Executable, installedVersion, leaseId)

@@ -59,6 +59,42 @@ public class AgentExecutablesTests
     }
 
     [Fact]
+    public void Launch_path_uses_the_child_path_and_working_directory()
+    {
+        using var dir = new TempDir();
+        var first = Directory.CreateDirectory(Path.Combine(dir.Path, "first")).FullName;
+        var second = Directory.CreateDirectory(Path.Combine(dir.Path, "second")).FullName;
+        var script = Path.Combine(first, "tool");
+        File.WriteAllText(script, "");
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        var other = Path.Combine(second, "tool");
+        File.WriteAllText(other, "");
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(other, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        var env = new Dictionary<string, string> { ["PATH"] = first + Path.PathSeparator + second };
+        Assert.Equal(script, AgentExecutables.ResolveLaunchExecutable("tool", second, env));
+        Assert.Equal(other, AgentExecutables.ResolveLaunchExecutable("./tool", second, env));
+        Assert.Equal(script, AgentExecutables.ResolveLaunchExecutable(script, second, env));
+        Assert.Null(AgentExecutables.ResolveLaunchExecutable("missing", second, env));
+
+        // Relative PATH entries are relative to the child's working directory, as the shell treats them.
+        var relative = new Dictionary<string, string> { ["PATH"] = Path.GetFileName(second) };
+        Assert.Equal(other, AgentExecutables.ResolveLaunchExecutable("tool", dir.Path, relative));
+
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(other, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            Assert.Null(AgentExecutables.ResolveLaunchExecutable("tool", second, new Dictionary<string, string> { ["PATH"] = second }));
+        }
+    }
+
+    [Fact]
     public void Malformed_null_detect_or_executables_fails_closed()
     {
         var nullDetect = new AgentDefinition { Id = "broken", Name = "Broken", Detect = null! };

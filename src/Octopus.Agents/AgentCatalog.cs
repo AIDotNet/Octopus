@@ -227,6 +227,9 @@ public sealed class AgentCatalog : IAgentCatalog
     /// </summary>
     private static void NormalizeDetection(AgentDefinition def)
     {
+        // Remember an explicit null before filling it in: an inherited route must not reinterpret this file as if it
+        // had declared the built-in detection names.
+        def.HasMalformedDetection = def.Detect is null || def.Detect.Executables is null;
         def.Detect ??= new AgentDetect();
         var detect = def.Detect;
         detect.Executables ??= [];

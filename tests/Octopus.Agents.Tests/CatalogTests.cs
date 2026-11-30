@@ -158,6 +158,8 @@ public class CatalogTests
             """{ "id": "null-detect", "name": "Null detect", "detect": null }""");
         File.WriteAllText(Path.Combine(agents, "null-executables.json"),
             """{ "id": "null-executables", "name": "Null executables", "detect": { "executables": null } }""");
+        File.WriteAllText(Path.Combine(agents, "valid.json"),
+            """{ "id": "valid", "name": "Valid", "detect": { "executables": ["valid"] } }""");
 
         var catalog = new AgentCatalog(new TestPaths(dir.Path));
 
@@ -166,10 +168,13 @@ public class CatalogTests
         {
             var definition = catalog.Find(id)!;
             Assert.True(definition.IsCustom);
+            Assert.True(definition.HasMalformedDetection);
             Assert.NotNull(definition.Detect);
             Assert.Empty(definition.Detect.Executables);
             Assert.Equal(["--version"], definition.Detect.VersionArgs);
         }
+        Assert.False(catalog.Find("valid")!.HasMalformedDetection);
+        Assert.Equal(["valid"], catalog.Find("valid")!.Detect.Executables);
     }
 
     [Fact]

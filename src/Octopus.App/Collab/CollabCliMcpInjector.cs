@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Octopus.Agents;
 using Octopus.Agents.Signals;
+using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Platform;
@@ -15,7 +16,11 @@ namespace Octopus.App.Collab;
 /// config files. The route comes from the agent definition's <see cref="AgentDefinition.CliMcp"/> capability; agents
 /// without a known private route fail closed without a token.
 /// </summary>
-public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths, IAgentCatalog catalog) : IDisposable
+public sealed class CollabCliMcpInjector(
+    CollabMcpServer server,
+    IAppPaths paths,
+    IAgentCatalog catalog,
+    IProjectService? projects = null) : IDisposable
 {
     private const string FolderName = "collab-mcp";
     internal const string DefaultCliLeaseId = "cli";
@@ -174,8 +179,9 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
     /// Resolves the route from what the definition declares, falling back to the original built-in definition only
     /// when the declaration is absent (a user file written before this metadata existed). An explicit unknown or
     /// unsupported declaration wins and disables attachment. An explicit declaration is matched against the user's
-    /// own detect.executables; an inherited built-in route is matched against the built-in identity. The installed
-    /// CLI must also satisfy the route's minimum version.
+    /// own detect.executables; an inherited built-in route is matched against the built-in identity, and only for a
+    /// file that declared at least one detection name (a malformed null block never borrows the built-in names). The
+    /// installed CLI must also satisfy the route's minimum version.
     /// </summary>
     private AgentCliMcpCapability? ResolveCapability(
         AgentDefinition definition,
@@ -196,6 +202,8 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
             identity = builtIn ?? definition;
         }
         if (capability is null
+            || (definition.CliMcp is null
+                && (definition.HasMalformedDetection || definition.Detect?.Executables is not { Count: > 0 }))
             || !AgentCliMcpModes.IsSupported(capability.Mode)
             || !AgentExecutables.IsRecognized(identity, effectiveExecutable)
             || !AgentVersions.IsAtLeast(installedVersion, capability.MinVersion))
@@ -263,7 +271,36 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
         {
             DeleteArtifact(path);
         }
-        DeleteConfigFile(itemId);
+        DeleteConfigFile(itemId, RegisteredItems());
+    }
+
+    /// <summary>
+    /// The raw and sanitized ids of the items that still exist. A leased artifact's name can also be another item's
+    /// own name plus a lease, so this set decides whether an old name is unambiguous. Null means the list could not
+    /// be read; the caller then keeps every leased artifact rather than guessing.
+    /// </summary>
+    private HashSet<(string RawId, string Stem)>? RegisteredItems()
+    {
+        if (projects is null)
+        {
+            return null;
+        }
+        try
+        {
+            var items = new HashSet<(string RawId, string Stem)>();
+            foreach (var project in projects.Projects)
+            {
+                foreach (var item in project.Items)
+                {
+                    items.Add((item.Id, Sanitize(item.Id)));
+                }
+            }
+            return items;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     public void Dispose()
@@ -423,7 +460,7 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
         }
     }
 
-    private void DeleteConfigFile(string itemId)
+    private void DeleteConfigFile(string itemId, HashSet<(string RawId, string Stem)>? registeredItems)
     {
         var dir = Path.Combine(paths.CacheDirectory, FolderName);
         if (IsSymlinkOrReparsePoint(dir)) return;
@@ -431,15 +468,23 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
         DeleteArtifact(Path.Combine(dir, $"{stem}.json"));
         // Older builds with the deferred Cursor route may have left a plugin directory for this item.
         DeleteArtifact(Path.Combine(dir, $"{stem}-plugin"));
-        DeleteLeasePluginDirectories(dir, stem);
+        if (registeredItems is not null)
+        {
+            DeleteLeasePluginDirectories(dir, itemId, stem, registeredItems);
+        }
     }
 
     /// <summary>
     /// Removes plugin directories that a previous leased Cursor launch left under <c>&lt;item&gt;-&lt;lease&gt;-plugin</c>.
-    /// A fresh process has no lease map, so the name is the only link back to the item. Only real directories that
-    /// still carry the collaboration plugin files are removed; links and other names are left alone.
+    /// A fresh process has no lease map, so the name and the surviving item ids are the ownership evidence. A name
+    /// that could also be another item's lease artifact is preserved, as is anything without the exact published
+    /// manifest shape or that is a link.
     /// </summary>
-    private void DeleteLeasePluginDirectories(string dir, string stem)
+    private void DeleteLeasePluginDirectories(
+        string dir,
+        string itemId,
+        string stem,
+        HashSet<(string RawId, string Stem)> registeredItems)
     {
         const string suffix = "-plugin";
         string[] entries;
@@ -467,6 +512,13 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
             {
                 continue;
             }
+            // Another registered item with this prefix turns the name into its own lease artifact; keep it. Raw ids
+            // also distinguish two items whose sanitized names collide.
+            if (registeredItems.Any(other => other.RawId != itemId
+                && name.StartsWith(other.Stem + "-", StringComparison.Ordinal)))
+            {
+                continue;
+            }
             // Never follow a link, and never remove a directory that does not look like the retired plugin writer's.
             if (IsSymlinkOrReparsePoint(entry) || !Directory.Exists(entry) || !IsLegacyCollaborationPlugin(entry))
             {
@@ -476,14 +528,11 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
         }
     }
 
-    private static bool IsLegacyCollaborationPlugin(string directory)
-    {
-        var mcpPath = Path.Combine(directory, "mcp.json");
-        var manifestPath = Path.Combine(directory, ".cursor-plugin", "plugin.json");
-        return ContainsServerMarker(mcpPath) || ContainsServerMarker(manifestPath);
-    }
+    private static bool IsLegacyCollaborationPlugin(string directory) =>
+        IsExpectedMcpManifest(Path.Combine(directory, "mcp.json"))
+        && IsExpectedPluginManifest(Path.Combine(directory, ".cursor-plugin", "plugin.json"));
 
-    private static bool ContainsServerMarker(string path)
+    private static bool IsExpectedMcpManifest(string path)
     {
         if (IsSymlinkOrReparsePoint(path))
         {
@@ -491,10 +540,60 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
         }
         try
         {
-            return File.Exists(path)
-                && File.ReadAllText(path).Contains(CollabMcpServer.ServerName, StringComparison.Ordinal);
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("mcpServers", out var servers)
+                || servers.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+            JsonElement? server = null;
+            var count = 0;
+            foreach (var property in servers.EnumerateObject())
+            {
+                count++;
+                if (property.Name == CollabMcpServer.ServerName)
+                {
+                    server = property.Value;
+                }
+            }
+            return count == 1
+                && server is { ValueKind: JsonValueKind.Object } value
+                && value.TryGetProperty("type", out var type)
+                && type.ValueKind == JsonValueKind.String
+                && type.GetString() == "stdio"
+                && value.TryGetProperty("args", out var args)
+                && args.ValueKind == JsonValueKind.Array
+                && args.EnumerateArray().Any(arg => arg.ValueKind == JsonValueKind.String && arg.GetString() == "--mcp")
+                && value.TryGetProperty("env", out var env)
+                && env.ValueKind == JsonValueKind.Object;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsExpectedPluginManifest(string path)
+    {
+        if (IsSymlinkOrReparsePoint(path))
+        {
+            return false;
+        }
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            var root = document.RootElement;
+            return root.ValueKind == JsonValueKind.Object
+                && root.TryGetProperty("name", out var name)
+                && name.ValueKind == JsonValueKind.String
+                && name.GetString() == CollabMcpServer.ServerName
+                && root.TryGetProperty("mcpServers", out var servers)
+                && servers.ValueKind == JsonValueKind.String
+                && servers.GetString() == "./mcp.json";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             return false;
         }
