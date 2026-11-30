@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Octopus.Agents;
+using Octopus.Agents.Signals;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Platform;
@@ -18,6 +19,7 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
 {
     private const string FolderName = "collab-mcp";
     internal const string DefaultCliLeaseId = "cli";
+    private static readonly JsonSerializerOptions IndentedJson = new() { WriteIndented = true };
 
     private sealed record TrackedLease(long Generation, string? ArtifactPath);
 
@@ -37,18 +39,20 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
 
     /// <summary>
     /// Computes extra CLI arguments and environment variables that wire <c>octopus-collab</c> into a terminal agent.
-    /// Does not modify any of the user's own config files; per-session files or a plugin directory live under a private
-    /// directory inside the Octopus cache directory and reference runtime environment variables rather than literal
-    /// bearer tokens. Returns null (fail-closed, without issuing a token) when the server is stopped, shutting down, the
-    /// forwarder is absent, the effective command is not the agent's recognized executable, or the agent lacks a
-    /// supported private attachment mechanism.
+    /// Does not modify any of the user's own config files; per-session files live under a private directory inside the
+    /// Octopus cache directory and reference runtime environment variables rather than literal bearer tokens.
+    /// Returns null (fail-closed, without issuing a token) when the server is stopped, shutting down, the
+    /// forwarder is absent, the effective command is not the agent's recognized executable, the installed CLI is older
+    /// than the route's <see cref="AgentCliMcpCapability.MinVersion"/>, or the agent lacks a supported private
+    /// attachment mechanism.
     /// </summary>
     public CollabCliAttachment? Plan(
         AgentDefinition definition,
         ProjectItem item,
         string? forwarderExecutable,
-        string? effectiveExecutable) =>
-        PlanCore(definition, item, forwarderExecutable, effectiveExecutable, DefaultCliLeaseId, perLeaseFilename: false);
+        string? effectiveExecutable,
+        string? installedVersion = null) =>
+        PlanCore(definition, item, forwarderExecutable, effectiveExecutable, installedVersion, DefaultCliLeaseId, perLeaseFilename: false);
 
     /// <summary>
     /// Plans a CLI collaboration attachment bound to a dedicated per-process credential lease and per-lease artifact.
@@ -59,12 +63,14 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
         ProjectItem item,
         string? forwarderExecutable,
         string? effectiveExecutable,
+        string? installedVersion = null,
         string? leaseId = null) =>
         PlanCore(
             definition,
             item,
             forwarderExecutable,
             effectiveExecutable,
+            installedVersion,
             string.IsNullOrWhiteSpace(leaseId) ? CollabMcpServer.NewLeaseId() : leaseId,
             perLeaseFilename: true);
 
@@ -73,6 +79,7 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
         ProjectItem item,
         string? forwarderExecutable,
         string? effectiveExecutable,
+        string? installedVersion,
         string leaseId,
         bool perLeaseFilename)
     {
@@ -92,17 +99,17 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
             return null;
         }
 
-        var mode = ResolveMode(definition, effectiveExecutable);
-        if (mode is null)
+        var capability = ResolveCapability(definition, effectiveExecutable, installedVersion);
+        if (capability is null)
         {
-            // Fail closed: an unknown declaration, an explicit unsupported route, or a replaced executable gets no
-            // config file and no live token.
+            // Fail closed: an unknown declaration, an explicit unsupported route, a replaced executable, or a CLI
+            // below the route's minimum version gets no config file and no live token.
             return null;
         }
 
         var args = new List<string>();
         string? artifactPath = null;
-        switch (mode)
+        switch (capability.Mode)
         {
             case AgentCliMcpModes.ClaudeConfig:
                 artifactPath = WriteClaudeMcpConfig(item.Id, perLeaseFilename ? leaseId : null, forwarderExecutable!);
@@ -115,15 +122,6 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
                 break;
             case AgentCliMcpModes.CodexConfig:
                 AppendCodexArguments(args, forwarderExecutable!);
-                break;
-            case AgentCliMcpModes.CursorPlugin:
-                artifactPath = WriteCursorPlugin(item.Id, perLeaseFilename ? leaseId : null, forwarderExecutable!);
-                if (artifactPath is null)
-                {
-                    return null;
-                }
-                args.Add("--plugin-dir");
-                args.Add(artifactPath);
                 break;
             default:
                 return null;
@@ -175,24 +173,36 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
     /// <summary>
     /// Resolves the route from what the definition declares, falling back to the original built-in definition only
     /// when the declaration is absent (a user file written before this metadata existed). An explicit unknown or
-    /// unsupported declaration wins and disables attachment. In both cases the compiled executable must still be one
-    /// of the built-in definition's recognized names, so a profile that starts another program gets nothing.
+    /// unsupported declaration wins and disables attachment. An explicit declaration is matched against the user's
+    /// own detect.executables; an inherited built-in route is matched against the built-in identity. The installed
+    /// CLI must also satisfy the route's minimum version.
     /// </summary>
-    private string? ResolveMode(AgentDefinition definition, string? effectiveExecutable)
+    private AgentCliMcpCapability? ResolveCapability(
+        AgentDefinition definition,
+        string? effectiveExecutable,
+        string? installedVersion)
     {
         var builtIn = catalog.FindBuiltIn(definition.Id);
-        var identity = builtIn ?? definition;
-        if (!AgentExecutables.IsRecognized(identity, effectiveExecutable))
+        AgentCliMcpCapability? capability;
+        AgentDefinition identity;
+        if (definition.CliMcp is { } declared)
+        {
+            capability = declared;
+            identity = definition;
+        }
+        else
+        {
+            capability = builtIn?.CliMcp;
+            identity = builtIn ?? definition;
+        }
+        if (capability is null
+            || !AgentCliMcpModes.IsSupported(capability.Mode)
+            || !AgentExecutables.IsRecognized(identity, effectiveExecutable)
+            || !AgentVersions.IsAtLeast(installedVersion, capability.MinVersion))
         {
             return null;
         }
-        if (definition.CliMcp is { } declared)
-        {
-            return AgentCliMcpModes.IsSupported(declared.Mode) ? declared.Mode : null;
-        }
-        return builtIn?.CliMcp is { } inherited && AgentCliMcpModes.IsSupported(inherited.Mode)
-            ? inherited.Mode
-            : null;
+        return capability;
     }
 
     internal void ReleaseLease(string itemId, string? leaseId, long? expectedGeneration = null)
@@ -333,7 +343,7 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
                 },
             };
 
-            var content = Encoding.UTF8.GetBytes(doc.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            var content = Encoding.UTF8.GetBytes(doc.ToJsonString(IndentedJson));
             tempPath = Path.Combine(dir, $".{fileStem}.{Guid.NewGuid():N}.tmp");
             WritePrivateAtomic(tempPath, path, content);
             tempPath = null;
@@ -347,106 +357,6 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
             }
             return null;
         }
-    }
-
-    private string? WriteCursorPlugin(string itemId, string? leaseId, string forwarderPath)
-    {
-        string? pluginDir = null;
-        try
-        {
-            var root = EnsurePrivateDirectory();
-            if (root is null)
-            {
-                return null;
-            }
-
-            // Cursor loads a local plugin from --plugin-dir and reads .cursor-plugin/plugin.json plus mcp.json.
-            // ${env:...} references are resolved from the process environment, so no token is written to disk.
-            pluginDir = EnsurePrivateSubdirectory(root, $"{ArtifactStem(itemId, leaseId)}-plugin");
-            if (pluginDir is null)
-            {
-                return null;
-            }
-            var manifestDir = EnsurePrivateSubdirectory(pluginDir, ".cursor-plugin");
-            if (manifestDir is null)
-            {
-                return null;
-            }
-
-            var manifestPath = Path.Combine(manifestDir, "plugin.json");
-            var mcpPath = Path.Combine(pluginDir, "mcp.json");
-            if (IsSymlinkOrReparsePoint(manifestPath) || IsSymlinkOrReparsePoint(mcpPath))
-            {
-                return null;
-            }
-
-            var manifest = new JsonObject
-            {
-                ["name"] = "octopus-collab",
-                ["version"] = "1.0.0",
-                ["mcpServers"] = "./mcp.json",
-            };
-            var mcp = new JsonObject
-            {
-                ["mcpServers"] = new JsonObject
-                {
-                    [CollabMcpServer.ServerName] = new JsonObject
-                    {
-                        ["type"] = "stdio",
-                        ["command"] = forwarderPath,
-                        ["args"] = new JsonArray("--mcp"),
-                        ["env"] = new JsonObject
-                        {
-                            [CollabMcpServer.UrlEnvVariable] = $"${{env:{CollabMcpServer.UrlEnvVariable}}}",
-                            [CollabMcpServer.TokenEnvVariable] = $"${{env:{CollabMcpServer.TokenEnvVariable}}}",
-                            [CollabMcpServer.ItemIdEnvVariable] = $"${{env:{CollabMcpServer.ItemIdEnvVariable}}}",
-                        },
-                    },
-                },
-            };
-
-            var options = new JsonSerializerOptions { WriteIndented = true };
-            WritePrivateAtomic(
-                Path.Combine(manifestDir, $".plugin.{Guid.NewGuid():N}.tmp"),
-                manifestPath,
-                Encoding.UTF8.GetBytes(manifest.ToJsonString(options)));
-            WritePrivateAtomic(
-                Path.Combine(pluginDir, $".mcp.{Guid.NewGuid():N}.tmp"),
-                mcpPath,
-                Encoding.UTF8.GetBytes(mcp.ToJsonString(options)));
-            return pluginDir;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
-        {
-            if (pluginDir is not null)
-            {
-                DeleteArtifact(pluginDir);
-            }
-            return null;
-        }
-    }
-
-    private static string? EnsurePrivateSubdirectory(string parent, string name)
-    {
-        var dir = Path.Combine(parent, name);
-        if (IsSymlinkOrReparsePoint(dir))
-        {
-            return null;
-        }
-        if (OperatingSystem.IsWindows())
-        {
-            Directory.CreateDirectory(dir);
-            return IsSymlinkOrReparsePoint(dir) ? null : dir;
-        }
-
-        const UnixFileMode privateDirMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
-        Directory.CreateDirectory(dir, privateDirMode);
-        if (IsSymlinkOrReparsePoint(dir))
-        {
-            return null;
-        }
-        File.SetUnixFileMode(dir, privateDirMode);
-        return dir;
     }
 
     private string? EnsurePrivateDirectory()
@@ -518,6 +428,7 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
         var dir = Path.Combine(paths.CacheDirectory, FolderName);
         if (IsSymlinkOrReparsePoint(dir)) return;
         DeleteArtifact(Path.Combine(dir, $"{Sanitize(itemId)}.json"));
+        // Older builds with the deferred Cursor route may have left a plugin directory for this item.
         DeleteArtifact(Path.Combine(dir, $"{Sanitize(itemId)}-plugin"));
     }
 
@@ -529,8 +440,16 @@ public sealed class CollabCliMcpInjector(CollabMcpServer server, IAppPaths paths
             if (IsSymlinkOrReparsePoint(dir)) return;
             if (IsSymlinkOrReparsePoint(path))
             {
-                // Delete the link itself, never the target.
-                File.Delete(path);
+                // Delete the link itself, never the target. Windows directory symlinks and NTFS junctions reject
+                // File.Delete; a non-recursive Directory.Delete removes the link without walking the target.
+                if (Directory.Exists(path))
+                {
+                    Directory.Delete(path, recursive: false);
+                }
+                else
+                {
+                    File.Delete(path);
+                }
             }
             else if (Directory.Exists(path))
             {

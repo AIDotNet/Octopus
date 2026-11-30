@@ -169,6 +169,12 @@ public sealed class CollabCredentialsTests
             var geminiItem = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = geminiDef.Id, Title = "Gemini CLI" };
             Assert.Null(injector.Plan(geminiDef, geminiItem, fakeForwarder, "gemini"));
 
+            // Cursor's built-in --plugin-dir MCP route is deferred; the CLI still launches normally without it.
+            var cursorDef = catalog.Find("cursor")!;
+            var cursorItem = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "cursor", Title = "Cursor CLI" };
+            Assert.Null(cursorDef.CliMcp);
+            Assert.Null(injector.Plan(cursorDef, cursorItem, fakeForwarder, "cursor-agent"));
+
             // Supported agents fail closed when the forwarder executable is missing.
             var codexItem = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Codex CLI" };
             Assert.Null(injector.Plan(catalog.Find("codex")!, codexItem, Path.Combine(tmpDir, "missing-forwarder"), "codex"));
@@ -204,7 +210,114 @@ public sealed class CollabCredentialsTests
                 Assert.Null(injector.Plan(catalog.Find("claude")!, claudeItem, fakeForwarder, "claude"));
                 Assert.False(File.Exists(danglingFileTarget));
                 Assert.NotNull(new FileInfo(configPath).LinkTarget);
+
+                // 4. A live symlink config file is also rejected without touching its target.
+                var liveTarget = Path.Combine(tmpDir, "live-target.json");
+                File.WriteAllText(liveTarget, "{}");
+                File.Delete(configPath);
+                File.CreateSymbolicLink(configPath, liveTarget);
+                Assert.Null(injector.Plan(catalog.Find("claude")!, claudeItem, fakeForwarder, "claude"));
+                Assert.True(File.Exists(liveTarget));
+                Assert.NotNull(new FileInfo(configPath).LinkTarget);
+                File.Delete(configPath);
             }
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Cleanup_removes_a_legacy_plugin_directory_and_a_directory_symlink()
+    {
+        var paths = AppHost.Get<IAppPaths>();
+        var injector = AppHost.Get<CollabCliMcpInjector>();
+        var root = Directory.CreateDirectory(Path.Combine(paths.CacheDirectory, "collab-mcp")).FullName;
+
+        var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "cursor", Title = "Legacy cursor" };
+        var legacy = Path.Combine(root, $"{item.Id}-plugin");
+        Directory.CreateDirectory(Path.Combine(legacy, ".cursor-plugin"));
+        File.WriteAllText(Path.Combine(legacy, "mcp.json"), "{}");
+        injector.CleanupItem(item.Id);
+        Assert.False(Directory.Exists(legacy));
+
+        if (!OperatingSystem.IsWindows())
+        {
+            var decoy = Path.Combine(root, "decoy-target");
+            Directory.CreateDirectory(decoy);
+            File.WriteAllText(Path.Combine(decoy, "keep.txt"), "keep");
+            var symlinkItem = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "cursor", Title = "Legacy cursor link" };
+            var link = Path.Combine(root, $"{symlinkItem.Id}-plugin");
+            Directory.CreateSymbolicLink(link, decoy);
+
+            injector.CleanupItem(symlinkItem.Id);
+
+            Assert.False(Directory.Exists(link));
+            Assert.False(File.Exists(link));
+            Assert.True(File.Exists(Path.Combine(decoy, "keep.txt")));
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Cli_mcp_route_honors_the_minimum_installed_version()
+    {
+        var server = AppHost.Get<CollabMcpServer>();
+        Assert.True(server.Start());
+        var injector = AppHost.Get<CollabCliMcpInjector>();
+
+        var tmpDir = Directory.CreateTempSubdirectory("octopus-cred-version-").FullName;
+        try
+        {
+            var fakeForwarder = Path.Combine(tmpDir, "octopus-signal");
+            File.WriteAllText(fakeForwarder, "");
+            var definition = new AgentDefinition
+            {
+                Id = "versioned-claude",
+                Name = "Versioned Claude",
+                Detect = new AgentDetect { Executables = ["versioned-claude"] },
+                CliMcp = new AgentCliMcpCapability { Mode = AgentCliMcpModes.ClaudeConfig, MinVersion = "2.0.0" },
+            };
+            var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = definition.Id, Title = "Versioned Claude" };
+
+            Assert.Null(injector.Plan(definition, item, fakeForwarder, "versioned-claude", installedVersion: null));
+            Assert.Null(injector.Plan(definition, item, fakeForwarder, "versioned-claude", installedVersion: "1.9.9"));
+            var attach = injector.Plan(definition, item, fakeForwarder, "versioned-claude", installedVersion: "2.0.0");
+            Assert.NotNull(attach);
+            Assert.Equal("--mcp-config", attach!.Arguments[0]);
+            injector.CleanupItem(item.Id);
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Explicit_cli_mcp_declaration_uses_the_overridden_detect_executable()
+    {
+        var server = AppHost.Get<CollabMcpServer>();
+        Assert.True(server.Start());
+        var injector = AppHost.Get<CollabCliMcpInjector>();
+
+        var tmpDir = Directory.CreateTempSubdirectory("octopus-cred-override-").FullName;
+        try
+        {
+            var fakeForwarder = Path.Combine(tmpDir, "octopus-signal");
+            File.WriteAllText(fakeForwarder, "");
+            var definition = new AgentDefinition
+            {
+                Id = "claude",
+                Name = "Claude with a renamed executable",
+                Detect = new AgentDetect { Executables = ["my-claude"] },
+                CliMcp = new AgentCliMcpCapability { Mode = AgentCliMcpModes.ClaudeConfig },
+            };
+            var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Renamed Claude" };
+
+            var attach = injector.Plan(definition, item, fakeForwarder, "my-claude");
+            Assert.NotNull(attach);
+            Assert.Equal("--mcp-config", attach!.Arguments[0]);
+            injector.CleanupItem(item.Id);
         }
         finally
         {
@@ -230,6 +343,7 @@ public sealed class CollabCredentialsTests
             {
                 Id = "claude",
                 Name = "Claude id with a Codex route",
+                Detect = new AgentDetect { Executables = ["claude"] },
                 CliMcp = new AgentCliMcpCapability { Mode = AgentCliMcpModes.CodexConfig },
             };
             var codexItem = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Codex route" };
@@ -244,6 +358,7 @@ public sealed class CollabCredentialsTests
             {
                 Id = "codex",
                 Name = "Codex id with a Claude route",
+                Detect = new AgentDetect { Executables = ["codex"] },
                 CliMcp = new AgentCliMcpCapability { Mode = AgentCliMcpModes.ClaudeConfig },
             };
             var claudeItem = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Claude route" };
@@ -291,141 +406,6 @@ public sealed class CollabCredentialsTests
         finally
         {
             try { Directory.Delete(tmpDir, recursive: true); } catch (IOException) { }
-        }
-    }
-
-    [AvaloniaFact, FreshApp]
-    public void Cursor_cli_attachment_uses_a_private_plugin_with_environment_references()
-    {
-        var server = AppHost.Get<CollabMcpServer>();
-        Assert.True(server.Start());
-        var injector = AppHost.Get<CollabCliMcpInjector>();
-        var catalog = AppHost.Get<IAgentCatalog>();
-
-        var tmpDir = Directory.CreateTempSubdirectory("octopus-cred-cursor-").FullName;
-        try
-        {
-            var fakeForwarder = Path.Combine(tmpDir, "octopus-signal");
-            File.WriteAllText(fakeForwarder, "");
-
-            var definition = catalog.Find("cursor")!;
-            Assert.Equal(AgentCliMcpModes.CursorPlugin, definition.CliMcp?.Mode);
-            var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "cursor", Title = "Cursor CLI" };
-
-            var attach = injector.Plan(definition, item, fakeForwarder, "cursor-agent");
-            Assert.NotNull(attach);
-            Assert.Equal(2, attach!.Arguments.Count);
-            Assert.Equal("--plugin-dir", attach.Arguments[0]);
-
-            var pluginDir = attach.Arguments[1];
-            Assert.True(Directory.Exists(pluginDir));
-            var manifestPath = Path.Combine(pluginDir, ".cursor-plugin", "plugin.json");
-            var mcpPath = Path.Combine(pluginDir, "mcp.json");
-            Assert.True(File.Exists(manifestPath));
-            Assert.True(File.Exists(mcpPath));
-
-            var manifest = JsonNode.Parse(File.ReadAllText(manifestPath))!.AsObject();
-            Assert.Equal("./mcp.json", manifest["mcpServers"]!.GetValue<string>());
-
-            var mcp = JsonNode.Parse(File.ReadAllText(mcpPath))!.AsObject();
-            var serverEntry = mcp["mcpServers"]![CollabMcpServer.ServerName]!.AsObject();
-            Assert.Equal("stdio", serverEntry["type"]!.GetValue<string>());
-            Assert.Equal(fakeForwarder, serverEntry["command"]!.GetValue<string>());
-            Assert.Equal("--mcp", serverEntry["args"]![0]!.GetValue<string>());
-
-            var envObj = serverEntry["env"]!.AsObject();
-            Assert.Equal($"${{env:{CollabMcpServer.UrlEnvVariable}}}", envObj[CollabMcpServer.UrlEnvVariable]!.GetValue<string>());
-            Assert.Equal($"${{env:{CollabMcpServer.TokenEnvVariable}}}", envObj[CollabMcpServer.TokenEnvVariable]!.GetValue<string>());
-            Assert.Equal($"${{env:{CollabMcpServer.ItemIdEnvVariable}}}", envObj[CollabMcpServer.ItemIdEnvVariable]!.GetValue<string>());
-
-            var token = attach.Environment[CollabMcpServer.TokenEnvVariable];
-            Assert.False(string.IsNullOrWhiteSpace(token));
-            Assert.DoesNotContain(token, File.ReadAllText(manifestPath), StringComparison.Ordinal);
-            Assert.DoesNotContain(token, File.ReadAllText(mcpPath), StringComparison.Ordinal);
-            Assert.DoesNotContain(attach.Arguments, a => a.Contains(token, StringComparison.Ordinal));
-            Assert.True(server.TryAuthenticateBearer($"Bearer {token}", out var caller));
-            Assert.Equal(item.Id, caller);
-
-            if (!OperatingSystem.IsWindows())
-            {
-                const UnixFileMode groupOther = UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute
-                    | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
-                Assert.Equal(UnixFileMode.None, File.GetUnixFileMode(pluginDir) & groupOther);
-                Assert.Equal(UnixFileMode.None, File.GetUnixFileMode(Path.Combine(pluginDir, ".cursor-plugin")) & groupOther);
-                Assert.Equal(UnixFileMode.None, File.GetUnixFileMode(manifestPath) & groupOther);
-                Assert.Equal(UnixFileMode.None, File.GetUnixFileMode(mcpPath) & groupOther);
-            }
-
-            // A per-process lease gets its own plugin directory; releasing it leaves the default attachment alone.
-            var leased = injector.PlanLease(definition, item, fakeForwarder, "cursor-agent", "cursor-lease");
-            Assert.NotNull(leased);
-            var leasedDir = leased!.Arguments[1];
-            Assert.NotEqual(pluginDir, leasedDir);
-            Assert.True(Directory.Exists(leasedDir));
-            leased.Lease!.Dispose();
-            Assert.False(Directory.Exists(leasedDir));
-            Assert.True(Directory.Exists(pluginDir));
-
-            injector.CleanupItem(item.Id);
-            Assert.False(Directory.Exists(pluginDir));
-            Assert.False(server.TryAuthenticateBearer($"Bearer {token}", out _));
-        }
-        finally
-        {
-            try { Directory.Delete(tmpDir, recursive: true); } catch (IOException) { }
-        }
-    }
-
-    [AvaloniaFact, FreshApp]
-    public void Cursor_launch_planner_attaches_the_private_plugin_and_its_environment()
-    {
-        var prevForwarder = Environment.GetEnvironmentVariable(ItemLaunchService.ForwarderVariable);
-        var dir = Directory.CreateTempSubdirectory("octopus-cred-cursor-launch-").FullName;
-        var fwdDir = Directory.CreateTempSubdirectory("octopus-cred-cursor-fwd-").FullName;
-        try
-        {
-            var fakeForwarder = Path.Combine(fwdDir, "octopus-signal");
-            File.WriteAllText(fakeForwarder, "");
-            Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, fakeForwarder);
-
-            var projects = AppHost.Get<IProjectService>();
-            var project = projects.AddProject(dir);
-            var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "cursor", Title = "Cursor Term", Surface = AgentSurface.Terminal };
-            projects.AddItem(project, item);
-
-            var coordinator = AppHost.Get<ICollabCoordinator>();
-            Assert.True(coordinator.Server.Start());
-
-            var launcher = AppHost.Get<IItemLaunchService>();
-            using var launch = launcher.PlanLaunch(project, item, allowResume: false, leaseId: "cursor-launch");
-            var args = launch.Spec.Arguments.ToList();
-            var commandLine = string.Join(" ", args);
-            var pluginDirs = new List<string>();
-            var marker = "--plugin-dir ";
-            for (var i = commandLine.IndexOf(marker, StringComparison.Ordinal); i >= 0;
-                 i = commandLine.IndexOf(marker, i + marker.Length, StringComparison.Ordinal))
-            {
-                var start = i + marker.Length;
-                var end = commandLine.IndexOf(' ', start);
-                var path = (end < 0 ? commandLine[start..] : commandLine[start..end]).Trim('\'', '"');
-                pluginDirs.Add(path);
-            }
-
-            Assert.True(pluginDirs.Count > 0, $"No --plugin-dir in: {commandLine}");
-            Assert.Contains(pluginDirs, d =>
-                File.Exists(Path.Combine(d, ".cursor-plugin", "plugin.json"))
-                && File.Exists(Path.Combine(d, "mcp.json")));
-            var token = launch.Spec.Environment[CollabMcpServer.TokenEnvVariable];
-            Assert.False(string.IsNullOrWhiteSpace(token));
-            Assert.DoesNotContain(args, a => a.Contains(token, StringComparison.Ordinal));
-            Assert.True(coordinator.Server.TryAuthenticateBearer($"Bearer {token}", out var caller));
-            Assert.Equal(item.Id, caller);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, prevForwarder);
-            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
-            try { Directory.Delete(fwdDir, recursive: true); } catch (IOException) { }
         }
     }
 

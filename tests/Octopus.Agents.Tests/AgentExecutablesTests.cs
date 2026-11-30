@@ -32,4 +32,19 @@ public class AgentExecutablesTests
         Assert.False(AgentExecutables.IsRecognized(claude, "/usr/bin/env"));
         Assert.False(AgentExecutables.IsRecognized(null, "claude"));
     }
+
+    [Fact]
+    public void Malformed_null_detect_or_executables_fails_closed()
+    {
+        var nullDetect = new AgentDefinition { Id = "broken", Name = "Broken", Detect = null! };
+        Assert.False(AgentExecutables.IsRecognized(nullDetect, "broken"));
+
+        var nullExecutables = new AgentDefinition
+        {
+            Id = "broken",
+            Name = "Broken",
+            Detect = new AgentDetect { Executables = null! },
+        };
+        Assert.False(AgentExecutables.IsRecognized(nullExecutables, "broken"));
+    }
 }

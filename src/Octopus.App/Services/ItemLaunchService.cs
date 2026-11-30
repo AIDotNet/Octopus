@@ -231,10 +231,11 @@ public sealed class ItemLaunchService(
         // the forwarder. Nothing of the user's own configuration is changed; without a hub or forwarder the agent
         // simply starts as before.
         var signal = Attach(definition, item, cwd, command);
+        var installedVersion = scanner.Find(definition.Id)?.Version;
         var collab = current.Agents.Collab is { Enabled: true, EnableTerminalBridge: true }
             ? (useLease
-                ? collabInjector?.PlanLease(definition, item, ResolveForwarderPath(), command.Executable, leaseId)
-                : collabInjector?.Plan(definition, item, ResolveForwarderPath(), command.Executable))
+                ? collabInjector?.PlanLease(definition, item, ResolveForwarderPath(), command.Executable, installedVersion, leaseId)
+                : collabInjector?.Plan(definition, item, ResolveForwarderPath(), command.Executable, installedVersion))
             : null;
         var userMcp = current.Agents.McpServers.Count > 0 && appPaths is not null
             ? (mcpInjector ?? new Octopus.Agents.Mcp.McpConfigInjector()).PlanCliAttachment(

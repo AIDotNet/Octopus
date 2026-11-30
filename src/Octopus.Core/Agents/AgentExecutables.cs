@@ -12,7 +12,8 @@ public static class AgentExecutables
 
     public static bool IsRecognized(AgentDefinition? definition, string? effectiveExecutable)
     {
-        if (definition is null || string.IsNullOrWhiteSpace(effectiveExecutable))
+        if (string.IsNullOrWhiteSpace(effectiveExecutable)
+            || definition?.Detect?.Executables is not { Count: > 0 } executables)
         {
             return false;
         }
@@ -23,7 +24,7 @@ public static class AgentExecutables
             return false;
         }
         var stem = WithoutKnownExtension(name);
-        foreach (var expected in definition.Detect.Executables)
+        foreach (var expected in executables)
         {
             if (string.IsNullOrWhiteSpace(expected))
             {

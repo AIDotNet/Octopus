@@ -10,6 +10,12 @@ public sealed class AgentCliMcpCapability
     /// <summary>One of <see cref="AgentCliMcpModes"/>; any other value is unsupported and fails closed.</summary>
     public string? Mode { get; set; }
 
+    /// <summary>
+    /// Oldest CLI version whose private route is known to work. Nothing is attached below it or when the installed
+    /// version is unknown. Null means the route does not require a version check.
+    /// </summary>
+    public string? MinVersion { get; set; }
+
     /// <summary>Where the route is documented, or why it is unsupported. For whoever maintains the definition.</summary>
     public string? Note { get; set; }
 }
@@ -23,12 +29,9 @@ public static class AgentCliMcpModes
     /// <summary><c>-c mcp_servers.*</c> overrides, with environment variables forwarded through <c>env_vars</c>.</summary>
     public const string CodexConfig = "codexConfig";
 
-    /// <summary>A private <c>--plugin-dir</c> plugin whose <c>mcp.json</c> reads the runtime environment.</summary>
-    public const string CursorPlugin = "cursorPlugin";
-
     /// <summary>Declared so an unsupported route can explain itself; never injected.</summary>
     public const string Unsupported = "unsupported";
 
     public static bool IsSupported(string? mode) =>
-        mode is ClaudeConfig or CodexConfig or CursorPlugin;
+        mode is ClaudeConfig or CodexConfig;
 }
