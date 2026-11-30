@@ -2949,22 +2949,34 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var structuredResult = StructuredResultJson(storedOutcome, storedSummary, reservation.Artifacts, reservation.ModifiedFiles);
         var foreignHostReport = recipient?.StartsWith("remote:", StringComparison.Ordinal) == true;
         var publishedDeliveryId = result.BoundDeliveryId ?? reservation.DeliveryId;
-        var publication = reservation.Duplicate
+        var mirrorPublicationAllowed = !foreignHostReport || result.DeliveryOutcome == ReplyDeliveryOutcome.AwaitingMirror;
+        var publication = reservation.Duplicate || !mirrorPublicationAllowed
             ? CollabReportPublication.NotAttempted
             : PublishStructuredReply(callerItemId, reservation.ThreadId, publishedDeliveryId, pureConversation: false, result);
         var mirrorPublished = publication == CollabReportPublication.Published;
+        var deliveryState = foreignHostReport && result.DeliveryOutcome == ReplyDeliveryOutcome.AwaitingMirror
+            ? (mirrorPublished ? "awaiting_mirror" : "failed")
+            : result.DeliveryOutcome switch
+            {
+                ReplyDeliveryOutcome.Delivered => "delivered",
+                ReplyDeliveryOutcome.DeliveredViaAwait => "delivered_via_await",
+                ReplyDeliveryOutcome.AwaitingMirror => "awaiting_mirror",
+                ReplyDeliveryOutcome.Failed => "failed",
+                _ => "skipped",
+            };
+        var publicationError = publication == CollabReportPublication.TurnClosed
+            ? "mirror_turn_closed"
+            : publication == CollabReportPublication.NotAttempted && result.DeliveryError is not null
+                ? result.DeliveryError
+                : "mirror_not_published";
         if (!reservation.Duplicate && foreignHostReport)
         {
             SetDurableEventState(
                 reservation.EventId,
-                mirrorPublished ? "skipped" : "failed",
-                mirrorPublished ? "awaiting_mirror" : "failed",
+                deliveryState == "failed" ? "failed" : "skipped",
+                deliveryState,
                 mirrorPublished ? "accepted" : "not_published",
-                mirrorPublished
-                    ? null
-                    : publication == CollabReportPublication.TurnClosed
-                        ? "mirror_turn_closed"
-                        : "mirror_not_published");
+                mirrorPublished ? null : publicationError);
         }
         if (reservation.Duplicate)
         {
@@ -3000,27 +3012,22 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             if (foreignHostReport)
             {
                 duplicate["recipient_id"] = recipient;
-                duplicate["local_publication"] = eventPayload?["local_publication"]?.GetValue<string>() ?? "not_published";
+                duplicate["local_publication"] = eventPayload?["local_publication"]?.GetValue<string>()
+                    ?? (delivery == "ambiguous" ? "unknown" : "not_published");
             }
             duplicate["note"] = effectiveState switch
             {
-                "ambiguous" or "dispatching" => "The original report was recorded and a wakeup was in flight when the app stopped; its outcome is unconfirmed and it was not resent. The parent can read the recorded thread state with await_events.",
-                "recorded" => "The original report is recorded but no wakeup was ever dispatched; it was not resent. The parent can read the recorded thread state with await_events.",
+                "ambiguous" or "dispatching" => foreignHostReport
+                    ? "The original report was recorded and mirror publication may have completed when the app stopped; its outcome is unconfirmed and it was not resent. The parent can read the recorded thread state with await_events."
+                    : "The original report was recorded and a wakeup was in flight when the app stopped; its outcome is unconfirmed and it was not resent. The parent can read the recorded thread state with await_events.",
+                "recorded" => foreignHostReport
+                    ? "The original report is recorded but mirror publication was never attempted; it was not resent. The parent can read the recorded thread state with await_events."
+                    : "The original report is recorded but no wakeup was ever dispatched; it was not resent. The parent can read the recorded thread state with await_events.",
                 _ => "Duplicate report (same idempotency_key): the original event was returned; no second message or wakeup was sent.",
             };
             return ToolOk(duplicate);
         }
 
-        var deliveryState = foreignHostReport
-            ? (mirrorPublished ? "awaiting_mirror" : "failed")
-            : result.DeliveryOutcome switch
-            {
-                ReplyDeliveryOutcome.Delivered => "delivered",
-                ReplyDeliveryOutcome.DeliveredViaAwait => "delivered_via_await",
-                ReplyDeliveryOutcome.AwaitingMirror => "awaiting_mirror",
-                ReplyDeliveryOutcome.Failed => "failed",
-                _ => "skipped",
-            };
         var delivered = result.DeliveryOutcome is ReplyDeliveryOutcome.Delivered or ReplyDeliveryOutcome.DeliveredViaAwait;
         var payload = new JsonObject
         {
@@ -3054,12 +3061,12 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             }
             else
             {
-                payload["delivery_error"] = publication == CollabReportPublication.TurnClosed
-                    ? "mirror_turn_closed"
-                    : "mirror_not_published";
-                payload["note"] = publication == CollabReportPublication.TurnClosed
-                    ? "Reply recorded durably in the host ledger, but its GUI turn had already ended; nothing was published to the originating computer. No remote acknowledgment is implied."
-                    : "Reply recorded durably in the host ledger, but no live GUI turn accepted it for publication; nothing was published to the originating computer. No remote acknowledgment is implied.";
+                payload["delivery_error"] = publicationError;
+                payload["note"] = publicationError == "dispatch_marker_not_saved"
+                    ? "Reply recorded durably; mirror publication was not attempted because its dispatch marker could not be saved. The parent can read the recorded thread state with await_events."
+                    : publication == CollabReportPublication.TurnClosed
+                        ? "Reply recorded durably in the host ledger, but its GUI turn had already ended; nothing was published to the originating computer. No remote acknowledgment is implied."
+                        : "Reply recorded durably in the host ledger, but no live GUI turn accepted it for publication; nothing was published to the originating computer. No remote acknowledgment is implied.";
             }
         }
         else if (result.DeliveryOutcome == ReplyDeliveryOutcome.Failed)
@@ -4459,7 +4466,14 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             if (recipientId.StartsWith("remote:", StringComparison.Ordinal))
             {
-                deliveryOutcome = ReplyDeliveryOutcome.AwaitingMirror;
+                if (!dispatchMarkerSaved)
+                {
+                    deliveryError = "dispatch_marker_not_saved";
+                }
+                else
+                {
+                    deliveryOutcome = ReplyDeliveryOutcome.AwaitingMirror;
+                }
             }
             else if (callerActivelyAwaiting)
             {
