@@ -1674,7 +1674,7 @@ internal sealed class CollabLedger : IDisposable
                 Status = Enum.TryParse<CollabTaskStatus>(t.Status, out var status) ? status : CollabTaskStatus.Cancelled,
                 LatestActivity = t.Activity,
                 ResultSummary = t.Result,
-                ReportedSummary = t.ReportedSummary,
+                ReportedSummary = ImportReportedSummary(doc, t),
                 DeliveryId = t.DeliveryId,
                 ResultDeliveryId = t.ResultDeliveryId,
                 Outcome = t.Outcome,
@@ -1742,6 +1742,36 @@ internal sealed class CollabLedger : IDisposable
         {
             Seen[caller] = new Dictionary<string, long>(entries, StringComparer.Ordinal);
         }
+    }
+
+    /// <summary>
+    /// Older ledgers have no <c>reported_summary</c>. Recover it only from the exact report message the task already
+    /// names, before restart cancellation replaces the legacy result text. Tasks without an attributable report stay null.
+    /// </summary>
+    private static string? ImportReportedSummary(CollabLedgerDocument doc, CollabTaskDocument task)
+    {
+        if (!string.IsNullOrWhiteSpace(task.ReportedSummary)) return task.ReportedSummary;
+        if (string.IsNullOrWhiteSpace(task.ResultDeliveryId)
+            || string.IsNullOrWhiteSpace(task.ThreadId)
+            || string.IsNullOrWhiteSpace(task.Target)
+            || string.IsNullOrWhiteSpace(task.Outcome))
+        {
+            return null;
+        }
+        var thread = doc.Threads.FirstOrDefault(th => string.Equals(th.ThreadId, task.ThreadId, StringComparison.Ordinal));
+        if (thread is null) return null;
+        for (var i = thread.Messages.Count - 1; i >= 0; i--)
+        {
+            var message = thread.Messages[i];
+            if (string.Equals(message.DeliveryId, task.ResultDeliveryId, StringComparison.Ordinal)
+                && string.Equals(message.From, task.Target, StringComparison.Ordinal)
+                && string.Equals(message.Outcome, task.Outcome, StringComparison.Ordinal)
+                && !string.IsNullOrWhiteSpace(message.Summary))
+            {
+                return message.Summary;
+            }
+        }
+        return null;
     }
 
     public void Dispose()
