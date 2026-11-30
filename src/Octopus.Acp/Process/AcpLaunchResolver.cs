@@ -111,7 +111,7 @@ public sealed class AcpLaunchResolver(
         var envComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         var loginEnv = await loginEnvironment.GetAsync(cancellationToken).ConfigureAwait(false);
         var env = new Dictionary<string, string>(loginEnv, envComparer);
-        var searchPath = BuildSearchPath(env, definition.Detect.ExtraDirs, installation?.Path);
+        var searchPath = BuildSearchPath(env, definition.Detect?.ExtraDirs ?? [], installation?.Path);
         if (!string.IsNullOrEmpty(searchPath))
         {
             env["PATH"] = searchPath;
@@ -230,7 +230,7 @@ public sealed class AcpLaunchResolver(
                 throw new InvalidOperationException(
                     $"{definition.Name} {installation.Version} is below the minimum ACP version ({acp.MinVersion}). Please upgrade {definition.Name} or use Terminal mode.");
             }
-            var (cmdExe, cmdPrefix) = SplitOverrideOrDefault(profile.Command, installation?.Path ?? definition.Detect.Executables.FirstOrDefault() ?? definition.Id);
+            var (cmdExe, cmdPrefix) = SplitOverrideOrDefault(profile.Command, installation?.Path ?? definition.Detect?.Executables?.FirstOrDefault() ?? definition.Id);
             executable = ResolveExecutablePath(cmdExe, searchPath);
             args.AddRange(cmdPrefix);
             args.AddRange(acp.Args);

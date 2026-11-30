@@ -234,6 +234,48 @@ public class TerminalLaunchPlannerTests
         Assert.EndsWith("& claude --model opus", spec.Arguments[^1]);
     }
 
+    [Fact]
+    public void PlanConditionalAgent_keeps_secrets_out_of_command_line_and_falls_back_on_non_posix_shells()
+    {
+        const string secret = "synthetic-conditional-token";
+        var attached = new AgentCommand(
+            "claude",
+            ["--mcp-config", "/tmp/cfg.json", "hello world"],
+            new Dictionary<string, string>
+            {
+                ["OCTOPUS_COLLAB_URL"] = "http://127.0.0.1:1234/mcp",
+                ["OCTOPUS_COLLAB_TOKEN"] = secret,
+                ["OCTOPUS_ITEM_ID"] = "item-1",
+            },
+            ["ANTHROPIC_API_KEY"]);
+        var detached = new AgentCommand("claude", ["hello world"], new Dictionary<string, string>(), ["ANTHROPIC_API_KEY"]);
+        var unsetVars = new[] { "OCTOPUS_COLLAB_URL", "OCTOPUS_COLLAB_TOKEN", "OCTOPUS_ITEM_ID" };
+
+        if (!OperatingSystem.IsWindows())
+        {
+            var posixPlanner = new TerminalLaunchPlanner(new FakeResolver(), new ShellCommandBuilder(), new DirtyEnvironment());
+            Assert.True(posixPlanner.SupportsConditionalAgentLaunch());
+            Assert.False(posixPlanner.SupportsConditionalAgentLaunch("/opt/fish"));
+            var spec = posixPlanner.PlanConditionalAgent(attached, detached, "/opt/bin/claude", unsetVars, Path.GetTempPath());
+            var cmd = spec.Arguments[^1];
+            Assert.Contains("\\command -v -- claude", cmd, StringComparison.Ordinal);
+            Assert.Contains("-ef /opt/bin/claude", cmd, StringComparison.Ordinal);
+            Assert.Contains("unset _oct_p OCTOPUS_COLLAB_URL OCTOPUS_COLLAB_TOKEN OCTOPUS_ITEM_ID;", cmd, StringComparison.Ordinal);
+            Assert.DoesNotContain(secret, cmd, StringComparison.Ordinal);
+            Assert.Equal(secret, spec.Environment["OCTOPUS_COLLAB_TOKEN"]);
+
+            var fishFallback = posixPlanner.PlanConditionalAgent(attached, detached, "/opt/bin/claude", unsetVars, Path.GetTempPath(), "/opt/fish");
+            Assert.False(fishFallback.Environment.ContainsKey("OCTOPUS_COLLAB_TOKEN"));
+            Assert.DoesNotContain("--mcp-config", fishFallback.Arguments[^1], StringComparison.Ordinal);
+        }
+
+        var pwshPlanner = new TerminalLaunchPlanner(new PowerShellFakeResolver(), new ShellCommandBuilder(), new FakeEnvironment());
+        Assert.False(pwshPlanner.SupportsConditionalAgentLaunch());
+        var fallback = pwshPlanner.PlanConditionalAgent(attached, detached, "/opt/bin/claude", unsetVars, Path.GetTempPath());
+        Assert.False(fallback.Environment.ContainsKey("OCTOPUS_COLLAB_TOKEN"));
+        Assert.DoesNotContain("--mcp-config", fallback.Arguments[^1], StringComparison.Ordinal);
+    }
+
     private sealed class PowerShellFakeResolver : IShellResolver
     {
         private static readonly ShellInfo Pwsh = new(@"C:\Program Files\PowerShell\7\pwsh.exe", "pwsh", ShellKind.PowerShell);
