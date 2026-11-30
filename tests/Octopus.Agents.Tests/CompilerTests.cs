@@ -83,6 +83,32 @@ public class CompilerTests
     }
 
     [Fact]
+    public void Global_default_model_applies_when_launch_and_profile_have_none()
+    {
+        Assert.Equal(["--model", "sonnet"], CompileWithDefaultModel("claude", "sonnet").Arguments);
+    }
+
+    [Fact]
+    public void Profile_model_wins_over_global_default_and_launch_wins_over_both()
+    {
+        var profile = new AgentProfile { Model = "opus" };
+        Assert.Equal(["--model", "opus"], CompileWithDefaultModel("claude", "sonnet", profile).Arguments);
+        var launch = new AgentLaunchOptions { Model = "haiku" };
+        Assert.Equal(["--model", "haiku"], CompileWithDefaultModel("claude", "sonnet", profile, launch).Arguments);
+    }
+
+    [Fact]
+    public void Blank_launch_model_explicitly_clears_the_global_default()
+    {
+        var launch = new AgentLaunchOptions { Model = "" };
+        Assert.Empty(CompileWithDefaultModel("claude", "sonnet", null, launch).Arguments);
+    }
+
+    private static AgentCommand CompileWithDefaultModel(string id, string defaultModel, AgentProfile? profile = null, AgentLaunchOptions? launch = null) =>
+        Compiler.Compile(new AgentCompileRequest(
+            Builtins.Get(id), profile ?? new AgentProfile(), launch, PermissionModes.Default, null, DefaultModel: defaultModel));
+
+    [Fact]
     public void Global_permission_applies_and_profile_overrides_it()
     {
         Assert.Equal(["--permission-mode", "plan"], Compile("claude", global: PermissionModes.Plan).Arguments);
