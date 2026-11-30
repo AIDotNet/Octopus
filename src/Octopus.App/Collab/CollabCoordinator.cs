@@ -2003,7 +2003,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 taskPayload["structured_result"] = StructuredResultJson(
                     t.Outcome,
-                    t.ResultSummary ?? "",
+                    t.ReportedSummary ?? t.ResultSummary ?? "",
                     t.Artifacts,
                     t.ModifiedFiles);
             }
@@ -2412,6 +2412,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var recordSummary = TruncateBody(string.IsNullOrWhiteSpace(summary) ? message : summary.Trim(), _policy.MaxReplyChars);
 
         string? recipientId = null;
+        string? settledRecipientId = null;
         int round;
         int maxHops;
         string threadTitle;
@@ -2450,6 +2451,9 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 {
                     settled.SettledExplicitly = true;
                     settledDeliveryId = settled.DeliveryId;
+                    // Only an explicitly named delivery carries its sender; an inferred settlement still answers the
+                    // participant who most recently wrote to this responder.
+                    if (!string.IsNullOrWhiteSpace(explicitDeliveryId)) settledRecipientId = settled.CallerItemId;
                     _ledger.RemoveActiveWakeupByDeliveryId(responderItemId, settled.DeliveryId);
                 }
             }
@@ -2466,7 +2470,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             round = thread.Hops;
             maxHops = thread.MaxHops;
             threadTitle = thread.Title;
-            recipientId = ResolveReplyRecipientLocked(thread, responderItemId);
+            recipientId = !string.IsNullOrWhiteSpace(settledRecipientId)
+                && !string.Equals(settledRecipientId, responderItemId, StringComparison.Ordinal)
+                && thread.ParticipantItemIds.Contains(settledRecipientId, StringComparer.Ordinal)
+                    ? settledRecipientId
+                    : ResolveReplyRecipientLocked(thread, responderItemId);
 
             messageId = _ledger.NextId("msg");
             _ledger.AppendMessage(thread, new CollabMessageRecord
@@ -2511,6 +2519,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     }
                     task.Outcome = recordOutcome;
                     task.ExitReason = exitReason;
+                    task.ReportedSummary = recordSummary;
                     task.ResultDeliveryId = settledDeliveryId;
                     task.Artifacts = [.. recordArtifacts];
                     task.ModifiedFiles = [.. recordModifiedFiles];
@@ -2526,6 +2535,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 var taskIds = matchingTasks.Select(m => m.TaskId).ToList();
                 callerActivelyAwaiting = _ledger.Waiters.Any(w =>
                     !w.IsCancelled && w.CallerItemId == recipientId && w.Matches(threadId, taskIds));
+                // An inline answer reaches the waiter just as a wakeup prompt does: stop showing the question as open.
+                if (callerActivelyAwaiting) MarkNeedsInputAnsweredLocked(threadId, recipientId);
             }
         }
         FlushReadyDeferredTurns();

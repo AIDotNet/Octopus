@@ -119,6 +119,8 @@ public sealed class CollabTaskRecord
     public CollabTaskStatus Status { get; set; } = CollabTaskStatus.Running;
     public string? LatestActivity { get; set; }
     public string? ResultSummary { get; set; }
+    /// <summary>The summary carried by the latest structured report; lifecycle status changes must not rewrite it.</summary>
+    public string? ReportedSummary { get; set; }
     /// <summary>The delegation delivery this task was created for; null when it reused an existing session.</summary>
     public string? DeliveryId { get; init; }
     /// <summary>The delivery of the latest explicit report, including follow-ups; null before any report.</summary>
