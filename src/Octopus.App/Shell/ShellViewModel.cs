@@ -19,7 +19,7 @@ using Octopus.Storage;
 namespace Octopus.App.Shell;
 
 /// <summary>The main window: sidebar state, the settings overlay, and the keyboard shortcuts.</summary>
-public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSubagentPanelRequested>, IRecipient<FocusSubagentRequested>, IRecipient<OpenBotSettingsRequested>
+public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSubagentPanelRequested>, IRecipient<FocusSubagentRequested>, IRecipient<OpenBotSettingsRequested>, IDisposable
 {
     public const double MinPanelWidth = 200;
     public const double MaxPanelWidth = 420;
@@ -149,6 +149,8 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         WeakReferenceMessenger.Default.Register<FocusSubagentRequested>(this);
         WeakReferenceMessenger.Default.Register<OpenBotSettingsRequested>(this);
     }
+
+    public void Dispose() => WeakReferenceMessenger.Default.UnregisterAll(this);
 
     public DeviceSwitcherViewModel DeviceSwitcher { get; }
     /// <summary>Top-bar account capsule, centered sign-in dialog, and account menu (Scheme B).</summary>
