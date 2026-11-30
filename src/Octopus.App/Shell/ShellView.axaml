@@ -8,6 +8,7 @@
              xmlns:bots="using:Octopus.App.Bots"
              xmlns:botGroups="using:Octopus.App.Bots.Groups"
              xmlns:launcher="using:Octopus.App.Launcher"
+             xmlns:runconfigs="using:Octopus.App.RunConfigs"
              xmlns:sidebar="using:Octopus.App.Sidebar"
              xmlns:workspace="using:Octopus.App.Workspace"
              xmlns:chrome="using:Octopus.App.Shell.Chrome"
@@ -118,6 +119,7 @@
                 <!-- Hidden while expanded; kept in layout during slides and shown once collapsed (ShellView.axaml.cs). -->
                 <StackPanel x:Name="CollapsedLead" Orientation="Horizontal" Height="{DynamicResource OctopusTopRowHeight}"
                             HorizontalAlignment="Left" VerticalAlignment="Top"
+                            Margin="{DynamicResource OctopusThemeCollapsedLeadMargin}"
                             IsVisible="False" Opacity="0" IsHitTestVisible="False">
                     <Border Width="{Binding LeftInset}" />
                     <Image Width="{DynamicResource OctopusLogoSize}" Height="{DynamicResource OctopusLogoSize}" Margin="10,0,0,0" Source="avares://Octopus/Assets/Icon/logo.png"
@@ -137,6 +139,13 @@
                             IsVisible="{Binding ShowWorkspaceToolbar}">
                     <!-- Plugin indicators (design/plugins/05-界面能力.md §7), e.g. the agents' usage. -->
                     <plugins:IndicatorStrip Margin="0,0,4,0" />
+                    <arc:Button x:Name="RunConfigsToolbarButton" Classes="icon" Variant="Ghost" VerticalAlignment="Center"
+                                IsVisible="{Binding ShowRunConfigsButton}"
+                                Click="OnRunConfigsToolbarClick"
+                                AutomationProperties.Name="{Binding RunConfigsButtonTip}"
+                                arc:Tooltip.Tip="{Binding RunConfigsButtonTip}" arc:Tooltip.Side="Bottom">
+                        <lucide:LucideIcon Kind="Play" Size="{DynamicResource OctopusTopIconSize}" />
+                    </arc:Button>
                     <arc:Button Classes="icon" Variant="Ghost" VerticalAlignment="Center"
                                 Command="{Binding SplitRightCommand}"
                                 AutomationProperties.Name="{l:AppLangResource SplitRight}"
@@ -268,7 +277,8 @@
         </Grid>
 
         <!-- Top right corner, always: the account capsule (Scheme B), the right panel switch, and caption buttons. -->
-        <StackPanel x:Name="TopRight" Orientation="Horizontal" Height="{DynamicResource OctopusTopRowHeight}" Spacing="4" Margin="0,0,6,0"
+        <StackPanel x:Name="TopRight" Orientation="Horizontal" Height="{DynamicResource OctopusTopRowHeight}" Spacing="4"
+                    Margin="{DynamicResource OctopusThemeTopRightMargin}"
                     HorizontalAlignment="Right" VerticalAlignment="Top">
             <Panel VerticalAlignment="Center">
             <Button x:Name="AccountCapsuleButton"
@@ -320,6 +330,10 @@
             <launcher:LauncherMenu x:Name="LauncherMenuView" DataContext="{Binding Launcher}" />
         </arc:Popover>
 
+        <arc:Popover x:Name="RunConfigsPopover" Placement="Bottom" Alignment="End">
+            <runconfigs:RunConfigsView x:Name="RunConfigsPopoverView" DataContext="{Binding RunConfigs}" />
+        </arc:Popover>
+
         <arc:Popover x:Name="DevicePopover" Placement="Right" Alignment="Start">
             <sidebar:DeviceSwitcherView x:Name="DeviceSwitcherMenuView" DataContext="{Binding DeviceSwitcher}" />
         </arc:Popover>
@@ -343,6 +357,12 @@
 
         <!-- The settings page covers the whole window. -->
         <Grid x:Name="Overlay" />
+
+        <!-- Global Quick Jump / Command Palette overlay (⌘P / ⌘⇧P). -->
+        <Panel IsVisible="{Binding QuickJump.IsOpen}">
+            <vm:QuickJumpOverlay x:Name="QuickJumpModal"
+                                 DataContext="{Binding QuickJump}" />
+        </Panel>
 
         <!-- A new version: found, downloading, ready (design/10-自动更新.md §10). Over the settings page too. -->
         <updates:UpdateCardView x:Name="UpdateCard" DataContext="{Binding UpdateCard}"

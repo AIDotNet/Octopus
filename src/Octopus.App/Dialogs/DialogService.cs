@@ -162,6 +162,33 @@ public sealed class DialogService(
         }
     }
 
+    public Task<AcpRegistryConflictResolution> AskAcpRegistryConflictAsync(
+        string agentName,
+        string candidateId,
+        string existingId,
+        string existingName) =>
+        OnUiAsync(async () =>
+        {
+            if (windows.Window is null)
+            {
+                return AcpRegistryConflictResolution.Cancel;
+            }
+            var body = new TextBlock
+            {
+                Text = Octopus.App.Settings.Agents.AgentsRegistryStrings.ConflictDescription(agentName, candidateId, existingId, existingName),
+                TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+            };
+            var result = await Dialog.ShowAsync(
+                windows.Window,
+                Octopus.App.Settings.Agents.AgentsRegistryStrings.ConflictTitle(agentName),
+                body,
+                "",
+                new DialogAction(Octopus.App.Settings.Agents.AgentsRegistryStrings.ConflictCancel, AcpRegistryConflictResolution.Cancel),
+                new DialogAction(Octopus.App.Settings.Agents.AgentsRegistryStrings.ConflictSaveAsNew, AcpRegistryConflictResolution.SaveAsNew, ButtonVariant.Secondary),
+                new DialogAction(Octopus.App.Settings.Agents.AgentsRegistryStrings.ConflictUpdateExisting, AcpRegistryConflictResolution.UpdateExisting, ButtonVariant.Primary));
+            return result is AcpRegistryConflictResolution choice ? choice : AcpRegistryConflictResolution.Cancel;
+        });
+
     public Task<SshHostDraft?> AskNewSshHostAsync() => AskSshHostAsync(null);
 
     public Task<SshHostDraft?> AskEditSshHostAsync(SshHost host) => AskSshHostAsync(host);

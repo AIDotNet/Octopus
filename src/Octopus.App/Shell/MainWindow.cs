@@ -214,13 +214,20 @@ public class MainWindow : ArcWindow
     private void OnKeyDown(object? sender, KeyEventArgs e)
     {
         _shell.StarPrompt.NotifyUserInput();
+        if (e.Key == Key.Escape && _shell.QuickJump.IsOpen)
+        {
+            _shell.QuickJump.Close();
+            _shell.Workspace.FocusActive();
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Escape && _shell.Account.IsSignInDialogOpen)
         {
             _shell.Account.CloseSignInDialogCommand.Execute(null);
             e.Handled = true;
             return;
         }
-        if (_keymap.Match(e) is { } command)
+        if (!_keymap.IsCaptureSuspended && _keymap.Match(e) is { } command)
         {
             e.Handled = true;
             _shell.Execute(command);

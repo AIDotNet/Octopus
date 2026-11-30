@@ -4,6 +4,7 @@ using Octopus.App.Composition;
 using Octopus.App.Explorer.Subagent;
 using Octopus.App.Launcher;
 using Octopus.App.Plugins;
+using Octopus.App.RunConfigs;
 using Octopus.App.Settings;
 using Octopus.App.Sidebar;
 using Octopus.App.Workspace;
@@ -33,6 +34,7 @@ public partial class ShellView : UserControl
         _right.Frame += OnRightFrame;
         _right.Arrived += OnRightArrived;
         AddHandler(LauncherRequest.RequestedEvent, OnLauncherRequested);
+        AddHandler(RunConfigsRequest.RequestedEvent, OnRunConfigsRequested);
         AddHandler(DeviceSwitcherRequest.RequestedEvent, OnDeviceSwitcherRequested);
         // A "+" in a tab strip names its group for the next new tab; the choice ends with the menu.
         LauncherPopover.Closed += (_, _) => _model?.Workspace.SetNewTabGroup(null);
@@ -41,6 +43,7 @@ public partial class ShellView : UserControl
         TopRight.SizeChanged += (_, _) => UpdateInsets();
         RightPanel.FileOpenRequested += (_, path) => _model?.OpenFileFromPanel(path);
         RightPanel.DiffRequested += (_, request) => _model?.OpenDiffFromPanel(request);
+        QuickJumpModal.CloseRequested += (_, _) => _model?.Workspace.FocusActive();
         UpdateInsets();
     }
 
@@ -54,6 +57,7 @@ public partial class ShellView : UserControl
             _model.PluginPanelOpenRequested -= OnPluginPanelOpenRequested;
             _model.SubagentOpenRequested -= OnSubagentOpenRequested;
             _model.Launcher.CloseRequested -= OnLauncherCloseRequested;
+            _model.RunConfigs?.CloseRequested -= OnRunConfigsCloseRequested;
             _model.DeviceSwitcher.CloseRequested -= OnDeviceSwitcherCloseRequested;
             _model.Account.MenuRequested -= OnAccountMenuRequested;
             _model.Account.MenuCloseRequested -= OnAccountMenuCloseRequested;
@@ -68,6 +72,7 @@ public partial class ShellView : UserControl
             _model.PluginPanelOpenRequested += OnPluginPanelOpenRequested;
             _model.SubagentOpenRequested += OnSubagentOpenRequested;
             _model.Launcher.CloseRequested += OnLauncherCloseRequested;
+            _model.RunConfigs?.CloseRequested += OnRunConfigsCloseRequested;
             _model.DeviceSwitcher.CloseRequested += OnDeviceSwitcherCloseRequested;
             _model.Account.MenuRequested += OnAccountMenuRequested;
             _model.Account.MenuCloseRequested += OnAccountMenuCloseRequested;
@@ -344,7 +349,8 @@ public partial class ShellView : UserControl
             _model?.CurrentProjectSshHost,
             _model?.CurrentProjectRemoteHost,
             _model?.CurrentProjectRootPath,
-            _model?.CurrentWorkspaceBranch);
+            _model?.CurrentWorkspaceBranch,
+            _model?.LastProjectSwitchDirection ?? 0);
 
     private void OnRightSplitterDragCompleted(object? sender, Avalonia.Input.VectorEventArgs e)
     {
@@ -401,6 +407,30 @@ public partial class ShellView : UserControl
     }
 
     private void OnLauncherCloseRequested(object? sender, EventArgs e) => LauncherPopover.Close();
+
+    private void OnRunConfigsToolbarClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        RunConfigsRequest.Raise(RunConfigsToolbarButton);
+        e.Handled = true;
+    }
+
+    private void OnRunConfigsRequested(object? sender, RunConfigsRequestedEventArgs e)
+    {
+        if (_model?.RunConfigs is null || _model.IsBotMode)
+        {
+            return;
+        }
+        _model.RunConfigs.Refresh(e.WorkspaceId);
+        var onRight = e.Anchor.TranslatePoint(default, this) is { } point && point.X > Bounds.Width / 2;
+        RunConfigsPopover.Alignment = onRight ? PopoverAlignment.End : PopoverAlignment.Start;
+        var top = e.Anchor.TranslatePoint(default, this)?.Y ?? 0;
+        var below = Bounds.Height - top - e.Anchor.Bounds.Height;
+        RunConfigsPopover.Placement = below < 360 && top > below ? PopoverPlacement.Top : PopoverPlacement.Bottom;
+        RunConfigsPopover.ShowAt(e.Anchor);
+        e.Handled = true;
+    }
+
+    private void OnRunConfigsCloseRequested(object? sender, EventArgs e) => RunConfigsPopover.Close();
 
     private void OnDeviceSwitcherRequested(object? sender, DeviceSwitcherRequestedEventArgs e)
     {

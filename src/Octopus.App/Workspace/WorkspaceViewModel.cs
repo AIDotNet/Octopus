@@ -27,6 +27,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
     private readonly Activity.IItemActivityService? _activity;
     private readonly IBotService? _bots;
     private readonly IBotGroupService? _botGroups;
+    private string? _lastLayoutSubjectId;
 
     public WorkspaceViewModel(
         IProjectService projects,
@@ -64,6 +65,12 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowDockLayout), nameof(ShowNoProjectEmpty), nameof(ShowNoBotEmpty))]
     public partial object? CurrentLayout { get; private set; }
+
+    /// <summary>
+    /// Direction of the most recent project/bot layout switch: <c>+1</c> moving down the rail, <c>-1</c> moving up,
+    /// or <c>0</c> when order cannot be determined (e.g. switching between Bot mode and Projects).
+    /// </summary>
+    public int LastLayoutSwitchDirection { get; private set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowDockLayout), nameof(ShowNoProjectEmpty), nameof(ShowNoBotEmpty))]
@@ -199,6 +206,8 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
                 foreach (var botController in _botControllers.Values) botController.SetActive(false);
                 HasProject = true;
                 IsGroupRoomActive = true;
+                LastLayoutSwitchDirection = 0;
+                _lastLayoutSubjectId = null;
                 CurrentLayout = null;
                 return;
             }
@@ -208,6 +217,8 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
             if (currentBot is null)
             {
                 foreach (var botController in _botControllers.Values) botController.SetActive(false);
+                LastLayoutSwitchDirection = 0;
+                _lastLayoutSubjectId = null;
                 CurrentLayout = null;
                 return;
             }
@@ -221,6 +232,15 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
                 if (!ReferenceEquals(botController, existingBot)) botController.SetActive(false);
             }
             var botChanged = !ReferenceEquals(CurrentLayout, existingBot.Layout);
+            var botSubjectId = "bot:" + currentBot.Id;
+            if (botChanged)
+            {
+                var prevBotId = _lastLayoutSubjectId is { } prev && prev.StartsWith("bot:", StringComparison.Ordinal) ? prev[4..] : null;
+                LastLayoutSwitchDirection = prevBotId is not null
+                    ? ProjectSwitchMotion.ResolveDirection(_bots.Bots.Select(b => b.Id).ToList(), prevBotId, currentBot.Id)
+                    : 0;
+            }
+            _lastLayoutSubjectId = botSubjectId;
             CurrentLayout = existingBot.Layout;
             existingBot.SetActive(true);
             if (botChanged)
@@ -238,6 +258,8 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         if (current is null)
         {
             foreach (var controller in _controllers.Values) controller.SetActive(false);
+            LastLayoutSwitchDirection = 0;
+            _lastLayoutSubjectId = null;
             CurrentLayout = null;
             return;
         }
@@ -251,6 +273,13 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
             if (!ReferenceEquals(controller, existing)) controller.SetActive(false);
         }
         var changed = !ReferenceEquals(CurrentLayout, existing.Layout);
+        var projectSubjectId = "project:" + current.Id;
+        if (changed)
+        {
+            var prevProjectId = _lastLayoutSubjectId is { } prev && prev.StartsWith("project:", StringComparison.Ordinal) ? prev[8..] : null;
+            LastLayoutSwitchDirection = ProjectSwitchMotion.ResolveDirection(_projects, prevProjectId, current.Id);
+        }
+        _lastLayoutSubjectId = projectSubjectId;
         CurrentLayout = existing.Layout;
         existing.SetActive(true);
         if (changed)

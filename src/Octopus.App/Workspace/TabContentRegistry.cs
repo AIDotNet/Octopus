@@ -322,7 +322,8 @@ public sealed class TabContentRegistry(
             services.GetService<Octopus.Platform.IAppPaths>(),
             services.GetService<ISessionTelemetryService>(),
             services.GetService<PluginMcpServer>(),
-            services.GetService<PluginAgentBridge>());
+            services.GetService<PluginAgentBridge>(),
+            services.GetService<ISessionStatsStore>());
         createdModel = vm;
         return new AgentGuiTabView { DataContext = vm };
     }

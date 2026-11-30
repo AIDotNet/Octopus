@@ -273,7 +273,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
                 };
             }
         }
-        else if (subscription.Event is "sessions.started" or "sessions.ended" or "sessions.turnStarted" or "sessions.turnFinished" or "sessions.toolCalled")
+        else if (subscription.Event is "sessions.started" or "sessions.ended" or "sessions.stateChanged" or "sessions.turnStarted" or "sessions.turnFinished" or "sessions.toolCalled")
         {
             if (!plugin.Grants.Has("agents.sessions.read"))
             {
@@ -295,6 +295,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
                 }
                 agents.SessionStarted += (_, p) => Broadcast("sessions.started", p);
                 agents.SessionEnded += (_, p) => Broadcast("sessions.ended", p);
+                agents.SessionStateChanged += (_, p) => Broadcast("sessions.stateChanged", p);
                 agents.TurnStarted += (_, p) => Broadcast("sessions.turnStarted", p);
                 agents.TurnFinished += (_, p) => Broadcast("sessions.turnFinished", p);
                 agents.ToolCalled += (_, p) => Broadcast("sessions.toolCalled", p);

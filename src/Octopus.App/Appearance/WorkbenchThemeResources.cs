@@ -66,6 +66,8 @@ public static class WorkbenchThemeResources
         var resources = app.Resources;
         var workbench = theme?.Workbench;
         var reduceTransparency = PluginThemes.IsReduceTransparencyEnabled;
+        var glass = theme?.Effects?.Glass;
+        var nativeBackdrop = PluginThemes.IsNativeGlassBackdropActive;
 
         foreach (var mapping in ColorMappings)
         {
@@ -78,6 +80,11 @@ public static class WorkbenchThemeResources
                 if (reduceTransparency && alpha > 0 && alpha < 0xD8 && IsSurfaceKey(mapping.WorkbenchKey))
                 {
                     alpha = 0xE6;
+                }
+                else if (glass is not null && !nativeBackdrop && alpha > 0 && IsGlassSurfaceKey(mapping.WorkbenchKey))
+                {
+                    var minimumOpacity = mapping.WorkbenchKey == "workspace.background" ? glass.WorkspaceOpacity : glass.TintOpacity;
+                    alpha = Math.Max(alpha, OpacityByte(minimumOpacity));
                 }
                 brush = new ImmutableSolidColorBrush(Color.FromArgb(alpha, tc.R, tc.G, tc.B));
             }
@@ -101,15 +108,23 @@ public static class WorkbenchThemeResources
         var margin = floatingIslands ? Math.Clamp(chrome?.IslandMargin ?? 8.0, 0.0, 16.0) : 0.0;
         var islandRadius = floatingIslands ? Math.Clamp(chrome?.IslandRadius ?? 16.0, 0.0, 24.0) : 0.0;
         var statusBarFloating = chrome?.StatusBarStyle == ThemeStatusBarStyle.Floating;
+        var topInset = floatingIslands && !OperatingSystem.IsMacOS() ? margin : 0.0;
+        var bottomInset = statusBarFloating ? Math.Max(2, margin * 0.5) : margin;
 
         resources["OctopusThemeSidebarIslandMargin"] = floatingIslands
-            ? new Thickness(margin, margin, 0, statusBarFloating ? Math.Max(2, margin * 0.5) : margin)
+            ? new Thickness(margin, topInset, 0, bottomInset)
             : new Thickness(0);
         resources["OctopusThemeWorkspaceIslandMargin"] = floatingIslands
-            ? new Thickness(margin, margin, margin, statusBarFloating ? Math.Max(2, margin * 0.5) : margin)
+            ? new Thickness(margin, topInset, margin, bottomInset)
             : new Thickness(0);
         resources["OctopusThemeRightIslandMargin"] = floatingIslands
-            ? new Thickness(0, margin, margin, statusBarFloating ? Math.Max(2, margin * 0.5) : margin)
+            ? new Thickness(0, topInset, margin, bottomInset)
+            : new Thickness(0);
+        resources["OctopusThemeTopRightMargin"] = floatingIslands
+            ? new Thickness(0, topInset, margin + 6, 0)
+            : new Thickness(0, 0, 6, 0);
+        resources["OctopusThemeCollapsedLeadMargin"] = floatingIslands
+            ? new Thickness(margin, topInset, 0, 0)
             : new Thickness(0);
 
         resources["OctopusThemeIslandCornerRadius"] = new CornerRadius(islandRadius);
@@ -135,7 +150,15 @@ public static class WorkbenchThemeResources
     }
 
     private static bool IsSurfaceKey(string key) =>
-        key is "sideBar.background" or "activityBar.background" or "panel.background" or "workspace.background" or "composer.background";
+        key is "sideBar.background" or "activityBar.background" or "panel.background" or "workspace.background" or "composer.background"
+            or "capsule.background" or "input.background" or "tooltip.background" or "settings.background" or "settings.sideBarBackground";
+
+    private static bool IsGlassSurfaceKey(string key) =>
+        key is "sideBar.background" or "activityBar.background" or "panel.background" or "workspace.background" or "composer.background"
+            or "settings.background" or "settings.sideBarBackground";
+
+    private static byte OpacityByte(double opacity) =>
+        (byte)Math.Round(Math.Clamp(opacity, 0.0, 1.0) * 255.0);
 
     private static IBrush ResolveArcBrush(Application app, ArcDesignTokenKind kind)
     {

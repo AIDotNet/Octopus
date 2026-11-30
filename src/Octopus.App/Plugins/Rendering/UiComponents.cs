@@ -60,6 +60,7 @@ internal static class UiComponents
         ["RelativeTime"] = new RelativeTimeComponent(),
         ["Stat"] = new StatComponent(),
         ["BarChart"] = new BarChartComponent(),
+        ["LineChart"] = new LineChartComponent(),
         ["Sparkline"] = new SparklineComponent(),
         ["JsonView"] = new JsonViewComponent(),
         ["Button"] = new ButtonComponent(icon: false),
@@ -695,9 +696,22 @@ internal sealed class ProgressComponent : IUiComponent
     public void Update(Control control, NodeState state, UiRenderer renderer)
     {
         var progress = (Progress)control;
-        progress.Value = Math.Clamp(Num(state.Props, "value") ?? 0, 0, 1);
+        var max = Num(state.Props, "max") ?? 1;
+        progress.Maximum = max > 0 ? max : 1;
+        progress.Value = Math.Clamp(Num(state.Props, "value") ?? 0, 0, progress.Maximum);
         progress.Label = Str(state.Props, "label");
         progress.IsValueVisible = Str(state.Props, "label") is not null;
+        if ((Str(state.Props, "level") ?? Str(state.Props, "tone")) is { } level)
+        {
+            var token = level switch
+            {
+                "danger" => ArcDesignTokenKind.Danger,
+                "warning" => ArcDesignTokenKind.Warning,
+                "success" => ArcDesignTokenKind.Success,
+                _ => (ArcDesignTokenKind?)null,
+            };
+            if (token is { } kind) UiRenderer.BindToken(state, progress, Progress.ForegroundProperty, kind);
+        }
         ApplyTrackHeight(progress, state.Props);
     }
 
@@ -914,14 +928,576 @@ internal sealed class StatComponent : IUiComponent
 
 internal sealed record ChartRow(string Category, double Value);
 
+internal enum MultiSeriesBarMode
+{
+    Stacked,
+    Grouped,
+}
+
+internal sealed record ChartSeriesEntry(string Name, IReadOnlyList<double> Values, Color Color, double Total);
+
+internal sealed record RenderedBarSegment(int CategoryIndex, int SeriesIndex, Rect Rect, Color Color, double Value);
+
+internal sealed class BarChartHost : Grid
+{
+    public BarChart SingleChart { get; }
+    public MultiSeriesBarChartView MultiChart { get; }
+
+    public BarChartHost(BarChart singleChart, MultiSeriesBarChartView multiChart)
+    {
+        SingleChart = singleChart;
+        MultiChart = multiChart;
+        Children.Add(singleChart);
+        Children.Add(multiChart);
+        multiChart.IsVisible = false;
+    }
+}
+
+internal sealed class MultiSeriesBarChartView : StackPanel
+{
+    private static readonly Color[] Palette =
+    [
+        Color.Parse("#3B82F6"), // Blue
+        Color.Parse("#10B981"), // Emerald
+        Color.Parse("#F59E0B"), // Amber
+        Color.Parse("#8B5CF6"), // Violet
+        Color.Parse("#EC4899"), // Pink
+        Color.Parse("#06B6D4"), // Cyan
+        Color.Parse("#F97316"), // Orange
+        Color.Parse("#6366F1"), // Indigo
+    ];
+
+    private readonly TextBlock _headlineText = new() { FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _periodText = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly WrapPanel _legendPanel = new() { Orientation = Orientation.Horizontal, ItemSpacing = 8, LineSpacing = 4 };
+    private readonly MultiSeriesBarPlot _plot = new();
+    private readonly HashSet<int> _hiddenSeries = [];
+    private readonly List<ChartSeriesEntry> _series = [];
+    private List<string> _categories = [];
+    private bool _compact = true;
+    private string _unit = "";
+    private string _averageLabel = "Daily average";
+    private string _valueLabel = "Selected";
+    private string _period = "";
+
+    public MultiSeriesBarChartView()
+    {
+        Spacing = 8;
+        var header = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            ColumnSpacing = 8,
+            Children = { _headlineText, _periodText },
+        };
+        Grid.SetColumn(_headlineText, 0);
+        Grid.SetColumn(_periodText, 1);
+
+        Children.Add(header);
+        Children.Add(_legendPanel);
+        Children.Add(_plot);
+
+        _plot.HoveredCategoryChanged += OnHoveredCategoryChanged;
+    }
+
+    public IReadOnlyList<ChartSeriesEntry> Series => _series;
+    public IReadOnlyList<string> Categories => _categories;
+    public IReadOnlySet<int> HiddenSeries => _hiddenSeries;
+    public MultiSeriesBarMode Mode => _plot.Mode;
+    public MultiSeriesBarPlot Plot => _plot;
+    public WrapPanel LegendPanel => _legendPanel;
+
+    internal static Color PaletteColor(int index) => Palette[index % Palette.Length];
+
+    public void BindTokens(NodeState state)
+    {
+        UiRenderer.BindToken(state, _headlineText, TextBlock.ForegroundProperty, ArcDesignTokenKind.Foreground);
+        UiRenderer.BindToken(state, _headlineText, TextBlock.FontSizeProperty, ArcDesignTokenKind.TypeSM);
+        UiRenderer.BindToken(state, _periodText, TextBlock.ForegroundProperty, ArcDesignTokenKind.TextMuted);
+        UiRenderer.BindToken(state, _periodText, TextBlock.FontSizeProperty, ArcDesignTokenKind.TypeXS);
+        _plot.BindTokens(state);
+    }
+
+    public void Apply(
+        NodeState state,
+        IReadOnlyList<string> categories,
+        IReadOnlyList<JsonObject> seriesNodes,
+        MultiSeriesBarMode mode,
+        double plotHeight,
+        bool showAverage,
+        bool showLegend,
+        bool compact,
+        string unit,
+        string averageLabel,
+        string valueLabel,
+        string period)
+    {
+        _categories = [.. categories];
+        _compact = compact;
+        _unit = unit;
+        _averageLabel = averageLabel;
+        _valueLabel = valueLabel;
+        _period = period;
+
+        _series.Clear();
+        for (var sIdx = 0; sIdx < seriesNodes.Count; sIdx++)
+        {
+            var obj = seriesNodes[sIdx];
+            var name = UiProps.Str(obj, "name") ?? $"Series {sIdx + 1}";
+            var rawVals = UiProps.Arr(obj, "values") ?? [];
+            var vals = new double[categories.Count];
+            double total = 0;
+            for (var i = 0; i < categories.Count; i++)
+            {
+                var d = i < rawVals.Count && rawVals[i] is JsonValue n && n.TryGetValue<double>(out var v) && double.IsFinite(v)
+                    ? Math.Max(0, v)
+                    : 0d;
+                vals[i] = d;
+                total += d;
+            }
+            var colorStr = UiProps.Str(obj, "color");
+            var color = colorStr is not null && Color.TryParse(colorStr, out var parsed)
+                ? parsed
+                : PaletteColor(sIdx);
+            _series.Add(new ChartSeriesEntry(name, vals, color, total));
+        }
+
+        _hiddenSeries.RemoveWhere(idx => idx < 0 || idx >= _series.Count);
+
+        _legendPanel.IsVisible = showLegend && _series.Count > 0;
+        RebuildLegend(state);
+
+        _plot.UpdateData(_categories, _series, _hiddenSeries, mode, plotHeight, showAverage, compact, unit);
+        _periodText.Text = _period;
+        UpdateHeadline(-1);
+    }
+
+    public void ToggleSeries(int seriesIndex)
+    {
+        if (seriesIndex < 0 || seriesIndex >= _series.Count) return;
+        if (!_hiddenSeries.Remove(seriesIndex) && _hiddenSeries.Count < _series.Count - 1)
+        {
+            // Keep at least one series visible so the plot never collapses completely.
+            _hiddenSeries.Add(seriesIndex);
+        }
+        UpdateLegendVisuals();
+        _plot.UpdateHiddenSeries(_hiddenSeries);
+        UpdateHeadline(_plot.HoveredCategoryIndex);
+    }
+
+    private void RebuildLegend(NodeState state)
+    {
+        _legendPanel.Children.Clear();
+        for (var i = 0; i < _series.Count; i++)
+        {
+            var idx = i;
+            var entry = _series[i];
+            var swatch = new Border
+            {
+                Width = 9,
+                Height = 9,
+                CornerRadius = new CornerRadius(2),
+                Background = new SolidColorBrush(entry.Color),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            var text = new TextBlock
+            {
+                Text = $"{entry.Name} ({FormatValue(entry.Total)})",
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            UiRenderer.BindToken(state, text, TextBlock.FontSizeProperty, ArcDesignTokenKind.TypeXS);
+            UiRenderer.BindToken(state, text, TextBlock.ForegroundProperty, ArcDesignTokenKind.TextSecondary);
+
+            var row = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                Children = { swatch, text },
+            };
+            var pill = new TKCode.Arc.Button
+            {
+                Variant = ButtonVariant.Ghost,
+                Size = ControlSize.Small,
+                Padding = new Thickness(6, 2),
+                Content = row,
+                Tag = idx,
+            };
+            pill.Click += (_, _) => ToggleSeries(idx);
+            _legendPanel.Children.Add(pill);
+        }
+        UpdateLegendVisuals();
+    }
+
+    private void UpdateLegendVisuals()
+    {
+        for (var i = 0; i < _legendPanel.Children.Count; i++)
+        {
+            if (_legendPanel.Children[i] is Control c)
+            {
+                c.Opacity = _hiddenSeries.Contains(i) ? 0.38 : 1.0;
+            }
+        }
+    }
+
+    private void OnHoveredCategoryChanged(int categoryIndex) => UpdateHeadline(categoryIndex);
+
+    private void UpdateHeadline(int categoryIndex)
+    {
+        if (_categories.Count == 0 || _series.Count == 0)
+        {
+            _headlineText.Text = "";
+            return;
+        }
+
+        if (categoryIndex >= 0 && categoryIndex < _categories.Count)
+        {
+            double dayTotal = 0;
+            for (var s = 0; s < _series.Count; s++)
+            {
+                if (_hiddenSeries.Contains(s)) continue;
+                dayTotal += _series[s].Values[categoryIndex];
+            }
+            _headlineText.Text = $"{_valueLabel} ({_categories[categoryIndex]}): {FormatWithUnit(dayTotal)}";
+            return;
+        }
+
+        double total = 0;
+        for (var s = 0; s < _series.Count; s++)
+        {
+            if (_hiddenSeries.Contains(s)) continue;
+            total += _series[s].Total;
+        }
+        var avg = _categories.Count > 0 ? total / _categories.Count : 0;
+        _headlineText.Text = $"{_averageLabel}: {FormatWithUnit(avg)}";
+    }
+
+    private string FormatValue(double value) => _compact
+        ? BarChartComponent.Compact(value)
+        : value.ToString("0.##", CultureInfo.CurrentCulture);
+
+    private string FormatWithUnit(double value) =>
+        string.IsNullOrWhiteSpace(_unit) ? FormatValue(value) : $"{FormatValue(value)} {_unit}";
+}
+
+internal sealed class MultiSeriesBarPlot : Control
+{
+    private const double GutterWidth = 52;
+    private const double AxisHeight = 22;
+    private const double TopPadding = 6;
+
+    private IReadOnlyList<string> _categories = [];
+    private IReadOnlyList<ChartSeriesEntry> _series = [];
+    private HashSet<int> _hiddenSeries = [];
+    private double _plotHeight = 200;
+    private bool _showAverage;
+    private bool _compact = true;
+    private string _unit = "";
+    private int _hoveredCategory = -1;
+    private IBrush? _gridBrush;
+    private IBrush? _axisBrush;
+    private IBrush? _hoverBgBrush;
+    private readonly List<RenderedBarSegment> _renderedSegments = [];
+
+    public MultiSeriesBarPlot()
+    {
+        ClipToBounds = true;
+    }
+
+    public MultiSeriesBarMode Mode { get; private set; } = MultiSeriesBarMode.Stacked;
+    public int HoveredCategoryIndex => _hoveredCategory;
+    public IReadOnlyList<RenderedBarSegment> RenderedSegments => _renderedSegments;
+    public event Action<int>? HoveredCategoryChanged;
+
+    public void BindTokens(NodeState state)
+    {
+        _gridBrush = new SolidColorBrush(Color.FromArgb(36, 128, 128, 128));
+        _axisBrush = new SolidColorBrush(Color.FromArgb(180, 128, 128, 128));
+        _hoverBgBrush = new SolidColorBrush(Color.FromArgb(20, 128, 128, 128));
+        _ = state;
+    }
+
+    public void UpdateData(
+        IReadOnlyList<string> categories,
+        IReadOnlyList<ChartSeriesEntry> series,
+        IReadOnlySet<int> hiddenSeries,
+        MultiSeriesBarMode mode,
+        double plotHeight,
+        bool showAverage,
+        bool compact,
+        string unit)
+    {
+        _categories = categories;
+        _series = series;
+        _hiddenSeries = new HashSet<int>(hiddenSeries);
+        Mode = mode;
+        _plotHeight = plotHeight;
+        _showAverage = showAverage;
+        _compact = compact;
+        _unit = unit;
+        _hoveredCategory = -1;
+        RebuildSegments(Bounds.Size);
+        InvalidateMeasure();
+        InvalidateVisual();
+    }
+
+    public void UpdateHiddenSeries(IReadOnlySet<int> hiddenSeries)
+    {
+        _hiddenSeries = new HashSet<int>(hiddenSeries);
+        RebuildSegments(Bounds.Size);
+        InvalidateVisual();
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        var w = double.IsInfinity(availableSize.Width) ? 500 : availableSize.Width;
+        return new Size(w, _plotHeight + AxisHeight + TopPadding);
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        RebuildSegments(finalSize);
+        return base.ArrangeOverride(finalSize);
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        var pos = e.GetPosition(this);
+        var plotW = Math.Max(1, Bounds.Width - GutterWidth);
+        if (_categories.Count == 0 || pos.X < 0 || pos.X > plotW || pos.Y < 0 || pos.Y > Bounds.Height - AxisHeight)
+        {
+            SetHovered(-1);
+            return;
+        }
+        var idx = Math.Clamp((int)(pos.X / (plotW / _categories.Count)), 0, _categories.Count - 1);
+        SetHovered(idx);
+    }
+
+    protected override void OnPointerExited(PointerEventArgs e)
+    {
+        base.OnPointerExited(e);
+        SetHovered(-1);
+    }
+
+    private void SetHovered(int index)
+    {
+        if (_hoveredCategory == index) return;
+        _hoveredCategory = index;
+        if (index >= 0 && index < _categories.Count)
+        {
+            var lines = new List<string>(_series.Count + 2) { _categories[index] };
+            double total = 0;
+            for (var s = 0; s < _series.Count; s++)
+            {
+                if (_hiddenSeries.Contains(s)) continue;
+                var val = _series[s].Values[index];
+                total += val;
+                var formatted = _compact ? BarChartComponent.Compact(val) : val.ToString("0.##", CultureInfo.CurrentCulture);
+                lines.Add($"{_series[s].Name}: {formatted}{(string.IsNullOrWhiteSpace(_unit) ? "" : $" {_unit}")}");
+            }
+            if (_series.Count(s => true) - _hiddenSeries.Count > 1)
+            {
+                var formattedTotal = _compact ? BarChartComponent.Compact(total) : total.ToString("0.##", CultureInfo.CurrentCulture);
+                lines.Add($"Total: {formattedTotal}{(string.IsNullOrWhiteSpace(_unit) ? "" : $" {_unit}")}");
+            }
+            ToolTip.SetTip(this, string.Join("\n", lines));
+        }
+        else
+        {
+            ToolTip.SetTip(this, null);
+        }
+        HoveredCategoryChanged?.Invoke(index);
+        InvalidateVisual();
+    }
+
+    private (double MaxVal, double[] Ticks, double Average) ComputeScale()
+    {
+        double max = 0;
+        double sum = 0;
+        for (var i = 0; i < _categories.Count; i++)
+        {
+            double catSum = 0;
+            for (var s = 0; s < _series.Count; s++)
+            {
+                if (_hiddenSeries.Contains(s)) continue;
+                var v = _series[s].Values[i];
+                catSum += v;
+                if (Mode == MultiSeriesBarMode.Grouped && v > max) max = v;
+            }
+            sum += catSum;
+            if (Mode == MultiSeriesBarMode.Stacked && catSum > max) max = catSum;
+        }
+        var avg = _categories.Count > 0 ? sum / _categories.Count : 0;
+        var (tickMax, ticks) = ComputeNiceTicks(max > 0 ? max : 1, 4);
+        return (Math.Max(tickMax, max > 0 ? max : 1), ticks, avg);
+    }
+
+    private static (double Max, double[] Values) ComputeNiceTicks(double max, int maxRows)
+    {
+        if (max <= 0 || !double.IsFinite(max)) return (1, [0, 0.5, 1]);
+        var rawStep = max / Math.Max(1, maxRows);
+        var exp = Math.Pow(10, Math.Floor(Math.Log10(rawStep)));
+        var frac = rawStep / exp;
+        var niceFrac = frac <= 1 ? 1 : frac <= 2 ? 2 : frac <= 3 ? 3 : frac <= 5 ? 5 : 10;
+        var step = niceFrac * exp;
+        var count = (int)Math.Ceiling(max / step);
+        var values = new double[count + 1];
+        for (var i = 0; i <= count; i++) values[i] = i * step;
+        return (values[^1], values);
+    }
+
+    private void RebuildSegments(Size size)
+    {
+        _renderedSegments.Clear();
+        if (_categories.Count == 0 || _series.Count == 0) return;
+
+        var width = size.Width > 1 ? size.Width : 500;
+        var height = size.Height > 1 ? size.Height : _plotHeight + AxisHeight + TopPadding;
+        var plotW = Math.Max(10, width - GutterWidth);
+        var plotH = Math.Max(10, height - AxisHeight - TopPadding);
+
+        var (maxVal, _, _) = ComputeScale();
+        var visibleSeries = new List<int>(_series.Count);
+        for (var s = 0; s < _series.Count; s++)
+        {
+            if (!_hiddenSeries.Contains(s)) visibleSeries.Add(s);
+        }
+        if (visibleSeries.Count == 0) return;
+
+        var slotW = plotW / _categories.Count;
+        var barW = Math.Min(28, Math.Max(2, slotW * 0.62));
+
+        for (var c = 0; c < _categories.Count; c++)
+        {
+            var slotX = c * slotW;
+            if (Mode == MultiSeriesBarMode.Stacked)
+            {
+                var x = slotX + (slotW - barW) / 2.0;
+                var bottomY = TopPadding + plotH;
+                for (var idx = 0; idx < visibleSeries.Count; idx++)
+                {
+                    var s = visibleSeries[idx];
+                    var val = _series[s].Values[c];
+                    if (val <= 0) continue;
+                    var segH = (val / maxVal) * plotH;
+                    var topY = bottomY - segH;
+                    _renderedSegments.Add(new RenderedBarSegment(c, s, new Rect(x, topY, barW, Math.Max(1, segH)), _series[s].Color, val));
+                    bottomY = topY;
+                }
+            }
+            else
+            {
+                var groupW = Math.Min(slotW * 0.78, visibleSeries.Count * 18.0);
+                var subW = Math.Max(2, (groupW - Math.Max(0, visibleSeries.Count - 1) * 2.0) / visibleSeries.Count);
+                var startX = slotX + (slotW - (subW * visibleSeries.Count + Math.Max(0, visibleSeries.Count - 1) * 2.0)) / 2.0;
+                for (var idx = 0; idx < visibleSeries.Count; idx++)
+                {
+                    var s = visibleSeries[idx];
+                    var val = _series[s].Values[c];
+                    if (val <= 0) continue;
+                    var segH = (val / maxVal) * plotH;
+                    var x = startX + idx * (subW + 2.0);
+                    var topY = TopPadding + plotH - segH;
+                    _renderedSegments.Add(new RenderedBarSegment(c, s, new Rect(x, topY, subW, Math.Max(1, segH)), _series[s].Color, val));
+                }
+            }
+        }
+    }
+
+    public override void Render(DrawingContext context)
+    {
+        base.Render(context);
+        if (_categories.Count == 0 || _series.Count == 0) return;
+
+        var size = Bounds.Size;
+        if (_renderedSegments.Count == 0) RebuildSegments(size);
+
+        var plotW = Math.Max(10, size.Width - GutterWidth);
+        var plotH = Math.Max(10, size.Height - AxisHeight - TopPadding);
+        var gridBrush = _gridBrush ?? Brushes.Gray;
+        var axisBrush = _axisBrush ?? Brushes.Gray;
+        var gridPen = new Pen(gridBrush, 1);
+
+        var (maxVal, ticks, avg) = ComputeScale();
+
+        // Hover slot highlight
+        if (_hoveredCategory >= 0 && _hoveredCategory < _categories.Count)
+        {
+            var slotW = plotW / _categories.Count;
+            context.FillRectangle(_hoverBgBrush ?? Brushes.Transparent, new Rect(_hoveredCategory * slotW, TopPadding, slotW, plotH));
+        }
+
+        // Horizontal gridlines & Y-axis ticks
+        var typeface = Typeface.Default;
+        foreach (var tick in ticks)
+        {
+            var y = TopPadding + plotH - (tick / maxVal) * plotH;
+            context.DrawLine(gridPen, new Point(0, y), new Point(plotW, y));
+            var formattedTick = new FormattedText(
+                BarChartComponent.Compact(tick),
+                CultureInfo.CurrentCulture,
+                FlowDirection.LeftToRight,
+                typeface,
+                10.5,
+                axisBrush);
+            context.DrawText(formattedTick, new Point(plotW + 6, Math.Max(0, y - formattedTick.Height / 2)));
+        }
+
+        // Optional average reference line
+        if (_showAverage && avg > 0)
+        {
+            var avgY = TopPadding + plotH - (avg / maxVal) * plotH;
+            var dashPen = new Pen(axisBrush, 1, new DashStyle([3, 3], 0));
+            context.DrawLine(dashPen, new Point(0, avgY), new Point(plotW, avgY));
+        }
+
+        // Colored bar segments
+        var brushCache = new Dictionary<Color, IBrush>();
+        for (var i = 0; i < _renderedSegments.Count; i++)
+        {
+            var seg = _renderedSegments[i];
+            if (!brushCache.TryGetValue(seg.Color, out var brush))
+            {
+                brush = new SolidColorBrush(seg.Color);
+                brushCache[seg.Color] = brush;
+            }
+            var radius = seg.Rect.Width >= 6 && seg.Rect.Height >= 4 ? 2.0 : 0.0;
+            context.DrawRectangle(brush, null, seg.Rect, radius, radius);
+        }
+
+        // Decimated X-axis category labels
+        var slotWidth = plotW / _categories.Count;
+        var maxLabels = Math.Max(2, (int)(plotW / 52));
+        var step = Math.Max(1, (int)Math.Ceiling((double)_categories.Count / maxLabels));
+        for (var c = 0; c < _categories.Count; c++)
+        {
+            if (c != 0 && c != _categories.Count - 1 && c % step != 0) continue;
+            var ft = new FormattedText(
+                _categories[c],
+                CultureInfo.CurrentCulture,
+                FlowDirection.LeftToRight,
+                typeface,
+                10.5,
+                axisBrush);
+            var cx = c * slotWidth + slotWidth / 2.0 - ft.Width / 2.0;
+            cx = Math.Clamp(cx, 0, Math.Max(0, plotW - ft.Width));
+            context.DrawText(ft, new Point(cx, TopPadding + plotH + 4));
+        }
+    }
+}
+
 internal sealed class BarChartComponent : IUiComponent
 {
-    public Control Create(NodeState state, UiRenderer renderer) => new BarChart
+    public Control Create(NodeState state, UiRenderer renderer)
     {
-        XSelector = r => ((ChartRow)r).Category,
-        YSelector = r => ((ChartRow)r).Value,
-        TickFormatter = Compact,
-    }.Also(UiLayout.OwnLineHeight);
+        var single = new BarChart
+        {
+            XSelector = r => ((ChartRow)r).Category,
+            YSelector = r => ((ChartRow)r).Value,
+            TickFormatter = Compact,
+        }.Also(UiLayout.OwnLineHeight);
+        var multi = new MultiSeriesBarChartView().Also(UiLayout.OwnLineHeight);
+        return new BarChartHost(single, multi).Also(UiLayout.OwnLineHeight);
+    }
 
     private static readonly Func<ChartValueContext, string> CompactValue = context => Compact(context.Value);
 
@@ -937,25 +1513,103 @@ internal sealed class BarChartComponent : IUiComponent
 
     public void Update(Control control, NodeState state, UiRenderer renderer)
     {
-        var chart = (BarChart)control;
+        var host = (BarChartHost)control;
         var categories = (Arr(state.Props, "categories") ?? []).Select(c => c?.GetValue<string>() ?? "").ToList();
         var series = (Arr(state.Props, "series") ?? []).OfType<JsonObject>().ToList();
-        // Arc's bar chart shows one measure (design 05 §4 notes it): several series are added up per category.
-        var totals = categories.Select((c, i) => new ChartRow(c, series.Sum(s => Arr(s, "values") is { } v && i < v.Count && v[i] is JsonValue n && n.TryGetValue<double>(out var d) ? d : 0))).ToList();
-        // Only a real change: a new list (or a new formatter below) restarts the headline's rolling digits.
-        if (chart.ItemsSource is not List<ChartRow> current || !current.SequenceEqual(totals)) chart.ItemsSource = totals;
-        // plotHeight, not height: the layout property "height" sizes the whole control (headline and axis included).
+        var modeStr = Str(state.Props, "mode");
+        var stackedProp = Bool(state.Props, "stacked");
+        var useMulti = series.Count > 1 || modeStr is "stacked" or "grouped" || stackedProp.HasValue;
+
+        if (!useMulti)
+        {
+            host.MultiChart.IsVisible = false;
+            host.SingleChart.IsVisible = true;
+            var chart = host.SingleChart;
+            var totals = categories.Select((c, i) => new ChartRow(c, series.Sum(s => Arr(s, "values") is { } v && i < v.Count && v[i] is JsonValue n && n.TryGetValue<double>(out var d) ? d : 0))).ToList();
+            if (chart.ItemsSource is not List<ChartRow> current || !current.SequenceEqual(totals)) chart.ItemsSource = totals;
+            if (Num(state.Props, "plotHeight") is { } h) chart.PlotHeight = Math.Clamp(h, 60, 1200);
+            chart.Label = Str(state.Props, "label") ?? "";
+            chart.ShowAverage = Bool(state.Props, "showAverage") ?? false;
+            var formatter = Bool(state.Props, "compact") == true ? CompactValue : null;
+            if (!ReferenceEquals(chart.ValueFormatter, formatter)) chart.ValueFormatter = formatter!;
+            if (Str(state.Props, "averageLabel") is { } averageLabel) chart.AverageLabel = averageLabel;
+            if (Str(state.Props, "unit") is { } unit) chart.Unit = unit;
+            if (Str(state.Props, "valueLabel") is { } valueLabel) chart.ValueLabel = valueLabel;
+            chart.Period = Str(state.Props, "period") ?? "";
+            return;
+        }
+
+        host.SingleChart.IsVisible = false;
+        host.MultiChart.IsVisible = true;
+        host.MultiChart.BindTokens(state);
+
+        var mode = modeStr == "grouped" || stackedProp == false
+            ? MultiSeriesBarMode.Grouped
+            : MultiSeriesBarMode.Stacked;
+        var plotHeight = Num(state.Props, "plotHeight") is { } ph ? Math.Clamp(ph, 60, 1200) : 200;
+        var showAverage = Bool(state.Props, "showAverage") ?? false;
+        var showLegend = Bool(state.Props, "showLegend") ?? series.Count > 1;
+        var compact = Bool(state.Props, "compact") ?? true;
+        var multiUnit = Str(state.Props, "unit") ?? "";
+        var avgLbl = Str(state.Props, "averageLabel") ?? "Daily average";
+        var valLbl = Str(state.Props, "valueLabel") ?? "Selected";
+        var period = Str(state.Props, "period") ?? "";
+
+        host.MultiChart.Apply(state, categories, series, mode, plotHeight, showAverage, showLegend, compact, multiUnit, avgLbl, valLbl, period);
+    }
+}
+
+internal sealed class LineChartComponent : IUiComponent
+{
+    private static readonly Func<ChartValueContext, string> CompactValue = context => BarChartComponent.Compact(context.Value);
+
+    public Control Create(NodeState state, UiRenderer renderer) => new LineChart
+    {
+        XSelector = c => (string)c,
+        TickFormatter = BarChartComponent.Compact,
+    }.Also(UiLayout.OwnLineHeight);
+
+    public void Update(Control control, NodeState state, UiRenderer renderer)
+    {
+        var chart = (LineChart)control;
+        var categories = (Arr(state.Props, "categories") ?? []).Select(c => (object)(c?.GetValue<string>() ?? "")).ToList();
+        var seriesNodes = (Arr(state.Props, "series") ?? []).OfType<JsonObject>().ToList();
+
+        if (chart.ItemsSource is not List<object> current || !current.SequenceEqual(categories))
+        {
+            chart.ItemsSource = categories;
+        }
+
+        chart.Series.Clear();
+        for (var i = 0; i < seriesNodes.Count; i++)
+        {
+            var s = seriesNodes[i];
+            var name = Str(s, "name") ?? $"Series {i + 1}";
+            var key = Str(s, "key") ?? name;
+            var vals = (Arr(s, "values") ?? [])
+                .Select(v => v is JsonValue n && n.TryGetValue<double>(out var d) && double.IsFinite(d) ? d : 0d)
+                .ToList();
+            var cs = new ChartSeries
+            {
+                Key = key,
+                Name = name,
+                Values = vals,
+                IsDashed = Bool(s, "dashed") ?? false,
+            };
+            if (Str(s, "color") is { } colorStr && Color.TryParse(colorStr, out var c))
+            {
+                cs.Color = c;
+            }
+            chart.Series.Add(cs);
+        }
+
         if (Num(state.Props, "plotHeight") is { } h) chart.PlotHeight = Math.Clamp(h, 60, 1200);
         chart.Label = Str(state.Props, "label") ?? "";
-        // The large average readout only when asked: in a card it competes with the card's own title.
-        chart.ShowAverage = Bool(state.Props, "showAverage") ?? false;
-        // compact: the headline and the hovered value read 1.01M instead of 1,010,000.
+        if (Str(state.Props, "unit") is { } unit) chart.Unit = unit;
+        chart.ShowGrid = Bool(state.Props, "showGrid") ?? true;
+        if (Bool(state.Props, "showLegend") is { } showLegend) chart.ShowLegend = showLegend;
         var formatter = Bool(state.Props, "compact") == true ? CompactValue : null;
         if (!ReferenceEquals(chart.ValueFormatter, formatter)) chart.ValueFormatter = formatter!;
-        if (Str(state.Props, "averageLabel") is { } averageLabel) chart.AverageLabel = averageLabel;
-        if (Str(state.Props, "unit") is { } unit) chart.Unit = unit;
-        if (Str(state.Props, "valueLabel") is { } valueLabel) chart.ValueLabel = valueLabel;
-        chart.Period = Str(state.Props, "period") ?? "";
     }
 }
 

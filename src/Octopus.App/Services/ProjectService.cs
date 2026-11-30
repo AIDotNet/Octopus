@@ -1,11 +1,12 @@
 using Octopus.App.Common;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using Octopus.Platform;
 using Octopus.Storage;
 
 namespace Octopus.App.Services;
 
-public sealed class ProjectService(IProjectStore store, PathComparer paths, ISettingsStore? settings = null) : IProjectService
+public sealed class ProjectService(IProjectStore store, PathComparer paths, ISettingsStore? settings = null, ISecretStore? secrets = null) : IProjectService
 {
     /// <summary>Project colors are data: new projects take them in turn.</summary>
     public static readonly string[] Palette =
@@ -226,6 +227,16 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         foreach (var item in project.Items)
         {
             _restored.Remove(item.Id);
+        }
+        if (secrets?.IsAvailable == true && project.RunConfigurations.Count > 0)
+        {
+            foreach (var config in project.RunConfigurations)
+            {
+                foreach (var key in config.SecretEnvKeys)
+                {
+                    _ = secrets.DeleteAsync(RunConfigSecrets.SecretServiceName, RunConfigSecrets.SecretName(project.Id, config.Id, key));
+                }
+            }
         }
         Raise(ProjectChangeKind.Projects, project);
         if (wasCurrent)
@@ -471,6 +482,42 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         if (project.Tunnels.RemoveAll(t => t.Id == tunnelId) > 0)
         {
             Raise(ProjectChangeKind.Tunnels, project);
+        }
+    }
+
+    public ProjectRunConfiguration AddRunConfiguration(Project project, ProjectRunConfiguration configuration)
+    {
+        var copy = configuration.Clone();
+        if (string.IsNullOrWhiteSpace(copy.Id))
+        {
+            copy.Id = Guid.NewGuid().ToString("N");
+        }
+        var existingIndex = project.RunConfigurations.FindIndex(c => string.Equals(c.Id, copy.Id, StringComparison.Ordinal));
+        if (existingIndex >= 0)
+        {
+            project.RunConfigurations[existingIndex] = copy;
+        }
+        else
+        {
+            project.RunConfigurations.Add(copy);
+        }
+        Raise(ProjectChangeKind.RunConfigurations, project);
+        return copy;
+    }
+
+    public void UpdateRunConfiguration(Project project, ProjectRunConfiguration configuration)
+    {
+        var index = project.RunConfigurations.FindIndex(c => string.Equals(c.Id, configuration.Id, StringComparison.Ordinal));
+        if (index < 0) return;
+        project.RunConfigurations[index] = configuration.Clone();
+        Raise(ProjectChangeKind.RunConfigurations, project);
+    }
+
+    public void RemoveRunConfiguration(Project project, string configId)
+    {
+        if (project.RunConfigurations.RemoveAll(c => string.Equals(c.Id, configId, StringComparison.Ordinal)) > 0)
+        {
+            Raise(ProjectChangeKind.RunConfigurations, project);
         }
     }
 
@@ -1043,6 +1090,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             Items = items,
             Workspaces = [.. project.Workspaces],
             Tunnels = [.. project.Tunnels],
+            RunConfigurations = [.. project.RunConfigurations.Select(c => c.Clone())],
             AgentAccounts = new Dictionary<string, string>(project.AgentAccounts, StringComparer.Ordinal),
             AgentBackends = new Dictionary<string, string>(project.AgentBackends, StringComparer.Ordinal),
             Sandbox = project.Sandbox,
