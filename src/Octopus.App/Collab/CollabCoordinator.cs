@@ -230,6 +230,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     {
         Delivered,
         DeliveredViaAwait,
+        /// <summary>Recorded here; the origin follows this turn through its mirror and there is no local recipient to wake.</summary>
+        AwaitingMirror,
         Failed,
         Skipped,
     }
@@ -2179,6 +2181,144 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         });
     }
 
+    /// <summary>
+    /// True when this thread was initiated by a session on this computer (or already has a local task). Its report is
+    /// recorded by the local ledger and must never be duplicated into a synthetic <c>remote:</c> task.
+    /// </summary>
+    private bool IsLocallyOwnedThreadLocked(CollabThreadRecord thread, string responderItemId)
+    {
+        if (!string.IsNullOrWhiteSpace(thread.InitiatorItemId)
+            && !thread.InitiatorItemId.StartsWith("remote:", StringComparison.Ordinal)
+            && !string.Equals(thread.InitiatorItemId, "user", StringComparison.Ordinal))
+        {
+            return true;
+        }
+        foreach (var task in _ledger.Tasks.Values)
+        {
+            if (string.Equals(task.ThreadId, thread.ThreadId, StringComparison.Ordinal)
+                && string.Equals(task.TargetItemId, responderItemId, StringComparison.Ordinal)
+                && !task.CallerItemId.StartsWith("remote:", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool CanReopenHostRemoteTask(CollabTaskRecord task, string? deliveryId) =>
+        (string.IsNullOrWhiteSpace(deliveryId)
+            || !string.Equals(task.ResultDeliveryId, deliveryId, StringComparison.Ordinal))
+        && task.Status == CollabTaskStatus.Completed;
+
+    /// <summary>
+    /// Gives a host GUI turn whose parent lives on another computer a local thread/task to report against. Only the
+    /// active turn's exact thread and delivery may be adopted; a locally owned thread, conflicting delivery, or closed
+    /// final delivery is never adopted or reopened.
+    /// </summary>
+    private void EnsureRemoteThreadForActiveTurn(string responderItemId, string threadId, string? requestedDeliveryId)
+    {
+        var item = _index.FindItem(responderItemId);
+        if (item is null) return;
+        var bridge = _sessions.Find(responderItemId);
+        if (bridge?.ActiveCollabTurn is not { HasIdentity: true } active) return;
+        if (!string.Equals(active.ThreadId, threadId, StringComparison.Ordinal)) return;
+        var deliveryId = !string.IsNullOrWhiteSpace(active.DeliveryId) ? active.DeliveryId : requestedDeliveryId;
+        if (!string.IsNullOrWhiteSpace(requestedDeliveryId)
+            && !string.IsNullOrWhiteSpace(active.DeliveryId)
+            && !string.Equals(requestedDeliveryId, active.DeliveryId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var callerLabel = active.CallerLabel;
+        var callerId = !string.IsNullOrWhiteSpace(callerLabel)
+            ? "remote:" + (string.IsNullOrWhiteSpace(active.CallerDevice) ? "unknown" : active.CallerDevice) + ":" + callerLabel
+            : "remote:thread:" + threadId;
+        lock (_ledger.Gate)
+        {
+            if (_ledger.Threads.TryGetValue(threadId, out var existingThread))
+            {
+                if (IsLocallyOwnedThreadLocked(existingThread, responderItemId)) return;
+                if (!string.IsNullOrWhiteSpace(deliveryId) && HasFinalReportForDelivery(existingThread, deliveryId))
+                {
+                    return;
+                }
+            }
+            else
+            {
+                _ledger.Add(new CollabThreadRecord
+                {
+                    ThreadId = threadId,
+                    Title = $"{item.DisplayTitle} · remote delegate",
+                    InitiatorItemId = callerId,
+                    ParticipantItemIds = [callerId, responderItemId],
+                    Hops = 1,
+                    MaxHops = _policy.DefaultMaxHops,
+                    Messages = [],
+                });
+            }
+
+            var task = _ledger.Tasks.Values.FirstOrDefault(t =>
+                string.Equals(t.ThreadId, threadId, StringComparison.Ordinal)
+                && string.Equals(t.TargetItemId, responderItemId, StringComparison.Ordinal));
+            if (task is null)
+            {
+                var taskId = !string.IsNullOrWhiteSpace(active.TaskId) && !_ledger.Tasks.ContainsKey(active.TaskId)
+                    ? active.TaskId
+                    : _ledger.NextId("task");
+                task = new CollabTaskRecord
+                {
+                    TaskId = taskId,
+                    CallerItemId = callerId,
+                    TargetItemId = responderItemId,
+                    TargetAgentId = item.AgentId ?? "terminal",
+                    Title = $"{item.DisplayTitle} · remote delegate",
+                    Goal = "A delegated turn from another computer.",
+                    Isolation = CollabIsolationMode.Shared,
+                    ThreadId = threadId,
+                    DeliveryId = deliveryId,
+                    Status = CollabTaskStatus.Running,
+                    LatestActivity = "Remote delegator awaits this turn's report",
+                };
+                _ledger.Add(task);
+            }
+            else if (task.IsFinished)
+            {
+                if (!CanReopenHostRemoteTask(task, deliveryId))
+                {
+                    return;
+                }
+                _ledger.SetTaskStatus(task, CollabTaskStatus.Running, "Remote follow-up", result: null);
+            }
+
+            var alreadyPending = _ledger.Pending.TryGetValue(responderItemId, out var pending)
+                && pending.Any(p => !p.SettledExplicitly
+                    && string.Equals(p.ThreadId, threadId, StringComparison.Ordinal)
+                    && (deliveryId is null || string.Equals(p.DeliveryId, deliveryId, StringComparison.Ordinal)));
+            var alreadyAnchoredOnOpenTurn = !string.IsNullOrWhiteSpace(deliveryId)
+                && (string.Equals(task.ResultDeliveryId, deliveryId, StringComparison.Ordinal)
+                    || _ledger.FindSettledPendingByDelivery(responderItemId, threadId, deliveryId) is not null);
+            if (!alreadyPending && !alreadyAnchoredOnOpenTurn)
+            {
+                var expectation = new PendingExpectation(
+                    task.CallerItemId,
+                    task.TaskId,
+                    threadId,
+                    DateTimeOffset.UtcNow,
+                    deliveryId: deliveryId)
+                {
+                    Accepted = true,
+                    AcceptedSeq = _ledger.RecordAcceptedDelivery(responderItemId, threadId),
+                    AcceptedThreadRevision = _ledger.GetThreadTurnRevision(threadId),
+                };
+                _ledger.EnqueuePending(responderItemId, expectation);
+            }
+            if (!string.IsNullOrWhiteSpace(deliveryId)) _ledger.SetTaskOwnerDelivery(task.TaskId, deliveryId);
+            _ledger.Touch(task);
+            if (_ledger.Threads.TryGetValue(threadId, out var thread)) _ledger.Touch(thread);
+        }
+    }
+
     public async Task<JsonObject> ReplyThreadAsync(string callerItemId, CollabReplyRequest request, CancellationToken ct)
     {
         var threadId = request.ThreadId;
@@ -2221,6 +2361,26 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         if (referenceError is not null) return ToolError(referenceError);
         var artifacts = ExactStructuredReferences(request.Artifacts);
         var modifiedFiles = ExactStructuredReferences(request.ModifiedFiles);
+        var pureConversation = request.DeliveryId is null
+            && string.IsNullOrWhiteSpace(request.Status)
+            && string.IsNullOrWhiteSpace(request.Outcome)
+            && string.IsNullOrWhiteSpace(request.Summary)
+            && request.Artifacts.Count == 0
+            && request.ModifiedFiles.Count == 0;
+
+        if (!pureConversation)
+        {
+            if (!string.IsNullOrWhiteSpace(request.DeliveryId)
+                && _sessions.Find(callerItemId)?.ActiveCollabTurn is { HasIdentity: true } activeTurn
+                && string.Equals(activeTurn.ThreadId, threadId, StringComparison.Ordinal)
+                && !string.IsNullOrWhiteSpace(activeTurn.DeliveryId)
+                && !string.Equals(request.DeliveryId, activeTurn.DeliveryId, StringComparison.Ordinal))
+            {
+                return ToolError(
+                    $"delivery_id '{request.DeliveryId}' is not the active turn; the admitted delivery is '{activeTurn.DeliveryId}'.");
+            }
+            EnsureRemoteThreadForActiveTurn(callerItemId, threadId, request.DeliveryId);
+        }
 
         var pureConversation = request.DeliveryId is null
             && string.IsNullOrWhiteSpace(request.Status)
@@ -2264,13 +2424,35 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             return ToolError(result.Error ?? "Failed to reply to thread.");
         }
 
-        var deliveryState = result.DeliveryOutcome switch
-        {
-            ReplyDeliveryOutcome.Delivered => "delivered",
-            ReplyDeliveryOutcome.DeliveredViaAwait => "delivered_via_await",
-            ReplyDeliveryOutcome.Failed => "failed",
-            _ => "skipped",
-        };
+        // The local ledger records this reply; the same typed result rides the running turn so a remote mirror can
+        // settle its own task with the identical delivery id and references.
+        var publishedDeliveryId = result.BoundDeliveryId ?? request.DeliveryId;
+        var publication = pureConversation || string.IsNullOrWhiteSpace(publishedDeliveryId)
+            ? CollabReportPublication.NotAttempted
+            : _sessions.Find(callerItemId)?.ReportStructuredResult(
+                new CollabTurnRef(threadId, null, publishedDeliveryId),
+                new AcpStructuredResultMessage
+                {
+                    Outcome = result.Outcome,
+                    Summary = result.Summary,
+                    Artifacts = result.Artifacts.Count > 0 ? [.. result.Artifacts] : null,
+                    ModifiedFiles = result.ModifiedFiles.Count > 0 ? [.. result.ModifiedFiles] : null,
+                    DeliveryId = publishedDeliveryId,
+                    ExitReason = result.ExitReason,
+                }) ?? CollabReportPublication.NotAttempted;
+
+        var foreignHostReport = result.RecipientItemId?.StartsWith("remote:", StringComparison.Ordinal) == true;
+        var mirrorPublished = publication == CollabReportPublication.Published;
+        var deliveryState = foreignHostReport
+            ? (mirrorPublished ? "awaiting_mirror" : "failed")
+            : result.DeliveryOutcome switch
+            {
+                ReplyDeliveryOutcome.Delivered => "delivered",
+                ReplyDeliveryOutcome.DeliveredViaAwait => "delivered_via_await",
+                ReplyDeliveryOutcome.AwaitingMirror => "awaiting_mirror",
+                ReplyDeliveryOutcome.Failed => "failed",
+                _ => "skipped",
+            };
         var delivered = result.DeliveryOutcome is ReplyDeliveryOutcome.Delivered or ReplyDeliveryOutcome.DeliveredViaAwait;
         var payload = new JsonObject
         {
@@ -2291,7 +2473,25 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             ["exit_reason"] = result.ExitReason,
             ["structured_result"] = StructuredResultJson(result.Outcome, result.Summary, result.Artifacts, result.ModifiedFiles),
         };
-        if (result.DeliveryOutcome == ReplyDeliveryOutcome.Failed)
+        if (foreignHostReport)
+        {
+            payload["recipient_id"] = result.RecipientItemId;
+            payload["local_publication"] = mirrorPublished ? "accepted" : "not_published";
+            if (mirrorPublished)
+            {
+                payload["note"] = "Reply recorded; the originating computer receives it through its mirrored turn. No remote acknowledgment is implied.";
+            }
+            else
+            {
+                payload["delivery_error"] = publication == CollabReportPublication.TurnClosed
+                    ? "mirror_turn_closed"
+                    : "mirror_not_published";
+                payload["note"] = publication == CollabReportPublication.TurnClosed
+                    ? "Reply recorded in the host ledger, but its GUI turn had already ended; nothing was published to the originating computer. No remote acknowledgment is implied."
+                    : "Reply recorded in the host ledger, but no live GUI turn accepted it for publication; nothing was published to the originating computer. No remote acknowledgment is implied.";
+            }
+        }
+        else if (result.DeliveryOutcome == ReplyDeliveryOutcome.Failed)
         {
             payload["recipient_id"] = result.RecipientItemId;
             payload["delivery_error"] = result.DeliveryError ?? "Wakeup prompt could not be delivered to the recipient session.";
@@ -4183,7 +4383,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         string? deliveryError = null;
         if (recipientId is not null && dispatch)
         {
-            if (callerActivelyAwaiting)
+            if (recipientId.StartsWith("remote:", StringComparison.Ordinal))
+            {
+                deliveryOutcome = ReplyDeliveryOutcome.AwaitingMirror;
+            }
+            else if (callerActivelyAwaiting)
             {
                 deliveryOutcome = ReplyDeliveryOutcome.DeliveredViaAwait;
             }

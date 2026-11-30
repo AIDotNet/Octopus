@@ -9,11 +9,11 @@ public sealed class ReplyThreadTool : ICollabTool
 
     public string Description =>
         "Reply explicitly to an active cross-session collaboration thread. Records the reply ('recorded': true) and reports wakeup delivery separately in 'delivery' "
-        + "('delivered', 'delivered_via_await', 'failed', 'ambiguous', or 'skipped'). 'delivered' means the recipient accepted a wakeup prompt; 'delivered_via_await' means it was already "
-        + "blocked in await_events and received the reply inline; 'failed' means no wakeup prompt could be accepted; 'ambiguous' means the wakeup was recorded as in flight but its "
-        + "outcome was never confirmed and it was not resent; 'skipped' means no wakeup was attempted or policy disabled it. 'delivered_to' names the recipient whenever the reply "
-        + "reached it, through an accepted wakeup prompt or an active await_events waiter; otherwise 'recipient_session_id' (when applicable), 'delivery_error' (on failure), and "
-        + "'note' report status (do not resend a duplicate). With 'idempotency_key' the report is written to the ledger before it is acknowledged; retrying the same key from the "
+        + "('delivered', 'delivered_via_await', 'awaiting_mirror', 'failed', 'ambiguous', or 'skipped'). 'delivered' means the recipient accepted a wakeup prompt; 'delivered_via_await' means it was already "
+        + "blocked in await_events and received the reply inline; 'awaiting_mirror' means this host recorded the report for a parent on another computer and that computer reads it through the mirrored turn (no remote acknowledgment is implied); "
+        + "'failed' means no wakeup prompt could be accepted; 'ambiguous' means the wakeup was recorded as in flight but its outcome was never confirmed and it was not resent; "
+        + "'skipped' means no wakeup was attempted or policy disabled it. 'delivered_to' names the recipient whenever the reply reached it, through an accepted wakeup prompt or an active await_events waiter; otherwise "
+        + "'recipient_session_id' (when applicable), 'delivery_error' (on failure), and 'note' report status (do not resend a duplicate). With 'idempotency_key' the report is written to the ledger before it is acknowledged; retrying the same key from the "
         + "same session returns the original 'event_id' with 'deduplicated': true and never appends a second message or sends a second wakeup. "
         + "Also returns the typed result: 'outcome' (agreed|continue|blocked|needs_input), 'summary', 'artifacts', 'modified_files', 'exit_reason', 'reply_id', "
         + "the settled 'delivery_id', and 'structured_result'. An explicit 'delivery_id' must name an open delivery on this thread. "
