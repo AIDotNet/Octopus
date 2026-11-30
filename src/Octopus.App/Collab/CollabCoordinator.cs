@@ -5765,7 +5765,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             {
                 if (_ledger.Approvals.Any(kv => kv.Key.Child == itemId && !kv.Value.IsResolved)) return "waiting_approval";
             }
-            return gui.IsBusy ? "working" : (gui.IsConnected ? "idle" : "disconnected");
+            return gui.IsBusy && (!gui.TracksActiveTurn || gui.HasActiveTurn) ? "working" : (gui.IsConnected ? "idle" : "disconnected");
         }
         return (_activity?.Of(itemId) ?? ItemActivity.Idle) switch
         {
