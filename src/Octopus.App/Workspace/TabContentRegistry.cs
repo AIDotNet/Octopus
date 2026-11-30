@@ -211,9 +211,11 @@ public sealed class TabContentRegistry(
             : null;
         var isSandboxed = sandboxes?.IsSandboxed(project, workspace) == true;
         var canUseSandboxGui = isSandboxed && sandboxes is not null && sandboxes.SupportsAcpStdio(project, workspace);
+        var sandboxAllowsGui = !isSandboxed || canUseSandboxGui;
         var effectiveFactory = isSandboxed && sandboxes is not null
             ? new SandboxTerminalConnectionFactory(sandboxes, project, workspace)
             : factory;
+        var agentDefinition = item.AgentId is null ? null : services.GetService<IAgentCatalog>()?.Find(item.AgentId);
         var control = item.Kind switch
         {
             ProjectItemKind.File => new FileTabView { DataContext = new FileTabViewModel(item, files, settings, dialogs: dialogs) },
@@ -224,7 +226,7 @@ public sealed class TabContentRegistry(
                 TryCreateRemoteAgentGui(project, item)
                 ?? new TerminalTabView { DataContext = new TerminalTabViewModel(project, item, launcher, remote.TerminalFactory(project, item), settings) { IsMirror = true } },
             // Local or Docker/Podman sandboxed ACP-capable agent opened in GUI surface: structured Style A conversation view.
-            ProjectItemKind.Agent when (!isSandboxed || canUseSandboxGui)
+            _ when AgentTabSurface.Resolve(project, item, agentDefinition, sandboxAllowsGui) == AgentSurface.Gui
                 && TryCreateAgentGui(project, item, workspace, canUseSandboxGui ? sandboxes : null, out createdAgentModel) is { } guiTab => guiTab,
             _ => new TerminalTabView
             {
@@ -317,7 +319,10 @@ public sealed class TabContentRegistry(
             services.GetService<IWorkspaceFileIndex>(),
             services.GetService<Octopus.Agents.Providers.IAgentBackendResolver>(),
             services.GetService<Octopus.Agents.Memory.IProjectMemoryService>(),
-            services.GetService<Octopus.Platform.IAppPaths>());
+            services.GetService<Octopus.Platform.IAppPaths>(),
+            services.GetService<ISessionTelemetryService>(),
+            services.GetService<PluginMcpServer>(),
+            services.GetService<PluginAgentBridge>());
         createdModel = vm;
         return new AgentGuiTabView { DataContext = vm };
     }
@@ -574,6 +579,27 @@ public sealed class TabContentRegistry(
         return (await Task.WhenAll(checks)).Any(unsaved => unsaved);
     }
 
+    public IReadOnlySet<string> GetUnsavedFilePaths()
+    {
+        var paths = new HashSet<string>(PathGlob.PlatformIgnoresCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        lock (_gate)
+        {
+            foreach (var entry in _controls.Values)
+            {
+                switch (entry.Control)
+                {
+                    case FileTabView { Model: { HasUnsavedChanges: true, Path.Length: > 0 } model }:
+                        paths.Add(model.Path);
+                        break;
+                    case DiffTabView { Model: { HasUnsavedChanges: true } model }:
+                        paths.Add(model.Request.FullPath);
+                        break;
+                }
+            }
+        }
+        return paths;
+    }
+
     private Func<Task> CreateCapturedReleaseLocked(string itemId, Func<Task> body)
     {
         TaskCompletionSource? completion = null;
@@ -681,6 +707,7 @@ public sealed class TabContentRegistry(
     private sealed class DetachedAgent(AgentGuiTabViewModel model) : ITabContent
     {
         public Task<bool> HasRunningChildAsync() => model.HasRunningChildAsync();
+        public Task<bool> HasLiveSessionAsync() => Task.FromResult(model.HasLiveSession);
         public Task CloseAsync() => model.CloseAsync();
         public Task RestartAsync() => model.RestartAsync();
         public void FocusContent() { }

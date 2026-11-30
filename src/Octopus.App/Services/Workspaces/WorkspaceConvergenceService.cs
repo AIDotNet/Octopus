@@ -47,11 +47,20 @@ public sealed record ConvergencePreflightReport(
     int TargetUncommittedCount,
     bool TargetHasActiveOperation,
     IReadOnlyList<string> WorktreesToRemove,
+    /// <summary>Branches that will actually be deleted — unmerged tips are excluded unless the request opted in to force-deletion.</summary>
     IReadOnlyList<string> BranchesToDelete,
     string? BlockingReason,
-    IReadOnlyList<string> Warnings)
+    IReadOnlyList<string> Warnings,
+    /// <summary>Branches scheduled for deletion whose tip is not merged into <see cref="TargetBranch"/>; kept unless the caller opts in to force-deletion.</summary>
+    IReadOnlyList<string>? UnmergedBranches = null,
+    /// <summary>Whether the evaluated request opted in to force-deleting unmerged branches.</summary>
+    bool ForceDeleteUnmergedBranches = false)
 {
     public bool CanProceed => string.IsNullOrEmpty(BlockingReason);
+
+    /// <summary>Unmerged branches whose worktree will be removed but which the run will keep on disk.</summary>
+    public IReadOnlyList<string> BranchesToPreserve =>
+        ForceDeleteUnmergedBranches ? [] : (UnmergedBranches ?? []);
 }
 
 public sealed record ConvergenceRequest(
@@ -63,7 +72,9 @@ public sealed record ConvergenceRequest(
     IReadOnlyList<string> DiscardWorkspaceIds,
     bool RemoveMergedWorkspaces = false,
     string? IntegrationBranchName = null,
-    IReadOnlyDictionary<string, IReadOnlyList<string>>? SelectedFilesByWorkspace = null);
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? SelectedFilesByWorkspace = null,
+    /// <summary>Explicit opt-in to force-delete branches that contain commits not merged into the target branch. Never set silently.</summary>
+    bool ForceDeleteUnmergedBranches = false);
 
 public sealed record ConvergenceResult(
     bool Succeeded,
@@ -74,7 +85,13 @@ public sealed record ConvergenceResult(
     IReadOnlyList<string> RemovedWorkspaces,
     string? CreatedBranch,
     string Summary,
-    string? Error = null);
+    string? Error = null,
+    /// <summary>Branch name → tip hash for every branch actually deleted, so deletion can be recovered with <c>git branch name hash</c>.</summary>
+    IReadOnlyDictionary<string, string>? DeletedBranchTips = null,
+    /// <summary>Branches whose worktree was removed but which were kept because they still hold commits the target does not contain (or deletion failed).</summary>
+    IReadOnlyList<string>? PreservedBranches = null,
+    /// <summary>The branch the main checkout sits on after the run, so callers can show it instead of assuming.</summary>
+    string? CurrentBranch = null);
 
 /// <summary>
 /// Inspects all parallel worktrees in a project, runs convergence pre-flight checks, executes multi-branch
@@ -178,10 +195,29 @@ public sealed class WorkspaceConvergenceService(
         var uncommitted = status?.Changes.Count ?? 0;
         var clean = uncommitted == 0 && !opState.IsActive;
 
+        var workspaceById = request.Project.Workspaces.ToDictionary(w => w.Id, StringComparer.Ordinal);
+
+        // Every participating worktree's own mid-operation state must block: the project root can look idle
+        // while a kept worktree sits mid-rebase (detached HEAD, partially replayed commits).
+        var busyWorktrees = new List<string>();
+        foreach (var id in request.KeepWorkspaceIds.Concat(request.DiscardWorkspaceIds))
+        {
+            if (!workspaceById.TryGetValue(id, out var ws) || string.IsNullOrWhiteSpace(ws.Path) || !Directory.Exists(ws.Path)) continue;
+            var wsOp = await git.GetOperationStateAsync(ws.Path, cancellationToken).ConfigureAwait(false);
+            if (wsOp.IsActive)
+            {
+                busyWorktrees.Add($"{ws.Branch} ({DescribeOperation(wsOp)})");
+            }
+        }
+
         string? blocking = null;
         if (request.KeepWorkspaceIds.Count == 0 && request.DiscardWorkspaceIds.Count == 0)
         {
             blocking = "Select at least one worktree to Keep or Discard before converging.";
+        }
+        else if (busyWorktrees.Count > 0)
+        {
+            blocking = $"Worktree(s) with a git operation in progress: {string.Join(", ", busyWorktrees)}. Finish or abort it there before converging.";
         }
         else if (request.KeepWorkspaceIds.Count > 0 && opState.IsActive)
         {
@@ -214,7 +250,7 @@ public sealed class WorkspaceConvergenceService(
 
         var worktreesToRemove = new List<string>();
         var branchesToDelete = new List<string>();
-        var workspaceById = request.Project.Workspaces.ToDictionary(w => w.Id, StringComparer.Ordinal);
+        var unmergedBranches = new List<string>();
 
         foreach (var keepId in request.KeepWorkspaceIds)
         {
@@ -239,7 +275,52 @@ public sealed class WorkspaceConvergenceService(
             if (!workspaceById.TryGetValue(discardId, out var ws)) continue;
             worktreesToRemove.Add(ws.Path);
             branchesToDelete.Add(ws.Branch);
+
+            if (Directory.Exists(ws.Path))
+            {
+                var wsStatus = await git.GetStatusAsync(ws.Path, cancellationToken).ConfigureAwait(false);
+                if (wsStatus is { Changes.Count: > 0 })
+                {
+                    warnings.Add($"Discarded worktree '{ws.Branch}' has {wsStatus.Changes.Count} uncommitted file(s) that will be lost.");
+                }
+            }
         }
+
+        // Flag every branch scheduled for deletion that still carries commits the target does not contain.
+        // Cherry-pick kept branches never merge their history in, so they need the same check.
+        var unmergedCandidates = new List<ProjectWorkspace>();
+        foreach (var discardId in request.DiscardWorkspaceIds)
+        {
+            if (workspaceById.TryGetValue(discardId, out var ws)) unmergedCandidates.Add(ws);
+        }
+        if (request.RemoveMergedWorkspaces && request.Strategy == ConvergenceStrategy.CherryPickFiles)
+        {
+            foreach (var keepId in request.KeepWorkspaceIds)
+            {
+                if (workspaceById.TryGetValue(keepId, out var ws)) unmergedCandidates.Add(ws);
+            }
+        }
+        foreach (var ws in unmergedCandidates)
+        {
+            var ahead = await UnmergedCommitCountAsync(request.Project.Path, targetBranch, ws.Branch, cancellationToken).ConfigureAwait(false);
+            if (ahead is not 0 && !unmergedBranches.Contains(ws.Branch, StringComparer.Ordinal))
+            {
+                unmergedBranches.Add(ws.Branch);
+            }
+        }
+
+        foreach (var branch in unmergedBranches)
+        {
+            warnings.Add(request.ForceDeleteUnmergedBranches
+                ? $"Branch '{branch}' has commits not merged into '{targetBranch}' and will be force-deleted."
+                : $"Branch '{branch}' has commits not merged into '{targetBranch}'; its worktree will be removed but the branch kept. Enable force-delete to remove it.");
+        }
+
+        // The delete list must reflect what will actually happen: unmerged branches are preserved unless
+        // the caller opted in to force-deletion — showing them as deleted would mislead the UI.
+        var effectiveDelete = request.ForceDeleteUnmergedBranches
+            ? branchesToDelete
+            : branchesToDelete.Where(b => !unmergedBranches.Contains(b, StringComparer.Ordinal)).ToList();
 
         return new ConvergencePreflightReport(
             targetBranch,
@@ -247,9 +328,11 @@ public sealed class WorkspaceConvergenceService(
             uncommitted,
             opState.IsActive,
             worktreesToRemove,
-            branchesToDelete,
+            effectiveDelete,
             blocking,
-            warnings);
+            warnings,
+            unmergedBranches,
+            request.ForceDeleteUnmergedBranches);
     }
 
     public async Task<ConvergenceResult> ExecuteAsync(ConvergenceRequest request, CancellationToken cancellationToken = default)
@@ -276,10 +359,15 @@ public sealed class WorkspaceConvergenceService(
         var removedWorkspaces = new List<string>();
         string? createdBranch = null;
 
+        ConvergenceResult? failure = null;
+        string? branchNote = null;
+
         if (keptWorkspaces.Count > 0)
         {
             var currentStatus = await git.GetStatusAsync(request.Project.Path, cancellationToken).ConfigureAwait(false);
-            if (!string.Equals(currentStatus?.Branch, preflight.TargetBranch, StringComparison.Ordinal))
+            var originalBranch = currentStatus?.Branch;
+            var switched = false;
+            if (!string.Equals(originalBranch, preflight.TargetBranch, StringComparison.Ordinal))
             {
                 var sw = await git.SwitchBranchAsync(request.Project.Path, preflight.TargetBranch, isRemote: false, cancellationToken).ConfigureAwait(false);
                 if (!sw.Succeeded)
@@ -287,8 +375,142 @@ public sealed class WorkspaceConvergenceService(
                     var err = sw.Error ?? $"Failed to switch to target branch '{preflight.TargetBranch}'.";
                     return new ConvergenceResult(false, false, null, [], mergedBranches, removedWorkspaces, createdBranch, err, err);
                 }
+                switched = true;
             }
 
+            try
+            {
+                failure = await RunKeptWorkspacesAsync();
+            }
+            catch
+            {
+                // Best effort on the exception path too: don't leave the checkout on the target branch.
+                if (switched && originalBranch is not null)
+                {
+                    try { await git.SwitchBranchAsync(request.Project.Path, originalBranch, isRemote: false, CancellationToken.None).ConfigureAwait(false); }
+                    catch { }
+                }
+                throw;
+            }
+
+            // A failed run must not silently leave the checkout on the target branch. When an operation is
+            // in progress in the main checkout itself (e.g. a merge conflict resolved in place) the checkout
+            // stays and the result says so; a conflict confined to a worktree still lets us switch back.
+            if (failure is not null && switched)
+            {
+                var rootOp = failure.HasConflicts
+                    ? await git.GetOperationStateAsync(request.Project.Path, cancellationToken).ConfigureAwait(false)
+                    : GitOperationState.Idle;
+                if (rootOp.IsActive)
+                {
+                    branchNote = $"The repository stays on '{preflight.TargetBranch}' with the {DescribeOperation(rootOp)} in progress; resolve or abort it there, then switch back to '{originalBranch}'.";
+                }
+                else if (originalBranch is null)
+                {
+                    branchNote = $"The repository stays on '{preflight.TargetBranch}' (the previous HEAD was detached and cannot be restored by name).";
+                }
+                else
+                {
+                    var back = await git.SwitchBranchAsync(request.Project.Path, originalBranch, isRemote: false, cancellationToken).ConfigureAwait(false);
+                    branchNote = back.Succeeded
+                        ? $"The repository was switched back to '{originalBranch}'."
+                        : $"Could not switch back to '{originalBranch}' ({back.Error ?? "checkout failed"}); the repository stays on '{preflight.TargetBranch}'.";
+                }
+            }
+        }
+
+        if (failure is not null)
+        {
+            var failSummary = branchNote is null ? failure.Summary : $"{failure.Summary} {branchNote}";
+            var failError = (failure.Error, branchNote) switch
+            {
+                (null, null) => null,
+                (null, { } note) => note,
+                ({ } e, null) => e,
+                ({ } e, { } note) => $"{e} {note}",
+            };
+            return failure with { Summary = failSummary, Error = failError, CurrentBranch = await CurrentBranchAsync() };
+        }
+
+        // Cleanup discarded worktrees (and merged ones when explicitly confirmed). A branch is deleted with
+        // -d only when its tip is already in the target branch; -D requires the explicit
+        // ForceDeleteUnmergedBranches opt-in — otherwise the branch is preserved, never silently destroyed.
+        var toRemove = new List<ProjectWorkspace>(discardedWorkspaces);
+        if (request.RemoveMergedWorkspaces)
+        {
+            foreach (var ws in keptWorkspaces)
+            {
+                if (mergedBranches.Contains(ws.Branch, StringComparer.Ordinal))
+                {
+                    toRemove.Add(ws);
+                }
+            }
+        }
+
+        var preservedBranches = new List<string>();
+        var deletedBranches = new List<string>();
+        var deletedBranchTips = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        foreach (var ws in toRemove)
+        {
+            var ahead = await UnmergedCommitCountAsync(request.Project.Path, preflight.TargetBranch, ws.Branch, cancellationToken).ConfigureAwait(false);
+            var deleteBranch = ahead is 0 || (ahead > 0 && request.ForceDeleteUnmergedBranches);
+            var tip = deleteBranch ? await BranchTipAsync(request.Project, ws, cancellationToken) : null;
+
+            var rm = await workspaces.RemoveWorkspaceAsync(
+                request.Project,
+                ws,
+                force: true,
+                deleteBranch: deleteBranch,
+                forceDeleteBranch: ahead > 0 && request.ForceDeleteUnmergedBranches,
+                cancellationToken).ConfigureAwait(false);
+            if (!rm.Succeeded) continue;
+            removedWorkspaces.Add(ws.Branch);
+            if (rm.BranchDeleted)
+            {
+                deletedBranches.Add(ws.Branch);
+                if (tip is not null) deletedBranchTips[ws.Branch] = tip;
+            }
+            else
+            {
+                preservedBranches.Add(ws.Branch);
+            }
+        }
+
+        var summaryParts = new List<string>();
+        if (createdBranch is not null) summaryParts.Add($"created integration branch '{createdBranch}'");
+        if (mergedBranches.Count > 0)
+        {
+            var verb = request.Strategy == ConvergenceStrategy.CherryPickFiles ? "applied files from" : "merged";
+            summaryParts.Add($"{verb} {mergedBranches.Count} branch(es): {string.Join(", ", mergedBranches)}");
+        }
+        if (removedWorkspaces.Count > 0)
+        {
+            summaryParts.Add($"cleaned up {removedWorkspaces.Count} worktree(s): {string.Join(", ", removedWorkspaces)}");
+        }
+        if (deletedBranches.Count > 0)
+        {
+            var restore = deletedBranchTips.Count > 0
+                ? $" (restore: {string.Join(", ", deletedBranchTips.Select(kv => $"git branch {kv.Key} {kv.Value[..Math.Min(12, kv.Value.Length)]}"))})"
+                : "";
+            summaryParts.Add($"deleted {deletedBranches.Count} branch(es): {string.Join(", ", deletedBranches)}{restore}");
+        }
+        if (preservedBranches.Count > 0)
+        {
+            summaryParts.Add($"kept {preservedBranches.Count} branch(es) with unmerged or undeletable commits: {string.Join(", ", preservedBranches)}");
+        }
+
+        var summary = summaryParts.Count > 0
+            ? string.Join("; ", summaryParts)
+            : "Convergence finished with no changes.";
+
+        return new ConvergenceResult(true, false, null, [], mergedBranches, removedWorkspaces, createdBranch, summary,
+            DeletedBranchTips: deletedBranchTips.Count > 0 ? deletedBranchTips : null,
+            PreservedBranches: preservedBranches.Count > 0 ? preservedBranches : null,
+            CurrentBranch: await CurrentBranchAsync());
+
+        async Task<ConvergenceResult?> RunKeptWorkspacesAsync()
+        {
             if (request.RebaseBeforeMerge)
             {
                 foreach (var ws in keptWorkspaces)
@@ -300,7 +522,7 @@ public sealed class WorkspaceConvergenceService(
                         var op = await git.GetOperationStateAsync(ws.Path, cancellationToken).ConfigureAwait(false);
                         if (op.ConflictedPaths.Count > 0 || op.Kind == GitOperationKind.Rebase)
                         {
-                            var msg = $"Rebase conflict on '{ws.Branch}' onto '{preflight.TargetBranch}' ({op.ConflictedPaths.Count} conflicted file(s)).";
+                            var msg = $"Rebase conflict on '{ws.Branch}' onto '{preflight.TargetBranch}' ({op.ConflictedPaths.Count} conflicted file(s)). Worktree '{ws.Branch}' is left mid-rebase; finish or abort it there before converging again.";
                             return new ConvergenceResult(false, true, ws.Branch, op.ConflictedPaths, mergedBranches, removedWorkspaces, createdBranch, msg, rebase.Error ?? msg);
                         }
                         var err = rebase.Error ?? $"Failed to rebase '{ws.Branch}' onto '{preflight.TargetBranch}'.";
@@ -359,57 +581,11 @@ public sealed class WorkspaceConvergenceService(
                     mergedBranches.Add(ws.Branch);
                 }
             }
+            return null;
         }
 
-        // Cleanup discarded worktrees (and merged ones when explicitly confirmed).
-        var toRemove = new List<(ProjectWorkspace Workspace, bool ForceDeleteBranch)>();
-        foreach (var ws in discardedWorkspaces)
-        {
-            toRemove.Add((ws, ForceDeleteBranch: true));
-        }
-        if (request.RemoveMergedWorkspaces)
-        {
-            foreach (var ws in keptWorkspaces)
-            {
-                if (mergedBranches.Contains(ws.Branch, StringComparer.Ordinal))
-                {
-                    toRemove.Add((ws, ForceDeleteBranch: request.Strategy == ConvergenceStrategy.CherryPickFiles));
-                }
-            }
-        }
-
-        foreach (var (ws, forceDeleteBranch) in toRemove)
-        {
-            var rm = await workspaces.RemoveWorkspaceAsync(
-                request.Project,
-                ws,
-                force: true,
-                deleteBranch: true,
-                forceDeleteBranch: forceDeleteBranch,
-                cancellationToken).ConfigureAwait(false);
-            if (rm.Succeeded)
-            {
-                removedWorkspaces.Add(ws.Branch);
-            }
-        }
-
-        var summaryParts = new List<string>();
-        if (createdBranch is not null) summaryParts.Add($"created integration branch '{createdBranch}'");
-        if (mergedBranches.Count > 0)
-        {
-            var verb = request.Strategy == ConvergenceStrategy.CherryPickFiles ? "applied files from" : "merged";
-            summaryParts.Add($"{verb} {mergedBranches.Count} branch(es): {string.Join(", ", mergedBranches)}");
-        }
-        if (removedWorkspaces.Count > 0)
-        {
-            summaryParts.Add($"cleaned up {removedWorkspaces.Count} worktree(s): {string.Join(", ", removedWorkspaces)}");
-        }
-
-        var summary = summaryParts.Count > 0
-            ? string.Join("; ", summaryParts)
-            : "Convergence finished with no changes.";
-
-        return new ConvergenceResult(true, false, null, [], mergedBranches, removedWorkspaces, createdBranch, summary);
+        async Task<string?> CurrentBranchAsync() =>
+            (await git.GetStatusAsync(request.Project.Path, cancellationToken).ConfigureAwait(false))?.Branch;
     }
 
     public string BuildAgentComparisonPrompt(
@@ -462,6 +638,27 @@ public sealed class WorkspaceConvergenceService(
         sb.AppendLine("Inspect the conflict markers in each file, preserve the intent of both changes cleanly, run tests to verify, and stage the resolved files (`git add`). Do not force-push.");
         return sb.ToString();
     }
+
+    /// <summary>Commits <paramref name="branch"/> has that <paramref name="targetRef"/> does not; null when the comparison cannot run (callers treat that as unmerged).</summary>
+    private async Task<int?> UnmergedCommitCountAsync(string repositoryRoot, string targetRef, string branch, CancellationToken cancellationToken) =>
+        (await git.GetBranchDiffSummaryAsync(repositoryRoot, targetRef, branch, useThreeDot: true, cancellationToken).ConfigureAwait(false))?.CommitsAhead;
+
+    /// <summary>The current tip hash of a workspace's branch, captured before deletion so the summary can offer a restore command.</summary>
+    private async Task<string?> BranchTipAsync(Project project, ProjectWorkspace workspace, CancellationToken cancellationToken)
+    {
+        if (!string.IsNullOrWhiteSpace(workspace.Path) && Directory.Exists(workspace.Path))
+        {
+            var head = await git.GetHeadHashAsync(workspace.Path, cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(head)) return head;
+        }
+        var branches = await git.GetBranchesAsync(project.Path, cancellationToken).ConfigureAwait(false);
+        return branches.FirstOrDefault(b => !b.IsRemote && string.Equals(b.Name, workspace.Branch, StringComparison.Ordinal))?.ShortHash;
+    }
+
+    private static string DescribeOperation(GitOperationState op) =>
+        op.Kind == GitOperationKind.None
+            ? $"{op.ConflictedPaths.Count} unresolved conflict(s)"
+            : op.Kind.ToString();
 
     private string ResolveAgentDisplayName(List<ProjectItem> wsItems)
     {

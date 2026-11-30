@@ -210,6 +210,8 @@ public sealed class HelloMessage
 [JsonSerializable(typeof(ImportBotMessage))]
 [JsonSerializable(typeof(BotRefMessage))]
 [JsonSerializable(typeof(UpdateBotMessage))]
+[JsonSerializable(typeof(BotDefaultModelsRequest))]
+[JsonSerializable(typeof(BotDefaultModelsMessage))]
 [JsonSerializable(typeof(CreateBotChatMessage))]
 [JsonSerializable(typeof(BotChatRefMessage))]
 [JsonSerializable(typeof(RenameBotChatMessage))]

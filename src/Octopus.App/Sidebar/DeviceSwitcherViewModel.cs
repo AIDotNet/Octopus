@@ -74,6 +74,7 @@ public sealed partial class DeviceSwitcherViewModel : ObservableObject, IDisposa
     }
 
     private string _lastDeviceName = "";
+    private string? _builtDeviceKey;
 
     private void OnActivityChanged(object? sender, string itemId) => UiContext.Run(RefreshActivity);
     private void OnRemoteStateChanged(string hostId) => UiContext.Run(Rebuild);
@@ -193,9 +194,16 @@ public sealed partial class DeviceSwitcherViewModel : ObservableObject, IDisposa
 
     private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
     {
-        if (e.Kind is ProjectChangeKind.Projects or ProjectChangeKind.Device or ProjectChangeKind.CurrentProject)
+        if (e.Kind is ProjectChangeKind.Projects or ProjectChangeKind.Device)
         {
             Rebuild();
+        }
+        else if (e.Kind == ProjectChangeKind.CurrentProject)
+        {
+            if (!string.Equals(_builtDeviceKey, _projects.ActiveDeviceKey, StringComparison.Ordinal))
+            {
+                Rebuild();
+            }
         }
         else if (e.Kind == ProjectChangeKind.Items)
         {
@@ -206,6 +214,7 @@ public sealed partial class DeviceSwitcherViewModel : ObservableObject, IDisposa
     public void Rebuild()
     {
         var activeKey = _projects.ActiveDeviceKey;
+        _builtDeviceKey = activeKey;
         LocalDevices.Clear();
         RemoteDevices.Clear();
         SshDevices.Clear();

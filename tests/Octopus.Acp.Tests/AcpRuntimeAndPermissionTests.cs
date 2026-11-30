@@ -1278,6 +1278,30 @@ public class AcpRuntimeAndPermissionTests
         Assert.Equal(-32601, termErrorCode);
     }
 
+    [Fact]
+    public void Devin_dialect_reads_cumulative_turn_stats_dimensions()
+    {
+        using var doc = JsonDocument.Parse("""
+            {
+              "sessionId": "s",
+              "responseDimensions": [
+                { "uid": "model", "kind": { "Metric": { "label": "Model", "value": "SWE-2.1 Medium" } } },
+                { "uid": "input_tokens", "kind": { "CumulativeMetric": { "label": "Input tokens", "value": 12000.0 } } },
+                { "uid": "output_tokens", "kind": { "CumulativeMetric": { "label": "Output tokens", "value": 1250.0 } } },
+                { "uid": "cached_input_tokens", "kind": { "CumulativeMetric": { "label": "Cached input tokens", "value": 58000.0 } } }
+              ]
+            }
+            """);
+
+        var evt = new DevinAcpDialect().TryTranslateNotification("_cognition.ai/turn_stats", doc.RootElement);
+
+        var usage = Assert.IsType<AcpCumulativeUsageEvent>(evt).Usage;
+        Assert.Equal(12_000, usage.InputTokens);
+        Assert.Equal(1_250, usage.OutputTokens);
+        Assert.Equal(58_000, usage.CachedReadTokens);
+        Assert.Equal(71_250, usage.TotalTokens);
+    }
+
     private sealed class CustomErrorAndNotificationDialect : IAcpDialect
     {
         public string Id => "custom-test";

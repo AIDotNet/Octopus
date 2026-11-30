@@ -58,7 +58,8 @@ internal static class PluginsAppModule
         services.AddSingleton<IUsageBudgetGuard>(sp =>
         {
             var settings = sp.GetRequiredService<ISettingsStore>();
-            var guard = new UsageBudgetGuard(settings.Current.UsageBudget);
+            var projects = sp.GetService<IProjectService>();
+            var guard = new UsageBudgetGuard(settings.Current.UsageBudget, projectKeyResolver: projects is null ? null : projects.ProjectKeyOf);
             settings.Changed += (_, _) => guard.UpdateSettings(settings.Current.UsageBudget);
             return guard;
         });
@@ -105,6 +106,11 @@ internal static class PluginsAppModule
             consent: p.GetRequiredService<IPluginConsent>()));
         services.AddSingleton<PluginWorkbench>();
         services.AddSingleton<PluginIndicators>();
+        services.AddSingleton<PluginStatusBar>();
+        services.AddSingleton<PluginMenus>();
+        services.AddSingleton<PluginSidebarService>();
+        services.AddSingleton<PluginMcpServer>();
+        services.AddSingleton<PluginAgentBridge>();
         services.AddSingleton<PluginPanels>();
         services.AddSingleton<PluginThemes>();
         services.AddSingleton<PluginMarketplaceClient>();
@@ -132,9 +138,13 @@ public sealed class AppProjectContext : IPluginProjectContext
         _projects = projects;
         projects.Changed += (_, e) =>
         {
-            if (e.Kind is ProjectChangeKind.Projects or ProjectChangeKind.CurrentProject) Refresh();
+            // Workspaces are part of the snapshot now: plugins attribute spend in a branch workspace to its project.
+            if (e.Kind is ProjectChangeKind.Projects or ProjectChangeKind.CurrentProject or ProjectChangeKind.Items or ProjectChangeKind.Active or ProjectChangeKind.Workspaces)
+            {
+                Refresh(e.Kind);
+            }
         };
-        Refresh();
+        Refresh(ProjectChangeKind.Projects);
     }
 
     private sealed record Snapshot(PluginProjectInfo? Current, IReadOnlyList<PluginProjectInfo> All);
@@ -142,14 +152,37 @@ public sealed class AppProjectContext : IPluginProjectContext
     public PluginProjectInfo? Current => _snapshot.Current;
     public IReadOnlyList<PluginProjectInfo> All => _snapshot.All;
     public event EventHandler? CurrentChanged;
+    public event EventHandler? ProjectsChanged;
 
-    private void Refresh()
+    public void SelectProject(string projectId)
+    {
+        if (string.IsNullOrWhiteSpace(projectId)) return;
+        Dispatcher.UIThread.Post(() => _projects.SetCurrent(projectId));
+    }
+
+    public void SetProjectHidden(string projectId, bool hidden)
+    {
+        if (string.IsNullOrWhiteSpace(projectId)) return;
+        Dispatcher.UIThread.Post(() => _projects.SetProjectHidden(projectId, hidden));
+    }
+
+    public void ActivateItem(string itemId)
+    {
+        if (string.IsNullOrWhiteSpace(itemId)) return;
+        Dispatcher.UIThread.Post(() => _projects.ActivateItem(itemId));
+    }
+
+    private void Refresh(ProjectChangeKind kind)
     {
         var all = _projects.Projects.Select(Info).ToList();
         var current = _projects.Current is { } p ? Info(p) : null;
-        var changed = current?.Id != _snapshot.Current?.Id;
+        var currentChanged = current?.Id != _snapshot.Current?.Id;
         _snapshot = new Snapshot(current, all);
-        if (changed) CurrentChanged?.Invoke(this, EventArgs.Empty);
+        if (currentChanged) CurrentChanged?.Invoke(this, EventArgs.Empty);
+        if (kind is ProjectChangeKind.Projects or ProjectChangeKind.Items or ProjectChangeKind.Active or ProjectChangeKind.Workspaces || currentChanged)
+        {
+            ProjectsChanged?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     private static PluginProjectInfo Info(Project project)
@@ -158,7 +191,25 @@ public sealed class AppProjectContext : IPluginProjectContext
         var kind = project.RemoteHost is { Length: > 0 } ? "remote"
             : project.SshHost is { Length: > 0 } ? "ssh"
             : "local";
-        return new PluginProjectInfo(project.Id, project.Name, project.Path, project.Color, key, kind, project.SshHost, project.RemoteHost);
+        var items = project.Items.Select(i => new PluginProjectItemInfo(
+            i.Id,
+            i.Kind.ToString().ToLowerInvariant(),
+            i.DisplayTitle,
+            string.Equals(project.ActiveItemId, i.Id, StringComparison.Ordinal),
+            i.TabClosed,
+            i.AgentId)).ToList();
+        return new PluginProjectInfo(
+            project.Id,
+            project.Name,
+            project.Path,
+            project.Color,
+            key,
+            kind,
+            project.SshHost,
+            project.RemoteHost,
+            project.IsHidden,
+            items,
+            WorkspacePaths: [.. project.Workspaces.Select(w => w.Path)]);
     }
 }
 
@@ -324,6 +375,13 @@ internal static class PermissionText
             "process.run" => PluginText.Get($"运行程序：{List(details)}", $"Run programs: {List(details)}"),
             "process.run.devices" => PluginText.Get($"在以下设备上运行已允许的程序：{List(details)}", $"Run allowed programs on devices: {List(details)}"),
             "agents.launch" => PluginText.Get("启动智能体", "Launch agents"),
+            "agents.launchHooks" => PluginText.Get("在智能体启动前注入 MCP、环境变量或附加指令", "Augment agent launches with MCP servers, env vars, or instructions"),
+            "agents.sessions.read" => PluginText.Get("读取智能体会话状态、轮次事件与工具调用摘要", "Read agent session status, turn lifecycle events, and tool summaries"),
+            "agents.sessions.control" => PluginText.Get("向运行中的智能体会话发送提示词或取消执行", "Send prompts to or cancel running agent sessions"),
+            "agents.context" => PluginText.Get("向对话输入框提供自定义 @上下文引用", "Provide custom @mention context items to the agent composer"),
+            "agents.approval" => PluginText.Get("在智能体执行高风险工具前进行安全审核或拦截", "Audit or guard agent tool approval requests"),
+            "mcp.tools" => PluginText.Get("向智能体暴露插件内置的 MCP 工具", "Expose plugin-hosted JS MCP tools to agents"),
+            "mcp.servers" => PluginText.Get("在启动智能体时注入外部 stdio/HTTP MCP 服务器", "Inject external stdio/HTTP MCP servers when launching agents"),
             "unsafeEval" => PluginText.Get("运行动态生成的代码", "Run generated code"),
             _ => key,
         };

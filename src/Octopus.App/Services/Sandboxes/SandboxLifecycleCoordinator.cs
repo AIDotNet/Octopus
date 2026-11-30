@@ -1,4 +1,5 @@
 using Octopus.App.Common;
+using Octopus.App.Workspace;
 using Octopus.Core.Projects;
 using Octopus.Core.Sandboxes;
 using Octopus.Sandbox;
@@ -15,6 +16,7 @@ public sealed class SandboxLifecycleCoordinator : IDisposable
     private readonly IProjectService _projects;
     private readonly ISandboxManager _sandboxes;
     private readonly TerminalSessionRegistry? _sessions;
+    private readonly ITabContentRegistry? _tabs;
     private readonly TimeProvider _time;
     private readonly TimeSpan _sweepInterval;
     private CancellationTokenSource? _cts;
@@ -24,12 +26,14 @@ public sealed class SandboxLifecycleCoordinator : IDisposable
         IProjectService projects,
         ISandboxManager sandboxes,
         TerminalSessionRegistry? sessions = null,
+        ITabContentRegistry? tabs = null,
         TimeProvider? time = null,
         TimeSpan? sweepInterval = null)
     {
         _projects = projects;
         _sandboxes = sandboxes;
         _sessions = sessions;
+        _tabs = tabs;
         _time = time ?? TimeProvider.System;
         _sweepInterval = sweepInterval ?? TimeSpan.FromMinutes(5);
     }
@@ -107,13 +111,20 @@ public sealed class SandboxLifecycleCoordinator : IDisposable
                     continue;
                 }
 
-                if (HasActiveSession(project, workspace.Id))
+                if (await HasActiveSessionAsync(project, workspace.Id).ConfigureAwait(false))
                 {
                     binding.LastActiveAt = now;
                     continue;
                 }
 
-                var lastActive = binding.LastActiveAt ?? workspace.LastActivityAt ?? workspace.CreatedAt;
+                // A binding with no activity stamp is "just started" as far as the sweep can tell — begin the
+                // idle clock now. Falling back to the worktree's creation/activity time could mark a freshly
+                // started sandbox as long-idle and reap it on the next sweep.
+                if (binding.LastActiveAt is not { } lastActive)
+                {
+                    binding.LastActiveAt = now;
+                    continue;
+                }
                 if (now - lastActive < TimeSpan.FromMinutes(profile.Resources.IdleStopMinutes))
                 {
                     continue;
@@ -137,18 +148,34 @@ public sealed class SandboxLifecycleCoordinator : IDisposable
         }
     }
 
-    private bool HasActiveSession(Project project, string workspaceId)
+    /// <summary>
+    /// True while an item of the workspace has a live session of any shape: a running terminal, or a
+    /// GUI/ACP conversation (open or closed-but-still-running) whose agent is connected or connecting.
+    /// </summary>
+    private async Task<bool> HasActiveSessionAsync(Project project, string workspaceId)
     {
-        if (_sessions is null)
-        {
-            return false;
-        }
         foreach (var item in project.Items)
         {
-            if (string.Equals(item.WorkspaceId, workspaceId, StringComparison.Ordinal)
-                && _sessions.Find(item.Id) is { IsRunning: true })
+            if (!string.Equals(item.WorkspaceId, workspaceId, StringComparison.Ordinal)
+                || item.Kind is not (ProjectItemKind.Agent or ProjectItemKind.Terminal))
+            {
+                continue;
+            }
+            if (_sessions?.Find(item.Id) is { IsRunning: true })
             {
                 return true;
+            }
+            // A live session answers for itself; a dead or never-started one does not block reaping. A tab
+            // content that throws while answering counts as dead: one bad plugin must not abort the sweep.
+            try
+            {
+                if (_tabs?.Find(item.Id) is { } content && await content.HasLiveSessionAsync().ConfigureAwait(false))
+                {
+                    return true;
+                }
+            }
+            catch
+            {
             }
         }
         return false;
@@ -181,15 +208,20 @@ public sealed class SandboxLifecycleCoordinator : IDisposable
     private async Task RunIdleSweepLoopAsync(CancellationToken cancellationToken)
     {
         using var timer = new PeriodicTimer(_sweepInterval, _time);
-        try
+        while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
         {
-            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+            try
             {
                 await SweepIdleOnceAsync(cancellationToken).ConfigureAwait(false);
             }
-        }
-        catch (OperationCanceledException)
-        {
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                // A failed sweep is retried on the next tick rather than ending the loop for good.
+            }
         }
     }
 

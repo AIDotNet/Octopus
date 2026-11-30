@@ -48,4 +48,9 @@ public interface ITabContentRegistry
     Task<bool> AnyRunningChildAsync();
     /// <summary>True when a tab holds edits that are not saved (quitting needs a confirmation).</summary>
     Task<bool> AnyUnsavedChangesAsync();
+    /// <summary>
+    /// The absolute paths of files whose open tab (a file viewer or a diff editor) holds edits that are not on disk.
+    /// Cross-file replace skips these so a write it makes can never discard what the person typed.
+    /// </summary>
+    IReadOnlySet<string> GetUnsavedFilePaths() => new HashSet<string>();
 }

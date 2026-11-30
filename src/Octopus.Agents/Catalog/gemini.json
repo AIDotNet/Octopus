@@ -23,7 +23,8 @@
         { "id": "pro", "label": "Pro" },
         { "id": "flash", "label": "Flash" },
         { "id": "flash-lite", "label": "Flash Lite" }
-      ]
+      ],
+      "discover": { "args": ["models", "-o", "json"], "parser": "json" }
     },
     "permission": {
       "default": "default",

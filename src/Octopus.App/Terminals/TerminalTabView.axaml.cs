@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
 using Octopus.App.Workspace;
@@ -118,7 +119,10 @@ public partial class TerminalTabView : UserControl, ITabContent
     {
         base.OnAttachedToVisualTree(e);
         // First time on screen: only now does the process start (a restored tab that is never shown never runs).
-        EnsureStarted();
+        if (_isHostVisible)
+        {
+            EnsureStarted();
+        }
     }
 
     internal void EnsureStarted(bool startWhenHidden = false)
@@ -174,6 +178,7 @@ public partial class TerminalTabView : UserControl, ITabContent
 
     private long _startedAt;
     private bool _startWhenHidden;
+    private bool _isHostVisible = true;
 
     /// <summary>
     /// A restored agent is started with its "continue" argument. Where no session exists (the tab was opened and
@@ -262,9 +267,37 @@ public partial class TerminalTabView : UserControl, ITabContent
 
     public Task<bool> HasRunningChildAsync() => Terminal.HasRunningChildAsync();
 
+    public Task<bool> HasLiveSessionAsync() => Task.FromResult(Terminal.IsRunning);
+
     public Task CloseAsync() => Terminal.CloseAsync();
 
     public Task RestartAsync() => Terminal.RestartAsync();
 
     public void FocusContent() => Terminal.FocusTerminal();
+
+    public void SetHostVisible(bool visible)
+    {
+        if (_isHostVisible == visible)
+        {
+            return;
+        }
+        _isHostVisible = visible;
+        if (!visible)
+        {
+            if (Model is { } hiddenModel)
+            {
+                hiddenModel.Sessions?.Find(hiddenModel.Item.Id)?.SetVisible(false);
+            }
+            return;
+        }
+        if (this.IsAttachedToVisualTree() && IsVisible)
+        {
+            EnsureStarted();
+            if (Model is { } shownModel)
+            {
+                shownModel.Sessions?.Find(shownModel.Item.Id)?.SetVisible(true);
+            }
+            Terminal.InvalidateVisual();
+        }
+    }
 }

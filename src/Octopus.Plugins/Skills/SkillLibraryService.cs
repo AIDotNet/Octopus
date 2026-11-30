@@ -410,12 +410,16 @@ public sealed class SkillLibraryService : ISkillLibraryService, IDisposable
                 ? throw new InvalidOperationException("ProjectRoot is required for project-scoped skill sync.")
                 : projectRoot;
 
+        // Never trust the incoming slug: a raw value containing separators or '..' must not escape
+        // the target's skills root. NormalizeSlug collapses anything unsafe to a single safe leaf.
+        var leafSlug = SkillMarkdownCodec.NormalizeSlug(slug);
+
         var spec = PluginSkillInstaller.BuiltInTargets.FirstOrDefault(t => t.Id.Equals(targetIdOrPath, StringComparison.OrdinalIgnoreCase));
         if (spec is not null)
         {
             var templateRel = scope == SkillInstallScope.UserGlobal ? spec.GlobalRelativePath : spec.ProjectRelativePath;
             var parentRel = Path.GetDirectoryName(templateRel) ?? ".agents/skills";
-            return Path.GetFullPath(Path.Combine(baseRoot, parentRel, slug));
+            return Path.GetFullPath(Path.Combine(baseRoot, parentRel, leafSlug));
         }
 
         var expanded = targetIdOrPath.Trim();
@@ -425,7 +429,7 @@ public sealed class SkillLibraryService : ISkillLibraryService, IDisposable
         }
         var full = Path.IsPathRooted(expanded) ? Path.GetFullPath(expanded) : Path.GetFullPath(Path.Combine(baseRoot, expanded));
         var leaf = Path.GetFileName(full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        return leaf.Equals(slug, StringComparison.OrdinalIgnoreCase) ? full : Path.Combine(full, slug);
+        return leaf.Equals(leafSlug, StringComparison.OrdinalIgnoreCase) ? full : Path.Combine(full, leafSlug);
     }
 
     private string ResolveScopeRoot(SkillInstallScope scope, string? projectRoot) =>
@@ -537,30 +541,141 @@ public sealed class SkillLibraryService : ISkillLibraryService, IDisposable
         var parent = Path.GetDirectoryName(destDir);
         if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
 
-        var tempDest = destDir + ".tmp-" + Guid.NewGuid().ToString("N");
+        var destFull = Path.GetFullPath(destDir);
+        var tempDest = destFull + ".tmp-" + Guid.NewGuid().ToString("N");
+        var backupDest = destFull + ".bak-" + Guid.NewGuid().ToString("N");
+        // When the destination lives inside the source tree (e.g. re-importing a folder that already
+        // contains the target), keep the staged copy from folding back into itself.
+        var excluded = new HashSet<string>(StringComparer.Ordinal) { destFull, tempDest, backupDest };
+        var movedAside = false;
+        var fullyMerged = true;
+        var keepBackupFile = false;
         try
         {
-            CopyDirectoryRecursive(sourceDir, tempDest);
-            ForceDeletePath(destDir);
-            Directory.Move(tempDest, destDir);
+            CopyDirectoryRecursive(sourceDir, tempDest, excluded);
+
+            var attrs = TryGetAttributes(destFull);
+            if (attrs is not null && (attrs.Value & FileAttributes.ReparsePoint) != 0)
+            {
+                // A symlink occupies the destination: drop only the link; its target is untouched.
+                if ((attrs.Value & FileAttributes.Directory) != 0) Directory.Delete(destFull);
+                else File.Delete(destFull);
+            }
+            else if (attrs is not null && (attrs.Value & FileAttributes.Directory) != 0)
+            {
+                // Move the previous contents aside, then carry over every entry that is not part of
+                // the incoming copy so files the user added survive a same-name import/sync.
+                Directory.Move(destFull, backupDest);
+                movedAside = true;
+                fullyMerged = MoveMissingEntries(backupDest, tempDest);
+            }
+            else if (attrs is not null)
+            {
+                // A stray file sits where the directory must go: keep it as a recoverable backup.
+                File.Move(destFull, backupDest);
+                keepBackupFile = true;
+            }
+
+            Directory.Move(tempDest, destFull);
+            if (!keepBackupFile && fullyMerged) TryDeleteDirectory(backupDest);
         }
         catch
         {
-            TryDeleteDirectory(tempDest);
+            var rollbackFailed = false;
+            if (movedAside)
+            {
+                // Roll back: pull anything already staged back out of tempDest, then restore the backup.
+                try
+                {
+                    if (Directory.Exists(tempDest)) MoveMissingEntries(tempDest, backupDest);
+                    if (!PathOccupied(destFull)) Directory.Move(backupDest, destFull);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    rollbackFailed = true;
+                }
+            }
+            if (!rollbackFailed) TryDeleteDirectory(tempDest);
             throw;
         }
     }
 
-    private static void CopyDirectoryRecursive(string sourceDir, string destinationDir)
+    /// <summary>
+    /// Moves entries from <paramref name="sourceDir"/> into <paramref name="destinationDir"/> wherever the
+    /// destination does not already provide them. Same-name files keep the destination (incoming) version;
+    /// moving — never recursing — preserves symlinks. Returns false when an unresolvable name clash
+    /// (a directory where a file/symlink must go, or vice versa) left entries behind in the source.
+    /// </summary>
+    private static bool MoveMissingEntries(string sourceDir, string destinationDir)
+    {
+        var allMoved = true;
+        Directory.CreateDirectory(destinationDir);
+        foreach (var file in Directory.EnumerateFiles(sourceDir))
+        {
+            var target = Path.Combine(destinationDir, Path.GetFileName(file));
+            if (Directory.Exists(target))
+            {
+                allMoved = false;
+            }
+            else if (!PathOccupied(target))
+            {
+                File.Move(file, target);
+            }
+        }
+        foreach (var sub in Directory.EnumerateDirectories(sourceDir))
+        {
+            var target = Path.Combine(destinationDir, Path.GetFileName(sub));
+            if (new DirectoryInfo(sub).LinkTarget is null
+                && Directory.Exists(target)
+                && new DirectoryInfo(target).LinkTarget is null)
+            {
+                if (!MoveMissingEntries(sub, target)) allMoved = false;
+            }
+            else if (!PathOccupied(target))
+            {
+                Directory.Move(sub, target);
+            }
+            else
+            {
+                allMoved = false;
+            }
+        }
+        return allMoved;
+    }
+
+    private static bool PathOccupied(string path) =>
+        File.Exists(path) || Directory.Exists(path) ||
+        new FileInfo(path).LinkTarget is not null || new DirectoryInfo(path).LinkTarget is not null;
+
+    private static FileAttributes? TryGetAttributes(string path)
+    {
+        try
+        {
+            return File.GetAttributes(path);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static void CopyDirectoryRecursive(string sourceDir, string destinationDir, IReadOnlySet<string>? excludedPaths = null)
     {
         Directory.CreateDirectory(destinationDir);
         foreach (var file in Directory.EnumerateFiles(sourceDir))
         {
+            if (excludedPaths is not null && excludedPaths.Contains(Path.GetFullPath(file))) continue;
             File.Copy(file, Path.Combine(destinationDir, Path.GetFileName(file)), overwrite: true);
         }
         foreach (var sub in Directory.EnumerateDirectories(sourceDir))
         {
-            CopyDirectoryRecursive(sub, Path.Combine(destinationDir, Path.GetFileName(sub)));
+            var subFull = Path.GetFullPath(sub);
+            if (excludedPaths is not null && excludedPaths.Contains(subFull)) continue;
+            CopyDirectoryRecursive(subFull, Path.Combine(destinationDir, Path.GetFileName(sub)), excludedPaths);
         }
     }
 

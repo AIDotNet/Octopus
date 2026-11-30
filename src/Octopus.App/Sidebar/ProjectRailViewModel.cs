@@ -12,6 +12,7 @@ using Octopus.App.Bots;
 using Octopus.App.Bots.Groups;
 using Octopus.App.Common;
 using Octopus.App.Localization;
+using Octopus.App.Plugins.Marketplace;
 using Octopus.App.Services;
 using Octopus.App.Shell;
 using Octopus.Core.Agents;
@@ -59,6 +60,7 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
     private readonly DeviceSwitcherViewModel? _devices;
     private readonly IBotService? _bots;
     private readonly IBotGroupService? _botGroups;
+    private readonly PluginMarketplaceViewModel? _marketplace;
     /// <summary>The open group as the rail last showed it; null before the first build and when all are closed.</summary>
     private string? _shownExpanded;
     private bool _built;
@@ -79,7 +81,8 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
         DeviceSwitcherViewModel? devices = null,
         IBotService? bots = null,
         IBotGroupService? botGroups = null,
-        IModelProviderService? providers = null)
+        IModelProviderService? providers = null,
+        PluginMarketplaceViewModel? marketplace = null)
     {
         _icons = icons;
         _activity = activity;
@@ -91,6 +94,7 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
         _devices = devices;
         _bots = bots;
         _botGroups = botGroups;
+        _marketplace = marketplace;
         _projects = projects;
         _opener = opener;
         _dialogs = dialogs;
@@ -103,8 +107,15 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
         _scanner?.Changed += OnRebuildEvent;
         _bots?.Changed += OnBotsChanged;
         _botGroups?.Changed += OnBotGroupsChanged;
+        if (_marketplace is not null)
+        {
+            _marketplace.ActiveChanged += OnMarketplaceActiveChanged;
+            _marketplace.PropertyChanged += OnMarketplacePropertyChanged;
+        }
         ArcLanguage.Changed += OnLanguageChanged;
         _activity?.Changed += OnActivityChanged;
+        IsPluginMarketplacePinned = _settings?.Current.Sidebar.IsPluginMarketplacePinned ?? false;
+        IsPluginMarketplaceMode = _marketplace?.IsActive ?? false;
         Rebuild();
         RefreshBotState();
     }
@@ -150,10 +161,43 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
         return false;
     }
 
-    private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.Run(Rebuild);
+    private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.Run(() =>
+    {
+        Rebuild();
+        OnPropertyChanged(nameof(MarketplacePinTooltip));
+        OnPropertyChanged(nameof(OverflowTooltip));
+    });
+
+    private void OnMarketplaceActiveChanged(object? sender, EventArgs e) => UiContext.Run(() =>
+    {
+        IsPluginMarketplaceMode = _marketplace?.IsActive ?? false;
+        UpdateCurrentRings();
+    });
+
+    private void OnMarketplacePropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(PluginMarketplaceViewModel.HasUpgradable) or nameof(PluginMarketplaceViewModel.UpgradableBadgeText))
+        {
+            UiContext.Run(() =>
+            {
+                OnPropertyChanged(nameof(HasMarketplaceUpgrades));
+                OnPropertyChanged(nameof(MarketplaceUpgradeBadgeText));
+                OnPropertyChanged(nameof(ShowOverflowBadgeDot));
+                OnPropertyChanged(nameof(ShowOverflowHiddenCount));
+            });
+        }
+    }
 
     private void OnSettingsChanged()
     {
+        if (_settings is not null)
+        {
+            var pinned = _settings.Current.Sidebar.IsPluginMarketplacePinned;
+            if (IsPluginMarketplacePinned != pinned)
+            {
+                IsPluginMarketplacePinned = pinned;
+            }
+        }
         var signature = AgentMenuSignature();
         if (string.Equals(signature, _agentMenuSignature, StringComparison.Ordinal))
         {
@@ -178,6 +222,11 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
         _scanner?.Changed -= OnRebuildEvent;
         _bots?.Changed -= OnBotsChanged;
         _botGroups?.Changed -= OnBotGroupsChanged;
+        if (_marketplace is not null)
+        {
+            _marketplace.ActiveChanged -= OnMarketplaceActiveChanged;
+            _marketplace.PropertyChanged -= OnMarketplacePropertyChanged;
+        }
         _activity?.Changed -= OnActivityChanged;
         ArcLanguage.Changed -= OnLanguageChanged;
     }
@@ -193,8 +242,80 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
     public ObservableCollection<BotRailAvatarTile> BotAvatars { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowEmptyBotDashedFrame), nameof(ShowBotIdleFrame), nameof(BotChipOpacity))]
+    [NotifyPropertyChangedFor(nameof(ShowBotEntryActive), nameof(ShowEmptyBotDashedFrame), nameof(ShowBotIdleFrame), nameof(BotChipOpacity))]
     public partial bool IsBotMode { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(
+        nameof(ShowBotEntryActive),
+        nameof(ShowEmptyBotDashedFrame),
+        nameof(ShowBotIdleFrame),
+        nameof(BotChipOpacity),
+        nameof(ShowPinnedMarketplace),
+        nameof(ShowMarketplaceInOverflow),
+        nameof(ShowOverflowDock),
+        nameof(ShowOverflowSeparator),
+        nameof(ShowOverflowBadgeDot),
+        nameof(ShowOverflowHiddenCount))]
+    public partial bool IsPluginMarketplaceMode { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(
+        nameof(ShowPinnedMarketplace),
+        nameof(ShowMarketplaceInOverflow),
+        nameof(ShowOverflowDock),
+        nameof(ShowOverflowSeparator),
+        nameof(ShowOverflowBadgeDot),
+        nameof(ShowOverflowHiddenCount),
+        nameof(MarketplacePinTooltip))]
+    public partial bool IsPluginMarketplacePinned { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowOverflowBadgeDot), nameof(ShowOverflowHiddenCount))]
+    public partial bool IsOverflowOpen { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(
+        nameof(HasHiddenProjects),
+        nameof(HiddenCountBadgeText),
+        nameof(ShowOverflowDock),
+        nameof(ShowOverflowSeparator),
+        nameof(ShowOverflowHiddenCount),
+        nameof(OverflowTooltip))]
+    public partial int HiddenProjectCount { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowOverflowBadgeDot), nameof(ShowOverflowHiddenCount), nameof(ShowHiddenWorking))]
+    public partial bool HasHiddenAttention { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowHiddenWorking))]
+    public partial bool IsAnyHiddenWorking { get; private set; }
+
+    public bool ShowBotEntryActive => IsBotMode && !IsPluginMarketplaceMode;
+    public bool HasHiddenProjects => HiddenProjectCount > 0;
+    public string HiddenCountBadgeText => HiddenProjectCount > 9 ? "9+" : HiddenProjectCount.ToString();
+    public bool ShowHiddenWorking => !IsOverflowOpen && !HasHiddenAttention && IsAnyHiddenWorking;
+
+    /// <summary>Scheme D: Plugin Marketplace sits permanently above Settings when pinned or currently active.</summary>
+    public bool ShowPinnedMarketplace => IsPluginMarketplacePinned || IsPluginMarketplaceMode;
+    /// <summary>Scheme D: Otherwise Plugin Marketplace lives inside the bottom-left "..." hover drawer.</summary>
+    public bool ShowMarketplaceInOverflow => !ShowPinnedMarketplace;
+    /// <summary>Show the "..." overflow trigger whenever there are hidden projects or an unpinned Plugin Marketplace.</summary>
+    public bool ShowOverflowDock => HasHiddenProjects || ShowMarketplaceInOverflow;
+    public bool ShowOverflowSeparator => HasHiddenProjects && ShowMarketplaceInOverflow;
+    public bool HasMarketplaceUpgrades => _marketplace?.HasUpgradable == true;
+    public string MarketplaceUpgradeBadgeText => _marketplace?.UpgradableBadgeText ?? "";
+    public bool ShowOverflowBadgeDot => !IsOverflowOpen && (HasHiddenAttention || (ShowMarketplaceInOverflow && HasMarketplaceUpgrades));
+    public bool ShowOverflowHiddenCount => !IsOverflowOpen && HasHiddenProjects && !ShowOverflowBadgeDot && !ShowHiddenWorking;
+    public string MarketplacePinTooltip => AppLangResources.Get(
+        IsPluginMarketplacePinned ? AppLangResourceKind.UnpinPluginMarketplace : AppLangResourceKind.PinPluginMarketplace);
+    public string OverflowTooltip => HasHiddenProjects
+        ? Plugins.PluginText.Get($"更多（{HiddenProjectCount} 个隐藏项目）", $"More ({HiddenProjectCount} hidden)")
+        : AppLangResources.Get(AppLangResourceKind.RailOverflowMore);
+
+    /// <summary>Hidden project squares on the current device, revealed inside the bottom-left "..." drawer.</summary>
+    public ObservableCollection<ProjectChipViewModel> HiddenChips { get; } = [];
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasAnyBot), nameof(ShowEmptyBotFrame), nameof(ShowEmptyBotDashedFrame), nameof(ShowBotIdleFrame), nameof(ShowSingleBotAvatar), nameof(ShowBotAvatarGrid), nameof(BotChipOpacity))]
@@ -213,18 +334,45 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
 
     public bool HasAnyBot => VisibleBotAvatarCount > 0;
     public bool ShowEmptyBotFrame => VisibleBotAvatarCount == 0;
-    public bool ShowEmptyBotDashedFrame => !IsBotMode && ShowEmptyBotFrame;
-    public bool ShowBotIdleFrame => !IsBotMode && HasAnyBot;
+    public bool ShowEmptyBotDashedFrame => !ShowBotEntryActive && ShowEmptyBotFrame;
+    public bool ShowBotIdleFrame => !ShowBotEntryActive && HasAnyBot;
     public bool ShowSingleBotAvatar => VisibleBotAvatarCount == 1;
     public bool ShowBotAvatarGrid => VisibleBotAvatarCount > 1;
-    public double BotChipOpacity => ShowEmptyBotFrame || IsBotMode || (ShowSingleBotAvatar && SingleBotAvatar?.HasImage == true) ? 1 : 0.72;
+    public double BotChipOpacity => ShowEmptyBotFrame || ShowBotEntryActive || (ShowSingleBotAvatar && SingleBotAvatar?.HasImage == true) ? 1 : 0.72;
 
     public bool HasBotAttention => BotAttentionCount > 0;
     public string BotAttentionBadgeText => BotAttentionCount > 99 ? "99+" : BotAttentionCount.ToString();
     public bool ShowBotWorking => !HasBotAttention && IsAnyBotWorking;
 
     [RelayCommand]
-    private void EnterBotMode() => _bots?.SetBotMode(true);
+    private void EnterBotMode()
+    {
+        IsOverflowOpen = false;
+        _marketplace?.SetActive(false);
+        _bots?.SetBotMode(true);
+    }
+
+    [RelayCommand]
+    private void TogglePluginMarketplace()
+    {
+        IsOverflowOpen = false;
+        _marketplace?.Toggle();
+    }
+
+    [RelayCommand]
+    private void TogglePluginMarketplacePin()
+    {
+        var next = !IsPluginMarketplacePinned;
+        IsPluginMarketplacePinned = next;
+        _settings?.Update(s => s.Sidebar.IsPluginMarketplacePinned = next);
+        if (!ShowOverflowDock)
+        {
+            IsOverflowOpen = false;
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleOverflow() => IsOverflowOpen = !IsOverflowOpen;
 
     private void RefreshBotState(BotChangeKind? kind = null)
     {
@@ -281,7 +429,7 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
 
     private void UpdateCurrentRings()
     {
-        var current = IsBotMode ? null : _projects.Current?.Id;
+        var current = IsBotMode || IsPluginMarketplaceMode ? null : _projects.Current?.Id;
         foreach (var chip in Chips)
         {
             chip.IsCurrent = chip.Id == current;
@@ -366,17 +514,25 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
             group.NeedsInput = group.Chips.Any(c => c.NeedsInput);
             group.IsDone = group.Chips.Any(c => c.IsDone);
         }
+        RefreshHiddenActivity();
+    }
+
+    private void RefreshHiddenActivity()
+    {
+        HasHiddenAttention = HiddenChips.Any(c => c.NeedsInput);
+        IsAnyHiddenWorking = HiddenChips.Any(c => c.IsWorking);
     }
 
     private void Rebuild()
     {
         _agentMenuSignature = AgentMenuSignature();
-        var current = IsBotMode ? null : _projects.Current?.Id;
+        var current = IsBotMode || IsPluginMarketplaceMode ? null : _projects.Current?.Id;
         var activeDeviceKey = _projects.ActiveDeviceKey;
         var choices = _projects.Groups.Select(g => new GroupChoice(g.Id, g.Name)).ToList();
         var members = _projects.Groups.ToDictionary(g => g.Id, _ => new List<ProjectChipViewModel>());
         Chips.Clear();
         Entries.Clear();
+        HiddenChips.Clear();
         foreach (var project in _projects.Projects)
         {
             if (!DeviceKeys.Matches(project, activeDeviceKey))
@@ -385,13 +541,18 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
             }
             var chip = new ProjectChipViewModel(
                 project, project.Id == current, Select, Rename, Reveal, RemoveAsync, ChangeIconAsync, _icons?.Load(project.Image),
-                choices, MoveToGroup, NewGroupAsync, BuildAgentAccountMenus(project), SetProjectAgentAccount, ConfigureSandboxAsync)
+                choices, MoveToGroup, NewGroupAsync, BuildAgentAccountMenus(project), SetProjectAgentAccount, ConfigureSandboxAsync, SetProjectHidden)
             {
                 IsWorking = IsWorking(project),
                 NeedsInput = NeedsInput(project),
                 IsDone = IsDone(project),
             };
             Chips.Add(chip);
+            if (project.IsHidden)
+            {
+                HiddenChips.Add(chip);
+                continue;
+            }
             if (project.GroupId is { } groupId && members.TryGetValue(groupId, out var list))
             {
                 list.Add(chip);
@@ -400,6 +561,12 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
             {
                 Entries.Add(chip);
             }
+        }
+        HiddenProjectCount = HiddenChips.Count;
+        RefreshHiddenActivity();
+        if (!ShowOverflowDock)
+        {
+            IsOverflowOpen = false;
         }
         var expanded = _projects.ExpandedGroupId;
         foreach (var group in _projects.Groups)
@@ -425,9 +592,13 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
 
     private void Select(ProjectChipViewModel chip)
     {
+        IsOverflowOpen = false;
+        _marketplace?.SetActive(false);
         _projects.SetCurrent(chip.Id);
         _bots?.SetBotMode(false);
     }
+
+    private void SetProjectHidden(ProjectChipViewModel chip, bool hidden) => _projects.SetProjectHidden(chip.Id, hidden);
 
     private void Rename(ProjectChipViewModel chip)
     {
@@ -703,14 +874,36 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
     // ---- dragging a square ----
 
     /// <summary>A square dropped on a group's folder or capsule: the project goes into that group.</summary>
-    public void DropOnGroup(string projectId, string groupId) => _projects.MoveProjectToGroup(projectId, groupId);
+    public void DropOnGroup(string projectId, string groupId)
+    {
+        EnsureUnhidden(projectId);
+        _projects.MoveProjectToGroup(projectId, groupId);
+    }
 
-    /// <summary>A square dropped on the rail outside any group: the project leaves its group.</summary>
-    public void DropOnRail(string projectId) => _projects.MoveProjectToGroup(projectId, null);
+    /// <summary>A square dropped on the bottom-left "..." overflow dock: hides the project into the drawer.</summary>
+    public void DropOnOverflowDock(string projectId) => _projects.SetProjectHidden(projectId, true);
+
+    /// <summary>A square dropped on the rail outside any group: the project leaves its group (and unhides if it was hidden).</summary>
+    public void DropOnRail(string projectId)
+    {
+        EnsureUnhidden(projectId);
+        _projects.MoveProjectToGroup(projectId, null);
+    }
 
     /// <summary>A square dropped on the upper or lower edge of another: it goes right before or after it, in its group.</summary>
-    public void DropProjectNextTo(string projectId, string anchorProjectId, bool after) =>
+    public void DropProjectNextTo(string projectId, string anchorProjectId, bool after)
+    {
+        EnsureUnhidden(projectId);
         _projects.MoveProject(projectId, anchorProjectId, after);
+    }
+
+    private void EnsureUnhidden(string projectId)
+    {
+        if (_projects.Projects.FirstOrDefault(p => p.Id == projectId)?.IsHidden == true)
+        {
+            _projects.SetProjectHidden(projectId, false);
+        }
+    }
 
     /// <summary>A folder dropped on the upper or lower half of another: it goes right before or after it.</summary>
     public void DropGroupNextTo(string groupId, string anchorGroupId, bool after) => _projects.MoveGroup(groupId, anchorGroupId, after);

@@ -1182,6 +1182,8 @@ public class ConversationTests
     {
         using var phone = new Phone();
         var (page, vm, session) = OpenDemoConversation(phone);
+        // Keep the demo turn from draining the queue while we assert its intermediate state.
+        phone.Workspace.ConversationStep = TimeSpan.FromMinutes(1);
 
         var field = page.FindControl<TextArea>("PromptField")!;
         var stopButton = page.FindControl<Control>("StopButton")!;

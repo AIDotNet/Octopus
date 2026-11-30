@@ -1,20 +1,32 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Octopus.App.Plugins;
 using Octopus.Core.Plugins;
 using Octopus.Plugins.Themes;
+using TKCode.Arc;
 
 namespace Octopus.App.Appearance;
 
 /// <summary>
-/// Renders optional declarative sci-fi theme effects around a composer input card: an animated/static border glow
-/// (<see cref="InputGlowEffect"/>) and optional HUD corner brackets (<see cref="ThemeEffects.HudCorners"/>).
+/// Renders optional declarative theme effects around a composer input card:
+/// - Sci-fi animated/static border glow (<see cref="InputGlowEffect"/>) and HUD corner brackets (<see cref="ThemeEffects.HudCorners"/>),
+/// - Apple Liquid Glass double-rim specular refraction (<see cref="GlassEffect"/>) with event-driven pointer sheen
+///   (zero timer while idle) and calm Apple Intelligence iridescent shimmer while an AI agent is actively working.
 /// Does zero work and allocates no timer when the active theme defines no effects.
 /// </summary>
 public sealed class ThemeInputGlowOverlay : Control
 {
+    private static readonly Color[] AppleIridescentPalette =
+    [
+        Color.FromRgb(0x64, 0xD2, 0xFF), // Ice blue
+        Color.FromRgb(0xBF, 0x5A, 0xF2), // Soft orchid
+        Color.FromRgb(0xFF, 0x64, 0x82), // Warm rose
+        Color.FromRgb(0xFF, 0xD6, 0x0A), // Champagne gold
+    ];
+
     public static readonly StyledProperty<bool> IsAgentWorkingProperty =
         AvaloniaProperty.Register<ThemeInputGlowOverlay, bool>(nameof(IsAgentWorking));
 
@@ -29,6 +41,8 @@ public sealed class ThemeInputGlowOverlay : Control
     private double _pulsePhase;
     private DateTime _lastTickUtc = DateTime.UtcNow;
     private bool _attached;
+    private Control? _trackedParent;
+    private Point? _pointerNorm;
 
     // Reusable render resources (zero per-frame heap allocations during 30 FPS glow animation).
     private IReadOnlyList<string>? _cachedHexSource;
@@ -36,6 +50,8 @@ public sealed class ThemeInputGlowOverlay : Control
     private Color[]? _cachedPalette;
     private ConicGradientBrush[]? _conicBrushes;
     private Pen[]? _conicPens;
+    private ConicGradientBrush[]? _iridescentBrushes;
+    private Pen[]? _iridescentPens;
     private LinearGradientBrush[]? _linearBrushes;
     private Pen[]? _linearPens;
     private SolidColorBrush? _hudBrush;
@@ -75,6 +91,7 @@ public sealed class ThemeInputGlowOverlay : Control
         base.OnAttachedToVisualTree(e);
         _attached = true;
         PluginThemes.ActiveEffectsChanged += OnEffectsChanged;
+        AttachPointerTracker();
         UpdateTimerState();
         InvalidateVisual();
     }
@@ -84,6 +101,7 @@ public sealed class ThemeInputGlowOverlay : Control
         base.OnDetachedFromVisualTree(e);
         _attached = false;
         PluginThemes.ActiveEffectsChanged -= OnEffectsChanged;
+        DetachPointerTracker();
         StopTimer();
     }
 
@@ -99,7 +117,55 @@ public sealed class ThemeInputGlowOverlay : Control
     private void OnEffectsChanged(object? sender, EventArgs e)
     {
         InvalidateCachedResources();
+        AttachPointerTracker();
         UpdateTimerState();
+        InvalidateVisual();
+    }
+
+    private void AttachPointerTracker()
+    {
+        var rim = PluginThemes.CurrentGlass?.SpecularRim;
+        var wantsPointer = _attached && rim is { Enabled: true, PointerFollow: true } && !PluginThemes.IsReduceMotionEnabled;
+        if (!wantsPointer)
+        {
+            DetachPointerTracker();
+            return;
+        }
+        var target = Parent as Control;
+        if (ReferenceEquals(_trackedParent, target)) return;
+        DetachPointerTracker();
+        if (target is null) return;
+        _trackedParent = target;
+        _trackedParent.PointerMoved += OnParentPointerMoved;
+        _trackedParent.PointerExited += OnParentPointerExited;
+    }
+
+    private void DetachPointerTracker()
+    {
+        if (_trackedParent is not null)
+        {
+            _trackedParent.PointerMoved -= OnParentPointerMoved;
+            _trackedParent.PointerExited -= OnParentPointerExited;
+            _trackedParent = null;
+        }
+        _pointerNorm = null;
+    }
+
+    private void OnParentPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (Bounds.Width < 8 || Bounds.Height < 8) return;
+        var pos = e.GetPosition(this);
+        var nx = Math.Clamp(pos.X / Bounds.Width, 0.0, 1.0);
+        var ny = Math.Clamp(pos.Y / Bounds.Height, 0.0, 1.0);
+        if (_pointerNorm is { } prev && Math.Abs(prev.X - nx) < 0.015 && Math.Abs(prev.Y - ny) < 0.015) return;
+        _pointerNorm = new Point(nx, ny);
+        InvalidateVisual();
+    }
+
+    private void OnParentPointerExited(object? sender, PointerEventArgs e)
+    {
+        if (_pointerNorm is null) return;
+        _pointerNorm = null;
         InvalidateVisual();
     }
 
@@ -110,13 +176,21 @@ public sealed class ThemeInputGlowOverlay : Control
         _cachedAccentHex = null;
         _conicBrushes = null;
         _conicPens = null;
+        _iridescentBrushes = null;
+        _iridescentPens = null;
         _linearBrushes = null;
         _linearPens = null;
     }
 
+    private bool NeedsGlassAgentShimmer(ThemeEffects? effects) =>
+        effects?.Glass is { AgentIridescentShimmer: true }
+        && IsAgentWorking
+        && !PluginThemes.IsReduceMotionEnabled;
+
     private bool NeedsAnimation(ThemeEffects? effects)
     {
         if (!_attached || !IsEffectivelyVisible) return false;
+        if (NeedsGlassAgentShimmer(effects)) return true;
         var glow = effects?.InputGlow;
         if (glow is null || glow.Intensity <= 0.001) return false;
         return glow.Style switch
@@ -168,11 +242,19 @@ public sealed class ThemeInputGlowOverlay : Control
         var dt = Math.Clamp((now - _lastTickUtc).TotalSeconds, 0.005, 0.15);
         _lastTickUtc = now;
 
-        var glow = fx!.InputGlow!;
-        var fast = IsAgentWorking && glow.AccelerateOnAgentWorking;
-        var degPerSec = fast ? 220.0 : 95.0;
-        _angleDeg = (_angleDeg + degPerSec * dt) % 360.0;
-        _pulsePhase = (_pulsePhase + (fast ? 4.2 : 2.1) * dt) % (Math.PI * 2.0);
+        if (fx!.InputGlow is { } glow)
+        {
+            var fast = IsAgentWorking && glow.AccelerateOnAgentWorking;
+            var degPerSec = fast ? 220.0 : 95.0;
+            _angleDeg = (_angleDeg + degPerSec * dt) % 360.0;
+            _pulsePhase = (_pulsePhase + (fast ? 4.2 : 2.1) * dt) % (Math.PI * 2.0);
+        }
+        else
+        {
+            // Calm Apple Intelligence iridescent wave speed (restrained, silky).
+            _angleDeg = (_angleDeg + 78.0 * dt) % 360.0;
+            _pulsePhase = (_pulsePhase + 1.8 * dt) % (Math.PI * 2.0);
+        }
         InvalidateVisual();
     }
 
@@ -186,17 +268,86 @@ public sealed class ThemeInputGlowOverlay : Control
 
         var rect = new Rect(0, 0, w, h);
         var radius = Math.Max(0, CornerRadius);
-        var palette = GetOrResolvePalette(fx.InputGlow?.Colors);
-        var primary = palette[0];
+
+        if (fx.Glass is { } glass)
+        {
+            RenderGlassComposerEffects(context, rect, radius, glass);
+        }
 
         if (fx.InputGlow is { Intensity: > 0.001 } glow)
         {
+            var palette = GetOrResolvePalette(glow.Colors);
             RenderGlowBorder(context, rect, radius, glow, palette);
         }
 
         if (fx.HudCorners)
         {
-            RenderHudCorners(context, rect, primary);
+            var palette = GetOrResolvePalette(fx.InputGlow?.Colors);
+            RenderHudCorners(context, rect, palette[0]);
+        }
+    }
+
+    private void RenderGlassComposerEffects(DrawingContext context, Rect rect, double radius, GlassEffect glass)
+    {
+        var isDark = ArcTheme.Manager.IsDark;
+        var inactiveScale = PluginThemes.IsWindowActive ? 1.0 : 0.55;
+        if (glass.SpecularRim is { Enabled: true, Intensity: > 0.001 } rim)
+        {
+            var intensity = Math.Clamp(rim.Intensity * inactiveScale * (IsTargetFocused ? 1.12 : 1.0), 0.0, 1.0);
+            ThemeGlassRimOverlay.DrawDoubleRim(context, rect, radius, isDark, intensity, _pointerNorm, boosted: IsTargetFocused);
+        }
+
+        if (IsAgentWorking && glass.AgentIridescentShimmer)
+        {
+            RenderAppleIridescentShimmer(context, rect, radius, isDark, inactiveScale);
+        }
+    }
+
+    private void RenderAppleIridescentShimmer(DrawingContext context, Rect rect, double radius, bool isDark, double inactiveScale)
+    {
+        EnsureIridescentResources();
+        var breath = 0.85 + 0.15 * Math.Sin(_pulsePhase);
+        var baseAlpha = (isDark ? 0.42 : 0.36) * inactiveScale * breath;
+
+        _iridescentBrushes![0].Opacity = baseAlpha * 0.24;
+        _iridescentBrushes[0].Angle = _angleDeg;
+        _iridescentBrushes[1].Opacity = baseAlpha * 0.48;
+        _iridescentBrushes[1].Angle = _angleDeg;
+        _iridescentBrushes[2].Opacity = baseAlpha;
+        _iridescentBrushes[2].Angle = _angleDeg;
+
+        context.DrawRectangle(null, _iridescentPens![0], new RoundedRect(rect.Inflate(1.6), radius + 1.6));
+        context.DrawRectangle(null, _iridescentPens[1], new RoundedRect(rect.Inflate(0.6), radius + 0.6));
+        context.DrawRectangle(null, _iridescentPens[2], new RoundedRect(rect, radius));
+    }
+
+    private void EnsureIridescentResources()
+    {
+        if (_iridescentBrushes is not null && _iridescentPens is not null) return;
+        double[] thicknesses = [7.5, 3.6, 1.6];
+        _iridescentBrushes = new ConicGradientBrush[3];
+        _iridescentPens = new Pen[3];
+        for (var i = 0; i < 3; i++)
+        {
+            var c0 = AppleIridescentPalette[0];
+            var c1 = AppleIridescentPalette[1];
+            var c2 = AppleIridescentPalette[2];
+            var c3 = AppleIridescentPalette[3];
+            var b = new ConicGradientBrush
+            {
+                Center = new RelativePoint(0.5, 0.5, RelativeUnit.Relative),
+                Angle = _angleDeg,
+                GradientStops =
+                [
+                    new GradientStop(Color.FromArgb(220, c0.R, c0.G, c0.B), 0.00),
+                    new GradientStop(Color.FromArgb(235, c1.R, c1.G, c1.B), 0.28),
+                    new GradientStop(Color.FromArgb(225, c2.R, c2.G, c2.B), 0.56),
+                    new GradientStop(Color.FromArgb(200, c3.R, c3.G, c3.B), 0.80),
+                    new GradientStop(Color.FromArgb(220, c0.R, c0.G, c0.B), 1.00),
+                ],
+            };
+            _iridescentBrushes[i] = b;
+            _iridescentPens[i] = new Pen(b, thicknesses[i]);
         }
     }
 

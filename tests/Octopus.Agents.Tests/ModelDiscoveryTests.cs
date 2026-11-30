@@ -30,6 +30,29 @@ public class ModelDiscoveryTests
     }
 
     [Fact]
+    public void BulletId_parser_reads_grok_model_list()
+    {
+        var parsed = ModelDiscovery.Parse("You are not authenticated.\n\nAvailable models:\n  ● grok-4.6 (default)\n  - grok-4.5\nTip: use grok login\n", "bulletId");
+        Assert.Equal(["grok-4.6", "grok-4.5"], parsed.Select(o => o.Id));
+    }
+
+    [Fact]
+    public void Json_parser_reads_gemini_model_list()
+    {
+        var parsed = ModelDiscovery.Parse("""
+            [
+              { "modelId": "auto", "id": "auto", "displayName": "Auto", "description": "Let Gemini decide" },
+              { "modelId": "gemini-3.5-flash", "id": "gemini-3.5-flash", "name": "gemini-3.5-flash" },
+              { "modelId": "gemini-3.5-flash", "id": "gemini-3.5-flash" }
+            ]
+            """, "json");
+        Assert.Equal(["auto", "gemini-3.5-flash"], parsed.Select(o => o.Id));
+        Assert.Equal("Auto", parsed[0].Label);
+        Assert.Equal("Let Gemini decide", parsed[0].Note);
+        Assert.Empty(ModelDiscovery.Parse("not json", "json"));
+    }
+
+    [Fact]
     public async Task Discover_runs_once_and_caches()
     {
         var runner = new FakeRunner((_, args, _) => new ProcessResult(0, "a/b\nc/d\n", "", false));

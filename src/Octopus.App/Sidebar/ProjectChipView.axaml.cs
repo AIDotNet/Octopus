@@ -1,7 +1,13 @@
 using Avalonia.Controls;
+using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Common;
+using Octopus.App.Composition;
 using Octopus.App.Localization;
+using Octopus.App.Plugins;
+using Octopus.App.Plugins.Rendering;
+using Octopus.App.Services;
 using Octopus.App.Settings.Sandboxes;
+using Octopus.App.Shell;
 using TKCode.Arc;
 using TKCode.Arc.Icons.Lucide;
 
@@ -30,12 +36,24 @@ public partial class ProjectChipView : UserControl
         {
             ChipIcon.Kind = kind;
         }
-        var entries = new List<MenuFactory.Entry>
+        MenuFactory.Attach(ChipButton, ContextMenuEntriesOf(chip));
+    }
+
+    public static List<MenuFactory.Entry> ContextMenuEntriesOf(ProjectChipViewModel chip)
+    {
+        var layout = AppHost.Services.GetService(typeof(WorkbenchLayoutService)) as WorkbenchLayoutService;
+        bool Allowed(string id) => layout?.IsProjectMenuItemVisible(id) ?? true;
+
+        var entries = new List<MenuFactory.Entry>();
+        if (Allowed(WorkbenchLayoutService.ProjectMenuEdit))
         {
-            new(AppLangResources.Get(AppLangResourceKind.RenameProject), chip.RenameCommand, Glyph: ArcIcons.Pencil),
-            new(AppLangResources.Get(AppLangResourceKind.ChangeProjectIcon), chip.ChangeIconCommand, Glyph: ArcIcons.Image),
-            new(AppLangResources.Get(AppLangResourceKind.MoveToGroup), null, Glyph: ArcIcons.Folder) { Children = GroupMenuOf(chip) },
-        };
+            entries.Add(new(AppLangResources.Get(AppLangResourceKind.RenameProject), chip.RenameCommand, Glyph: ArcIcons.Pencil));
+            entries.Add(new(AppLangResources.Get(AppLangResourceKind.ChangeProjectIcon), chip.ChangeIconCommand, Glyph: ArcIcons.Image));
+        }
+        if (Allowed(WorkbenchLayoutService.ProjectMenuGroup))
+        {
+            entries.Add(new(AppLangResources.Get(AppLangResourceKind.MoveToGroup), null, Glyph: ArcIcons.Folder) { Children = GroupMenuOf(chip) });
+        }
         if (chip.CanConfigureSandbox)
         {
             entries.Add(new(SandboxText.Get("沙盒配置…", "Sandbox…"), chip.ConfigureSandboxCommand, Glyph: Lucide.Geometry(LucideIconKind.Box)));
@@ -47,9 +65,42 @@ public partial class ProjectChipView : UserControl
                 Children = AgentAccountsMenuOf(chip),
             });
         }
-        entries.Add(new(AppLangResources.Get(AppLangResourceKind.RevealInFileManager), chip.RevealCommand, Glyph: ArcIcons.FolderOpen));
-        entries.Add(new(AppLangResources.Get(AppLangResourceKind.RemoveProject), chip.RemoveCommand, IsDestructive: true, SeparatorBefore: true, Glyph: ArcIcons.Trash2));
-        MenuFactory.Attach(ChipButton, entries);
+        if (Allowed(WorkbenchLayoutService.ProjectMenuOpenFolder))
+        {
+            entries.Add(new(AppLangResources.Get(AppLangResourceKind.RevealInFileManager), chip.RevealCommand, Glyph: ArcIcons.FolderOpen));
+        }
+        if (chip.CanToggleHidden && Allowed(WorkbenchLayoutService.ProjectMenuHide))
+        {
+            entries.Add(new(
+                AppLangResources.Get(chip.IsHidden ? AppLangResourceKind.UnhideProject : AppLangResourceKind.HideProject),
+                chip.ToggleHiddenCommand,
+                Glyph: Lucide.Geometry(chip.IsHidden ? LucideIconKind.Eye : LucideIconKind.EyeOff)));
+        }
+
+        if (AppHost.Services.GetService(typeof(PluginMenus)) is PluginMenus pluginMenus)
+        {
+            var projectService = AppHost.Services.GetService(typeof(IProjectService)) as IProjectService;
+            var project = projectService?.Projects.FirstOrDefault(p => p.Id == chip.Id);
+            var firstPlugin = true;
+            foreach (var entry in pluginMenus.GetEntries(PluginMenus.SidebarProjectContext))
+            {
+                if (!Allowed(entry.FullId)) continue;
+                var captured = entry;
+                var iconKind = UiIcons.Parse(captured.Icon) ?? LucideIconKind.Puzzle;
+                entries.Add(new MenuFactory.Entry(
+                    captured.Title,
+                    new RelayCommand(() => pluginMenus.Execute(captured, project)),
+                    SeparatorBefore: firstPlugin && entries.Count > 0,
+                    Glyph: Lucide.Geometry(iconKind)));
+                firstPlugin = false;
+            }
+        }
+
+        if (Allowed(WorkbenchLayoutService.ProjectMenuRemove))
+        {
+            entries.Add(new(AppLangResources.Get(AppLangResourceKind.RemoveProject), chip.RemoveCommand, IsDestructive: true, SeparatorBefore: entries.Count > 0, Glyph: ArcIcons.Trash2));
+        }
+        return entries;
     }
 
     public static List<MenuFactory.Entry> AgentAccountsMenuOf(ProjectChipViewModel chip)

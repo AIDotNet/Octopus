@@ -321,6 +321,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private readonly IItemActivityService? _activity;
     private readonly IAgentAccountService? _accounts;
     private readonly Octopus.Agents.Providers.IAgentBackendResolver? _backends;
+    private LaunchedSessionEvidence? _launchedEvidence;
     private readonly Func<IWorkspaceCommands?>? _workspaceCommands;
     private readonly ISubagentService? _subagents;
     private readonly IModelDiscovery? _modelDiscovery;
@@ -350,6 +351,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private long _credentialSessionGeneration;
     private IDisposable? _activeCollabLease;
     private IDisposable? _activeBotScheduleLease;
+    private IDisposable? _activePluginMcpLease;
+    private IReadOnlyList<string> _pluginLaunchInstructions = [];
+    private IReadOnlyList<string> _pluginPromptSuffixes = [];
+    private bool _pluginInstructionsApplied;
+    private long _pluginContextQuerySeq;
     private Action<AcpRuntimeEvent>? _sessionEventHandler;
     private IAcpSession? _session;
     private AssistantTurnItem? _activeTurn;
@@ -419,6 +425,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private readonly Octopus.Core.Usage.IUsageBudgetGuard? _budgetGuard;
     private readonly Octopus.Agents.Memory.IProjectMemoryService? _projectMemory;
     private readonly Octopus.Platform.IAppPaths? _appPaths;
+    private readonly ISessionTelemetryService? _telemetry;
+    private readonly PluginMcpServer? _pluginMcp;
+    private readonly PluginAgentBridge? _pluginAgents;
 
     public AgentGuiTabViewModel(
         Project project,
@@ -445,7 +454,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         IWorkspaceFileIndex? workspaceFileIndex = null,
         Octopus.Agents.Providers.IAgentBackendResolver? backends = null,
         Octopus.Agents.Memory.IProjectMemoryService? projectMemory = null,
-        Octopus.Platform.IAppPaths? appPaths = null)
+        Octopus.Platform.IAppPaths? appPaths = null,
+        ISessionTelemetryService? telemetry = null,
+        PluginMcpServer? pluginMcp = null,
+        PluginAgentBridge? pluginAgents = null)
     {
         _project = project;
         _item = item;
@@ -464,6 +476,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _backends = backends;
         _projectMemory = projectMemory;
         _appPaths = appPaths;
+        _telemetry = telemetry;
+        _pluginMcp = pluginMcp;
+        _pluginAgents = pluginAgents;
         _workspaceCommands = workspaceCommands;
         _subagents = subagents;
         _modelDiscovery = modelDiscovery;
@@ -497,8 +512,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             onConfigSelectChanged: ApplyConfigSelectAsync,
             onConfigBoolChanged: ApplyConfigBoolAsync);
 
-        var preferredCwd = !string.IsNullOrWhiteSpace(item.WorkingDirectory) ? item.WorkingDirectory! : project.Path;
-        WorkingDirectory = Directory.Exists(preferredCwd) || !Directory.Exists(project.Path) ? preferredCwd : project.Path;
+        WorkingDirectory = AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
         WorkingDirectoryName = Path.GetFileName(WorkingDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         if (string.IsNullOrEmpty(WorkingDirectoryName)) WorkingDirectoryName = WorkingDirectory;
 
@@ -511,6 +525,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
         WeakReferenceMessenger.Default.Register(this);
         ActiveTabModels[_item.Id] = new WeakReference<AgentGuiTabViewModel>(this);
+        _telemetry?.RegisterSession(_item.Id, AgentId, AgentName, _desiredModelId);
         ScriptPreview.PropertyChanged += OnScriptPreviewPropertyChanged;
         PlanPreview.PropertyChanged += OnPlanPreviewPropertyChanged;
         if (_collab is not null)
@@ -636,9 +651,19 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     string ICollabSessionBridge.DisplayTitle => _item.DisplayTitle;
     bool ICollabSessionBridge.IsConnected => _session?.IsConnected == true;
     string? ICollabSessionBridge.CurrentStatusDetail => StatusDetail;
+    string? ICollabSessionBridge.LaunchedAccountDirectory => ReadLaunchedEvidence()?.AccountDirectory;
+    string? ICollabSessionBridge.LaunchedWorkingDirectory => ReadLaunchedEvidence()?.WorkingDirectory;
+    string? ICollabSessionBridge.LaunchedAccountId => ReadLaunchedEvidence()?.AccountId;
+    string? ICollabSessionBridge.LaunchedBackendRef => ReadLaunchedEvidence()?.BackendRef;
+    CollabLaunchEvidence? ICollabSessionBridge.LaunchedEvidence => ReadLaunchedEvidence();
     bool ICollabSessionBridge.TracksActiveTurn => true;
     bool ICollabSessionBridge.HasActiveTurn => Volatile.Read(ref _isTurnActive);
     CollabTurnRef? ICollabSessionBridge.ActiveCollabTurn => Volatile.Read(ref _isTurnActive) ? Volatile.Read(ref _activeCollabTurn) : null;
+    bool ICollabSessionBridge.TracksActiveDelivery => true;
+    string? ICollabSessionBridge.ActiveTurnDeliveryId =>
+        Volatile.Read(ref _isTurnActive) && Volatile.Read(ref _activeCollabTurn) is { } active
+            ? active.DeliveryId
+            : null;
     bool ICollabSessionBridge.SupportsExactDeliveryWithdrawal => true;
 
     void ICollabSessionBridge.NotifyDeferredTurnReady(CollabTurnRef turn) => SetUi(() =>
@@ -1654,6 +1679,28 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _ = ConnectAsync();
     }
 
+    /// <summary>
+    /// The configuration directory the child actually uses. An absent variable for the default account means its
+    /// conventional directory; a variable that is present but blank is reported as blank evidence, never as the
+    /// default directory.
+    /// </summary>
+    private string? CaptureLaunchedAccountDirectory(
+        IReadOnlyDictionary<string, string> environment,
+        AgentAccountRecord? account)
+    {
+        if (_definition.Accounts is not { Mode: AccountModes.EnvDir, Env: { Length: > 0 } envName })
+        {
+            return null;
+        }
+        if (environment.TryGetValue(envName, out var directory))
+        {
+            return directory;
+        }
+        return account?.IsDefaultOrigin == true && !string.IsNullOrWhiteSpace(account.Directory)
+            ? account.Directory
+            : null;
+    }
+
     /// <summary>Starts or reconnects the underlying ACP child session.</summary>
     public async Task ConnectAsync()
     {
@@ -1678,6 +1725,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var ct = attempt.Cancellation.Token;
         IDisposable? collabLease = null;
         IDisposable? botScheduleLease = null;
+        IDisposable? pluginMcpLease = null;
         var leasesCommitted = false;
         IAcpSession? createdSession = null;
         Action<AcpRuntimeEvent>? createdHandler = null;
@@ -1690,6 +1738,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             IReadOnlyList<string>? unsetEnv = null;
             ModelProviderRecord? resolvedProvider = null;
             string? resolvedModelPrefix = null;
+            string? resolvedAccountId = null;
+            string? resolvedBackendRef = null;
+            AgentAccountRecord? resolvedAccountRecord = null;
             IReadOnlyList<string>? resolvedExtraArgs = null;
             if (_backends is not null)
             {
@@ -1698,6 +1749,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 unsetEnv = resolvedBackend.UnsetEnvironment;
                 resolvedProvider = resolvedBackend.Provider;
                 resolvedModelPrefix = resolvedBackend.ModelPrefix;
+                resolvedAccountId = resolvedBackend.Account?.Id;
+                resolvedBackendRef = resolvedBackend.BackendRef;
+                resolvedAccountRecord = resolvedBackend.Account;
                 resolvedExtraArgs = resolvedBackend.ExtraArgs;
             }
             else if (_accounts is not null && _definition.Accounts is not null)
@@ -1705,7 +1759,22 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 var resolvedAcc = _accounts.Resolve(_definition, profile, _project, _item.Launch);
                 accountEnv = resolvedAcc.Environment;
                 unsetEnv = resolvedAcc.UnsetEnvironment;
+                resolvedAccountId = resolvedAcc.Account?.Id;
+                resolvedAccountRecord = resolvedAcc.Account;
+                if (resolvedAcc.Account is { } resolvedAccount)
+                {
+                    resolvedBackendRef = AgentBackendRefs.Account(resolvedAccount.Id);
+                }
             }
+
+            // An explicit default selection must keep Claude's default auth file in use; inherited or overridden
+            // CLAUDE_CONFIG_DIR is removed after every other environment layer. An ordinary tab or an omitted
+            // selector keeps the user's configured account directory.
+            var defaultAccountEnv = resolvedAccountRecord?.IsDefaultOrigin == true
+                && !string.IsNullOrWhiteSpace(_item.Launch?.AccountId)
+                && _definition.Accounts is { Mode: AccountModes.EnvDir, Env: { Length: > 0 } authEnv }
+                    ? authEnv
+                    : null;
 
             var effectiveInitialModel = !string.IsNullOrWhiteSpace(_desiredModelId)
                 && !string.IsNullOrWhiteSpace(resolvedModelPrefix)
@@ -1739,6 +1808,24 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 }
                 mergedLaunchEnv = combined;
             }
+            var pluginLaunchAug = _pluginMcp is not null
+                ? await _pluginMcp.RunLaunchContributorsAsync(AgentId, WorkingDirectory, _item.Id, ct).ConfigureAwait(false)
+                : PluginLaunchAugmentation.Empty;
+            _pluginLaunchInstructions = pluginLaunchAug.Instructions;
+            _pluginPromptSuffixes = pluginLaunchAug.PromptSuffixes;
+            _pluginInstructionsApplied = false;
+
+            if (pluginLaunchAug.Environment.Count > 0)
+            {
+                var combined = mergedLaunchEnv is not null
+                    ? new Dictionary<string, string>(mergedLaunchEnv, StringComparer.Ordinal)
+                    : new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var (k, v) in pluginLaunchAug.Environment)
+                {
+                    if (!combined.ContainsKey(k)) combined[k] = v;
+                }
+                mergedLaunchEnv = combined;
+            }
             var plan = await _launchResolver.ResolveAsync(
                 _definition,
                 installation,
@@ -1752,9 +1839,22 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 launchEnv: mergedLaunchEnv,
                 initialModelId: effectiveInitialModel,
                 initialEffortId: _desiredEffortId,
-                extraArgs: resolvedExtraArgs).ConfigureAwait(false);
+                extraArgs: resolvedExtraArgs,
+                forceUnsetEnvironment: defaultAccountEnv is null ? null : [defaultAccountEnv]).ConfigureAwait(false);
 
             SetUi(() => StatusDetail = null);
+
+            // Evidence is per connection generation: the plan is known before the session is published, so a retry
+            // concurrent with startup reads a coherent account identity instead of a connected session with null
+            // evidence. It is republished only by this successful connect, never by a stale one.
+            var launchedEvidence = new LaunchedSessionEvidence(
+                generation,
+                CaptureLaunchedAccountDirectory(plan.Environment, resolvedAccountRecord),
+                plan.WorkingDirectory,
+                resolvedAccountId,
+                resolvedBackendRef,
+                AgentLaunchEnvironment.EffectiveHome(plan.Environment),
+                defaultAccountEnv is not null && plan.Environment.ContainsKey(defaultAccountEnv));
 
             var additionalDirectories = ResolveAdditionalDirectories();
             var userMcpServers = new Octopus.Agents.Mcp.McpConfigInjector().ResolveForAgent(agentSettings.McpServers, AgentId, WorkingDirectory);
@@ -1775,6 +1875,24 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 collabLease = collabIssued.Lease;
                 mcpServers = BotConnectorRuntime.MergeMcpServers(mcpServers, [collabIssued.Config]);
+            }
+            if (_pluginMcp is not null)
+            {
+                var pluginExternalMcp = await _pluginMcp.ResolveExternalMcpServersAsync(AgentId, WorkingDirectory, _item.Id, ct).ConfigureAwait(false);
+                if (pluginExternalMcp.Count > 0)
+                {
+                    mcpServers = BotConnectorRuntime.MergeMcpServers(mcpServers, pluginExternalMcp);
+                }
+                if (pluginLaunchAug.McpServers.Count > 0)
+                {
+                    mcpServers = BotConnectorRuntime.MergeMcpServers(mcpServers, pluginLaunchAug.McpServers);
+                }
+                var forwarderPath = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "octopus-signal.exe" : "octopus-signal");
+                if (_pluginMcp.TryBuildAcpGatewayLease(_item.Id, AgentId, WorkingDirectory, forwarderPath) is { } pluginGateway)
+                {
+                    pluginMcpLease = pluginGateway.Lease;
+                    mcpServers = BotConnectorRuntime.MergeMcpServers(mcpServers, [pluginGateway.Config]);
+                }
             }
 
             var callbacks = new AcpSessionCallbacks
@@ -1805,9 +1923,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     _activeCollabLease = collabLease;
                     _activeBotScheduleLease = botScheduleLease;
+                    _activePluginMcpLease = pluginMcpLease;
                     leasesCommitted = true;
                     _sessionEventHandler = createdHandler;
                     _session = session;
+                    _launchedEvidence = launchedEvidence;
                     published = true;
                 }
             }
@@ -1869,6 +1989,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     _acceptReplay = false;
                 }
                 FinishHistoryReplay();
+                _pluginAgents?.NotifySessionStarted(_item.Id, AgentId, AgentName, _item.DisplayTitle, WorkingDirectory);
                 Composer.UpdateFromSession(
                     session.Initialized,
                     session.Modes ?? started.Modes,
@@ -1890,6 +2011,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 await CleanupFailedSessionAsync(session, createdHandler).ConfigureAwait(false);
                 return;
             }
+            // Evidence is written once, atomically with the session it belongs to; a later profile edit does not
+            // rewrite what the live child process was actually started with.
 
             // Feed managed provider models immediately into the GUI model picker; otherwise fall back to third-party discovery.
             if (resolvedProvider is not null)
@@ -2073,6 +2196,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 collabLease?.Dispose();
                 botScheduleLease?.Dispose();
+                pluginMcpLease?.Dispose();
             }
             lock (_credentialLeaseGate)
             {
@@ -2098,6 +2222,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 _session = null;
                 _sessionEventHandler = null;
+                _launchedEvidence = null;
             }
         }
         try { await session.DisposeAsync().ConfigureAwait(false); } catch { }
@@ -2582,6 +2707,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _isTurnActive = true;
         _activeOperationId = operationId;
         TurnStarted?.Invoke(_item.Id, operationId);
+        var telemetryStartTs = System.Diagnostics.Stopwatch.GetTimestamp();
+        _telemetry?.RecordTurnStart(_item.Id, AgentId, AgentName, Composer.SelectedModelId ?? _desiredModelId);
+        _pluginAgents?.NotifyTurnStarted(_item.Id, AgentId, Composer.SelectedModelId ?? _desiredModelId);
 
         var correlation = BuildCollabCorrelation(text, collabTurn, collabExpectReply);
         var userTurn = new UserTurnItem(text, attached, ReusePrompt)
@@ -2627,8 +2755,35 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 promptToSend = text + _collab.FormatMentionContextBlock(_item.Id, refs);
                 acpAttachments = attached.Where(a => a.Kind is not ("session" or "agent")).ToList();
             }
+            var pluginMentions = acpAttachments.Where(a => a.Kind == "plugin").ToList();
+            if (pluginMentions.Count > 0 && _pluginAgents is not null)
+            {
+                foreach (var pm in pluginMentions)
+                {
+                    var sep = pm.Path.IndexOf("::", StringComparison.Ordinal);
+                    if (sep <= 0) continue;
+                    var providerId = pm.Path[..sep];
+                    var ctxItemId = pm.Path[(sep + 2)..];
+                    var block = await _pluginAgents.ResolveContextAsync(providerId, ctxItemId, WorkingDirectory, AgentId, _turnCts.Token).ConfigureAwait(false);
+                    if (!string.IsNullOrWhiteSpace(block))
+                    {
+                        promptToSend += block;
+                    }
+                }
+                acpAttachments = acpAttachments.Where(a => a.Kind != "plugin").ToList();
+            }
+            if (!_pluginInstructionsApplied && _pluginLaunchInstructions.Count > 0)
+            {
+                _pluginInstructionsApplied = true;
+                promptToSend = string.Join("\n\n", _pluginLaunchInstructions) + "\n\n" + promptToSend;
+            }
+            if (_pluginPromptSuffixes.Count > 0)
+            {
+                promptToSend += "\n\n" + string.Join("\n\n", _pluginPromptSuffixes);
+            }
 
             var promptResult = await session.PromptAsync(promptToSend, acpAttachments, _turnCts.Token);
+            var turnElapsedSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(telemetryStartTs).TotalSeconds;
             var stopNotice = FormatStopReasonNotice(promptResult.StopReason);
             string? finalMarkdown = null;
             await RunOnUiAsync(() =>
@@ -2645,6 +2800,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         OnPropertyChanged(nameof(ContextUsagePercent));
                     }
                 }
+                _telemetry?.RecordTurnComplete(_item.Id, AgentId, AgentName, Composer.SelectedModelId ?? _desiredModelId, promptResult.Usage, turnElapsedSeconds);
+                _pluginAgents?.NotifyTurnFinished(_item.Id, AgentId, promptResult.StopReason, promptResult.StopReason == "cancelled", turnElapsedSeconds, promptResult.Usage?.TotalTokens ?? 0);
                 var closingTurn = _activeTurn ?? assistantTurn;
                 if (closingTurn.IsStreaming)
                 {
@@ -2709,6 +2866,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             _dropLateTurnEvents = true;
             Volatile.Write(ref _cancelledTurnEpoch, myEpoch);
+            _telemetry?.RecordTurnCancelled(_item.Id);
             await RunOnUiAsync(() =>
             {
                 DrainEventQueue();
@@ -3834,6 +3992,30 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
         }
 
+        if (_pluginAgents is not null && _pluginAgents.GetContextProviders().Count > 0)
+        {
+            var seq = Interlocked.Increment(ref _pluginContextQuerySeq);
+            var capturedQuery = q;
+            _ = Task.Run(async () =>
+            {
+                var items = await _pluginAgents.QueryContextAsync(capturedQuery, WorkingDirectory, AgentId).ConfigureAwait(false);
+                if (items.Count == 0 || Volatile.Read(ref _pluginContextQuerySeq) != seq) return;
+                UiContext.PostToUi(() =>
+                {
+                    if (_disposed || Volatile.Read(ref _pluginContextQuerySeq) != seq) return;
+                    if (!string.Equals(_lastFileFilterQuery.Trim(), capturedQuery, StringComparison.Ordinal)) return;
+                    foreach (var s in items)
+                    {
+                        var tokenPath = $"{s.ProviderId}::{s.ItemId}";
+                        if (FilteredFiles.Any(f => f.Kind == "plugin" && f.FullPath == tokenPath)) continue;
+                        FilteredFiles.Add(new FileMentionSuggestion("plugin", tokenPath, s.Label, s.Detail ?? s.PluginName, s.Badge));
+                    }
+                    IsFilePopupOpen = FilteredFiles.Count > 0;
+                    SyncPickerHighlights();
+                });
+            });
+        }
+
         SelectedPickerIndex = 0;
         SyncPickerHighlights();
     }
@@ -4064,7 +4246,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         var text = item.TextBuffer?.ToString();
                         if (string.IsNullOrEmpty(text)) break;
                         var turn = EnsureActiveTurn();
-                        if (item.Channel == "reasoning")
+                        var isThought = item.Channel == "reasoning";
+                        if (isThought)
                         {
                             turn.AppendThought(text, item.MessageId);
                         }
@@ -4073,6 +4256,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                             turn.AppendMessage(text, item.MessageId);
                             hasMessageDelta = true;
                         }
+                        _telemetry?.RecordStreamChunk(_item.Id, text, isThought);
                         needsScroll = true;
                         break;
                     }
@@ -4131,6 +4315,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
             case AcpToolCallEvent tc:
                 HandleToolCallUpdate(tc.Update);
+                _pluginAgents?.NotifyToolCalled(_item.Id, AgentId, tc.Update.Title ?? tc.Update.Kind ?? "tool", tc.Update.Kind, tc.Update.Status);
                 return true;
 
             case AcpPlanEvent plan:
@@ -4158,6 +4343,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 }
                 return false;
 
+            case AcpCumulativeUsageEvent cumulativeUsage:
+                _telemetry?.RecordCumulativeUsage(_item.Id, cumulativeUsage.Usage);
+                return false;
+
             case AcpUsageEvent usage:
                 if (ContextUsed != usage.Usage.Used
                     || ContextSize != usage.Usage.Size
@@ -4172,6 +4361,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     OnPropertyChanged(nameof(ContextUsageText));
                     OnPropertyChanged(nameof(ContextUsagePercent));
                 }
+                _telemetry?.RecordContextUsage(_item.Id, usage.Usage.Used, usage.Usage.Size, usage.Usage.CostAmount, usage.Usage.CostCurrency);
                 return false;
 
             case AcpCommandsUpdatedEvent:
@@ -5795,8 +5985,31 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _activeTurn = null;
     }
 
-    private Task<string?> HandlePermissionRequestAsync(AcpPermissionRequest request, CancellationToken ct)
+    private async Task<string?> HandlePermissionRequestAsync(AcpPermissionRequest request, CancellationToken ct)
     {
+        if (!request.IsPlanApproval && _pluginAgents is not null)
+        {
+            var verdict = await _pluginAgents.EvaluateApprovalHooksAsync(
+                _item.Id,
+                AgentId,
+                WorkingDirectory,
+                request.ToolCall.Title,
+                request.ToolCall.Kind,
+                request.ToolCall.RawInput?.ToString(),
+                ct).ConfigureAwait(false);
+            if (verdict.IsDeny)
+            {
+                var rejectOption = request.Options.FirstOrDefault(o =>
+                    o.Kind.Contains("reject", StringComparison.OrdinalIgnoreCase)
+                    || o.Kind.Contains("deny", StringComparison.OrdinalIgnoreCase))?.OptionId;
+                var notice = string.IsNullOrWhiteSpace(verdict.Reason)
+                    ? PluginText.Get($"已由插件「{verdict.PluginName}」安全策略拦截工具调用。", $"Tool call blocked by plugin \"{verdict.PluginName}\".")
+                    : PluginText.Get($"已由插件「{verdict.PluginName}」拦截：{verdict.Reason}", $"Blocked by \"{verdict.PluginName}\": {verdict.Reason}");
+                SetUi(() => StatusDetail = notice);
+                return rejectOption;
+            }
+        }
+
         var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (request.IsPlanApproval)
         {
@@ -5835,7 +6048,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 OnPropertyChanged(nameof(HasTimeline));
                 ScrollToBottomRequested?.Invoke(this, true);
             });
-            return tcs.Task;
+            return await tcs.Task.ConfigureAwait(false);
         }
 
         PermissionCardItem? card = null;
@@ -5915,7 +6128,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     allow => SetUi(() => ResolvePermission(allow ? allowOption : denyOption))));
             }
         });
-        return tcs.Task;
+        return await tcs.Task.ConfigureAwait(false);
     }
 
     private void AddPendingApproval(AgentGuiPendingApproval approval)
@@ -6517,6 +6730,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     public Task<bool> HasRunningChildAsync() => Task.FromResult(State == AgentGuiState.Working || HasRunningSubagents || HasRunningBackgroundShells);
 
+    /// <summary>
+    /// True once an ACP session was started and is still alive: connecting (attach/initialize in flight) or
+    /// connected — the agent is running, working, or waiting on the user. Lifecycle code treats this like a
+    /// running terminal session: an ephemeral sandbox must never reap the worktree out from under it.
+    /// </summary>
+    public bool HasLiveSession =>
+        HasStarted && !_disposed && (State == AgentGuiState.Connecting || _session?.IsConnected == true);
+
     public async Task CloseAsync()
     {
         StopLiveTickTimer();
@@ -6528,6 +6749,39 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public Task RestartAsync() => ConnectAsync();
 
     private sealed record ConnectAttempt(long Generation, CancellationTokenSource Cancellation);
+
+    private sealed record LaunchedSessionEvidence(
+        long Generation,
+        string? AccountDirectory,
+        string? WorkingDirectory,
+        string? AccountId,
+        string? BackendRef,
+        string? Home,
+        bool AccountEnvironmentPresent);
+
+    /// <summary>
+    /// One coherent snapshot of the live connection's launch facts. A reconnect publishes a new generation, so a
+    /// reader never mixes the previous connection's account with the new connection's session.
+    /// </summary>
+    private CollabLaunchEvidence? ReadLaunchedEvidence()
+    {
+        lock (_credentialLeaseGate)
+        {
+            if (_session?.IsConnected != true
+                || _launchedEvidence is not { } evidence
+                || evidence.Generation != Volatile.Read(ref _credentialSessionGeneration))
+            {
+                return null;
+            }
+            return new CollabLaunchEvidence(
+                evidence.AccountDirectory,
+                evidence.WorkingDirectory,
+                evidence.AccountId,
+                evidence.BackendRef,
+                evidence.Home,
+                evidence.AccountEnvironmentPresent);
+        }
+    }
 
     /// <summary>Whether this connect attempt still owns the tab's session generation and cancellation source.</summary>
     private bool IsCurrentConnectLocked(long generation, CancellationTokenSource cancellation) =>
@@ -6569,6 +6823,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         IDisposable? collabLease;
         IDisposable? botLease;
+        IDisposable? pluginLease;
         lock (_credentialLeaseGate)
         {
             if (onlyGeneration is { } expected && Volatile.Read(ref _credentialSessionGeneration) != expected)
@@ -6577,17 +6832,21 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
             collabLease = _activeCollabLease;
             botLease = _activeBotScheduleLease;
+            pluginLease = _activePluginMcpLease;
             _activeCollabLease = null;
             _activeBotScheduleLease = null;
+            _activePluginMcpLease = null;
         }
         collabLease?.Dispose();
         botLease?.Dispose();
+        pluginLease?.Dispose();
     }
 
     private async Task<ConnectAttempt?> DisconnectAndReserveConnectAsync()
     {
         IDisposable? collabLease;
         IDisposable? botLease;
+        IDisposable? pluginLease;
         IAcpSession? old;
         Action<AcpRuntimeEvent>? oldHandler;
         CancellationTokenSource? previousConnect;
@@ -6609,16 +6868,20 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             _turnCts = null;
             collabLease = _activeCollabLease;
             botLease = _activeBotScheduleLease;
+            pluginLease = _activePluginMcpLease;
             _activeCollabLease = null;
             _activeBotScheduleLease = null;
+            _activePluginMcpLease = null;
             old = _session;
             oldHandler = _sessionEventHandler;
             _session = null;
             _sessionEventHandler = null;
+            _launchedEvidence = null;
         }
 
         collabLease?.Dispose();
         botLease?.Dispose();
+        pluginLease?.Dispose();
         ClearPendingTextDeltas();
         ClearReplayBuffer();
         _activeTurn?.Complete();
@@ -6657,6 +6920,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         IDisposable? collabLease;
         IDisposable? botLease;
+        IDisposable? pluginLease;
         IAcpSession? old;
         Action<AcpRuntimeEvent>? oldHandler;
         CancellationTokenSource? connectCts;
@@ -6666,12 +6930,15 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             Interlocked.Increment(ref _credentialSessionGeneration);
             collabLease = _activeCollabLease;
             botLease = _activeBotScheduleLease;
+            pluginLease = _activePluginMcpLease;
             _activeCollabLease = null;
             _activeBotScheduleLease = null;
+            _activePluginMcpLease = null;
             old = _session;
             oldHandler = _sessionEventHandler;
             _session = null;
             _sessionEventHandler = null;
+            _launchedEvidence = null;
             connectCts = _connectCts;
             _connectCts = null;
             turnCts = _turnCts;
@@ -6679,6 +6946,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         collabLease?.Dispose();
         botLease?.Dispose();
+        pluginLease?.Dispose();
+        _pluginAgents?.NotifySessionEnded(_item.Id, AgentId, "disconnected");
         ClearPendingTextDeltas();
         ClearReplayBuffer();
         _activeTurn?.Complete();
@@ -6703,8 +6972,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         if (_disposed) return;
         _budgetGuard?.Tripped -= OnBudgetTripped;
+        _telemetry?.Remove(_item.Id);
+        _pluginAgents?.NotifySessionEnded(_item.Id, AgentId, "disposed");
         IDisposable? collabLease;
         IDisposable? botLease;
+        IDisposable? pluginLease;
         IAcpSession? old;
         Action<AcpRuntimeEvent>? oldHandler;
         CancellationTokenSource? connectCts;
@@ -6716,12 +6988,15 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             Interlocked.Increment(ref _credentialSessionGeneration);
             collabLease = _activeCollabLease;
             botLease = _activeBotScheduleLease;
+            pluginLease = _activePluginMcpLease;
             _activeCollabLease = null;
             _activeBotScheduleLease = null;
+            _activePluginMcpLease = null;
             old = _session;
             oldHandler = _sessionEventHandler;
             _session = null;
             _sessionEventHandler = null;
+            _launchedEvidence = null;
             connectCts = _connectCts;
             _connectCts = null;
             turnCts = _turnCts;
@@ -6729,6 +7004,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         collabLease?.Dispose();
         botLease?.Dispose();
+        pluginLease?.Dispose();
         _collabSub?.Dispose();
         _collabSub = null;
         if (ActiveTabModels.TryGetValue(_item.Id, out var existingRef)

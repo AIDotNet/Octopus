@@ -38,7 +38,8 @@ public sealed class ItemLaunchService(
     IUsageBudgetGuard? budgetGuard = null,
     Octopus.Agents.Mcp.McpConfigInjector? mcpInjector = null,
     IAppPaths? appPaths = null,
-    Octopus.Agents.Memory.IProjectMemoryService? projectMemory = null) : IItemLaunchService
+    Octopus.Agents.Memory.IProjectMemoryService? projectMemory = null,
+    Octopus.App.Plugins.PluginMcpServer? pluginMcp = null) : IItemLaunchService
 {
     /// <summary>Points at an <c>octopus-signal</c> build when it is not next to the app (development).</summary>
     public const string ForwarderVariable = "OCTOPUS_SIGNAL_FORWARDER";
@@ -170,6 +171,10 @@ public sealed class ItemLaunchService(
         IReadOnlyDictionary<string, string>? backendEnv = null;
         IReadOnlyList<string>? unsetEnv = null;
         string? modelPrefix = null;
+        string? resolvedAccountId = null;
+        string? resolvedBackendRef = null;
+        string? resolvedAccountDirectory = null;
+        AgentAccountRecord? resolvedAccountRecord = null;
         IReadOnlyList<string>? backendArgs = null;
         if (item.Launch?.TunnelProvider is { } tunnelSpec
             && !string.IsNullOrWhiteSpace(item.Launch.TunnelLoopbackBaseUrl)
@@ -180,6 +185,7 @@ public sealed class ItemLaunchService(
             backendEnv = materialized.Environment;
             unsetEnv = materialized.UnsetEnvironment;
             modelPrefix = materialized.ModelPrefix;
+            resolvedBackendRef = AgentBackendRefs.Tunnel(tunnelSpec.GrantToken);
             backendArgs = materialized.ExtraArgs;
         }
         else if (backends is not null)
@@ -188,6 +194,10 @@ public sealed class ItemLaunchService(
             backendEnv = resolved.Environment;
             unsetEnv = resolved.UnsetEnvironment;
             modelPrefix = resolved.ModelPrefix;
+            resolvedAccountId = resolved.Account?.Id;
+            resolvedBackendRef = resolved.BackendRef;
+            resolvedAccountDirectory = resolved.Account?.Directory;
+            resolvedAccountRecord = resolved.Account;
             backendArgs = resolved.ExtraArgs;
         }
         else if (accounts is not null)
@@ -195,6 +205,40 @@ public sealed class ItemLaunchService(
             var resolvedAccount = accounts.Resolve(definition, profile, project, launch);
             backendEnv = resolvedAccount.Environment;
             unsetEnv = resolvedAccount.UnsetEnvironment;
+            resolvedAccountId = resolvedAccount.Account?.Id;
+            resolvedAccountDirectory = resolvedAccount.Account?.Directory;
+            resolvedAccountRecord = resolvedAccount.Account;
+            if (resolvedAccount.Account is { } account)
+            {
+                resolvedBackendRef = AgentBackendRefs.Account(account.Id);
+            }
+        }
+        IReadOnlyDictionary<string, string>? forceEnvironmentValues = null;
+        string? defaultAccountEnvironment = null;
+        string? defaultAccountDirectory = null;
+        if (!string.IsNullOrWhiteSpace(launch.AccountId)
+            && definition.Accounts is { Mode: AccountModes.EnvDir, Env: { Length: > 0 } accountEnvName }
+            && !string.IsNullOrWhiteSpace(resolvedAccountDirectory)
+            && !(backendEnv?.ContainsKey(accountEnvName) ?? false))
+        {
+            if (resolvedAccountRecord?.IsDefaultOrigin == true)
+            {
+                // Claude reads ~/.claude.json only while CLAUDE_CONFIG_DIR is unset. The terminal planner keeps it
+                // unset after startup files run (or protects an inherited matching value) and records the directory
+                // the process will actually use, so a warm retry can still verify the default account.
+                defaultAccountEnvironment = accountEnvName;
+                defaultAccountDirectory = resolvedAccountDirectory;
+            }
+            else if (!(unsetEnv?.Contains(accountEnvName, StringComparer.Ordinal) ?? false))
+            {
+                // The sole-default account service leaves the variable to the shell. An explicit managed account
+                // still needs the intended directory after startup files run; keep it out of the process environment
+                // and export it later.
+                forceEnvironmentValues = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    [accountEnvName] = resolvedAccountDirectory,
+                };
+            }
         }
         var request = new AgentCompileRequest(
             definition,
@@ -206,7 +250,10 @@ public sealed class ItemLaunchService(
             AccountEnvironment: backendEnv,
             UnsetEnvironment: unsetEnv,
             ModelPrefix: modelPrefix,
-            BackendArgs: backendArgs);
+            ForceEnvironmentValues: forceEnvironmentValues,
+            BackendArgs: backendArgs,
+            DefaultAccountEnvironment: defaultAccountEnvironment,
+            DefaultAccountDirectory: defaultAccountDirectory);
         var command = compiler.Compile(request);
         if (sandboxProfile is not null)
         {
@@ -230,7 +277,9 @@ public sealed class ItemLaunchService(
                 containerShell,
                 containerArgs,
                 sandboxProfile.MountPolicy.ContainerWorkdir,
-                containerEnv));
+                containerEnv,
+                resolvedAccountId,
+                resolvedBackendRef));
         }
         // The signal channel (design/plugins/11-补充能力.md §1): status line, hooks and notify reach Octopus through
         // the forwarder. Nothing of the user's own configuration is changed; without a hub or forwarder the agent
@@ -285,6 +334,9 @@ public sealed class ItemLaunchService(
         var memoryAttachment = projectMemory is not null && appPaths is not null
             ? projectMemory.PlanCliAttachment(definition.Id, cwd, appPaths.CacheDirectory)
             : null;
+        var pluginMcpAttachment = pluginMcp is not null && appPaths is not null
+            ? pluginMcp.PlanCliAttachment(definition.Id, item.Id, cwd, appPaths.CacheDirectory, mcpInjector, useLease ? leaseId : null)
+            : null;
         try
         {
             var baseArgs = new List<string>();
@@ -298,6 +350,21 @@ public sealed class ItemLaunchService(
             {
                 baseArgs.AddRange(userMcp.Arguments);
                 foreach (var (k, v) in userMcp.Environment)
+                {
+                    if (k == "OPENCODE_CONFIG_CONTENT" && baseEnv.TryGetValue(k, out var existing))
+                    {
+                        baseEnv[k] = ProviderMaterializer.MergeOpenCodeConfigJson(existing, v);
+                    }
+                    else
+                    {
+                        baseEnv[k] = v;
+                    }
+                }
+            }
+            if (pluginMcpAttachment is { Attachment: var pluginMcp })
+            {
+                baseArgs.AddRange(pluginMcp.Arguments);
+                foreach (var (k, v) in pluginMcp.Environment)
                 {
                     if (k == "OPENCODE_CONFIG_CONTENT" && baseEnv.TryGetValue(k, out var existing))
                     {
@@ -352,10 +419,10 @@ public sealed class ItemLaunchService(
                     detachedUnsetVariables,
                     cwd,
                     current.Terminal.Shell);
-                return new TerminalLaunch(conditionalSpec, useLease ? collab.Lease : null);
+                return new TerminalLaunch(conditionalSpec, CombineLeases(useLease ? collab.Lease : null, pluginMcpAttachment?.Lease));
             }
 
-            if (signal is not null || collab is not null || userMcp is not null || memoryAttachment is not null)
+            if (signal is not null || collab is not null || userMcp is not null || memoryAttachment is not null || pluginMcpAttachment is not null)
             {
                 if (collab is not null)
                 {
@@ -364,8 +431,25 @@ public sealed class ItemLaunchService(
                 }
                 command = compiler.Compile(request with { Signals = new SignalAttachment(baseArgs, baseEnv) });
             }
-            var spec = planner.PlanAgent(UseSystemProxy(command, current.Agents.UseSystemProxy), cwd, current.Terminal.Shell);
-            return new TerminalLaunch(spec, useLease ? collab?.Lease : null);
+            // Some CLIs keep only a single --mcp-config (Claude Code): when the user MCP registry, the
+            // collaboration bridge, or launch features each produced one, the referenced files are merged
+            // into a single config so no side's servers are silently dropped (issue #112).
+            if (appPaths is not null)
+            {
+                var mergedArguments = Octopus.Agents.Mcp.McpConfigInjector.MergeMcpConfigArguments(
+                    definition.Id, command.Arguments, appPaths.CacheDirectory);
+                if (!ReferenceEquals(mergedArguments, command.Arguments))
+                {
+                    command = command with { Arguments = mergedArguments };
+                }
+            }
+            var spec = planner.PlanAgent(UseSystemProxy(command, current.Agents.UseSystemProxy), cwd, current.Terminal.Shell) with
+            {
+                AccountId = resolvedAccountId,
+                BackendRef = resolvedBackendRef,
+            };
+            var combinedLease = CombineLeases(useLease ? collab?.Lease : null, pluginMcpAttachment?.Lease);
+            return new TerminalLaunch(spec, combinedLease);
         }
         catch
         {
@@ -373,20 +457,28 @@ public sealed class ItemLaunchService(
             {
                 collab?.Lease?.Dispose();
             }
+            pluginMcpAttachment?.Lease?.Dispose();
             throw;
         }
     }
 
-    private static string EffectiveWorkingDirectory(Project project, ProjectItem item)
+    private static IDisposable? CombineLeases(IDisposable? a, IDisposable? b)
     {
-        var cwd = string.IsNullOrWhiteSpace(item.WorkingDirectory) ? project.Path : item.WorkingDirectory;
-        // A deleted worktree directory falls back to the project root so restored tabs still open cleanly.
-        if (ProjectLocation.IsOnThisComputer(project) && !Directory.Exists(cwd) && Directory.Exists(project.Path))
-        {
-            return project.Path;
-        }
-        return cwd;
+        if (a is null) return b;
+        if (b is null) return a;
+        return new CompositeLease(a, b);
     }
+
+    private sealed class CompositeLease(IDisposable first, IDisposable second) : IDisposable
+    {
+        public void Dispose()
+        {
+            try { first.Dispose(); } finally { second.Dispose(); }
+        }
+    }
+
+    private static string EffectiveWorkingDirectory(Project project, ProjectItem item) =>
+        AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
 
     private static bool HasUsableSessionId(ProjectItem item, AgentDefinition definition) =>
         !string.IsNullOrWhiteSpace(item.Launch?.SessionId) && definition.Capabilities.Resume?.ById is { Count: > 0 };

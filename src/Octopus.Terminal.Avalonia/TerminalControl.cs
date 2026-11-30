@@ -1315,7 +1315,8 @@ public sealed class TerminalControl : Decorator
     {
         var palette = TerminalPalettes.For(_dark);
         var fg = ToColor(palette.Foreground);
-        _background.Background = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(ToColor(palette.Background));
+        var bgOpacity = TerminalPalettes.BackgroundOpacityFor(_dark);
+        _background.Background = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(ToColor(palette.Background), bgOpacity);
         _dropOverlay.Background = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(fg, 0.06);
         _dropOverlay.BorderBrush = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(fg, 0.45);
         _messageBar.Background = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(fg, 0.14);
@@ -1323,6 +1324,7 @@ public sealed class TerminalControl : Decorator
         _recoveryBar.Background = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(ToColor(palette.Background));
         _recoveryBar.BorderBrush = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(fg, 0.35);
         _recoveryText.Foreground = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(fg);
+        _overlay.SetSelectionColor(TerminalPalettes.SelectionColorFor(_dark));
     }
 
     private void OnDragOver(object? sender, DragEventArgs e)

@@ -202,6 +202,10 @@ public sealed class PluginDeepLinkInstaller(
                 if (!staged.CanInstall || staged.Manifest is not { } manifest)
                 {
                     installer.Discard(staged);
+                    if (staged.IncompatibilityReason is { } incompatible)
+                    {
+                        throw new PluginPackageException(PluginText.Get($"插件与当前插件引擎不兼容：{incompatible}", $"Incompatible plugin: {incompatible}"));
+                    }
                     throw new PluginPackageException(string.Join("; ", staged.Result.Errors.Select(i => i.ToString())));
                 }
                 if (!string.Equals(manifest.Id, detail.Plugin.Id, StringComparison.OrdinalIgnoreCase))

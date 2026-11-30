@@ -166,6 +166,7 @@ public sealed partial class MarketplacePluginRowViewModel : ObservableObject
     public int RiskOrder => IsHighRisk ? 2 : IsMediumRisk ? 1 : 0;
 
     [ObservableProperty] public partial bool IsBusy { get; set; }
+    [ObservableProperty] public partial bool IsSelected { get; set; }
     [ObservableProperty] public partial bool IsInstalled { get; private set; }
     [ObservableProperty] public partial bool CanUpgrade { get; private set; }
     [ObservableProperty] public partial string ActionLabel { get; private set; } = "";

@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Octopus.Core.Usage;
 
 /// <summary>Actions taken when an estimated usage budget limit is exceeded.</summary>
@@ -39,7 +41,11 @@ public sealed class UsageBudgetSettings
     /// <summary>Optional per-agent daily USD caps (keyed by agent ID, e.g. <c>claude</c>, <c>codex</c>).</summary>
     public Dictionary<string, double> PerAgentDailyLimits { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Optional per-project daily USD caps (keyed by project root path).</summary>
+    /// <summary>
+    /// Optional per-project daily USD caps. Keys are working directories after project-key normalization: a project
+    /// root path covers sessions in it, under it and in its branch workspaces; an unowned directory is a key of its
+    /// own; <c>"?"</c> is the bucket of spend with no recorded directory at all.
+    /// </summary>
     public Dictionary<string, double> PerProjectDailyLimits { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Multiplier over rolling average turn tokens that triggers a single-turn spike alert (0 disables).</summary>
@@ -128,19 +134,28 @@ public sealed class UsageBudgetGuard : IUsageBudgetGuard
 {
     private readonly Lock _gate = new();
     private readonly Func<DateTimeOffset> _clock;
+    /// <summary>
+    /// Maps a working directory to the canonical project key spend is counted under (a project root, or the directory
+    /// itself when it belongs to no project). The app supplies one backed by the project list; without it, reported
+    /// keys are used as they come.
+    /// </summary>
+    private readonly Func<string?, string?>? _projectKeyResolver;
     private UsageBudgetSettings _settings;
     private UsageSpendSnapshot _spend = new(0, 0, 0);
     private UsageBudgetStatus _status;
     private int _bypassRemainingRuns;
     private DateTimeOffset? _bypassUntilUtc;
+    private string? _bypassPeriodScope;
+    private string? _bypassPeriodKey;
     private long _turnCount;
     private double _avgTurnTokens;
     private string? _spikeAlert;
 
-    public UsageBudgetGuard(UsageBudgetSettings? initialSettings = null, Func<DateTimeOffset>? clock = null)
+    public UsageBudgetGuard(UsageBudgetSettings? initialSettings = null, Func<DateTimeOffset>? clock = null, Func<string?, string?>? projectKeyResolver = null)
     {
         _settings = initialSettings ?? new UsageBudgetSettings();
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
+        _projectKeyResolver = projectKeyResolver;
         _status = EvaluateLocked(_clock());
     }
 
@@ -182,7 +197,7 @@ public sealed class UsageBudgetGuard : IUsageBudgetGuard
                     : new Dictionary<string, double>(snapshot.PerAgentTodayUsd, StringComparer.OrdinalIgnoreCase),
                 snapshot.PerProjectTodayUsd is null
                     ? null
-                    : new Dictionary<string, double>(snapshot.PerProjectTodayUsd, StringComparer.OrdinalIgnoreCase),
+                    : NormalizeProjectSpend(snapshot.PerProjectTodayUsd),
                 snapshot.UpdatedAt ?? _clock());
             next = EvaluateLocked(_clock());
             _status = next;
@@ -244,9 +259,14 @@ public sealed class UsageBudgetGuard : IUsageBudgetGuard
 
             if (IsBypassActiveLocked(now))
             {
-                if (consumeOneTimeBypass && _bypassRemainingRuns > 0 && (_bypassUntilUtc is null || _bypassUntilUtc <= now))
+                if (consumeOneTimeBypass && _bypassRemainingRuns > 0)
                 {
                     _bypassRemainingRuns--;
+                    if (_bypassRemainingRuns <= 0)
+                    {
+                        _bypassPeriodScope = null;
+                        _bypassPeriodKey = null;
+                    }
                     notifyStatus = _status = EvaluateLocked(now);
                 }
                 decision = new UsageBudgetDecision(true, IsWarningOnly: true);
@@ -269,23 +289,42 @@ public sealed class UsageBudgetGuard : IUsageBudgetGuard
         return decision;
     }
 
+    /// <summary>
+    /// Grants <paramref name="runs"/> consuming launches despite a tripped guard. The bypass is bound to the
+    /// budget period of the scope tripped right now (day / ISO week / month; agent and project limits are daily)
+    /// and is discarded automatically once that period rolls over. Mutually exclusive with
+    /// <see cref="GrantTemporaryBypass"/>: granting runs cancels a pending temporary window.
+    /// </summary>
     public void GrantOneTimeBypass(int runs = 1)
     {
         UsageBudgetStatus next;
         lock (_gate)
         {
+            var now = _clock();
+            ExpireStaleBypassLocked(now);
+            _bypassUntilUtc = null;
+            _bypassPeriodScope = BypassPeriodScopeLocked(now);
+            _bypassPeriodKey = ComputePeriodKey(_bypassPeriodScope, now);
             _bypassRemainingRuns = Math.Max(1, _bypassRemainingRuns + Math.Max(1, runs));
-            next = _status = EvaluateLocked(_clock());
+            next = _status = EvaluateLocked(now);
         }
         Changed?.Invoke(this, next);
     }
 
+    /// <summary>
+    /// Lifts the guard until <paramref name="duration"/> has elapsed (30 minutes when non-positive).
+    /// Mutually exclusive with <see cref="GrantOneTimeBypass"/>: pending one-time runs are discarded, so nothing
+    /// keeps bypassing once the window expires.
+    /// </summary>
     public void GrantTemporaryBypass(TimeSpan duration)
     {
         UsageBudgetStatus next;
         lock (_gate)
         {
             var now = _clock();
+            _bypassRemainingRuns = 0;
+            _bypassPeriodScope = null;
+            _bypassPeriodKey = null;
             _bypassUntilUtc = now + (duration > TimeSpan.Zero ? duration : TimeSpan.FromMinutes(30));
             next = _status = EvaluateLocked(now);
         }
@@ -299,6 +338,8 @@ public sealed class UsageBudgetGuard : IUsageBudgetGuard
         {
             _bypassRemainingRuns = 0;
             _bypassUntilUtc = null;
+            _bypassPeriodScope = null;
+            _bypassPeriodKey = null;
             next = _status = EvaluateLocked(_clock());
         }
         Changed?.Invoke(this, next);
@@ -307,8 +348,66 @@ public sealed class UsageBudgetGuard : IUsageBudgetGuard
     private bool IsBypassActiveLocked(DateTimeOffset now) =>
         _bypassRemainingRuns > 0 || (_bypassUntilUtc is { } until && until > now);
 
+    /// <summary>Drops a one-time bypass whose budget period has rolled over since it was granted.</summary>
+    private void ExpireStaleBypassLocked(DateTimeOffset now)
+    {
+        if (_bypassRemainingRuns <= 0 || _bypassPeriodScope is null) return;
+        if (_bypassPeriodKey == ComputePeriodKey(_bypassPeriodScope, now)) return;
+        _bypassRemainingRuns = 0;
+        _bypassPeriodScope = null;
+        _bypassPeriodKey = null;
+    }
+
+    /// <summary>The budget period a new one-time bypass belongs to: the tripped scope's period, or the finest enabled one.</summary>
+    private string BypassPeriodScopeLocked(DateTimeOffset now) =>
+        EvaluateLocked(now).Scope switch
+        {
+            "weekly" => "weekly",
+            "monthly" => "monthly",
+            "daily" or "agent" or "project" => "daily",
+            _ => _settings.DailyLimitUsd is > 0 || _settings.PerAgentDailyLimits.Count > 0 || _settings.PerProjectDailyLimits.Count > 0
+                ? "daily"
+                : _settings.WeeklyLimitUsd is > 0 ? "weekly"
+                : _settings.MonthlyLimitUsd is > 0 ? "monthly"
+                : "daily",
+        };
+
+    /// <summary>Period identity in local time, matching how the spend snapshot's "today" is counted.</summary>
+    private static string ComputePeriodKey(string scope, DateTimeOffset now)
+    {
+        var local = now.ToLocalTime();
+        return scope switch
+        {
+            // Rolling 7-day/30-day windows have no fixed boundary; the calendar week/month bounds bypass lifetime.
+            "weekly" => string.Create(CultureInfo.InvariantCulture, $"{ISOWeek.GetYear(local.Date):D4}-W{ISOWeek.GetWeekOfYear(local.Date):D2}"),
+            "monthly" => local.ToString("yyyy-MM", CultureInfo.InvariantCulture),
+            _ => local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        };
+    }
+
+    /// <summary>
+    /// Canonical project keys for a reported spend map: every reported directory goes through the project-key
+    /// resolver, so spend recorded under a branch workspace or a subdirectory merges into its project's row.
+    /// </summary>
+    private Dictionary<string, double> NormalizeProjectSpend(IReadOnlyDictionary<string, double> spend)
+    {
+        var result = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, usd) in spend)
+        {
+            if (string.IsNullOrWhiteSpace(key)) continue;
+            var normalized = _projectKeyResolver?.Invoke(key) ?? key;
+            if (string.IsNullOrWhiteSpace(normalized)) continue;
+            result[normalized] = (result.TryGetValue(normalized, out var existing) ? existing : 0) + Math.Max(0, usd);
+        }
+        return result;
+    }
+
     private UsageBudgetStatus EvaluateLocked(DateTimeOffset now, string? targetAgentId = null, string? targetProjectPath = null)
     {
+        ExpireStaleBypassLocked(now);
+        // A launch reports its working directory: resolve it to the same canonical key the spend map uses, so a launch
+        // in a branch workspace is measured against its project's limit and spend.
+        if (!string.IsNullOrWhiteSpace(targetProjectPath)) targetProjectPath = _projectKeyResolver?.Invoke(targetProjectPath) ?? targetProjectPath;
         var bypassActive = IsBypassActiveLocked(now);
         var forecastToday = ComputeTodayForecast(_spend.TodayUsd, now.ToLocalTime());
         var action = _settings.EffectiveAction();
@@ -388,7 +487,7 @@ public sealed class UsageBudgetGuard : IUsageBudgetGuard
             }
         }
 
-        // Check per-project daily limit
+        // Check per-project daily limit (either for the resolved target project key, or any key for global status)
         if (trippedScope is null && _settings.PerProjectDailyLimits.Count > 0 && _spend.PerProjectTodayUsd is { Count: > 0 } projSpend)
         {
             if (!string.IsNullOrWhiteSpace(targetProjectPath))
@@ -400,6 +499,20 @@ public sealed class UsageBudgetGuard : IUsageBudgetGuard
                     scopeKey = targetProjectPath;
                     limit = pLimit;
                     current = pSpend;
+                }
+            }
+            else
+            {
+                foreach (var (project, pLimit) in _settings.PerProjectDailyLimits)
+                {
+                    if (pLimit > 0 && projSpend.TryGetValue(project, out var pSpend) && pSpend >= pLimit)
+                    {
+                        trippedScope = "project";
+                        scopeKey = project;
+                        limit = pLimit;
+                        current = pSpend;
+                        break;
+                    }
                 }
             }
         }

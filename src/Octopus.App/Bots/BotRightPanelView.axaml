@@ -62,7 +62,7 @@
         </Style>
     </UserControl.Styles>
 
-    <Grid Background="{arc:ArcDesignTokenResource SurfaceMuted}" RowDefinitions="Auto,Auto,*">
+    <Grid Background="{DynamicResource OctopusThemePanelBackground}" RowDefinitions="Auto,Auto,*">
         <!-- Top drag bar aligned with window chrome -->
         <Border x:Name="TopBar" Height="{DynamicResource OctopusTopRowHeight}" Background="Transparent"
                 PointerPressed="OnTopBarPointerPressed" />

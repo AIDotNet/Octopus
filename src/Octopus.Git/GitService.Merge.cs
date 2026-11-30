@@ -43,6 +43,35 @@ public sealed partial class GitService
             return new GitOperationState(GitOperationKind.CherryPick, target is { Length: > 7 } ? target[..7] : target, conflicted);
         }
 
+        if (File.Exists(Path.Combine(gitDir, "REVERT_HEAD")))
+        {
+            var target = ReadTrimmedFile(Path.Combine(gitDir, "REVERT_HEAD"));
+            return new GitOperationState(GitOperationKind.Revert, target is { Length: > 7 } ? target[..7] : target, conflicted);
+        }
+
+        // A sequencer/ directory survives a multi-pick or multi-revert run that stopped without leaving a
+        // CHERRY_PICK_HEAD/REVERT_HEAD behind (e.g. between steps); the todo file names the pending verb.
+        var sequencerDir = Path.Combine(gitDir, "sequencer");
+        if (Directory.Exists(sequencerDir))
+        {
+            var kind = FirstSequencerVerb(Path.Combine(sequencerDir, "todo")) is "revert"
+                ? GitOperationKind.Revert
+                : GitOperationKind.CherryPick;
+            var head = ReadTrimmedFile(Path.Combine(sequencerDir, "head"));
+            return new GitOperationState(kind, head is { Length: > 7 } ? head[..7] : head, conflicted);
+        }
+
+        // `git merge --squash` never writes MERGE_HEAD; SQUASH_MSG is its only marker.
+        if (File.Exists(Path.Combine(gitDir, "SQUASH_MSG")))
+        {
+            return new GitOperationState(GitOperationKind.SquashMerge, null, conflicted);
+        }
+
+        if (File.Exists(Path.Combine(gitDir, "BISECT_LOG")))
+        {
+            return new GitOperationState(GitOperationKind.Bisect, null, conflicted);
+        }
+
         return conflicted.Count == 0
             ? GitOperationState.Idle
             : new GitOperationState(GitOperationKind.None, null, conflicted);
@@ -86,6 +115,18 @@ public sealed partial class GitService
 
     public Task<GitCommandResult> CherryPickAbortAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
         RunLongAsync(["-C", repositoryRoot, "cherry-pick", "--abort"], cancellationToken);
+
+    public Task<GitCommandResult> RevertContinueAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        RunLongAsync(["-C", repositoryRoot, "revert", "--continue"], cancellationToken);
+
+    public Task<GitCommandResult> RevertAbortAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        RunLongAsync(["-C", repositoryRoot, "revert", "--abort"], cancellationToken);
+
+    public Task<GitCommandResult> SquashMergeAbortAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        RunLongAsync(["-C", repositoryRoot, "reset", "-q", "--merge"], cancellationToken);
+
+    public Task<GitCommandResult> BisectResetAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        RunLongAsync(["-C", repositoryRoot, "bisect", "reset"], cancellationToken);
 
     public async Task<GitConflictVersions?> GetConflictVersionsAsync(string repositoryRoot, string path, CancellationToken cancellationToken = default)
     {
@@ -150,6 +191,27 @@ public sealed partial class GitService
         try
         {
             return File.Exists(path) ? File.ReadAllText(path).Trim() : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The command word ("pick"/"revert"/…) of the first unfinished line of a sequencer todo file.</summary>
+    private static string? FirstSequencerVerb(string todoPath)
+    {
+        try
+        {
+            if (!File.Exists(todoPath)) return null;
+            foreach (var rawLine in File.ReadLines(todoPath))
+            {
+                var line = rawLine.Trim();
+                if (line.Length == 0 || line.StartsWith('#')) continue;
+                var space = line.IndexOf(' ');
+                return space < 0 ? line : line[..space];
+            }
+            return null;
         }
         catch
         {

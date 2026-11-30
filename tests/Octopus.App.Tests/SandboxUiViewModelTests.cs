@@ -1,8 +1,11 @@
 using System.Text;
+using Avalonia.Controls;
 using Octopus.App.Common;
 using Octopus.App.Dialogs;
 using Octopus.App.Services;
 using Octopus.App.Services.Sandboxes;
+using Octopus.App.Workspace;
+using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Core.Sandboxes;
 using Octopus.Platform;
@@ -197,6 +200,171 @@ public sealed class SandboxUiViewModelTests
         Assert.Contains("ctr-eph", provider.DestroyedIds);
         Assert.Contains("ctr-reuse", provider.StoppedIds);
         Assert.DoesNotContain("ctr-reuse", provider.DestroyedIds);
+    }
+
+    [Fact]
+    public async Task SandboxLifecycleCoordinator_LiveAcpGuiSessionKeepsIdleSandbox()
+    {
+        var provider = new RecordingSandboxProvider();
+        var fakeTime = new FakeTime(new DateTimeOffset(2026, 3, 1, 12, 0, 0, TimeSpan.Zero));
+        var workspace = new ProjectWorkspace
+        {
+            Id = "ws-gui",
+            Branch = "feat/gui",
+            Path = "/tmp/ws-gui",
+            Sandbox = new WorkspaceSandboxBinding
+            {
+                ProfileIdOverride = "ephemeral",
+                ProviderKind = SandboxProviderKind.Docker,
+                InstanceId = "ctr-gui",
+                State = SandboxInstanceState.Running,
+                LastActiveAt = fakeTime.UtcNow.AddMinutes(-20),
+            },
+        };
+        var agent = new ProjectItem
+        {
+            Id = "gui-agent",
+            Kind = ProjectItemKind.Agent,
+            Title = "Claude",
+            AgentId = "claude",
+            Surface = AgentSurface.Gui,
+            WorkspaceId = workspace.Id,
+            WorkingDirectory = workspace.Path,
+        };
+        var project = new Project
+        {
+            Id = "proj-gui",
+            Name = "demo",
+            Path = "/tmp/demo",
+            Sandbox = new ProjectSandboxConfig
+            {
+                Enabled = true,
+                ProfileId = "ephemeral",
+                WorktreeMode = SandboxWorktreeMode.PerWorktree,
+            },
+            Items = [agent],
+            Workspaces = [workspace],
+        };
+        var (projectService, manager) = CreateSweepHost(provider, new ProjectsDocument { Projects = [project] });
+        await projectService.LoadAsync();
+
+        var tabs = new FakeTabRegistry();
+        tabs.Tabs[agent.Id] = new FakeLiveSessionContent { Live = true };
+        using var coordinator = new SandboxLifecycleCoordinator(projectService, manager, tabs: tabs, time: fakeTime);
+
+        // A live GUI/ACP session counts as activity even though no terminal session exists.
+        await coordinator.SweepIdleOnceAsync(TestContext.Current.CancellationToken);
+        Assert.DoesNotContain("ctr-gui", provider.DestroyedIds);
+        Assert.DoesNotContain("ctr-gui", provider.StoppedIds);
+        Assert.Equal(fakeTime.UtcNow, workspace.Sandbox!.LastActiveAt);
+
+        // Once the session is gone (disconnected/closed), the stale binding is reaped again.
+        tabs.Tabs[agent.Id] = new FakeLiveSessionContent { Live = false };
+        fakeTime.UtcNow = fakeTime.UtcNow.AddMinutes(15);
+        await coordinator.SweepIdleOnceAsync(TestContext.Current.CancellationToken);
+        Assert.Contains("ctr-gui", provider.DestroyedIds);
+    }
+
+    [Fact]
+    public async Task SandboxLifecycleCoordinator_UnknownLastActiveStartsFreshIdleClock()
+    {
+        var provider = new RecordingSandboxProvider();
+        var fakeTime = new FakeTime(new DateTimeOffset(2026, 3, 1, 12, 0, 0, TimeSpan.Zero));
+        var workspace = new ProjectWorkspace
+        {
+            Id = "ws-fresh",
+            Branch = "feat/fresh",
+            Path = "/tmp/ws-fresh",
+            // Both timestamps long past the idle window: neither may mark a just-started sandbox as stale.
+            CreatedAt = fakeTime.UtcNow.AddDays(-2),
+            LastActivityAt = fakeTime.UtcNow.AddDays(-2),
+            Sandbox = new WorkspaceSandboxBinding
+            {
+                ProfileIdOverride = "ephemeral",
+                ProviderKind = SandboxProviderKind.Docker,
+                InstanceId = "ctr-fresh",
+                State = SandboxInstanceState.Running,
+                LastActiveAt = null,
+            },
+        };
+        var project = new Project
+        {
+            Id = "proj-fresh",
+            Name = "demo",
+            Path = "/tmp/demo",
+            Sandbox = new ProjectSandboxConfig
+            {
+                Enabled = true,
+                ProfileId = "ephemeral",
+                WorktreeMode = SandboxWorktreeMode.PerWorktree,
+            },
+            Workspaces = [workspace],
+        };
+        var (projectService, manager) = CreateSweepHost(provider, new ProjectsDocument { Projects = [project] });
+        await projectService.LoadAsync();
+        using var coordinator = new SandboxLifecycleCoordinator(projectService, manager, time: fakeTime);
+
+        // No activity stamp at all: the sweep stamps it and grants a full idle window instead of reaping.
+        await coordinator.SweepIdleOnceAsync(TestContext.Current.CancellationToken);
+        Assert.DoesNotContain("ctr-fresh", provider.DestroyedIds);
+        Assert.Equal(fakeTime.UtcNow, workspace.Sandbox!.LastActiveAt);
+
+        fakeTime.UtcNow = fakeTime.UtcNow.AddMinutes(11);
+        await coordinator.SweepIdleOnceAsync(TestContext.Current.CancellationToken);
+        Assert.Contains("ctr-fresh", provider.DestroyedIds);
+    }
+
+    private static (ProjectService Projects, SandboxManager Manager) CreateSweepHost(
+        RecordingSandboxProvider provider, ProjectsDocument projects)
+    {
+        var store = new InMemorySandboxStore(new SandboxesDocument
+        {
+            DefaultProfileId = "ephemeral",
+            Profiles =
+            [
+                new SandboxProfile
+                {
+                    Id = "ephemeral",
+                    Name = "Ephemeral Docker",
+                    ProviderKind = SandboxProviderKind.Docker,
+                    LifecyclePolicy = SandboxLifecyclePolicy.Ephemeral,
+                    Resources = new SandboxResourceLimits { IdleStopMinutes = 10 },
+                },
+            ],
+        });
+        var projectService = new ProjectService(new InMemoryProjectStore(projects), new PathComparer(false));
+        return (projectService, new SandboxManager(store, new MemorySecretStore(), [provider]));
+    }
+
+    private sealed class FakeTime(DateTimeOffset start) : TimeProvider
+    {
+        public DateTimeOffset UtcNow { get; set; } = start;
+        public override DateTimeOffset GetUtcNow() => UtcNow;
+    }
+
+    private sealed class FakeLiveSessionContent : ITabContent
+    {
+        public bool Live { get; set; }
+        public Task<bool> HasRunningChildAsync() => Task.FromResult(false);
+        public Task<bool> HasLiveSessionAsync() => Task.FromResult(Live);
+        public Task CloseAsync() => Task.CompletedTask;
+        public Task RestartAsync() => Task.CompletedTask;
+        public void FocusContent() { }
+    }
+
+    private sealed class FakeTabRegistry : ITabContentRegistry
+    {
+        public Dictionary<string, ITabContent> Tabs { get; } = [];
+        public Control GetOrCreate(Project project, ProjectItem item) => new Border();
+        public Control GetOrCreateDiff(Octopus.App.Files.DiffTabRequest request) => new Border();
+        public ITabContent? Find(string itemId) => Tabs.GetValueOrDefault(itemId);
+        public void Detach(string itemId) { }
+        public Func<Task>? CaptureForRelease(string itemId) => null;
+        public Task WaitForReleaseAsync(string itemId) => Task.CompletedTask;
+        public Task ReleaseAsync(string itemId) => Task.CompletedTask;
+        public Task ReleaseAllAsync() => Task.CompletedTask;
+        public Task<bool> AnyRunningChildAsync() => Task.FromResult(false);
+        public Task<bool> AnyUnsavedChangesAsync() => Task.FromResult(false);
     }
 
     [Fact]

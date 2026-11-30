@@ -178,9 +178,15 @@
                 <WrapPanel Orientation="Horizontal" ItemSpacing="16" LineSpacing="4">
                     <CheckBox IsChecked="{Binding RebaseBeforeMerge, Mode=TwoWay}" Content="{Binding LabelRebase}" />
                     <CheckBox IsChecked="{Binding RemoveMergedWorkspaces, Mode=TwoWay}" Content="{Binding LabelRemoveMerged}" />
+                    <CheckBox IsChecked="{Binding ForceDeleteUnmergedBranches, Mode=TwoWay}"
+                              IsVisible="{Binding ShowForceDeleteOption}"
+                              Foreground="{arc:ArcDesignTokenResource Danger}"
+                              Content="{Binding LabelForceDeleteUnmerged}" />
                 </WrapPanel>
 
                 <TextBlock Classes="hint" TextWrapping="Wrap" Text="{Binding PreflightCleanupSummary}" />
+                <TextBlock Classes="hint" Foreground="{arc:ArcDesignTokenResource Warning}" TextWrapping="Wrap"
+                           IsVisible="{Binding HasPreflightWarnings}" Text="{Binding PreflightWarningsText}" />
                 <TextBlock Classes="hint" Foreground="{arc:ArcDesignTokenResource Danger}" TextWrapping="Wrap"
                            IsVisible="{Binding HasPreflightBlocking}" Text="{Binding PreflightBlockingText}" />
             </StackPanel>

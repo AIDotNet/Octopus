@@ -44,6 +44,10 @@ public sealed class AcpLaunchResolver(
         || string.Equals(transport, "http", StringComparison.OrdinalIgnoreCase)
         || string.Equals(transport, "streamable-http", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>The login environment this resolver starts every ACP process from, shared with launch preflight.</summary>
+    public Task<IReadOnlyDictionary<string, string>> GetLoginEnvironmentAsync(CancellationToken cancellationToken = default) =>
+        loginEnvironment.GetAsync(cancellationToken);
+
     public bool CanLaunchAcp(AgentDefinition? definition, AgentInstallation? installation, AgentSettings settings)
     {
         if (definition?.Acp is not { } acp) return false;
@@ -96,7 +100,8 @@ public sealed class AcpLaunchResolver(
         IReadOnlyDictionary<string, string>? launchEnv = null,
         string? initialModelId = null,
         string? initialEffortId = null,
-        IReadOnlyList<string>? extraArgs = null)
+        IReadOnlyList<string>? extraArgs = null,
+        IReadOnlyList<string>? forceUnsetEnvironment = null)
     {
         if (definition.Acp is not { } acp)
         {
@@ -130,7 +135,7 @@ public sealed class AcpLaunchResolver(
                 protectedKeys.Add(k);
             }
         }
-        ApplyFeatureEnvironment(definition.Capabilities.Features, profile, env, protectedKeys);
+        AgentLaunchEnvironment.ApplyFeatureEnvironment(definition.Capabilities.Features, profile, env, protectedKeys);
         foreach (var (k, v) in profile.Env)
         {
             SetMergedEnv(env, k, v);
@@ -156,6 +161,20 @@ public sealed class AcpLaunchResolver(
             foreach (var k in unsetEnv)
             {
                 if (string.IsNullOrWhiteSpace(k) || protectedKeys.Contains(k)) continue;
+                env.Remove(k);
+                if (!effectiveUnsets.Contains(k, envComparer))
+                {
+                    effectiveUnsets.Add(k);
+                }
+            }
+        }
+        // A default subscription account needs its configuration variable absent even when a profile, launch or ACP
+        // override set it: pointing CLAUDE_CONFIG_DIR at the usual directory still redirects Claude's auth file.
+        if (forceUnsetEnvironment is not null)
+        {
+            foreach (var k in forceUnsetEnvironment)
+            {
+                if (string.IsNullOrWhiteSpace(k)) continue;
                 env.Remove(k);
                 if (!effectiveUnsets.Contains(k, envComparer))
                 {
@@ -372,38 +391,6 @@ public sealed class AcpLaunchResolver(
             sourceLabel,
             installation?.Version,
             initTimeout);
-    }
-
-    private static void ApplyFeatureEnvironment(
-        IReadOnlyList<AgentFeature> features,
-        AgentProfile profile,
-        Dictionary<string, string> env,
-        HashSet<string> protectedKeys)
-    {
-        foreach (var feature in features)
-        {
-            if (string.IsNullOrEmpty(feature.Env)) continue;
-            if (!profile.Features.TryGetValue(feature.Id, out var raw) || string.IsNullOrWhiteSpace(raw)) continue;
-
-            switch (feature.Type)
-            {
-                case "bool":
-                    if (!string.Equals(raw.Trim(), "true", StringComparison.OrdinalIgnoreCase)) continue;
-                    env[feature.Env] = string.IsNullOrEmpty(feature.EnvValue) ? "true" : feature.EnvValue;
-                    protectedKeys.Add(feature.Env);
-                    break;
-                case "list":
-                    var items = raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                    if (items.Length == 0) continue;
-                    env[feature.Env] = string.Join(',', items);
-                    protectedKeys.Add(feature.Env);
-                    break;
-                default:
-                    env[feature.Env] = raw;
-                    protectedKeys.Add(feature.Env);
-                    break;
-            }
-        }
     }
 
     private async Task<string?> TryInstallRegistryBinaryQuietlyAsync(

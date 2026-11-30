@@ -28,8 +28,10 @@ internal static class ShellModule
         services.AddSingleton<IProjectIconStore, ProjectIconStore>();
         services.AddSingleton<IDialogService, DialogService>();
         services.AddSingleton<IProjectService, ProjectService>();
+        services.AddSingleton<WorkbenchLayoutService>();
         services.AddSingleton<IItemLaunchService, ItemLaunchService>();
         services.AddSingleton<Octopus.App.Activity.IItemActivityService, Octopus.App.Activity.ItemActivityService>();
+        services.AddSingleton<Octopus.App.Activity.ISessionTelemetryService, Octopus.App.Activity.SessionTelemetryService>();
         services.AddSingleton<Octopus.App.Activity.ISubagentService, Octopus.App.Activity.SubagentService>();
         services.AddSingleton<IItemOpener, ItemOpener>();
         services.AddSingleton<Octopus.App.Files.Lsp.ILanguageServerManager, Octopus.App.Files.Lsp.LanguageServerManager>();
@@ -66,8 +68,10 @@ internal static class ShellModule
         services.AddSingleton<IWorkspaceCommands>(p => p.GetRequiredService<WorkspaceViewModel>());
         services.AddSingleton<DeviceSwitcherViewModel>();
         services.AddSingleton<Account.AccountViewModel>();
+        services.AddSingleton<Octopus.App.Plugins.Marketplace.PluginMarketplaceViewModel>();
         services.AddSingleton<ProjectRailViewModel>();
         services.AddSingleton<ProjectPanelViewModel>();
+        services.AddSingleton<CodexSidebarViewModel>();
         services.AddSingleton<LauncherViewModel>();
         services.AddSingleton<Octopus.App.StarPrompt.StarPromptOptions>();
         services.AddSingleton<Octopus.App.StarPrompt.StarPromptViewModel>();

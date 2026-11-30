@@ -42,7 +42,11 @@ public sealed class JsonSettingsStore(IAppPaths paths) : ISettingsStore, IDispos
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
-    public void Update(Action<AppSettingsModel> mutate)
+    public void Update(Action<AppSettingsModel> mutate) => UpdateCore(mutate, notify: true);
+
+    public void UpdateQuiet(Action<AppSettingsModel> mutate) => UpdateCore(mutate, notify: false);
+
+    private void UpdateCore(Action<AppSettingsModel> mutate, bool notify)
     {
         var writeNow = false;
         lock (_gate)
@@ -65,7 +69,10 @@ public sealed class JsonSettingsStore(IAppPaths paths) : ISettingsStore, IDispos
         {
             WritePending();
         }
-        Changed?.Invoke(this, EventArgs.Empty);
+        if (notify)
+        {
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     public void Flush()

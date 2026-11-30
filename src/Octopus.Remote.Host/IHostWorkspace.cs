@@ -134,6 +134,7 @@ public interface IHostWorkspace
     Task<BotMessage> CreateBotAsync(CreateBotMessage request) => throw NoBots();
     Task<BotMessage> ImportBotAsync(ImportBotMessage request) => throw NoBots();
     Task<BotMessage> UpdateBotAsync(UpdateBotMessage request) => throw NoBots();
+    Task<BotDefaultModelsMessage> ListBotDefaultModelsAsync(BotDefaultModelsRequest request, CancellationToken cancellationToken) => throw NoBots();
     Task DeleteBotAsync(string botId) => throw NoBots();
     Task<BotChatMessage> CreateBotChatAsync(CreateBotChatMessage request) => throw NoBots();
     Task<BotChatMessage> OpenBotChatAsync(string botId, string chatId) => throw NoBots();

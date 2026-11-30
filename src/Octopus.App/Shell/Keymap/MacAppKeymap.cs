@@ -23,6 +23,7 @@ public sealed class MacAppKeymap : AppKeymapBase
         Add(AppCommand.SplitRight, Key.OemBackslash, cmd);
         Add(AppCommand.SplitRight, Key.OemPipe, cmd);
         Add(AppCommand.OpenSettings, Key.OemComma, cmd);
+        Add(AppCommand.TogglePluginMarketplace, Key.X, cmd | KeyModifiers.Shift);
         Add(AppCommand.PreviousTab, Key.OemOpenBrackets, cmd | KeyModifiers.Shift);
         Add(AppCommand.NextTab, Key.OemCloseBrackets, cmd | KeyModifiers.Shift);
         for (var i = 1; i <= 9; i++)

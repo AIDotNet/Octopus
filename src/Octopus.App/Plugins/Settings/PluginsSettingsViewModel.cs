@@ -214,7 +214,8 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
             var page = await _marketplace.SearchAsync(
                 serverUrl,
                 apiVersion: PluginApi.CurrentVersion,
-                trustConfiguredServer: isConfigured);
+                trustConfiguredServer: isConfigured,
+                engineVersion: PluginApi.CurrentEngineVersion.ToString());
             var installedMap = _catalog.Packages
                 .Where(p => p.Status != PluginStatus.Shadowed && p.Manifest is not null)
                 .ToDictionary(p => p.Id, p => p, StringComparer.OrdinalIgnoreCase);
@@ -601,10 +602,15 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
     /// <summary>The theme choices for one appearance; the empty value is Octopus's own colors.</summary>
     public ObservableCollection<SelectOption> LightThemes { get; } = [];
     public ObservableCollection<SelectOption> DarkThemes { get; } = [];
+    /// <summary>Independent terminal palette choices: empty follows the UI theme, builtin sentinel resets to Octopus default, or any installed plugin theme.</summary>
+    public ObservableCollection<SelectOption> TerminalLightThemes { get; } = [];
+    public ObservableCollection<SelectOption> TerminalDarkThemes { get; } = [];
     public bool HasThemes => LightThemes.Count > 1 || DarkThemes.Count > 1;
 
     [ObservableProperty] public partial string LightTheme { get; set; } = "";
     [ObservableProperty] public partial string DarkTheme { get; set; } = "";
+    [ObservableProperty] public partial string TerminalLightTheme { get; set; } = "";
+    [ObservableProperty] public partial string TerminalDarkTheme { get; set; } = "";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasThemeProblem))]
@@ -616,16 +622,38 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
         _loadingThemes = true;
         try
         {
+            var available = _themes.Available;
             void Fill(ObservableCollection<SelectOption> target, ThemeAppearance appearance)
             {
                 target.Clear();
                 target.Add(new SelectOption("", PluginText.Get("Octopus 默认", "Octopus default")));
-                foreach (var option in _themes.Available.Where(o => o.Appearance == appearance)) target.Add(new SelectOption(option.Key, option.Label));
+                foreach (var option in available.Where(o => o.Appearance == appearance)) target.Add(new SelectOption(option.Key, option.Label));
+            }
+            void FillTerminal(ObservableCollection<SelectOption> target, ThemeAppearance preferredAppearance)
+            {
+                target.Clear();
+                target.Add(new SelectOption("", PluginStrings.FollowUiTheme));
+                target.Add(new SelectOption(PluginThemes.BuiltinDefaultTerminalKey, PluginStrings.BuiltinTerminalDefault));
+                foreach (var option in available.Where(o => o.Appearance == preferredAppearance))
+                {
+                    target.Add(new SelectOption(option.Key, option.Label));
+                }
+                var oppositeSuffix = preferredAppearance == ThemeAppearance.Light
+                    ? PluginText.Get("（深色）", " (Dark)")
+                    : PluginText.Get("（浅色）", " (Light)");
+                foreach (var option in available.Where(o => o.Appearance != preferredAppearance))
+                {
+                    target.Add(new SelectOption(option.Key, option.Label + oppositeSuffix));
+                }
             }
             Fill(LightThemes, ThemeAppearance.Light);
             Fill(DarkThemes, ThemeAppearance.Dark);
+            FillTerminal(TerminalLightThemes, ThemeAppearance.Light);
+            FillTerminal(TerminalDarkThemes, ThemeAppearance.Dark);
             LightTheme = _themes.Choice.Light ?? "";
             DarkTheme = _themes.Choice.Dark ?? "";
+            TerminalLightTheme = _themes.Choice.TerminalLight ?? "";
+            TerminalDarkTheme = _themes.Choice.TerminalDark ?? "";
             ThemeProblem = _themes.Problem;
             OnPropertyChanged(nameof(HasThemes));
         }
@@ -645,7 +673,35 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
         if (!_loadingThemes) _themes.Choose(ThemeAppearance.Dark, value.Length == 0 ? null : value);
     }
 
-    private void OnThemesChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() => ThemeProblem = _themes.Problem);
+    partial void OnTerminalLightThemeChanged(string value)
+    {
+        if (!_loadingThemes) _themes.ChooseTerminal(ThemeAppearance.Light, value.Length == 0 ? null : value);
+    }
+
+    partial void OnTerminalDarkThemeChanged(string value)
+    {
+        if (!_loadingThemes) _themes.ChooseTerminal(ThemeAppearance.Dark, value.Length == 0 ? null : value);
+    }
+
+    private void OnThemesChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() =>
+    {
+        ThemeProblem = _themes.Problem;
+        if (!_loadingThemes)
+        {
+            _loadingThemes = true;
+            try
+            {
+                LightTheme = _themes.Choice.Light ?? "";
+                DarkTheme = _themes.Choice.Dark ?? "";
+                TerminalLightTheme = _themes.Choice.TerminalLight ?? "";
+                TerminalDarkTheme = _themes.Choice.TerminalDark ?? "";
+            }
+            finally
+            {
+                _loadingThemes = false;
+            }
+        }
+    });
 
     // ---------------------------------------------------------------- the list
 
@@ -823,7 +879,14 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
         if (!staged.CanInstall || staged.Manifest is not { } manifest)
         {
             _installer.Discard(staged);
-            Say(PluginText.Get("插件包无效：", "The package is not valid: ") + string.Join("; ", staged.Result.Errors.Select(i => i.ToString())), AlertTone.Danger);
+            if (staged.IncompatibilityReason is { } incompatible)
+            {
+                Say(PluginText.Get($"插件与当前插件引擎不兼容：{incompatible}", $"Incompatible plugin: {incompatible}"), AlertTone.Danger);
+            }
+            else
+            {
+                Say(PluginText.Get("插件包无效：", "The package is not valid: ") + string.Join("; ", staged.Result.Errors.Select(i => i.ToString())), AlertTone.Danger);
+            }
             return false;
         }
         var verb = staged.IsUpgrade ? PluginText.Get("升级", "Upgrade") : PluginText.Get("安装", "Install");
@@ -892,6 +955,7 @@ public sealed partial class PluginRowViewModel : ObservableObject
     public bool HasIssues => Package.Issues.Count > 0;
     public IReadOnlyList<ContributionLine> Contributions { get; }
     public bool HasContributions => Contributions.Count > 0;
+    public bool ProvidesThemes => (Package.Manifest?.Contributes.Themes.Count ?? 0) > 0;
     /// <summary>The plugin's own settings (<c>contributes.configuration</c>), editable here.</summary>
     public IReadOnlyList<PluginConfigField> Settings { get; }
     public bool HasSettings => Settings.Count > 0;
@@ -903,6 +967,7 @@ public sealed partial class PluginRowViewModel : ObservableObject
 
     [ObservableProperty] public partial bool IsExpanded { get; set; }
     [ObservableProperty] public partial bool IsBusy { get; set; }
+    [ObservableProperty] public partial bool IsSelected { get; set; }
 
     /// <summary>The usage plugin's row also manages the Claude status line bridge (a host feature it reads from).</summary>
     public bool HasClaudeConnections => Id == "octopus.agent-usage";

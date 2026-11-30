@@ -182,9 +182,21 @@ public sealed partial class SkillsSettingsViewModel : ObservableObject
     {
         var previousSlug = SelectedSkill?.Slug;
         Skills.Clear();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in _skills.ListSkills(CurrentProjectRoot))
         {
+            seen.Add(entry.Slug);
             Skills.Add(new SkillListItemViewModel(entry));
+        }
+        if (Composition.AppHost.Services.GetService(typeof(PluginAgentBridge)) is PluginAgentBridge pluginAgents)
+        {
+            foreach (var entry in pluginAgents.ListBundledSkills())
+            {
+                if (seen.Add(entry.Slug))
+                {
+                    Skills.Add(new SkillListItemViewModel(entry));
+                }
+            }
         }
 
         SelectedSkill = (previousSlug is not null ? Skills.FirstOrDefault(s => string.Equals(s.Slug, previousSlug, StringComparison.OrdinalIgnoreCase)) : null)

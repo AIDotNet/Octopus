@@ -43,12 +43,14 @@ public sealed record CollabEnvelope(string RawHeader, string Header, string Body
         IReadOnlyList<string> contextFiles,
         string? fromDevice = null,
         string? worktreeBranch = null,
-        bool readOnly = false)
+        bool readOnly = false,
+        string? deliveryId = null)
     {
         var sb = new StringBuilder();
         sb.Append("[Octopus Collab Task #").Append(taskId)
           .Append(" · Thread #").Append(threadId)
           .Append(" · Delegated by @").Append(fromLabel);
+        if (!string.IsNullOrWhiteSpace(deliveryId)) sb.Append(" · Delivery #").Append(deliveryId);
         if (fromDevice is not null) sb.Append(" · From device ").Append(fromDevice);
         if (worktreeBranch is not null) sb.Append(" · Git Worktree: ").Append(worktreeBranch);
         else if (readOnly) sb.Append(" · Read-Only Mode");
@@ -75,12 +77,14 @@ public sealed record CollabEnvelope(string RawHeader, string Header, string Body
 
     /// <summary>A message on a negotiation thread.</summary>
     /// <param name="toRemote">The target runs on another computer: it answers by ending its turn, not with reply_thread.</param>
-    public static string Message(string threadId, string fromLabel, int round, int maxHops, string message, bool expectReply, bool toRemote = false)
+    public static string Message(string threadId, string fromLabel, int round, int maxHops, string message, bool expectReply, bool toRemote = false, string? deliveryId = null)
     {
         var sb = new StringBuilder();
         sb.Append("[Octopus Collab · From @").Append(fromLabel)
           .Append(" · Thread #").Append(threadId)
-          .Append(" · Round ").Append(round).Append('/').Append(maxHops).AppendLine("]");
+          .Append(" · Round ").Append(round).Append('/').Append(maxHops);
+        if (!string.IsNullOrWhiteSpace(deliveryId)) sb.Append(" · Delivery #").Append(deliveryId);
+        sb.AppendLine("]");
         sb.AppendLine(message.Trim());
         if (expectReply && toRemote)
         {

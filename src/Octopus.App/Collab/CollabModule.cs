@@ -39,7 +39,13 @@ internal static class CollabModule
             () => sp.GetService<ICollabRemoteHosts>(),
             sp.GetServices<Tools.ICollabTool>(),
             sp.GetService<ICollabPolicy>(),
-            sp.GetService<Octopus.Core.Usage.IUsageBudgetGuard>()));
+            sp.GetService<Octopus.Core.Usage.IUsageBudgetGuard>(),
+            sp.GetService<Octopus.Agents.Accounts.IAgentAccountService>(),
+            sp.GetService<Octopus.Agents.Providers.IAgentBackendResolver>(),
+            sp.GetService<Octopus.Sandbox.ISandboxManager>(),
+            sp.GetService<Octopus.Acp.Process.AcpLaunchResolver>(),
+            sp.GetService<Octopus.Platform.ITerminalEnvironment>(),
+            () => sp.GetService<IWorkspaceCleanupService>()));
         services.AddSingleton<ICollabCoordinator>(sp => sp.GetRequiredService<CollabCoordinator>());
     }
 }
