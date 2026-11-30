@@ -951,6 +951,37 @@ public sealed class CollabTests
         Assert.Equal(CollabResults.TentativeImplicitReport,
             coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == mixedTentative.TaskId).Outcome);
 
+        // Owner cancellation retires the observable progress report atomically.
+        var ownerCancelled = await StartAsync("Owner cancelled");
+        host.Push(ownerCancelled.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a-" + ownerCancelled.ChildId, "progress", ownerCancelled.ThreadId, ownerCancelled.TaskId,
+                ownerCancelled.DeliveryId, ownerCancelled.DeliveryId, outcome: "needs_input", summary: "Which file?",
+                artifacts: ["opaque://cancelled"], modifiedFiles: ["src/Cancelled.cs"]));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == ownerCancelled.TaskId).Outcome == CollabResults.NeedsInput, ct);
+        Assert.True(await coordinator.CancelTaskAsync(ownerCancelled.TaskId, "owner stopped waiting"));
+        var cancelledTask = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == ownerCancelled.TaskId);
+        Assert.Equal(CollabTaskStatus.Cancelled, cancelledTask.Status);
+        Assert.Null(cancelledTask.Outcome);
+        Assert.Null(cancelledTask.ExitReason);
+        Assert.Empty(cancelledTask.Artifacts);
+
+        // A generic ACP cancellation after progress clears the prior typed state and exit reason.
+        var genericCancelled = await StartAsync("Generic cancelled");
+        host.Push(genericCancelled.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a-" + genericCancelled.ChildId, "progress", genericCancelled.ThreadId, genericCancelled.TaskId,
+                genericCancelled.DeliveryId, genericCancelled.DeliveryId, outcome: "continue", summary: "Continuing.",
+                artifacts: ["opaque://continue"], modifiedFiles: ["src/Continue.cs"]));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == genericCancelled.TaskId).Outcome == CollabResults.Continue, ct);
+        var cancelledEntry = AnswerEntryWithStructuredResult("a-" + genericCancelled.ChildId, "progress", genericCancelled.ThreadId, genericCancelled.TaskId,
+            genericCancelled.DeliveryId, genericCancelled.DeliveryId, outcome: "continue", summary: "Continuing.");
+        cancelledEntry.StopKind = Octopus.Remote.Protocol.AcpStopKinds.Cancelled;
+        host.Push(genericCancelled.ChildId, Octopus.Remote.Protocol.AcpStates.Ready, cancelledEntry);
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == genericCancelled.TaskId).Status == CollabTaskStatus.Cancelled, ct);
+        var generic = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == genericCancelled.TaskId);
+        Assert.Null(generic.Outcome);
+        Assert.Null(generic.ExitReason);
+        Assert.Empty(generic.Artifacts);
+
         var unknownStop = await StartAsync("Unknown stop");
         host.Push(unknownStop.ChildId, Octopus.Remote.Protocol.AcpStates.Ready, AnswerEntryWithStopKind("a-" + unknownStop.ChildId, "?", "mystery_stop"));
         await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == unknownStop.TaskId).Status == CollabTaskStatus.Failed, ct);
@@ -1045,6 +1076,19 @@ public sealed class CollabTests
         await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == lost.TaskId).Status == CollabTaskStatus.Failed, ct);
         Assert.Equal(CollabExitReasons.ConnectFailed,
             coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == lost.TaskId).ExitReason);
+
+        // Peer loss after progress keeps connect_failed but retires the report fields.
+        var peerLost = await StartAsync("Peer lost");
+        host.Push(peerLost.ChildId, Octopus.Remote.Protocol.AcpStates.Ready,
+            AnswerEntryWithStructuredResult("a-" + peerLost.ChildId, "progress", peerLost.ThreadId, peerLost.TaskId, peerLost.DeliveryId,
+                peerLost.DeliveryId, outcome: "needs_input", summary: "Which?", artifacts: ["opaque://lost"], modifiedFiles: ["src/Lost.cs"]));
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == peerLost.TaskId).Outcome == CollabResults.NeedsInput, ct);
+        host.Disconnect();
+        await WaitUntilAsync(() => coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == peerLost.TaskId).Status == CollabTaskStatus.Failed, ct);
+        var lostTask = coordinator.GetTasksForItem(parent.Id).Single(t => t.TaskId == peerLost.TaskId);
+        Assert.Equal(CollabExitReasons.ConnectFailed, lostTask.ExitReason);
+        Assert.Null(lostTask.Outcome);
+        Assert.Empty(lostTask.Artifacts);
     }
 
     [AvaloniaFact, FreshApp]

@@ -3476,6 +3476,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     task.Outcome = null;
                     task.Artifacts.Clear();
                     task.ModifiedFiles.Clear();
+                    if (string.IsNullOrWhiteSpace(exitReason)) task.ExitReason = null;
                 }
                 else if (structuredResult is not null)
                 {
@@ -3625,6 +3626,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 {
                     if (!_ledger.Tasks.TryGetValue(next.TaskId, out var found) || found.IsFinished) continue;
                     task = found;
+                    // A cancellation wins over any prior progress report: retire its typed state with the status.
+                    task.Outcome = null;
+                    task.ExitReason = null;
+                    task.Artifacts.Clear();
+                    task.ModifiedFiles.Clear();
                     _ledger.SetTaskStatus(task, CollabTaskStatus.Cancelled, "Cancelled", next.Reason);
 
                     var pendingRemoval = _ledger.RemovePendingForTask(task.TargetItemId, task.ThreadId, task.TaskId);

@@ -1406,7 +1406,8 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
         }
         try { _disposeCts.Cancel(); } catch (ObjectDisposedException) { }
         foreach (var id in clear) _coordinator.ClearChildApproval(ItemId, id);
-        _coordinator.NotifySessionAborted(ItemId, reason, failed: true, onlyDeliveryIds, exitReason: CollabExitReasons.ConnectFailed);
+        _coordinator.NotifySessionAborted(ItemId, reason, failed: true, onlyDeliveryIds,
+            exitReason: CollabExitReasons.ConnectFailed, clearStructured: true);
         _closed(this);
     }
 
