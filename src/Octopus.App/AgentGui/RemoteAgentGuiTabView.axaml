@@ -560,6 +560,7 @@
                     <appearance:ThemeInputGlowOverlay CornerRadius="10"
                                                       IsAgentWorking="{Binding IsTurnActive}"
                                                       IsTargetFocused="{Binding #ComposerCard.IsKeyboardFocusWithin}" />
+                    <appearance:ThemeMascotOverlay IsAgentWorking="{Binding IsTurnActive}" />
                 </Panel>
             </StackPanel>
         </Border>
