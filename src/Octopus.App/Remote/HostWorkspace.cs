@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
 using Avalonia.Threading;
 using Octopus.Agents;
 using Octopus.App.Activity;
@@ -28,7 +30,7 @@ namespace Octopus.App.Remote;
 /// and sessions the window shows. Requests arrive on network threads and are carried out on the UI thread, where the
 /// project service lives. What a device adds appears in the window too, but never takes its front tab or project.
 /// </summary>
-public sealed class HostWorkspace : IHostWorkspace, IDisposable
+public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
 {
     private readonly IProjectService _projects;
     private readonly IItemLaunchService _launcher;
@@ -51,14 +53,18 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
     private readonly IProjectIconStore? _icons;
     private readonly IBotService? _bots;
     private readonly IBotGroupService? _botGroups;
+    private readonly RemoteClientRuntime? _groupPeers;
+    private readonly IBotGroupRemoteRuntime? _groupMemberRuntime;
     private readonly HostConversations _conversations;
+    private readonly HostAgentModels _agentModels;
 
     public HostWorkspace(IProjectService projects, IItemLaunchService launcher, ITerminalConnectionFactory factory, TerminalSessionRegistry sessions,
         ITabContentRegistry tabs, IItemActivityService activity, IAgentCatalog catalog, IAgentScanner scanner, ISettingsStore settings, IShellResolver shells,
         Octopus.FileSystem.IFileTreeService files, Octopus.Git.IGitService git, PathComparer paths,
         IWorkspaceManager? workspaces = null, IGitHubTaskProvider? taskProvider = null,
         ILocalSystemMetricsCollector? metrics = null, IExecutableLocator? locator = null, ILoginEnvironment? login = null,
-        IProjectIconStore? icons = null, IBotService? bots = null, IBotGroupService? botGroups = null)
+        IProjectIconStore? icons = null, IBotService? bots = null, IBotGroupService? botGroups = null,
+        RemoteClientRuntime? groupPeers = null, IBotGroupRemoteRuntime? groupMemberRuntime = null, IModelDiscovery? modelDiscovery = null)
     {
         _files = files;
         _git = git;
@@ -71,6 +77,8 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
         _icons = icons;
         _bots = bots;
         _botGroups = botGroups;
+        _groupPeers = groupPeers;
+        _groupMemberRuntime = groupMemberRuntime;
         _projects = projects;
         _launcher = launcher;
         _factory = factory;
@@ -82,6 +90,8 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
         _settings = settings;
         _shells = shells;
         _conversations = new HostConversations(tabs);
+        _agentModels = new HostAgentModels(modelDiscovery, () => UiContext.Run(() => AgentCatalogChanged?.Invoke()));
+        _scanner.Changed += OnAgentScanChanged;
         projects.Changed += OnProjectsChanged;
         activity.Changed += OnActivityChanged;
         bots?.Changed += OnBotsChanged;
@@ -89,6 +99,7 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
     }
 
     public event Action? Changed;
+    public event Action? AgentCatalogChanged;
     public event Action<ItemMessage>? ItemChanged;
 
     /// <summary>Whether the window shows the dark terminal colors: a session started for a device gets the same ones.</summary>
@@ -105,8 +116,8 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
     public static string AppVersion { get; } =
         typeof(HostWorkspace).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
 
+    // Only folders of this computer: a project on an SSH host is this computer's view of yet another machine.
     public Task<IReadOnlyList<ProjectMessage>> ListProjectsAsync() => OnUi<IReadOnlyList<ProjectMessage>>(() =>
-        // Only folders of this computer: a project on an SSH host is this computer's view of yet another machine.
         [.. _projects.Projects.Where(ProjectLocation.IsOnThisComputer).Select(ToMessage)]);
 
     public Task<IReadOnlyList<ProjectGroupMessage>> ListProjectGroupsAsync() => OnUi<IReadOnlyList<ProjectGroupMessage>>(() =>
@@ -460,7 +471,9 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
             {
                 Id = definition.Id,
                 Name = definition.Name,
-                Models = [.. (capabilities.Model?.Options ?? []).Select(option => new AgentChoiceMessage { Id = option.Id, Label = option.DisplayLabel })],
+                Models = [.. _agentModels.GetModels(definition, installation.Path, agents.ProfileOf(definition.Id))
+                    .Select(option => new AgentChoiceMessage { Id = option.Id, Label = option.DisplayLabel })],
+                DefaultModel = agents.ProfileOf(definition.Id).Model,
                 AllowCustomModel = capabilities.Model?.AllowCustom ?? false,
                 EffortLabel = capabilities.Effort is null ? null : capabilities.Effort.Label ?? "Effort",
                 Efforts = [.. (capabilities.Effort?.Options ?? []).Select(option => new AgentChoiceMessage { Id = option.Id, Label = option.DisplayLabel })],
@@ -521,6 +534,12 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
     {
         var (project, item) = FindConversation(itemId);
         return _conversations.Attach(project, item, updated);
+    });
+
+    public Task<AcpHistoryMessage> ReadConversationHistoryAsync(AcpHistoryRequestMessage request) => OnUi(() =>
+    {
+        var (project, item) = FindConversation(request.ItemId);
+        return _conversations.ReadHistory(project, item, request);
     });
 
     public async Task PromptAsync(AcpPromptMessage prompt)
@@ -827,14 +846,21 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
 
     public void Dispose()
     {
+        _scanner.Changed -= OnAgentScanChanged;
         _projects.Changed -= OnProjectsChanged;
         _activity.Changed -= OnActivityChanged;
         _bots?.Changed -= OnBotsChanged;
         _botGroups?.Changed -= OnBotGroupsChanged;
         _conversations.Dispose();
+        _agentModels.Dispose();
     }
 
     private void OnBotsChanged(object? sender, BotChangedEventArgs e) => Changed?.Invoke();
+
+    private void OnAgentScanChanged(object? sender, EventArgs e)
+    {
+        if (!_scanner.IsScanning) UiContext.Run(() => AgentCatalogChanged?.Invoke());
+    }
 
     private void OnBotGroupsChanged(object? sender, BotGroupChangedEventArgs e) => Changed?.Invoke();
 
@@ -922,6 +948,16 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
     public Task<IReadOnlyList<BotMessage>> ListBotsAsync() => OnUi<IReadOnlyList<BotMessage>>(() =>
         _bots is null ? [] : [.. _bots.Bots.Select(ToBotMessage)]);
 
+    public async Task<ProjectIconMessage> GetBotAvatarAsync(string botId)
+    {
+        var imageName = await OnUi(() => FindBot(RequireBots(), botId).Image).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(imageName) || _icons is null) return new ProjectIconMessage();
+        var bytes = await Task.Run(() => _icons.ReadBytes(imageName)).ConfigureAwait(false);
+        return bytes is { Length: > 0 } && bytes.Length <= RemoteMethods.ProjectIconMaxBytes
+            ? new ProjectIconMessage { Image = imageName, Data = Convert.ToBase64String(bytes) }
+            : new ProjectIconMessage();
+    }
+
     public Task<BotMessage> CreateBotAsync(CreateBotMessage request) => OnUi(() =>
     {
         var bots = RequireBots();
@@ -931,7 +967,8 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
             request.Color ?? "",
             request.TemplateId,
             request.Soul,
-            HostDeviceKey: "local"));
+            HostDeviceKey: "local",
+            Model: request.Model));
         return ToBotMessage(bot);
     });
 
@@ -950,6 +987,12 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
     {
         var bots = RequireBots();
         var bot = FindBot(bots, request.BotId);
+        if (request.PermissionMode is { } permission && permission is not ("same_as_chat" or "ask" or "read_only" or "auto"))
+            throw new RemoteException(RemoteProtocol.InvalidParams, "Unknown bot permission mode.");
+        if (request.WhoCanAsk is { } scope && scope is not ("only_you" or "members" or "anyone"))
+            throw new RemoteException(RemoteProtocol.InvalidParams, "Unknown bot access scope.");
+        if (request.LookAroundIntervalHours is < 1 or > 168 || request.StaleAfterDays is < 1 or > 365)
+            throw new RemoteException(RemoteProtocol.InvalidParams, "Bot intervals are outside the supported range.");
         if (!string.IsNullOrWhiteSpace(request.Name))
         {
             bots.RenameBot(bot.Id, request.Name);
@@ -958,13 +1001,24 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
         {
             bots.SetBotPaused(bot.Id, request.IsPaused.Value);
         }
-        if (request.LookAroundEnabled.HasValue || request.TidyUpMemoryEnabled.HasValue || !string.IsNullOrWhiteSpace(request.AgentId))
+        if (request.LookAroundEnabled.HasValue || request.TidyUpMemoryEnabled.HasValue || !string.IsNullOrWhiteSpace(request.AgentId)
+            || request.Model is not null || request.PermissionMode is not null || request.WhoCanAsk is not null
+            || request.LookAroundIntervalHours.HasValue || request.StaleAfterDays.HasValue
+            || request.NotifyNeedsPermission.HasValue || request.NotifyTaskCompleted.HasValue || request.NotifyUnableToComplete.HasValue)
         {
             bots.UpdateBotSettings(bot.Id, target =>
             {
                 if (request.LookAroundEnabled.HasValue) target.LookAroundEnabled = request.LookAroundEnabled.Value;
                 if (request.TidyUpMemoryEnabled.HasValue) target.TidyUpMemoryEnabled = request.TidyUpMemoryEnabled.Value;
                 if (!string.IsNullOrWhiteSpace(request.AgentId)) target.AgentId = request.AgentId.Trim();
+                if (request.Model is not null) target.Model = string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim();
+                if (request.PermissionMode is not null) target.PermissionMode = request.PermissionMode;
+                if (request.WhoCanAsk is not null) target.WhoCanAsk = request.WhoCanAsk;
+                if (request.LookAroundIntervalHours is { } hours) target.LookAroundIntervalHours = hours;
+                if (request.StaleAfterDays is { } days) target.StaleAfterDays = days;
+                if (request.NotifyNeedsPermission is { } needs) target.NotifyNeedsPermission = needs;
+                if (request.NotifyTaskCompleted is { } completed) target.NotifyTaskCompleted = completed;
+                if (request.NotifyUnableToComplete is { } unable) target.NotifyUnableToComplete = unable;
             });
         }
         return ToBotMessage(FindBot(bots, bot.Id));
@@ -976,6 +1030,73 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
         FindBot(bots, botId);
         bots.DeleteBot(botId);
         return true;
+    });
+
+    public Task WriteBotFileAsync(WriteBotFileMessage request) => OnUi(() =>
+    {
+        if (request.FileName is not ("SOUL.md" or "MEMORY.md") || request.Content is null
+            || Encoding.UTF8.GetByteCount(request.Content) > BotFileLimits.MaxBytes
+            || request.ExpectedSha256 is not { Length: 64 } || !request.ExpectedSha256.All(Uri.IsHexDigit))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "A valid SOUL/MEMORY file, SHA-256 and content up to 128 KiB are required.");
+        }
+        var bots = RequireBots();
+        var bot = FindBot(bots, request.BotId);
+        var root = Path.GetFullPath(bots.GetHomePath(bot));
+        var path = Path.Combine(root, request.FileName);
+        if (!IsWithin(Path.GetFullPath(bots.Home.BotsRootDirectory), root)
+            || !IsWithin(root, path) || !LocalRoots().Any(allowed => IsWithin(allowed, path)))
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "The file is outside the Bot's home directory.");
+        }
+        string? temporary = null;
+        try
+        {
+            if (!Directory.Exists(root)) throw new RemoteException(RemoteMethods.NotFound, "The Bot home directory does not exist.");
+            if ((File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0
+                || (File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0))
+            {
+                throw new RemoteException(RemoteMethods.NotAllowed, "Linked Bot directories or files cannot be replaced remotely.");
+            }
+            var exists = File.Exists(path);
+            byte[] current;
+            using (var original = exists ? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete) : null)
+            {
+                if (original is not null && original.Length > BotFileLimits.MaxBytes)
+                    throw new RemoteException(RemoteProtocol.InvalidParams, "The existing Bot file exceeds 128 KiB.");
+                current = original is null ? [] : new byte[(int)original.Length];
+                original?.ReadExactly(current);
+            }
+            var currentHash = Convert.ToHexString(SHA256.HashData(current));
+            if (!string.Equals(currentHash, request.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
+                throw new RemoteException(RemoteMethods.Conflict, $"{request.FileName} changed on the host or another device. Reload it and merge your edits before saving.");
+            // This synchronous UI-thread operation serializes the comparison and replacement for every remote
+            // editor. A complete temporary file is moved into place so readers never see a half-written file.
+            temporary = Path.Combine(root, $".octopus-{Guid.NewGuid():N}.tmp");
+            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+            if (!OperatingSystem.IsWindows()) options.UnixCreateMode = exists ? File.GetUnixFileMode(path) : UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            using (var stream = new FileStream(temporary, options))
+            {
+                stream.Write(Encoding.UTF8.GetBytes(request.Content));
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temporary, path, overwrite: true);
+            temporary = null;
+            Changed?.Invoke();
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, e.Message);
+        }
+        finally
+        {
+            if (temporary is not null)
+            {
+                try { File.Delete(temporary); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+        }
     });
 
     public Task<BotChatMessage> CreateBotChatAsync(CreateBotChatMessage request) => OnUi(() =>
@@ -1074,35 +1195,32 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
     public Task<IReadOnlyList<BotGroupMessageDto>> ListBotGroupsAsync() => OnUi<IReadOnlyList<BotGroupMessageDto>>(() =>
         _botGroups is null ? [] : [.. _botGroups.Groups.Select(ToBotGroupDto)]);
 
-    public Task<BotGroupMessageDto> CreateBotGroupAsync(CreateBotGroupMessage request) => OnUi(() =>
+    public async Task<BotGroupMessageDto> CreateBotGroupAsync(CreateBotGroupMessage request)
     {
         var groups = RequireBotGroups();
         try
         {
-            var created = groups.CreateGroup(new CreateBotGroupRequest(
-                request.Name,
-                request.BotIds ?? [],
-                ParseReplyMode(request.ReplyModeKind, request.ReplyModeBotId)));
-            return ToBotGroupDto(created);
+            var references = await ResolveGroupMembersAsync(request.BotIds, null).ConfigureAwait(false);
+            return await OnUi(() => ToBotGroupDto(groups.CreateGroup(new CreateBotGroupRequest(
+                request.Name, request.BotIds, ParseReplyMode(request.ReplyModeKind, request.ReplyModeBotId),
+                Members: references)))).ConfigureAwait(false);
         }
         catch (InvalidOperationException e)
         {
             throw ToBotGroupRemoteException(e);
         }
-    });
+    }
 
     public async Task<BotGroupMessageDto> UpdateBotGroupAsync(UpdateBotGroupMessage request)
     {
         var groups = RequireBotGroups();
         try
         {
+            var references = await ResolveGroupMembersAsync(request.BotIds, request.GroupId).ConfigureAwait(false);
             var updated = await OnUiAsync(() => groups.UpdateGroupAsync(new UpdateBotGroupRequest(
-                request.GroupId,
-                request.Revision,
-                request.Name,
-                request.BotIds,
+                request.GroupId, request.Revision, request.Name, request.BotIds,
                 ParseReplyMode(request.ReplyModeKind, request.ReplyModeBotId),
-                request.MaxHops))).ConfigureAwait(false);
+                request.MaxHops, references))).ConfigureAwait(false);
             return await OnUi(() => ToBotGroupDto(updated)).ConfigureAwait(false);
         }
         catch (InvalidOperationException e)
@@ -1275,9 +1393,15 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
         {
             BotId = member.BotId,
             ChatId = member.ChatId,
-            BotName = bot?.Name ?? member.BotId,
-            BotColor = string.IsNullOrWhiteSpace(bot?.Color) ? "#5b5bd6" : bot.Color,
-            AgentId = string.IsNullOrWhiteSpace(bot?.AgentId) ? "claude" : bot.AgentId,
+            SourceHostId = member.Source?.HostId,
+            SourceBotId = member.Source?.BotId,
+            HostName = member.Source?.HostId is { } host ? _groupPeers?.HostName(host) ?? host : _groupPeers?.Description.Name,
+            SourceChatId = member.Source is { HostId: { } sourceHost } source
+                ? _groupMemberRuntime?.ResolveChatId(sourceHost, source.BotId, member.ChatId) : member.ChatId,
+            BotIcon = bot?.Icon ?? member.Source?.BotIcon,
+            BotName = bot?.Name ?? member.Source?.BotName ?? member.BotId,
+            BotColor = bot?.Color ?? member.Source?.BotColor ?? "#5b5bd6",
+            AgentId = bot?.AgentId ?? member.Source?.AgentId ?? "claude",
             IsPaused = bot?.IsPaused ?? false,
         };
     }
@@ -1371,10 +1495,19 @@ public sealed class HostWorkspace : IHostWorkspace, IDisposable
             Name = bot.Name,
             Slug = bot.Slug,
             AgentId = bot.AgentId,
+            Model = bot.Model,
+            SettingsVersion = 1,
+            PermissionMode = bot.PermissionMode,
+            WhoCanAsk = bot.WhoCanAsk,
+            NotifyNeedsPermission = bot.NotifyNeedsPermission,
+            NotifyTaskCompleted = bot.NotifyTaskCompleted,
+            NotifyUnableToComplete = bot.NotifyUnableToComplete,
             Color = bot.Color,
             Icon = bot.Icon,
             Image = bot.Image,
             SoulSummary = home.ReadSoulSummary(bot),
+            MemoryFileCount = home.CountMemoryFiles(bot),
+            SkillCount = home.CountSkillEntries(bot),
             HomePath = home.GetHomePath(bot),
             IsPaused = bot.IsPaused,
             LookAroundEnabled = bot.LookAroundEnabled,

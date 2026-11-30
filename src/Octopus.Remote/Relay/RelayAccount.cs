@@ -323,7 +323,7 @@ public static class RelayClientInfo
 /// </summary>
 public static class RelayAccountClient
 {
-    private static readonly Lazy<HttpClient> HttpClientLazy = new(static () => new HttpClient(RelayHttp.CreateHandler())
+    private static readonly Lazy<HttpClient> HttpClientLazy = new(static () => new HttpClient(RelayHttp.CreateRelayHandler())
     {
         Timeout = TimeSpan.FromSeconds(20),
     });

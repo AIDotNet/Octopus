@@ -16,6 +16,11 @@
   },
   "capabilities": {
     "baseArgs": ["--tui"],
+    "model": {
+      "args": ["--model", "{value}"],
+      "allowCustom": true,
+      "discover": { "kind": "hermes" }
+    },
     "permission": {
       "default": "default",
       "modes": {

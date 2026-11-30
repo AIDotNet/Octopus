@@ -307,7 +307,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
     private const int PageStep = 60;
 
     private readonly IBotGroupService _groups;
-    private readonly IBotService _bots;
+    private readonly IBotGroupBotSource _bots;
     private readonly IDialogService _dialogs;
     private readonly IAgentCatalog _catalog;
     private readonly IProjectIconStore? _icons;
@@ -323,17 +323,26 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
         IBotService bots,
         IDialogService dialogs,
         IAgentCatalog catalog,
-        IProjectIconStore? icons = null)
+        IProjectIconStore? icons = null,
+        Octopus.App.Bots.Remote.SharedBotsViewModel? sharedBots = null)
+        : this(groups, new LocalBotGroupBotSource(bots, groups, sharedBots, icons), dialogs, catalog, icons) { }
+
+    internal BotGroupRoomViewModel(
+        IBotGroupService groups,
+        IBotGroupBotSource bots,
+        IDialogService dialogs,
+        IAgentCatalog catalog,
+        IProjectIconStore? icons)
     {
         _groups = groups;
         _bots = bots;
         _dialogs = dialogs;
         _catalog = catalog;
-        _icons = icons;
+        _icons = bots as IProjectIconStore ?? icons;
 
         _groups.Changed += OnGroupsChanged;
         _groups.StreamingUpdated += OnStreamingUpdated;
-        _bots.Changed += (_, _) => UiContext.Run(() => Refresh(scrollToBottomIfNew: false));
+        _bots.Changed += OnBotsChanged;
         ArcLanguage.Changed += OnLanguageChanged;
 
         Refresh(scrollToBottomIfNew: true);
@@ -342,7 +351,15 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
     private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) =>
         UiContext.Run(() => Refresh(scrollToBottomIfNew: false));
 
-    public void Dispose() => ArcLanguage.Changed -= OnLanguageChanged;
+    private void OnBotsChanged(object? sender, BotChangedEventArgs e) => UiContext.Run(() => Refresh(scrollToBottomIfNew: false));
+
+    public void Dispose()
+    {
+        ArcLanguage.Changed -= OnLanguageChanged;
+        _groups.Changed -= OnGroupsChanged;
+        _groups.StreamingUpdated -= OnStreamingUpdated;
+        _bots.Changed -= OnBotsChanged;
+    }
 
     public ObservableCollection<BotGroupAvatarTile> GroupAvatars { get; } = [];
     public ObservableCollection<BotGroupRoomTabViewModel> RoomTabs { get; } = [];
@@ -395,7 +412,8 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
 
     public bool HasMultipleApprovals => ApprovalCount > 1;
     public string ApprovalCountText => AppLangResources.Format(AppLangResourceKind.BotGroupApprovalCount, ApprovalCount);
-    public bool CanSend => HasGroup && !IsSending && !HasAudienceError && !string.IsNullOrWhiteSpace(ComposerText);
+    public bool CanOperate => (_groups as IBotGroupConnectionState)?.CanOperate ?? true;
+    public bool CanSend => CanOperate && HasGroup && !IsSending && !HasAudienceError && !string.IsNullOrWhiteSpace(ComposerText);
 
     partial void OnComposerTextChanged(string value)
     {
@@ -448,6 +466,13 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
 
     public void Refresh(bool scrollToBottomIfNew = false)
     {
+        OnPropertyChanged(nameof(CanOperate));
+        OnPropertyChanged(nameof(CanSend));
+        if (_groups is IBotGroupConnectionState { OperationError: { Length: > 0 } error })
+        {
+            SendErrorText = error;
+            HasSendError = true;
+        }
         var group = _groups.CurrentGroup;
         if (group is null)
         {
@@ -482,7 +507,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
         GroupName = group.Name;
         MemberCountText = AppLangResources.Format(AppLangResourceKind.BotGroupMemberCount, group.Members.Count);
 
-        var avatars = BotGroupUiHelpers.BuildAvatarCluster(group, _bots, _icons, 4);
+        var avatars = BotGroupUiHelpers.BuildAvatarCluster(group, _bots.Bots, _icons, 4);
         GroupAvatars.Clear();
         foreach (var tile in avatars)
         {
@@ -798,6 +823,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
         }
 
         var text = ComposerText.Trim();
+        var threadId = _activeThreadId;
         if (text.Length == 0)
         {
             return;
@@ -808,9 +834,12 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
         HasSendError = false;
         try
         {
-            await _groups.SendMessageAsync(group.Id, group.Revision, text, _activeThreadId);
-            ComposerText = "";
-            ScrollToBottomRequested?.Invoke(this, true);
+            await _groups.SendMessageAsync(group.Id, group.Revision, text, threadId);
+            if (_activeGroupId == group.Id && _activeThreadId == threadId)
+            {
+                if (ComposerText.Trim() == text) ComposerText = "";
+                ScrollToBottomRequested?.Invoke(this, true);
+            }
         }
         catch (Exception ex)
         {
@@ -830,7 +859,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
         {
             return;
         }
-        await _groups.StopAsync(_activeGroupId, _activeThreadId, botId: null);
+        await RunCommandAsync(() => _groups.StopAsync(_activeGroupId, _activeThreadId, botId: null));
     }
 
     [RelayCommand]
@@ -840,7 +869,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
         {
             return;
         }
-        await _groups.CreateThreadAsync(_activeGroupId);
+        await RunCommandAsync(() => _groups.CreateThreadAsync(_activeGroupId));
     }
 
     [RelayCommand]
@@ -851,18 +880,24 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
         {
             return;
         }
-        var result = await _dialogs.AskEditBotGroupAsync(group, _bots.Bots);
-        if (result is null)
+        await RunCommandAsync(async () =>
         {
-            return;
-        }
-        await _groups.UpdateGroupAsync(new UpdateBotGroupRequest(
-            group.Id,
-            group.Revision,
-            result.Name,
-            result.BotIds,
-            result.ReplyMode,
-            result.MaxHops));
+            var options = new BotGroupSelectionOptions(await _bots.GetMemberOptionsAsync(group), group);
+            var result = await _dialogs.AskEditBotGroupAsync(group, options.Bots, options);
+            if (result is null)
+            {
+                return;
+            }
+            options = new BotGroupSelectionOptions(await _bots.GetMemberOptionsAsync(group), group);
+            await _groups.UpdateGroupAsync(new UpdateBotGroupRequest(
+                group.Id,
+                group.Revision,
+                result.Name,
+                result.BotIds,
+                result.ReplyMode,
+                result.MaxHops,
+                Members: options.BuildReferences(result.BotIds)));
+        });
     }
 
     [RelayCommand]
@@ -880,10 +915,10 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
         {
             return;
         }
-        await _groups.UpdateGroupAsync(new UpdateBotGroupRequest(
+        await RunCommandAsync(() => _groups.UpdateGroupAsync(new UpdateBotGroupRequest(
             group.Id,
             group.Revision,
-            ReplyMode: mode));
+            ReplyMode: mode)));
     }
 
     private void InsertMentionToken(string token)
@@ -907,7 +942,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
         {
             return;
         }
-        await _groups.StopAsync(_activeGroupId, _activeThreadId, botId);
+        await RunCommandAsync(() => _groups.StopAsync(_activeGroupId, _activeThreadId, botId));
     }
 
     private void ReplyToBot(string botId)
@@ -931,9 +966,23 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IDisposabl
         {
             return;
         }
-        await _groups.ContinueHandoffAsync(_activeGroupId, pausedMessageId, extraHops: 3);
+        await RunCommandAsync(() => _groups.ContinueHandoffAsync(_activeGroupId, pausedMessageId, extraHops: 3));
     }
 
     private void RespondApproval(string approvalId, string? optionId) =>
         _groups.RespondApproval(approvalId, optionId);
+
+    private async Task RunCommandAsync(Func<Task> action)
+    {
+        try
+        {
+            if (!CanOperate) throw new IOException("主机未连接，暂时无法操作群聊。");
+            await action();
+        }
+        catch (Exception e)
+        {
+            SendErrorText = e.Message;
+            HasSendError = true;
+        }
+    }
 }

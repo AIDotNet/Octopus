@@ -335,7 +335,7 @@ internal static class RelaySockets
 /// <summary>The device's way to a host through a relay: asks for a tunnel and connects to its end.</summary>
 public static class RelayDialer
 {
-    private static readonly Lazy<HttpClient> HttpClientLazy = new(static () => new HttpClient(RelayHttp.CreateHandler()));
+    private static readonly Lazy<HttpClient> HttpClientLazy = new(static () => new HttpClient(RelayHttp.CreateRelayHandler()));
     private static HttpClient Http => HttpClientLazy.Value;
 
     /// <summary>

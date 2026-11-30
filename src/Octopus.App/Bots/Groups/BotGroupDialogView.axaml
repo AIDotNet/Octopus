@@ -72,6 +72,7 @@
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:BotGroupMemberOptionViewModel">
                                 <Button Classes="group-member-row" Classes.selected="{Binding IsSelected}"
+                                        IsEnabled="{Binding CanToggle}"
                                         Command="{Binding ToggleCommand}">
                                     <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="9">
                                         <!-- Checkbox indicator -->
@@ -113,6 +114,8 @@
                                                 </Border>
                                             </StackPanel>
                                             <TextBlock Classes="hint" FontSize="11" Text="{Binding AgentName}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Classes="hint" FontSize="11" Text="{Binding HostName}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Classes="hint" FontSize="11" Text="{Binding UnavailableReason}" IsVisible="{Binding HasUnavailableReason}" TextWrapping="Wrap" />
                                         </StackPanel>
                                     </Grid>
                                 </Button>

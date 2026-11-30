@@ -450,8 +450,8 @@ public class AgentGuiTests
             Assert.False(vm.Composer.ShowThinkingToggle);
 
             // Verify composer model popover opens via its trigger and closes cleanly on selection.
-            var modelPopover = view.FindControl<TKCode.Arc.Popover>("ModelPickerPopover")!;
-            var modelTrigger = view.FindControl<Avalonia.Controls.Button>("ModelSelector")!;
+            var modelPopover = view.ComposerControl.FindControl<TKCode.Arc.Popover>("ModelPickerPopover")!;
+            var modelTrigger = view.ComposerControl.FindControl<Avalonia.Controls.Button>("ModelSelector")!;
             modelTrigger.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             Assert.True(modelPopover.IsOpen);
@@ -1641,9 +1641,9 @@ public class AgentGuiTests
             // Only a single SendButton is rendered in the composer (no separate Stop / SendNow buttons).
             Assert.Null(view.FindControl<TKCode.Arc.Button>("StopButton"));
             Assert.Null(view.FindControl<TKCode.Arc.Button>("SendNowButton"));
-            var sendButton = view.FindControl<TKCode.Arc.Button>("SendButton");
-            var loadingVisual = view.FindControl<Avalonia.Controls.Panel>("SendButtonLoadingVisual");
-            var sendIcon = view.FindControl<TKCode.Arc.Icons.Lucide.LucideIcon>("SendButtonSendIcon");
+            var sendButton = view.ComposerControl.FindControl<TKCode.Arc.Button>("SendButton");
+            var loadingVisual = view.ComposerControl.FindControl<Avalonia.Controls.Panel>("SendButtonLoadingVisual");
+            var sendIcon = view.ComposerControl.FindControl<TKCode.Arc.Icons.Lucide.LucideIcon>("SendButtonSendIcon");
             Assert.NotNull(sendButton);
             Assert.NotNull(loadingVisual);
             Assert.NotNull(sendIcon);
@@ -1729,7 +1729,7 @@ public class AgentGuiTests
             // 2. Immediate Send from composer via Cmd/Ctrl+Enter keyboard shortcut:
             // gracefully cancels Hold 1, sends Urgent first, then drains [Task C, Draft D].
             vm.InputText = "Urgent from composer";
-            var composerInput = view.FindControl<Avalonia.Controls.TextBox>("ComposerInput")!;
+            var composerInput = view.ComposerControl.Input;
             var sendNowMod = OperatingSystem.IsMacOS() ? Avalonia.Input.KeyModifiers.Meta : Avalonia.Input.KeyModifiers.Control;
             composerInput.RaiseEvent(new Avalonia.Input.KeyEventArgs
             {

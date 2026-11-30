@@ -261,12 +261,17 @@
                         SelectedValue="{Binding SelectedAgentId, Mode=TwoWay}" />
         </Grid>
 
+        <TextBlock Classes="hint" IsVisible="{Binding IsSshHost}" Text="{Binding SshHostHint}" TextWrapping="Wrap" />
+
         <!-- Row 3b: Optional Default Model selector (shown when the selected agent supports models) -->
         <arc:Select x:Name="ModelSelect" Size="Small" AutoScrollToSelectedItem="False"
                     IsVisible="{Binding HasModelOptions}"
                     Label="{l:AppLangResource BotSettingsDefaultModel}"
                     ItemsSource="{Binding ModelOptions}"
                     SelectedValue="{Binding SelectedModelId, Mode=TwoWay}" />
+        <arc:Input IsVisible="{Binding IsCustomModelSelected}" Size="Small"
+                   Label="{Binding CustomModelLabel}" Text="{Binding CustomModelId, Mode=TwoWay}" />
+        <TextBlock Classes="hint" IsVisible="{Binding HasRemoteModelHint}" Text="{Binding RemoteModelHint}" TextWrapping="Wrap" />
 
         <!-- Row 4: Compact starter templates -->
         <StackPanel Spacing="6">

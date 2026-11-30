@@ -597,13 +597,127 @@ public sealed class BotGroupRuntimeTests : IDisposable
         Assert.Contains("@Atlas verify tests", delivery.Prompt);
     }
 
+    [Fact]
+    public async Task CrossHostMembersWithTheSameBotIdKeepOwnerHistoryAndRouteHandoffsApprovalsStopsAndInspector()
+    {
+        var remote = new RecordingRemoteRuntime();
+        using var harness = CreateHarness(remote);
+        var local = harness.CreateBot("Local");
+        var east = new BotGroupMemberReference { HostId = "host-east", BotId = local.Id, BotName = "East" };
+        var west = new BotGroupMemberReference { HostId = "host-west", BotId = local.Id, BotName = "West" };
+        var group = harness.Groups.CreateGroup(new CreateBotGroupRequest("Distributed",
+            [local.Id, east.MemberId, west.MemberId], new BotGroupReplyMode { Kind = BotGroupReplyModeKind.All }, Members: [east, west]));
+        Assert.Equal("local", group.HostDeviceKey);
+        Assert.Equal(3, group.Members.Count);
+        Assert.Null(group.Members.Single(m => m.BotId == local.Id).Source);
+        Assert.Single(local.Chats, c => c.Kind == BotChatKind.GroupMember);
+        Assert.Equal(3, group.Members.Select(m => m.ChatId).Distinct().Count());
+
+        var message = await harness.Groups.SendMessageAsync(group.Id, group.Revision, "Check together", cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(3, message.Turns.Count);
+        Assert.Single(harness.Deliveries);
+        Assert.Equal(2, remote.Deliveries.Count);
+        var eastDelivery = remote.Deliveries.Single(d => d.Turn.HostId == east.HostId);
+        var westDelivery = remote.Deliveries.Single(d => d.Turn.HostId == west.HostId);
+        Assert.Equal(local.Id, eastDelivery.Turn.BotId);
+        Assert.NotEqual(eastDelivery.Turn.ChatId, westDelivery.Turn.ChatId);
+        eastDelivery.Callbacks.Streaming("East streaming");
+        Assert.Equal("East streaming", harness.Groups.GetStreamingPreview(eastDelivery.Turn.OperationId));
+
+        var answers = new List<string>();
+        eastDelivery.Callbacks.ApprovalChanged(new BotGroupRemoteApproval("same-approval-id", "East permission", null, null, [], _ => { answers.Add("east"); return true; }));
+        westDelivery.Callbacks.ApprovalChanged(new BotGroupRemoteApproval("same-approval-id", "West permission", null, null, [], _ => { answers.Add("west"); return true; }));
+        var approvals = harness.Groups.GetPendingApprovals(group.Id);
+        Assert.Equal(2, approvals.Count);
+        Assert.Equal(2, approvals.Select(a => a.ApprovalId).Distinct().Count());
+        Assert.True(harness.Groups.RespondApproval(approvals.Single(a => a.BotId == east.MemberId).ApprovalId, "allow_once"));
+        Assert.Equal(["east"], answers);
+        Assert.Single(harness.Groups.GetPendingApprovals(group.Id));
+        eastDelivery.Callbacks.ApprovalChanged(new BotGroupRemoteApproval("east-second", "Second", null, null, [], _ => true));
+        eastDelivery.Callbacks.ApprovalChanged(new BotGroupRemoteApproval("east-third", "Third", null, null, [], _ => true));
+        Assert.Equal(3, harness.Groups.GetPendingApprovals(group.Id).Count);
+
+        await eastDelivery.Callbacks.Settled("@West verify my result", false, null);
+        Assert.Single(harness.Groups.GetPendingApprovals(group.Id));
+        Assert.Equal(3, remote.Deliveries.Count);
+        Assert.Equal(west.HostId, remote.Deliveries[2].Turn.HostId);
+        Assert.Contains("@West verify my result", remote.Deliveries[2].Turn.Prompt);
+        Assert.Single(harness.Deliveries);
+        var ownerHistory = harness.GroupStore.ReadRoom(group.Id);
+        Assert.Equal(2, ownerHistory.Messages.Count);
+        var completedEast = ownerHistory.Messages[0].Turns.Single(t => t.BotId == east.MemberId);
+        Assert.Equal(BotGroupTurnStatus.Completed, completedEast.Status);
+        Assert.Equal(east.HostId, completedEast.Source?.HostId);
+
+        await harness.Groups.StopAsync(group.Id, botId: west.MemberId, cancellationToken: TestContext.Current.CancellationToken);
+        var stopped = Assert.Single(remote.Stopped);
+        Assert.Equal((west.HostId, west.BotId, westDelivery.Turn.ChatId), (stopped.HostId, stopped.BotId, stopped.ChatId));
+        Assert.Empty(harness.Stopped);
+        Assert.Empty(harness.Groups.GetPendingApprovals(group.Id));
+        await westDelivery.Callbacks.Settled("@East late response", false, null);
+        Assert.Equal(3, remote.Deliveries.Count);
+        Assert.All(ownerHistory.Messages.SelectMany(m => m.Turns).Where(t => t.BotId == west.MemberId), t => Assert.Equal(BotGroupTurnStatus.Stopped, t.Status));
+
+        harness.Groups.OpenMemberSessionInspector(west.MemberId, westDelivery.Turn.ChatId);
+        Assert.Equal((west.HostId, west.BotId, westDelivery.Turn.ChatId), Assert.Single(remote.Inspections));
+        var thread = await harness.Groups.CreateThreadAsync(group.Id, TestContext.Current.CancellationToken);
+        Assert.Equal(3, thread.Members.Count);
+        Assert.All(thread.Members, member => Assert.DoesNotContain(group.Members, old => old.ChatId == member.ChatId));
+        Assert.Equal(west.HostId, thread.Members.Single(m => m.BotId == west.MemberId).Source?.HostId);
+
+        var edited = await harness.Groups.UpdateGroupAsync(new UpdateBotGroupRequest(group.Id, group.Revision,
+            BotIds: [local.Id, west.MemberId]), TestContext.Current.CancellationToken);
+        Assert.Equal(2, edited.Members.Count);
+        Assert.Equal(west.HostId, edited.Members.Single(m => m.BotId == west.MemberId).Source?.HostId);
+        Assert.Contains(eastDelivery.Turn.ChatId, edited.FormerChatIds);
+    }
+
+    [Fact]
+    public async Task RemoteMemberWithoutAnExecutionAdapterFailsOnTheOwnerWithoutOpeningALocalSession()
+    {
+        using var harness = CreateHarness();
+        var local = harness.CreateBot("Local");
+        var remote = new BotGroupMemberReference { HostId = "offline-host", BotId = local.Id, BotName = "Remote" };
+        var group = harness.Groups.CreateGroup(new CreateBotGroupRequest("Remote only", [remote.MemberId],
+            new BotGroupReplyMode { Kind = BotGroupReplyModeKind.All }, Members: [remote]));
+        var message = await harness.Groups.SendMessageAsync(group.Id, group.Revision, "Run", cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(BotGroupTurnStatus.Failed, Assert.Single(message.Turns).Status);
+        Assert.Empty(harness.Deliveries);
+        Assert.DoesNotContain(local.Chats, c => c.Kind == BotChatKind.GroupMember);
+        Assert.Empty(harness.GroupStore.ReadRoom(group.Id).PendingDeliveries);
+    }
+
+    [Fact]
+    public async Task StoppingWhileRemoteAdmissionIsPendingKeepsTheTurnStoppedAfterCancellation()
+    {
+        var remote = new RecordingRemoteRuntime { Admission = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously) };
+        using var harness = CreateHarness(remote);
+        var member = new BotGroupMemberReference { HostId = "slow-host", BotId = "bot", BotName = "Remote" };
+        var group = harness.Groups.CreateGroup(new CreateBotGroupRequest("Slow admission", [member.MemberId],
+            new BotGroupReplyMode { Kind = BotGroupReplyModeKind.All }, Members: [member]));
+        var message = await harness.Groups.SendMessageAsync(group.Id, group.Revision, "Run", cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Single(remote.Deliveries);
+        await harness.Groups.StopAsync(group.Id, cancellationToken: TestContext.Current.CancellationToken);
+        var admissionFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        harness.Groups.Changed += (_, e) =>
+        {
+            if (e.Kind == BotGroupChangeKind.Messages && e.GroupId == group.Id) admissionFinished.TrySetResult();
+        };
+        remote.Admission.TrySetCanceled(TestContext.Current.CancellationToken);
+        await admissionFinished.Task.WaitAsync(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        Assert.Empty(harness.GroupStore.ReadRoom(group.Id).PendingDeliveries);
+        Assert.Equal(BotGroupTurnStatus.Stopped, Assert.Single(message.Turns).Status);
+        Assert.Single(remote.Stopped);
+        Assert.Empty(harness.Deliveries);
+    }
+
     // ---- helpers ----
 
-    private RuntimeHarness CreateHarness()
+    private RuntimeHarness CreateHarness(IBotGroupRemoteRuntime? remote = null)
     {
         var dir = Path.Combine(_tempRoot, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
-        return new RuntimeHarness(dir);
+        return new RuntimeHarness(dir, remote);
     }
 
     private static List<string> ParseContextTexts(string json)
@@ -626,7 +740,7 @@ public sealed class BotGroupRuntimeTests : IDisposable
         public List<DeliveryRecord> Deliveries { get; } = [];
         public List<(string BotId, string ChatId)> Stopped { get; } = [];
 
-        public RuntimeHarness(string rootDir)
+        public RuntimeHarness(string rootDir, IBotGroupRemoteRuntime? remote = null)
         {
             var paths = new FixedAppPaths(rootDir);
             var settings = new InMemorySettingsStore();
@@ -635,7 +749,7 @@ public sealed class BotGroupRuntimeTests : IDisposable
             var home = new BotHomeManager(new BotRootOptions(rootDir));
 
             Bots = new BotService(BotStore, catalog, scanner, settings, new PathComparer(ignoreCase: false), home);
-            Groups = new BotGroupService(GroupStore, Bots, () => null)
+            Groups = new BotGroupService(GroupStore, Bots, () => null, remote)
             {
                 DeliverOverride = (bot, chatId, opId, prompt) =>
                 {
@@ -654,5 +768,25 @@ public sealed class BotGroupRuntimeTests : IDisposable
             Bots.CreateBot(new NewBotRequest(name, agentId, "#5b5bd6", "blank", $"{name} role"));
 
         public void Dispose() => Groups.Dispose();
+    }
+
+    private sealed class RecordingRemoteRuntime : IBotGroupRemoteRuntime
+    {
+        public TaskCompletionSource<bool>? Admission { get; init; }
+        public List<(BotGroupRemoteTurn Turn, BotGroupRemoteCallbacks Callbacks)> Deliveries { get; } = [];
+        public List<(string HostId, string BotId, string ChatId)> Stopped { get; } = [];
+        public List<(string HostId, string BotId, string ChatId)> Inspections { get; } = [];
+        public Task<bool> DeliverAsync(BotGroupRemoteTurn turn, BotGroupRemoteCallbacks callbacks, CancellationToken cancellationToken = default)
+        {
+            Deliveries.Add((turn, callbacks));
+            return Admission?.Task ?? Task.FromResult(true);
+        }
+        public Task StopAsync(string hostId, string botId, string chatId, string roomKey, CancellationToken cancellationToken = default)
+        {
+            Stopped.Add((hostId, botId, chatId));
+            return Task.CompletedTask;
+        }
+        public void OpenInspector(string hostId, string botId, string chatId) => Inspections.Add((hostId, botId, chatId));
+        public string? ResolveChatId(string hostId, string botId, string logicalChatId) => logicalChatId;
     }
 }

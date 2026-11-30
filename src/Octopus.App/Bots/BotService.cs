@@ -142,6 +142,8 @@ public sealed class BotService : IBotService
 
     public BotDefinition CreateBot(NewBotRequest request)
     {
+        if (request.HostDeviceKey?.StartsWith("ssh:", StringComparison.Ordinal) == true)
+            throw new InvalidOperationException("通过 Octopus 连接该主机后才能在其上创建 Bot。");
         EnsureLoaded();
         var name = string.IsNullOrWhiteSpace(request.Name)
             ? AppLangResources.Get(AppLangResourceKind.BotDefaultName)

@@ -7,10 +7,20 @@ public sealed class BotMessage
     public string Name { get; set; } = "";
     public string Slug { get; set; } = "bot";
     public string AgentId { get; set; } = "claude";
+    public string? Model { get; set; }
+    /// <summary>Version 1 hosts support editing the extended bot settings.</summary>
+    public int SettingsVersion { get; set; }
+    public string PermissionMode { get; set; } = "same_as_chat";
+    public string WhoCanAsk { get; set; } = "only_you";
+    public bool NotifyNeedsPermission { get; set; } = true;
+    public bool NotifyTaskCompleted { get; set; } = true;
+    public bool NotifyUnableToComplete { get; set; } = true;
     public string Color { get; set; } = "#5b5bd6";
     public string? Icon { get; set; }
     public string? Image { get; set; }
     public string? SoulSummary { get; set; }
+    public int? MemoryFileCount { get; set; }
+    public int? SkillCount { get; set; }
     public string HomePath { get; set; } = "";
     public bool IsPaused { get; set; }
     public bool LookAroundEnabled { get; set; } = true;
@@ -76,6 +86,8 @@ public sealed class CreateBotMessage
 {
     public string Name { get; set; } = "";
     public string? AgentId { get; set; }
+    /// <summary>Optional default model, supported when the host advertises <c>bot.create-model</c>.</summary>
+    public string? Model { get; set; }
     public string? Color { get; set; }
     public string? TemplateId { get; set; }
     public string? Soul { get; set; }
@@ -96,6 +108,15 @@ public sealed class UpdateBotMessage
     public string BotId { get; set; } = "";
     public string? Name { get; set; }
     public string? AgentId { get; set; }
+    /// <summary>Null leaves the model unchanged; an empty string clears the override.</summary>
+    public string? Model { get; set; }
+    public string? PermissionMode { get; set; }
+    public string? WhoCanAsk { get; set; }
+    public int? LookAroundIntervalHours { get; set; }
+    public int? StaleAfterDays { get; set; }
+    public bool? NotifyNeedsPermission { get; set; }
+    public bool? NotifyTaskCompleted { get; set; }
+    public bool? NotifyUnableToComplete { get; set; }
     public bool? IsPaused { get; set; }
     public bool? LookAroundEnabled { get; set; }
     public bool? TidyUpMemoryEnabled { get; set; }

@@ -196,6 +196,7 @@ public sealed class JsonBotGroupStore(IAppPaths paths) : IBotGroupStore
             group.Threads ??= [];
 
             NormalizeMembers(group.Members);
+            if (group.Members.Any(m => m.Source?.HostId is { Length: > 0 })) document.Version = Math.Max(2, document.Version);
             group.FormerChatIds = group.FormerChatIds
                 .Where(id => !string.IsNullOrWhiteSpace(id))
                 .Select(id => id.Trim())
@@ -248,6 +249,7 @@ public sealed class JsonBotGroupStore(IAppPaths paths) : IBotGroupStore
             msg.Id = msg.Id.Trim();
             msg.GroupId = room.GroupId;
             msg.Turns ??= [];
+            if (msg.Turns.Any(t => t.Source?.HostId is { Length: > 0 })) room.Version = Math.Max(2, room.Version);
             var seenOps = new HashSet<string>(StringComparer.Ordinal);
             msg.Turns.RemoveAll(t => t is null || string.IsNullOrWhiteSpace(t.OperationId) || !seenOps.Add(t.OperationId.Trim()));
             if (msg.Sequence > maxSeq) maxSeq = msg.Sequence;
@@ -266,6 +268,13 @@ public sealed class JsonBotGroupStore(IAppPaths paths) : IBotGroupStore
 
     private static void NormalizeMembers(List<BotGroupMember> members)
     {
+        foreach (var member in members)
+        {
+            if (member?.Source is not { HostId.Length: > 0, BotId.Length: > 0 } source) continue;
+            source.HostId = source.HostId.Trim();
+            source.BotId = source.BotId.Trim();
+            member.BotId = source.MemberId;
+        }
         var seen = new HashSet<string>(StringComparer.Ordinal);
         members.RemoveAll(m =>
             m is null

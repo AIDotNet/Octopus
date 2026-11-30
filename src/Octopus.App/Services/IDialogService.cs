@@ -80,7 +80,7 @@ public interface IDialogService
         Octopus.Platform.IFileOpener? fileOpener = null);
 
     /// <summary>Shows the "New Bot" dialog; returns the creation request or null when dismissed.</summary>
-    Task<Octopus.App.Bots.NewBotRequest?> AskNewBotAsync(string? initialTemplateId = null);
+    Task<Octopus.App.Bots.NewBotRequest?> AskNewBotAsync(string? initialTemplateId = null, string? initialHostKey = null);
 
     /// <summary>Shows the "Add to &lt;BotName&gt;" connector catalog dialog.</summary>
     Task ShowConnectorCatalogAsync(Octopus.Core.Bots.BotDefinition bot, Octopus.App.Bots.IBotService bots);
@@ -98,11 +98,17 @@ public interface IDialogService
     Task<Octopus.App.Bots.Groups.BotGroupDialogResult?> AskNewBotGroupAsync(IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots) =>
         Task.FromResult<Octopus.App.Bots.Groups.BotGroupDialogResult?>(null);
 
+    Task<Octopus.App.Bots.Groups.BotGroupDialogResult?> AskNewBotGroupAsync(IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots,
+        Octopus.App.Bots.Groups.BotGroupSelectionOptions options) => AskNewBotGroupAsync(bots);
+
     /// <summary>Shows the "Manage Bot Group" dialog for an existing group; returns updated settings or null when dismissed.</summary>
     Task<Octopus.App.Bots.Groups.BotGroupDialogResult?> AskEditBotGroupAsync(
         Octopus.Core.Bots.BotGroupDefinition group,
         IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots) =>
         Task.FromResult<Octopus.App.Bots.Groups.BotGroupDialogResult?>(null);
+
+    Task<Octopus.App.Bots.Groups.BotGroupDialogResult?> AskEditBotGroupAsync(Octopus.Core.Bots.BotGroupDefinition group,
+        IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots, Octopus.App.Bots.Groups.BotGroupSelectionOptions options) => AskEditBotGroupAsync(group, bots);
 
     /// <summary>Asks whether closing the main window should minimize to the system tray or quit Octopus.</summary>
     Task<CloseWindowPromptResult> AskCloseWindowActionAsync() =>

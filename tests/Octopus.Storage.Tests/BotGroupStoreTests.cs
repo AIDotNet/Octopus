@@ -23,6 +23,56 @@ public sealed class BotGroupStoreTests : IDisposable
     private FixedAppPaths Paths() => new(_dir);
 
     [Fact]
+    public void CrossHostIdentitiesAndSnapshotsSurviveReloadWithoutRewritingLegacyLocalIds()
+    {
+        var east = new BotGroupMemberReference { HostId = "east:电脑", BotId = "same:bot/id", BotName = "East", BotColor = "#123456", BotIcon = "Bot", AgentId = "codex" };
+        var west = new BotGroupMemberReference { HostId = "west", BotId = east.BotId, BotName = "West" };
+        Assert.Equal("legacy-id", BotGroupMemberIdentity.Create(null, "legacy-id"));
+        Assert.NotEqual(east.MemberId, west.MemberId);
+        Assert.True(BotGroupMemberIdentity.TryParse(east.MemberId, out var hostId, out var botId));
+        Assert.Equal((east.HostId, east.BotId), (hostId, botId));
+        Assert.False(BotGroupMemberIdentity.TryParse("legacy-id", out _, out _));
+
+        var store = new JsonBotGroupStore(Paths());
+        store.Update(doc => doc.Groups.Add(new BotGroupDefinition
+        {
+            Id = "mixed",
+            Name = "Mixed",
+            ReplyMode = new BotGroupReplyMode { Kind = BotGroupReplyModeKind.Bot, BotId = west.MemberId },
+            Members =
+            [
+                new BotGroupMember { BotId = "legacy-id", ChatId = "legacy-chat" },
+                new BotGroupMember { BotId = east.MemberId, ChatId = "east-chat", Source = east },
+                new BotGroupMember { BotId = west.MemberId, ChatId = "west-chat", Source = west, StoppedThroughSequence = 9 },
+            ],
+        }));
+        store.UpdateRoom("mixed", room => room.Messages.Add(new BotGroupMessage
+        {
+            Id = "mixed-message",
+            Sequence = 1,
+            Text = "hello",
+            Turns = [new BotGroupTurn { OperationId = "east-op", BotId = east.MemberId, Source = east.Clone(), ChatId = "east-chat", Reply = "saved on owner", Status = BotGroupTurnStatus.Completed }],
+        }));
+        Assert.Null(store.LastError);
+
+        var reloaded = new JsonBotGroupStore(Paths());
+        reloaded.Load();
+        var group = Assert.Single(reloaded.Current.Groups);
+        Assert.Equal(3, group.Members.Count);
+        var legacy = group.Members[0];
+        Assert.Equal(("legacy-id", "legacy-chat"), (legacy.BotId, legacy.ChatId));
+        Assert.Null(legacy.Source);
+        Assert.Equal(west.MemberId, group.ReplyMode.BotId);
+        Assert.Equal(9, group.Members.Single(m => m.BotId == west.MemberId).StoppedThroughSequence);
+        var eastMember = group.Members.Single(m => m.BotId == east.MemberId);
+        Assert.Equal((east.HostId, east.BotId, east.BotName, east.BotColor, east.AgentId),
+            (eastMember.Source!.HostId, eastMember.Source.BotId, eastMember.Source.BotName, eastMember.Source.BotColor, eastMember.Source.AgentId));
+        var savedTurn = Assert.Single(Assert.Single(reloaded.ReadRoom(group.Id).Messages).Turns);
+        Assert.Equal(east.HostId, savedTurn.Source?.HostId);
+        Assert.Equal("saved on owner", savedTurn.Reply);
+    }
+
+    [Fact]
     public void PersistsIndexAndRoomAtomically_AndReloadsCleanly()
     {
         var store = new JsonBotGroupStore(Paths());

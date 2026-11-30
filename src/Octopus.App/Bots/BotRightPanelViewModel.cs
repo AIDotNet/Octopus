@@ -6,6 +6,9 @@ using CommunityToolkit.Mvvm.Input;
 using Octopus.Agents;
 using Octopus.App.Activity;
 using Octopus.App.Common;
+using Octopus.App.Bots.Remote;
+using Octopus.App.Remote;
+using System.ComponentModel;
 using Octopus.App.Explorer.Files;
 using Octopus.App.Explorer.Search;
 using Octopus.App.Localization;
@@ -39,7 +42,7 @@ public enum ConnectorStatusTone
 public sealed partial class BotConnectorItemViewModel : ObservableObject
 {
     private readonly string _botId;
-    private readonly IBotService _bots;
+    private readonly IBotService? _bots;
     private readonly Action<string, bool>? _setEnabled;
     private readonly Action<string> _remove;
     private CancellationTokenSource? _oauthCts;
@@ -47,7 +50,7 @@ public sealed partial class BotConnectorItemViewModel : ObservableObject
     public BotConnectorItemViewModel(
         string botId,
         BotConnectorBinding binding,
-        IBotService bots,
+        IBotService? bots,
         Action<string, bool> setEnabled,
         Action<string> remove)
     {
@@ -102,6 +105,7 @@ public sealed partial class BotConnectorItemViewModel : ObservableObject
     }
 
     public string Id { get; }
+    public bool CanConfigure => _bots is not null;
     public string AppId { get; }
     public string Name { get; }
     public string Subtitle { get; }
@@ -205,11 +209,15 @@ public sealed partial class BotConnectorItemViewModel : ObservableObject
     partial void OnIsEnabledChanged(bool value) => _setEnabled?.Invoke(Id, value);
 
     [RelayCommand]
-    private void ToggleEdit() => IsEditing = !IsEditing;
+    private void ToggleEdit()
+    {
+        if (CanConfigure) IsEditing = !IsEditing;
+    }
 
     [RelayCommand]
     private async Task SignInOAuthAsync()
     {
+        if (_bots is null) return;
         if (IsSigningInOAuth) return;
         var targetUrl = EffectiveTargetUrl;
         if (!BotConnectorRuntime.TryValidateHttpUrl(targetUrl, out _))
@@ -255,6 +263,7 @@ public sealed partial class BotConnectorItemViewModel : ObservableObject
     [RelayCommand]
     private async Task TestAsync()
     {
+        if (_bots is null) return;
         if (IsProbing) return;
         var targetUrl = EffectiveTargetUrl;
         IsProbing = true;
@@ -286,6 +295,7 @@ public sealed partial class BotConnectorItemViewModel : ObservableObject
     [RelayCommand]
     private async Task SaveConfigAsync()
     {
+        if (_bots is null) return;
         var app = BotCatalog.FindConnectorApp(AppId);
         var urlToSave = HasUrlVariable && app is not null
             ? BotCatalog.ResolveMcpUrl(app, EditVariableValue)
@@ -305,6 +315,7 @@ public sealed partial class BotConnectorItemViewModel : ObservableObject
     [RelayCommand]
     private async Task ClearTokenAsync()
     {
+        if (_bots is null) return;
         await _bots.ConfigureConnectorAsync(
             _botId,
             Id,
@@ -413,6 +424,100 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     private bool _hydrating;
     private readonly BotScheduler? _scheduler;
 
+    private SharedBotsViewModel? _shared;
+    private SharedBotRowViewModel? _remoteRow;
+    private BotDefinition? _remoteSnapshot;
+    private IDisposable? _remoteFilesWatch;
+    private string? _loadedFilesHost;
+    private RemoteProjectAccess? _hostFiles;
+    private BotDefinition? CurrentBot => _remoteRow is null ? _bots.CurrentBot : _remoteSnapshot;
+    private IItemActivityService? Activity => _remoteRow is null ? _activity : null;
+    public bool IsLocal => _remoteRow is null;
+    public bool HostOnline => _remoteRow?.HostOnline ?? true;
+    public bool CanChangeSettings => IsLocal || _shared?.CanOperate == true;
+    public bool CanChangeExtendedSettings => CanChangeSettings && (_remoteRow is null || _remoteRow.Message.SettingsVersion >= 1);
+
+    internal void UseSharedBots(SharedBotsViewModel shared, RemoteProjectAccess? files)
+    {
+        _shared = shared;
+        _hostFiles = files;
+        shared.PropertyChanged += OnSharedChanged;
+        SelectPanelSource();
+    }
+
+    private void OnSharedChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SharedBotsViewModel.SelectedBot))
+        {
+            SelectPanelSource();
+        }
+        else if (_remoteRow is not null)
+        {
+            switch (e.PropertyName)
+            {
+                case nameof(SharedBotsViewModel.IsBusy):
+                case nameof(SharedBotsViewModel.IsConnected):
+                    NotifyHostCapabilities();
+                    break;
+                case nameof(SharedBotsViewModel.SelectedChat):
+                    RebuildChats();
+                    break;
+                case nameof(SharedBotsViewModel.IsSettingsOpen):
+                    if (_shared!.IsSettingsOpen) OpenSettings();
+                    else IsSettingsOpen = false;
+                    break;
+                case nameof(SharedBotsViewModel.AgentOptions):
+                    Refresh();
+                    break;
+            }
+        }
+    }
+
+    private void SelectPanelSource()
+    {
+        var next = _shared?.SelectedBot;
+        var changed = next?.Key != _remoteRow?.Key;
+        _remoteRow?.PropertyChanged -= OnRemoteRowChanged;
+        _remoteRow = next;
+        _remoteSnapshot = next is null ? null : SharedBotSnapshot.ToDefinition(next.HostId, next.Message);
+        next?.PropertyChanged += OnRemoteRowChanged;
+        if (changed)
+        {
+            CancelModelDiscovery();
+            IsSettingsOpen = false;
+            ChatSearchQuery = "";
+            Tab = BotRightTab.Home;
+        }
+        NotifyHostCapabilities();
+        Refresh();
+    }
+
+    private void OnRemoteRowChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SharedBotRowViewModel.HostOnline)) NotifyHostCapabilities();
+        if (e.PropertyName == nameof(SharedBotRowViewModel.AvatarImage)) Refresh();
+    }
+
+    private void NotifyHostCapabilities()
+    {
+        OnPropertyChanged(nameof(IsLocal));
+        OnPropertyChanged(nameof(HostOnline));
+        OnPropertyChanged(nameof(CanChangeSettings));
+        OnPropertyChanged(nameof(CanChangeExtendedSettings));
+    }
+
+    private void UpdateSettings(BotDefinition bot, Action<BotDefinition> edit)
+    {
+        if (_remoteRow is { } row) _ = _shared!.ApplyPanelSettingsAsync(row, edit);
+        else _bots.UpdateBotSettings(bot.Id, edit);
+    }
+
+    private void SetPaused(BotDefinition bot, bool paused)
+    {
+        if (_remoteRow is { } row) _ = _shared!.ApplyPanelSettingsAsync(row, b => b.IsPaused = paused);
+        else _bots.SetBotPaused(bot.Id, paused);
+    }
+
     public BotRightPanelViewModel(
         IBotService bots,
         IDialogService dialogs,
@@ -453,7 +558,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
 
     private void OnBotsChanged(object? sender, BotChangedEventArgs e) => UiContext.Run(() =>
     {
-        var current = _bots.CurrentBot;
+        if (!IsLocal) return;
+        var current = CurrentBot;
         var sameBot = HasBot && current is not null && string.Equals(BotId, current.Id, StringComparison.Ordinal);
         if (sameBot && e.Bot is not null && !string.Equals(e.Bot.Id, current!.Id, StringComparison.Ordinal)
             && e.Kind is BotChangeKind.Chats or BotChangeKind.ActiveChat or BotChangeKind.Files or BotChangeKind.Schedules)
@@ -490,6 +596,9 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     public void Dispose()
     {
         _disposed = true;
+        _shared?.PropertyChanged -= OnSharedChanged;
+        _remoteRow?.PropertyChanged -= OnRemoteRowChanged;
+        _remoteFilesWatch?.Dispose();
         _bots.Changed -= OnBotsChanged;
         ArcLanguage.Changed -= OnLanguageChanged;
         CancelModelDiscovery();
@@ -605,6 +714,11 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     public bool IsChatsTab => HasBot && Tab == BotRightTab.Chats;
     public bool IsFilesTab => HasBot && Tab == BotRightTab.Files;
 
+    partial void OnIsSettingsOpenChanged(bool value)
+    {
+        if (_remoteRow is not null && _shared!.IsSettingsOpen != value) _shared.IsSettingsOpen = value;
+    }
+
     partial void OnTabChanged(BotRightTab value)
     {
         if (value != BotRightTab.Home && IsSettingsOpen)
@@ -626,48 +740,48 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
 
     partial void OnIsBotEnabledChanged(bool value)
     {
-        if (_hydrating || _bots.CurrentBot is not { } bot) return;
-        _bots.SetBotPaused(bot.Id, !value);
+        if (_hydrating || CurrentBot is not { } bot) return;
+        SetPaused(bot, !value);
     }
 
     partial void OnLookAroundEnabledChanged(bool value)
     {
-        if (_hydrating || _bots.CurrentBot is not { } bot) return;
-        _bots.UpdateBotSettings(bot.Id, b => b.LookAroundEnabled = value);
+        if (_hydrating || CurrentBot is not { } bot) return;
+        UpdateSettings(bot, b => b.LookAroundEnabled = value);
     }
 
     partial void OnTidyUpMemoryEnabledChanged(bool value)
     {
-        if (_hydrating || _bots.CurrentBot is not { } bot) return;
-        _bots.UpdateBotSettings(bot.Id, b => b.TidyUpMemoryEnabled = value);
+        if (_hydrating || CurrentBot is not { } bot) return;
+        UpdateSettings(bot, b => b.TidyUpMemoryEnabled = value);
     }
 
     partial void OnStaleAfterDaysKeyChanged(string value)
     {
-        if (_hydrating || _bots.CurrentBot is not { } bot) return;
+        if (_hydrating || CurrentBot is not { } bot) return;
         if (int.TryParse(value, out var days) && days > 0)
         {
-            _bots.UpdateBotSettings(bot.Id, b => b.StaleAfterDays = days);
+            UpdateSettings(bot, b => b.StaleAfterDays = days);
         }
     }
 
     partial void OnNotifyNeedsPermissionChanged(bool value)
     {
-        if (_hydrating || _bots.CurrentBot is not { } bot) return;
-        _bots.UpdateBotSettings(bot.Id, b => b.NotifyNeedsPermission = value);
+        if (_hydrating || CurrentBot is not { } bot) return;
+        UpdateSettings(bot, b => b.NotifyNeedsPermission = value);
     }
 
     partial void OnNotifyTaskCompletedChanged(bool value)
     {
-        if (_hydrating || _bots.CurrentBot is not { } bot) return;
-        _bots.UpdateBotSettings(bot.Id, b => b.NotifyTaskCompleted = value);
+        if (_hydrating || CurrentBot is not { } bot) return;
+        UpdateSettings(bot, b => b.NotifyTaskCompleted = value);
     }
 
     partial void OnSelectedAgentIdChanged(string value)
     {
-        if (_hydrating || string.IsNullOrWhiteSpace(value) || _bots.CurrentBot is not { } bot) return;
+        if (_hydrating || string.IsNullOrWhiteSpace(value) || CurrentBot is not { } bot) return;
         if (string.Equals(bot.AgentId, value, StringComparison.OrdinalIgnoreCase)) return;
-        _bots.UpdateBotSettings(bot.Id, b =>
+        UpdateSettings(bot, b =>
         {
             b.AgentId = value;
             b.Model = null;
@@ -676,30 +790,32 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
 
     partial void OnSelectedModelIdChanged(string value)
     {
-        if (_hydrating || _bots.CurrentBot is not { } bot) return;
+        // A Select clears its binding to null while replacing options. The "follow agent" option has an empty string value.
+        if (_hydrating || value is null || CurrentBot is not { } bot) return;
+        if (!IsLocal && (!CanChangeExtendedSettings || value == NewBotDialogViewModel.CustomModelOption)) return;
         var normalized = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
         if (string.Equals(bot.Model, normalized, StringComparison.Ordinal)) return;
-        _bots.UpdateBotSettings(bot.Id, b => b.Model = normalized);
+        UpdateSettings(bot, b => b.Model = normalized);
     }
 
     partial void OnSelectedPermissionModeChanged(string value)
     {
-        if (_hydrating || string.IsNullOrWhiteSpace(value) || _bots.CurrentBot is not { } bot) return;
+        if (_hydrating || string.IsNullOrWhiteSpace(value) || CurrentBot is not { } bot) return;
         if (string.Equals(bot.PermissionMode, value, StringComparison.OrdinalIgnoreCase)) return;
-        _bots.UpdateBotSettings(bot.Id, b => b.PermissionMode = value);
+        UpdateSettings(bot, b => b.PermissionMode = value);
     }
 
     partial void OnSelectedWhoCanAskChanged(string value)
     {
-        if (_hydrating || string.IsNullOrWhiteSpace(value) || _bots.CurrentBot is not { } bot) return;
+        if (_hydrating || string.IsNullOrWhiteSpace(value) || CurrentBot is not { } bot) return;
         if (string.Equals(bot.WhoCanAsk, value, StringComparison.OrdinalIgnoreCase)) return;
-        _bots.UpdateBotSettings(bot.Id, b => b.WhoCanAsk = value);
+        UpdateSettings(bot, b => b.WhoCanAsk = value);
     }
 
     partial void OnNotifyUnableToCompleteChanged(bool value)
     {
-        if (_hydrating || _bots.CurrentBot is not { } bot) return;
-        _bots.UpdateBotSettings(bot.Id, b => b.NotifyUnableToComplete = value);
+        if (_hydrating || CurrentBot is not { } bot) return;
+        UpdateSettings(bot, b => b.NotifyUnableToComplete = value);
     }
 
     private void BuildStaleDayOptions()
@@ -725,6 +841,16 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
 
     private void BuildAgentOptions(string? currentAgentId)
     {
+        if (_remoteRow is not null)
+        {
+            var available = _shared!.AgentOptions;
+            if (!AgentOptions.SequenceEqual(available))
+            {
+                AgentOptions.Clear();
+                foreach (var opt in available) AgentOptions.Add(opt);
+            }
+            return;
+        }
         var agents = AvailableAgentsForCycle().ToList();
         if (!string.IsNullOrWhiteSpace(currentAgentId)
             && !agents.Any(a => string.Equals(a.Id, currentAgentId, StringComparison.OrdinalIgnoreCase)))
@@ -757,10 +883,18 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
 
     private void BuildModelOptions(string? agentId, string? currentModel)
     {
-        var definition = string.IsNullOrWhiteSpace(agentId) ? null : _catalog.Find(agentId);
-        var profile = definition is null ? null : _settings?.Current.Agents.ProfileOf(definition.Id);
-        var discovered = definition is not null && _discoveredModels.TryGetValue(definition.Id, out var cached) ? cached : null;
-        var next = NewBotDialogViewModel.BuildModelSelectOptions(definition, profile, discovered, currentModel);
+        IReadOnlyList<SelectOption> next;
+        if (_remoteRow is { } remote)
+        {
+            next = _shared?.ModelOptionsFor(remote.HostId, agentId, currentModel) ?? [];
+        }
+        else
+        {
+            var definition = string.IsNullOrWhiteSpace(agentId) ? null : _catalog.Find(agentId);
+            var profile = definition is null ? null : _settings?.Current.Agents.ProfileOf(definition.Id);
+            var discovered = definition is not null && _discoveredModels.TryGetValue(definition.Id, out var cached) ? cached : null;
+            next = NewBotDialogViewModel.BuildModelSelectOptions(definition, profile, discovered, currentModel);
+        }
 
         HasModelOptions = next.Count > 0;
         if (ModelOptions.Count == next.Count
@@ -778,7 +912,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
 
     private void TriggerModelDiscovery(BotDefinition bot, bool force = false)
     {
-        if (_disposed || _modelDiscovery is null)
+        if (_disposed || _modelDiscovery is null || !IsLocal)
         {
             return;
         }
@@ -826,7 +960,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             {
                 if (ct.IsCancellationRequested || _disposed) return;
                 _discoveredModels[definition.Id] = found;
-                var current = _bots.CurrentBot;
+                var current = CurrentBot;
                 if (current is null
                     || !string.Equals(current.Id, botId, StringComparison.Ordinal)
                     || !string.Equals(current.AgentId, definition.Id, StringComparison.OrdinalIgnoreCase))
@@ -865,7 +999,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
 
     public void Refresh()
     {
-        var bot = _bots.CurrentBot;
+        var bot = CurrentBot;
         if (bot is null)
         {
             CancelModelDiscovery();
@@ -886,6 +1020,9 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             NeedsCount = 0;
             if (_loadedFilesRoot is not null)
             {
+                _remoteFilesWatch?.Dispose();
+                _remoteFilesWatch = null;
+                _loadedFilesHost = null;
                 _loadedFilesRoot = null;
                 Files.Load(null);
                 Search.SetRoot(null);
@@ -905,12 +1042,12 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             BotId = bot.Id;
             BotName = bot.Name;
             BotSlug = bot.Slug;
-            BotHomePath = _bots.Home.EnsureHome(bot);
+            BotHomePath = _remoteRow?.Message.HomePath ?? _bots.Home.EnsureHome(bot);
             BotInitial = bot.Name.Length > 0 ? bot.Name[..1].ToUpperInvariant() : "B";
-            BotAvatarBrush = SolidColorBrush.Parse(bot.Color);
-            BotAvatarImage = _icons?.Load(bot.Image);
+            BotAvatarBrush = _remoteRow?.AvatarBrush ?? SolidColorBrush.Parse(bot.Color);
+            BotAvatarImage = _remoteRow is null ? _icons?.Load(bot.Image) : _remoteRow.AvatarImage;
             HasBotAvatarImage = BotAvatarImage is not null;
-            HasBotAvatarIcon = !HasBotAvatarImage && !string.IsNullOrWhiteSpace(bot.Icon);
+            HasBotAvatarIcon = _remoteRow?.HasAvatarIcon ?? (!HasBotAvatarImage && !string.IsNullOrWhiteSpace(bot.Icon));
             ShowBotInitial = !HasBotAvatarImage && !HasBotAvatarIcon;
             BotAvatarIcon = NewBotDialogViewModel.ParseIcon(bot.Icon, LucideIconKind.Bot);
             BotAgentAccent = NewBotDialogViewModel.AgentAccent(bot.AgentId);
@@ -919,7 +1056,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             SelectedAgentId = bot.AgentId;
             BuildModelOptions(bot.AgentId, bot.Model);
             SelectedModelId = HasModelOptions ? (bot.Model ?? "") : "";
-            BotHostDisplayName = FormatHostName(bot.HostDeviceKey);
+            BotHostDisplayName = _remoteRow is null ? FormatHostName(bot.HostDeviceKey) : _shared!.Hosts.FirstOrDefault(h => h.HostId == _remoteRow.HostId)?.Name ?? _remoteRow.HostId;
             PermissionModeLabel = FormatPermissionMode(bot.PermissionMode);
             SelectedPermissionMode = Array.IndexOf(PermissionModes, bot.PermissionMode) >= 0 ? bot.PermissionMode : "same_as_chat";
             WhoCanAskLabel = FormatWhoCanAsk(bot.WhoCanAsk);
@@ -938,8 +1075,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             HomeAutomationsHint = AppLangResources.Format(AppLangResourceKind.BotHomeAutomationsHint, bot.Name);
             ConnectorsEmptyDescription = AppLangResources.Format(AppLangResourceKind.BotConnectorsEmptyDescription, bot.Name);
 
-            var memCount = _bots.Home.CountMemoryFiles(bot);
-            MemoryFilesSummary = memCount > 0
+            var memCount = IsLocal ? _bots.Home.CountMemoryFiles(bot) : _remoteRow!.Message.MemoryFileCount.GetValueOrDefault();
+            MemoryFilesSummary = !IsLocal && _remoteRow?.Message.MemoryFileCount is null ? "—" : memCount > 0
                 ? AppLangResources.Format(AppLangResourceKind.BotSettingsFileCount, memCount)
                 : AppLangResources.Get(AppLangResourceKind.BotSettingsNone);
 
@@ -950,8 +1087,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
 
             ToolsCountSummary = (4 + enabledConns).ToString();
 
-            var skillCount = _bots.Home.CountSkillEntries(bot);
-            SkillsCountSummary = skillCount > 0
+            var skillCount = IsLocal ? _bots.Home.CountSkillEntries(bot) : _remoteRow!.Message.SkillCount.GetValueOrDefault();
+            SkillsCountSummary = !IsLocal && _remoteRow?.Message.SkillCount is null ? "—" : skillCount > 0
                 ? skillCount.ToString()
                 : AppLangResources.Get(AppLangResourceKind.BotSettingsNone);
         }
@@ -962,7 +1099,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
 
         TriggerModelDiscovery(bot);
 
-        var soul = _bots.Home.ReadSoulSummary(bot);
+        var remote = _remoteRow;
+        var soul = remote is null ? _bots.Home.ReadSoulSummary(bot) : remote.Message.SoulSummary ?? "";
         SoulSummary = soul;
         HasSoul = !string.IsNullOrWhiteSpace(soul);
 
@@ -972,14 +1110,18 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         {
             WorkItems.Add(new BotWorkItemCardViewModel(
                 item,
-                resolve: (id, opt) => _bots.ResolveWorkItem(bot.Id, id, opt),
-                openChat: chatId => _bots.OpenChat(bot.Id, chatId)));
+                resolve: (id, opt) =>
+                {
+                    if (remote is null) _bots.ResolveWorkItem(bot.Id, id, opt);
+                    else _ = _shared!.RunPanelActionAsync(remote, (client, ct) => client.ResolveBotItemAsync(bot.Id, id, opt, ct));
+                },
+                openChat: chatId => OpenRowChat(bot.Id, chatId, remote)));
         }
         HasWorkItems = WorkItems.Count > 0;
 
         // Memory preview
         MemoryLines.Clear();
-        foreach (var line in _bots.Home.ReadMemoryLines(bot))
+        foreach (var line in IsLocal ? _bots.Home.ReadMemoryLines(bot) : Array.Empty<string>())
         {
             MemoryLines.Add(line);
         }
@@ -993,9 +1135,13 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             var item = new BotConnectorItemViewModel(
                 bot.Id,
                 conn,
-                _bots,
-                setEnabled: (id, enabled) => _bots.SetConnectorEnabled(bot.Id, id, enabled),
-                remove: id => _bots.RemoveConnector(bot.Id, id));
+                remote is null ? _bots : null,
+                setEnabled: (id, enabled) =>
+                {
+                    if (remote is null) _bots.SetConnectorEnabled(bot.Id, id, enabled);
+                    else _ = _shared!.RunPanelActionAsync(remote, (client, ct) => client.ToggleBotConnectorAsync(bot.Id, id, enabled, ct));
+                },
+                remove: id => { if (remote is null) _bots.RemoveConnector(bot.Id, id); });
             if (editingIds.Contains(conn.Id))
             {
                 item.IsEditing = true;
@@ -1007,11 +1153,9 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         RefreshScheduledTasks();
 
         // Home files tree
-        if (!string.Equals(_loadedFilesRoot, BotHomePath, StringComparison.Ordinal))
+        if (_loadedFilesHost != remote?.HostId || !string.Equals(_loadedFilesRoot, BotHomePath, StringComparison.Ordinal))
         {
-            _loadedFilesRoot = BotHomePath;
-            Files.Load(BotHomePath);
-            Search.SetRoot(BotHomePath);
+            LoadHomeTree();
         }
 
         RefreshStatusAndChats();
@@ -1019,12 +1163,12 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
 
     private void RefreshStatusAndChats()
     {
-        var bot = _bots.CurrentBot;
+        var bot = CurrentBot;
         if (bot is null) return;
 
         var working = bot.Items.Any(i => i.Status == BotWorkItemStatus.Working)
             || bot.Chats.Where(c => c.Kind != BotChatKind.GroupMember)
-                .Any(c => c.Status == BotChatStatus.Working || (_activity is not null && _activity.Of(c.Id) == ItemActivity.Working));
+                .Any(c => c.Status == BotChatStatus.Working || (Activity is not null && Activity.Of(c.Id) == ItemActivity.Working));
         IsBotWorking = working;
         BotStatusText = bot.IsPaused
             ? AppLangResources.Get(AppLangResourceKind.BotStatusPaused)
@@ -1046,7 +1190,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
 
         NeedsCount = bot.Items.Count(i => i.Status == BotWorkItemStatus.NeedsYou)
             + bot.Chats.Where(c => c.Kind != BotChatKind.GroupMember)
-                .Count(c => c.Status == BotChatStatus.NeedsYou || (_activity is not null && _activity.Of(c.Id) == ItemActivity.Waiting));
+                .Count(c => c.Status == BotChatStatus.NeedsYou || (Activity is not null && Activity.Of(c.Id) == ItemActivity.Waiting));
 
         RebuildChats();
     }
@@ -1054,7 +1198,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     private void RebuildChats()
     {
         FilteredChats.Clear();
-        var bot = _bots.CurrentBot;
+        var bot = CurrentBot;
         if (bot is null)
         {
             HasNoFilteredChats = true;
@@ -1062,7 +1206,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         }
 
         var query = ChatSearchQuery.Trim();
-        var activeChatId = _bots.CurrentChat?.Id;
+        var remote = _remoteRow;
+        var activeChatId = remote is null ? _bots.CurrentChat?.Id : _shared!.SelectedChat?.Id;
         var ordered = bot.Chats
             .Where(c => c.Kind != BotChatKind.GroupMember)
             .OrderByDescending(c => c.IsOpen)
@@ -1075,9 +1220,9 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         foreach (var chat in ordered)
         {
             var chatWorking = chat.Status == BotChatStatus.Working
-                || (_activity is not null && _activity.Of(chat.Id) == ItemActivity.Working);
+                || (Activity is not null && Activity.Of(chat.Id) == ItemActivity.Working);
             var chatNeeds = chat.Status == BotChatStatus.NeedsYou
-                || (_activity is not null && _activity.Of(chat.Id) == ItemActivity.Waiting);
+                || (Activity is not null && Activity.Of(chat.Id) == ItemActivity.Waiting);
 
             FilteredChats.Add(new BotChatRowViewModel(
                 bot,
@@ -1085,10 +1230,19 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
                 isSelected: chat.Id == activeChatId,
                 isWorking: chatWorking,
                 needsInput: chatNeeds,
-                open: row => _bots.OpenChat(row.BotId, row.ChatId),
-                rename: RenameChatAsync,
-                close: row => _bots.CloseChat(row.BotId, row.ChatId),
-                delete: row => _bots.DeleteChat(row.BotId, row.ChatId)));
+                open: row => OpenRowChat(row.BotId, row.ChatId, remote),
+                rename: row => remote is null ? RenameChatAsync(row)
+                    : RemoteChat(remote, row.ChatId)?.RenameCommand.ExecuteAsync(null) ?? Task.CompletedTask,
+                close: row =>
+                {
+                    if (remote is null) _bots.CloseChat(row.BotId, row.ChatId);
+                    else RemoteChat(remote, row.ChatId)?.CloseChatCommand.Execute(null);
+                },
+                delete: row =>
+                {
+                    if (remote is null) _bots.DeleteChat(row.BotId, row.ChatId);
+                    else RemoteChat(remote, row.ChatId)?.DeleteChatCommand.Execute(null);
+                }));
         }
 
         HasNoFilteredChats = FilteredChats.Count == 0;
@@ -1098,8 +1252,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     private void RefreshScheduledTasks()
     {
         ScheduledTasks.Clear();
-        var bot = _bots.CurrentBot;
-        if (bot is not null && _scheduler is not null)
+        var bot = CurrentBot;
+        if (IsLocal && bot is not null && _scheduler is not null)
         {
             var now = DateTimeOffset.Now;
             var custom = bot.Schedules
@@ -1120,10 +1274,47 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         HasScheduledTasks = ScheduledTasks.Count > 0;
     }
 
+    private SharedBotChatRowViewModel? RemoteChat(SharedBotRowViewModel owner, string chatId) =>
+        _remoteRow?.Key == owner.Key ? _remoteRow.Chats.FirstOrDefault(c => c.Id == chatId) : null;
+
+    private void OpenRowChat(string botId, string chatId, SharedBotRowViewModel? owner)
+    {
+        if (owner is null) _bots.OpenChat(botId, chatId);
+        else RemoteChat(owner, chatId)?.OpenCommand.Execute(null);
+    }
+
+    private void LoadHomeTree()
+    {
+        _remoteFilesWatch?.Dispose();
+        _remoteFilesWatch = null;
+        _loadedFilesRoot = BotHomePath;
+        _loadedFilesHost = _remoteRow?.HostId;
+        if (_remoteRow is null)
+        {
+            Files.Load(BotHomePath);
+            Search.SetRoot(BotHomePath);
+            return;
+        }
+        Search.SetRoot(null);
+        if (_hostFiles is null || string.IsNullOrEmpty(BotHomePath))
+        {
+            Files.Load(null);
+            return;
+        }
+        var tree = _hostFiles.TreeOfHost(_remoteRow.HostId);
+        var owner = _remoteRow.Key;
+        _remoteFilesWatch = tree.Watch(BotHomePath, path => UiContext.Run(() =>
+        {
+            if (_remoteRow?.Key == owner) Files.RefreshDirectory(path);
+        }));
+        Files.Load(BotHomePath, tree);
+    }
+
     private void OpenBotFile(string path)
     {
-        if (_bots.CurrentBot is not { } bot) return;
-        _bots.OpenFile(bot.Id, path);
+        if (CurrentBot is not { } bot) return;
+        if (_remoteRow is { } row) _ = _shared!.OpenPanelFileAsync(row, path);
+        else _bots.OpenFile(bot.Id, path);
     }
 
     private async Task RenameChatAsync(BotChatRowViewModel row)
@@ -1142,7 +1333,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     [RelayCommand]
     private void OpenSettings()
     {
-        if (_bots.CurrentBot is { } bot)
+        if (CurrentBot is { } bot)
         {
             _hydrating = true;
             try
@@ -1164,7 +1355,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
 
     public void OpenSettingsFor(string botId)
     {
-        if (_bots.CurrentBot?.Id != botId)
+        if (CurrentBot?.Id != botId)
         {
             _bots.SelectBot(botId);
         }
@@ -1181,7 +1372,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     [RelayCommand]
     private async Task EditAvatarAsync()
     {
-        if (_bots.CurrentBot is not { } bot) return;
+        if (!IsLocal) return;
+        if (CurrentBot is not { } bot) return;
         var choice = await _dialogs.AskBotAvatarAsync(bot);
         if (choice is null) return;
         var previousImage = bot.Image;
@@ -1195,14 +1387,16 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     [RelayCommand]
     private async Task OpenShareAsync()
     {
-        if (_bots.CurrentBot is not { } bot) return;
+        if (!IsLocal) return;
+        if (CurrentBot is not { } bot) return;
         await _dialogs.ShowBotShareAsync(bot, _bots);
     }
 
     [RelayCommand]
     private void CycleAgent()
     {
-        if (_bots.CurrentBot is not { } bot || _catalog.Definitions.Count == 0) return;
+        if (!IsLocal) return;
+        if (CurrentBot is not { } bot || _catalog.Definitions.Count == 0) return;
         var list = AvailableAgentsForCycle();
         if (list.Count == 0) return;
         var idx = -1;
@@ -1216,7 +1410,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         }
         var next = list[(idx + 1) % list.Count];
         if (string.Equals(bot.AgentId, next.Id, StringComparison.OrdinalIgnoreCase)) return;
-        _bots.UpdateBotSettings(bot.Id, b =>
+        UpdateSettings(bot, b =>
         {
             b.AgentId = next.Id;
             b.Model = null;
@@ -1245,19 +1439,19 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     [RelayCommand]
     private void CyclePermissionMode()
     {
-        if (_bots.CurrentBot is not { } bot) return;
+        if (CurrentBot is not { } bot) return;
         var idx = Array.IndexOf(PermissionModes, bot.PermissionMode);
         var next = PermissionModes[(idx + 1 + PermissionModes.Length) % PermissionModes.Length];
-        _bots.UpdateBotSettings(bot.Id, b => b.PermissionMode = next);
+        UpdateSettings(bot, b => b.PermissionMode = next);
     }
 
     [RelayCommand]
     private void CycleWhoCanAsk()
     {
-        if (_bots.CurrentBot is not { } bot) return;
+        if (CurrentBot is not { } bot) return;
         var idx = Array.IndexOf(WhoCanAskModes, bot.WhoCanAsk);
         var next = WhoCanAskModes[(idx + 1 + WhoCanAskModes.Length) % WhoCanAskModes.Length];
-        _bots.UpdateBotSettings(bot.Id, b => b.WhoCanAsk = next);
+        UpdateSettings(bot, b => b.WhoCanAsk = next);
     }
 
     [RelayCommand]
@@ -1270,7 +1464,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     [RelayCommand]
     private void RevealSkillsFolder()
     {
-        if (_bots.CurrentBot is not { } bot) return;
+        if (!IsLocal) return;
+        if (CurrentBot is not { } bot) return;
         _bots.Home.EnsureHome(bot);
         _fileOpener.Reveal(_bots.Home.GetSkillsDirectory(bot));
     }
@@ -1278,7 +1473,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     [RelayCommand]
     private async Task RenameBotAsync()
     {
-        if (_bots.CurrentBot is not { } bot) return;
+        if (CurrentBot is not { } bot) return;
+        var remote = _remoteRow;
         var name = await _dialogs.AskNameAsync(
             AppLangResources.Get(AppLangResourceKind.BotRenameTitle),
             AppLangResources.Get(AppLangResourceKind.BotDialogNameLabel),
@@ -1286,14 +1482,16 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             AppLangResources.Get(AppLangResourceKind.Save));
         if (!string.IsNullOrWhiteSpace(name))
         {
-            _bots.RenameBot(bot.Id, name);
+            if (remote is null) _bots.RenameBot(bot.Id, name);
+            else await _shared!.ApplyPanelSettingsAsync(remote, b => b.Name = name);
         }
     }
 
     [RelayCommand]
     private async Task DeleteBotAsync()
     {
-        if (_bots.CurrentBot is not { } bot) return;
+        if (CurrentBot is not { } bot) return;
+        var remote = _remoteRow;
         var ok = await _dialogs.ConfirmAsync(
             AppLangResources.Format(AppLangResourceKind.BotDeleteConfirmTitle, bot.Name),
             AppLangResources.Get(AppLangResourceKind.BotDeleteConfirmBody),
@@ -1302,14 +1500,20 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         if (ok)
         {
             IsSettingsOpen = false;
-            _bots.DeleteBot(bot.Id);
+            if (remote is null) _bots.DeleteBot(bot.Id);
+            else await _shared!.RunPanelActionAsync(remote, (client, ct) => client.DeleteBotAsync(bot.Id, ct));
         }
     }
 
     [RelayCommand]
     private void EditSoul()
     {
-        if (_bots.CurrentBot is not { } bot) return;
+        if (CurrentBot is not { } bot) return;
+        if (_remoteRow is { } row)
+        {
+            _ = _shared!.OpenPanelFileAsync(row, SharedBotsViewModel.HomeFile(row.Message.HomePath, "SOUL.md"));
+            return;
+        }
         _bots.Home.EnsureHome(bot);
         _bots.OpenFile(bot.Id, _bots.Home.GetSoulPath(bot));
     }
@@ -1317,7 +1521,12 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     [RelayCommand]
     private void EditMemory()
     {
-        if (_bots.CurrentBot is not { } bot) return;
+        if (CurrentBot is not { } bot) return;
+        if (_remoteRow is { } row)
+        {
+            _ = _shared!.OpenPanelFileAsync(row, SharedBotsViewModel.HomeFile(row.Message.HomePath, "MEMORY.md"));
+            return;
+        }
         _bots.Home.EnsureHome(bot);
         _bots.OpenFile(bot.Id, _bots.Home.GetMemoryPath(bot));
     }
@@ -1325,14 +1534,15 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     [RelayCommand]
     private void TogglePause()
     {
-        if (_bots.CurrentBot is not { } bot) return;
-        _bots.SetBotPaused(bot.Id, !bot.IsPaused);
+        if (CurrentBot is not { } bot) return;
+        SetPaused(bot, !bot.IsPaused);
     }
 
     [RelayCommand]
     private void RevealHomeFolder()
     {
-        if (_bots.CurrentBot is not { } bot) return;
+        if (!IsLocal) return;
+        if (CurrentBot is not { } bot) return;
         var path = _bots.Home.EnsureHome(bot);
         _fileOpener.Reveal(path);
     }
@@ -1340,14 +1550,16 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     [RelayCommand]
     private void NewChat()
     {
-        if (_bots.CurrentBot is not { } bot) return;
-        _bots.CreateChat(bot.Id);
+        if (CurrentBot is not { } bot) return;
+        if (IsLocal) _bots.CreateChat(bot.Id);
+        else _shared!.NewChatCommand.Execute(null);
     }
 
     [RelayCommand]
     private async Task OpenConnectorCatalogAsync()
     {
-        if (_bots.CurrentBot is not { } bot) return;
+        if (!IsLocal) return;
+        if (CurrentBot is not { } bot) return;
         await _dialogs.ShowConnectorCatalogAsync(bot, _bots);
     }
 
@@ -1355,7 +1567,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     private void RefreshFiles()
     {
         if (string.IsNullOrWhiteSpace(BotHomePath)) return;
-        Files.Load(BotHomePath);
+        LoadHomeTree();
     }
 
     private static string ComputeNextLookAroundTime(int intervalHours)

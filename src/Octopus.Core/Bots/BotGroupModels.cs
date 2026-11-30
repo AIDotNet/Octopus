@@ -16,10 +16,13 @@ public sealed class BotGroupReplyMode
     public BotGroupReplyMode Clone() => new() { Kind = Kind, BotId = BotId };
 }
 
-/// <summary>One local bot participating in a group room or thread. Rejoining gets a fresh <see cref="ChatId"/>.</summary>
+/// <summary>One Bot participating in a group room or thread. Rejoining gets a fresh <see cref="ChatId"/>.</summary>
 public sealed class BotGroupMember
 {
+    /// <summary>Owner-local Bot id, or a host-qualified <see cref="BotGroupMemberIdentity"/> key.</summary>
     public string BotId { get; set; } = "";
+    /// <summary>Source and display snapshot for cross-host members; absent in legacy owner-local groups.</summary>
+    public BotGroupMemberReference? Source { get; set; }
     /// <summary>Dedicated <see cref="BotChat.Id"/> (<see cref="BotChatKind.GroupMember"/>) for this room.</summary>
     public string ChatId { get; set; } = "";
     /// <summary>Stop watermark: queued turns and mention handoffs whose root sequence is &lt;= this value are aborted.</summary>
@@ -94,6 +97,7 @@ public sealed class BotGroupTurn
 {
     public string OperationId { get; set; } = Guid.NewGuid().ToString("N");
     public string BotId { get; set; } = "";
+    public BotGroupMemberReference? Source { get; set; }
     public string BotName { get; set; } = "";
     public string BotColor { get; set; } = "#5b5bd6";
     public string? BotIcon { get; set; }

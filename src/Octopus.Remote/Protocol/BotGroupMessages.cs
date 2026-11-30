@@ -21,8 +21,18 @@ public sealed class BotGroupMessageDto
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
+public sealed class BotGroupCandidateListMessage
+{
+    public List<BotGroupMemberDto> Members { get; set; } = [];
+}
+
 public sealed class BotGroupMemberDto
 {
+    public string? SourceHostId { get; set; }
+    public string? SourceBotId { get; set; }
+    public string? SourceChatId { get; set; }
+    public string? HostName { get; set; }
+    public string? BotIcon { get; set; }
     public string BotId { get; set; } = "";
     public string ChatId { get; set; } = "";
     public string BotName { get; set; } = "";

@@ -114,7 +114,7 @@
                         <bots:BotRightPanelView x:Name="BotRightPanel" DataContext="{Binding BotRightPanel}" />
                     </Panel>
                     <Panel IsVisible="{Binding ShowGroupRightPanel}">
-                        <botGroups:BotGroupRightPanelView x:Name="BotGroupRightPanel" DataContext="{Binding BotGroupRightPanel}" />
+                        <botGroups:BotGroupRightPanelView x:Name="BotGroupRightPanel" DataContext="{Binding ActiveGroupRightPanel}" />
                     </Panel>
                 </Grid>
             </Border>

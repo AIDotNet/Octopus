@@ -79,6 +79,7 @@ public sealed partial class BotGroupTreeNodeViewModel : ObservableObject
     {
         GroupId = group.Id;
         Name = group.Name;
+        SortAt = group.Latest?.At ?? group.CreatedAt;
         PreviewText = previewText;
         HasPreview = !string.IsNullOrWhiteSpace(previewText);
         MemberCountText = AppLangResources.Format(AppLangResourceKind.BotGroupMemberCount, group.Members.Count);
@@ -103,6 +104,7 @@ public sealed partial class BotGroupTreeNodeViewModel : ObservableObject
     }
 
     public string GroupId { get; }
+    public DateTimeOffset SortAt { get; }
     public string Name { get; }
     public string PreviewText { get; }
     public bool HasPreview { get; }

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Octopus.Core.Agents;
@@ -11,12 +12,6 @@ public sealed partial class ModelDiscovery : IModelDiscovery
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan DynamicCacheTtl = TimeSpan.FromSeconds(30);
-
-    private static readonly string[] FingerprintEnvVars =
-    [
-        "CODEX_HOME", "OPENAI_BASE_URL", "OPENAI_API_KEY", "CODEX_API_KEY",
-        "CLAUDE_CONFIG_DIR", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL",
-    ];
 
     private sealed record CacheEntry(IReadOnlyList<AgentOption> Options, DateTimeOffset CachedAt);
 
@@ -52,8 +47,8 @@ public sealed partial class ModelDiscovery : IModelDiscovery
             return [];
         }
         var kind = string.IsNullOrWhiteSpace(discover.Kind) ? "command" : discover.Kind;
-        var isDynamic = !string.Equals(kind, "command", StringComparison.OrdinalIgnoreCase);
-        if (!isDynamic && discover.Args.Count == 0)
+        var isDynamic = !string.Equals(kind, "command", StringComparison.OrdinalIgnoreCase) || definition.Id == "opencode";
+        if (string.Equals(kind, "command", StringComparison.OrdinalIgnoreCase) && discover.Args.Count == 0)
         {
             return [];
         }
@@ -125,6 +120,10 @@ public sealed partial class ModelDiscovery : IModelDiscovery
                 options = await ThirdPartyModelDiscovery.DiscoverAnthropicAsync(
                     merged, _httpClient, cancellationToken).ConfigureAwait(false);
             }
+            else if (string.Equals(kind, "hermes", StringComparison.OrdinalIgnoreCase))
+            {
+                options = await HermesModelDiscovery.DiscoverAsync(merged, _httpClient, cancellationToken, _runner, executable).ConfigureAwait(false);
+            }
             else
             {
                 if (string.IsNullOrWhiteSpace(executable))
@@ -163,18 +162,11 @@ public sealed partial class ModelDiscovery : IModelDiscovery
             return $"{agentId}\0{executable}";
         }
         var sb = new StringBuilder(agentId).Append('\0').Append(executable);
-        foreach (var key in FingerprintEnvVars)
+        foreach (var (key, value) in overrides.OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
-            foreach (var (k, v) in overrides)
-            {
-                if (string.Equals(k, key, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(v))
-                {
-                    sb.Append('\0').Append(key).Append('=').Append(v);
-                    break;
-                }
-            }
+            sb.Append('\0').Append(key).Append('=').Append(value);
         }
-        return sb.ToString();
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
     }
 
     /// <summary>Parses discovery output; exposed for tests.</summary>

@@ -14,6 +14,8 @@ public partial class AgentGuiTabView : UserControl, ITabContent
 {
     private AgentGuiTabViewModel? _model;
     private bool _isAttached;
+    private TextBox ComposerInput => ComposerView.Input;
+    public AgentComposerView ComposerControl => ComposerView;
 
     public AgentGuiTabView()
     {
@@ -21,8 +23,6 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         // Expose the shared timeline DataTemplates on AgentGuiTabView too (zero extra controls; preserves template discovery).
         DataTemplates.AddRange(TimelineView.DataTemplates);
         ComposerInput.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
-        ModelSearchBox.AddHandler(KeyDownEvent, OnModelSearchKeyDown, RoutingStrategies.Tunnel);
-        ModelPickerPopover.PropertyChanged += OnModelPopoverPropertyChanged;
         TimelineView.LinkOpenRequested += OnTimelineLinkOpenRequested;
 
         DragDrop.SetAllowDrop(this, true);
@@ -33,28 +33,6 @@ public partial class AgentGuiTabView : UserControl, ITabContent
     }
 
     private void OnTimelineLinkOpenRequested(object? sender, string path) => _model?.OpenToolFile(path);
-
-    private void OnModelPopoverPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
-    {
-        if (e.Property == TKCode.Arc.Popover.IsOpenProperty && e.GetNewValue<bool>() && ModelSearchBox.IsVisible)
-        {
-            Dispatcher.UIThread.Post(() => ModelSearchBox.Focus(), DispatcherPriority.Input);
-        }
-    }
-
-    private void OnModelSearchKeyDown(object? sender, KeyEventArgs e)
-    {
-        if (_model is null) return;
-        if (e.Key == Key.Enter && _model.Composer.CommitModelSearch())
-        {
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Escape && _model.Composer.IsModelPickerOpen)
-        {
-            _model.Composer.IsModelPickerOpen = false;
-            e.Handled = true;
-        }
-    }
 
     protected override void OnDataContextChanged(EventArgs e)
     {

@@ -41,7 +41,7 @@
         </Style>
     </UserControl.Styles>
 
-    <Grid Background="{arc:ArcDesignTokenResource SurfaceMuted}" RowDefinitions="Auto,Auto,*">
+    <Grid Background="{arc:ArcDesignTokenResource SurfaceMuted}" RowDefinitions="Auto,Auto,Auto,*">
         <!-- Top drag bar aligned with window chrome -->
         <Border x:Name="TopBar" Height="{DynamicResource OctopusTopRowHeight}" Background="Transparent"
                 PointerPressed="OnTopBarPointerPressed" />
@@ -52,14 +52,17 @@
                              SelectedValue="{Binding TabKey, Mode=TwoWay}"
                              Label="{l:AppLangResource BotGroupSectionGroups}" />
 
+        <TextBlock Grid.Row="2" Text="{Binding OperationErrorText}" IsVisible="{Binding HasOperationError}"
+                   Margin="12,6" TextWrapping="Wrap" Foreground="{arc:ArcDesignTokenResource Danger}" />
+
         <!-- No group selected -->
-        <arc:EmptyState Grid.Row="2" IsVisible="{Binding HasNoGroup}" VerticalAlignment="Top" Margin="12,24"
+        <arc:EmptyState Grid.Row="3" IsVisible="{Binding HasNoGroup}" VerticalAlignment="Top" Margin="12,24"
                         Title="{l:AppLangResource BotGroupRightEmptyTitle}"
                         Description="{l:AppLangResource BotGroupRightEmptyDescription}"
                         Icon="{x:Static arc:ArcIcons.Sparkles}" />
 
         <!-- Tab 1: Overview & Members -->
-        <arc:ScrollArea Grid.Row="2" IsVisible="{Binding IsOverviewTab}" OverlayScrollbarMode="Auto" FadeLength="0">
+        <arc:ScrollArea Grid.Row="3" IsVisible="{Binding IsOverviewTab}" IsEnabled="{Binding CanOperate}" OverlayScrollbarMode="Auto" FadeLength="0">
             <StackPanel Margin="12,8,12,20" Spacing="16">
                 <!-- Group Identity Header -->
                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
@@ -188,6 +191,7 @@
                                                 <Ellipse Width="6" Height="6" Fill="{Binding AgentAccent}" VerticalAlignment="Center" />
                                                 <TextBlock Classes="hint" FontSize="11" Text="{Binding AgentName}" TextTrimming="CharacterEllipsis" />
                                             </StackPanel>
+                                            <TextBlock Classes="hint" FontSize="11" Text="{Binding HostName}" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
 
                                         <!-- Jump to bot -->
@@ -234,7 +238,7 @@
         </arc:ScrollArea>
 
         <!-- Tab 2: Aggregated Work Items -->
-        <arc:ScrollArea Grid.Row="2" IsVisible="{Binding IsItemsTab}" OverlayScrollbarMode="Auto" FadeLength="0">
+        <arc:ScrollArea Grid.Row="3" IsVisible="{Binding IsItemsTab}" IsEnabled="{Binding CanOperate}" OverlayScrollbarMode="Auto" FadeLength="0">
             <StackPanel Margin="12,8,12,20" Spacing="10">
                 <StackPanel IsVisible="{Binding HasNoWorkItems}" HorizontalAlignment="Center" Margin="12,36,12,18" Spacing="8" MaxWidth="260">
                     <lucide:LucideIcon Kind="ListChecks" Size="24" Foreground="{arc:ArcDesignTokenResource TextMuted}" HorizontalAlignment="Center" />

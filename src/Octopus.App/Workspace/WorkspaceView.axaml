@@ -4,14 +4,20 @@
              xmlns:l="using:Octopus.App.Localization"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:grp="using:Octopus.App.Bots.Groups"
+             xmlns:sharedBots="using:Octopus.App.Bots.Remote"
              xmlns:vm="using:Octopus.App.Workspace"
              x:Class="Octopus.App.Workspace.WorkspaceView"
              x:DataType="vm:WorkspaceViewModel">
     <Grid Background="{arc:ArcDesignTokenResource Background}">
+        <Panel IsVisible="{Binding IsSharedBotMode}">
+            <Panel IsVisible="{Binding SharedBots.HasSelectedBot}">
+                <sharedBots:SharedBotWorkspaceView DataContext="{Binding SharedBots}" />
+            </Panel>
+        </Panel>
         <ContentControl Content="{Binding CurrentLayout}" IsVisible="{Binding ShowDockLayout}"
                         HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
         <Panel IsVisible="{Binding IsGroupRoomActive}">
-            <grp:BotGroupRoomView DataContext="{Binding GroupRoom}" />
+            <grp:BotGroupRoomView DataContext="{Binding ActiveGroupRoom}" />
         </Panel>
         <Panel IsVisible="{Binding ShowNoProjectEmpty}">
             <vm:NoProjectView DataContext="{Binding EmptyState}" />
@@ -24,13 +30,14 @@
                 <lucide:LucideIcon Kind="Bot" Size="28" Foreground="{arc:ArcDesignTokenResource AccentStrong}"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Border>
-            <TextBlock Classes="body" Margin="0,6,0,0" HorizontalAlignment="Center"
+            <TextBlock Classes="body" Margin="0,6,0,0" HorizontalAlignment="Center" IsVisible="{Binding !SharedBots.HasHosts}"
                        FontSize="{arc:ArcDesignTokenResource TypeLG}" FontWeight="SemiBold"
                        Text="{l:AppLangResource BotEmptyTitle}" />
-            <TextBlock FontSize="{arc:ArcDesignTokenResource TypeSM}" TextWrapping="Wrap"
+            <TextBlock Classes="body" HorizontalAlignment="Center" Text="从左侧选择 Bot 或群聊" IsVisible="{Binding SharedBots.HasHosts}" />
+            <TextBlock FontSize="{arc:ArcDesignTokenResource TypeSM}" TextWrapping="Wrap" IsVisible="{Binding !SharedBots.HasHosts}"
                        TextAlignment="Center" Foreground="{arc:ArcDesignTokenResource TextSecondary}"
                        Text="{l:AppLangResource BotEmptyDescription}" />
-            <arc:Button Margin="0,12,0,0" HorizontalAlignment="Center" Variant="Primary"
+            <arc:Button Margin="0,12,0,0" HorizontalAlignment="Center" Variant="Primary" IsVisible="{Binding !SharedBots.HasHosts}"
                         Command="{Binding NewBotCommand}">
                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <lucide:LucideIcon Kind="Plus" Size="14" VerticalAlignment="Center" />

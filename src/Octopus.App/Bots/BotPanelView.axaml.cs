@@ -1,5 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Input.Platform;
+using Octopus.App.Bots.Remote;
+using Octopus.App.Common;
 
 namespace Octopus.App.Bots;
 
@@ -18,6 +20,14 @@ public partial class BotPanelView : UserControl
         _model?.CopyRequested -= OnCopyRequested;
         _model = DataContext as BotPanelViewModel;
         _model?.CopyRequested += OnCopyRequested;
+        if (_model is { } model)
+        {
+            MenuFactory.Attach(NewGroupButton,
+            [
+                new("在当前主机新建群聊", model.NewGroupCommand),
+                new("在本机新建群聊", model.NewLocalGroupCommand),
+            ]);
+        }
     }
 
     private void OnGroupRowDataContextChanged(object? sender, EventArgs e)
@@ -25,6 +35,10 @@ public partial class BotPanelView : UserControl
         if (sender is Control control && control.DataContext is Groups.BotGroupTreeNodeViewModel node)
         {
             BotContextMenus.AttachGroupMenu(control, node);
+        }
+        else if (sender is Control remote && remote.DataContext is SharedBotGroupRowViewModel group)
+        {
+            BotContextMenus.AttachGroupMenu(remote, group);
         }
     }
 
@@ -42,6 +56,10 @@ public partial class BotPanelView : UserControl
         {
             BotContextMenus.AttachBotMenu(control, node);
         }
+        else if (sender is Control remote && remote.DataContext is SharedBotRowViewModel bot)
+        {
+            BotContextMenus.AttachBotMenu(remote, bot);
+        }
     }
 
     private void OnChatRowDataContextChanged(object? sender, EventArgs e)
@@ -49,6 +67,10 @@ public partial class BotPanelView : UserControl
         if (sender is Control control && control.DataContext is BotChatRowViewModel row)
         {
             BotContextMenus.AttachChatMenu(control, row);
+        }
+        else if (sender is Control remote && remote.DataContext is SharedBotChatRowViewModel chat)
+        {
+            BotContextMenus.AttachChatMenu(remote, chat);
         }
     }
 

@@ -11,11 +11,12 @@ namespace Octopus.App.Bots.Groups;
 /// Full runtime for multi-bot Group Rooms inspired by Orca's <c>bot-group-runtime</c>,
 /// <c>bot-group-delivery</c>, <c>bot-group-mention-handoffs</c>, and <c>bot-group-stop</c>.
 /// </summary>
-public sealed class BotGroupService : IBotGroupService, IDisposable
+public sealed partial class BotGroupService : IBotGroupService, IDisposable
 {
     private readonly IBotGroupStore _store;
     private readonly IBotService _bots;
     private readonly Func<ITabContentRegistry?> _tabs;
+    private readonly IBotGroupRemoteRuntime? _remote;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _groupLocks = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _inFlightDeliveries = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _streamingPreviews = new(StringComparer.Ordinal);
@@ -24,15 +25,18 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
     private readonly ConcurrentDictionary<string, AgentGuiTabViewModel> _wiredTabs = new(StringComparer.Ordinal);
     private readonly object _wireGate = new();
     private bool _loaded;
+    private bool _disposed;
 
     public BotGroupService(
         IBotGroupStore store,
         IBotService bots,
-        Func<ITabContentRegistry?> tabs)
+        Func<ITabContentRegistry?> tabs,
+        IBotGroupRemoteRuntime? remote = null)
     {
         _store = store;
         _bots = bots;
         _tabs = tabs;
+        _remote = remote;
         _bots.Changed += OnBotsChanged;
     }
 
@@ -97,8 +101,10 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
             .Take(BotGroupDefinition.MaxMembers)
             .ToList();
 
+        var references = BuildReferences(request.Members);
+        if (request.Members is not null && distinctIds.Count == 0) distinctIds = references.Keys.Take(BotGroupDefinition.MaxMembers).ToList();
         var resolvedBots = distinctIds
-            .Select(id => _bots.Bots.FirstOrDefault(b => b.Id == id))
+            .Select(id => ResolveRequestedBot(id, references))
             .Where(b => b is not null)
             .Cast<BotDefinition>()
             .ToList();
@@ -109,13 +115,10 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         }
 
         var groupId = Guid.NewGuid().ToString("N");
-        var hostKey = resolvedBots[0].HostDeviceKey;
         var members = new List<BotGroupMember>(resolvedBots.Count);
         foreach (var bot in resolvedBots)
         {
-            var chat = _bots.CreateGroupMemberChat(bot.Id, groupId, threadId: null, title: $"{name} (Group)")
-                ?? throw new InvalidOperationException($"Could not create group room session for bot '{bot.Name}'.");
-            members.Add(new BotGroupMember { BotId = bot.Id, ChatId = chat.Id });
+            members.Add(CreateMember(bot.Id, references.GetValueOrDefault(bot.Id), groupId, null, $"{name} (Group)"));
         }
 
         var replyMode = NormalizeReplyMode(request.ReplyMode, members);
@@ -123,7 +126,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         {
             Id = groupId,
             Name = name,
-            HostDeviceKey = hostKey,
+            HostDeviceKey = "local",
             Revision = 1,
             ReplyMode = replyMode,
             MaxHops = Math.Clamp(request.MaxHops <= 0 ? BotGroupDefinition.DefaultMaxHops : request.MaxHops, 1, 30),
@@ -154,15 +157,16 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
                 throw new InvalidOperationException("Group was modified concurrently; please retry.");
             }
 
+            var references = BuildReferences(request.Members, existing.Members);
             List<string>? targetBotIds = null;
-            if (request.BotIds is not null)
+            if (request.BotIds is not null || request.Members is not null)
             {
-                targetBotIds = request.BotIds
+                targetBotIds = (request.BotIds ?? request.Members!.Select(m => m.MemberId).ToArray())
                     .Where(id => !string.IsNullOrWhiteSpace(id))
                     .Select(id => id.Trim())
                     .Distinct(StringComparer.Ordinal)
                     .Take(BotGroupDefinition.MaxMembers)
-                    .Where(id => _bots.Bots.Any(b => b.Id == id))
+                    .Where(id => ResolveRequestedBot(id, references) is not null)
                     .ToList();
                 if (targetBotIds.Count == 0)
                 {
@@ -180,11 +184,11 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
 
                 if (targetBotIds is not null)
                 {
-                    SyncRoomMembers(target.Id, null, newName, target.Members, target.FormerChatIds, targetBotIds);
+                    SyncRoomMembers(target.Id, null, newName, target.Members, target.FormerChatIds, targetBotIds, references);
                     foreach (var thread in target.Threads)
                     {
                         var threadLabel = string.IsNullOrWhiteSpace(thread.Title) ? newName : $"{newName} · {thread.Title}";
-                        SyncRoomMembers(target.Id, thread.Id, threadLabel, thread.Members, thread.FormerChatIds, targetBotIds);
+                        SyncRoomMembers(target.Id, thread.Id, threadLabel, thread.Members, thread.FormerChatIds, targetBotIds, references);
                     }
                 }
 
@@ -258,9 +262,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
             var members = new List<BotGroupMember>(group.Members.Count);
             foreach (var m in group.Members)
             {
-                var chat = _bots.CreateGroupMemberChat(m.BotId, group.Id, threadId, $"{group.Name} · Thread");
-                if (chat is null) continue;
-                members.Add(new BotGroupMember { BotId = m.BotId, ChatId = chat.Id });
+                members.Add(CreateMember(m.BotId, m.Source, group.Id, threadId, $"{group.Name} · Thread"));
             }
 
             var thread = new BotGroupThread
@@ -748,7 +750,14 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
 
     public void OpenMemberSessionInspector(string botId, string chatId)
     {
-        _bots.OpenChat(botId, chatId);
+        if (BotGroupMemberIdentity.TryParse(botId, out var hostId, out var sourceBotId))
+        {
+            _remote?.OpenInspector(hostId, sourceBotId, chatId);
+        }
+        else
+        {
+            _bots.OpenChat(botId, chatId);
+        }
     }
 
     /// <summary>
@@ -867,7 +876,8 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
                 return;
             }
 
-            var bot = _bots.Bots.FirstOrDefault(b => b.Id == turn.BotId);
+            var member = roomMembers.First(m => m.BotId == turn.BotId && m.ChatId == turn.ChatId);
+            var bot = ResolveMemberBot(member);
             if (bot is null || bot.IsPaused)
             {
                 MarkTurnFailedOrStopped(groupId, messageId, operationId, stopped: false, "Bot is paused or unavailable.");
@@ -891,7 +901,11 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
             MarkTurnRunning(groupId, messageId, operationId);
 
             bool delivered;
-            if (DeliverOverride is { } over)
+            if (member.Source is { HostId.Length: > 0 } source)
+            {
+                delivered = await DeliverRemoteTurnAsync(group, message, turn, bot, source, promptEnvelope, cancellationToken).ConfigureAwait(false);
+            }
+            else if (DeliverOverride is { } over)
             {
                 delivered = await over(bot, turn.ChatId, operationId, promptEnvelope).ConfigureAwait(false);
             }
@@ -900,7 +914,11 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
                 delivered = await DeliverToLiveAgentTabAsync(groupId, threadId, bot, turn.ChatId, operationId, promptEnvelope, cancellationToken).ConfigureAwait(false);
             }
 
-            if (!delivered)
+            if (member.Source is { HostId.Length: > 0 } remoteSource && turn.Status == BotGroupTurnStatus.Stopped && _remote is not null)
+            {
+                await _remote.StopAsync(remoteSource.HostId, remoteSource.BotId, turn.ChatId, $"bot-group:{groupId}:{threadId ?? "main"}", CancellationToken.None).ConfigureAwait(false);
+            }
+            else if (!delivered)
             {
                 _activeOperations.TryRemove(operationId, out _);
                 MarkTurnFailedOrStopped(groupId, messageId, operationId, stopped: false, "The bot session did not accept the prompt.");
@@ -920,34 +938,48 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         }
     }
 
-    private async Task<bool> DeliverToLiveAgentTabAsync(
+    private Task<bool> DeliverToLiveAgentTabAsync(
         string groupId,
         string? threadId,
         BotDefinition bot,
         string chatId,
         string operationId,
         string promptEnvelope,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) => OnLocalUiAsync(() =>
     {
-        var item = _bots.GetGroupMemberBackingItem(bot.Id, chatId);
-        if (item is null) return false;
-        var backing = _bots.GetBackingProject(bot);
+        cancellationToken.ThrowIfCancellationRequested();
+        // Remote completions and resumed deliveries arrive on worker threads. Stop may have run while this
+        // invocation waited in the UI queue, so check the current watermark before touching or starting a tab.
+        var currentGroup = FindGroup(groupId);
+        var message = _store.ReadRoom(groupId).Messages.FirstOrDefault(m => m.Turns.Any(t => t.OperationId == operationId));
+        var turn = message?.Turns.FirstOrDefault(t => t.OperationId == operationId);
+        var currentBot = _bots.Bots.FirstOrDefault(b => b.Id == bot.Id);
+        if (_disposed || currentGroup is null || message is null || turn is null || currentBot is null || currentBot.IsPaused
+            || !_activeOperations.ContainsKey(operationId) || turn.Status is BotGroupTurnStatus.Stopped or BotGroupTurnStatus.Failed or BotGroupTurnStatus.Completed
+            || !IsTurnActive(currentGroup.GetRoomMembers(threadId), message, turn, out _))
+        {
+            return Task.FromResult(false);
+        }
+
+        var item = _bots.GetGroupMemberBackingItem(currentBot.Id, chatId);
+        if (item is null) return Task.FromResult(false);
+        var backing = _bots.GetBackingProject(currentBot);
         var registry = _tabs();
-        if (registry is null) return false;
+        if (registry is null) return Task.FromResult(false);
 
         var control = registry.GetOrCreate(backing, item);
         if (control?.DataContext is not ICollabSessionBridge bridge)
         {
-            return false;
+            return Task.FromResult(false);
         }
         if (control.DataContext is AgentGuiTabViewModel guiVm)
         {
-            WireAgentTab(groupId, threadId, bot, chatId, guiVm);
+            WireAgentTab(groupId, threadId, currentBot, chatId, guiVm);
         }
 
         var roomKey = $"bot-group:{groupId}:{threadId ?? "main"}";
-        return await bridge.DeliverCollabPromptAsync(promptEnvelope, threadId: roomKey, taskId: operationId, cancellationToken).ConfigureAwait(false);
-    }
+        return bridge.DeliverCollabPromptAsync(promptEnvelope, threadId: roomKey, taskId: operationId, cancellationToken);
+    });
 
     private void WireAgentTab(string groupId, string? threadId, BotDefinition bot, string chatId, AgentGuiTabViewModel vm)
     {
@@ -1064,7 +1096,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
             var namedMembers = ResolveNamedMembers(roomMembers);
             var mentioned = BotGroupMentionParser.ExtractReplyMentions(fullReply, namedMembers, sourceTurn.BotId)
                 .Where(m => IsMemberActiveForRoot(roomMembers, m.BotId, rootSeq))
-                .Where(m => _bots.Bots.Any(b => b.Id == m.BotId && !b.IsPaused))
+                .Where(m => roomMembers.FirstOrDefault(member => member.BotId == m.BotId) is { } member && ResolveMemberBot(member) is { IsPaused: false })
                 .ToList();
 
             var targetIds = mentioned.Select(m => m.BotId).ToList();
@@ -1231,20 +1263,30 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
             }
         });
 
+        List<Exception>? stopErrors = null;
         foreach (var member in affectedMembers)
         {
+            if (member.Source is { HostId.Length: > 0 } source)
+            {
+                try
+                {
+                    if (_remote is not null) await _remote.StopAsync(source.HostId, source.BotId, member.ChatId, roomKey, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is not OutOfMemoryException)
+                {
+                    (stopErrors ??= []).Add(e);
+                }
+                finally { ClearRemoteApprovals(group.Id, member.BotId, member.ChatId); }
+                continue;
+            }
             if (StopOverride is { } stopOver)
             {
                 await stopOver(member.BotId, member.ChatId).ConfigureAwait(false);
                 continue;
             }
-            var control = _tabs()?.Find(member.ChatId);
-            if (control is Avalonia.Controls.Control avaloniaControl && avaloniaControl.DataContext is ICollabSessionBridge bridge)
-            {
-                bridge.CancelQueuedCollabPrompts(threadId: roomKey);
-                await bridge.CancelActiveTurnAsync().ConfigureAwait(false);
-            }
+            await StopLocalMemberAsync(member.ChatId, roomKey).ConfigureAwait(false);
         }
+        if (stopErrors is not null) throw new AggregateException("Some remote group members could not confirm stopping.", stopErrors);
     }
 
     private List<BotGroupTurn> ReserveTurns(
@@ -1258,7 +1300,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         foreach (var botId in targetBotIds)
         {
             var member = roomMembers.FirstOrDefault(m => string.Equals(m.BotId, botId, StringComparison.Ordinal));
-            var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
+            var bot = member is null ? null : ResolveMemberBot(member);
             if (member is null || bot is null) continue;
 
             var opId = Guid.NewGuid().ToString("N");
@@ -1267,6 +1309,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
             {
                 OperationId = opId,
                 BotId = bot.Id,
+                Source = member.Source?.Clone(),
                 BotName = bot.Name,
                 BotColor = bot.Color,
                 BotIcon = bot.Icon,
@@ -1285,7 +1328,8 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         string roomLabel,
         List<BotGroupMember> members,
         List<string> formerChatIds,
-        List<string> desiredBotIds)
+        List<string> desiredBotIds,
+        IReadOnlyDictionary<string, BotGroupMemberReference> references)
     {
         var desiredSet = desiredBotIds.ToHashSet(StringComparer.Ordinal);
         for (var i = members.Count - 1; i >= 0; i--)
@@ -1301,12 +1345,12 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         }
         foreach (var botId in desiredBotIds)
         {
-            if (members.Any(m => string.Equals(m.BotId, botId, StringComparison.Ordinal))) continue;
-            var chat = _bots.CreateGroupMemberChat(botId, groupId, threadId, $"{roomLabel} (Group)");
-            if (chat is not null)
+            if (members.FirstOrDefault(m => string.Equals(m.BotId, botId, StringComparison.Ordinal)) is { } retained)
             {
-                members.Add(new BotGroupMember { BotId = botId, ChatId = chat.Id });
+                if (references.TryGetValue(botId, out var snapshot)) retained.Source = snapshot.Clone();
+                continue;
             }
+            members.Add(CreateMember(botId, references.GetValueOrDefault(botId), groupId, threadId, $"{roomLabel} (Group)"));
         }
     }
 
@@ -1365,7 +1409,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         var list = new List<BotGroupNamedMember>(members.Count);
         foreach (var m in members)
         {
-            var bot = _bots.Bots.FirstOrDefault(b => b.Id == m.BotId);
+            var bot = ResolveMemberBot(m);
             if (bot is not null)
             {
                 list.Add(new BotGroupNamedMember(bot.Id, bot.Name));
@@ -1390,7 +1434,8 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         BotGroupTurn turn,
         out string reason)
     {
-        var member = roomMembers.FirstOrDefault(m => string.Equals(m.ChatId, turn.ChatId, StringComparison.Ordinal));
+        var member = roomMembers.FirstOrDefault(m => string.Equals(m.BotId, turn.BotId, StringComparison.Ordinal)
+            && string.Equals(m.ChatId, turn.ChatId, StringComparison.Ordinal));
         if (member is null)
         {
             reason = "Bot is no longer a member of this group.";
@@ -1423,6 +1468,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         {
             if (doc.Messages.FirstOrDefault(m => m.Id == messageId)?.Turns.FirstOrDefault(t => t.OperationId == operationId) is { } turn)
             {
+                if (turn.Status == BotGroupTurnStatus.Stopped && !stopped) return;
                 turn.Status = stopped ? BotGroupTurnStatus.Stopped : BotGroupTurnStatus.Failed;
                 turn.Error = error;
                 turn.CompletedAt = DateTimeOffset.UtcNow;
@@ -1494,11 +1540,12 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _bots.Changed -= OnBotsChanged;
-        foreach (var gate in _groupLocks.Values)
-        {
-            gate.Dispose();
-        }
+        _activeOperations.Clear();
+        _approvals.Clear();
+        // A remote cancellation may still be releasing one of these gates. No native wait handle is requested.
         _groupLocks.Clear();
     }
 }

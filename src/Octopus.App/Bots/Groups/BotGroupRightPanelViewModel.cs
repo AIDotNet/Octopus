@@ -7,6 +7,7 @@ using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.Core.Bots;
+using Octopus.App.Bots.Remote;
 using TKCode.Arc;
 using TKCode.Arc.Localization;
 
@@ -25,12 +26,14 @@ public sealed partial class BotGroupRightMemberViewModel(
     string agentName,
     bool canRemove,
     Action<string> jumpToBot,
-    Func<string, Task> removeMember) : ObservableObject
+    Func<string, Task> removeMember,
+    string hostName = "本机") : ObservableObject
 {
     public string BotId { get; } = bot.Id;
     public string Name { get; } = bot.Name;
     public BotGroupAvatarTile Avatar { get; } = avatar;
     public string AgentName { get; } = agentName;
+    public string HostName { get; } = hostName;
     public IBrush AgentAccent { get; } = NewBotDialogViewModel.AgentAccent(bot.AgentId);
     public bool IsPaused { get; } = bot.IsPaused;
     public bool CanRemove { get; } = canRemove;
@@ -90,27 +93,40 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
     private static readonly int[] DefaultHopPresets = [2, 4, 6, 8, 12, 16, 20];
 
     private readonly IBotGroupService _groups;
-    private readonly IBotService _bots;
+    private readonly IBotGroupBotSource _bots;
     private readonly IDialogService _dialogs;
     private readonly IAgentCatalog _catalog;
     private readonly IProjectIconStore? _icons;
     private bool _hydrating;
+    private bool _disposed;
+    private int _optionsVersion;
+    private IReadOnlyList<BotGroupBotOption> _memberOptions = [];
+    private string? _optionsGroupId;
 
     public BotGroupRightPanelViewModel(
         IBotGroupService groups,
         IBotService bots,
         IDialogService dialogs,
         IAgentCatalog catalog,
-        IProjectIconStore? icons = null)
+        IProjectIconStore? icons = null,
+        SharedBotsViewModel? sharedBots = null)
+        : this(groups, new LocalBotGroupBotSource(bots, groups, sharedBots, icons), dialogs, catalog, icons) { }
+
+    internal BotGroupRightPanelViewModel(
+        IBotGroupService groups,
+        IBotGroupBotSource bots,
+        IDialogService dialogs,
+        IAgentCatalog catalog,
+        IProjectIconStore? icons)
     {
         _groups = groups;
         _bots = bots;
         _dialogs = dialogs;
         _catalog = catalog;
-        _icons = icons;
+        _icons = bots as IProjectIconStore ?? icons;
 
-        _groups.Changed += (_, _) => UiContext.Run(Refresh);
-        _bots.Changed += (_, _) => UiContext.Run(Refresh);
+        _groups.Changed += OnGroupsChanged;
+        _bots.Changed += OnBotsChanged;
         ArcLanguage.Changed += OnLanguageChanged;
 
         BuildStaticOptions();
@@ -123,7 +139,16 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
         Refresh();
     });
 
-    public void Dispose() => ArcLanguage.Changed -= OnLanguageChanged;
+    private void OnGroupsChanged(object? sender, BotGroupChangedEventArgs e) => UiContext.Run(() => { Refresh(); _ = RefreshMemberOptionsAsync(); });
+    private void OnBotsChanged(object? sender, BotChangedEventArgs e) => UiContext.Run(() => { Refresh(); _ = RefreshMemberOptionsAsync(); });
+    public void Dispose()
+    {
+        _disposed = true;
+        _optionsVersion++;
+        ArcLanguage.Changed -= OnLanguageChanged;
+        _groups.Changed -= OnGroupsChanged;
+        _bots.Changed -= OnBotsChanged;
+    }
 
     public ObservableCollection<BotGroupAvatarTile> GroupAvatars { get; } = [];
     public ObservableCollection<BotGroupRightMemberViewModel> Members { get; } = [];
@@ -162,6 +187,11 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
     public partial int NeedsCount { get; private set; }
 
     public bool HasNoGroup => !HasGroup;
+    public bool CanOperate => (_groups as IBotGroupConnectionState)?.CanOperate ?? true;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOperationError))]
+    public partial string? OperationErrorText { get; private set; }
+    public bool HasOperationError => !string.IsNullOrWhiteSpace(OperationErrorText);
     public bool IsOverviewTab => HasGroup && Tab == BotGroupRightTab.Overview;
     public bool IsItemsTab => HasGroup && Tab == BotGroupRightTab.Items;
     public bool HasNoWorkItems => !HasWorkItems;
@@ -177,7 +207,7 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
 
     partial void OnSelectedReplyModeKindChanged(string value)
     {
-        if (_hydrating || _groups.CurrentGroup is not { } group)
+        if (_hydrating || value is not ("mentions" or "all" or "bot") || _groups.CurrentGroup is not { } group)
         {
             return;
         }
@@ -193,7 +223,12 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
             },
             _ => new BotGroupReplyMode { Kind = BotGroupReplyModeKind.Mentions },
         };
-        _ = _groups.UpdateGroupAsync(new UpdateBotGroupRequest(group.Id, group.Revision, ReplyMode: mode));
+        if (mode.Kind == group.ReplyMode.Kind && (mode.Kind != BotGroupReplyModeKind.Bot
+            || string.Equals(mode.BotId, group.ReplyMode.BotId, StringComparison.Ordinal)))
+        {
+            return;
+        }
+        _ = RunCommandAsync(() => _groups.UpdateGroupAsync(new UpdateBotGroupRequest(group.Id, group.Revision, ReplyMode: mode)));
     }
 
     partial void OnSelectedDefaultBotIdChanged(string value)
@@ -207,10 +242,10 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
         {
             return;
         }
-        _ = _groups.UpdateGroupAsync(new UpdateBotGroupRequest(
+        _ = RunCommandAsync(() => _groups.UpdateGroupAsync(new UpdateBotGroupRequest(
             group.Id,
             group.Revision,
-            ReplyMode: new BotGroupReplyMode { Kind = BotGroupReplyModeKind.Bot, BotId = value }));
+            ReplyMode: new BotGroupReplyMode { Kind = BotGroupReplyModeKind.Bot, BotId = value })));
     }
 
     partial void OnSelectedMaxHopsKeyChanged(string value)
@@ -223,7 +258,7 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
         {
             return;
         }
-        _ = _groups.UpdateGroupAsync(new UpdateBotGroupRequest(group.Id, group.Revision, MaxHops: Math.Clamp(hops, 1, 30)));
+        _ = RunCommandAsync(() => _groups.UpdateGroupAsync(new UpdateBotGroupRequest(group.Id, group.Revision, MaxHops: Math.Clamp(hops, 1, 30))));
     }
 
     private void BuildStaticOptions()
@@ -254,7 +289,15 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
 
     public void Refresh()
     {
+        OnPropertyChanged(nameof(CanOperate));
+        OperationErrorText = (_groups as IBotGroupConnectionState)?.OperationError;
         var group = _groups.CurrentGroup;
+        if (_optionsGroupId != group?.Id)
+        {
+            _optionsGroupId = group?.Id;
+            _memberOptions = [];
+            _ = RefreshMemberOptionsAsync();
+        }
         if (group is null)
         {
             HasGroup = false;
@@ -275,39 +318,37 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
             GroupName = group.Name;
             MemberCountText = AppLangResources.Format(AppLangResourceKind.BotGroupMemberCount, group.Members.Count);
 
-            var avatars = BotGroupUiHelpers.BuildAvatarCluster(group, _bots, _icons, 4);
-            GroupAvatars.Clear();
-            foreach (var tile in avatars)
-            {
-                GroupAvatars.Add(tile);
-            }
-            HasSingleAvatar = avatars.Count == 1;
-            HasMultiAvatar = avatars.Count > 1;
-            SingleAvatar = avatars.Count > 0 ? avatars[0] : null;
-
             Members.Clear();
             DefaultBotOptions.Clear();
             var memberBots = new List<BotDefinition>(group.Members.Count);
             var canRemove = group.Members.Count > 1;
             foreach (var member in group.Members)
             {
-                var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, member.BotId, StringComparison.Ordinal));
-                if (bot is null)
-                {
-                    continue;
-                }
+                var option = _memberOptions.FirstOrDefault(o => o.Bot.Id == member.BotId);
+                var bot = option?.Bot ?? _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, member.BotId, StringComparison.Ordinal))
+                    ?? (member.Source is { } source ? BotGroupSelectionOptions.FromReference(source)
+                        : new BotDefinition { Id = member.BotId, Name = member.BotId, Color = "#9CA3AF" });
                 memberBots.Add(bot);
-                var avatar = BotGroupUiHelpers.BuildBotAvatar(bot.Id, bot.Name, bot.Color, bot.Icon, bot.Image, _icons);
-                var agentName = _catalog.Find(bot.AgentId)?.Name ?? bot.AgentId;
+                var imageKey = _bots is LocalBotGroupBotSource && BotGroupMemberIdentity.TryParse(bot.Id, out _, out _) ? bot.Id : bot.Image;
+                var avatar = BotGroupUiHelpers.BuildBotAvatar(bot.Id, bot.Name, bot.Color, bot.Icon, imageKey, _icons);
+                if (option?.AvatarImage is { } image) avatar = avatar with { AvatarImage = image };
+                var agentName = option?.AgentName ?? (bot.HostDeviceKey == "local" ? _catalog.Find(bot.AgentId)?.Name : null) ?? bot.AgentId;
+                var hostName = option?.HostName ?? member.Source?.HostId ?? (bot.HostDeviceKey == "local" ? "本机" : bot.HostDeviceKey);
                 Members.Add(new BotGroupRightMemberViewModel(
                     bot,
                     avatar,
                     agentName,
                     canRemove,
                     JumpToBot,
-                    RemoveMemberAsync));
-                DefaultBotOptions.Add(new SelectOption(bot.Id, bot.Name));
+                    RemoveMemberAsync,
+                    hostName));
+                DefaultBotOptions.Add(new SelectOption(bot.Id, $"{bot.Name} · {hostName}"));
             }
+            GroupAvatars.Clear();
+            foreach (var member in Members.Take(4)) GroupAvatars.Add(member.Avatar);
+            HasSingleAvatar = GroupAvatars.Count == 1;
+            HasMultiAvatar = GroupAvatars.Count > 1;
+            SingleAvatar = GroupAvatars.FirstOrDefault();
 
             RebuildMaxHopsOptions(group.MaxHops);
             SelectedReplyModeKind = group.ReplyMode.Kind switch
@@ -355,6 +396,24 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
 
     private void JumpToBot(string botId) => _bots.SelectBot(botId);
 
+    private async Task RefreshMemberOptionsAsync()
+    {
+        var group = _groups.CurrentGroup;
+        var version = ++_optionsVersion;
+        if (group is null || _disposed) return;
+        try
+        {
+            var options = await _bots.GetMemberOptionsAsync(group);
+            if (_disposed || version != _optionsVersion || _groups.CurrentGroup?.Id != group.Id) return;
+            _memberOptions = options;
+            Refresh();
+        }
+        catch (Exception e)
+        {
+            if (!_disposed && version == _optionsVersion) OperationErrorText = e.Message;
+        }
+    }
+
     private async Task RemoveMemberAsync(string botId)
     {
         var group = _groups.CurrentGroup;
@@ -370,7 +429,7 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
         {
             return;
         }
-        await _groups.UpdateGroupAsync(new UpdateBotGroupRequest(group.Id, group.Revision, BotIds: nextBotIds));
+        await RunCommandAsync(() => _groups.UpdateGroupAsync(new UpdateBotGroupRequest(group.Id, group.Revision, BotIds: nextBotIds)));
     }
 
     [RelayCommand]
@@ -381,18 +440,24 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
         {
             return;
         }
-        var result = await _dialogs.AskEditBotGroupAsync(group, _bots.Bots);
-        if (result is null)
+        await RunCommandAsync(async () =>
         {
-            return;
-        }
-        await _groups.UpdateGroupAsync(new UpdateBotGroupRequest(
-            group.Id,
-            group.Revision,
-            result.Name,
-            result.BotIds,
-            result.ReplyMode,
-            result.MaxHops));
+            var options = new BotGroupSelectionOptions(await _bots.GetMemberOptionsAsync(group), group);
+            var result = await _dialogs.AskEditBotGroupAsync(group, options.Bots, options);
+            if (result is null)
+            {
+                return;
+            }
+            options = new BotGroupSelectionOptions(await _bots.GetMemberOptionsAsync(group), group);
+            await _groups.UpdateGroupAsync(new UpdateBotGroupRequest(
+                group.Id,
+                group.Revision,
+                result.Name,
+                result.BotIds,
+                result.ReplyMode,
+                result.MaxHops,
+                Members: options.BuildReferences(result.BotIds)));
+        });
     }
 
     [RelayCommand]
@@ -402,7 +467,7 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
         {
             return;
         }
-        await _groups.CreateThreadAsync(group.Id);
+        await RunCommandAsync(() => _groups.CreateThreadAsync(group.Id));
     }
 
     [RelayCommand]
@@ -419,7 +484,7 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
             AppLangResources.Get(AppLangResourceKind.Save));
         if (!string.IsNullOrWhiteSpace(name))
         {
-            await _groups.UpdateGroupAsync(new UpdateBotGroupRequest(group.Id, group.Revision, Name: name));
+            await RunCommandAsync(() => _groups.UpdateGroupAsync(new UpdateBotGroupRequest(group.Id, group.Revision, Name: name)));
         }
     }
 
@@ -437,7 +502,18 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
             isDanger: true);
         if (ok)
         {
-            await _groups.DeleteGroupAsync(group.Id);
+            await RunCommandAsync(() => _groups.DeleteGroupAsync(group.Id));
         }
+    }
+
+    private async Task RunCommandAsync(Func<Task> action)
+    {
+        try
+        {
+            if (!CanOperate) throw new IOException("主机未连接，暂时无法操作群聊。");
+            await action();
+            OperationErrorText = null;
+        }
+        catch (Exception e) { OperationErrorText = e.Message; }
     }
 }

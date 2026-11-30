@@ -6,6 +6,7 @@ using Octopus.App.Activity;
 using Octopus.App.Appearance;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Groups;
+using Octopus.App.Bots.Remote;
 using Octopus.App.Common;
 using Octopus.App.Explorer.Subagent;
 using Octopus.App.Launcher;
@@ -61,7 +62,9 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         BotPanelViewModel? botPanel = null,
         BotRightPanelViewModel? botRightPanel = null,
         IBotGroupService? botGroups = null,
-        BotGroupRightPanelViewModel? botGroupRightPanel = null)
+        BotGroupRightPanelViewModel? botGroupRightPanel = null,
+        SharedBotsViewModel? sharedBots = null,
+        Octopus.App.Remote.RemoteProjectAccess? hostFiles = null)
     {
         _settings = settings;
         _theme = theme;
@@ -106,6 +109,20 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         BotPanel = botPanel;
         BotRightPanel = botRightPanel;
         BotGroupRightPanel = botGroupRightPanel;
+        SharedBots = sharedBots;
+        if (sharedBots is not null) BotRightPanel?.UseSharedBots(sharedBots, hostFiles);
+        SharedBots?.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(SharedBotsViewModel.HasRemoteSelection) or nameof(SharedBotsViewModel.HasSelectedGroup)
+                or nameof(SharedBotsViewModel.NativeGroupRightPanel))
+            {
+                UiContext.Run(RefreshBotModeState);
+            }
+            if (e.PropertyName == nameof(SharedBotsViewModel.IsSettingsOpen) && sharedBots?.IsSettingsOpen == true)
+            {
+                UiContext.Run(() => IsRightPanelOpen = true);
+            }
+        };
         RefreshBotModeState();
         ReadProject();
         IsRightPanelOpen = settings.Current.RightPanel.IsOpen;
@@ -141,6 +158,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public BotPanelViewModel? BotPanel { get; }
     public BotRightPanelViewModel? BotRightPanel { get; }
     public BotGroupRightPanelViewModel? BotGroupRightPanel { get; }
+    public SharedBotsViewModel? SharedBots { get; }
     public WorkspaceViewModel Workspace { get; }
     public LauncherViewModel Launcher { get; }
     /// <summary>The update card at the bottom right (design/10-自动更新.md §10).</summary>
@@ -149,20 +167,29 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public Octopus.App.StarPrompt.StarPromptViewModel StarPrompt { get; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel))]
+    [NotifyPropertyChangedFor(nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(ShowLocalBotPanel))]
     public partial bool IsBotMode { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(ShowLocalBotPanel))]
+    public partial bool IsSharedBotMode { get; private set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel))]
     public partial bool IsBotGroupActive { get; private set; }
 
+    public bool ShowLocalBotPanel => IsBotMode && !IsSharedBotMode;
     public bool ShowSingleBotRightPanel => IsBotMode && !IsBotGroupActive;
     public bool ShowGroupRightPanel => IsBotMode && IsBotGroupActive;
+    public BotGroupRightPanelViewModel? ActiveGroupRightPanel => IsSharedBotMode ? SharedBots?.NativeGroupRightPanel : BotGroupRightPanel;
 
     private void RefreshBotModeState()
     {
         IsBotMode = _bots?.IsBotMode == true;
-        IsBotGroupActive = IsBotMode && _botGroups?.CurrentGroup is not null && BotGroupRightPanel is not null;
+        IsSharedBotMode = IsBotMode && SharedBots?.HasRemoteSelection == true;
+        IsBotGroupActive = IsBotMode && (IsSharedBotMode ? SharedBots?.HasSelectedGroup == true
+            : _botGroups?.CurrentGroup is not null && BotGroupRightPanel is not null);
+        OnPropertyChanged(nameof(ActiveGroupRightPanel));
     }
 
     /// <summary>Room kept free at the top left for the system's window buttons.</summary>
@@ -193,6 +220,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
 
     partial void OnIsRightPanelOpenChanged(bool value)
     {
+        if (!value && SharedBots is { IsSettingsOpen: true }) SharedBots.IsSettingsOpen = false;
         OnPropertyChanged(nameof(RightColumnWidth));
         // The constructor sets the saved value: that is no change to write (or to announce) before the first frame.
         if (_settings.Current.RightPanel.IsOpen != value) _settings.Update(s => s.RightPanel.IsOpen = value);
@@ -233,6 +261,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         {
             IsBotMode = true;
             IsRightPanelOpen = true;
+            if (IsSharedBotMode) SharedBots?.ClearRemoteSelection();
             BotRightPanel?.OpenSettingsFor(message.BotId);
         });
     }
@@ -351,6 +380,12 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
 
     public void CreateChatForCurrentBot()
     {
+        if (IsSharedBotMode && SharedBots is not null)
+        {
+            if (SharedBots.HasSelectedGroup) SharedBots.NativeGroupRoom?.CreateThreadCommand.Execute(null);
+            else SharedBots.NewChatCommand.Execute(null);
+            return;
+        }
         if (_botGroups?.CurrentGroup is { } activeGroup)
         {
             _ = _botGroups.CreateThreadAsync(activeGroup.Id);
@@ -371,7 +406,8 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
             case AppCommand.ToggleRightPanel: ToggleRightPanel(); break;
             case AppCommand.NewBot:
                 _bots?.SetBotMode(true);
-                if (BotPanel is not null) _ = BotPanel.NewBotAsync();
+                if (IsSharedBotMode && SharedBots is not null) SharedBots.NewBotCommand.Execute(null);
+                else if (BotPanel is not null) _ = BotPanel.NewBotAsync();
                 break;
             case AppCommand.NewTerminal:
                 if (IsBotMode) CreateChatForCurrentBot();

@@ -10,10 +10,13 @@ internal static class BotsModule
         services.AddSingleton<BotHomeManager>();
         services.AddSingleton<BotConnectorRuntime>();
         services.AddSingleton<IBotService, BotService>();
+        services.AddSingleton<Remote.RemoteBotGroupRuntime>();
+        services.AddSingleton<Groups.IBotGroupRemoteRuntime>(sp => sp.GetRequiredService<Remote.RemoteBotGroupRuntime>());
         services.AddSingleton<Groups.IBotGroupService>(sp => new Groups.BotGroupService(
             sp.GetRequiredService<Octopus.Storage.IBotGroupStore>(),
             sp.GetRequiredService<IBotService>(),
-            () => sp.GetService<Octopus.App.Workspace.ITabContentRegistry>()));
+            () => sp.GetService<Octopus.App.Workspace.ITabContentRegistry>(),
+            sp.GetRequiredService<Groups.IBotGroupRemoteRuntime>()));
         services.AddSingleton(sp => new BotScheduler(
             sp.GetRequiredService<IBotService>(),
             () => sp.GetService<Octopus.App.Workspace.ITabContentRegistry>()));
@@ -21,6 +24,7 @@ internal static class BotsModule
             sp.GetRequiredService<IBotService>(),
             sp.GetRequiredService<BotScheduler>()));
         services.AddSingleton<BotPanelViewModel>();
+        services.AddSingleton<Remote.SharedBotsViewModel>();
         services.AddSingleton<BotRightPanelViewModel>();
         services.AddSingleton<Groups.BotGroupRoomViewModel>();
         services.AddSingleton<Groups.BotGroupRightPanelViewModel>();

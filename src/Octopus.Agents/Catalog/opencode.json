@@ -6,10 +6,10 @@
   "homepage": "https://opencode.ai",
   "verified": true,
   "detect": {
-    "executables": ["opencode"],
+    "executables": ["opencode", "opencode-cli"],
     "versionArgs": ["--version"],
     "versionRegex": "^(\\d+\\.\\d+\\.\\d+)",
-    "extraDirs": ["~/.opencode/bin"],
+    "extraDirs": ["~/.opencode/bin", "%LOCALAPPDATA%/Programs/ai.opencode.desktop/resources"],
     "installHints": [
       { "kind": "script", "command": "curl -fsSL https://opencode.ai/install | bash" },
       { "kind": "npm", "command": "npm i -g opencode-ai" }

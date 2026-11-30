@@ -271,7 +271,7 @@ public sealed class FakeDialogService : IDialogService
     public string? LastBotTemplateId { get; private set; }
     public int NewBotAsked { get; private set; }
 
-    public Task<Octopus.App.Bots.NewBotRequest?> AskNewBotAsync(string? initialTemplateId = null)
+    public Task<Octopus.App.Bots.NewBotRequest?> AskNewBotAsync(string? initialTemplateId = null, string? initialHostKey = null)
     {
         NewBotAsked++;
         LastBotTemplateId = initialTemplateId;
@@ -308,6 +308,13 @@ public sealed class FakeDialogService : IDialogService
     }
 
     public bool ConfirmBotImportAnswer { get; set; } = true;
+    public Octopus.App.Bots.Groups.BotGroupDialogResult? NewBotGroupResult { get; set; }
+    public IReadOnlyList<Octopus.Core.Bots.BotDefinition>? LastBotGroupCandidates { get; private set; }
+    public Task<Octopus.App.Bots.Groups.BotGroupDialogResult?> AskNewBotGroupAsync(IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots)
+    {
+        LastBotGroupCandidates = bots;
+        return Task.FromResult(NewBotGroupResult);
+    }
     public Octopus.Core.Bots.BotSharePayload? LastBotImportPayload { get; private set; }
 
     public Task<bool> ConfirmBotImportAsync(Octopus.Core.Bots.BotSharePayload payload)
@@ -410,7 +417,7 @@ public sealed class FakeModelDiscovery : IModelDiscovery
         CancellationToken cancellationToken = default,
         IReadOnlyDictionary<string, string>? environmentOverrides = null)
     {
-        Calls.Add((definition.Id, executable, environmentOverrides));
+        lock (Calls) Calls.Add((definition.Id, executable, environmentOverrides));
         return Task.FromResult<IReadOnlyList<AgentOption>>(
             ModelsByAgent.TryGetValue(definition.Id, out var list) ? list : []);
     }
