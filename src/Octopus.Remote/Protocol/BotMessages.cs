@@ -7,6 +7,8 @@ public sealed class BotMessage
     public string Name { get; set; } = "";
     public string Slug { get; set; } = "bot";
     public string AgentId { get; set; } = "claude";
+    public string? DefaultModelId { get; set; }
+    public bool CanEditDefaultModel { get; set; }
     public string Color { get; set; } = "#5b5bd6";
     public string? Icon { get; set; }
     public string? Image { get; set; }
@@ -91,11 +93,24 @@ public sealed class BotRefMessage
     public string BotId { get; set; } = "";
 }
 
+public sealed class BotDefaultModelsRequest
+{
+    public string BotId { get; set; } = "";
+    public string AgentId { get; set; } = "";
+}
+
+public sealed class BotDefaultModelsMessage
+{
+    public List<AgentChoiceMessage> Models { get; set; } = [];
+}
+
 public sealed class UpdateBotMessage
 {
     public string BotId { get; set; } = "";
     public string? Name { get; set; }
     public string? AgentId { get; set; }
+    /// <summary>Null leaves the model unchanged; an empty string follows the harness default.</summary>
+    public string? DefaultModelId { get; set; }
     public bool? IsPaused { get; set; }
     public bool? LookAroundEnabled { get; set; }
     public bool? TidyUpMemoryEnabled { get; set; }

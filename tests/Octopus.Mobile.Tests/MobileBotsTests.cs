@@ -1,4 +1,9 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.VisualTree;
 using Octopus.Mobile.Bots;
 using Octopus.Mobile.Hosts;
 using Xunit;
@@ -64,14 +69,28 @@ public sealed class MobileBotsTests
         var original = bot.Chats.Single(c => c.Id == bot.HomeChatId);
         var originalAgent = original.AgentId;
         phone.Shell.ShowBot(bot, BotDetailTab.Settings);
-        var vm = Assert.IsType<BotDetailViewModel>(phone.Top<BotDetailPage>().DataContext);
+        var settings = phone.Top<BotDetailPage>();
+        var vm = Assert.IsType<BotDetailViewModel>(settings.DataContext);
+        var originalOption = bot.Host.Agents.Single(a => a.Id == bot.AgentId);
         var choice = bot.Host.Agents.Select((a, i) => (a.Id, Index: i)).First(a => a.Id != bot.AgentId);
         Assert.True(vm.CanSelectDefaultAgent);
-        Assert.InRange(choice.Index, 0, vm.DefaultAgentNames.Count - 1);
+        var row = settings.FindControl<Control>("DefaultAgentRow")!;
+        Assert.True(Phone.Until(() => row.GetVisualDescendants().OfType<TextBlock>()
+            .Any(t => t.Text == originalOption.Name && t.IsEffectivelyVisible && t.Bounds.Width > 0)));
+        Phone.Settle(450);
+        Tap(phone, row);
+        Assert.True(Phone.Until(() => vm.IsDefaultAgentPickerOpen));
+        var picker = settings.FindControl<ListBox>("DefaultAgentOptions")!;
+        Assert.True(Phone.Until(() => picker.ContainerFromIndex(choice.Index) is Control { Bounds.Width: > 0 }));
+        Phone.Settle(250);
+        Tap(phone, picker.ContainerFromIndex(choice.Index)!);
+        Assert.Equal(choice.Index, vm.SelectedDefaultAgentIndex);
+        Assert.Equal(originalOption.Id, bot.AgentId); // Choosing does not write before Save.
 
-        vm.SelectedDefaultAgentIndex = choice.Index;
+        var save = settings.FindControl<Control>("SaveDefaultAgentButton")!;
+        Tap(phone, save);
 
-        Assert.Equal(choice.Id, bot.AgentId);
+        Assert.True(Phone.Until(() => bot.AgentId == choice.Id));
         var home = Assert.Single(bot.Chats, c => c.IsHome);
         Assert.Equal(bot.HomeChatId, home.Id);
         Assert.Equal(choice.Id, home.ToRemoteSession().AgentId);
@@ -87,6 +106,70 @@ public sealed class MobileBotsTests
         var conversation = Assert.IsType<Octopus.Mobile.Conversations.ConversationViewModel>(page.DataContext);
         Assert.Equal(home.Id, conversation.Session.Id);
         Assert.Equal(choice.Id, conversation.Session.AgentId);
+    }
+
+    [AvaloniaFact]
+    public void BotSettings_SelectsAndClearsExplicitDefaultModel()
+    {
+        using var phone = new Phone();
+        var bot = phone.Workspace.Hosts.SelectMany(h => h.Bots).Single(b => b.Id == "bot-xigua");
+        bot.CanEditDefaultModel = true;
+        phone.Shell.ShowBot(bot, BotDetailTab.Settings);
+        var page = phone.Top<BotDetailPage>();
+        var vm = Assert.IsType<BotDetailViewModel>(page.DataContext);
+        var row = page.FindControl<Control>("DefaultAgentRow")!;
+        Assert.True(Phone.Until(() => row.Bounds.Width > 0));
+        Phone.Settle(450);
+        Tap(phone, row);
+        Assert.True(Phone.Until(() => vm.IsDefaultAgentPickerOpen));
+        var modelList = page.FindControl<ListBox>("DefaultModelOptions")!;
+        Assert.True(Phone.Until(() => modelList.ContainerFromIndex(1) is Control { Bounds.Width: > 0 }));
+        Phone.Settle(250);
+        Tap(phone, modelList.ContainerFromIndex(1)!);
+        Assert.Null(bot.DefaultModelId);
+        var save = page.FindControl<Control>("SaveDefaultAgentButton")!;
+        Tap(phone, save);
+        Assert.True(Phone.Until(() => bot.DefaultModelId is not null));
+        var chosen = bot.DefaultModelId;
+        Assert.StartsWith(bot.AgentId + "/", chosen, StringComparison.Ordinal);
+        Assert.Equal(chosen, vm.DefaultModelSummary);
+
+        Phone.Settle(600);
+        Tap(phone, row);
+        Assert.True(Phone.Until(() => vm.IsDefaultAgentPickerOpen));
+        Assert.True(Phone.Until(() => vm.SelectedDefaultModelIndex == 1),
+            $"Saved model index was {vm.SelectedDefaultModelIndex}; choices: {string.Join(", ", vm.DefaultModelNames)}.");
+        Phone.Settle(250);
+        Tap(phone, modelList.ContainerFromIndex(0)!);
+        Tap(phone, save);
+        Assert.True(Phone.Until(() => bot.DefaultModelId is null));
+        Assert.Null(vm.ErrorMessage);
+    }
+
+    [AvaloniaFact]
+    public void BotSettings_ShowsSavedAgentWhileHostCatalogIsUnavailable()
+    {
+        using var phone = new Phone();
+        var bot = phone.Workspace.Hosts.SelectMany(h => h.Bots).Single(b => b.Id == "bot-xigua");
+        var savedId = bot.AgentId;
+        bot.Host.Agents = [];
+        phone.Shell.ShowBot(bot, BotDetailTab.Settings);
+        var settings = phone.Top<BotDetailPage>();
+        var vm = Assert.IsType<BotDetailViewModel>(settings.DataContext);
+        var row = settings.FindControl<Control>("DefaultAgentRow")!;
+        Assert.True(Phone.Until(() => row.GetVisualDescendants().OfType<TextBlock>()
+            .Any(t => t.Text == savedId && t.IsEffectivelyVisible && t.Bounds.Width > 0)));
+        Assert.False(vm.CanSelectDefaultAgent);
+        Assert.False(vm.IsDefaultAgentPickerOpen);
+    }
+
+    private static void Tap(Phone phone, Control control)
+    {
+        var point = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), phone.Window)!.Value;
+        phone.Window.MouseDown(point, MouseButton.Left);
+        Phone.Pump();
+        phone.Window.MouseUp(point, MouseButton.Left);
+        Phone.Pump();
     }
 
     [AvaloniaFact]

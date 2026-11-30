@@ -160,7 +160,8 @@ public sealed partial class DemoWorkspace
         bool? tidyUpMemoryEnabled = null,
         string? agentId = null,
         string? name = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? defaultModelId = null)
     {
         if (!string.IsNullOrWhiteSpace(name)) bot.Name = name.Trim();
         if (isPaused.HasValue) bot.IsPaused = isPaused.Value;
@@ -170,6 +171,7 @@ public sealed partial class DemoWorkspace
         {
             var oldHome = bot.Chats.FirstOrDefault(c => c.Id == bot.HomeChatId);
             bot.AgentId = agentId.Trim();
+            bot.DefaultModelId = null;
             if (oldHome is not null)
             {
                 oldHome.Kind = "chat";
@@ -178,7 +180,15 @@ public sealed partial class DemoWorkspace
                 bot.Chats.Insert(0, home);
             }
         }
+        if (defaultModelId is not null) bot.DefaultModelId = defaultModelId.Length == 0 ? null : defaultModelId;
         return Task.FromResult(bot);
+    }
+
+    public Task<IReadOnlyList<BotModelChoice>> ListBotDefaultModelsAsync(RemoteBot bot, string agentId, CancellationToken cancellationToken = default)
+    {
+        var agent = bot.Host.Agents.FirstOrDefault(a => a.Id == agentId);
+        return Task.FromResult<IReadOnlyList<BotModelChoice>>(agent is null
+            ? [] : [.. agent.Models.Select(label => new BotModelChoice(agent.Id + "/" + label, label))]);
     }
 
     public Task DeleteBotAsync(RemoteBot bot, CancellationToken cancellationToken = default)

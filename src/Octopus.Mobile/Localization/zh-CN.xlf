@@ -464,6 +464,10 @@
     <unit id="BotsConnectorsEmpty"><segment><source>No connectors configured on this Bot yet.</source><target state="translated">该 Bot 暂未配置连接器，可在桌面端连接器目录添加。</target></segment></unit>
     <unit id="BotsConnectorsHint"><segment><source>Changes sync to .mcp.json and ACP chats on the host. Bearer tokens stay in the host keychain.</source><target state="translated">开关状态实时同步到宿主机 .mcp.json 与 ACP 会话，Bearer Token 仅保存在宿主机系统钥匙串中。</target></segment></unit>
     <unit id="BotsSettingsAgent"><segment><source>Default agent</source><target state="translated">默认智能体</target></segment></unit>
+    <unit id="BotsSettingsModel"><segment><source>Default model</source><target state="translated">默认模型</target></segment></unit>
+    <unit id="BotsModelFollowAgent"><segment><source>Follow harness default</source><target state="translated">跟随智能体默认模型</target></segment></unit>
+    <unit id="BotsModelLoading"><segment><source>Loading models from the host…</source><target state="translated">正在从主机加载模型…</target></segment></unit>
+    <unit id="BotsModelLoadFailed"><segment><source>Could not load models. Reopen the picker to try again.</source><target state="translated">模型列表加载失败。请重新打开选择面板重试。</target></segment></unit>
     <unit id="BotsSettingsHost"><segment><source>Computer</source><target state="translated">运行电脑</target></segment></unit>
     <unit id="BotsSettingsEnabled"><segment><source>Enabled</source><target state="translated">已启用</target></segment></unit>
     <unit id="BotsSettingsLookAround"><segment><source>Periodic look-around</source><target state="translated">定期巡视</target></segment></unit>
