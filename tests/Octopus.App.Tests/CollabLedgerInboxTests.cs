@@ -21,7 +21,22 @@ public sealed class CollabLedgerInboxTests
 {
     private sealed class TempPaths(string root) : IAppPaths, IDisposable
     {
-        public string DataDirectory { get; set; } = Path.Combine(root, "data");
+        private string _dataDirectory = Path.Combine(root, "data");
+        public int FailNextDataRead;
+
+        public string DataDirectory
+        {
+            get
+            {
+                if (Interlocked.Exchange(ref FailNextDataRead, 0) != 0)
+                {
+                    throw new IOException("injected startup read failure");
+                }
+                return _dataDirectory;
+            }
+            set => _dataDirectory = value;
+        }
+
         public string CacheDirectory => Path.Combine(root, "cache");
 
         public void Dispose()
@@ -208,7 +223,19 @@ public sealed class CollabLedgerInboxTests
 
         lock (ledger.Gate)
         {
-            ledger.AppendEvent("owner", "actor", "report", null, null, null, "recorded", null);
+            Assert.Throws<InvalidOperationException>(() =>
+                ledger.AppendEvent("owner", "actor", "report", null, null, null, "recorded", null));
+            ledger.Add(new CollabTaskRecord
+            {
+                TaskId = "ordinary",
+                CallerItemId = "owner",
+                TargetItemId = "worker",
+                TargetAgentId = "codex",
+                Title = "ordinary",
+                Goal = "ordinary",
+                Isolation = CollabIsolationMode.Shared,
+                Status = CollabTaskStatus.Completed,
+            });
         }
         ledger.SchedulePersist();
         await Task.Delay(700, TestContext.Current.CancellationToken);
@@ -745,5 +772,276 @@ public sealed class CollabLedgerInboxTests
         }
         Assert.True(timings[^1].Milliseconds < 900,
             $"32k pruning took {timings[^1].Milliseconds:0.0} ms");
+    }
+
+    [Fact]
+    public async Task Read_failure_is_not_absence_and_is_preserved_on_every_write_path()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        const string original = """
+            {
+              "version": 2,
+              "tasks": [
+                { "task_id": "original-task", "caller": "owner", "target": "worker", "agent": "codex", "goal": "g", "status": "Completed" }
+              ],
+              "threads": [],
+              "seen": { "owner": { "original-task": 1 } },
+              "inbox": [],
+              "idempotency": []
+            }
+            """;
+        foreach (var mode in new[] { "file", "directory" })
+        {
+            using var paths = NewPaths();
+            var store = new CollabStateStore(paths);
+            Directory.CreateDirectory(Path.GetDirectoryName(store.FilePath)!);
+            File.WriteAllText(store.FilePath, original);
+            var affected = mode == "file" ? store.FilePath : Path.GetDirectoryName(store.FilePath)!;
+            var permissions = File.GetUnixFileMode(affected);
+            using var ledger = new CollabLedger(store);
+            try
+            {
+                File.SetUnixFileMode(affected, UnixFileMode.None);
+                ledger.Restore();
+            }
+            finally
+            {
+                File.SetUnixFileMode(affected, permissions);
+            }
+
+            Assert.Empty(ledger.Tasks);
+            Assert.Empty(ledger.Seen);
+            lock (ledger.Gate)
+            {
+                ledger.Add(new CollabTaskRecord
+                {
+                    TaskId = "ordinary",
+                    CallerItemId = "owner",
+                    TargetItemId = "worker",
+                    TargetAgentId = "codex",
+                    Title = "ordinary",
+                    Goal = "ordinary",
+                    Isolation = CollabIsolationMode.Shared,
+                    Status = CollabTaskStatus.Completed,
+                });
+            }
+            ledger.SchedulePersist();
+            await Task.Delay(700, TestContext.Current.CancellationToken);
+            Assert.Equal(original, File.ReadAllText(store.FilePath));
+            Assert.False(ledger.Flush());
+            Assert.Equal(original, File.ReadAllText(store.FilePath));
+            ledger.Dispose();
+            Assert.Equal(original, File.ReadAllText(store.FilePath));
+        }
+    }
+
+    [Fact]
+    public void A_transient_path_failure_retries_before_import_or_preservation()
+    {
+        using var supportedPaths = NewPaths();
+        var supportedStore = new CollabStateStore(supportedPaths);
+        WriteDocument(supportedStore, """
+            {
+              "version": 2,
+              "tasks": [
+                { "task_id": "original-task", "caller": "owner", "target": "worker", "agent": "codex", "goal": "g", "status": "Completed" }
+              ],
+              "threads": [],
+              "seen": { "owner": { "original-task": 1 } },
+              "inbox": [
+                { "event_id": "evt_1", "seq": 1, "owner": "owner", "actor": "worker", "tool": "reply", "kind": "report", "state": "recorded" }
+              ],
+              "idempotency": [
+                { "caller": "worker", "tool": "reply", "key": "key", "event_id": "evt_1" }
+              ]
+            }
+            """);
+        supportedPaths.FailNextDataRead = 1;
+        using (var ledger = new CollabLedger(supportedStore))
+        {
+            ledger.Restore();
+            lock (ledger.Gate)
+            {
+                Assert.True(ledger.Tasks.ContainsKey("original-task"));
+                Assert.NotNull(ledger.FindIdempotentEvent("worker", "reply", "key"));
+            }
+        }
+
+        using var futurePaths = NewPaths();
+        var futureStore = new CollabStateStore(futurePaths);
+        const string future = """{"version":57,"tasks":[],"threads":[],"seen":{}}""";
+        WriteDocument(futureStore, future);
+        futurePaths.FailNextDataRead = 1;
+        using (var ledger = new CollabLedger(futureStore))
+        {
+            ledger.Restore();
+            Assert.False(ledger.Flush());
+            Assert.Equal(future, File.ReadAllText(futureStore.FilePath));
+        }
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  \n\t")]
+    public void Existing_empty_or_whitespace_content_is_preserved(string content)
+    {
+        using var paths = NewPaths();
+        var store = new CollabStateStore(paths);
+        WriteDocument(store, content);
+        using var ledger = new CollabLedger(store);
+        ledger.Restore();
+        Assert.Empty(ledger.Tasks);
+        Assert.False(ledger.Flush());
+        ledger.Dispose();
+        Assert.Equal(content, File.ReadAllText(store.FilePath));
+    }
+
+    [Fact]
+    public void A_genuine_missing_file_still_starts_and_writes_normally()
+    {
+        using var paths = NewPaths();
+        var store = new CollabStateStore(paths);
+        using var ledger = new CollabLedger(store);
+        ledger.Restore();
+        lock (ledger.Gate)
+        {
+            ledger.Add(new CollabTaskRecord
+            {
+                TaskId = "first",
+                CallerItemId = "owner",
+                TargetItemId = "worker",
+                TargetAgentId = "codex",
+                Title = "first",
+                Goal = "first",
+                Isolation = CollabIsolationMode.Shared,
+                Status = CollabTaskStatus.Completed,
+            });
+        }
+        Assert.True(ledger.Flush());
+        Assert.True(File.Exists(store.FilePath));
+        Assert.Equal(1, JsonNode.Parse(File.ReadAllText(store.FilePath))!["version"]!.GetValue<int>());
+    }
+
+    [Theory]
+    [InlineData("""{"version":2,"tasks":[{"task_id":null,"caller":"owner","target":"worker","agent":"codex","goal":"g"}],"threads":[],"seen":{}}""")]
+    [InlineData("""{"version":2,"tasks":[],"threads":[],"seen":null}""")]
+    [InlineData("""{"version":2,"tasks":[],"threads":[],"seen":{"owner":null}}""")]
+    [InlineData("""{"version":2,"tasks":[],"threads":[{"thread_id":"t","initiator":"owner","participants":null}],"seen":{}}""")]
+    [InlineData("""{"version":2,"tasks":[],"threads":[{"thread_id":"t","initiator":"owner","participants":[],"messages":null}],"seen":{}}""")]
+    public void Malformed_supported_values_are_preserved_without_partial_import(string json)
+    {
+        using var paths = NewPaths();
+        var store = new CollabStateStore(paths);
+        WriteDocument(store, json);
+        using var ledger = new CollabLedger(store);
+        Assert.Null(Record.Exception(ledger.Restore));
+        Assert.Empty(ledger.Tasks);
+        Assert.Empty(ledger.Threads);
+        Assert.Empty(ledger.Inbox);
+        Assert.Empty(ledger.Seen);
+        Assert.False(ledger.Flush());
+        ledger.Dispose();
+        Assert.Equal(json, File.ReadAllText(store.FilePath));
+    }
+
+    [Fact]
+    public void Optional_null_inbox_and_idempotency_load_as_empty_with_legacy_data()
+    {
+        using var paths = NewPaths();
+        var store = new CollabStateStore(paths);
+        WriteDocument(store, """
+            {
+              "version": 1,
+              "tasks": [
+                { "task_id": "original-task", "caller": "owner", "target": "worker", "agent": "codex", "goal": "g", "status": "Completed" }
+              ],
+              "threads": [
+                { "thread_id": "original-thread", "initiator": "owner", "participants": ["owner", "worker"], "hops": 1, "max_hops": 6, "status": "agreed", "messages": [] }
+              ],
+              "seen": { "owner": { "original-task": 1, "original-thread": 2 } },
+              "inbox": null,
+              "idempotency": null
+            }
+            """);
+        using var ledger = new CollabLedger(store);
+        ledger.Restore();
+        lock (ledger.Gate)
+        {
+            Assert.True(ledger.Tasks.ContainsKey("original-task"));
+            Assert.True(ledger.Threads.ContainsKey("original-thread"));
+            Assert.Equal(2L, ledger.Seen["owner"]["original-thread"]);
+            Assert.Empty(ledger.Inbox);
+            ledger.Add(new CollabTaskRecord
+            {
+                TaskId = "ordinary",
+                CallerItemId = "owner",
+                TargetItemId = "worker",
+                TargetAgentId = "codex",
+                Title = "ordinary",
+                Goal = "ordinary",
+                Isolation = CollabIsolationMode.Shared,
+                Status = CollabTaskStatus.Completed,
+            });
+        }
+        Assert.True(ledger.Flush());
+        var saved = JsonNode.Parse(File.ReadAllText(store.FilePath))!;
+        Assert.Equal(2, saved["tasks"]!.AsArray().Count);
+        Assert.Single(saved["threads"]!.AsArray());
+        Assert.NotNull(saved["seen"]!["owner"]);
+    }
+
+    [Fact]
+    public void Ties_at_the_maximum_sequence_are_refused_and_a_max_cursor_refuses_appends()
+    {
+        const long max = long.MaxValue;
+        using var tiedPaths = NewPaths();
+        var tiedStore = new CollabStateStore(tiedPaths);
+        var tied = $$"""
+            {
+              "version": 1,
+              "event_seq": {{max}},
+              "tasks": [],
+              "threads": [],
+              "seen": {},
+              "inbox": [
+                { "event_id": "a", "seq": {{max}}, "owner": "A", "actor": "W", "kind": "report", "state": "recorded" },
+                { "event_id": "b", "seq": {{max}}, "owner": "A", "actor": "W", "kind": "report", "state": "recorded" }
+              ]
+            }
+            """;
+        WriteDocument(tiedStore, tied);
+        using (var ledger = new CollabLedger(tiedStore))
+        {
+            ledger.Restore();
+            Assert.Empty(ledger.Inbox);
+            Assert.False(ledger.Flush());
+            ledger.Dispose();
+            Assert.Equal(tied, File.ReadAllText(tiedStore.FilePath));
+        }
+
+        using var maxPaths = NewPaths();
+        var maxStore = new CollabStateStore(maxPaths);
+        var single = $$"""
+            {
+              "version": 1,
+              "event_seq": {{max}},
+              "tasks": [],
+              "threads": [],
+              "seen": {},
+              "inbox": [
+                { "event_id": "only", "seq": {{max}}, "owner": "A", "actor": "W", "kind": "report", "state": "recorded" }
+              ]
+            }
+            """;
+        WriteDocument(maxStore, single);
+        using var maxLedger = new CollabLedger(maxStore);
+        maxLedger.Restore();
+        lock (maxLedger.Gate)
+        {
+            Assert.Equal(max, Assert.Single(maxLedger.ReadEventsAfter("A", max - 1, 1)).Seq);
+            Assert.Empty(maxLedger.ReadEventsAfter("A", max, 10));
+            Assert.Throws<InvalidOperationException>(() =>
+                maxLedger.AppendEvent("A", "W", "report", null, null, null, "recorded", null));
+        }
     }
 }
