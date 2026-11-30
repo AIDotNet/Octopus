@@ -147,13 +147,16 @@ public sealed class LaunchPathIdentityTests
                 inputs.Add(childOne[2..].Replace('\\', '/') + "/relative");
 
                 // Ordinary NTFS spelling normalizes trailing dots, while a trailing space is a literal name that only
-                // an extended-length path can create. Give each child its own literal-space marker.
+                // an extended-length path can create. Give each child adjacent literal-space and literal-dot markers.
                 foreach (var (child, label) in new[] { (childOne, "child-one"), (childTwo, "child-two") })
                 {
                     Marker(@"\\?\" + Path.Combine(child, "nominal "), label + "-literal-space");
+                    Marker(@"\\?\" + Path.Combine(child, "nominal."), label + "-literal-dot");
                 }
                 inputs.Add("nominal ");
                 inputs.Add("nominal.");
+                inputs.Add(Path.Combine(childOne, "nominal "));
+                inputs.Add(Path.Combine(childOne, "nominal."));
 
                 // Extended-length names opt out; distinct markers prove they stay literal.
                 var extended = @"\\?\" + Path.Combine(childOne, "extended");
@@ -194,9 +197,19 @@ public sealed class LaunchPathIdentityTests
                 {
                     var expected = predictions[(child, input)];
                     var expectedMarker = File.ReadAllText(Path.Combine(expected, "marker"));
-                    var actualMarker = RunProbe(script, child, input, OperatingSystem.IsWindows());
-                    Assert.Equal(expectedMarker, actualMarker);
+                    var actual = RunProbe(script, child, input, OperatingSystem.IsWindows());
+                    Assert.Equal(expectedMarker, actual.Marker);
+                    Assert.True(
+                        LaunchPathIdentity.Same(input, actual.EffectiveDirectory, child),
+                        $"Expected Same({input}, {actual.EffectiveDirectory}, {child}) to be true");
                 }
+
+                // Explicit inequality for truly distinct nominal vs literal space, plus positive controls.
+                var childNominal = Path.Combine(child, "nominal");
+                Assert.False(LaunchPathIdentity.Same("nominal ", childNominal, child));
+                Assert.False(LaunchPathIdentity.Same(childNominal + " ", childNominal, child));
+                Assert.True(LaunchPathIdentity.Same("nominal ", childNominal + " ", child));
+                Assert.Equal(OperatingSystem.IsWindows(), LaunchPathIdentity.Same("nominal.", childNominal, child));
             }
 
             if (OperatingSystem.IsWindows())
@@ -218,7 +231,9 @@ public sealed class LaunchPathIdentityTests
     private static string WriteProbe(string root)
     {
         var shell = Path.Combine(root, "probe.sh");
-        File.WriteAllText(shell, "#!/bin/sh\n/bin/cat \"$1\"\n");
+        File.WriteAllText(
+            shell,
+            "#!/bin/sh\n/bin/cat \"$1\"\nprintf '\\n'\nd=$(dirname -- \"$1\")\n(cd -- \"$d\" && printf '%s' \"$PWD\")\n");
         if (!OperatingSystem.IsWindows())
         {
             File.SetUnixFileMode(shell, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -226,7 +241,7 @@ public sealed class LaunchPathIdentityTests
         return shell;
     }
 
-    private static string RunProbe(string script, string workingDirectory, string input, bool windows)
+    private static (string Marker, string EffectiveDirectory) RunProbe(string script, string workingDirectory, string input, bool windows)
     {
         var separator = windows ? "\\" : "/";
         var psi = new System.Diagnostics.ProcessStartInfo(windows ? "powershell.exe" : "/bin/sh")
@@ -239,11 +254,14 @@ public sealed class LaunchPathIdentityTests
         if (windows)
         {
             // PowerShell's .NET file API accepts extended (\\?\) paths, unlike cmd's type.
+            // Measure both the raw-read marker and the containing directory of the full joined marker path.
             psi.Environment["OCTOPUS_PATH_ORACLE_MARKER"] = input + separator + "marker";
             psi.ArgumentList.Add("-NoProfile");
             psi.ArgumentList.Add("-NonInteractive");
             psi.ArgumentList.Add("-Command");
-            psi.ArgumentList.Add("[Console]::Out.Write([IO.File]::ReadAllText($env:OCTOPUS_PATH_ORACLE_MARKER))");
+            psi.ArgumentList.Add(
+                "[Console]::Out.WriteLine([IO.File]::ReadAllText($env:OCTOPUS_PATH_ORACLE_MARKER)); " +
+                "[Console]::Out.Write([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($env:OCTOPUS_PATH_ORACLE_MARKER)))");
         }
         else
         {
@@ -255,7 +273,9 @@ public sealed class LaunchPathIdentityTests
         var stderr = process.StandardError.ReadToEndAsync();
         process.WaitForExit();
         Assert.True(process.ExitCode == 0, $"probe failed: {stderr.Result}");
-        return stdout.Result.Trim();
+        var lines = stdout.Result.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        Assert.True(lines.Length >= 2, $"probe output missing effective directory: {stdout.Result}");
+        return (lines[0].Trim(), lines[1]);
     }
 
     [Fact]

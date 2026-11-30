@@ -309,34 +309,77 @@ public sealed class CollabAccountColdLaunchTests
     public async Task Cold_tab_trailing_space_selects_a_different_directory(string surface)
     {
         using var run = new Run();
-        var spaced = Directory.CreateDirectory(run.Work + " ").FullName;
-        var item = new ProjectItem
+        var spaced = run.Work + " ";
+        var physicalSpaced = OperatingSystem.IsWindows() ? @"\\?\" + spaced : spaced;
+        Directory.CreateDirectory(physicalSpaced);
+        try
         {
-            Kind = ProjectItemKind.Agent,
-            AgentId = "claude",
-            Title = "Existing",
-            Surface = surface == "gui" ? AgentSurface.Gui : AgentSurface.Terminal,
-            Launch = new AgentLaunchOptions
+            File.WriteAllText(Path.Combine(run.Work, "marker"), "work");
+            File.WriteAllText(Path.Combine(physicalSpaced, "marker"), "literal-space");
+            Assert.Equal("work", File.ReadAllText(Path.Combine(run.Work, "marker")));
+            Assert.Equal("literal-space", File.ReadAllText(Path.Combine(spaced, "marker")));
+
+            var item = new ProjectItem
             {
-                AccountId = "work",
-                Env = new() { ["CLAUDE_CONFIG_DIR"] = spaced },
-            },
-        };
-        run.Projects.AddItem(run.Project, item, activate: false);
+                Kind = ProjectItemKind.Agent,
+                AgentId = "claude",
+                Title = "Existing",
+                Surface = surface == "gui" ? AgentSurface.Gui : AgentSurface.Terminal,
+                Launch = new AgentLaunchOptions
+                {
+                    AccountId = "work",
+                    Env = new() { ["CLAUDE_CONFIG_DIR"] = spaced },
+                },
+            };
+            run.Projects.AddItem(run.Project, item, activate: false);
 
-        var result = await run.Call(surface, item.Id);
+            var result = await run.Call(surface, item.Id);
 
-        // Whether the platform/file API treats the extra trailing space as a distinct name decides the expectation.
-        var sameDirectory = LaunchPathIdentity.Same(spaced, run.Work, run.Project.Path);
-        if (sameDirectory)
-        {
-            Assert.False(Error(result));
-            Assert.Equal("work", (string?)Body(result)["account_id"]);
-            return;
+            Assert.True(Error(result));
+            Assert.Contains("configuration directory", (string)result["content"]![0]!["text"]!, StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(run.Coordinator.GetTasksForItem(run.Parent.Id));
         }
-        Assert.True(Error(result));
-        Assert.Contains("configuration directory", (string)result["content"]![0]!["text"]!, StringComparison.OrdinalIgnoreCase);
-        Assert.Empty(run.Coordinator.GetTasksForItem(run.Parent.Id));
+        finally
+        {
+            if (Directory.Exists(physicalSpaced))
+            {
+                Directory.Delete(physicalSpaced, recursive: true);
+            }
+        }
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("gui")]
+    [InlineData("terminal")]
+    public async Task Warm_tab_trailing_space_selects_a_different_directory(string surface)
+    {
+        using var run = new Run();
+        var spaced = run.Work + " ";
+        var physicalSpaced = OperatingSystem.IsWindows() ? @"\\?\" + spaced : spaced;
+        Directory.CreateDirectory(physicalSpaced);
+        try
+        {
+            File.WriteAllText(Path.Combine(run.Work, "marker"), "work");
+            File.WriteAllText(Path.Combine(physicalSpaced, "marker"), "literal-space");
+            Assert.Equal("literal-space", File.ReadAllText(Path.Combine(spaced, "marker")));
+
+            var item = Item(run, surface, run.Project.Path, spaced);
+            run.Projects.AddItem(run.Project, item, activate: false);
+            await StartTab(run, item, surface);
+
+            var result = await run.Call(surface, item.Id);
+
+            Assert.True(Error(result));
+            Assert.Contains("configuration directory", (string)result["content"]![0]!["text"]!, StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(run.Coordinator.GetTasksForItem(run.Parent.Id));
+        }
+        finally
+        {
+            if (Directory.Exists(physicalSpaced))
+            {
+                Directory.Delete(physicalSpaced, recursive: true);
+            }
+        }
     }
 
     [AvaloniaTheory, FreshApp]
@@ -1288,6 +1331,11 @@ public sealed class CollabAccountColdLaunchTests
         run.Profile.Env["USERPROFILE"] = selectedHome;
         run.Profile.Env["CLAUDE_CONFIG_DIR"] = configured;
 
+        var definition = AppHost.Get<IAgentCatalog>().Find("claude")!;
+        definition.Acp!.Mode = "native";
+        var receiver = WriteAuthEnvironmentReader(run.Root, "ordinary-reader");
+        run.Profile.Command = new ShellCommandBuilder().Quote(receiver, ShellKind.Posix);
+
         var item = new ProjectItem
         {
             Kind = ProjectItemKind.Agent,
@@ -1298,26 +1346,19 @@ public sealed class CollabAccountColdLaunchTests
         run.Projects.AddItem(run.Project, item, activate: false);
         var tab = AppHost.Get<ITabContentRegistry>().GetOrCreate(run.Project, item);
         string marker;
-        IReadOnlyDictionary<string, string> environment;
-        string workingDirectory;
         if (surface == "gui")
         {
             await Assert.IsType<Octopus.App.AgentGui.AgentGuiTabViewModel>(tab.DataContext).ConnectAsync();
             var plan = Assert.Single(AppHost.Get<FakeAcpSessionFactory>().Created).Plan;
-            environment = plan.Environment;
-            workingDirectory = plan.WorkingDirectory;
+            Assert.Equal(receiver, plan.Executable);
+            marker = await RunCommand(plan.Executable, plan.WorkingDirectory, plan.Arguments, plan.Environment);
         }
         else
         {
             Assert.IsType<Octopus.App.Terminals.TerminalTabView>(tab).EnsureStarted(startWhenHidden: true);
             var spec = Assert.Single(AppHost.Get<FakeTerminalConnectionFactory>().Started);
-            environment = spec.Environment;
-            workingDirectory = spec.WorkingDirectory!;
+            marker = await RunCommand(spec.FileName, spec.WorkingDirectory!, spec.Arguments, spec.Environment);
         }
-        var configuredDirectory = environment.TryGetValue("CLAUDE_CONFIG_DIR", out var value) && !string.IsNullOrWhiteSpace(value)
-            ? value
-            : environment.TryGetValue("USERPROFILE", out var userProfile) ? userProfile : environment["HOME"];
-        marker = await RunMarkerReader(Path.Combine(configuredDirectory, "marker"), workingDirectory);
         Assert.Equal("configured", marker);
         Assert.Empty(run.Coordinator.GetTasksForItem(run.Parent.Id));
     }
@@ -1325,7 +1366,81 @@ public sealed class CollabAccountColdLaunchTests
     [AvaloniaTheory, FreshApp]
     [InlineData("gui")]
     [InlineData("terminal")]
-    public async Task Explicit_default_home_refusal_redacts_paths_and_has_no_side_effects(string surface)
+    public async Task Explicit_sole_default_reads_auth_from_account_home(string surface)
+    {
+        using var run = new Run();
+        var selectedHome = Directory.CreateDirectory(Path.Combine(run.Root, "default-home")).FullName;
+        var selectedConfig = Directory.CreateDirectory(Path.Combine(selectedHome, ".claude")).FullName;
+        var configured = Directory.CreateDirectory(Path.Combine(run.Root, "other-config")).FullName;
+        File.WriteAllText(Path.Combine(selectedHome, "marker"), "home");
+        File.WriteAllText(Path.Combine(configured, "marker"), "configured");
+        AppHost.Get<IAccountStore>().Update(doc =>
+        {
+            doc.Accounts.RemoveAll(a => a.AgentId == "claude" && !a.IsDefaultOrigin);
+            doc.Accounts.Single(a => a.AgentId == "claude" && a.IsDefaultOrigin).Directory = selectedConfig;
+        });
+        var definition = AppHost.Get<IAgentCatalog>().Find("claude")!;
+        definition.Accounts!.DefaultDir = selectedConfig;
+        definition.Acp!.Mode = "native";
+        run.Profile.DefaultAccountId = "default";
+        run.Profile.Env["HOME"] = selectedHome;
+        run.Profile.Env["USERPROFILE"] = selectedHome;
+        run.Profile.Env["CLAUDE_CONFIG_DIR"] = configured;
+
+        var receiver = WriteAuthEnvironmentReader(run.Root, "default-reader");
+        var shellBuilder = new ShellCommandBuilder();
+        if (OperatingSystem.IsWindows() && surface == "terminal")
+        {
+            // Delegation passes a multi-line prompt argument; run PowerShell directly rather than a .cmd batch shim.
+            var psReader = Path.Combine(run.Root, "default-reader.ps1");
+            File.WriteAllText(
+                psReader,
+                "$dir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } elseif ($env:USERPROFILE) { $env:USERPROFILE } else { $env:HOME }\n" +
+                "[Console]::Out.Write([IO.File]::ReadAllText((Join-Path $dir 'marker')))\n");
+            var powershell = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.System),
+                "WindowsPowerShell",
+                "v1.0",
+                "powershell.exe");
+            run.Profile.Command =
+                $"{shellBuilder.Quote(powershell, ShellKind.Posix)} -NoProfile -NonInteractive -ExecutionPolicy Bypass -File {shellBuilder.Quote(psReader, ShellKind.Posix)}";
+        }
+        else
+        {
+            run.Profile.Command = shellBuilder.Quote(receiver, ShellKind.Posix);
+        }
+
+        var result = await run.Call(surface, "claude", account: "default");
+        Assert.False(Error(result), (string)result["content"]![0]!["text"]!);
+        Assert.Equal("default", (string?)Body(result)["account_id"]);
+
+        string marker;
+        if (surface == "gui")
+        {
+            var acp = AppHost.Get<FakeAcpSessionFactory>();
+            Assert.True(Frames.Until(() => acp.Created.Count > 0, milliseconds: 5000), "ACP launch was not recorded");
+            var plan = acp.Created.Last().Plan;
+            Assert.Equal(receiver, plan.Executable);
+            Assert.False(plan.Environment.ContainsKey("CLAUDE_CONFIG_DIR"));
+            marker = await RunCommand(plan.Executable, plan.WorkingDirectory, plan.Arguments, plan.Environment);
+        }
+        else
+        {
+            var pty = AppHost.Get<FakeTerminalConnectionFactory>();
+            Assert.True(Frames.Until(() => pty.Started.Count > 0, milliseconds: 5000), "PTY launch was not recorded");
+            var spec = pty.Started.Last();
+            Assert.False(spec.Environment.ContainsKey("CLAUDE_CONFIG_DIR"));
+            marker = await RunCommand(spec.FileName, spec.WorkingDirectory!, spec.Arguments, spec.Environment);
+        }
+        Assert.Equal("home", marker);
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData("gui", false)]
+    [InlineData("terminal", false)]
+    [InlineData("gui", true)]
+    [InlineData("terminal", true)]
+    public async Task Explicit_default_home_refusal_redacts_paths_and_has_no_side_effects(string surface, bool primaryKeyOnly)
     {
         var fixture = Directory.CreateTempSubdirectory("pr90-home-error-").FullName;
         try
@@ -1341,8 +1456,20 @@ public sealed class CollabAccountColdLaunchTests
             });
             AppHost.Get<IAgentCatalog>().Find("claude")!.Accounts!.DefaultDir = selectedConfig;
             run.Profile.DefaultAccountId = "default";
-            run.Profile.Env["HOME"] = otherHome;
-            run.Profile.Env["USERPROFILE"] = otherHome;
+            if (primaryKeyOnly)
+            {
+                // Mismatch only the platform's primary home key (USERPROFILE on Windows, HOME on Unix) while keeping
+                // the secondary key aligned with the selected home.
+                var primary = OperatingSystem.IsWindows() ? "USERPROFILE" : "HOME";
+                var secondary = OperatingSystem.IsWindows() ? "HOME" : "USERPROFILE";
+                run.Profile.Env[primary] = otherHome;
+                run.Profile.Env[secondary] = selectedHome;
+            }
+            else
+            {
+                run.Profile.Env["HOME"] = otherHome;
+                run.Profile.Env["USERPROFILE"] = otherHome;
+            }
 
             var result = await run.Call(surface, "claude", account: "default");
 
@@ -1362,49 +1489,41 @@ public sealed class CollabAccountColdLaunchTests
         }
     }
 
-    private static async Task<string> RunMarkerReader(string markerPath, string workingDirectory)
+    private static string WriteAuthEnvironmentReader(string root, string baseName)
     {
-        var windows = OperatingSystem.IsWindows();
-        var psi = new System.Diagnostics.ProcessStartInfo(windows ? "powershell.exe" : "/bin/cat")
+        if (OperatingSystem.IsWindows())
         {
-            WorkingDirectory = workingDirectory,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-        };
-        if (windows)
-        {
-            psi.Environment["OCTOPUS_MARKER_PATH"] = markerPath;
-            psi.ArgumentList.Add("-NoProfile");
-            psi.ArgumentList.Add("-NonInteractive");
-            psi.ArgumentList.Add("-Command");
-            psi.ArgumentList.Add("[Console]::Out.Write([IO.File]::ReadAllText($env:OCTOPUS_MARKER_PATH))");
+            var script = Path.Combine(root, baseName + ".cmd");
+            File.WriteAllText(
+                script,
+                "@echo off\r\n" +
+                "if defined CLAUDE_CONFIG_DIR goto :cfg\r\n" +
+                "if defined USERPROFILE goto :up\r\n" +
+                "type \"%HOME%\\marker\"\r\n" +
+                "exit /b %ERRORLEVEL%\r\n" +
+                ":cfg\r\n" +
+                "type \"%CLAUDE_CONFIG_DIR%\\marker\"\r\n" +
+                "exit /b %ERRORLEVEL%\r\n" +
+                ":up\r\n" +
+                "type \"%USERPROFILE%\\marker\"\r\n" +
+                "exit /b %ERRORLEVEL%\r\n");
+            return script;
         }
-        else
-        {
-            psi.ArgumentList.Add(markerPath);
-        }
-        using var process = System.Diagnostics.Process.Start(psi)!;
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
-        Assert.True(process.ExitCode == 0, $"reader failed: {await stderr}");
-        return (await stdout).Trim();
+        var path = Path.Combine(root, baseName);
+        File.WriteAllText(
+            path,
+            "#!/bin/sh\nif test \"${CLAUDE_CONFIG_DIR+x}\" = x && test -n \"$CLAUDE_CONFIG_DIR\"; then /bin/cat \"$CLAUDE_CONFIG_DIR/marker\"; else /bin/cat \"$HOME/marker\"; fi\n");
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return path;
     }
 
     private static async Task<string> RunCommand(string file, string dir, IEnumerable<string> argv, IReadOnlyDictionary<string, string>? env = null)
     {
-        var psi = new System.Diagnostics.ProcessStartInfo(file)
-        {
-            WorkingDirectory = dir,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-        };
-        foreach (var argument in argv)
-        {
-            psi.ArgumentList.Add(argument);
-        }
+        var psi = ProcessCommand.Create(file, argv);
+        psi.WorkingDirectory = dir;
+        psi.RedirectStandardOutput = true;
+        psi.RedirectStandardError = true;
+        psi.UseShellExecute = false;
         if (env is not null)
         {
             psi.Environment.Clear();
