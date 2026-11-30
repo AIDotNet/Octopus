@@ -26,6 +26,8 @@ public sealed record AcpToolCallEvent(AcpToolCallUpdate Update) : AcpRuntimeEven
 public sealed record AcpPlanEvent(IReadOnlyList<AcpPlanEntry> Entries, string? Markdown = null) : AcpRuntimeEvent;
 public sealed record AcpPlanRemovedEvent() : AcpRuntimeEvent;
 public sealed record AcpUsageEvent(AcpContextUsage Usage) : AcpRuntimeEvent;
+/// <summary>Cumulative token usage reported by an agent for the whole session (Devin <c>turn_stats</c>).</summary>
+public sealed record AcpCumulativeUsageEvent(AcpUsage Usage) : AcpRuntimeEvent;
 public sealed record AcpCommandsUpdatedEvent(IReadOnlyList<AcpAvailableCommand> Commands) : AcpRuntimeEvent;
 public sealed record AcpModesUpdatedEvent(AcpSessionModeState Modes) : AcpRuntimeEvent;
 public sealed record AcpConfigOptionsUpdatedEvent(IReadOnlyList<AcpSessionConfigOption> Options) : AcpRuntimeEvent;

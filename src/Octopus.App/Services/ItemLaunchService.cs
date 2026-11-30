@@ -38,7 +38,8 @@ public sealed class ItemLaunchService(
     IUsageBudgetGuard? budgetGuard = null,
     Octopus.Agents.Mcp.McpConfigInjector? mcpInjector = null,
     IAppPaths? appPaths = null,
-    Octopus.Agents.Memory.IProjectMemoryService? projectMemory = null) : IItemLaunchService
+    Octopus.Agents.Memory.IProjectMemoryService? projectMemory = null,
+    Octopus.App.Plugins.PluginMcpServer? pluginMcp = null) : IItemLaunchService
 {
     /// <summary>Points at an <c>octopus-signal</c> build when it is not next to the app (development).</summary>
     public const string ForwarderVariable = "OCTOPUS_SIGNAL_FORWARDER";
@@ -299,9 +300,12 @@ public sealed class ItemLaunchService(
         var memoryAttachment = projectMemory is not null && appPaths is not null
             ? projectMemory.PlanCliAttachment(definition.Id, cwd, appPaths.CacheDirectory)
             : null;
+        var pluginMcpAttachment = pluginMcp is not null && appPaths is not null
+            ? pluginMcp.PlanCliAttachment(definition.Id, item.Id, cwd, appPaths.CacheDirectory, mcpInjector, useLease ? leaseId : null)
+            : null;
         try
         {
-            if (signal is not null || collab is not null || userMcp is not null || memoryAttachment is not null)
+            if (signal is not null || collab is not null || userMcp is not null || memoryAttachment is not null || pluginMcpAttachment is not null)
             {
                 var mergedArgs = new List<string>();
                 var mergedEnv = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -314,6 +318,21 @@ public sealed class ItemLaunchService(
                 {
                     mergedArgs.AddRange(userMcp.Arguments);
                     foreach (var (k, v) in userMcp.Environment)
+                    {
+                        if (k == "OPENCODE_CONFIG_CONTENT" && mergedEnv.TryGetValue(k, out var existing))
+                        {
+                            mergedEnv[k] = ProviderMaterializer.MergeOpenCodeConfigJson(existing, v);
+                        }
+                        else
+                        {
+                            mergedEnv[k] = v;
+                        }
+                    }
+                }
+                if (pluginMcpAttachment is { Attachment: var pMcp })
+                {
+                    mergedArgs.AddRange(pMcp.Arguments);
+                    foreach (var (k, v) in pMcp.Environment)
                     {
                         if (k == "OPENCODE_CONFIG_CONTENT" && mergedEnv.TryGetValue(k, out var existing))
                         {
@@ -364,7 +383,8 @@ public sealed class ItemLaunchService(
                 AccountId = resolvedAccountId,
                 BackendRef = resolvedBackendRef,
             };
-            return new TerminalLaunch(spec, useLease ? collab?.Lease : null);
+            var combinedLease = CombineLeases(useLease ? collab?.Lease : null, pluginMcpAttachment?.Lease);
+            return new TerminalLaunch(spec, combinedLease);
         }
         catch
         {
@@ -372,7 +392,23 @@ public sealed class ItemLaunchService(
             {
                 collab?.Lease?.Dispose();
             }
+            pluginMcpAttachment?.Lease?.Dispose();
             throw;
+        }
+    }
+
+    private static IDisposable? CombineLeases(IDisposable? a, IDisposable? b)
+    {
+        if (a is null) return b;
+        if (b is null) return a;
+        return new CompositeLease(a, b);
+    }
+
+    private sealed class CompositeLease(IDisposable first, IDisposable second) : IDisposable
+    {
+        public void Dispose()
+        {
+            try { first.Dispose(); } finally { second.Dispose(); }
         }
     }
 

@@ -16,6 +16,7 @@ using Octopus.App.Settings.Skills;
 using Octopus.App.Settings.Ssh;
 using Octopus.App.Settings.Terminal;
 using Octopus.App.Settings.Workspaces;
+using Octopus.App.Shell;
 using TKCode.Arc.Icons.Lucide;
 using TKCode.Arc.Localization;
 
@@ -51,6 +52,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         Interface =
         [
             new("appearance", LucideIconKind.Palette, AppLangResourceKind.SettingsNavAppearance, () => ActivatorUtilities.CreateInstance<AppearanceSettingsViewModel>(services)),
+            new("workbench-layout", LucideIconKind.SlidersHorizontal, () => Plugins.PluginText.Get("工作台布局", "Workbench Layout"), () => ActivatorUtilities.CreateInstance<LayoutCustomizerViewModel>(services)),
             new("shortcuts", LucideIconKind.Keyboard, AppLangResourceKind.SettingsNavShortcuts, () => ActivatorUtilities.CreateInstance<ShortcutsViewModel>(services)),
             new("plugins", LucideIconKind.Puzzle, () => Plugins.PluginText.Get("插件", "Plugins"), () => ActivatorUtilities.CreateInstance<Plugins.Settings.PluginsSettingsViewModel>(services)),
         ];

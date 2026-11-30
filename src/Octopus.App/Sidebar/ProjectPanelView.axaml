@@ -6,7 +6,7 @@
              xmlns:vm="using:Octopus.App.Sidebar"
              x:Class="Octopus.App.Sidebar.ProjectPanelView"
              x:DataType="vm:ProjectPanelViewModel">
-    <Grid x:Name="PanelRoot" RowDefinitions="Auto,Auto,*" Background="{arc:ArcDesignTokenResource SurfaceMuted}">
+    <Grid x:Name="PanelRoot" RowDefinitions="Auto,Auto,*" Background="Transparent">
         <!-- Option B device echo pill: complements the circular rail badge with the full device name & status. -->
         <StackPanel Grid.Row="0" IsVisible="{Binding ShowDeviceHeader}" Margin="10,8,10,0">
             <Button x:Name="DeviceEchoButton" Classes="row" HorizontalAlignment="Left" Padding="6,3"

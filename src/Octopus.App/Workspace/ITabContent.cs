@@ -18,4 +18,6 @@ public interface ITabContent
     Task RestartAsync();
     /// <summary>Moves the keyboard focus into the content.</summary>
     void FocusContent();
+    /// <summary>Notifies the tab content when its hosting project layout is shown or hidden while kept alive in the visual tree.</summary>
+    void SetHostVisible(bool visible) { }
 }

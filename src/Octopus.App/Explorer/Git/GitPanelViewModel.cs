@@ -39,6 +39,9 @@ public sealed partial class GitPanelViewModel : ObservableObject
     private Task? _running;
     private Task? _queued;
     private bool _queuedLog;
+    private DateTimeOffset _lastStatusRefreshAt;
+    private DateTimeOffset _lastLogRefreshAt;
+    private bool _dirty = true;
 
     public GitPanelViewModel(
         IGitService git,
@@ -129,7 +132,8 @@ public sealed partial class GitPanelViewModel : ObservableObject
     public string ContinueOperationLabel => Octopus.App.Plugins.PluginText.Get("继续", "Continue");
     public string SkipRebaseLabel => Octopus.App.Plugins.PluginText.Get("跳过", "Skip");
     public string AbortOperationLabel => Octopus.App.Plugins.PluginText.Get("放弃", "Abort");
-    public string CherryPickTooltip => Octopus.App.Plugins.PluginText.Get("Cherry-pick 此提交到当前分支", "Cherry-pick commit onto current branch");
+    public static string CherryPickTooltipText => Octopus.App.Plugins.PluginText.Get("Cherry-pick 此提交到当前分支", "Cherry-pick commit onto current branch");
+    public string CherryPickTooltip => CherryPickTooltipText;
 
     public string OperationTitle => OperationState.Kind switch
     {
@@ -164,6 +168,11 @@ public sealed partial class GitPanelViewModel : ObservableObject
 
     /// <summary>Why the last command failed (git's words); null after a success.</summary>
     [ObservableProperty] public partial string? GitError { get; private set; }
+
+    public bool HasLoadedLog { get; private set; }
+    public GitStatus? LastStatus { get; private set; }
+    public bool IsLogFresh(TimeSpan maxAge) => HasLoadedLog && !_dirty && (DateTimeOffset.UtcNow - _lastLogRefreshAt) <= maxAge;
+    public void MarkDirty() => _dirty = true;
 
     public bool HasGitError => GitError is not null;
     public bool HasRepository => _root is not null;
@@ -345,6 +354,12 @@ public sealed partial class GitPanelViewModel : ObservableObject
         _running = null;
         _queued = null;
         _queuedLog = false;
+        LastStatus = null;
+        HasLoadedLog = false;
+        _lastStatusRefreshAt = default;
+        _lastLogRefreshAt = default;
+        _dirty = true;
+        OperationState = GitOperationState.Idle;
         Groups = [];
         Commits = [];
         Branches = [];
@@ -369,6 +384,80 @@ public sealed partial class GitPanelViewModel : ObservableObject
         OnPropertyChanged(nameof(HasNoCommits));
         OnPropertyChanged(nameof(ShowBranchGraphEmpty));
         SyncCommitsHeader();
+    }
+
+    public GitRepositorySnapshot? CaptureSnapshot()
+    {
+        if (_root is not { } root) return null;
+        var changeCount = LastStatus?.Changes.Select(c => c.Path).Distinct().Count()
+            ?? Groups.SelectMany(g => g.Rows).Select(r => r.Change.Path).Distinct().Count();
+        return new GitRepositorySnapshot
+        {
+            Root = root,
+            Service = ReferenceEquals(_git, _local) ? null : _git,
+            BranchName = BranchName,
+            AheadBehind = AheadBehind,
+            IsClean = IsClean,
+            OperationState = OperationState,
+            Groups = Groups,
+            Commits = Commits,
+            Branches = Branches,
+            StashCount = StashCount,
+            HasMoreCommits = HasMoreCommits,
+            ChangeCount = changeCount,
+            Status = LastStatus,
+            HasLoadedLog = HasLoadedLog,
+            IsDirty = _dirty,
+            LastStatusRefreshAt = _lastStatusRefreshAt,
+            LastLogRefreshAt = _lastLogRefreshAt,
+        };
+    }
+
+    public bool RestoreSnapshot(string root, IGitService? service, GitRepositorySnapshot snapshot)
+    {
+        if (string.IsNullOrEmpty(root) || snapshot is null) return false;
+        _version++;
+        _branchGraphVersion++;
+        _branchGraphDirty = true;
+        _git = service ?? _local;
+        _root = root;
+        _running = null;
+        _queued = null;
+        _queuedLog = false;
+        IsRefreshing = false;
+        LastStatus = snapshot.Status;
+        _lastStatusRefreshAt = snapshot.LastStatusRefreshAt;
+        HasLoadedLog = snapshot.HasLoadedLog;
+        _lastLogRefreshAt = snapshot.LastLogRefreshAt;
+        _dirty = snapshot.IsDirty;
+        OperationState = snapshot.OperationState;
+        Branches = snapshot.Branches;
+        StashCount = snapshot.StashCount;
+        Groups = snapshot.Groups;
+        Commits = snapshot.Commits;
+        HasMoreCommits = snapshot.HasMoreCommits;
+        BranchName = snapshot.BranchName;
+        AheadBehind = snapshot.AheadBehind;
+        IsClean = snapshot.IsClean;
+        BranchGraphCommits = [];
+        IsLoadingMoreCommits = false;
+        IsLoadingBranchGraph = false;
+        IsBranchGraphExpanded = false;
+        SelectedChange = null;
+        SelectedCommit = null;
+        SelectedCommitFile = null;
+        IsAmend = false;
+        GitError = null;
+        ResetPrState();
+        _itemKeys = [];
+        Rebuild();
+        OnPropertyChanged(nameof(HasRepository));
+        OnPropertyChanged(nameof(HasNoCommits));
+        OnPropertyChanged(nameof(ShowBranchGraphEmpty));
+        OnPropertyChanged(nameof(CommitButtonText));
+        CommitCommand.NotifyCanExecuteChanged();
+        SyncCommitsHeader();
+        return true;
     }
 
     /// <summary>
@@ -438,6 +527,17 @@ public sealed partial class GitPanelViewModel : ObservableObject
                 log = hasMore.Value ? logRaw.Take(commitLimit).ToList() : logRaw;
                 _branchGraphDirty = true;
                 refreshGraph = IsBranchGraphExpanded;
+            }
+            if (status is not null)
+            {
+                LastStatus = status;
+                _lastStatusRefreshAt = DateTimeOffset.UtcNow;
+                if (includeLog && logRaw is not null)
+                {
+                    HasLoadedLog = true;
+                    _lastLogRefreshAt = _lastStatusRefreshAt;
+                    _dirty = false;
+                }
             }
             Apply(status, log, hasMore);
             StatusChanged?.Invoke(this, status);
@@ -1030,4 +1130,26 @@ public sealed partial class GitCommitsFooterViewModel : ObservableObject
 
     partial void OnHasMoreChanged(bool value) => OnPropertyChanged(nameof(CanLoadMore));
     partial void OnIsLoadingChanged(bool value) => OnPropertyChanged(nameof(CanLoadMore));
+}
+
+/// <summary>Cached state of a repository so returning to it renders immediately while refreshing in the background.</summary>
+public sealed class GitRepositorySnapshot
+{
+    public required string Root { get; init; }
+    public IGitService? Service { get; init; }
+    public required string BranchName { get; init; }
+    public required string AheadBehind { get; init; }
+    public required bool IsClean { get; init; }
+    public required GitOperationState OperationState { get; init; }
+    public required IReadOnlyList<GitChangeGroupViewModel> Groups { get; init; }
+    public required IReadOnlyList<GitCommitRowViewModel> Commits { get; init; }
+    public required IReadOnlyList<GitBranch> Branches { get; init; }
+    public required int StashCount { get; init; }
+    public required bool HasMoreCommits { get; init; }
+    public required int ChangeCount { get; init; }
+    public GitStatus? Status { get; init; }
+    public required bool HasLoadedLog { get; init; }
+    public required bool IsDirty { get; init; }
+    public required DateTimeOffset LastStatusRefreshAt { get; init; }
+    public required DateTimeOffset LastLogRefreshAt { get; init; }
 }

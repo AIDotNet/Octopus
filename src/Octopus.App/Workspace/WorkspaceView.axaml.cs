@@ -23,15 +23,22 @@ public partial class WorkspaceView : UserControl
     private const double StripSide = 4;
     /// <summary>Space between the last tab and the "+", and between the "+" and whatever follows it.</summary>
     private const double AddGap = 2;
+    /// <summary>Maximum number of project/bot dock layouts kept attached in <c>LayoutHost</c> to avoid visual-tree rebuilds on switch.</summary>
+    private const int MaxResidentLayouts = 6;
+
+    private static readonly Type? DockTabType = Type.GetType("TKCode.Arc.DockTab, TKCode.Arc.Dock");
+    private static readonly Type? DockGroupViewType = Type.GetType("TKCode.Arc.DockGroupView, TKCode.Arc.Dock");
 
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Grid, StripAddButton> _addButtons = [];
+    private readonly List<Control> _residentLayouts = [];
+    private Control? _currentHostedLayout;
     private WorkspaceViewModel? _model;
 
     /// <summary>
-    /// The group views and their strip rows as the last walk of the tree found them, with where each group was then
-    /// (<see cref="ApplyStrips"/>). Row and origin are null when the group had none yet.
+    /// The group views and their strip rows/strips as the last walk of the tree found them, with where each group was then
+    /// (<see cref="ApplyStrips"/>). Row, strip and origin are null when the group had none yet.
     /// </summary>
-    private readonly List<(Control Group, Grid? Row, Rect Bounds, Point? Origin)> _found = [];
+    private readonly List<(Control Group, Grid? Row, Control? Strip, Rect Bounds, Point? Origin)> _found = [];
 
     /// <summary>The view's own bounds at that walk.</summary>
     private Rect _foundIn;
@@ -52,7 +59,7 @@ public partial class WorkspaceView : UserControl
     {
         InitializeComponent();
         // Arc's internal DockTab already trims its title when the tab has a finite width.
-        if (Type.GetType("TKCode.Arc.DockTab, TKCode.Arc.Dock") is { } tabType)
+        if (DockTabType is { } tabType)
         {
             Styles.Add(new Style(selector => selector.OfType(tabType))
             {
@@ -96,16 +103,42 @@ public partial class WorkspaceView : UserControl
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
-        _model?.PropertyChanged -= OnModelPropertyChanged;
+        var previous = _model;
+        if (previous is not null)
+        {
+            previous.PropertyChanged -= OnModelPropertyChanged;
+            previous.LayoutDisposed -= OnLayoutDisposed;
+        }
         _model = DataContext as WorkspaceViewModel;
-        _model?.PropertyChanged += OnModelPropertyChanged;
+        if (_model is not null)
+        {
+            _model.PropertyChanged += OnModelPropertyChanged;
+            _model.LayoutDisposed += OnLayoutDisposed;
+        }
+        if (!ReferenceEquals(previous, _model))
+        {
+            ClearResidentLayouts();
+        }
+        SyncCurrentLayout();
         UpdateNonDockChrome();
         ApplyStrips();
     }
 
     private void OnModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(WorkspaceViewModel.ShowDockLayout)
+        if (string.IsNullOrEmpty(e.PropertyName))
+        {
+            SyncCurrentLayout();
+            UpdateNonDockChrome();
+            ApplyStrips();
+            return;
+        }
+        if (e.PropertyName == nameof(WorkspaceViewModel.CurrentLayout))
+        {
+            SyncCurrentLayout();
+            ApplyStrips();
+        }
+        else if (e.PropertyName is nameof(WorkspaceViewModel.ShowDockLayout)
             or nameof(WorkspaceViewModel.IsGroupRoomActive)
             or nameof(WorkspaceViewModel.IsBotMode)
             or nameof(WorkspaceViewModel.HasProject))
@@ -115,11 +148,155 @@ public partial class WorkspaceView : UserControl
         }
     }
 
+    private void OnLayoutDisposed(object? sender, object layout)
+    {
+        if (layout is not Control control)
+        {
+            return;
+        }
+        if (!Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+        {
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => RemoveDisposedLayout(control));
+            return;
+        }
+        RemoveDisposedLayout(control);
+    }
+
+    private void RemoveDisposedLayout(Control control)
+    {
+        _residentLayouts.Remove(control);
+        LayoutHost?.Children.Remove(control);
+        control.IsVisible = true;
+        control.IsHitTestVisible = true;
+        if (ReferenceEquals(_currentHostedLayout, control))
+        {
+            _currentHostedLayout = null;
+            _found.Clear();
+        }
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (_model is not null)
+        {
+            // Re-subscribe in case this view was detached and re-attached with the same DataContext.
+            _model.PropertyChanged -= OnModelPropertyChanged;
+            _model.LayoutDisposed -= OnLayoutDisposed;
+            _model.PropertyChanged += OnModelPropertyChanged;
+            _model.LayoutDisposed += OnLayoutDisposed;
+        }
+        SyncCurrentLayout();
+        UpdateNonDockChrome();
+        ApplyStrips();
+    }
+
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        if (_model is not null)
+        {
+            _model.PropertyChanged -= OnModelPropertyChanged;
+            _model.LayoutDisposed -= OnLayoutDisposed;
+        }
+        ClearResidentLayouts();
         // Not kept alive by this view; found again on the next layout pass.
         _found.Clear();
+    }
+
+    private void ClearResidentLayouts()
+    {
+        _currentHostedLayout = null;
+        if (LayoutHost is not null)
+        {
+            foreach (var child in LayoutHost.Children)
+            {
+                child.IsVisible = true;
+                child.IsHitTestVisible = true;
+            }
+            LayoutHost.Children.Clear();
+        }
+        _residentLayouts.Clear();
+    }
+
+    private void SyncCurrentLayout()
+    {
+        if (LayoutHost is null)
+        {
+            return;
+        }
+        var next = _model?.CurrentLayout as Control;
+        var changed = !ReferenceEquals(_currentHostedLayout, next);
+
+        if (next is not null)
+        {
+            if (!LayoutHost.Children.Contains(next))
+            {
+                if (_residentLayouts.Count >= MaxResidentLayouts)
+                {
+                    for (var i = 0; i < _residentLayouts.Count; i++)
+                    {
+                        var candidate = _residentLayouts[i];
+                        if (!ReferenceEquals(candidate, next))
+                        {
+                            _residentLayouts.RemoveAt(i);
+                            LayoutHost.Children.Remove(candidate);
+                            candidate.IsVisible = true;
+                            candidate.IsHitTestVisible = true;
+                            break;
+                        }
+                    }
+                }
+                // Defensive: detach from any previous parent if a layout was re-hosted.
+                if (next.Parent is Panel oldParent && !ReferenceEquals(oldParent, LayoutHost))
+                {
+                    oldParent.Children.Remove(next);
+                }
+                else if (next.Parent is ContentControl oldContent && ReferenceEquals(oldContent.Content, next))
+                {
+                    oldContent.Content = null;
+                }
+                next.IsVisible = true;
+                next.IsHitTestVisible = true;
+                LayoutHost.Children.Add(next);
+                _residentLayouts.Add(next);
+                changed = true;
+            }
+            else
+            {
+                var idx = _residentLayouts.IndexOf(next);
+                if (idx >= 0 && idx != _residentLayouts.Count - 1)
+                {
+                    _residentLayouts.RemoveAt(idx);
+                    _residentLayouts.Add(next);
+                }
+                else if (idx < 0)
+                {
+                    _residentLayouts.Add(next);
+                }
+            }
+        }
+
+        var children = LayoutHost.Children;
+        for (var i = 0; i < children.Count; i++)
+        {
+            var child = children[i];
+            var isCurrent = ReferenceEquals(child, next);
+            if (child.IsVisible != isCurrent)
+            {
+                child.IsVisible = isCurrent;
+            }
+            if (child.IsHitTestVisible != isCurrent)
+            {
+                child.IsHitTestVisible = isCurrent;
+            }
+        }
+
+        _currentHostedLayout = next;
+        if (changed)
+        {
+            _found.Clear();
+        }
     }
 
     private DockLayout? CurrentLayoutOrNull() => (DataContext as WorkspaceViewModel)?.CurrentLayout as DockLayout;
@@ -164,7 +341,7 @@ public partial class WorkspaceView : UserControl
     /// </summary>
     private void ApplyStrips()
     {
-        if (DataContext is WorkspaceViewModel { ShowDockLayout: false })
+        if (_model is { ShowDockLayout: false })
         {
             if (_found.Count > 0) _found.Clear();
             return;
@@ -173,8 +350,9 @@ public partial class WorkspaceView : UserControl
         {
             FindGroups();
         }
-        foreach (var (group, foundRow, _, foundOrigin) in _found)
+        for (var i = 0; i < _found.Count; i++)
         {
+            var (group, foundRow, foundStrip, _, foundOrigin) = _found[i];
             if (foundRow is not { } row || foundOrigin is not { } origin)
             {
                 continue;
@@ -187,15 +365,18 @@ public partial class WorkspaceView : UserControl
             {
                 row.Margin = margin;
             }
-            PlaceAddButton(group, row);
+            if (foundStrip is { } strip)
+            {
+                PlaceAddButton(group, row, strip);
+            }
         }
     }
 
     /// <summary>
-    /// True while the walk's result still stands: every group found then is still in the tree with its strip row, in the
-    /// same place and size, and the view kept its own bounds. The groups tile the dock, so a group that is added takes room
-    /// from one of these (or the view resized), a closed group leaves the tree and a new layout replaces them all; any of
-    /// that makes this false. With no group found yet it is false, so an empty workspace keeps looking.
+    /// True while the walk's result still stands: every group found then is still visible and in the tree with its strip row
+    /// and tab strip, in the same place and size, and the view kept its own bounds. The groups tile the dock, so a group that
+    /// is added takes room from one of these (or the view resized), a closed group leaves the tree and a new layout replaces
+    /// them all; any of that makes this false. With no group found yet it is false, so an empty workspace keeps looking.
     /// </summary>
     private bool FoundGroupsHold()
     {
@@ -203,9 +384,20 @@ public partial class WorkspaceView : UserControl
         {
             return false;
         }
-        foreach (var (group, row, bounds, origin) in _found)
+        if (_currentHostedLayout is not { IsVisible: true } || !_currentHostedLayout.IsAttachedToVisualTree())
         {
-            if (row is null || !row.IsAttachedToVisualTree() || !group.IsAttachedToVisualTree() || group.Bounds != bounds
+            return false;
+        }
+        for (var i = 0; i < _found.Count; i++)
+        {
+            var (group, row, strip, bounds, origin) = _found[i];
+            if (row is null
+                || strip is null
+                || !group.IsVisible
+                || !row.IsAttachedToVisualTree()
+                || !group.IsAttachedToVisualTree()
+                || !strip.IsAttachedToVisualTree()
+                || group.Bounds != bounds
                 || group.TranslatePoint(default, this) != origin)
             {
                 return false;
@@ -217,20 +409,19 @@ public partial class WorkspaceView : UserControl
     private void FindGroups()
     {
         _found.Clear();
-        foreach (var group in GroupViews(this))
+        if (_currentHostedLayout is { IsVisible: true } activeLayout)
         {
-            _found.Add((group, FindStripRow(group), group.Bounds, group.TranslatePoint(default, this)));
+            foreach (var group in GroupViews(activeLayout))
+            {
+                var row = FindStripRow(group);
+                _found.Add((group, row, FindStrip(row), group.Bounds, group.TranslatePoint(default, this)));
+            }
         }
         _foundIn = Bounds;
     }
 
-    private void PlaceAddButton(Control group, Grid row)
+    private void PlaceAddButton(Control group, Grid row, Control strip)
     {
-        var strip = row.Children.FirstOrDefault(c => c.Name == "PART_Strip");
-        if (strip is null)
-        {
-            return;
-        }
         if (!_addButtons.TryGetValue(row, out var button))
         {
             button = new StripAddButton
@@ -262,11 +453,26 @@ public partial class WorkspaceView : UserControl
             strip.Margin = new Thickness(0, 0, reserve, 0);
         }
         var lastRight = 0.0;
-        foreach (var child in strip.GetVisualChildren())
+        if (strip is Panel stripPanel)
         {
-            if (child is Control tab && tab.GetType().Name == "DockTab")
+            var stripChildren = stripPanel.Children;
+            for (var i = 0; i < stripChildren.Count; i++)
             {
-                lastRight = Math.Max(lastRight, tab.Bounds.Right);
+                var tab = stripChildren[i];
+                if (IsDockTab(tab))
+                {
+                    lastRight = Math.Max(lastRight, tab.Bounds.Right);
+                }
+            }
+        }
+        else
+        {
+            foreach (var child in strip.GetVisualChildren())
+            {
+                if (child is Control tab && IsDockTab(tab))
+                {
+                    lastRight = Math.Max(lastRight, tab.Bounds.Right);
+                }
             }
         }
         // Follows the last tab; at the end of the visible tab area when the tabs do not fit (the strip clips them there).
@@ -278,6 +484,29 @@ public partial class WorkspaceView : UserControl
         }
     }
 
+    private static bool IsDockTab(Control control) =>
+        DockTabType is not null ? control.GetType() == DockTabType : control.GetType().Name == "DockTab";
+
+    private static bool IsDockGroupView(Control control) =>
+        DockGroupViewType is not null ? control.GetType() == DockGroupViewType : control.GetType().Name == "DockGroupView";
+
+    private static Control? FindStrip(Grid? row)
+    {
+        if (row is null)
+        {
+            return null;
+        }
+        var children = row.Children;
+        for (var i = 0; i < children.Count; i++)
+        {
+            if (children[i] is { Name: "PART_Strip" } strip)
+            {
+                return strip;
+            }
+        }
+        return null;
+    }
+
     /// <summary>The group a group view shows: the group of the pane in its content.</summary>
     private static DockGroup? GroupOf(Control groupView)
     {
@@ -286,12 +515,16 @@ public partial class WorkspaceView : UserControl
         return pane?.Group;
     }
 
-    /// <summary>The group views in the tree; their content (the terminals) is not searched.</summary>
+    /// <summary>The visible group views in the tree; hidden subtrees and group content (the terminals) are not searched.</summary>
     private static IEnumerable<Control> GroupViews(Visual root)
     {
         foreach (var child in root.GetVisualChildren())
         {
-            if (child is Control { } control && control.GetType().Name == "DockGroupView")
+            if (!child.IsVisible)
+            {
+                continue;
+            }
+            if (child is Control { } control && IsDockGroupView(control))
             {
                 yield return control;
             }

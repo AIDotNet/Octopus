@@ -35,6 +35,42 @@ public sealed partial class LauncherViewModel : ObservableObject
     private readonly Dictionary<string, AgentLaunchViewModel> _panels = [];
     private readonly Plugins.PluginWorkbench? _plugins;
     private string? _targetWorkspaceId;
+    private int _refreshPending;
+    private int _pendingInvalidatePanels;
+    private bool _hasInitialized;
+    private bool _lastHasProject;
+    private bool _lastProjectIsRemote;
+    private string? _lastProjectRemoteHost;
+    private bool _lastProjectHasBackends;
+    private bool _lastProjectHasAccounts;
+    private bool _lastProjectHasSandbox;
+    private bool _lastIsRemoteProject;
+    private bool _lastHasPinnedPresets;
+    private bool _lastShowScanning;
+    private bool _lastShowNoAgents;
+    private bool _lastHasViews;
+
+    private readonly record struct AgentRowSpec(
+        string Id,
+        string Name,
+        bool IsDefault,
+        bool SupportsAcp,
+        string? SourceBadge,
+        bool IsTunnelSource);
+
+    private readonly record struct PinnedPresetSpec(
+        string Id,
+        string AgentId,
+        string AgentName,
+        string Title,
+        string Subtitle,
+        bool IsTunnel);
+
+    private readonly record struct ViewEntrySpec(
+        string Id,
+        string Title,
+        string PluginName,
+        TKCode.Arc.Icons.Lucide.LucideIconKind Icon);
 
     public LauncherViewModel(
         IAgentScanner scanner,
@@ -69,16 +105,63 @@ public sealed partial class LauncherViewModel : ObservableObject
         _projects = projects;
         _projects.Changed += (_, e) =>
         {
-            if (e.Kind is ProjectChangeKind.CurrentProject or ProjectChangeKind.ProjectAccounts) UiContext.PostToUi(Refresh);
+            if (e.Kind == ProjectChangeKind.ProjectAccounts)
+            {
+                ScheduleRefresh(invalidatePanels: true);
+            }
+            else if (e.Kind == ProjectChangeKind.CurrentProject)
+            {
+                OnCurrentProjectChanged();
+            }
         };
         NewTerminalHint = keymap.Hint(AppCommand.NewTerminal);
-        _scanner.Changed += (_, _) => UiContext.PostToUi(Refresh);
-        _catalog.Changed += (_, _) => UiContext.PostToUi(Refresh);
-        _settings.Changed += (_, _) => UiContext.PostToUi(Refresh);
-        _accounts?.Changed += (_, _) => UiContext.PostToUi(Refresh);
-        _providers?.Changed += (_, _) => UiContext.PostToUi(Refresh);
+        _scanner.Changed += (_, _) => ScheduleRefresh(invalidatePanels: true);
+        _catalog.Changed += (_, _) => ScheduleRefresh(invalidatePanels: true);
+        _settings.Changed += (_, _) => ScheduleRefresh(invalidatePanels: true);
+        _accounts?.Changed += (_, _) => ScheduleRefresh(invalidatePanels: true);
+        _providers?.Changed += (_, _) => ScheduleRefresh(invalidatePanels: true);
         plugins?.Manager.HostChanged += (_, _) => UiContext.PostToUi(RefreshViews);
         Refresh();
+    }
+
+    private void OnCurrentProjectChanged()
+    {
+        var current = _projects.Current;
+        var hasProject = current is not null;
+        var isRemoteProject = current is not null && !ProjectLocation.CanRunAgents(current);
+        var remoteHost = current?.RemoteHost;
+        var hasBackends = current?.AgentBackends is { Count: > 0 };
+        var hasAccounts = current?.AgentAccounts is { Count: > 0 };
+        var hasSandbox = current?.Sandbox is not null;
+        if (_hasInitialized
+            && hasProject == _lastHasProject
+            && isRemoteProject == _lastProjectIsRemote
+            && string.Equals(remoteHost, _lastProjectRemoteHost, StringComparison.Ordinal)
+            && !hasBackends && !_lastProjectHasBackends
+            && !hasAccounts && !_lastProjectHasAccounts
+            && !hasSandbox && !_lastProjectHasSandbox)
+        {
+            return;
+        }
+        ScheduleRefresh(invalidatePanels: true);
+    }
+
+    private void ScheduleRefresh(bool invalidatePanels)
+    {
+        if (invalidatePanels)
+        {
+            Interlocked.Exchange(ref _pendingInvalidatePanels, 1);
+        }
+        if (Interlocked.Exchange(ref _refreshPending, 1) != 0)
+        {
+            return;
+        }
+        UiContext.PostToUi(() =>
+        {
+            Interlocked.Exchange(ref _refreshPending, 0);
+            var resetPanels = Interlocked.Exchange(ref _pendingInvalidatePanels, 0) != 0;
+            RefreshCore(forceResetPanels: resetPanels, refreshViews: false);
+        });
     }
 
     /// <summary>Plugin views offered in the menu, under the agents.</summary>
@@ -91,18 +174,36 @@ public sealed partial class LauncherViewModel : ObservableObject
 
     private void RefreshViews()
     {
-        Views.Clear();
-        if (_plugins is null) return;
-        foreach (var (host, view) in _plugins.LauncherViews)
+        var specs = new List<ViewEntrySpec>();
+        if (_plugins is not null)
         {
-            var icon = Plugins.Rendering.UiIcons.Parse(view.Icon) ?? TKCode.Arc.Icons.Lucide.LucideIconKind.LayoutGrid;
-            Views.Add(new LauncherViewEntry(view.Id, Plugins.PluginWorkbench.LocalizedTitle(view), Plugins.PluginWorkbench.NameOf(host), icon, entry =>
+            foreach (var (host, view) in _plugins.LauncherViews)
             {
-                Close();
-                if (_plugins.FindView(entry.Id) is var (owner, contribution)) _plugins.OpenView(owner, contribution);
-            }));
+                var icon = Plugins.Rendering.UiIcons.Parse(view.Icon) ?? TKCode.Arc.Icons.Lucide.LucideIconKind.LayoutGrid;
+                specs.Add(new ViewEntrySpec(view.Id, Plugins.PluginWorkbench.LocalizedTitle(view), Plugins.PluginWorkbench.NameOf(host), icon));
+            }
         }
-        OnPropertyChanged(nameof(HasViews));
+        if (!ViewsMatch(specs))
+        {
+            Views.Clear();
+            if (_plugins is { } plugins)
+            {
+                foreach (var spec in specs)
+                {
+                    Views.Add(new LauncherViewEntry(spec.Id, spec.Title, spec.PluginName, spec.Icon, entry =>
+                    {
+                        Close();
+                        if (plugins.FindView(entry.Id) is var (owner, contribution)) plugins.OpenView(owner, contribution);
+                    }));
+                }
+            }
+        }
+        var hasViews = HasViews;
+        if (!_hasInitialized || hasViews != _lastHasViews)
+        {
+            _lastHasViews = hasViews;
+            OnPropertyChanged(nameof(HasViews));
+        }
     }
 
     public string NewTerminalHint { get; }
@@ -164,13 +265,24 @@ public sealed partial class LauncherViewModel : ObservableObject
     public event EventHandler? CloseRequested;
 
     /// <summary>Reads the installed agents again and collapses the second panel.</summary>
-    public void Refresh()
+    public void Refresh() => RefreshCore(forceResetPanels: true, refreshViews: true);
+
+    private void RefreshCore(bool forceResetPanels, bool refreshViews)
     {
         var agents = _settings.Current.Agents;
         var currentProject = _projects.Current;
+        var isRemoteProject = IsRemoteProject;
         var isRemoteHost = currentProject?.RemoteHost is not null;
-        var rows = new List<LauncherAgentViewModel>();
-        var installed = IsRemoteProject ? Enumerable.Empty<AgentInstallation>() : _scanner.Current.Installations;
+
+        _lastHasProject = currentProject is not null;
+        _lastProjectIsRemote = isRemoteProject;
+        _lastProjectRemoteHost = currentProject?.RemoteHost;
+        _lastProjectHasBackends = currentProject?.AgentBackends is { Count: > 0 };
+        _lastProjectHasAccounts = currentProject?.AgentAccounts is { Count: > 0 };
+        _lastProjectHasSandbox = currentProject?.Sandbox is not null;
+
+        var rows = new List<AgentRowSpec>();
+        var installed = isRemoteProject ? Enumerable.Empty<AgentInstallation>() : _scanner.Current.Installations;
         if (currentProject is { RemoteHost: { } remoteHost })
         {
             // A project on another computer: the agents that computer has, with its own default first.
@@ -180,15 +292,13 @@ public sealed partial class LauncherViewModel : ObservableObject
             {
                 var (badge, isTunnel) = ResolveSourceBadge(agent.Id, currentProject, isRemoteHost: true);
                 var canUseGui = CanUseRemoteGui(remoteRuntime, remoteHost, agent, _catalog.Find(agent.Id));
-                rows.Add(new LauncherAgentViewModel(
+                rows.Add(new AgentRowSpec(
                     agent.Id,
                     agent.Name,
                     agent.IsDefault,
-                    LaunchAgent,
-                    Expand,
-                    supportsAcp: canUseGui,
-                    sourceBadge: badge,
-                    isTunnelSource: isTunnel));
+                    canUseGui,
+                    badge,
+                    isTunnel));
             }
         }
         foreach (var installation in installed)
@@ -199,36 +309,143 @@ public sealed partial class LauncherViewModel : ObservableObject
                 continue;
             }
             var (badge, isTunnel) = ResolveSourceBadge(definition.Id, currentProject, isRemoteHost: false);
-            rows.Add(new LauncherAgentViewModel(
+            rows.Add(new AgentRowSpec(
                 definition.Id,
                 definition.Name,
                 definition.Id == agents.DefaultAgentId,
-                LaunchAgent,
-                Expand,
                 definition.SupportsAcp,
-                sourceBadge: badge,
-                isTunnelSource: isTunnel));
+                badge,
+                isTunnel));
         }
         // The default agent first; the rest keep the catalog's order.
         var ordered = rows.OrderByDescending(r => r.IsDefault).ToList();
-        var expandedId = ExpandedAgent?.Id;
-        Agents.Clear();
-        foreach (var row in ordered)
+        var agentsChanged = !AgentsMatch(ordered);
+        if (agentsChanged)
         {
-            Agents.Add(row);
+            Agents.Clear();
+            foreach (var row in ordered)
+            {
+                Agents.Add(new LauncherAgentViewModel(
+                    row.Id,
+                    row.Name,
+                    row.IsDefault,
+                    LaunchAgent,
+                    Expand,
+                    supportsAcp: row.SupportsAcp,
+                    sourceBadge: row.SourceBadge,
+                    isTunnelSource: row.IsTunnelSource));
+            }
         }
 
         RefreshPinnedPresets(ordered, isRemoteHost);
 
         IsScanning = _scanner.IsScanning;
-        RefreshViews();
-        ClearPanels();
-        Expand(Agents.FirstOrDefault(a => a.Id == expandedId));
-        OnPropertyChanged(nameof(HasPinnedPresets));
-        OnPropertyChanged(nameof(ShowScanning));
-        OnPropertyChanged(nameof(ShowNoAgents));
-        OnPropertyChanged(nameof(IsRemoteProject));
-        OnPropertyChanged(nameof(ShowRemoteNote));
+        if (refreshViews)
+        {
+            RefreshViews();
+        }
+        if (forceResetPanels || agentsChanged)
+        {
+            var expandedId = ExpandedAgent?.Id;
+            ClearPanels();
+            if (expandedId is not null)
+            {
+                Expand(Agents.FirstOrDefault(a => a.Id == expandedId));
+            }
+        }
+
+        var hasPinned = HasPinnedPresets;
+        var showScanning = ShowScanning;
+        var showNoAgents = ShowNoAgents;
+        if (!_hasInitialized || hasPinned != _lastHasPinnedPresets)
+        {
+            _lastHasPinnedPresets = hasPinned;
+            OnPropertyChanged(nameof(HasPinnedPresets));
+        }
+        if (!_hasInitialized || showScanning != _lastShowScanning)
+        {
+            _lastShowScanning = showScanning;
+            OnPropertyChanged(nameof(ShowScanning));
+        }
+        if (!_hasInitialized || showNoAgents != _lastShowNoAgents)
+        {
+            _lastShowNoAgents = showNoAgents;
+            OnPropertyChanged(nameof(ShowNoAgents));
+        }
+        if (!_hasInitialized || isRemoteProject != _lastIsRemoteProject)
+        {
+            _lastIsRemoteProject = isRemoteProject;
+            OnPropertyChanged(nameof(IsRemoteProject));
+            OnPropertyChanged(nameof(ShowRemoteNote));
+        }
+        _hasInitialized = true;
+    }
+
+    private bool AgentsMatch(IReadOnlyList<AgentRowSpec> specs)
+    {
+        if (Agents.Count != specs.Count)
+        {
+            return false;
+        }
+        for (var i = 0; i < specs.Count; i++)
+        {
+            var existing = Agents[i];
+            var next = specs[i];
+            if (!string.Equals(existing.Id, next.Id, StringComparison.Ordinal)
+                || !string.Equals(existing.Name, next.Name, StringComparison.Ordinal)
+                || existing.IsDefault != next.IsDefault
+                || existing.SupportsAcp != next.SupportsAcp
+                || !string.Equals(existing.SourceBadge, next.SourceBadge, StringComparison.Ordinal)
+                || existing.IsTunnelSource != next.IsTunnelSource)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private bool PinnedPresetsMatch(IReadOnlyList<PinnedPresetSpec> specs)
+    {
+        if (PinnedPresets.Count != specs.Count)
+        {
+            return false;
+        }
+        for (var i = 0; i < specs.Count; i++)
+        {
+            var existing = PinnedPresets[i];
+            var next = specs[i];
+            if (!string.Equals(existing.Id, next.Id, StringComparison.Ordinal)
+                || !string.Equals(existing.AgentId, next.AgentId, StringComparison.Ordinal)
+                || !string.Equals(existing.AgentName, next.AgentName, StringComparison.Ordinal)
+                || !string.Equals(existing.Title, next.Title, StringComparison.Ordinal)
+                || !string.Equals(existing.Subtitle, next.Subtitle, StringComparison.Ordinal)
+                || existing.IsTunnel != next.IsTunnel)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private bool ViewsMatch(IReadOnlyList<ViewEntrySpec> specs)
+    {
+        if (Views.Count != specs.Count)
+        {
+            return false;
+        }
+        for (var i = 0; i < specs.Count; i++)
+        {
+            var existing = Views[i];
+            var next = specs[i];
+            if (!string.Equals(existing.Id, next.Id, StringComparison.Ordinal)
+                || !string.Equals(existing.Title, next.Title, StringComparison.Ordinal)
+                || !string.Equals(existing.PluginName, next.PluginName, StringComparison.Ordinal)
+                || existing.Icon != next.Icon)
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     private (string? Badge, bool IsTunnel) ResolveSourceBadge(string agentId, Project? project, bool isRemoteHost)
@@ -269,47 +486,61 @@ public sealed partial class LauncherViewModel : ObservableObject
         return (null, false);
     }
 
-    private void RefreshPinnedPresets(IReadOnlyList<LauncherAgentViewModel> availableAgents, bool isRemoteHost)
+    private void RefreshPinnedPresets(IReadOnlyList<AgentRowSpec> availableAgents, bool isRemoteHost)
     {
-        PinnedPresets.Clear();
-        if (_providers is null || IsRemoteProject)
+        var specs = new List<PinnedPresetSpec>();
+        if (_providers is not null && !IsRemoteProject)
+        {
+            var agentMap = availableAgents.ToDictionary(a => a.Id, a => a.Name, StringComparer.OrdinalIgnoreCase);
+            foreach (var preset in _providers.ListPinnedPresets())
+            {
+                if (!agentMap.TryGetValue(preset.AgentId, out var agentName))
+                {
+                    continue;
+                }
+                var isTunnel = false;
+                string? sourceName = null;
+                if (!string.IsNullOrWhiteSpace(preset.BackendRef))
+                {
+                    if (AgentBackendRefs.TryParseProvider(preset.BackendRef, out var pid)
+                        || AgentBackendRefs.TryParseTunnel(preset.BackendRef, out pid))
+                    {
+                        var prov = _providers.Find(pid);
+                        if (prov is null || !prov.Enabled) continue;
+                        if (isRemoteHost && !prov.AllowRemoteTunnel) continue;
+                        isTunnel = isRemoteHost || AgentBackendRefs.TryParseTunnel(preset.BackendRef, out _);
+                        sourceName = isTunnel ? $"⚡ {prov.Name}" : prov.Name;
+                    }
+                }
+                var parts = new List<string>();
+                if (!string.IsNullOrWhiteSpace(sourceName)) parts.Add(sourceName);
+                if (!string.IsNullOrWhiteSpace(preset.ModelId)) parts.Add(preset.ModelId);
+                if (!string.IsNullOrWhiteSpace(preset.Effort)) parts.Add(preset.Effort);
+                var title = string.IsNullOrWhiteSpace(preset.CustomLabel) ? agentName : preset.CustomLabel;
+                var subtitle = string.Join(" · ", parts);
+                specs.Add(new PinnedPresetSpec(
+                    preset.Id,
+                    preset.AgentId,
+                    agentName,
+                    title,
+                    subtitle,
+                    isTunnel));
+            }
+        }
+        if (PinnedPresetsMatch(specs))
         {
             return;
         }
-        var agentMap = availableAgents.ToDictionary(a => a.Id, a => a.Name, StringComparer.OrdinalIgnoreCase);
-        foreach (var preset in _providers.ListPinnedPresets())
+        PinnedPresets.Clear();
+        foreach (var spec in specs)
         {
-            if (!agentMap.TryGetValue(preset.AgentId, out var agentName))
-            {
-                continue;
-            }
-            var isTunnel = false;
-            string? sourceName = null;
-            if (!string.IsNullOrWhiteSpace(preset.BackendRef))
-            {
-                if (AgentBackendRefs.TryParseProvider(preset.BackendRef, out var pid)
-                    || AgentBackendRefs.TryParseTunnel(preset.BackendRef, out pid))
-                {
-                    var prov = _providers.Find(pid);
-                    if (prov is null || !prov.Enabled) continue;
-                    if (isRemoteHost && !prov.AllowRemoteTunnel) continue;
-                    isTunnel = isRemoteHost || AgentBackendRefs.TryParseTunnel(preset.BackendRef, out _);
-                    sourceName = isTunnel ? $"⚡ {prov.Name}" : prov.Name;
-                }
-            }
-            var parts = new List<string>();
-            if (!string.IsNullOrWhiteSpace(sourceName)) parts.Add(sourceName);
-            if (!string.IsNullOrWhiteSpace(preset.ModelId)) parts.Add(preset.ModelId);
-            if (!string.IsNullOrWhiteSpace(preset.Effort)) parts.Add(preset.Effort);
-            var title = string.IsNullOrWhiteSpace(preset.CustomLabel) ? agentName : preset.CustomLabel;
-            var subtitle = string.Join(" · ", parts);
             PinnedPresets.Add(new LauncherPinnedPresetViewModel(
-                preset.Id,
-                preset.AgentId,
-                agentName,
-                title,
-                subtitle,
-                isTunnel,
+                spec.Id,
+                spec.AgentId,
+                spec.AgentName,
+                spec.Title,
+                spec.Subtitle,
+                spec.IsTunnel,
                 LaunchPinnedPreset,
                 UnpinPreset));
         }
@@ -356,6 +587,8 @@ public sealed partial class LauncherViewModel : ObservableObject
 
     partial void OnIsScanningChanged(bool value)
     {
+        _lastShowScanning = ShowScanning;
+        _lastShowNoAgents = ShowNoAgents;
         OnPropertyChanged(nameof(ShowScanning));
         OnPropertyChanged(nameof(ShowNoAgents));
     }
@@ -367,10 +600,13 @@ public sealed partial class LauncherViewModel : ObservableObject
         {
             return;
         }
-        ExpandedAgent?.IsExpanded = false;
-        ExpandedAgent = agent;
+        if (!ReferenceEquals(agent, ExpandedAgent))
+        {
+            ExpandedAgent?.IsExpanded = false;
+            ExpandedAgent = agent;
+            agent?.IsExpanded = true;
+        }
         Panel = agent is null ? null : PanelOf(agent);
-        agent?.IsExpanded = true;
     }
 
     [RelayCommand]
@@ -620,11 +856,16 @@ public sealed partial class LauncherViewModel : ObservableObject
 
     private void ClearPanels()
     {
+        if (_panels.Count == 0 && Panel is null)
+        {
+            return;
+        }
         foreach (var panel in _panels.Values)
         {
             panel.Dispose();
         }
         _panels.Clear();
+        Panel = null;
     }
 
     private void Close() => CloseRequested?.Invoke(this, EventArgs.Empty);

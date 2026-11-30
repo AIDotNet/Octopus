@@ -34,11 +34,12 @@ public sealed class AgentUsagePluginTests
         Assert.True(result.IsValid, string.Join("\n", result.Issues));
         Assert.Empty(result.Issues);
         var manifest = result.Manifest!;
-        Assert.Equal(7, manifest.Contributes.UsageProviders.Count);
+        Assert.Equal(8, manifest.Contributes.UsageProviders.Count);
         Assert.Contains(manifest.Contributes.UsageProviders, p => p.Agent == "agy");
         Assert.Contains(manifest.Contributes.UsageProviders, p => p.Agent == "copilot");
         Assert.Contains(manifest.Permissions.Requests, r => r.Key == "agents.probes.agy.usage");
         Assert.Contains(manifest.Permissions.Requests, r => r.Key == "agents.probes.copilot.quota");
+        Assert.Contains(manifest.Permissions.Requests, r => r.Key == "agents.probes.devin.account");
         Assert.Contains(manifest.Permissions.FsAgentData, d => d.Agent == "agy" && d.Include.Contains("brain/*/.system_generated/logs/transcript.jsonl"));
         Assert.Contains(manifest.Permissions.FsAgentData, d => d.Agent == "copilot" && d.Include.Contains("session-state/**/events.jsonl"));
         Assert.Contains(manifest.Permissions.FsAgentData, d => d.Agent == "grok" && d.Include.Contains("sessions/**/usage.json"));
@@ -313,6 +314,7 @@ public sealed class AgentUsagePluginTests
             h.Usage.Update("agy", Id, Cached(null, 24));
             h.Usage.Update("copilot", Id, Cached("c0p110700001", 20));
             h.Usage.Update("cursor", Id, new JsonObject { ["plan"] = "pro", ["windows"] = new JsonArray(), ["source"] = "official" });
+            h.Usage.Update("devin", Id, new JsonObject { ["plan"] = "Devin Pro", ["windows"] = new JsonArray(), ["source"] = "official" });
         });
         await using var _ = harness;
 
@@ -331,6 +333,7 @@ public sealed class AgentUsagePluginTests
             && agents.Probes.Contains("agy:")
             && agents.Probes.Contains("copilot:c0p110700001")
             && agents.Probes.Contains("cursor:")
+            && agents.Probes.Contains("devin:")
             && agents.Probes.Contains("claude:a1b2c3d4e5f6"));
     }
 
@@ -382,6 +385,22 @@ public sealed class AgentUsagePluginTests
         Assert.Contains("55232/config", tree);
         Assert.Contains("47196/config", tree);
         Assert.True(tree.Contains("No data yet: 47196/config") || tree.Contains("还没有数据：47196/config"), tree);
+    }
+
+    [Fact]
+    public async Task Devin_AccountProbe_BecomesAPlanSnapshot_WithTheOfficialUsageHint()
+    {
+        var (harness, manager, agents) = await StartAsync();
+        await using var _ = harness;
+
+        await manager.ExecuteCommandAsync("octopus.agent-usage.refresh", cancellationToken: TestContext.Current.CancellationToken);
+
+        await Harness.WaitUntil(() => harness.Usage.Get("devin") is not null, 10_000);
+        var snapshot = harness.Usage.Get("devin")!.Snapshot;
+        Assert.Equal("Pro", snapshot["plan"]!.GetValue<string>());
+        Assert.Empty(snapshot["windows"]!.AsArray());
+        Assert.Equal("noOfficialSource", snapshot["unavailable"]!["reason"]!.GetValue<string>());
+        Assert.Contains("devin:", agents.Probes);
     }
 
     [Fact]
@@ -804,6 +823,7 @@ public sealed class AgentUsagePluginTests
                 {
                     ("claude", "Claude Code"), ("codex", "Codex CLI"), ("agy", "Antigravity CLI"),
                     ("copilot", "GitHub Copilot CLI"), ("grok", "Grok CLI"), ("cursor", "Cursor"), ("opencode", "OpenCode"),
+                    ("devin", "Devin CLI"),
                 })
                 {
                     list.Add((JsonNode)new JsonObject { ["id"] = id, ["name"] = name, ["installed"] = true });
@@ -859,6 +879,8 @@ public sealed class AgentUsagePluginTests
                             : JsonNode.Parse($$"""{ "quotaSnapshots": { "premium_interactions": { "entitlementRequests": 300, "usedRequests": 60, "remainingPercentage": 80, "resetDate": "{{futureWeekIso}}" } } }"""),
                     },
                     "cursor" => new JsonObject { ["ok"] = true, ["account"] = "", ["data"] = new JsonObject { ["subscriptionTier"] = "pro" } },
+                    // `devin auth status` after key-value parsing and selection; the email and team id never leave the host.
+                    "devin" => new JsonObject { ["ok"] = true, ["account"] = "", ["completedAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), ["data"] = JsonNode.Parse("""{ "account": { "tier": "Devin Pro", "plan": "Pro" } }""") },
                     // claude auth status --json, as this machine answered (the e-mail is not selected by the probe).
                     "claude" => new JsonObject { ["ok"] = true, ["account"] = call.String("account") ?? "", ["data"] = JsonNode.Parse("""{ "loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max", "planTier": "max_20x" }""") },
                     _ => new JsonObject { ["ok"] = false, ["error"] = "NotDeclared" },

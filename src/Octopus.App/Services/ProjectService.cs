@@ -346,6 +346,17 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         Raise(ProjectChangeKind.ProjectSandbox, project);
     }
 
+    public void SetProjectHidden(string projectId, bool hidden)
+    {
+        var project = Find(projectId);
+        if (project is null || project.IsHidden == hidden)
+        {
+            return;
+        }
+        project.IsHidden = hidden;
+        Raise(ProjectChangeKind.Projects, project);
+    }
+
     public void SetCurrent(string projectId)
     {
         var project = Find(projectId);
@@ -430,7 +441,8 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         {
             return remembered;
         }
-        return _document.Projects.FirstOrDefault(p => DeviceKeys.Matches(p, deviceKey));
+        return _document.Projects.FirstOrDefault(p => DeviceKeys.Matches(p, deviceKey) && !p.IsHidden)
+            ?? _document.Projects.FirstOrDefault(p => DeviceKeys.Matches(p, deviceKey));
     }
 
     // ---- groups ----
@@ -1024,6 +1036,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             Icon = project.Icon,
             Image = project.Image,
             IsExpanded = project.IsExpanded,
+            IsHidden = project.IsHidden,
             GroupId = project.GroupId,
             ActiveItemId = activeItemId,
             DockLayout = hasTransient ? null : project.DockLayout,

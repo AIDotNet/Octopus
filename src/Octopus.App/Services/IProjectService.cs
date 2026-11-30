@@ -44,6 +44,8 @@ public interface IProjectService
     void SetProjectAgentBackend(string projectId, string agentId, string? backendRef);
     /// <summary>Sets or clears a project's sandbox execution configuration.</summary>
     void SetProjectSandbox(string projectId, Octopus.Core.Sandboxes.ProjectSandboxConfig? sandbox);
+    /// <summary>Hides a project into the rail's bottom-left overflow drawer or restores it to the main rail.</summary>
+    void SetProjectHidden(string projectId, bool hidden);
     void SetCurrent(string projectId);
 
     /// <summary>Adds a port forward to a project on an SSH host (design/11-SSH隧道.md); saved after a pause.</summary>

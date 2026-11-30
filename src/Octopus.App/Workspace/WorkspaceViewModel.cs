@@ -57,6 +57,9 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
     public EmptyStateViewModel EmptyState { get; }
     public BotGroupRoomViewModel? GroupRoom { get; }
 
+    /// <summary>Raised when a project or bot dock controller is disposed so views hosting its layout can detach it immediately.</summary>
+    public event EventHandler<object>? LayoutDisposed;
+
     /// <summary>The dock layout of the current project or bot; null while there is none.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowDockLayout), nameof(ShowNoProjectEmpty), nameof(ShowNoBotEmpty))]
@@ -168,14 +171,18 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         foreach (var gone in _controllers.Keys.Where(id => _projects.Projects.All(p => p.Id != id)).ToList())
         {
             _controllers.Remove(gone, out var controller);
-            controller!.Dispose();
+            var layout = controller!.Layout;
+            controller.Dispose();
+            LayoutDisposed?.Invoke(this, layout);
         }
         if (_bots is not null)
         {
             foreach (var goneBot in _botControllers.Keys.Where(id => _bots.Bots.All(b => b.Id != id)).ToList())
             {
                 _botControllers.Remove(goneBot, out var botController);
-                botController!.Dispose();
+                var layout = botController!.Layout;
+                botController.Dispose();
+                LayoutDisposed?.Invoke(this, layout);
             }
         }
 
@@ -209,9 +216,13 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
                 existingBot = CreateBot(currentBot);
                 _botControllers[currentBot.Id] = existingBot;
             }
-            foreach (var botController in _botControllers.Values) botController.SetActive(ReferenceEquals(botController, existingBot));
+            foreach (var botController in _botControllers.Values)
+            {
+                if (!ReferenceEquals(botController, existingBot)) botController.SetActive(false);
+            }
             var botChanged = !ReferenceEquals(CurrentLayout, existingBot.Layout);
             CurrentLayout = existingBot.Layout;
+            existingBot.SetActive(true);
             if (botChanged)
             {
                 existingBot.ActivateCurrent();
@@ -235,9 +246,13 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
             existing = Create(current);
             _controllers[current.Id] = existing;
         }
-        foreach (var controller in _controllers.Values) controller.SetActive(ReferenceEquals(controller, existing));
+        foreach (var controller in _controllers.Values)
+        {
+            if (!ReferenceEquals(controller, existing)) controller.SetActive(false);
+        }
         var changed = !ReferenceEquals(CurrentLayout, existing.Layout);
         CurrentLayout = existing.Layout;
+        existing.SetActive(true);
         if (changed)
         {
             existing.ActivateCurrent();
@@ -266,12 +281,16 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         _botGroups?.Changed -= OnBotGroupsChanged;
         foreach (var controller in _controllers.Values)
         {
+            var layout = controller.Layout;
             controller.Dispose();
+            LayoutDisposed?.Invoke(this, layout);
         }
         _controllers.Clear();
         foreach (var controller in _botControllers.Values)
         {
+            var layout = controller.Layout;
             controller.Dispose();
+            LayoutDisposed?.Invoke(this, layout);
         }
         _botControllers.Clear();
         await _registry.ReleaseAllAsync();

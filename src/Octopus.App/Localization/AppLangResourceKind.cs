@@ -1958,4 +1958,12 @@ public enum AppLangResourceKind
     SandboxWorktreeModePerWorktree,
     SandboxWorktreeModeShared,
     SandboxCloudNoPerWorktreeNotice,
+    // Project rail overflow drawer & VS Code-style plugin marketplace.
+    HideProject,
+    UnhideProject,
+    PluginMarketplace,
+    PinPluginMarketplace,
+    UnpinPluginMarketplace,
+    RailOverflowMore,
+    SettingsKeyTogglePluginMarketplace,
 }

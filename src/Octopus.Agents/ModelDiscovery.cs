@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Octopus.Core.Agents;
 using Octopus.Platform;
@@ -199,11 +200,17 @@ public sealed partial class ModelDiscovery : IModelDiscovery
     /// <summary>Parses discovery output; exposed for tests.</summary>
     public static IReadOnlyList<AgentOption> Parse(string output, string parser)
     {
+        if (string.Equals(parser, "json", StringComparison.OrdinalIgnoreCase))
+        {
+            return ParseJson(output);
+        }
+
         var options = new List<AgentOption>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var separator = string.Equals(parser, "idDashLabel", StringComparison.OrdinalIgnoreCase) ? " - "
             : string.Equals(parser, "idTabLabel", StringComparison.OrdinalIgnoreCase) ? "\t"
             : null;
+        var bullet = string.Equals(parser, "bulletId", StringComparison.OrdinalIgnoreCase);
         foreach (var rawLine in AnsiRegex().Replace(output, "").Split('\n'))
         {
             var line = rawLine.Trim();
@@ -213,7 +220,15 @@ public sealed partial class ModelDiscovery : IModelDiscovery
             }
             string id;
             string? label = null;
-            if (separator is not null)
+            if (bullet)
+            {
+                if (line[0] is not ('*' or '-' or '•' or '●'))
+                {
+                    continue;
+                }
+                id = line[1..].Trim().Split(' ', 2)[0];
+            }
+            else if (separator is not null)
             {
                 var split = line.IndexOf(separator, StringComparison.Ordinal);
                 if (split <= 0)
@@ -235,6 +250,48 @@ public sealed partial class ModelDiscovery : IModelDiscovery
         }
         return options;
     }
+
+    private static IReadOnlyList<AgentOption> ParseJson(string output)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(output);
+            if (document.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                return [];
+            }
+            var options = new List<AgentOption>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in document.RootElement.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+                var id = StringProperty(item, "id") ?? StringProperty(item, "modelId");
+                if (string.IsNullOrWhiteSpace(id) || !seen.Add(id))
+                {
+                    continue;
+                }
+                options.Add(new AgentOption
+                {
+                    Id = id,
+                    Label = StringProperty(item, "displayName") ?? StringProperty(item, "label") ?? StringProperty(item, "name"),
+                    Note = StringProperty(item, "description"),
+                });
+            }
+            return options;
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static string? StringProperty(JsonElement item, string name) =>
+        item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
 
     [GeneratedRegex("\u001b\\[[0-9;?]*[ -/]*[@-~]|\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)")]
     private static partial Regex AnsiRegex();

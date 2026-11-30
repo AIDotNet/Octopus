@@ -11,6 +11,7 @@ public sealed class AppSettingsModel
     public AppearanceSettings Appearance { get; set; } = new();
     public WindowSettings? Window { get; set; }
     public SidebarSettings Sidebar { get; set; } = new();
+    public WorkbenchLayoutSettings Layout { get; set; } = new();
     public RightPanelSettings RightPanel { get; set; } = new();
     public TerminalSettings Terminal { get; set; } = new();
     public AgentSettings Agents { get; set; } = new();
@@ -255,6 +256,58 @@ public sealed class SidebarSettings
 {
     public bool IsCollapsed { get; set; }
     public double Width { get; set; } = 260;
+    /// <summary>When true, the Plugin Marketplace icon is pinned permanently above Settings on the left rail instead of tucked into the overflow drawer.</summary>
+    public bool IsPluginMarketplacePinned { get; set; }
+}
+
+/// <summary>Well-known built-in workbench layout preset ids.</summary>
+public static class WorkbenchLayoutPresets
+{
+    public const string Classic = "classic";
+    public const string Codex = "codex";
+    public const string Focus = "focus";
+    public const string Custom = "custom";
+}
+
+/// <summary>Well-known primary sidebar rendering modes (<c>plugin:&lt;layoutId&gt;</c> delegates to a plugin).</summary>
+public static class SidebarLayoutModes
+{
+    public const string Classic = "classic";
+    public const string CodexTree = "codex-tree";
+    public const string PluginPrefix = "plugin:";
+
+    public static string ForPlugin(string layoutId) => PluginPrefix + layoutId;
+
+    public static bool TryParsePlugin(string? mode, out string layoutId)
+    {
+        if (mode is not null && mode.StartsWith(PluginPrefix, StringComparison.Ordinal) && mode.Length > PluginPrefix.Length)
+        {
+            layoutId = mode[PluginPrefix.Length..];
+            return true;
+        }
+        layoutId = "";
+        return false;
+    }
+}
+
+/// <summary>Slot-based workbench layout, sidebar sections, custom project menus, and status bar preferences.</summary>
+public sealed class WorkbenchLayoutSettings
+{
+    public string Preset { get; set; } = WorkbenchLayoutPresets.Classic;
+    /// <summary>Whether the 54 px leftmost activity rail is shown (false enters single-column Codex-style mode).</summary>
+    public bool ShowActivityBar { get; set; } = true;
+    /// <summary>Primary sidebar mode: <c>classic</c>, <c>codex-tree</c>, or <c>plugin:&lt;layoutId&gt;</c>.</summary>
+    public string SidebarMode { get; set; } = SidebarLayoutModes.Classic;
+    /// <summary>Whether the bottom status bar is visible.</summary>
+    public bool ShowStatusBar { get; set; } = true;
+    /// <summary>Ordered sidebar section ids (built-in: <c>projects</c>, <c>recent</c>, <c>bots</c>, plus plugin section ids).</summary>
+    public List<string> SidebarSectionOrder { get; set; } = [];
+    /// <summary>Sidebar section ids hidden by the user.</summary>
+    public List<string> HiddenSidebarSections { get; set; } = [];
+    /// <summary>Project context/popover menu item ids hidden by the user (built-in or plugin command ids).</summary>
+    public List<string> HiddenProjectMenuItems { get; set; } = [];
+    /// <summary>Status bar item ids hidden by the user (built-in or plugin status bar ids).</summary>
+    public List<string> HiddenStatusBarItems { get; set; } = [];
 }
 
 /// <summary>The panel on the right: files of the project folder and, in a git repository, source control.</summary>

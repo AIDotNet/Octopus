@@ -1922,5 +1922,12 @@
     <unit id="SandboxWorktreeModePerWorktree"><segment><source>One sandbox per Git worktree (recommended)</source></segment></unit>
     <unit id="SandboxWorktreeModeShared"><segment><source>Shared sandbox across project</source></segment></unit>
     <unit id="SandboxCloudNoPerWorktreeNotice"><segment><source>Official Octopus Cloud currently provides a single managed cloud host and does not support per-worktree sandboxes. Use a local container provider (Docker, Podman, Apple Container) or self-hosted OpenSandbox for 1-worktree-1-sandbox isolation.</source></segment></unit>
+    <unit id="HideProject"><segment><source>Hide</source></segment></unit>
+    <unit id="UnhideProject"><segment><source>Show in sidebar</source></segment></unit>
+    <unit id="PluginMarketplace"><segment><source>Plugin Marketplace</source></segment></unit>
+    <unit id="PinPluginMarketplace"><segment><source>Pin to sidebar</source></segment></unit>
+    <unit id="UnpinPluginMarketplace"><segment><source>Unpin from sidebar</source></segment></unit>
+    <unit id="RailOverflowMore"><segment><source>More (Hidden projects &amp; Marketplace)</source></segment></unit>
+    <unit id="SettingsKeyTogglePluginMarketplace"><segment><source>Toggle Plugin Marketplace</source></segment></unit>
   </file>
 </xliff>
