@@ -119,6 +119,7 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
     private readonly Action<string>? _switchToWorkspace;
     private readonly Dictionary<string, HashSet<string>> _selectedFilesByWorkspace = new(StringComparer.Ordinal);
     private readonly bool _ready;
+    private int _preflightGeneration;
 
     public WorktreeConvergenceViewModel(
         Project project,
@@ -156,6 +157,7 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
     [ObservableProperty] public partial string IntegrationBranchName { get; set; } = "";
     [ObservableProperty] public partial bool RebaseBeforeMerge { get; set; }
     [ObservableProperty] public partial bool RemoveMergedWorkspaces { get; set; } = true;
+    [ObservableProperty] public partial bool ForceDeleteUnmergedBranches { get; set; }
     [ObservableProperty] public partial WorktreeConvergenceRowViewModel? SelectedRow { get; set; }
     [ObservableProperty] public partial string? CompareAgainstSelection { get; set; }
     [ObservableProperty] public partial ConvergencePreflightReport? Preflight { get; set; }
@@ -206,6 +208,14 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
             $"将清理 {Preflight.BranchesToDelete.Count} 个 worktree / 分支：{string.Join(", ", Preflight.BranchesToDelete)}",
             $"Will remove {Preflight.BranchesToDelete.Count} worktree(s)/branch(es): {string.Join(", ", Preflight.BranchesToDelete)}");
 
+    public string PreflightWarningsText => Preflight is { Warnings.Count: > 0 }
+        ? string.Join("\n", Preflight.Warnings.Select(w => $"⚠ {w}"))
+        : "";
+    public bool HasPreflightWarnings => !string.IsNullOrWhiteSpace(PreflightWarningsText);
+
+    /// <summary>Force-delete only matters while the preflight found branches carrying commits the target does not have.</summary>
+    public bool ShowForceDeleteOption => Preflight is { UnmergedBranches.Count: > 0 };
+
     public string PreflightBlockingText => Preflight?.BlockingReason ?? "";
     public bool HasPreflightBlocking => !string.IsNullOrWhiteSpace(PreflightBlockingText);
 
@@ -225,6 +235,7 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
     public string LabelIntegrationBranch => PluginText.Get("整合分支名", "Integration branch");
     public string LabelRebase => PluginText.Get("合并前先 Rebase 到最新目标分支", "Rebase onto latest target before merge");
     public string LabelRemoveMerged => PluginText.Get("合并完成后清理已合并 worktree 和分支", "Clean up merged worktrees & branches");
+    public string LabelForceDeleteUnmerged => PluginText.Get("强制删除含未合并提交的分支（不可恢复）", "Force-delete branches with unmerged commits (unrecoverable)");
     public string LabelCompareAgainst => PluginText.Get("对比基准", "Compare vs");
     public string LabelAskAgentCompare => PluginText.Get("让智能体对比 A/B", "Ask Agent to Compare A/B");
     public string LabelAskAgentConflict => PluginText.Get("让智能体解决冲突", "Ask Agent to Resolve Conflict");
@@ -378,9 +389,19 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
                     $"Will converge into '{Preflight.TargetBranch}' ({ExecuteButtonText}):\n• {string.Join("\n• ", keepBranches)}")
                 : PluginText.Get("仅清理选定丢弃的工作区。", "Only cleaning up discarded worktrees.");
 
+            var unmergedLines = Preflight.UnmergedBranches is { Count: > 0 } unmerged
+                ? ForceDeleteUnmergedBranches
+                    ? PluginText.Get(
+                        $"\n\n⚠ 以下分支含未合并提交，将被强制删除且不可恢复 ({unmerged.Count})：\n• {string.Join("\n• ", unmerged)}",
+                        $"\n\n⚠ These branches hold unmerged commits and will be FORCE-deleted unrecoverably ({unmerged.Count}):\n• {string.Join("\n• ", unmerged)}")
+                    : PluginText.Get(
+                        $"\n\n以下分支含未合并提交，worktree 会被移除但分支保留 ({unmerged.Count})：\n• {string.Join("\n• ", unmerged)}",
+                        $"\n\nThese branches hold unmerged commits; worktrees are removed but the branches kept ({unmerged.Count}):\n• {string.Join("\n• ", unmerged)}")
+                : "";
+
             var confirmed = await _dialogs.ConfirmAsync(
                 PluginText.Get("确认收敛与清理", "Confirm Worktree Convergence"),
-                keepLines + deleteLines,
+                keepLines + deleteLines + unmergedLines,
                 ExecuteButtonText,
                 isDanger: Preflight.BranchesToDelete.Count > 0);
             if (!confirmed) return null;
@@ -434,7 +455,8 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
             discardIds,
             RemoveMergedWorkspaces,
             IntegrationBranchName,
-            selectedFiles);
+            selectedFiles,
+            ForceDeleteUnmergedBranches);
     }
 
     partial void OnSelectedRowChanged(WorktreeConvergenceRowViewModel? value)
@@ -475,6 +497,12 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
     }
 
     partial void OnRemoveMergedWorkspacesChanged(bool value)
+    {
+        if (!_ready) return;
+        _ = RefreshPreflightAsync();
+    }
+
+    partial void OnForceDeleteUnmergedBranchesChanged(bool value)
     {
         if (!_ready) return;
         _ = RefreshPreflightAsync();
@@ -553,13 +581,18 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
 
     private async Task RefreshPreflightAsync()
     {
+        // Generation guard: overlapping refreshes (target/strategy edits) resolve out of order — only the
+        // newest report may land, or a stale preflight could green-light a run with newer parameters.
+        var generation = ++_preflightGeneration;
         try
         {
-            Preflight = await _convergence.EvaluatePreflightAsync(BuildRequest());
+            var report = await _convergence.EvaluatePreflightAsync(BuildRequest());
+            if (generation != _preflightGeneration) return;
+            Preflight = report;
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (generation == _preflightGeneration) ErrorMessage = ex.Message;
         }
         NotifyDerived();
     }
@@ -579,6 +612,9 @@ public sealed partial class WorktreeConvergenceViewModel : ObservableObject
         OnPropertyChanged(nameof(KeepCountSummary));
         OnPropertyChanged(nameof(PreflightCleanText));
         OnPropertyChanged(nameof(PreflightCleanupSummary));
+        OnPropertyChanged(nameof(PreflightWarningsText));
+        OnPropertyChanged(nameof(HasPreflightWarnings));
+        OnPropertyChanged(nameof(ShowForceDeleteOption));
         OnPropertyChanged(nameof(PreflightBlockingText));
         OnPropertyChanged(nameof(HasPreflightBlocking));
         OnPropertyChanged(nameof(ExecuteButtonText));

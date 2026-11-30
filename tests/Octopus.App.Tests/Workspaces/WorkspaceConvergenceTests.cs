@@ -172,6 +172,225 @@ public sealed class WorkspaceConvergenceTests : IDisposable
     }
 
     [Fact]
+    public async Task Issue111_DiscardUnmergedBranch_PreservesBranchUnlessExplicitlyForced()
+    {
+        if (_gitExe is null) return;
+        var ct = TestContext.Current.CancellationToken;
+
+        InitRepo();
+        WriteAndCommit(_repo, "base.txt", "v1\n", "init");
+
+        var wsDiscard = await CreateWorktreeAsync("feat-discard", ct);
+        WriteAndCommit(wsDiscard.Path, "precious.txt", "unmerged work\n", "add precious");
+
+        var project = new Project { Name = "demo", Path = _repo, Workspaces = [wsDiscard] };
+        var service = CreateService();
+
+        var request = new ConvergenceRequest(
+            project,
+            "main",
+            ConvergenceStrategy.SequentialMerge,
+            RebaseBeforeMerge: false,
+            KeepWorkspaceIds: [],
+            DiscardWorkspaceIds: [wsDiscard.Id]);
+
+        var preflight = await service.EvaluatePreflightAsync(request, ct);
+        Assert.True(preflight.CanProceed, preflight.BlockingReason);
+        Assert.Contains("feat-discard", preflight.UnmergedBranches ?? []);
+        Assert.Contains(preflight.Warnings, w => w.Contains("not merged"));
+
+        var res = await service.ExecuteAsync(request, ct);
+        Assert.True(res.Succeeded, res.Error);
+        Assert.Contains("feat-discard", res.PreservedBranches ?? []);
+        Assert.Null(res.DeletedBranchTips);
+
+        // The worktree is gone but the branch — and its unmerged commit — survive.
+        Assert.False(Directory.Exists(wsDiscard.Path));
+        Assert.Contains("feat-discard", GitOutput(_repo, "branch --list feat-discard"));
+    }
+
+    [Fact]
+    public async Task Issue111_DiscardUnmergedBranch_WithForceOptIn_DeletesAndReportsRestoreTip()
+    {
+        if (_gitExe is null) return;
+        var ct = TestContext.Current.CancellationToken;
+
+        InitRepo();
+        WriteAndCommit(_repo, "base.txt", "v1\n", "init");
+
+        var wsDiscard = await CreateWorktreeAsync("feat-discard", ct);
+        WriteAndCommit(wsDiscard.Path, "precious.txt", "unmerged work\n", "add precious");
+
+        var project = new Project { Name = "demo", Path = _repo, Workspaces = [wsDiscard] };
+        var service = CreateService();
+
+        var res = await service.ExecuteAsync(new ConvergenceRequest(
+            project,
+            "main",
+            ConvergenceStrategy.SequentialMerge,
+            RebaseBeforeMerge: false,
+            KeepWorkspaceIds: [],
+            DiscardWorkspaceIds: [wsDiscard.Id],
+            ForceDeleteUnmergedBranches: true), ct);
+
+        Assert.True(res.Succeeded, res.Error);
+        Assert.Empty(GitOutput(_repo, "branch --list feat-discard"));
+        var tips = Assert.IsAssignableFrom<IReadOnlyDictionary<string, string>>(res.DeletedBranchTips);
+        Assert.True(tips.ContainsKey("feat-discard"));
+        Assert.Matches("[0-9a-f]{7,40}", tips["feat-discard"]);
+        Assert.Contains("restore:", res.Summary);
+        Assert.Empty(res.PreservedBranches ?? []);
+    }
+
+    [Fact]
+    public async Task Issue111_DiscardMergedBranch_DeletesWithoutForce()
+    {
+        if (_gitExe is null) return;
+        var ct = TestContext.Current.CancellationToken;
+
+        InitRepo();
+        WriteAndCommit(_repo, "base.txt", "v1\n", "init");
+
+        var wsDiscard = await CreateWorktreeAsync("feat-discard", ct);
+        WriteAndCommit(wsDiscard.Path, "merged.txt", "merged work\n", "add merged");
+        // The work already lives in the target: fast-forwarding main makes the branch fully merged.
+        Git(_repo, "merge --ff-only feat-discard");
+
+        var project = new Project { Name = "demo", Path = _repo, Workspaces = [wsDiscard] };
+        var service = CreateService();
+
+        var res = await service.ExecuteAsync(new ConvergenceRequest(
+            project,
+            "main",
+            ConvergenceStrategy.SequentialMerge,
+            RebaseBeforeMerge: false,
+            KeepWorkspaceIds: [],
+            DiscardWorkspaceIds: [wsDiscard.Id]), ct);
+
+        Assert.True(res.Succeeded, res.Error);
+        Assert.Empty(GitOutput(_repo, "branch --list feat-discard"));
+        Assert.Empty(res.PreservedBranches ?? []);
+        Assert.NotNull(res.DeletedBranchTips);
+        Assert.True(res.DeletedBranchTips!.ContainsKey("feat-discard"));
+    }
+
+    [Fact]
+    public async Task Issue115_Preflight_BlocksWhenParticipatingWorktreeIsMidRebase()
+    {
+        if (_gitExe is null) return;
+        var ct = TestContext.Current.CancellationToken;
+
+        InitRepo();
+        WriteAndCommit(_repo, "f.txt", "v1\n", "init");
+
+        var wsKeep = await CreateWorktreeAsync("feat-keep", ct);
+        WriteAndCommit(wsKeep.Path, "f.txt", "keep change\n", "keep edit");
+
+        WriteAndCommit(_repo, "f.txt", "main change\n", "main edit");
+
+        // Force the worktree into a mid-rebase state (conflicting rebase leaves rebase-merge/).
+        var rebase = await _git.RebaseAsync(wsKeep.Path, "main", ct);
+        Assert.False(rebase.Succeeded);
+        var wsOp = await _git.GetOperationStateAsync(wsKeep.Path, ct);
+        Assert.Equal(GitOperationKind.Rebase, wsOp.Kind);
+
+        var project = new Project { Name = "demo", Path = _repo, Workspaces = [wsKeep] };
+        var service = CreateService();
+
+        var report = await service.EvaluatePreflightAsync(new ConvergenceRequest(
+            project,
+            "main",
+            ConvergenceStrategy.SequentialMerge,
+            RebaseBeforeMerge: true,
+            KeepWorkspaceIds: [wsKeep.Id],
+            DiscardWorkspaceIds: []), ct);
+
+        Assert.False(report.CanProceed);
+        Assert.Contains("feat-keep", report.BlockingReason);
+        Assert.Contains("Rebase", report.BlockingReason);
+
+        var abort = await _git.RebaseAbortAsync(wsKeep.Path, ct);
+        Assert.True(abort.Succeeded, abort.Error);
+    }
+
+    [Fact]
+    public async Task Issue115_FailedRun_SwitchesCheckoutBackToOriginalBranch()
+    {
+        if (_gitExe is null) return;
+        var ct = TestContext.Current.CancellationToken;
+
+        InitRepo();
+        WriteAndCommit(_repo, "base.txt", "v1\n", "init");
+
+        // The main checkout sits on "dev", not on the convergence target.
+        Git(_repo, "checkout -b dev");
+
+        var wsKeep = await CreateWorktreeAsync("feat-keep", ct);
+        WriteAndCommit(wsKeep.Path, "feature.txt", "x\n", "add feature");
+
+        var project = new Project { Name = "demo", Path = _repo, Workspaces = [wsKeep] };
+        var service = CreateService();
+
+        // Integration branch "main" already exists → CreateBranchAsync fails after the switch to "main".
+        var res = await service.ExecuteAsync(new ConvergenceRequest(
+            project,
+            "main",
+            ConvergenceStrategy.CombineIntoBranch,
+            RebaseBeforeMerge: false,
+            KeepWorkspaceIds: [wsKeep.Id],
+            DiscardWorkspaceIds: [],
+            IntegrationBranchName: "main"), ct);
+
+        Assert.False(res.Succeeded);
+        Assert.False(res.HasConflicts);
+        Assert.Equal("dev", res.CurrentBranch);
+        Assert.Contains("switched back to 'dev'", res.Error ?? res.Summary);
+        Assert.Equal("dev", (await _git.GetStatusAsync(_repo, ct))?.Branch);
+    }
+
+    [Fact]
+    public async Task Issue115_ConflictRun_StaysOnTargetBranchAndSaysSo()
+    {
+        if (_gitExe is null) return;
+        var ct = TestContext.Current.CancellationToken;
+
+        InitRepo();
+        WriteAndCommit(_repo, "conflict.txt", "base\n", "init");
+
+        var wsKeep = await CreateWorktreeAsync("feat-keep", ct);
+        WriteAndCommit(wsKeep.Path, "conflict.txt", "keep side\n", "keep edit");
+
+        // Put main on a divergent line so merging feat-keep conflicts.
+        WriteAndCommit(_repo, "conflict.txt", "main divergent\n", "main edit");
+
+        // The main checkout sits on "dev" (same tip as main), not on the convergence target.
+        Git(_repo, "checkout -b dev");
+
+        var project = new Project { Name = "demo", Path = _repo, Workspaces = [wsKeep] };
+        var service = CreateService();
+
+        var res = await service.ExecuteAsync(new ConvergenceRequest(
+            project,
+            "main",
+            ConvergenceStrategy.SequentialMerge,
+            RebaseBeforeMerge: false,
+            KeepWorkspaceIds: [wsKeep.Id],
+            DiscardWorkspaceIds: []), ct);
+
+        Assert.False(res.Succeeded);
+        Assert.True(res.HasConflicts);
+        Assert.Equal("main", res.CurrentBranch);
+        var text = $"{res.Error} {res.Summary}";
+        Assert.Contains("stays on 'main'", text);
+        Assert.Contains("'dev'", text);
+
+        // The repository really is left mid-merge on the target branch for in-place resolution.
+        Assert.Equal("main", (await _git.GetStatusAsync(_repo, ct))?.Branch);
+        var abort = await _git.MergeAbortAsync(_repo, ct);
+        Assert.True(abort.Succeeded, abort.Error);
+    }
+
+    [Fact]
     public void Issue76_BuildAgentComparisonPrompt_IncludesBothBranchesAndDiffStats()
     {
         var service = CreateService();
@@ -241,6 +460,21 @@ public sealed class WorkspaceConvergenceTests : IDisposable
         })!;
         proc.WaitForExit();
         if (proc.ExitCode != 0) throw new InvalidOperationException($"git {args} failed: {proc.StandardError.ReadToEnd()}");
+    }
+
+    private string GitOutput(string dir, string args)
+    {
+        using var proc = Process.Start(new ProcessStartInfo(_gitExe!, args)
+        {
+            WorkingDirectory = dir,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        })!;
+        var output = proc.StandardOutput.ReadToEnd();
+        proc.WaitForExit();
+        if (proc.ExitCode != 0) throw new InvalidOperationException($"git {args} failed: {proc.StandardError.ReadToEnd()}");
+        return output;
     }
 
     private sealed class StubLoginEnvironment : ILoginEnvironment

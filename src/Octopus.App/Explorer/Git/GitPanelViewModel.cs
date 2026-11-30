@@ -123,7 +123,9 @@ public sealed partial class GitPanelViewModel : ObservableObject
 
     public bool HasActiveOperation => OperationState.IsActive;
     public bool IsRebaseOperation => OperationState.Kind == GitOperationKind.Rebase;
-    public bool CanContinueOperation => !IsBusy && OperationState.Kind != GitOperationKind.None && OperationState.ConflictedPaths.Count == 0;
+    public bool CanContinueOperation => !IsBusy
+        && OperationState.Kind is GitOperationKind.Merge or GitOperationKind.Rebase or GitOperationKind.CherryPick or GitOperationKind.Revert
+        && OperationState.ConflictedPaths.Count == 0;
     public string ContinueOperationLabel => Octopus.App.Plugins.PluginText.Get("继续", "Continue");
     public string SkipRebaseLabel => Octopus.App.Plugins.PluginText.Get("跳过", "Skip");
     public string AbortOperationLabel => Octopus.App.Plugins.PluginText.Get("放弃", "Abort");
@@ -136,15 +138,26 @@ public sealed partial class GitPanelViewModel : ObservableObject
             Octopus.App.Plugins.PluginText.Get($"变基进行中 ({step}/{total})", $"Rebase in progress ({step}/{total})"),
         GitOperationKind.Rebase => Octopus.App.Plugins.PluginText.Get("变基进行中 (Rebase)", "Rebase in progress"),
         GitOperationKind.CherryPick => Octopus.App.Plugins.PluginText.Get("Cherry-pick 进行中", "Cherry-pick in progress"),
+        GitOperationKind.Revert => Octopus.App.Plugins.PluginText.Get("Revert 进行中", "Revert in progress"),
+        GitOperationKind.SquashMerge => Octopus.App.Plugins.PluginText.Get("Squash 合并进行中", "Squash merge in progress"),
+        GitOperationKind.Bisect => Octopus.App.Plugins.PluginText.Get("Bisect 进行中", "Bisect in progress"),
         _ when OperationState.ConflictedPaths.Count > 0 => Octopus.App.Plugins.PluginText.Get("存在合并冲突", "Merge conflicts"),
         _ => "",
     };
 
-    public string OperationSubtitle => OperationState.ConflictedPaths.Count > 0
-        ? Octopus.App.Plugins.PluginText.Get(
+    public string OperationSubtitle => OperationState.Kind switch
+    {
+        GitOperationKind.Bisect => Octopus.App.Plugins.PluginText.Get(
+            "正在二分定位（detached HEAD），完成后点击「放弃」返回原分支；期间不要发起其他历史操作。",
+            "Mid-bisect on a detached HEAD. Abort to return to your branch; avoid other history operations meanwhile."),
+        GitOperationKind.SquashMerge when OperationState.ConflictedPaths.Count == 0 => Octopus.App.Plugins.PluginText.Get(
+            "Squash 合并已暂存，提交即可完成；点「放弃」撤销这次合并。",
+            "Squash merge is staged. Commit to finish it, or Abort to undo the merge."),
+        _ when OperationState.ConflictedPaths.Count > 0 => Octopus.App.Plugins.PluginText.Get(
             $"还有 {OperationState.ConflictedPaths.Count} 个冲突文件待解决，全部解决后点击「继续」。",
-            $"{OperationState.ConflictedPaths.Count} conflicted file(s) remaining. Resolve all then click Continue.")
-        : Octopus.App.Plugins.PluginText.Get("所有冲突已解决，可点击「继续」完成操作。", "All conflicts resolved. Click Continue to finish.");
+            $"{OperationState.ConflictedPaths.Count} conflicted file(s) remaining. Resolve all then click Continue."),
+        _ => Octopus.App.Plugins.PluginText.Get("所有冲突已解决，可点击「继续」完成操作。", "All conflicts resolved. Click Continue to finish."),
+    };
 
     /// <summary>What is running ("Pushing…"); empty when nothing is.</summary>
     [ObservableProperty] public partial string BusyText { get; private set; } = "";
@@ -716,8 +729,8 @@ public sealed partial class GitPanelViewModel : ObservableObject
         if (OperationState.IsActive)
         {
             GitError = Octopus.App.Plugins.PluginText.Get(
-                "当前已有进行中的合并/变基操作，请先继续或放弃。",
-                "Another merge, rebase, or cherry-pick is already in progress. Continue or abort it first.");
+                "当前已有进行中的 Git 操作（合并/变基/拣选/还原/二分），请先继续或放弃。",
+                "A git operation (merge, rebase, cherry-pick, revert, or bisect) is already in progress. Continue or abort it first.");
             return false;
         }
         if (HasDirtyWorkingTreeForMerge())
@@ -762,6 +775,7 @@ public sealed partial class GitPanelViewModel : ObservableObject
         GitOperationKind.Merge => RunAsync(root => _git.MergeContinueAsync(root), includeLog: true),
         GitOperationKind.Rebase => RunAsync(root => _git.RebaseContinueAsync(root), includeLog: true),
         GitOperationKind.CherryPick => RunAsync(root => _git.CherryPickContinueAsync(root), includeLog: true),
+        GitOperationKind.Revert => RunAsync(root => _git.RevertContinueAsync(root), includeLog: true),
         _ => Task.CompletedTask,
     };
 
@@ -771,10 +785,15 @@ public sealed partial class GitPanelViewModel : ObservableObject
         GitOperationKind.Merge => RunAsync(root => _git.MergeAbortAsync(root), includeLog: true),
         GitOperationKind.Rebase => RunAsync(root => _git.RebaseAbortAsync(root), includeLog: true),
         GitOperationKind.CherryPick => RunAsync(root => _git.CherryPickAbortAsync(root), includeLog: true),
+        GitOperationKind.Revert => RunAsync(root => _git.RevertAbortAsync(root), includeLog: true),
+        GitOperationKind.SquashMerge => RunAsync(root => _git.SquashMergeAbortAsync(root), includeLog: true),
+        GitOperationKind.Bisect => RunAsync(root => _git.BisectResetAsync(root), includeLog: true),
         _ => Task.CompletedTask,
     };
 
-    private bool CanAbortOperation() => !IsBusy && OperationState.Kind != GitOperationKind.None;
+    private bool CanAbortOperation() => !IsBusy && OperationState.Kind is
+        GitOperationKind.Merge or GitOperationKind.Rebase or GitOperationKind.CherryPick
+        or GitOperationKind.Revert or GitOperationKind.SquashMerge or GitOperationKind.Bisect;
 
     [RelayCommand(CanExecute = nameof(CanSkipRebaseStep))]
     private Task SkipRebaseStepAsync() => RunAsync(root => _git.RebaseSkipAsync(root), includeLog: true);
