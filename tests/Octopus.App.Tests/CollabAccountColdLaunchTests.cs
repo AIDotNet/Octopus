@@ -54,11 +54,12 @@ public sealed class CollabAccountColdLaunchTests
             Root = Directory.CreateDirectory(AppHost.Get<IAppPaths>().CacheDirectory).FullName;
             Work = Directory.CreateDirectory(Path.Combine(Root, "account-work")).FullName;
             Personal = Directory.CreateDirectory(Path.Combine(Root, "account-personal")).FullName;
+            var defaultDirectory = Directory.CreateDirectory(Path.Combine(Root, ".claude")).FullName;
             AppHost.Get<IAccountStore>().Update(doc =>
             {
                 foreach (var (id, directory, origin) in new[]
                          {
-                             ("default", Root, AccountOrigin.Default),
+                             ("default", defaultDirectory, AccountOrigin.Default),
                              ("work", Work, AccountOrigin.External),
                              ("personal", Personal, AccountOrigin.External),
                          })
@@ -105,7 +106,12 @@ public sealed class CollabAccountColdLaunchTests
             }));
             AppHost.Get<ISettingsStore>().Update(s =>
             {
-                s.Agents.Profiles["claude"] = new AgentProfile { DefaultAccountId = "personal" };
+                s.Agents.Profiles["claude"] = new AgentProfile
+                {
+                    DefaultAccountId = "personal",
+                    // The default account's auth file lives in this home; the fixture models ~/.claude under it.
+                    Env = new Dictionary<string, string>(StringComparer.Ordinal) { ["HOME"] = Root },
+                };
                 s.Agents.UseSystemProxy = false;
                 s.Agents.Collab.DefaultIsolation = CollabIsolationMode.Shared;
             });
@@ -614,7 +620,7 @@ public sealed class CollabAccountColdLaunchTests
     [InlineData("terminal", true)]
     [InlineData("gui", false)]
     [InlineData("terminal", false)]
-    public async Task Single_default_account_uses_the_base_environment(string surface, bool different)
+    public async Task Single_default_account_ignores_the_base_config_directory(string surface, bool different)
     {
         using var run = new Run();
         var chosen = Directory.CreateDirectory(run.Work).FullName;
@@ -637,13 +643,10 @@ public sealed class CollabAccountColdLaunchTests
 
         var result = await run.Call(surface, "claude", account: "default");
 
-        Assert.Equal(different, Error(result));
-        if (different)
-        {
-            Assert.Empty(run.Coordinator.GetTasksForItem(run.Parent.Id));
-            return;
-        }
-        Assert.Equal(chosen, LaunchEnvironment(surface).GetValueOrDefault("CLAUDE_CONFIG_DIR"));
+        // An explicit default selection keeps Claude's default auth file in use; a base/profile value that points at
+        // any directory (even the usual one) must not survive into the child.
+        Assert.False(Error(result), (string)result["content"]![0]!["text"]!);
+        Assert.False(LaunchEnvironment(surface).ContainsKey("CLAUDE_CONFIG_DIR"));
     }
 
     [AvaloniaTheory, FreshApp]
@@ -925,6 +928,7 @@ public sealed class CollabAccountColdLaunchTests
             AppHost.Get<IAccountStore>().Update(doc => doc.Accounts.RemoveAll(a => a.AgentId == "claude"));
             var definition = AppHost.Get<IAgentCatalog>().Find("claude")!;
             definition.Accounts!.DefaultDir = chosen;
+            run.Profile.Env["HOME"] = Path.GetDirectoryName(chosen)!;
             var receiver = Path.Combine(run.Root, "review-receive");
             File.WriteAllText(
                 receiver,
@@ -998,6 +1002,7 @@ public sealed class CollabAccountColdLaunchTests
             AppHost.Get<IAccountStore>().Update(doc => doc.Accounts.RemoveAll(a => a.AgentId == "claude"));
             var definition = AppHost.Get<IAgentCatalog>().Find("claude")!;
             definition.Accounts!.DefaultDir = chosen;
+            run.Profile.Env["HOME"] = Path.GetDirectoryName(chosen)!;
             var receiver = Path.Combine(run.Root, "review-receive");
             File.WriteAllText(
                 receiver,
@@ -1252,8 +1257,11 @@ public sealed class CollabAccountColdLaunchTests
             AppHost.Get<IAccountStore>().Update(doc => doc.Accounts.RemoveAll(a => a.AgentId == "claude"));
             var definition = AppHost.Get<IAgentCatalog>().Find("claude")!;
             definition.Accounts!.DefaultDir = chosen;
+            run.Profile.Env["HOME"] = Path.GetDirectoryName(chosen)!;
             var receiver = Path.Combine(run.Root, "review-receive");
-            File.WriteAllText(receiver, "#!/bin/sh\n/bin/cat \"$CLAUDE_CONFIG_DIR/account.marker\"\n");
+            File.WriteAllText(
+                receiver,
+                "#!/bin/sh\nif test \"${CLAUDE_CONFIG_DIR+x}\" = x; then printf 'set|'; /bin/cat \"$CLAUDE_CONFIG_DIR/account.marker\"; else printf 'unset|'; /bin/cat '" + chosen.Replace("'", "'\"'\"'") + "/account.marker'; fi\n");
             if (!OperatingSystem.IsWindows())
             {
                 File.SetUnixFileMode(receiver, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -1267,12 +1275,21 @@ public sealed class CollabAccountColdLaunchTests
             Assert.Equal(omit ? null : "default", (string?)body["account_id"]);
             var spec = AppHost.Get<FakeTerminalConnectionFactory>().Started.Last();
             Assert.Equal("/bin/zsh", spec.FileName);
-            if (!omit)
+            if (omit)
             {
-                Assert.Contains(spec.Arguments, argument => argument.Contains("CLAUDE_CONFIG_DIR", StringComparison.Ordinal));
+                Assert.True(spec.Environment.ContainsKey("CLAUDE_CONFIG_DIR"));
+            }
+            else
+            {
+                // The explicit default selection removes the inherited value and the startup export, so Claude reads
+                // its unredirected ~/.claude.json rather than a nested file.
+                Assert.False(spec.Environment.ContainsKey("CLAUDE_CONFIG_DIR"));
+                Assert.Contains(spec.Arguments, argument =>
+                    argument.Contains("unset", StringComparison.Ordinal)
+                    && argument.Contains("CLAUDE_CONFIG_DIR", StringComparison.Ordinal));
             }
             var marker = await RunCommand(spec.FileName, spec.WorkingDirectory!, spec.Arguments, spec.Environment);
-            Assert.Equal(omit ? "personal" : "work", marker);
+            Assert.Equal(omit ? "set|personal" : "unset|work", marker);
         }
         finally
         {
@@ -1285,7 +1302,7 @@ public sealed class CollabAccountColdLaunchTests
     [AvaloniaTheory, FreshApp]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Sole_default_terminal_uses_the_inherited_environment(bool different)
+    public async Task Sole_default_terminal_ignores_the_inherited_config_directory(bool different)
     {
         var fixture = Directory.CreateTempSubdirectory("octopus-sole-default-").FullName;
         var chosen = Directory.CreateDirectory(Path.Combine(fixture, "chosen")).FullName;
@@ -1311,16 +1328,14 @@ public sealed class CollabAccountColdLaunchTests
             });
             var definition = AppHost.Get<IAgentCatalog>().Find("claude")!;
             definition.Accounts!.DefaultDir = chosen;
+            run.Profile.Env["HOME"] = Path.GetDirectoryName(chosen)!;
 
             var result = await run.Call("terminal", "claude", account: "default");
 
-            Assert.Equal(different, Error(result));
-            if (different)
-            {
-                Assert.Empty(run.Coordinator.GetTasksForItem(run.Parent.Id));
-                return;
-            }
-            Assert.Equal(chosen, LaunchEnvironment("terminal").GetValueOrDefault("CLAUDE_CONFIG_DIR"));
+            // The inherited value is removed whether it names the account directory or another one: exporting it would
+            // redirect Claude's default authentication file.
+            Assert.False(Error(result), (string)result["content"]![0]!["text"]!);
+            Assert.False(LaunchEnvironment("terminal").ContainsKey("CLAUDE_CONFIG_DIR"));
         }
         finally
         {

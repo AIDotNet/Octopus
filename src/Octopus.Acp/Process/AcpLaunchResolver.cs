@@ -99,7 +99,9 @@ public sealed class AcpLaunchResolver(
         Action<string>? onProgress = null,
         IReadOnlyDictionary<string, string>? launchEnv = null,
         string? initialModelId = null,
-        string? initialEffortId = null)
+        string? initialEffortId = null,
+        IReadOnlyList<string>? extraArgs = null,
+        IReadOnlyList<string>? forceUnsetEnvironment = null)
     {
         if (definition.Acp is not { } acp)
         {
@@ -166,6 +168,20 @@ public sealed class AcpLaunchResolver(
                 }
             }
         }
+        // A default subscription account needs its configuration variable absent even when a profile, launch or ACP
+        // override set it: pointing CLAUDE_CONFIG_DIR at the usual directory still redirects Claude's auth file.
+        if (forceUnsetEnvironment is not null)
+        {
+            foreach (var k in forceUnsetEnvironment)
+            {
+                if (string.IsNullOrWhiteSpace(k)) continue;
+                env.Remove(k);
+                if (!effectiveUnsets.Contains(k, envComparer))
+                {
+                    effectiveUnsets.Add(k);
+                }
+            }
+        }
         if (settings.UseSystemProxy && systemProxy?.Resolve() is { } proxy)
         {
             foreach (var (k, v) in AgentProxyEnvironment.Compute(proxy, env))
@@ -218,6 +234,12 @@ public sealed class AcpLaunchResolver(
             executable = ResolveExecutablePath(cmdExe, searchPath);
             args.AddRange(cmdPrefix);
             args.AddRange(acp.Args);
+            if (extraArgs is { Count: > 0 })
+            {
+                var stdioIdx = args.IndexOf("stdio");
+                if (stdioIdx >= 0) args.InsertRange(stdioIdx, extraArgs);
+                else args.AddRange(extraArgs);
+            }
             if (effectivePermissionMode == PermissionModes.Full && acp.FullAccessArgs.Count > 0)
             {
                 // Insert full-access flags before trailing subcommand like "stdio" when present (e.g. grok agent --always-approve stdio).

@@ -136,6 +136,11 @@ public sealed class CollabAccountSelectionTests
         var store = new InMemoryAccountStore(doc);
         var secrets = new MemorySecretStore();
         var accounts = new AgentAccountService(store, new TestPaths(root), secrets, new ShellCommandBuilder(), home: home);
+        // The default account's auth file lives under this home; keep the fixture's default directory under it.
+        AppHost.Get<ISettingsStore>().Update(s => s.Agents.Profiles["claude"] = new AgentProfile
+        {
+            Env = new Dictionary<string, string>(StringComparer.Ordinal) { ["HOME"] = root },
+        });
 
         var projects = AppHost.Get<IProjectService>();
         var project = projects.AddProject(root);
@@ -578,7 +583,9 @@ public sealed class CollabAccountSelectionTests
         Assert.Equal("work", repeated["account_id"]!.GetValue<string>());
 
         // A different account is a different delegation, not the work child.
-        var other = Body(await fixture.Coordinator.CallToolAsync(fixture.Parent.Id, "delegate_task", Args("default"), ct));
+        var otherResult = await fixture.Coordinator.CallToolAsync(fixture.Parent.Id, "delegate_task", Args("default"), ct);
+        Assert.True(otherResult["isError"] is null, (string)otherResult["content"]![0]!["text"]!);
+        var other = Body(otherResult);
         Assert.False(other["deduplicated"]?.GetValue<bool>() ?? false);
         Assert.NotEqual(first["task_id"]!.GetValue<string>(), other["task_id"]!.GetValue<string>());
 

@@ -4030,6 +4030,22 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var resolved = _accounts!.Describe(definition, profile, project, launch);
         string? effective = null;
         var protectedKey = false;
+        var homeEnvironment = new Dictionary<string, string>(comparer);
+
+        void ApplyHome(IReadOnlyDictionary<string, string>? environment)
+        {
+            if (environment is null)
+            {
+                return;
+            }
+            foreach (var name in new[] { "HOME", "USERPROFILE" })
+            {
+                if (TryGetPlatformEnvironment(environment, name, comparer, out var value))
+                {
+                    homeEnvironment[name] = value;
+                }
+            }
+        }
 
         void Apply(IReadOnlyDictionary<string, string>? environment)
         {
@@ -4042,25 +4058,49 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
         // The ACP resolver and the terminal planner both start from the inherited login/shell environment; it is not
         // a protected layer, so an account-isolation unset removes it unless a later layer sets the variable.
+        ApplyHome(inheritedEnvironment);
         if (inheritedEnvironment is not null
             && TryGetPlatformEnvironment(inheritedEnvironment, envName, comparer, out var inheritedValue))
         {
             effective = inheritedValue;
         }
+        ApplyHome(definition.Capabilities.BaseEnv);
         Apply(definition.Capabilities.BaseEnv);
+        ApplyHome(resolved.Environment);
         Apply(resolved.Environment);
         var accountKeyUnset = resolved.UnsetEnvironment?.Any(name => comparer.Equals(name, envName)) == true;
 
         if (surface == AgentSurface.Terminal)
         {
-            Apply(TerminalPermissionEnvironment(definition, profile, launch));
+            var permissionEnvironment = TerminalPermissionEnvironment(definition, profile, launch);
+            ApplyHome(permissionEnvironment);
+            Apply(permissionEnvironment);
         }
+        ApplyHome(FeatureEnvironment(definition.Capabilities.Features, profile, "HOME", comparer));
+        ApplyHome(FeatureEnvironment(definition.Capabilities.Features, profile, "USERPROFILE", comparer));
         Apply(FeatureEnvironment(definition.Capabilities.Features, profile, envName, comparer));
+        ApplyHome(profile.Env);
         Apply(profile.Env);
+        ApplyHome(launch?.Env);
         Apply(launch?.Env);
         if (surface == AgentSurface.Gui)
         {
+            ApplyHome(definition.Acp?.Env);
             Apply(definition.Acp?.Env);
+        }
+
+        if (account.IsDefaultOrigin)
+        {
+            // An explicit default selection keeps CLAUDE_CONFIG_DIR absent; what remains is the home directory the
+            // child will read ~/.claude.json from. A profile/launch HOME override selects a different account identity.
+            var expectedHome = AgentLaunchEnvironment.HomeOfDirectory(account.Directory);
+            var effectiveHome = AgentLaunchEnvironment.EffectiveHome(homeEnvironment);
+            if (expectedHome is not null
+                && (effectiveHome is null || !LaunchPathIdentity.Same(effectiveHome, expectedHome, workingDirectory)))
+            {
+                return $"The launch would use home directory '{effectiveHome ?? "unknown"}' while the default account's authentication file lives under '{expectedHome}'; account '{account.Id}' cannot be guaranteed. Clear the HOME override or select the matching account.";
+            }
+            return null;
         }
 
         // The ACP resolver strips account-isolation unsets after all overrides; the terminal compiler keeps a
@@ -4072,9 +4112,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
         if (effective is null)
         {
-            return resolved.Account?.IsDefaultOrigin == true
-                ? null
-                : $"The launch for account '{account.Id}' would leave '{envName}' unset; the requested account cannot be guaranteed. Clear the launch override or select the matching account.";
+            return $"The launch for account '{account.Id}' would leave '{envName}' unset; the requested account cannot be guaranteed. Clear the launch override or select the matching account.";
         }
         if (string.IsNullOrWhiteSpace(effective))
         {
@@ -4386,6 +4424,22 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             return $"Session '{item.Id}' is running without a recorded account identity; account '{account.Id}' cannot be verified. Delegate a new session to use that account.";
         }
+        if (envName is not null && account.IsDefaultOrigin)
+        {
+            var expectedHome = AgentLaunchEnvironment.HomeOfDirectory(account.Directory);
+            if (evidence.AccountEnvironmentPresent)
+            {
+                return $"Session '{item.Id}' is running with '{envName}' set, which redirects Claude's default authentication file; account '{account.Id}' cannot be verified. Delegate a new session to use that account.";
+            }
+            if (string.IsNullOrWhiteSpace(evidence.Home)
+                || (expectedHome is not null && !LaunchPathIdentity.Same(
+                    evidence.Home,
+                    expectedHome,
+                    evidence.WorkingDirectory ?? Environment.CurrentDirectory)))
+            {
+                return $"Session '{item.Id}' is running with a home directory that does not belong to default account '{account.Id}'; the running account cannot be verified. Delegate a new session to use that account.";
+            }
+        }
         if (envName is null || string.IsNullOrWhiteSpace(account.Directory))
         {
             return null;
@@ -4414,7 +4468,9 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         string? AccountDirectory,
         string? WorkingDirectory,
         string? AccountId,
-        string? BackendRef);
+        string? BackendRef,
+        string? Home,
+        bool AccountEnvironmentPresent);
 
     private LaunchEvidence? LaunchedEvidence(ProjectItem item, string envName)
     {
@@ -4424,29 +4480,38 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         if (terminal is { IsRunning: true })
         {
             var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+            var configured = TryGetPlatformEnvironment(terminal.Spec.Environment, envName, comparer, out var configuredValue);
             var directory = terminal.Spec.AccountDirectory
-                ?? (TryGetPlatformEnvironment(terminal.Spec.Environment, envName, comparer, out var configured)
-                    ? configured
-                    : null);
+                ?? (configured ? configuredValue : null);
             return new LaunchEvidence(
                 directory,
                 terminal.Spec.WorkingDirectory,
                 terminal.Spec.AccountId,
-                terminal.Spec.BackendRef);
+                terminal.Spec.BackendRef,
+                AgentLaunchEnvironment.EffectiveHome(terminal.Spec.Environment),
+                configured);
         }
         if (_sessions.Find(item.Id) is not { IsConnected: true } bridge)
         {
             return null;
         }
-        // One snapshot, so the four facts always describe the same connection/generation.
+        // One snapshot, so all the facts always describe the same connection/generation.
         var snapshot = bridge.LaunchedEvidence;
         return snapshot is not null
-            ? new LaunchEvidence(snapshot.AccountDirectory, snapshot.WorkingDirectory, snapshot.AccountId, snapshot.BackendRef)
+            ? new LaunchEvidence(
+                snapshot.AccountDirectory,
+                snapshot.WorkingDirectory,
+                snapshot.AccountId,
+                snapshot.BackendRef,
+                snapshot.Home,
+                snapshot.AccountEnvironmentPresent)
             : new LaunchEvidence(
                 bridge.LaunchedAccountDirectory,
                 bridge.LaunchedWorkingDirectory,
                 bridge.LaunchedAccountId,
-                bridge.LaunchedBackendRef);
+                bridge.LaunchedBackendRef,
+                null,
+                false);
     }
 
     /// <summary>

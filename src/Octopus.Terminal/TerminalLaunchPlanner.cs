@@ -48,23 +48,15 @@ public sealed class TerminalLaunchPlanner(
         if (command.DefaultAccountEnvironment is { Length: > 0 } defaultEnv
             && command.DefaultAccountDirectory is { Length: > 0 } defaultDirectory)
         {
-            var serviceUnset = command.UnsetEnvironment?.Contains(defaultEnv, comparer) == true;
-            if (serviceUnset || !TryGetNonBlank(builtEnv, defaultEnv, comparer, out _))
+            // Claude reads ~/.claude.json only while CLAUDE_CONFIG_DIR is unset. An explicit default selection always
+            // unsets it after startup files run, even when the inherited value names the same directory: pointing the
+            // variable at ~/.claude redirects authentication to ~/.claude/.claude.json instead.
+            if (!unsets.Contains(defaultEnv, comparer))
             {
-                // Claude reads ~/.claude.json only while CLAUDE_CONFIG_DIR is unset. When the inherited environment
-                // has no value (absent or blank) the default account needs it unset after startup files run as well;
-                // exporting ~/.claude would redirect authentication to ~/.claude/.claude.json.
-                if (!unsets.Contains(defaultEnv, comparer))
-                {
-                    unsets.Add(defaultEnv);
-                }
-                defaultAccountUnset = true;
-                launchedAccountDirectory = defaultDirectory;
+                unsets.Add(defaultEnv);
             }
-            else
-            {
-                TryGetNonBlank(builtEnv, defaultEnv, comparer, out launchedAccountDirectory);
-            }
+            defaultAccountUnset = true;
+            launchedAccountDirectory = defaultDirectory;
         }
 
         if (unsets.Count > 0)

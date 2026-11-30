@@ -38,6 +38,57 @@ public static class AgentLaunchEnvironment
         }
     }
 
+    /// <summary>
+    /// The home directory a child process sees. Claude's default authentication file lives at
+    /// <c>$HOME/.claude.json</c> (<c>%USERPROFILE%\.claude.json</c> on Windows); an override changes the account
+    /// identity even while <c>CLAUDE_CONFIG_DIR</c> is unset.
+    /// </summary>
+    public static string? EffectiveHome(IReadOnlyDictionary<string, string>? environment)
+    {
+        var home = Read(environment, "HOME") ?? Read(environment, "USERPROFILE");
+        if (!string.IsNullOrWhiteSpace(home))
+        {
+            return home;
+        }
+        var fallback = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return string.IsNullOrWhiteSpace(fallback) ? null : fallback;
+    }
+
+    /// <summary>The home directory containing a default configuration directory (<c>~/.claude</c> → <c>~</c>).</summary>
+    public static string? HomeOfDirectory(string? directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory))
+        {
+            return null;
+        }
+        var trimmed = directory.TrimEnd('/', '\\');
+        var parent = Path.GetDirectoryName(trimmed);
+        return string.IsNullOrWhiteSpace(parent) ? null : parent;
+    }
+
+    private static string? Read(IReadOnlyDictionary<string, string>? environment, string name)
+    {
+        if (environment is null)
+        {
+            return null;
+        }
+        if (environment.TryGetValue(name, out var value))
+        {
+            return value;
+        }
+        if (OperatingSystem.IsWindows())
+        {
+            foreach (var (key, candidate) in environment)
+            {
+                if (string.Equals(key, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    return candidate;
+                }
+            }
+        }
+        return null;
+    }
+
     public static void ApplyFeatureEnvironment(
         IReadOnlyList<AgentFeature> features,
         AgentProfile profile,

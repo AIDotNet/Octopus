@@ -6,19 +6,55 @@ namespace Octopus.App.Tests;
 public sealed class LaunchPathIdentityTests
 {
     [Fact]
-    public void Trailing_space_follows_the_platform_file_identity()
+    public void Trailing_space_or_dot_follows_the_platform_file_identity()
     {
         var directory = Directory.CreateTempSubdirectory("octopus-path-identity-").FullName;
         try
         {
-            var spaced = directory + " ";
-            // Win32/NTFS trims a trailing ASCII space from a segment; Unix keeps it as part of the name.
-            Assert.Equal(OperatingSystem.IsWindows(), LaunchPathIdentity.Same(spaced, directory, directory));
+            var windows = OperatingSystem.IsWindows();
+            Assert.Equal(windows, LaunchPathIdentity.Same(directory + " ", directory, directory));
+            Assert.Equal(windows, LaunchPathIdentity.Same(directory + ".", directory, directory));
         }
         finally
         {
             Directory.Delete(directory, recursive: true);
         }
+    }
+
+    [Fact]
+    public void Windows_extended_paths_keep_literal_segments()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        var directory = Directory.CreateTempSubdirectory("octopus-path-extended-").FullName;
+        try
+        {
+            var extendedDirectory = @"\\?\" + directory;
+            var extendedSpaced = extendedDirectory + " ";
+            // \\?\ opts out of Win32 trailing-space/dot trimming, so the two names are distinct even when the
+            // filesystem cannot create the trailing-space name.
+            Assert.False(LaunchPathIdentity.Same(extendedSpaced, extendedDirectory, directory));
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Windows_drive_relative_values_resolve_through_the_child_current_drive()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        var root = Path.GetPathRoot(Environment.CurrentDirectory) ?? "C:\\";
+        var value = root[..2] + "octopus-relative-probe";
+        Assert.Equal(
+            Path.GetFullPath(value).TrimEnd(' ', '.'),
+            LaunchPathIdentity.Resolve(value, Environment.CurrentDirectory));
     }
 
     [Fact]

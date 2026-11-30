@@ -81,6 +81,7 @@ public sealed record AgentCompileRequest(
     IReadOnlyList<string>? UnsetEnvironment = null,
     string? ModelPrefix = null,
     IReadOnlyDictionary<string, string>? ForceEnvironmentValues = null,
+    IReadOnlyList<string>? BackendArgs = null,
     string? DefaultAccountEnvironment = null,
     string? DefaultAccountDirectory = null);
 

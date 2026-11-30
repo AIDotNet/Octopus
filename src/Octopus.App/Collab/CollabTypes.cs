@@ -195,7 +195,9 @@ public sealed record CollabLaunchEvidence(
     string? AccountDirectory,
     string? WorkingDirectory,
     string? AccountId,
-    string? BackendRef);
+    string? BackendRef,
+    string? Home = null,
+    bool AccountEnvironmentPresent = false);
 
 /// <summary>Live collaboration handle implemented by an open ACP GUI tab, terminal bridge, or remote conversation mirror.</summary>
 public interface ICollabSessionBridge
