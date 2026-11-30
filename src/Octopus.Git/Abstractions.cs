@@ -242,7 +242,7 @@ public interface IGitService
         string? baseRef = null,
         CancellationToken cancellationToken = default);
 
-    /// <summary>Detects any in-progress merge, rebase, or cherry-pick operation and all unmerged paths (works in linked worktrees too).</summary>
+    /// <summary>Detects any in-progress merge, rebase, cherry-pick, revert, squash-merge, sequencer run, or bisect operation and all unmerged paths (works in linked worktrees too).</summary>
     Task<GitOperationState> GetOperationStateAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
         Task.FromResult(GitOperationState.Idle);
 
@@ -278,6 +278,20 @@ public interface IGitService
 
     Task<GitCommandResult> CherryPickAbortAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
         Task.FromResult(new GitCommandResult(false, "Cherry-pick abort is not supported on this git backend."));
+
+    Task<GitCommandResult> RevertContinueAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new GitCommandResult(false, "Revert continue is not supported on this git backend."));
+
+    Task<GitCommandResult> RevertAbortAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new GitCommandResult(false, "Revert abort is not supported on this git backend."));
+
+    /// <summary>Undoes a <c>git merge --squash</c> by resetting index and conflicted files to HEAD (<c>git reset --merge</c>).</summary>
+    Task<GitCommandResult> SquashMergeAbortAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new GitCommandResult(false, "Squash merge abort is not supported on this git backend."));
+
+    /// <summary>Ends an in-progress bisection and returns to the branch it started on (<c>git bisect reset</c>).</summary>
+    Task<GitCommandResult> BisectResetAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new GitCommandResult(false, "Bisect reset is not supported on this git backend."));
 
     /// <summary>Reads base (:1:), ours (:2:), theirs (:3:), and current working-tree text for a conflicted file.</summary>
     Task<GitConflictVersions?> GetConflictVersionsAsync(string repositoryRoot, string path, CancellationToken cancellationToken = default) =>
@@ -360,6 +374,11 @@ public enum GitOperationKind
     Merge,
     Rebase,
     CherryPick,
+    Revert,
+    /// <summary><c>git merge --squash</c> staged but uncommitted (<c>SQUASH_MSG</c>); no <c>MERGE_HEAD</c> exists.</summary>
+    SquashMerge,
+    /// <summary>A <c>git bisect</c> session (<c>BISECT_LOG</c>); HEAD is detached on a bisection commit.</summary>
+    Bisect,
 }
 
 public sealed record GitOperationState(
