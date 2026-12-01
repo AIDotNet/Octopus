@@ -73,6 +73,20 @@ public static class CollabResults
         return key is Agreed or Continue or Blocked or NeedsInput ? key : null;
     }
 
+    /// <summary>Wire outcomes plus the two conservative attribution values; never invents an agreement.</summary>
+    public static string? NormalizeReportOutcome(string? value)
+    {
+        var normalized = NormalizeOutcome(value);
+        if (normalized is not null) return normalized;
+        var key = value?.Trim().ToLowerInvariant();
+        return key switch
+        {
+            TentativeImplicitReport => TentativeImplicitReport,
+            AmbiguousTerminalOutput => AmbiguousTerminalOutput,
+            _ => null,
+        };
+    }
+
     public static string? NormalizeStatus(string? value)
     {
         var key = value?.Trim().ToLowerInvariant();
@@ -104,6 +118,28 @@ public static class CollabResults
     };
 }
 
+/// <summary>
+/// Typed reasons a delegated task reached a terminal state, as reported by the surface that saw it. Null means the
+/// path could not say; callers must not infer more than the surface proved.
+/// </summary>
+public static class CollabExitReasons
+{
+    /// <summary>The delegate reported or ended its turn normally.</summary>
+    public const string Agreed = "agreed";
+    /// <summary>The delegate reported that it needs the caller's answer; the task stays open.</summary>
+    public const string NeedsInput = "needs_input";
+    /// <summary>A person stopped the delegate (locally or through a scoped collaboration cancel).</summary>
+    public const string CancelledByUser = "cancelled_by_user";
+    /// <summary>The agent's process or session failed or went away mid-task.</summary>
+    public const string ProcessExited = "process_exited";
+    /// <summary>The connection to the other computer was lost.</summary>
+    public const string ConnectFailed = "connect_failed";
+    /// <summary>The delegate replied blocked.</summary>
+    public const string Blocked = "blocked";
+    /// <summary>The result could not be attributed or recovered; a person should check the session.</summary>
+    public const string Ambiguous = "ambiguous_terminal_output";
+}
+
 public sealed class CollabTaskRecord
 {
     public required string TaskId { get; init; }
@@ -127,7 +163,7 @@ public sealed class CollabTaskRecord
     public string? ResultDeliveryId { get; set; }
     /// <summary>The typed outcome of the latest explicit report (agreed, continue, blocked, needs_input); null when unreported.</summary>
     public string? Outcome { get; set; }
-    /// <summary>Why the reported attempt ended; null while it can still progress.</summary>
+    /// <summary>Why the reported attempt ended (<see cref="CollabExitReasons"/>); null while it can still progress or when unconfirmed.</summary>
     public string? ExitReason { get; set; }
     /// <summary>References reported by the delegate (stored verbatim; never read by the host).</summary>
     public List<string> Artifacts { get; set; } = [];

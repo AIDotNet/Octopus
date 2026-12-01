@@ -662,7 +662,7 @@ internal sealed class HostConnection : IAsyncDisposable
             return copy;
         }
 
-        private static AcpEntryMessage StripBlocks(AcpEntryMessage entry) => entry.Blocks is null ? entry : new AcpEntryMessage
+        internal static AcpEntryMessage StripBlocks(AcpEntryMessage entry) => entry.Blocks is null ? entry : new AcpEntryMessage
         {
             Id = entry.Id,
             Kind = entry.Kind,
@@ -671,6 +671,8 @@ internal sealed class HostConnection : IAsyncDisposable
             Thought = entry.Thought,
             IsStreaming = entry.IsStreaming,
             ErrorText = entry.ErrorText,
+            StopReason = entry.StopReason,
+            StopKind = entry.StopKind,
             Duration = entry.Duration,
             Attachments = entry.Attachments,
             Tools = entry.Tools,
@@ -678,6 +680,8 @@ internal sealed class HostConnection : IAsyncDisposable
             Plan = entry.Plan,
             Permission = entry.Permission,
             Question = entry.Question,
+            Collab = entry.Collab,
+            StructuredResult = entry.StructuredResult,
         };
     }
 
@@ -1144,4 +1148,7 @@ internal sealed class HostConnection : IAsyncDisposable
         if (_subscribers.TryRemove(channel, out _)) subscriber.Dispose();
         await NotifyAsync(RemoteMethods.SessionResync, new ChannelMessage { Channel = channel }, RemoteJsonContext.Default.ChannelMessage).ConfigureAwait(false);
     }
+
+    /// <summary>The v1 downgrade for a peer without ACP 2.0 blocks; exposed for the compatibility test.</summary>
+    internal static AcpEntryMessage StripBlocksForV1(AcpEntryMessage entry) => ConversationSubscriber.StripBlocks(entry);
 }

@@ -24,6 +24,24 @@ public class CompilerTests
     }
 
     [Fact]
+    public void Malformed_detection_falls_back_to_the_agent_id()
+    {
+        var nullDetect = new AgentDefinition { Id = "broken", Name = "Broken", Detect = null! };
+        var nullExecutables = new AgentDefinition
+        {
+            Id = "broken",
+            Name = "Broken",
+            Detect = new AgentDetect { Executables = null! },
+        };
+        foreach (var definition in new[] { nullDetect, nullExecutables })
+        {
+            var command = Compiler.Compile(new AgentCompileRequest(
+                definition, new AgentProfile(), null, PermissionModes.Default, null));
+            Assert.Equal("broken", command.Executable);
+        }
+    }
+
+    [Fact]
     public void Installed_path_contributes_its_file_name()
     {
         Assert.Equal("claude", Compile("claude", installed: "/home/x/.npm-global/bin/claude").Executable);
@@ -63,6 +81,32 @@ public class CompilerTests
         Assert.Empty(Compile("claude", new AgentProfile { Model = "", Effort = " " }).Arguments);
         Assert.Empty(Compile("claude", profile, launch).Arguments);
     }
+
+    [Fact]
+    public void Global_default_model_applies_when_launch_and_profile_have_none()
+    {
+        Assert.Equal(["--model", "sonnet"], CompileWithDefaultModel("claude", "sonnet").Arguments);
+    }
+
+    [Fact]
+    public void Profile_model_wins_over_global_default_and_launch_wins_over_both()
+    {
+        var profile = new AgentProfile { Model = "opus" };
+        Assert.Equal(["--model", "opus"], CompileWithDefaultModel("claude", "sonnet", profile).Arguments);
+        var launch = new AgentLaunchOptions { Model = "haiku" };
+        Assert.Equal(["--model", "haiku"], CompileWithDefaultModel("claude", "sonnet", profile, launch).Arguments);
+    }
+
+    [Fact]
+    public void Blank_launch_model_explicitly_clears_the_global_default()
+    {
+        var launch = new AgentLaunchOptions { Model = "" };
+        Assert.Empty(CompileWithDefaultModel("claude", "sonnet", null, launch).Arguments);
+    }
+
+    private static AgentCommand CompileWithDefaultModel(string id, string defaultModel, AgentProfile? profile = null, AgentLaunchOptions? launch = null) =>
+        Compiler.Compile(new AgentCompileRequest(
+            Builtins.Get(id), profile ?? new AgentProfile(), launch, PermissionModes.Default, null, DefaultModel: defaultModel));
 
     [Fact]
     public void Global_permission_applies_and_profile_overrides_it()

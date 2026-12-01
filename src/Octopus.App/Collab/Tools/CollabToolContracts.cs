@@ -37,7 +37,7 @@ public interface ICollabOperations
     Task<JsonObject> DelegateTaskAsync(string callerItemId, CollabDelegateRequest request, CancellationToken ct);
     Task<JsonObject> SendMessageAsync(string callerItemId, CollabSendRequest request, CancellationToken ct);
     Task<JsonObject> ReplyThreadAsync(string callerItemId, CollabReplyRequest request, CancellationToken ct);
-    Task<JsonObject> AwaitEventsAsync(string callerItemId, IReadOnlyCollection<string> ids, int timeoutSeconds, CancellationToken ct);
+    Task<JsonObject> AwaitEventsAsync(string callerItemId, IReadOnlyCollection<string> ids, int timeoutSeconds, CancellationToken ct, long? afterSeq = null);
     Task<JsonObject> CancelDelegatedTaskAsync(string callerItemId, string taskId, string? reason, CancellationToken ct);
     /// <summary>Read-only report of the orchestration guarantees this bus provides (one boolean, pinned by tests).</summary>
     JsonObject DescribeCapabilities();
@@ -61,6 +61,11 @@ public sealed record CollabDelegateRequest(string Target, string Goal)
     public IReadOnlyList<string> ContextFiles { get; init; } = [];
     /// <summary>A remote project to start the agent in (another computer); null for the caller's own project.</summary>
     public string? ProjectId { get; init; }
+    /// <summary>
+    /// Guarantees a remote delegate must have, checked against the host's hello before any work starts there
+    /// (<c>reply_correlation</c>). Empty means best effort: an older host still runs the task with the text fallback.
+    /// </summary>
+    public IReadOnlyList<string> RemoteGuarantees { get; init; } = [];
     /// <summary>An account id from the agent's configured accounts; null keeps the user's default selection.</summary>
     public string? Account { get; init; }
 }
@@ -173,6 +178,43 @@ public readonly struct CollabToolArgs(JsonObject? args)
     public int? Int(string key) =>
         args is not null && args.TryGetPropertyValue(key, out var node) && node is JsonValue v && v.TryGetValue<int>(out var n) ? n : null;
 
+    public long? Long(string key) =>
+        args is not null && args.TryGetPropertyValue(key, out var node) && node is JsonValue v && TryReadInt64(v, out var n) ? n : null;
+
+    /// <summary>
+    /// Reads an optional non-negative 64-bit integer argument while keeping omission distinct from a malformed or
+    /// negative value (null, string, boolean, fraction, array, object, or &lt; 0).
+    /// </summary>
+    public bool TryOptionalNonNegativeLong(string key, out long? value, out string? error)
+    {
+        value = null;
+        error = null;
+        if (args is null || !args.TryGetPropertyValue(key, out var node))
+        {
+            return true;
+        }
+        if (node is JsonValue v && TryReadInt64(v, out var n) && n >= 0)
+        {
+            value = n;
+            return true;
+        }
+        error = $"'{key}' must be a non-negative integer when present.";
+        return false;
+    }
+
+    private static bool TryReadInt64(JsonValue value, out long result)
+    {
+        if (value.TryGetValue<long>(out result)) return true;
+        if (value.TryGetValue<int>(out var i32)) { result = i32; return true; }
+        if (value.TryGetValue<uint>(out var u32)) { result = u32; return true; }
+        if (value.TryGetValue<short>(out var i16)) { result = i16; return true; }
+        if (value.TryGetValue<ushort>(out var u16)) { result = u16; return true; }
+        if (value.TryGetValue<byte>(out var u8)) { result = u8; return true; }
+        if (value.TryGetValue<sbyte>(out var i8)) { result = i8; return true; }
+        result = 0;
+        return false;
+    }
+
     public bool? Bool(string key) =>
         args is not null && args.TryGetPropertyValue(key, out var node) && node is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;
 
@@ -188,6 +230,34 @@ public readonly struct CollabToolArgs(JsonObject? args)
             }
         }
         return list;
+    }
+
+    /// <summary>
+    /// Reads an optional string array strictly: absent means no value, a present non-array, null entry or blank entry is
+    /// an error. Used where silently dropping a malformed value would weaken a guarantee.
+    /// </summary>
+    public bool TryStringList(string key, out IReadOnlyList<string> list, out string? error)
+    {
+        list = [];
+        error = null;
+        if (args is null || !args.TryGetPropertyValue(key, out var node)) return true;
+        if (node is not JsonArray arr)
+        {
+            error = "must be an array of strings";
+            return false;
+        }
+        var values = new List<string>(arr.Count);
+        for (var i = 0; i < arr.Count; i++)
+        {
+            if (arr[i] is not JsonValue v || !v.TryGetValue<string>(out var value) || string.IsNullOrWhiteSpace(value))
+            {
+                error = $"entry {i} must be a non-empty string";
+                return false;
+            }
+            values.Add(value.Trim());
+        }
+        list = values;
+        return true;
     }
 }
 

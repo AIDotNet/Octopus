@@ -1,4 +1,6 @@
 using Avalonia;
+using Avalonia.Controls;
+using Avalonia.VisualTree;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
@@ -30,11 +32,15 @@ namespace Octopus.App.Tests;
 public static class TestApp
 {
     private static ITabContentRegistry? s_activeTabs;
+    private static readonly HashSet<Window> OpenWindows = [];
+    private static IDisposable? s_trackOpened;
+    private static IDisposable? s_trackClosed;
 
     /// <summary>A new container (empty in-memory stores, a new data folder) for the test that is about to run.</summary>
     public static void Fresh()
     {
         ReleaseActiveTabs();
+        CloseWindows();
         AppHost.Reset();
         AppHost.Get<ThemeService>().Track();
     }
@@ -43,7 +49,22 @@ public static class TestApp
     public static void Dispose()
     {
         ReleaseActiveTabs();
+        CloseWindows();
         AppHost.Reset();
+    }
+
+    private static void CloseWindows()
+    {
+        foreach (var window in OpenWindows.ToArray().Reverse())
+        {
+            var mascots = window.GetVisualDescendants().OfType<ThemeMascotOverlay>().ToArray();
+            // Detach before shutdown, which MainWindow may complete asynchronously or cancel.
+            window.Content = null;
+            window.Close();
+            Assert.All(mascots, mascot => Assert.False(mascot.IsTimerRunning));
+        }
+        OpenWindows.Clear();
+        Dispatcher.UIThread.RunJobs();
     }
 
     private static void ReleaseActiveTabs()
@@ -71,6 +92,8 @@ public static class TestApp
 
     public static AppBuilder BuildAvaloniaApp()
     {
+        s_trackOpened ??= Window.WindowOpenedEvent.AddClassHandler<Window>((window, _) => OpenWindows.Add(window));
+        s_trackClosed ??= Window.WindowClosedEvent.AddClassHandler<Window>((window, _) => OpenWindows.Remove(window));
         // Tests must never read or change the person's own projects and settings.
         AppHost.Reset();
         // Plugins and the signal hub start only in the tests about them.

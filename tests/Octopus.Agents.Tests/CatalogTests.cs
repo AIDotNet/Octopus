@@ -80,6 +80,42 @@ public class CatalogTests
     }
 
     [Fact]
+    public void Cli_mcp_routes_are_declared_only_where_a_private_mechanism_exists()
+    {
+        Assert.Equal(AgentCliMcpModes.ClaudeConfig, Builtins.Get("claude").CliMcp?.Mode);
+        Assert.Equal(AgentCliMcpModes.CodexConfig, Builtins.Get("codex").CliMcp?.Mode);
+        // Cursor's --plugin-dir MCP route is deferred until its dual-plugin/prompt/approval behavior is live-verified.
+        Assert.Null(Builtins.Get("cursor").CliMcp);
+
+        var gemini = Builtins.Get("gemini").CliMcp;
+        var agy = Builtins.Get("agy").CliMcp;
+        Assert.NotNull(gemini);
+        Assert.NotNull(agy);
+        Assert.False(AgentCliMcpModes.IsSupported(gemini!.Mode));
+        Assert.False(AgentCliMcpModes.IsSupported(agy!.Mode));
+        Assert.False(string.IsNullOrWhiteSpace(gemini.Note));
+        Assert.False(string.IsNullOrWhiteSpace(agy.Note));
+
+        var json = JsonSerializer.Serialize(Builtins.Get("claude"), AgentJsonContext.Default.AgentDefinition);
+        var back = JsonSerializer.Deserialize(json, AgentJsonContext.Default.AgentDefinition)!;
+        Assert.Equal(AgentCliMcpModes.ClaudeConfig, back.CliMcp?.Mode);
+        Assert.False(string.IsNullOrWhiteSpace(back.CliMcp?.Note));
+    }
+
+    [Fact]
+    public void Every_declared_cli_mcp_route_is_known_or_explained()
+    {
+        foreach (var definition in Builtins.All.Definitions.Where(d => d.CliMcp is not null))
+        {
+            if (AgentCliMcpModes.IsSupported(definition.CliMcp!.Mode))
+            {
+                continue;
+            }
+            Assert.False(string.IsNullOrWhiteSpace(definition.CliMcp.Note), definition.Id);
+        }
+    }
+
+    [Fact]
     public void Round_trip_through_the_json_context()
     {
         var claude = Builtins.Get("claude");
@@ -110,6 +146,52 @@ public class CatalogTests
         Assert.Equal("mine", catalog.Definitions[^1].Id);
         Assert.Equal(ExpectedIds.Length + 1, catalog.Definitions.Count);
         Assert.NotNull(catalog.Find("codex"));
+    }
+
+    [Fact]
+    public void Malformed_detection_loads_as_an_empty_detect_block()
+    {
+        using var dir = new TempDir();
+        var agents = Path.Combine(dir.Path, "data", "agents");
+        Directory.CreateDirectory(agents);
+        File.WriteAllText(Path.Combine(agents, "null-detect.json"),
+            """{ "id": "null-detect", "name": "Null detect", "detect": null }""");
+        File.WriteAllText(Path.Combine(agents, "null-executables.json"),
+            """{ "id": "null-executables", "name": "Null executables", "detect": { "executables": null } }""");
+        File.WriteAllText(Path.Combine(agents, "valid.json"),
+            """{ "id": "valid", "name": "Valid", "detect": { "executables": ["valid"] } }""");
+
+        var catalog = new AgentCatalog(new TestPaths(dir.Path));
+
+        Assert.Empty(catalog.LoadErrors);
+        foreach (var id in new[] { "null-detect", "null-executables" })
+        {
+            var definition = catalog.Find(id)!;
+            Assert.True(definition.IsCustom);
+            Assert.True(definition.HasMalformedDetection);
+            Assert.NotNull(definition.Detect);
+            Assert.Empty(definition.Detect.Executables);
+            Assert.Equal(["--version"], definition.Detect.VersionArgs);
+        }
+        Assert.False(catalog.Find("valid")!.HasMalformedDetection);
+        Assert.Equal(["valid"], catalog.Find("valid")!.Detect.Executables);
+    }
+
+    [Fact]
+    public void Built_in_definition_stays_available_after_a_user_override()
+    {
+        using var dir = new TempDir();
+        var agents = Path.Combine(dir.Path, "data", "agents");
+        Directory.CreateDirectory(agents);
+        File.WriteAllText(Path.Combine(agents, "claude.json"),
+            """{ "id": "claude", "name": "Personal Claude", "detect": { "executables": ["claude"] } }""");
+
+        var catalog = new AgentCatalog(new TestPaths(dir.Path));
+
+        Assert.True(catalog.Find("claude")!.IsCustom);
+        Assert.Null(catalog.Find("claude")!.CliMcp);
+        Assert.Equal(AgentCliMcpModes.ClaudeConfig, catalog.FindBuiltIn("claude")?.CliMcp?.Mode);
+        Assert.Null(catalog.FindBuiltIn("my-custom"));
     }
 
     [Fact]

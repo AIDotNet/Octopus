@@ -470,7 +470,7 @@ export const ui = Object.freeze({
   alert: leaf('Alert'), emptyState: leaf('EmptyState'), kbd: (keys, props) => node('Kbd', { ...props, keys }),
   link: leaf('Link'), tooltip: (props, c) => node('Tooltip', props, [c]),
   meter: leaf('Meter'), ring: leaf('Ring'), countdown: leaf('Countdown'), relativeTime: leaf('RelativeTime'), stat: leaf('Stat'),
-  barChart: leaf('BarChart'), sparkline: leaf('Sparkline'), jsonView: leaf('JsonView'),
+  barChart: leaf('BarChart'), lineChart: leaf('LineChart'), sparkline: leaf('Sparkline'), jsonView: leaf('JsonView'),
   // input
   button: leaf('Button'), iconButton: leaf('IconButton'), input: leaf('Input'), textarea: leaf('Textarea'),
   password: leaf('Password'), search: leaf('Search'), numberField: leaf('NumberField'), select: leaf('Select'),
@@ -745,6 +745,7 @@ export const sessions = Object.freeze({
   cancel: itemId => request('sessions.cancel', { itemId }),
   onDidStartSession: onHost('sessions.started'),
   onDidEndSession: onHost('sessions.ended'),
+  onDidChangeState: onHost('sessions.stateChanged'),
   onDidStartTurn: onHost('sessions.turnStarted'),
   onDidFinishTurn: onHost('sessions.turnFinished'),
   onDidToolCall: onHost('sessions.toolCalled'),
@@ -857,6 +858,9 @@ export const agents = Object.freeze({
   modelPrices: (models, options = {}) => request('usage.prices', { models: [...models], refresh: !!options.refresh }),
   /** Reports estimated USD spend totals ({ today, week, month, perAgentToday }) to the host hard-budget guard. */
   reportSpend: snapshot => notify('usage.reportSpend', snapshot ?? {}),
+  /** Reads the configured host usage budget limits and current status, if available. */
+  budget: () => sync('usage.budget') ?? undefined,
+  onDidChangeBudget: onHost('usage.budgetChanged'),
   onDidChangeUsage: onHost('usage.changed'),
   registerStatusProvider(agentId, impl) {
     const key = `status:${agentId}`;

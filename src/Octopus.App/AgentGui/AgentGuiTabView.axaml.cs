@@ -81,6 +81,12 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         {
             e.Handled = true;
             _model.IsImpactedFilesOpen = false;
+            return;
+        }
+        if (_model.IsExportMenuOpen)
+        {
+            e.Handled = true;
+            _model.IsExportMenuOpen = false;
         }
     }
 

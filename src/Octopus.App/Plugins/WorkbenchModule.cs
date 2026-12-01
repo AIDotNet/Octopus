@@ -164,31 +164,39 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         router.Sync("sessions.active", call =>
         {
             call.Plugin.Grants.Require("agents.sessions.read");
-            return PluginAgents?.ActiveSessionJson()?.ToJsonString() ?? "null";
+            return OnUiSync(() => PluginAgents?.ActiveSessionJson()?.ToJsonString() ?? "null");
         });
         router.Request("sessions.list", (call, _) =>
         {
             call.Plugin.Grants.Require("agents.sessions.read");
-            return Task.FromResult(PluginReply.Of(PluginAgents?.ListSessionsJson() ?? new JsonArray()));
+            // SessionJson enumerates the view models' ObservableCollections, which the UI thread mutates:
+            // reading them from the plugin thread intermittently throws "Collection was modified".
+            return OnUi(() => Task.FromResult(PluginReply.Of(PluginAgents?.ListSessionsJson() ?? new JsonArray())));
         });
-        router.Request("sessions.sendPrompt", async (call, ct) =>
+        router.Request("sessions.sendPrompt", (call, ct) =>
         {
             call.Plugin.Grants.Require("agents.sessions.control");
             var itemId = call.RequiredString("itemId");
             var prompt = call.RequiredString("prompt");
-            var delivered = PluginAgents is not null && await PluginAgents.SendPromptAsync(itemId, prompt, ct).ConfigureAwait(false);
-            if (!delivered)
+            return OnUi(async () =>
             {
-                throw new PluginApiException("NotFound", $"Agent session \"{itemId}\" is not active or could not accept the prompt.");
-            }
-            return PluginReply.Of(true);
+                var delivered = PluginAgents is not null && await PluginAgents.SendPromptAsync(itemId, prompt, ct).ConfigureAwait(false);
+                if (!delivered)
+                {
+                    throw new PluginApiException("NotFound", $"Agent session \"{itemId}\" is not active or could not accept the prompt.");
+                }
+                return PluginReply.Of(true);
+            });
         });
-        router.Request("sessions.cancel", async (call, _) =>
+        router.Request("sessions.cancel", (call, _) =>
         {
             call.Plugin.Grants.Require("agents.sessions.control");
             var itemId = call.RequiredString("itemId");
-            var ok = PluginAgents is not null && await PluginAgents.CancelSessionAsync(itemId).ConfigureAwait(false);
-            return PluginReply.Of(ok);
+            return OnUi(async () =>
+            {
+                var ok = PluginAgents is not null && await PluginAgents.CancelSessionAsync(itemId).ConfigureAwait(false);
+                return PluginReply.Of(ok);
+            });
         });
 
         // plugin MCP tools & servers
@@ -280,7 +288,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
                 };
             }
         }
-        else if (subscription.Event is "sessions.started" or "sessions.ended" or "sessions.turnStarted" or "sessions.turnFinished" or "sessions.toolCalled")
+        else if (subscription.Event is "sessions.started" or "sessions.ended" or "sessions.stateChanged" or "sessions.turnStarted" or "sessions.turnFinished" or "sessions.toolCalled")
         {
             if (!plugin.Grants.Has("agents.sessions.read"))
             {
@@ -302,6 +310,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
                 }
                 agents.SessionStarted += (_, p) => Broadcast("sessions.started", p);
                 agents.SessionEnded += (_, p) => Broadcast("sessions.ended", p);
+                agents.SessionStateChanged += (_, p) => Broadcast("sessions.stateChanged", p);
                 agents.TurnStarted += (_, p) => Broadcast("sessions.turnStarted", p);
                 agents.TurnFinished += (_, p) => Broadcast("sessions.turnFinished", p);
                 agents.ToolCalled += (_, p) => Broadcast("sessions.toolCalled", p);
@@ -348,6 +357,15 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
     }
 
     private static Task<PluginReply> OnUi(Func<Task<PluginReply>> action) => Dispatcher.UIThread.InvokeAsync(action);
+
+    /// <summary>
+    /// Runs a synchronous snapshot read on the UI thread and waits for it. Only safe because the caller is always
+    /// the plugin's own thread, never the UI thread: the UI thread never blocks on a plugin, so this cannot deadlock.
+    /// </summary>
+    private static string OnUiSync(Func<string> action) =>
+        Dispatcher.UIThread.CheckAccess()
+            ? action()
+            : Dispatcher.UIThread.InvokeAsync(action).GetAwaiter().GetResult();
 
     private static PluginReply OfNullable(string? value) => PluginReply.Of(value is null ? null : JsonValue.Create(value));
 

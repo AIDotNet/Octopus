@@ -75,11 +75,40 @@ public interface ITerminalLaunchPlanner
     LaunchSpec PlanShell(string? workingDirectory, string? shellPath, bool enableShellIntegration, string? scriptRoot) =>
         PlanShell(workingDirectory, shellPath);
 
+    /// <summary>Runs a configured shell command line in <paramref name="workingDirectory"/> with optional environment overrides.</summary>
+    LaunchSpec PlanCommand(
+        string commandLine,
+        string? workingDirectory,
+        IReadOnlyDictionary<string, string>? environmentOverrides = null,
+        string? shellPath = null) =>
+        PlanShell(workingDirectory, shellPath);
+
     /// <summary>
     /// An agent command, run through the user's login + interactive shell so that PATH, aliases and functions are
     /// those of the user's own terminal. Arguments are quoted for that shell; nothing in them is reinterpreted.
     /// </summary>
     LaunchSpec PlanAgent(AgentCommand command, string? workingDirectory, string? shellPath = null);
+
+    /// <summary>
+    /// True when <paramref name="shellPath"/> resolves to a shell dialect that supports post-startup executable
+    /// attestation for conditional bare-command launches without running startup scripts a second time.
+    /// </summary>
+    bool SupportsConditionalAgentLaunch(string? shellPath = null) => false;
+
+    /// <summary>
+    /// Plans a single login-shell launch that runs <paramref name="attachedCommand"/> only when the bare command
+    /// resolves after shell startup to the exact file at <paramref name="expectedExecutablePath"/> (not an alias,
+    /// function, builtin, or different binary); otherwise unsets <paramref name="detachedUnsetVariables"/> and runs
+    /// <paramref name="detachedCommand"/> unmodified. Falls back conservatively to <paramref name="detachedCommand"/>.
+    /// </summary>
+    LaunchSpec PlanConditionalAgent(
+        AgentCommand attachedCommand,
+        AgentCommand detachedCommand,
+        string expectedExecutablePath,
+        IReadOnlyList<string> detachedUnsetVariables,
+        string? workingDirectory,
+        string? shellPath = null) =>
+        PlanAgent(detachedCommand, workingDirectory, shellPath);
 
     /// <summary>
     /// An interactive shell on an SSH host, started in <paramref name="remoteDirectory"/> on that host (null: its login
