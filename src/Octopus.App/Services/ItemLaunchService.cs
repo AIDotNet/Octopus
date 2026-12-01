@@ -645,10 +645,127 @@ public sealed class ItemLaunchService(
         {
             return null;
         }
-        var environment = BaseEnvironment();
-        foreach (var (key, value) in command.Environment) environment[key] = value;
+        var environment = EffectiveAttachEnvironment(BaseEnvironment(), command);
         var plan = attach.Plan(new SignalAttachRequest(definition, item.Id, forwarder, endpoint, scanner.Find(definition.Id)?.Version, environment, cwd));
         return plan.Arguments.Count == 0 && plan.Environment.Count == 0 ? null : plan;
+    }
+
+    /// <summary>
+    /// Builds the environment the launched agent will actually observe, mirroring <see cref="TerminalLaunchPlanner.PlanAgent"/>:
+    /// applies command overrides, unsets requested variables and explicit default-account resets, applies forced
+    /// account values when absent, and restores <c>HOME</c>/<c>USERPROFILE</c> to the default account's home.
+    /// </summary>
+    internal static Dictionary<string, string> EffectiveAttachEnvironment(
+        IReadOnlyDictionary<string, string> baseEnvironment,
+        AgentCommand command)
+    {
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var environment = new Dictionary<string, string>(baseEnvironment, comparer);
+        foreach (var (key, value) in command.Environment)
+        {
+            environment[key] = value;
+        }
+
+        var unsets = new List<string>(command.UnsetEnvironment ?? []);
+        var defaultAccountUnset = false;
+        string? defaultAccountHome = null;
+        if (command.DefaultAccountEnvironment is { Length: > 0 } defaultEnv
+            && command.DefaultAccountDirectory is { Length: > 0 } defaultDirectory)
+        {
+            if (!unsets.Contains(defaultEnv, comparer))
+            {
+                unsets.Add(defaultEnv);
+            }
+            defaultAccountUnset = true;
+            var parent = Path.GetDirectoryName(defaultDirectory.TrimEnd('/', '\\'));
+            defaultAccountHome = string.IsNullOrWhiteSpace(parent) ? null : parent;
+        }
+
+        foreach (var name in unsets)
+        {
+            var resetDefaultAccount = defaultAccountUnset && comparer.Equals(name, command.DefaultAccountEnvironment);
+            if (!resetDefaultAccount && ContainsKey(command.Environment, name, comparer))
+            {
+                continue;
+            }
+            environment.Remove(name);
+        }
+
+        if (command.ForceEnvironment is { Count: > 0 } forced && command.ForceEnvironmentValues is { } forcedValues)
+        {
+            foreach (var name in forced)
+            {
+                if (defaultAccountUnset && comparer.Equals(name, command.DefaultAccountEnvironment))
+                {
+                    continue;
+                }
+                if (environment.TryGetValue(name, out var existing) && !string.IsNullOrWhiteSpace(existing))
+                {
+                    continue;
+                }
+                if (TryGetNonBlank(forcedValues, name, comparer, out var forcedValue))
+                {
+                    environment[name] = forcedValue;
+                }
+            }
+        }
+
+        if (defaultAccountHome is not null)
+        {
+            var homeNames = OperatingSystem.IsWindows()
+                ? new[] { "USERPROFILE", "HOME" }
+                : new[] { "HOME" };
+            foreach (var name in homeNames)
+            {
+                environment[name] = defaultAccountHome;
+            }
+        }
+
+        return environment;
+    }
+
+    private static bool ContainsKey(IReadOnlyDictionary<string, string> map, string name, StringComparer comparer)
+    {
+        if (map.ContainsKey(name))
+        {
+            return true;
+        }
+        if (!ReferenceEquals(comparer, StringComparer.Ordinal))
+        {
+            foreach (var key in map.Keys)
+            {
+                if (comparer.Equals(key, name))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static bool TryGetNonBlank(
+        IReadOnlyDictionary<string, string> map,
+        string name,
+        StringComparer comparer,
+        out string value)
+    {
+        if (map.TryGetValue(name, out value!) && !string.IsNullOrWhiteSpace(value))
+        {
+            return true;
+        }
+        if (!ReferenceEquals(comparer, StringComparer.Ordinal))
+        {
+            foreach (var (key, candidate) in map)
+            {
+                if (comparer.Equals(key, name))
+                {
+                    value = candidate;
+                    return !string.IsNullOrWhiteSpace(candidate);
+                }
+            }
+        }
+        value = "";
+        return false;
     }
 
     internal static string? ResolveForwarderPath() => ForwarderPath();

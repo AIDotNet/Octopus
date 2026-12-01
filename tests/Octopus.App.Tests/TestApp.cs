@@ -48,7 +48,19 @@ public static class TestApp
         var theme = AppHost.Get<ThemeService>();
         ArcLanguage.Set(Octopus.App.Localization.AppLanguages.Initial);
         ArcTheme.Apply(theme.ApplyStartupTheme);
-        theme.Track();
+        // Publish the restored density and workbench resources together. Each individual write
+        // would otherwise notify the shared application's resource subscribers between cases.
+        var app = Application.Current!;
+        var resources = app.Resources;
+        resources.RemoveOwner(app);
+        try
+        {
+            theme.Track();
+        }
+        finally
+        {
+            resources.AddOwner(app);
+        }
     }
 
     /// <summary>Drops the container of the test that ran: active tabs release, watchers stop, the data folder goes.</summary>
