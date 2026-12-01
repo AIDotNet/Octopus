@@ -43,6 +43,8 @@ public interface ICollabOperations
     Task<JsonObject> BatchOpenAsync(string callerItemId, CollabBatchOpenRequest request, CancellationToken ct);
     /// <summary>Freezes an open batch's membership, persists the seal, and sends its one settlement wake if already met.</summary>
     Task<JsonObject> BatchSealAsync(string callerItemId, string batchId, int? expectedCount, string? idempotencyKey, CancellationToken ct);
+    /// <summary>Collects a sealed manual batch, or resumes one paused for human action, with one settle wake.</summary>
+    Task<JsonObject> BatchResumeAsync(string callerItemId, string batchId, string? note, CancellationToken ct);
     /// <summary>Read-only report of the orchestration guarantees this bus provides (one boolean, pinned by tests).</summary>
     JsonObject DescribeCapabilities();
 }
@@ -51,7 +53,7 @@ public interface ICollabOperations
 public sealed record CollabBatchOpenRequest
 {
     public string? Title { get; init; }
-    /// <summary><c>all</c>, <c>any</c> or <c>milestone</c>; <c>manual</c> is reserved and rejected by this build.</summary>
+    /// <summary><c>all</c>, <c>any</c>, <c>milestone</c> or <c>manual</c>.</summary>
     public string JoinPolicy { get; init; } = "all";
     /// <summary>Only <c>idle_only</c> is accepted by this build; other policies are rejected.</summary>
     public string WakePolicy { get; init; } = "idle_only";
@@ -346,6 +348,7 @@ public sealed class CollabToolRegistry
         new CancelTaskTool(),
         new BatchOpenTool(),
         new BatchSealTool(),
+        new BatchResumeTool(),
         new OrchestratorCapabilitiesTool(),
     ];
 

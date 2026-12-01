@@ -186,6 +186,7 @@ internal sealed class CollabLedger : IDisposable
     private readonly Dictionary<(string Caller, string Tool, string Key), string> _idempotency = new();
     /// <summary>Delivery id → the durable report event that reserved it. Held from reservation through projection.</summary>
     private readonly Dictionary<string, string> _deliveryClaimByEvent = new(StringComparer.Ordinal);
+    private HashSet<string> _persistedBatchIds = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Raised under <see cref="Gate"/> when a task enters a terminal state. Handlers must not re-enter the ledger; the
@@ -2145,15 +2146,22 @@ internal sealed class CollabLedger : IDisposable
     }
 
     /// <summary>Writes dirty state synchronously. Returns false when the store rejected the write.</summary>
-    public bool Flush() => FlushCore(isDisposing: false);
+    public bool Flush() => FlushCore(isDisposing: false, requiredBatchId: null);
 
-    private bool FlushCore(bool isDisposing)
+    /// <summary>
+    /// Writes dirty state synchronously and verifies that <paramref name="batchId"/> was included in the
+    /// persisted snapshot rather than evicted by finished-batch retention.
+    /// </summary>
+    public bool FlushBatch(string batchId) => FlushCore(isDisposing: false, requiredBatchId: batchId);
+
+    private bool FlushCore(bool isDisposing, string? requiredBatchId = null)
     {
         if (_store is null) return true;
         lock (_persistGate)
         {
             CollabLedgerDocument doc;
             long snapshotVersion;
+            HashSet<string> snapshotBatchIds;
             lock (Gate)
             {
                 if (_disposed && !isDisposing) return false;
@@ -2163,11 +2171,12 @@ internal sealed class CollabLedger : IDisposable
                     _consecutivePersistFailures = 0;
                     _failedRetryVersion = 0;
                     if (!_disposed) _persistTimer?.Change(Timeout.Infinite, Timeout.Infinite);
-                    return true;
+                    return requiredBatchId is null || _persistedBatchIds.Contains(requiredBatchId);
                 }
                 snapshotVersion = _dirtyVersion;
                 PruneInMemoryIfOversizedLocked();
                 doc = ToDocument();
+                snapshotBatchIds = doc.Batches.Select(b => b.BatchId).ToHashSet(StringComparer.Ordinal);
             }
 
             // Serialize outside Gate so concurrent collab operations never stall behind multi-megabyte JSON formatting.
@@ -2179,6 +2188,7 @@ internal sealed class CollabLedger : IDisposable
                 if (saved)
                 {
                     if (snapshotVersion > _persistedVersion) _persistedVersion = snapshotVersion;
+                    _persistedBatchIds = snapshotBatchIds;
                     _consecutivePersistFailures = 0;
                     _failedRetryVersion = 0;
                     if (!_disposed && _dirtyVersion <= _persistedVersion)
@@ -2213,7 +2223,7 @@ internal sealed class CollabLedger : IDisposable
                 }
             }
 
-            return saved;
+            return saved && (requiredBatchId is null || snapshotBatchIds.Contains(requiredBatchId));
         }
     }
 
@@ -2301,6 +2311,7 @@ internal sealed class CollabLedger : IDisposable
             try
             {
                 FromDocument(doc, maxEventSeq);
+                _persistedBatchIds = Batches.Keys.ToHashSet(StringComparer.Ordinal);
             }
             finally
             {
@@ -2460,6 +2471,7 @@ internal sealed class CollabLedger : IDisposable
                 || !IsOptionalBoolean(batch, "triggered")
                 || !IsOptionalString(batch, "triggered_reason", allowNull: true)
                 || !IsOptionalString(batch, "wake_delivery_id", allowNull: true)
+                || !IsOptionalEnumValue(batch, "wake_delivery_state", BatchWakeDeliveryStateKeys)
                 || !IsOptionalString(batch, "open_key", allowNull: true)
                 || !IsOptionalString(batch, "seal_key", allowNull: true)
                 || !IsOptionalStringArray(batch, "notified_exceptions")
@@ -2660,7 +2672,7 @@ internal sealed class CollabLedger : IDisposable
         "batch_id", "caller", "title", "join_policy", "wake_policy", "state", "milestone_count",
         "milestone_ratio", "milestone_tasks", "milestone_stage", "exceptional_rules", "members",
         "expected_member_count", "created", "sealed", "settled", "triggered", "triggered_reason",
-        "wake_delivery_id", "open_key", "seal_key", "notified_exceptions", "seq",
+        "wake_delivery_id", "wake_delivery_state", "open_key", "seal_key", "notified_exceptions", "seq",
     ];
 
     private static readonly HashSet<string> BatchMemberFields =
@@ -2676,6 +2688,7 @@ internal sealed class CollabLedger : IDisposable
 
     private static readonly HashSet<string> BatchJoinPolicyKeys = ["all", "any", "milestone", "manual"];
     private static readonly HashSet<string> BatchWakePolicyKeys = ["idle_only", "immediate", "none"];
+    private static readonly HashSet<string> BatchWakeDeliveryStateKeys = ["delivered", "queued_for_idle", "failed", "skipped", "ambiguous"];
     private static readonly HashSet<string> BatchStateKeys = ["open", "sealed", "paused", "settled", "cancelled"];
     private static readonly HashSet<string> BatchExceptionKindKeys =
         ["error", "timeout", "process_exit", "approval_required", "disconnect", "retries_exhausted"];
@@ -2890,9 +2903,14 @@ internal sealed class CollabLedger : IDisposable
                 })],
             Batches = [.. Batches.Values.Where(b => !b.IsFinished)
                 .Concat(Batches.Values.Where(b => b.IsFinished)
-                    .OrderByDescending(b => b.CreatedAt)
+                    .OrderByDescending(b => b.UpdatedSeq)
+                    .ThenByDescending(b => b.SettledAt ?? b.CreatedAt)
+                    .ThenByDescending(b => b.CreatedAt)
+                    .ThenByDescending(b => b.BatchId, StringComparer.Ordinal)
                     .Take(MaxPersistedFinishedBatches))
                 .OrderBy(b => b.CreatedAt)
+                .ThenBy(b => b.UpdatedSeq)
+                .ThenBy(b => b.BatchId, StringComparer.Ordinal)
                 .Select(b => new CollabBatchDocument
                 {
                     BatchId = b.BatchId,
@@ -2929,6 +2947,7 @@ internal sealed class CollabLedger : IDisposable
                     Triggered = b.Triggered,
                     TriggeredReason = b.TriggeredReason,
                     WakeDeliveryId = b.WakeDeliveryId,
+                    WakeDeliveryState = b.WakeDeliveryState,
                     OpenKey = b.OpenKey,
                     SealKey = b.SealKey,
                     NotifiedExceptions = [.. b.NotifiedExceptions],
@@ -3147,6 +3166,7 @@ internal sealed class CollabLedger : IDisposable
                 Triggered = b.Triggered,
                 TriggeredReason = b.TriggeredReason,
                 WakeDeliveryId = b.WakeDeliveryId,
+                WakeDeliveryState = b.WakeDeliveryState,
                 OpenKey = b.OpenKey,
                 SealKey = b.SealKey,
                 NotifiedExceptions = [.. b.NotifiedExceptions ?? []],

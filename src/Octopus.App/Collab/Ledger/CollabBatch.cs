@@ -213,6 +213,8 @@ public sealed class CollabBatchRecord
     public string? TriggeredReason { get; set; }
     /// <summary>The one aggregate wake delivery id; recorded so a retry, reseal or restart never sends a second one.</summary>
     public string? WakeDeliveryId { get; set; }
+    /// <summary>The last recorded aggregate wake outcome: delivered, queued_for_idle, failed, skipped, ambiguous when acceptance is unconfirmed, or null while unknown.</summary>
+    public string? WakeDeliveryState { get; set; }
 
     /// <summary>The caller's idempotency keys, scoped to the opening session and the tool that used them.</summary>
     public string? OpenKey { get; init; }
