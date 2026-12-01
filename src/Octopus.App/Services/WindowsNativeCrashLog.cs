@@ -169,7 +169,13 @@ internal static unsafe partial class WindowsNativeCrashLog
                 hasMiniDump = true;
             }
 
-            var veh = AddVectoredExceptionHandler(1, &OnVectoredException);
+            // Register LAST (first = 0). OnVectoredException is [UnmanagedCallersOnly]: NativeAOT checks on entry that the
+            // thread is in preemptive mode and fail-fasts ("Invalid Program: attempted to call a UnmanagedCallersOnly method
+            // from managed code") otherwise — before the IsFatalVectoredException filter can run. A hardware fault in managed
+            // code (a NullReferenceException caught by the app) is raised in cooperative mode, so a handler ahead of the
+            // runtime's own VEH turned every caught NRE into a process kill. Behind it, the runtime translates managed faults
+            // first and only faults raised in native code (preemptive mode) reach this handler.
+            var veh = AddVectoredExceptionHandler(0, &OnVectoredException);
             s_previousFilter = SetUnhandledExceptionFilter(&OnUnhandledException);
 
             return $"veh={(veh != 0 ? "ok" : "fail")} uef=ok minidump={(hasMiniDump ? "ok" : "unavailable")}";
@@ -181,7 +187,7 @@ internal static unsafe partial class WindowsNativeCrashLog
     }
 
     /// <summary>
-    /// Exceptions intercepted at first-chance VEH (<c>first = 1</c>): strictly fatal non-managed Windows faults that
+    /// Exceptions intercepted by the last-registered VEH (<c>first = 0</c>, behind the runtime's handler): strictly fatal non-managed Windows faults that
     /// .NET / NativeAOT never catches as recoverable managed exceptions (e.g., <c>0xC0000374</c> heap corruption).
     /// Hardware faults that NativeAOT translates into managed exceptions (<c>0xC0000005</c> NullReferenceException,
     /// <c>0xC0000094</c> DivideByZeroException) are intentionally left to <see cref="OnUnhandledException"/>.
