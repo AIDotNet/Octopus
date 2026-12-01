@@ -618,6 +618,14 @@ async function addExportSnapshot(record) {
   return [...exportSnapshots];
 }
 
+/** A mixed row has no single catalog timestamp, even if both prices came from models.dev. */
+function mergePriceVersion(row, source, syncedAt) {
+  if (row.priceSource !== source || row.priceSyncedAt !== syncedAt) {
+    row.priceSource = 'mixed';
+    row.priceSyncedAt = undefined;
+  }
+}
+
 function record(timestamp, agent, model, tokens, { requests = 1, directCost, cwd } = {}) {
   const ms = typeof timestamp === 'number' ? timestamp : Date.parse(timestamp);
   if (!Number.isFinite(ms) || ms < Date.now() - MAX_DAYS * DAY) return;
@@ -652,6 +660,21 @@ function record(timestamp, agent, model, tokens, { requests = 1, directCost, cwd
     row.directCost = (row.directCost ?? 0) + directCost;
     row.cost += directCost;
   } else {
+    if (input + output + cache > 0) {
+      if (hasNonDirectTokens(row)) {
+        mergePriceVersion(row, curInfo.source, curInfo.syncedAt);
+        if (row.priceSource === 'mixed') row.snapshotPrice = undefined;
+      } else {
+        row.priceSource = curInfo.source;
+        row.priceSyncedAt = curInfo.syncedAt;
+        row.snapshotPrice = clonePrice(curPrice);
+      }
+      if (!snapshotMeta) {
+        snapshotMeta = { source: curInfo.source, syncedAt: curInfo.syncedAt, count: curInfo.count, estimatedAt: row.estimatedAt, mixed: false };
+      } else if (curInfo.source !== snapshotMeta.source || curInfo.syncedAt !== snapshotMeta.syncedAt) {
+        snapshotMeta.mixed = true;
+      }
+    }
     row.nonDirect ??= { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 };
     row.nonDirect.input += input;
     row.nonDirect.output += output;
@@ -672,9 +695,6 @@ function record(timestamp, agent, model, tokens, { requests = 1, directCost, cwd
     const cost = costOf(model, tokens);
     if (cost === undefined) row.unpriced += input + output + cache;
     else row.cost += cost;
-    if (snapshotMeta && (row.priceSyncedAt !== snapshotMeta.syncedAt || row.priceSource !== snapshotMeta.source)) {
-      snapshotMeta.mixed = true;
-    }
   }
   totals.set(key, row);
 }
@@ -738,8 +758,7 @@ export function usageRows() {
     m.cache += row.cache;
     m.cost += row.cost;
     m.unpriced += row.unpriced;
-    if (row.priceSource && m.priceSource && row.priceSource !== m.priceSource) m.priceSource = 'mixed';
-    if (row.priceSyncedAt !== m.priceSyncedAt) m.priceSyncedAt = undefined;
+    mergePriceVersion(m, row.priceSource, row.priceSyncedAt);
     if (typeof row.estimatedAt === 'number') {
       m.estimatedAt = typeof m.estimatedAt === 'number' ? Math.max(m.estimatedAt, row.estimatedAt) : row.estimatedAt;
     }
@@ -923,7 +942,6 @@ export function scan({ refreshPrices = false } = {}) {
       }
       progress = { done: 0, total: work.length };
       changed();
-      const sizeBefore = totals.size;
       for (const { source, entry } of work) {
         let file = files.get(entry.path);
         if (source.kind === 'json' || source.kind === 'sqlite') {
@@ -974,12 +992,6 @@ export function scan({ refreshPrices = false } = {}) {
         const cur = priceSource();
         snapshotMeta = { source: cur.source, syncedAt: cur.syncedAt, count: cur.count, estimatedAt: Date.now(), mixed: false };
         dirty = true;
-      } else if (totals.size > sizeBefore && snapshotMeta) {
-        const cur = priceSource();
-        if (cur.syncedAt !== snapshotMeta.syncedAt || cur.source !== snapshotMeta.source) {
-          snapshotMeta.mixed = true;
-          dirty = true;
-        }
       }
       if (dirty) await saveSnapshot();
       lastScan = Date.now();
