@@ -307,12 +307,20 @@ public sealed class CollabKeyedReportWriteTests
             ct));
         var threadId = delegated["thread_id"]!.GetValue<string>();
         var deliveryId = delegated["delivery_id"]!.GetValue<string>();
-        await Task.Delay(550, ct);
-        var snapshotBefore = File.ReadAllText(store.FilePath);
+        var statePath = store.FilePath;
+        using (var snapshotTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            snapshotTimeout.CancelAfter(TimeSpan.FromSeconds(10));
+            while (!File.Exists(statePath))
+            {
+                await Task.Delay(25, snapshotTimeout.Token);
+            }
+        }
+        var snapshotBefore = File.ReadAllText(statePath);
         var messagesBefore = coordinator.FindThread(threadId)!.Messages.Count;
 
-        paths.Arm();
-        paths.FailOnSave(1);
+        // Keep background persistence retries from changing the snapshot while the store is unavailable.
+        paths.FailFromSave(1);
         var failed = await coordinator.CallToolAsync(
             worker.Id,
             "reply_thread",
@@ -327,11 +335,12 @@ public sealed class CollabKeyedReportWriteTests
             ct);
 
         Assert.Contains("Could not save", ErrorText(failed), StringComparison.Ordinal);
-        Assert.Equal(snapshotBefore, File.ReadAllText(store.FilePath));
+        Assert.Equal(snapshotBefore, File.ReadAllText(statePath));
         Assert.Equal(messagesBefore, coordinator.FindThread(threadId)!.Messages.Count);
         Assert.Empty(parentBridge.DeliveredPrompts);
         Assert.Equal(CollabTaskStatus.Running, coordinator.GetTasksForItem(parent.Id).Single().Status);
 
+        paths.ClearInjectedFailures();
         var recovered = Body(await coordinator.CallToolAsync(
             worker.Id,
             "reply_thread",
