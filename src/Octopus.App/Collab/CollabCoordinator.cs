@@ -2210,25 +2210,50 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             || !string.Equals(task.ResultDeliveryId, deliveryId, StringComparison.Ordinal))
         && task.Status == CollabTaskStatus.Completed;
 
+    private const string TypedReportRequiresOpenTurn =
+        "This turn's delivery is already closed; a typed report needs an open turn or a new follow-up.";
+
+    private static string? ConflictingReplyDeliveryId(string threadId, string? deliveryId, CollabTurnRef? active) =>
+        !string.IsNullOrWhiteSpace(deliveryId)
+        && active is { HasIdentity: true }
+        && string.Equals(active.ThreadId, threadId, StringComparison.Ordinal)
+        && !string.IsNullOrWhiteSpace(active.DeliveryId)
+        && !string.Equals(deliveryId, active.DeliveryId, StringComparison.Ordinal)
+            ? active.DeliveryId
+            : null;
+
+    private string? PrepareNewStructuredReply(string responderItemId, string threadId, string? requestedDeliveryId)
+    {
+        var bridge = _sessions.Find(responderItemId);
+        if (bridge?.ActiveCollabTurn is not { HasIdentity: true } active
+            || !string.Equals(active.ThreadId, threadId, StringComparison.Ordinal))
+        {
+            return null;
+        }
+        if (ConflictingReplyDeliveryId(threadId, requestedDeliveryId, active) is { } conflictingDeliveryId)
+        {
+            return $"delivery_id '{requestedDeliveryId}' is not the active turn; the admitted delivery is '{conflictingDeliveryId}'.";
+        }
+        // A caller-supplied id cannot admit a tracked turn whose prompt did not provide one.
+        if (bridge.TracksActiveDelivery && string.IsNullOrWhiteSpace(active.DeliveryId))
+        {
+            return TypedReportRequiresOpenTurn;
+        }
+
+        var deliveryId = !string.IsNullOrWhiteSpace(active.DeliveryId) ? active.DeliveryId : requestedDeliveryId;
+        EnsureRemoteThreadForActiveTurn(responderItemId, threadId, active, deliveryId);
+        return null;
+    }
+
     /// <summary>
     /// Gives a host GUI turn whose parent lives on another computer a local thread/task to report against. Only the
     /// active turn's exact thread and delivery may be adopted; a locally owned thread, conflicting delivery, or closed
     /// final delivery is never adopted or reopened.
     /// </summary>
-    private void EnsureRemoteThreadForActiveTurn(string responderItemId, string threadId, string? requestedDeliveryId)
+    private void EnsureRemoteThreadForActiveTurn(string responderItemId, string threadId, CollabTurnRef active, string? deliveryId)
     {
         var item = _index.FindItem(responderItemId);
         if (item is null) return;
-        var bridge = _sessions.Find(responderItemId);
-        if (bridge?.ActiveCollabTurn is not { HasIdentity: true } active) return;
-        if (!string.Equals(active.ThreadId, threadId, StringComparison.Ordinal)) return;
-        var deliveryId = !string.IsNullOrWhiteSpace(active.DeliveryId) ? active.DeliveryId : requestedDeliveryId;
-        if (!string.IsNullOrWhiteSpace(requestedDeliveryId)
-            && !string.IsNullOrWhiteSpace(active.DeliveryId)
-            && !string.Equals(requestedDeliveryId, active.DeliveryId, StringComparison.Ordinal))
-        {
-            return;
-        }
 
         var callerLabel = active.CallerLabel;
         var callerId = !string.IsNullOrWhiteSpace(callerLabel)
@@ -2370,20 +2395,6 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             && request.Artifacts.Count == 0
             && request.ModifiedFiles.Count == 0;
 
-        if (!pureConversation)
-        {
-            if (!string.IsNullOrWhiteSpace(request.DeliveryId)
-                && _sessions.Find(callerItemId)?.ActiveCollabTurn is { HasIdentity: true } activeTurn
-                && string.Equals(activeTurn.ThreadId, threadId, StringComparison.Ordinal)
-                && !string.IsNullOrWhiteSpace(activeTurn.DeliveryId)
-                && !string.Equals(request.DeliveryId, activeTurn.DeliveryId, StringComparison.Ordinal))
-            {
-                return ToolError(
-                    $"delivery_id '{request.DeliveryId}' is not the active turn; the admitted delivery is '{activeTurn.DeliveryId}'.");
-            }
-            EnsureRemoteThreadForActiveTurn(callerItemId, threadId, request.DeliveryId);
-        }
-
         var key = string.IsNullOrWhiteSpace(request.IdempotencyKey) ? null : request.IdempotencyKey.Trim();
         if (key is not null)
         {
@@ -2396,10 +2407,15 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 summary,
                 artifacts,
                 modifiedFiles,
-                string.IsNullOrWhiteSpace(request.DeliveryId) ? null : request.DeliveryId.Trim(),
+                request.DeliveryId,
                 key,
                 pureConversation,
                 ct).ConfigureAwait(false);
+        }
+
+        if (!pureConversation && PrepareNewStructuredReply(callerItemId, threadId, request.DeliveryId) is { } preparationError)
+        {
+            return ToolError(preparationError);
         }
 
         var result = await RecordReplyAndWakeAsync(
@@ -2549,19 +2565,24 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         string summary,
         IReadOnlyList<string> artifacts,
         IReadOnlyList<string> modifiedFiles,
-        string? deliveryId,
+        string? requestedDeliveryId,
         string key,
         bool pureConversation,
         CancellationToken ct)
     {
+        var deliveryId = requestedDeliveryId?.Trim();
         var responderBridge = _sessions.Find(callerItemId);
-        var tracksActiveDelivery = responderBridge is { TracksActiveDelivery: true };
-        var activeTurnDeliveryId = responderBridge?.ActiveTurnDeliveryId;
 
         DurableReplyReservation reservation;
         string? publicationDeferredEventId = null;
         lock (_ledger.Gate)
         {
+            var existing = _ledger.FindIdempotentEvent(callerItemId, ReplyThreadToolName, key);
+            if (existing is null && !pureConversation
+                && PrepareNewStructuredReply(callerItemId, threadId, requestedDeliveryId) is { } preparationError)
+            {
+                return ToolError(preparationError);
+            }
             if (!_ledger.Threads.TryGetValue(threadId, out var thread))
             {
                 return ToolError($"Unknown collaboration thread '{threadId}'.");
@@ -2571,7 +2592,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 return ToolError($"You are not a participant of thread '{threadId}'.");
             }
 
-            if (_ledger.FindIdempotentEvent(callerItemId, ReplyThreadToolName, key) is { } existing)
+            if (existing is not null)
             {
                 if (string.Equals(existing.State, "reserving", StringComparison.Ordinal))
                 {
@@ -2616,6 +2637,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     return ToolError("Could not save the report to the collaboration ledger because the existing store could not be safely read or round-tripped; nothing was recorded.");
                 }
 
+                var tracksActiveDelivery = responderBridge is { TracksActiveDelivery: true };
+                var activeTurnDeliveryId = responderBridge?.ActiveTurnDeliveryId;
                 var runningTasks = _ledger.Tasks.Values
                     .Where(t => t.ThreadId == threadId && t.TargetItemId == callerItemId && !t.IsFinished)
                     .OrderByDescending(t => t.UpdatedSeq)
@@ -2625,7 +2648,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     && !HasFinalReportForDelivery(thread, admittedDeliveryId);
                 if (!pureConversation && tracksActiveDelivery && !admittedOpen)
                 {
-                    return ToolError("This turn's delivery is already closed; a typed report needs an open turn or a new follow-up.");
+                    return ToolError(TypedReportRequiresOpenTurn);
                 }
 
                 var taskProjectionBlocked = false;
@@ -2887,6 +2910,14 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             }
         }
 
+        // A replay for an earlier delivery must leave the newer turn untouched, including when the original event
+        // reached disk before its thread projection did.
+        if (reservation.Duplicate
+            && ConflictingReplyDeliveryId(reservation.ThreadId, reservation.DeliveryId, responderBridge?.ActiveCollabTurn) is not null)
+        {
+            return BuildDurableReplyReplay(reservation, reservation.Round);
+        }
+
         var recipientBeforeProjection = reservation.Payload["recipient"]?.GetValue<string>()?.StartsWith("remote:", StringComparison.Ordinal) == true;
         var releasePublicationAfterMirror = publicationDeferredEventId is not null && recipientBeforeProjection;
         var recordReplyCompleted = false;
@@ -3019,50 +3050,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             // A duplicate may recover a projection lost in the crash window, but it never dispatches a wakeup.
             _ledger.Flush();
-            var (state, storedPayload) = ReadEventStateAndPayload(reservation.EventId);
-            var effectiveState = state ?? "recorded";
-            var eventPayload = storedPayload ?? reservation.Payload;
-            var delivery = DeliveryStateFromEvent(effectiveState, eventPayload);
-            var duplicateDelivered = delivery is "delivered" or "delivered_via_await";
-            var duplicate = new JsonObject
-            {
-                ["thread_id"] = reservation.ThreadId,
-                ["round"] = result.Round,
-                ["status"] = reservation.Status,
-                ["recorded"] = true,
-                ["deduplicated"] = true,
-                ["event_id"] = reservation.EventId,
-                ["seq"] = reservation.Seq,
-                ["delivery"] = delivery,
-                ["delivered_to"] = duplicateDelivered ? recipient : null,
-                ["recipient_session_id"] = recipient,
-                ["wakeup_delivered"] = duplicateDelivered,
-                ["reply_id"] = reservation.MessageId,
-                ["delivery_id"] = reservation.DeliveryId,
-                ["outcome"] = storedOutcome,
-                ["summary"] = storedSummary,
-                ["artifacts"] = ToJsonArray(reservation.Artifacts),
-                ["modified_files"] = ToJsonArray(reservation.ModifiedFiles),
-                ["exit_reason"] = reservation.ExitReason,
-                ["structured_result"] = structuredResult,
-            };
-            if (foreignHostReport)
-            {
-                duplicate["recipient_id"] = recipient;
-                duplicate["local_publication"] = eventPayload?["local_publication"]?.GetValue<string>()
-                    ?? (delivery == "ambiguous" ? "unknown" : "not_published");
-            }
-            duplicate["note"] = effectiveState switch
-            {
-                "ambiguous" or "dispatching" => foreignHostReport
-                    ? "The original report was recorded and mirror publication may have completed when the app stopped; its outcome is unconfirmed and it was not resent. The parent can read the recorded thread state with await_events."
-                    : "The original report was recorded and a wakeup was in flight when the app stopped; its outcome is unconfirmed and it was not resent. The parent can read the recorded thread state with await_events.",
-                "recorded" => foreignHostReport
-                    ? "The original report is recorded but mirror publication was never attempted; it was not resent. The parent can read the recorded thread state with await_events."
-                    : "The original report is recorded but no wakeup was ever dispatched; it was not resent. The parent can read the recorded thread state with await_events.",
-                _ => "Duplicate report (same idempotency_key): the original event was returned; no second message or wakeup was sent.",
-            };
-            return ToolOk(duplicate);
+            return BuildDurableReplyReplay(reservation, result.Round);
         }
 
         var delivered = result.DeliveryOutcome is ReplyDeliveryOutcome.Delivered or ReplyDeliveryOutcome.DeliveredViaAwait;
@@ -3126,6 +3114,56 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             payload["note"] = "Reply recorded durably; recipient wake-up was skipped by policy. The parent can read the recorded thread state with await_events.";
         }
         return ToolOk(payload);
+    }
+
+    private JsonObject BuildDurableReplyReplay(DurableReplyReservation reservation, int round)
+    {
+        var recipient = reservation.Payload["recipient"]?.GetValue<string>();
+        var foreignHostReport = recipient?.StartsWith("remote:", StringComparison.Ordinal) == true;
+        var (state, storedPayload) = ReadEventStateAndPayload(reservation.EventId);
+        var effectiveState = state ?? "recorded";
+        var eventPayload = storedPayload ?? reservation.Payload;
+        var delivery = DeliveryStateFromEvent(effectiveState, eventPayload);
+        var duplicateDelivered = delivery is "delivered" or "delivered_via_await";
+        var duplicate = new JsonObject
+        {
+            ["thread_id"] = reservation.ThreadId,
+            ["round"] = round,
+            ["status"] = reservation.Status,
+            ["recorded"] = true,
+            ["deduplicated"] = true,
+            ["event_id"] = reservation.EventId,
+            ["seq"] = reservation.Seq,
+            ["delivery"] = delivery,
+            ["delivered_to"] = duplicateDelivered ? recipient : null,
+            ["recipient_session_id"] = recipient,
+            ["wakeup_delivered"] = duplicateDelivered,
+            ["reply_id"] = reservation.MessageId,
+            ["delivery_id"] = reservation.DeliveryId,
+            ["outcome"] = reservation.Outcome,
+            ["summary"] = reservation.Summary,
+            ["artifacts"] = ToJsonArray(reservation.Artifacts),
+            ["modified_files"] = ToJsonArray(reservation.ModifiedFiles),
+            ["exit_reason"] = reservation.ExitReason,
+            ["structured_result"] = StructuredResultJson(reservation.Outcome, reservation.Summary, reservation.Artifacts, reservation.ModifiedFiles),
+        };
+        if (foreignHostReport)
+        {
+            duplicate["recipient_id"] = recipient;
+            duplicate["local_publication"] = eventPayload?["local_publication"]?.GetValue<string>()
+                ?? (delivery == "ambiguous" ? "unknown" : "not_published");
+        }
+        duplicate["note"] = effectiveState switch
+        {
+            "ambiguous" or "dispatching" => foreignHostReport
+                ? "The original report was recorded and mirror publication may have completed when the app stopped; its outcome is unconfirmed and it was not resent. The parent can read the recorded thread state with await_events."
+                : "The original report was recorded and a wakeup was in flight when the app stopped; its outcome is unconfirmed and it was not resent. The parent can read the recorded thread state with await_events.",
+            "recorded" => foreignHostReport
+                ? "The original report is recorded but mirror publication was never attempted; it was not resent. The parent can read the recorded thread state with await_events."
+                : "The original report is recorded but no wakeup was ever dispatched; it was not resent. The parent can read the recorded thread state with await_events.",
+            _ => "Duplicate report (same idempotency_key): the original event was returned; no second message or wakeup was sent.",
+        };
+        return ToolOk(duplicate);
     }
 
     private static IReadOnlyList<string> ParseStringArray(JsonObject? payload, string key)
@@ -4144,8 +4182,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 {
                     // A typed repeat of a closed turn must not append, advance hops, rewrite thread outcome or wake a
                     // different participant. A genuine follow-up needs a new admitted delivery (send_message or a new turn).
-                    return ReplyRecord.Fail(
-                        "This turn's delivery is already closed; a typed report needs an open turn or a new follow-up.");
+                    return ReplyRecord.Fail(TypedReportRequiresOpenTurn);
                 }
                 else
                 {
