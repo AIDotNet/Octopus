@@ -339,13 +339,60 @@ internal sealed class CollabLedger : IDisposable
             string.Equals(b.CallerItemId, callerItemId, StringComparison.Ordinal)
             && string.Equals(b.SealKey, key, StringComparison.Ordinal));
 
+    private static int RequiredMilestoneMemberCount(int memberCount, double ratio)
+    {
+        if (memberCount <= 0 || double.IsNaN(ratio) || ratio <= 0) return memberCount + 1;
+        for (var required = 1; required <= memberCount; required++)
+        {
+            if (required / (double)memberCount >= ratio) return required;
+        }
+        return memberCount + 1;
+    }
+
+    /// <summary>True when at least one OR-ed milestone alternative can still be reached by the sealed membership.</summary>
+    public bool MilestoneCriterionReachable(CollabBatchRecord batch)
+    {
+        bool CountedOrCanStillCount(CollabBatchMember member)
+        {
+            if (member.Reported) return true;
+            if (!Tasks.TryGetValue(member.TaskId, out var task)) return false;
+            return task.Status is CollabTaskStatus.Queued
+                or CollabTaskStatus.Running
+                or CollabTaskStatus.WaitingApproval
+                or CollabTaskStatus.Completed;
+        }
+
+        var reachableMembers = batch.Members.Count(CountedOrCanStillCount);
+        if (batch.MilestoneCount is { } count && count <= reachableMembers) return true;
+        if (batch.MilestoneRatio is { } ratio
+            && RequiredMilestoneMemberCount(batch.Members.Count, ratio) <= reachableMembers)
+        {
+            return true;
+        }
+        if (batch.MilestoneTasks.Count > 0)
+        {
+            var wanted = new HashSet<string>(batch.MilestoneTasks, StringComparer.Ordinal);
+            if (batch.Members.Any(m => CountedOrCanStillCount(m) && (wanted.Contains(m.TaskId) || wanted.Contains(m.SessionId))))
+            {
+                return true;
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(batch.MilestoneStage)
+            && batch.Members.Any(m => CountedOrCanStillCount(m)
+                && string.Equals(m.Stage, batch.MilestoneStage.Trim(), StringComparison.Ordinal)))
+        {
+            return true;
+        }
+        return false;
+    }
+
     /// <summary>
     /// Counts the members' latest task states and applies the join policy. Only a sealed batch can settle; the caller
     /// decides what to persist and which single wake to send.
     /// </summary>
     public BatchEvaluation EvaluateBatch(CollabBatchRecord batch)
     {
-        int settled = 0, failed = 0, running = 0, queued = 0, reported = 0, tentative = 0;
+        int settled = 0, failed = 0, running = 0, queued = 0, reported = 0, tentative = 0, reached = 0;
         foreach (var member in batch.Members)
         {
             if (member.Reported) reported++;
@@ -355,6 +402,10 @@ internal sealed class CollabLedger : IDisposable
                 failed++;
                 continue;
             }
+            // Only explicit reports count; a terminal success is the compatible completion proof. Failed or
+            // cancelled members never substitute for a report, and tentative turn-end reports never count.
+            var memberReached = member.Reported || task.Status == CollabTaskStatus.Completed;
+            if (memberReached) reached++;
             switch (task.Status)
             {
                 case CollabTaskStatus.Completed:
@@ -382,15 +433,57 @@ internal sealed class CollabLedger : IDisposable
             Running: running,
             Queued: queued,
             Reported: reported,
-            Tentative: tentative);
+            Tentative: tentative,
+            Reached: reached);
         if (batch.State != CollabBatchState.Sealed) return evaluation;
 
         var (trigger, reason) = batch.JoinPolicy switch
         {
             CollabBatchJoinPolicy.All => (evaluation.AllTerminal, "all_members_settled"),
+            CollabBatchJoinPolicy.Any => (evaluation.Reported > 0, "first_report"),
+            CollabBatchJoinPolicy.Milestone => MilestoneReached(batch, evaluation),
             _ => (false, null),
         };
         return evaluation with { ShouldTrigger = trigger, Reason = reason };
+    }
+
+    /// <summary>Evaluates milestone alternatives in order; any one reached criterion can settle the batch.</summary>
+    private (bool Trigger, string? Reason) MilestoneReached(CollabBatchRecord batch, BatchEvaluation evaluation)
+    {
+        if (batch.MilestoneCount is { } count && evaluation.Reached >= count)
+        {
+            return (true, "milestone_count");
+        }
+        if (batch.MilestoneRatio is { } ratio)
+        {
+            var required = RequiredMilestoneMemberCount(batch.ExpectedMemberCount, ratio);
+            if (required > 0 && evaluation.Reached >= required)
+            {
+                return (true, "milestone_ratio");
+            }
+        }
+
+        bool MemberReached(CollabBatchMember member) =>
+            member.Reported
+            || (Tasks.TryGetValue(member.TaskId, out var task) && task.Status == CollabTaskStatus.Completed);
+
+        if (batch.MilestoneTasks.Count > 0)
+        {
+            var wanted = new HashSet<string>(batch.MilestoneTasks, StringComparer.Ordinal);
+            if (batch.Members.Any(m => MemberReached(m) && (wanted.Contains(m.TaskId) || wanted.Contains(m.SessionId))))
+            {
+                return (true, "milestone_task");
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(batch.MilestoneStage))
+        {
+            var stage = batch.MilestoneStage.Trim();
+            if (batch.Members.Any(m => MemberReached(m) && string.Equals(m.Stage, stage, StringComparison.Ordinal)))
+            {
+                return (true, "milestone_stage");
+            }
+        }
+        return (false, null);
     }
 
     /// <summary>Adds one delegated task to a batch. A task belongs to at most one batch.</summary>
@@ -2401,6 +2494,7 @@ internal sealed class CollabLedger : IDisposable
                 || !IsOptionalBoolean(member, "reported")
                 || !IsOptionalBoolean(member, "tentative_reported")
                 || !IsOptionalString(member, "report_status", allowNull: true)
+                || !IsOptionalString(member, "report_text", allowNull: true)
                 || !IsOptionalDateTimeOffset(member, "reported_at"))
             {
                 return false;
@@ -2556,7 +2650,7 @@ internal sealed class CollabLedger : IDisposable
     private static readonly HashSet<string> BatchMemberFields =
     [
         "task_id", "session_id", "thread_id", "stage", "reported", "tentative_reported",
-        "report_status", "reported_at",
+        "report_status", "report_text", "reported_at",
     ];
 
     private static readonly HashSet<string> BatchRuleFields =
@@ -2809,6 +2903,7 @@ internal sealed class CollabLedger : IDisposable
                         Reported = m.Reported,
                         TentativeReported = m.TentativeReported,
                         ReportStatus = m.ReportStatus,
+                        ReportText = m.ReportText,
                         ReportedAt = m.ReportedAt,
                     })],
                     ExpectedMemberCount = b.ExpectedMemberCount,
@@ -3053,6 +3148,7 @@ internal sealed class CollabLedger : IDisposable
                     Reported = m.Reported,
                     TentativeReported = m.TentativeReported,
                     ReportStatus = m.ReportStatus,
+                    ReportText = m.ReportText,
                     ReportedAt = m.ReportedAt,
                 });
                 _batchByTask[m.TaskId] = batch.BatchId;

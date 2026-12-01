@@ -61,6 +61,7 @@ internal sealed class CollabBatchMemberDocument
     [JsonPropertyName("reported")] public bool Reported { get; set; }
     [JsonPropertyName("tentative_reported")] public bool TentativeReported { get; set; }
     [JsonPropertyName("report_status")] public string? ReportStatus { get; set; }
+    [JsonPropertyName("report_text")] public string? ReportText { get; set; }
     [JsonPropertyName("reported_at")] public DateTimeOffset? ReportedAt { get; set; }
 }
 

@@ -160,6 +160,7 @@ public sealed class CollabBatchLedgerTests
                       "reported": true,
                       "tentative_reported": false,
                       "report_status": "agreed",
+                      "report_text": "Imported report text.",
                       "reported_at": "2026-11-29T12:00:00+00:00"
                     }
                   ],
@@ -197,6 +198,7 @@ public sealed class CollabBatchLedgerTests
         Assert.Equal("thread-v2", member.ThreadId);
         Assert.True(member.Reported);
         Assert.Equal("agreed", member.ReportStatus);
+        Assert.Equal("Imported report text.", member.ReportText);
         Assert.Same(batch, ledger.FindBatchForTask("task-v2"));
         Assert.False(ledger.IsStorePreserved);
     }
@@ -219,6 +221,7 @@ public sealed class CollabBatchLedgerTests
             var reported = NewMember("task_2_efgh", "worker-a");
             reported.Reported = true;
             reported.ReportStatus = "agreed";
+            reported.ReportText = "Persisted report text.";
             reported.ReportedAt = reportedAt;
             var tentative = NewMember("task_3_ijkl", "worker-b", stage: "review");
             tentative.TentativeReported = true;
@@ -260,6 +263,7 @@ public sealed class CollabBatchLedgerTests
             Assert.True(first.Reported);
             Assert.False(first.TentativeReported);
             Assert.Equal("agreed", first.ReportStatus);
+            Assert.Equal("Persisted report text.", first.ReportText);
             Assert.Equal(reportedAt, first.ReportedAt);
 
             var second = Assert.Single(batch.Members, m => m.TaskId == "task_3_ijkl");
@@ -467,6 +471,7 @@ public sealed class CollabBatchLedgerTests
                 var member = NewMember("task-a", "worker", stage: "review");
                 member.Reported = true;
                 member.ReportStatus = "agreed";
+                member.ReportText = "Latched report text.";
                 writer.AddBatch(batch);
                 Assert.True(writer.AddBatchMember(batch, member));
                 writer.SealBatch(batch, 1);
@@ -498,6 +503,7 @@ public sealed class CollabBatchLedgerTests
         var restoredMember = Assert.Single(batch2.Members);
         Assert.True(restoredMember.Reported);
         Assert.Equal("agreed", restoredMember.ReportStatus);
+        Assert.Equal("Latched report text.", restoredMember.ReportText);
         Assert.Equal("review", restoredMember.Stage);
 
         Assert.Equal("fixed", restored.Tasks["task-a"].Goal);
