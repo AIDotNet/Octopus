@@ -274,6 +274,38 @@ Themes support full UI tokens, glass/glow visual effects, AND terminal palettes 
 - `terminal.selection`: supports `#RRGGBB` (host applies `0x70` alpha automatically for legibility) or `#RRGGBBAA` (exact alpha preserved).
 - Runtime theming (requires `"theme": true`): `theme.register(id, definition, label)`, `theme.setOverrides(key, definition)`.
 
+### Package-local composer mascot
+
+A file-backed theme can add a Lottie animation beside local and remote agent composers, without a JavaScript entry point or permissions:
+
+```json
+"effects": {
+  "mascot": {
+    "lottie": "assets/floating-circle.json",
+    "size": 44,
+    "tint": "#F0EAFA",
+    "placement": "composer-top-right",
+    "idleSpeed": 0.6,
+    "workingSpeed": 1.6,
+    "opacity": 1.0
+  }
+}
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `lottie` | Required | Relative `.json` path, starting at the theme JSON's directory. |
+| `size` | `44` | Logical pixels, clamped to 24–96. |
+| `tint` | Original colors | Optional `#RRGGBB` or `#RRGGBBAA` whole-animation SrcIn tint. |
+| `placement` | `composer-top-right` | Also accepts `composer-top-left`; other values warn and use the default. |
+| `idleSpeed` | `0.6` | Playback multiplier, clamped to 0–4. Zero holds frame 0. |
+| `workingSpeed` | `1.6` | Multiplier while the agent is working, clamped to 0–4; changes blend over 300 ms. |
+| `opacity` | `1.0` | Clamped to 0–1. |
+
+The resolved real path, including file and directory symlinks, must remain inside the plugin package. Absolute paths, package escapes, missing files and files over 1 MiB warn and disable only the mascot. Package-local `../assets/…` paths from a `themes/` directory are allowed. JSON-only runtime registrations/overrides have no theme directory, so their mascot is ignored with a warning.
+
+Native Skottie renders vectors without loading external images or fonts. Image-bearing animations can load, but their images are omitted. The overlay does not receive pointer input. Hidden, detached, zero-opacity or static mascots stop their frame timer; inactive windows use about 15 fps instead of 30 fps. OS Reduce Motion holds frame 0 and stops the timer. Switching theme releases the old animation; in-flight draw operations retain their own reference until the compositor finishes.
+
 ---
 
 ## 6. Core Platform APIs

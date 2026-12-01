@@ -331,13 +331,13 @@ public sealed class WorkbenchLayoutService
     {
         var layout = Current;
         var sections = new JsonArray();
-        foreach (var id in layout.SidebarSectionOrder ?? []) sections.Add(JsonValue.Create(id));
+        foreach (var id in layout.SidebarSectionOrder ?? []) sections.Add((JsonNode?)JsonValue.Create(id));
         var hiddenSections = new JsonArray();
-        foreach (var id in layout.HiddenSidebarSections ?? []) hiddenSections.Add(JsonValue.Create(id));
+        foreach (var id in layout.HiddenSidebarSections ?? []) hiddenSections.Add((JsonNode?)JsonValue.Create(id));
         var hiddenMenus = new JsonArray();
-        foreach (var id in layout.HiddenProjectMenuItems ?? []) hiddenMenus.Add(JsonValue.Create(id));
+        foreach (var id in layout.HiddenProjectMenuItems ?? []) hiddenMenus.Add((JsonNode?)JsonValue.Create(id));
         var hiddenStatus = new JsonArray();
-        foreach (var id in layout.HiddenStatusBarItems ?? []) hiddenStatus.Add(JsonValue.Create(id));
+        foreach (var id in layout.HiddenStatusBarItems ?? []) hiddenStatus.Add((JsonNode?)JsonValue.Create(id));
 
         return new JsonObject
         {

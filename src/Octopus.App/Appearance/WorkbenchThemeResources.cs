@@ -41,6 +41,10 @@ public static class WorkbenchThemeResources
         new("list.activeSelectionForeground", "OctopusThemeListActiveForeground", ArcDesignTokenKind.Foreground),
         new("statusBar.background", "OctopusThemeStatusBarBackground", ArcDesignTokenKind.SurfaceMuted),
         new("statusBar.foreground", "OctopusThemeStatusBarForeground", ArcDesignTokenKind.TextSecondary),
+        // Preserve each original role when a theme does not supply a status bar foreground.
+        new("statusBar.foreground", "OctopusThemeStatusBarMutedForeground", ArcDesignTokenKind.TextMuted),
+        new("statusBar.foreground", "OctopusThemeStatusBarHoverForeground", ArcDesignTokenKind.Foreground),
+        new("statusBar.foreground", "OctopusThemeStatusBarAccentForeground", ArcDesignTokenKind.AccentStrong),
         new("statusBar.border", "OctopusThemeStatusBarBorder", ArcDesignTokenKind.BorderSubtle),
         new("splitter.background", "OctopusThemeSplitterBackground", ArcDesignTokenKind.SurfaceMuted),
         new("composer.background", "OctopusThemeComposerBackground", ArcDesignTokenKind.Surface),
@@ -98,6 +102,16 @@ public static class WorkbenchThemeResources
             }
             resources[mapping.ResourceKey] = brush;
         }
+
+        // The global hover fill may have poor contrast on an independently colored status bar.
+        var statusHover = ResolveArcBrush(app, ArcDesignTokenKind.BorderSubtle);
+        if (workbench is not null && workbench.TryGetValue("statusBar.foreground", out var statusForeground)
+            && ThemeColor.TryParse(statusForeground, out var foreground))
+        {
+            statusHover = new ImmutableSolidColorBrush(Color.FromArgb(
+                (byte)Math.Round(foreground.A * 0.12), foreground.R, foreground.G, foreground.B));
+        }
+        resources["OctopusThemeStatusBarHoverBackground"] = statusHover;
 
         ApplyChromeMetrics(app, resources, theme?.Chrome);
     }

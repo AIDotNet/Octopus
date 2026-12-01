@@ -389,6 +389,8 @@ public sealed class PluginViewTests
         PluginThemes.UpdateWindowGlassRuntime(nativeBackdropActive: true, windowActive: true, reduceTransparency: false, reduceMotion: false);
         themes.Choose(ThemeAppearance.Light, "test.glass/test.glass.light");
         themes.Apply();
+        PluginThemes.UpdateWindowGlassRuntime(nativeBackdropActive: false, windowActive: true, reduceTransparency: false, reduceMotion: false);
+        PluginThemes.UpdateWindowGlassRuntime(nativeBackdropActive: true, windowActive: true, reduceTransparency: false, reduceMotion: false);
         Assert.Null(themes.Problem);
         Assert.Equal(Avalonia.Media.Color.FromArgb(0xD9, 0xF8, 0xFA, 0xFE), Token(ArcDesignTokenKind.Background));
         Assert.NotNull(PluginThemes.CurrentGlass);

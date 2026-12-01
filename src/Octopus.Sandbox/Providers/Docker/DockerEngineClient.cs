@@ -245,6 +245,8 @@ internal sealed class DockerEngineClient : IDisposable
     private static readonly HashSet<string> SkippedBuildDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git", "node_modules", "bin", "obj", ".vs", ".idea", ".venv", "__pycache__", ".next", "dist", "target",
+        // Credential and secret-bearing directories never belong in a build context, even inside the project.
+        ".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker", ".octopus", ".claude", ".codex", ".gemini",
     };
 
     public async Task BuildImageAsync(
@@ -326,6 +328,15 @@ internal sealed class DockerEngineClient : IDisposable
         }
     }
 
+    // Hard cap on the uncompressed build-context payload. Contexts larger than this almost always
+    // indicate a misconfigured or malicious context path rather than a legitimate image build.
+    private const long MaxTotalContextBytes = 1024L * 1024 * 1024;
+
+    private sealed class BuildContextBudget(long remaining)
+    {
+        public long Remaining = remaining;
+    }
+
     internal static async Task<MemoryStream> CreateBuildContextTarGzAsync(string contextDirectory, CancellationToken cancellationToken)
     {
         const long maxSingleFileBytes = 50L * 1024 * 1024;
@@ -340,11 +351,13 @@ internal sealed class DockerEngineClient : IDisposable
             throw new InvalidOperationException($"Refusing to pack sensitive host directory '{contextDirectory}' as a build context.");
         }
 
+        var dockerIgnore = DockerIgnoreMatcher.Load(canonicalRoot);
+        var budget = new BuildContextBudget(MaxTotalContextBytes);
         var output = new MemoryStream();
         await using (var gzip = new GZipStream(output, CompressionLevel.Fastest, leaveOpen: true))
         await using (var tar = new TarWriter(gzip, TarEntryFormat.Pax, leaveOpen: true))
         {
-            await AddDirectoryToTarAsync(tar, root, canonicalRoot, root, maxSingleFileBytes, cancellationToken).ConfigureAwait(false);
+            await AddDirectoryToTarAsync(tar, root, canonicalRoot, root, maxSingleFileBytes, dockerIgnore, budget, cancellationToken).ConfigureAwait(false);
         }
         output.Position = 0;
         return output;
@@ -378,6 +391,8 @@ internal sealed class DockerEngineClient : IDisposable
         string canonicalRootDir,
         string currentDir,
         long maxFileBytes,
+        DockerIgnoreMatcher? dockerIgnore,
+        BuildContextBudget budget,
         CancellationToken ct)
     {
         foreach (var entryPath in Directory.EnumerateFileSystemEntries(currentDir))
@@ -405,6 +420,7 @@ internal sealed class DockerEngineClient : IDisposable
                 continue;
             }
 
+            var entryRel = Path.GetRelativePath(rootDir, entryPath).Replace('\\', '/');
             if (Directory.Exists(canonicalEntry))
             {
                 var name = Path.GetFileName(entryPath);
@@ -412,7 +428,12 @@ internal sealed class DockerEngineClient : IDisposable
                 {
                     continue;
                 }
-                await AddDirectoryToTarAsync(tar, rootDir, canonicalRootDir, entryPath, maxFileBytes, ct).ConfigureAwait(false);
+                // Excluded directories are pruned only when no negation pattern could re-include their contents.
+                if (dockerIgnore is not null && !dockerIgnore.HasNegations && dockerIgnore.IsExcluded(entryRel))
+                {
+                    continue;
+                }
+                await AddDirectoryToTarAsync(tar, rootDir, canonicalRootDir, entryPath, maxFileBytes, dockerIgnore, budget, ct).ConfigureAwait(false);
             }
             else if (File.Exists(canonicalEntry))
             {
@@ -421,10 +442,20 @@ internal sealed class DockerEngineClient : IDisposable
                 {
                     continue;
                 }
-                var relPath = Path.GetRelativePath(rootDir, entryPath).Replace('\\', '/');
+                var relPath = entryRel;
                 if (relPath.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(relPath))
                 {
                     continue;
+                }
+                if (dockerIgnore is not null && dockerIgnore.IsExcluded(relPath))
+                {
+                    continue;
+                }
+                budget.Remaining -= canonicalInfo.Length;
+                if (budget.Remaining < 0)
+                {
+                    throw new InvalidOperationException(
+                        $"Build context '{rootDir}' exceeds the maximum total size of {MaxTotalContextBytes / (1024 * 1024)} MiB.");
                 }
                 await tar.WriteEntryAsync(canonicalEntry, relPath, ct).ConfigureAwait(false);
             }
