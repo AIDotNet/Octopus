@@ -6132,11 +6132,14 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     {
         if (_sessions.Find(itemId) is { } gui)
         {
+            bool hasAcceptedUndispatchedCollabWork;
             lock (_ledger.Gate)
             {
                 if (_ledger.Approvals.Any(kv => kv.Key.Child == itemId && !kv.Value.IsResolved)) return "waiting_approval";
+                hasAcceptedUndispatchedCollabWork = _ledger.Pending.TryGetValue(itemId, out var pending)
+                    && pending.Any(p => p.Accepted && !p.Dispatched && !p.SettledExplicitly);
             }
-            return gui.IsBusy ? "working" : (gui.IsConnected ? "idle" : "disconnected");
+            return gui.IsBusy && (!gui.TracksActiveTurn || gui.HasActiveTurn || hasAcceptedUndispatchedCollabWork) ? "working" : (gui.IsConnected ? "idle" : "disconnected");
         }
         return (_activity?.Of(itemId) ?? ItemActivity.Idle) switch
         {
