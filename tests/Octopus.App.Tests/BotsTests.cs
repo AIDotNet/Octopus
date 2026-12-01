@@ -1088,4 +1088,85 @@ public sealed class BotsTests
             window.Close();
         }
     }
+
+    [AvaloniaFact, FreshApp]
+    public void BotPanel_GroupsBotsByGroupLabel_AndSupportsDuplicateNames()
+    {
+        var bots = AppHost.Get<IBotService>();
+        var panel = AppHost.Get<BotPanelViewModel>();
+
+        // Same bot name in two different groups: the group label is what tells them apart.
+        var planA = bots.CreateBot(new NewBotRequest("策划", "claude", "#2f9e63", "blank", null, Group: "项目A"));
+        var planB = bots.CreateBot(new NewBotRequest("策划", "claude", "#3b82d6", "blank", null, Group: "项目B"));
+        var loose = bots.CreateBot(new NewBotRequest("临时", "claude", "#5b5bd6", "blank", null));
+
+        Assert.Equal("项目A", planA.Group);
+        Assert.Equal("项目B", planB.Group);
+        Assert.Null(loose.Group);
+
+        // Section layout: ungrouped bots first, then one section per group label in first-encounter order
+        // (the bot list is newest-first, so 项目B — created last — is encountered before 项目A).
+        Assert.Equal(3, panel.BotCount);
+        Assert.Equal(3, panel.BotSections.Count);
+        Assert.False(panel.BotSections[0].ShowHeader);
+        Assert.Equal("临时", panel.BotSections[0].Bots.Single().Name);
+        Assert.Equal(new[] { "项目B", "项目A" }, panel.BotSections.Select(s => s.Header).Skip(1).ToArray());
+        Assert.Equal(planB.Id, panel.BotSections[1].Bots.Single().BotId);
+        Assert.Equal(planA.Id, panel.BotSections[2].Bots.Single().BotId);
+        Assert.All(panel.BotSections.Skip(1), s => Assert.True(s.ShowHeader));
+
+        // Flat accessor still exposes every node in display order.
+        Assert.Equal(3, panel.BotNodes.Count);
+
+        // Moving a bot into an existing group re-partitions the panel.
+        bots.UpdateBotSettings(loose.Id, b => b.Group = "项目A");
+        Assert.Equal(2, panel.BotSections.Count);
+        Assert.Equal(new[] { "项目A", "项目B" }, panel.BotSections.Select(s => s.Header).ToArray());
+        Assert.Equal(2, panel.BotSections[0].Bots.Count);
+        Assert.Contains(panel.BotSections[0].Bots, n => n.BotId == loose.Id);
+
+        // Clearing the group moves the bot back to the ungrouped section.
+        bots.UpdateBotSettings(loose.Id, b => b.Group = null);
+        Assert.Equal(3, panel.BotSections.Count);
+        Assert.False(panel.BotSections[0].ShowHeader);
+        Assert.Single(panel.BotSections[0].Bots);
+        Assert.Equal(2, panel.BotSections[1].Bots.Count + panel.BotSections[2].Bots.Count);
+
+        // Search still matches bots inside grouped sections.
+        panel.SearchQuery = "临时";
+        Assert.Single(panel.BotNodes);
+        panel.SearchQuery = "";
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void BotRightPanel_EditsGroupAndWorkingDirectory_ThroughSettings()
+    {
+        var bots = AppHost.Get<IBotService>();
+        var right = AppHost.Get<BotRightPanelViewModel>();
+
+        var bot = bots.CreateBot(new NewBotRequest("验收员", "claude", "#2f9e63", "blank", null,
+            WorkingDirectory: "/tmp/gamecrew-verify"));
+        right.Refresh();
+
+        Assert.Equal("/tmp/gamecrew-verify", right.BotWorkingDirectory);
+        Assert.Equal("", right.BotGroup);
+
+        // Typing a group in the right panel persists on the bot.
+        right.BotGroup = "项目A";
+        Assert.Equal("项目A", bots.Bots.Single(b => b.Id == bot.Id).Group);
+
+        // Clearing the field clears the persisted group.
+        right.BotGroup = "";
+        Assert.Null(bots.Bots.Single(b => b.Id == bot.Id).Group);
+
+        // Chat items created afterwards pick up the bot's working directory instead of the home path.
+        var chat = bots.CreateChat(bot.Id);
+        var item = bots.GetGroupMemberBackingItem(bot.Id, chat!.Id);
+        Assert.NotNull(item);
+        Assert.Equal("/tmp/gamecrew-verify", item.WorkingDirectory);
+
+        // Changing the working directory propagates to already-created chat items.
+        right.BotWorkingDirectory = "/tmp/gamecrew-verify-2";
+        Assert.Equal("/tmp/gamecrew-verify-2", bots.GetGroupMemberBackingItem(bot.Id, chat.Id)?.WorkingDirectory);
+    }
 }

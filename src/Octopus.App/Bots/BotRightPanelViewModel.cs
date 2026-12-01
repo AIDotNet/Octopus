@@ -426,6 +426,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     private readonly IAgentCatalog _catalog;
     private readonly IFileOpener _fileOpener;
     private readonly IProjectIconStore? _icons;
+    private readonly IPickerService? _pickers;
     private readonly IItemActivityService? _activity;
     private readonly IAgentScanner? _scanner;
     private readonly ISettingsStore? _settings;
@@ -447,6 +448,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         FileTreeViewModel files,
         FileSearchViewModel search,
         IProjectIconStore? icons = null,
+        IPickerService? pickers = null,
         IItemActivityService? activity = null,
         IAgentScanner? scanner = null,
         ISettingsStore? settings = null,
@@ -460,6 +462,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         _catalog = catalog;
         _fileOpener = fileOpener;
         _icons = icons;
+        _pickers = pickers;
         Files = files;
         Search = search;
         _activity = activity;
@@ -597,6 +600,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     [ObservableProperty] public partial string BotName { get; private set; } = "";
     [ObservableProperty] public partial string BotSlug { get; private set; } = "bot";
     [ObservableProperty] public partial string BotHomePath { get; private set; } = "";
+    [ObservableProperty] public partial string BotWorkingDirectory { get; set; } = "";
+    [ObservableProperty] public partial string BotGroup { get; set; } = "";
     [ObservableProperty] public partial string BotInitial { get; private set; } = "B";
     [ObservableProperty] public partial IBrush BotAvatarBrush { get; private set; } = SolidColorBrush.Parse("#5b5bd6");
     [ObservableProperty] public partial Bitmap? BotAvatarImage { get; private set; }
@@ -700,6 +705,22 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     {
         if (_hydrating || _bots.CurrentBot is not { } bot) return;
         _bots.SetBotPaused(bot.Id, !value);
+    }
+
+    partial void OnBotWorkingDirectoryChanged(string value)
+    {
+        if (_hydrating || _bots.CurrentBot is not { } bot) return;
+        var normalized = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+        if (string.Equals(bot.WorkingDirectory, normalized, StringComparison.Ordinal)) return;
+        _bots.UpdateBotSettings(bot.Id, b => b.WorkingDirectory = normalized);
+    }
+
+    partial void OnBotGroupChanged(string value)
+    {
+        if (_hydrating || _bots.CurrentBot is not { } bot) return;
+        var normalized = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+        if (string.Equals(bot.Group, normalized, StringComparison.Ordinal)) return;
+        _bots.UpdateBotSettings(bot.Id, b => b.Group = normalized);
     }
 
     partial void OnLookAroundEnabledChanged(bool value)
@@ -958,6 +979,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             BotName = "";
             BotSlug = "bot";
             BotHomePath = "";
+            BotWorkingDirectory = "";
+            BotGroup = "";
             HasModelOptions = false;
             ModelOptions.Clear();
             SelectedModelId = "";
@@ -989,6 +1012,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             BotName = bot.Name;
             BotSlug = bot.Slug;
             BotHomePath = _bots.Home.EnsureHome(bot);
+            BotWorkingDirectory = bot.WorkingDirectory ?? "";
+            BotGroup = bot.Group ?? "";
             BotInitial = bot.Name.Length > 0 ? bot.Name[..1].ToUpperInvariant() : "B";
             BotAvatarBrush = SolidColorBrush.Parse(bot.Color);
             BotAvatarImage = _icons?.Load(bot.Image);
@@ -1420,6 +1445,23 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         var path = _bots.Home.EnsureHome(bot);
         _fileOpener.Reveal(path);
     }
+
+    [RelayCommand]
+    private async Task ChooseBotWorkingDirectoryAsync()
+    {
+        if (_pickers is null || _bots.CurrentBot is not { } bot) return;
+        var picked = await _pickers.PickFolderAsync();
+        if (!string.IsNullOrWhiteSpace(picked))
+        {
+            BotWorkingDirectory = picked;
+        }
+    }
+
+    [RelayCommand]
+    private void ClearBotWorkingDirectory() => BotWorkingDirectory = "";
+
+    [RelayCommand]
+    private void ClearBotGroup() => BotGroup = "";
 
     [RelayCommand]
     private void NewChat()

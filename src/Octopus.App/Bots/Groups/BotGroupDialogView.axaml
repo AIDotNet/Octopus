@@ -47,6 +47,18 @@
                    Text="{Binding Name, Mode=TwoWay}"
                    MaxLength="48" />
 
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <arc:Input Size="Small" Label="工作目录 / Working directory (optional)"
+                       Placeholder="留空时使用各 Bot 设置 / Leave empty for Bot settings"
+                       Text="{Binding WorkingDirectory, Mode=TwoWay}"
+                       MaxLength="512" />
+            <arc:Button Grid.Column="1" Size="Small" Variant="Ghost"
+                        Command="{Binding ClearWorkingDirectoryCommand}"
+                        VerticalAlignment="Bottom" Margin="0,0,0,2">
+                <lucide:LucideIcon Kind="X" Size="14" />
+            </arc:Button>
+        </Grid>
+
         <!-- Member checklist -->
         <StackPanel Spacing="6">
             <Grid ColumnDefinitions="*,Auto">

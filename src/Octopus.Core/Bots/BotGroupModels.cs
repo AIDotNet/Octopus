@@ -103,6 +103,8 @@ public sealed class BotGroupDefinition
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "";
     public string HostDeviceKey { get; set; } = "local";
+    /// <summary>Optional working directory inherited by group member sessions when the member bot has no override.</summary>
+    public string? WorkingDirectory { get; set; }
     /// <summary>Optimistic concurrency revision incremented on every membership or reply-mode update.</summary>
     public int Revision { get; set; } = 1;
     public BotGroupReplyMode ReplyMode { get; set; } = new();

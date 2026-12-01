@@ -171,6 +171,7 @@ public sealed partial class BotTreeNodeViewModel : ObservableObject
     {
         BotId = bot.Id;
         Name = bot.Name;
+        Group = bot.Group;
         Initial = bot.Name.Length > 0 ? bot.Name[..1].ToUpperInvariant() : "B";
         AvatarBrush = BotGroupUiHelpers.ParseBrush(bot.Color);
         AvatarImage = avatarImage;
@@ -200,6 +201,7 @@ public sealed partial class BotTreeNodeViewModel : ObservableObject
 
     public string BotId { get; }
     public string Name { get; }
+    public string? Group { get; }
     public string Initial { get; }
     public IBrush AvatarBrush { get; }
     public Bitmap? AvatarImage { get; }
@@ -258,6 +260,16 @@ public sealed partial class BotTreeNodeViewModel : ObservableObject
 
     [RelayCommand]
     private Task DeleteAsync() => _delete(this);
+}
+
+/// <summary>A section of the Bot list: ungrouped bots, or all bots sharing one group label. Sectionless layout is preserved when no bot has a group.</summary>
+public sealed class BotListSectionViewModel(string? group, IReadOnlyList<BotTreeNodeViewModel> bots)
+{
+    public string? Group { get; } = group;
+    public string Header => Group ?? "";
+    public bool ShowHeader => Group is not null;
+    public string CountText => bots.Count.ToString();
+    public ObservableCollection<BotTreeNodeViewModel> Bots { get; } = new(bots);
 }
 
 /// <summary>
@@ -396,7 +408,9 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
     }
 
     public ObservableCollection<BotGroupTreeNodeViewModel> GroupNodes { get; } = [];
-    public ObservableCollection<BotTreeNodeViewModel> BotNodes { get; } = [];
+    public ObservableCollection<BotListSectionViewModel> BotSections { get; } = [];
+    /// <summary>All bot nodes flattened across sections, in display order.</summary>
+    public IReadOnlyList<BotTreeNodeViewModel> BotNodes => [.. BotSections.SelectMany(s => s.Bots)];
     public ObservableCollection<BotQuickTemplateViewModel> StarterTemplates { get; } = [];
 
     /// <summary>Raised when a Bot's home path should be copied to the clipboard.</summary>
@@ -441,7 +455,8 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
             result.Name,
             result.BotIds,
             result.ReplyMode,
-            result.MaxHops));
+            result.MaxHops,
+            result.WorkingDirectory));
     }
 
     [RelayCommand]
@@ -672,7 +687,8 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         var activeBotId = hasActiveGroup ? null : _bots.CurrentBot?.Id;
         var activeChatId = hasActiveGroup ? null : _bots.CurrentChat?.Id;
 
-        BotNodes.Clear();
+        BotSections.Clear();
+        var nodes = new List<BotTreeNodeViewModel>(all.Count);
         foreach (var bot in all)
         {
             var botMatches = query.Length == 0 || bot.Name.Contains(query, StringComparison.OrdinalIgnoreCase);
@@ -723,7 +739,7 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
             }
 
             var expanded = query.Length > 0 || bot.IsExpanded;
-            BotNodes.Add(new BotTreeNodeViewModel(
+            nodes.Add(new BotTreeNodeViewModel(
                 bot,
                 isCurrent: bot.Id == activeBotId,
                 isExpanded: expanded,
@@ -741,6 +757,24 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
                 rename: RenameBotAsync,
                 delete: DeleteBotAsync,
                 avatarImage: _icons?.Load(bot.Image)));
+        }
+
+        // Ungrouped bots stay on top (matching the flat list when no bot has a group);
+        // grouped bots follow under one section header per group label, in first-encounter order.
+        var ungrouped = nodes.Where(n => n.Group is null).ToList();
+        var grouped = nodes.Where(n => n.Group is not null).ToList();
+        if (grouped.Count == 0)
+        {
+            BotSections.Add(new BotListSectionViewModel(null, nodes));
+            return;
+        }
+        if (ungrouped.Count > 0)
+        {
+            BotSections.Add(new BotListSectionViewModel(null, ungrouped));
+        }
+        foreach (var section in grouped.GroupBy(n => n.Group!, StringComparer.OrdinalIgnoreCase))
+        {
+            BotSections.Add(new BotListSectionViewModel(section.Key, section.ToList()));
         }
     }
 
@@ -799,7 +833,9 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
             result.Name,
             result.BotIds,
             result.ReplyMode,
-            result.MaxHops));
+            result.MaxHops,
+            result.WorkingDirectory,
+            UpdateWorkingDirectory: true));
     }
 
     private async Task RenameGroupAsync(BotGroupTreeNodeViewModel node)

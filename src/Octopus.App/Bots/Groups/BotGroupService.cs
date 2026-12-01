@@ -6,6 +6,7 @@ using Octopus.App.Common;
 using Octopus.App.Workspace;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
+using Octopus.Core.Projects;
 using Octopus.Storage;
 
 namespace Octopus.App.Bots.Groups;
@@ -153,6 +154,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
             Id = groupId,
             Name = name,
             HostDeviceKey = hostKey,
+            WorkingDirectory = NormalizeWorkingDirectory(request.WorkingDirectory),
             Revision = 1,
             ReplyMode = replyMode,
             MaxHops = Math.Clamp(request.MaxHops <= 0 ? BotGroupDefinition.DefaultMaxHops : request.MaxHops, 1, 30),
@@ -206,6 +208,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
                 if (d.Groups.FirstOrDefault(g => g.Id == request.GroupId) is not { } target) return;
                 target.Name = newName;
                 if (request.MaxHops is { } hops) target.MaxHops = Math.Clamp(hops, 1, 30);
+                if (request.UpdateWorkingDirectory) target.WorkingDirectory = NormalizeWorkingDirectory(request.WorkingDirectory);
 
                 if (targetBotIds is not null)
                 {
@@ -1630,6 +1633,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         var item = _bots.GetGroupMemberBackingItem(bot.Id, chatId);
         if (item is null) return false;
         var group = FindGroup(groupId);
+        ApplyWorkingDirectory(group, bot, item);
         var effectiveAgentPerm = BotGroupPermissionModes.ToAgentPermissionMode(group?.PermissionMode, bot.PermissionMode);
         if (!string.IsNullOrEmpty(effectiveAgentPerm))
         {
@@ -1805,6 +1809,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
             var item = _bots.GetGroupMemberBackingItem(bot.Id, chatId);
             if (item is not null)
             {
+                ApplyWorkingDirectory(group, bot, item);
                 if (!string.IsNullOrEmpty(effectiveAgentPerm))
                 {
                     item.Launch ??= new AgentLaunchOptions();
@@ -1822,6 +1827,21 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         if (liveVm is not null)
         {
             ApplyEffectivePermissionToTab(group, bot, liveVm, resetToDefaultWhenNull);
+        }
+    }
+
+    private static string? NormalizeWorkingDirectory(string? path) =>
+        string.IsNullOrWhiteSpace(path) ? null : path.Trim();
+
+    private static void ApplyWorkingDirectory(BotGroupDefinition? group, BotDefinition bot, ProjectItem item)
+    {
+        if (!string.IsNullOrWhiteSpace(bot.WorkingDirectory))
+        {
+            item.WorkingDirectory = bot.WorkingDirectory.Trim();
+        }
+        else if (!string.IsNullOrWhiteSpace(group?.WorkingDirectory))
+        {
+            item.WorkingDirectory = group.WorkingDirectory.Trim();
         }
     }
 

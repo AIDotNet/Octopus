@@ -165,6 +165,7 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
     [ObservableProperty] public partial string SelectedAgentId { get; set; } = "";
     [ObservableProperty] public partial string SelectedModelId { get; set; } = "";
     [ObservableProperty] public partial string Soul { get; set; } = "";
+    [ObservableProperty] public partial string Group { get; set; } = "";
 
     partial void OnSelectedHostKeyChanged(string value)
     {
@@ -584,7 +585,8 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         string.IsNullOrWhiteSpace(Soul) ? null : Soul.Trim(),
         SelectedHostKey,
         HasAvatarImage ? SelectedImage : null,
-        HasModelOptions && !string.IsNullOrWhiteSpace(SelectedModelId) ? SelectedModelId.Trim() : null);
+        HasModelOptions && !string.IsNullOrWhiteSpace(SelectedModelId) ? SelectedModelId.Trim() : null,
+        Group: string.IsNullOrWhiteSpace(Group) ? null : Group.Trim());
 
     [RelayCommand]
     private async Task PickImageAsync()
