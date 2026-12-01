@@ -573,16 +573,27 @@ public sealed class AgentUsagePluginTests
             var plugin = manager.Find(Id)!;
             Assert.True(plugin.State == PluginHostState.Running, plugin.LastError);
 
-            var context = new JsonObject { ["instanceId"] = "tab:history", ["visible"] = true };
-            await plugin.InvokeAsync("view.open", ["view", "octopus.agent-usage.history", context], TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
+            const string instanceId = "tab:history";
+            const string rescanIcon = "lucide:refresh-cw";
+            var context = new JsonObject { ["instanceId"] = instanceId, ["visible"] = true };
+            var opened = JsonNode.Parse(await plugin.InvokeAsync("view.open", ["view", "octopus.agent-usage.history", context], TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken))!;
+            JsonNode? LatestTree()
+            {
+                var update = harness.Captured.Notifications.LastOrDefault(n =>
+                    n.Plugin == Id && n.Method == "view.update" && n.Args?["instanceId"]?.GetValue<string>() == instanceId);
+                return update.Args?["tree"] ?? opened["tree"];
+            }
 
-            // Wait for the scan to populate the Table with all three agents' models.
+            // The table can contain rows while the scan is still saving its snapshot.
             JsonNode? table = null;
+            JsonNode? rescanButton = null;
             await Harness.WaitUntil(() =>
             {
-                var rendered = plugin.InvokeAsync("view.render", ["tab:history"], TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
-                table = Find(JsonNode.Parse(rendered), "Table");
-                return table is not null && table["p"]!["rows"]!.AsArray().Count >= 4;
+                var tree = LatestTree();
+                rescanButton = FindButtonByIcon(tree, rescanIcon);
+                table = Find(tree, "Table");
+                return rescanButton?["p"]?["loading"]?.GetValue<bool>() == false
+                    && table is not null && table["p"]!["rows"]!.AsArray().Count >= 4;
             }, 10_000);
 
             var rows = table!["p"]!["rows"]!.AsArray().ToDictionary(
@@ -653,20 +664,11 @@ public sealed class AgentUsagePluginTests
                   ]
                 }
                 """);
-            var renderedBeforeRescan = JsonNode.Parse(await plugin.InvokeAsync("view.render", ["tab:history"], TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken))!;
-            var rescanButton = FindButtonByIcon(renderedBeforeRescan, "lucide:refresh-cw")!;
-            var onClick = rescanButton["p"]!["onClick"]!["$h"]!.GetValue<string>();
-            await plugin.InvokeAsync("view.event", ["tab:history", onClick, new JsonArray()], TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
+            var onClick = rescanButton!["p"]!["onClick"]!["$h"]!.GetValue<string>();
+            // The Rescan handler returns the scan promise, which publishes the final view update on completion.
+            await plugin.InvokeAsync("view.event", [instanceId, onClick, new JsonArray()], TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
 
-            await Harness.WaitUntil(() =>
-            {
-                var r = JsonNode.Parse(plugin.InvokeAsync("view.render", ["tab:history"], TimeSpan.FromSeconds(5)).GetAwaiter().GetResult());
-                var t = Find(r, "Table");
-                var grokRow = t?["p"]?["rows"]?.AsArray().FirstOrDefault(x => x?["id"]?.GetValue<string>() == "grok|grok-4.7-build");
-                return grokRow?["cells"]?[7]?.GetValue<long>() == 31500;
-            }, 10_000);
-
-            var finalTree = JsonNode.Parse(await plugin.InvokeAsync("view.render", ["tab:history"], TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken))!;
+            var finalTree = LatestTree();
             var finalGrok = Find(finalTree, "Table")!["p"]!["rows"]!.AsArray().First(x => x!["id"]!.GetValue<string>() == "grok|grok-4.7-build")!["cells"]!.AsArray();
             Assert.Equal(0.75, finalGrok[2]!.GetValue<double>());
             Assert.Equal(23000, finalGrok[4]!.GetValue<long>());
@@ -674,7 +676,7 @@ public sealed class AgentUsagePluginTests
             Assert.Equal(7000, finalGrok[6]!.GetValue<long>());
             Assert.Equal(31500, finalGrok[7]!.GetValue<long>());
 
-            await plugin.InvokeAsync("view.close", ["tab:history"], TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
+            await plugin.InvokeAsync("view.close", [instanceId], TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
         }
         finally
         {
