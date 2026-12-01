@@ -36,6 +36,25 @@ public sealed class TerminalLaunchPlanner(
     }
 
     /// <inheritdoc />
+    public LaunchSpec PlanCommand(
+        string commandLine,
+        string? workingDirectory,
+        IReadOnlyDictionary<string, string>? environmentOverrides = null,
+        string? shellPath = null)
+    {
+        var shell = ResolveShell(shellPath);
+        var resolvedDirectory = ResolveDirectory(workingDirectory);
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var builtEnv = new Dictionary<string, string>(environment.Build(environmentOverrides), comparer);
+        var wrapped = commandBuilder.WrapWorkingDirectory(commandLine, shell.Kind, resolvedDirectory);
+        return new LaunchSpec(
+            shell.Path,
+            shells.GetCommandArguments(shell, wrapped),
+            resolvedDirectory,
+            builtEnv);
+    }
+
+    /// <inheritdoc />
     public LaunchSpec PlanAgent(AgentCommand command, string? workingDirectory, string? shellPath = null)
     {
         var shell = ResolveShell(shellPath);

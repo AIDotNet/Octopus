@@ -104,6 +104,34 @@ public sealed class ItemLaunchService(
             : null;
         if (item.Kind != ProjectItemKind.Agent)
         {
+            if (!string.IsNullOrWhiteSpace(item.RunCommand))
+            {
+                if (sandboxProfile is not null)
+                {
+                    var shell = string.IsNullOrWhiteSpace(sandboxProfile.Shell) ? SandboxProfile.DefaultShell : sandboxProfile.Shell;
+                    var hostBaseDir = workspace?.Path ?? project.Path;
+                    var containerCwd = ResolveContainerWorkingDirectory(hostBaseDir, cwd, sandboxProfile.MountPolicy.ContainerWorkdir);
+                    var containerEnv = new Dictionary<string, string>(StringComparer.Ordinal);
+                    if (item.RunEnvironment is not null)
+                    {
+                        foreach (var (k, v) in item.RunEnvironment)
+                        {
+                            containerEnv[k] = v;
+                        }
+                    }
+                    var containerCmd = $"cd -- {QuotePosix(containerCwd)}; {item.RunCommand}";
+                    return new TerminalLaunch(new LaunchSpec(
+                        shell,
+                        ["-lc", containerCmd],
+                        containerCwd,
+                        containerEnv));
+                }
+                if (project.SshHost is null)
+                {
+                    var commandSpec = planner.PlanCommand(item.RunCommand, cwd, item.RunEnvironment, current.Terminal.Shell);
+                    return new TerminalLaunch(UseSystemProxy(commandSpec, current.Agents.UseSystemProxy));
+                }
+            }
             if (sandboxProfile is not null)
             {
                 var shell = string.IsNullOrWhiteSpace(sandboxProfile.Shell) ? SandboxProfile.DefaultShell : sandboxProfile.Shell;
@@ -180,7 +208,7 @@ public sealed class ItemLaunchService(
             && !string.IsNullOrWhiteSpace(item.Launch.TunnelLoopbackBaseUrl)
             && materializer is not null)
         {
-            var chosenModel = !string.IsNullOrWhiteSpace(launch.Model) ? launch.Model : profile.Model;
+            var chosenModel = Octopus.Agents.Providers.AgentBackendResolver.ChosenModel(launch, profile, current.Agents.DefaultModel);
             var materialized = materializer.MaterializeTunnel(definition, tunnelSpec, item.Launch.TunnelLoopbackBaseUrl!, chosenModel);
             backendEnv = materialized.Environment;
             unsetEnv = materialized.UnsetEnvironment;
@@ -190,7 +218,7 @@ public sealed class ItemLaunchService(
         }
         else if (backends is not null)
         {
-            var resolved = backends.ResolveAsync(definition, profile, project, launch).GetAwaiter().GetResult();
+            var resolved = backends.ResolveAsync(definition, profile, project, launch, defaultModel: current.Agents.DefaultModel).GetAwaiter().GetResult();
             backendEnv = resolved.Environment;
             unsetEnv = resolved.UnsetEnvironment;
             modelPrefix = resolved.ModelPrefix;
@@ -253,7 +281,8 @@ public sealed class ItemLaunchService(
             ForceEnvironmentValues: forceEnvironmentValues,
             BackendArgs: backendArgs,
             DefaultAccountEnvironment: defaultAccountEnvironment,
-            DefaultAccountDirectory: defaultAccountDirectory);
+            DefaultAccountDirectory: defaultAccountDirectory,
+            DefaultModel: current.Agents.DefaultModel);
         var command = compiler.Compile(request);
         if (sandboxProfile is not null)
         {
@@ -645,6 +674,28 @@ public sealed class ItemLaunchService(
             return "''";
         }
         return "'" + value.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
+    }
+
+    private static string ResolveContainerWorkingDirectory(string hostBaseDir, string hostCwd, string containerWorkdir)
+    {
+        if (string.IsNullOrWhiteSpace(hostBaseDir) || string.IsNullOrWhiteSpace(hostCwd))
+        {
+            return containerWorkdir;
+        }
+        try
+        {
+            var rel = Path.GetRelativePath(Path.GetFullPath(hostBaseDir), Path.GetFullPath(hostCwd));
+            if (string.IsNullOrWhiteSpace(rel) || rel == "." || rel.StartsWith("..", StringComparison.Ordinal))
+            {
+                return containerWorkdir;
+            }
+            var posixRel = rel.Replace('\\', '/').Trim('/');
+            return posixRel.Length == 0 ? containerWorkdir : containerWorkdir.TrimEnd('/') + "/" + posixRel;
+        }
+        catch
+        {
+            return containerWorkdir;
+        }
     }
 
     /// <summary>

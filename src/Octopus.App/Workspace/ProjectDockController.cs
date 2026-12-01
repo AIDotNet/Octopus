@@ -28,6 +28,8 @@ public sealed class ProjectDockController : IDisposable
     private readonly HashSet<string> _diffKeys = [];
     /// <summary>The items whose tab was closed while they keep running (<see cref="ProjectItem.TabClosed"/>): no pane.</summary>
     private readonly HashSet<string> _hidden = [];
+    /// <summary>Background tabs whose heavy control/ViewModel creation is deferred until the tab becomes visible.</summary>
+    private readonly HashSet<string> _deferredPaneIds = new(StringComparer.Ordinal);
     private bool _syncing;
     private bool _disposed;
     private int _activateVersion;
@@ -37,13 +39,31 @@ public sealed class ProjectDockController : IDisposable
     /// and takes the angle from the clock, not from a tick count: a tick that comes late (an agent printing fast keeps
     /// the UI thread busy) then skips ahead instead of slowing the ring down. At Render priority, so output being drawn
     /// does not starve it.
+    /// <summary>
+    /// Tab-strip spinner cadence: 12 Hz when the window is focused (down from 30 Hz, cutting full-window layout/Metal
+    /// repaints by 60%), 3 Hz when visible in the background, and paused (0 Hz) when minimized or hidden.
     /// </summary>
-    private readonly DispatcherTimer _spin = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(1000.0 / 30) };
+    private static readonly TimeSpan ActiveSpinInterval = TimeSpan.FromMilliseconds(1000.0 / 12);
+    private static readonly TimeSpan InactiveSpinInterval = TimeSpan.FromMilliseconds(1000.0 / 3);
+    private static bool s_windowVisible = true;
+    private static bool s_windowActive = true;
+    private static event Action? WindowSpinStateChanged;
+
+    internal static void SetWindowSpinState(bool visible, bool active)
+    {
+        if (s_windowVisible == visible && s_windowActive == active) return;
+        s_windowVisible = visible;
+        s_windowActive = active;
+        WindowSpinStateChanged?.Invoke();
+    }
+
+    private readonly DispatcherTimer _spin = new(DispatcherPriority.Background) { Interval = ActiveSpinInterval };
     private readonly System.Diagnostics.Stopwatch _spinClock = new();
     /// <summary>One turn, as long as Arc's spinner in the sidebar takes, so the two rings turn alike.</summary>
     private const double SpinTurnMs = 700;
-    private const int SpinFrameCount = 120;
+    private const int SpinFrameCount = 24;
     private int _spinFrame;
+    private bool _wantsSpin;
     private readonly bool _loading;
 
     public ProjectDockController(
@@ -58,6 +78,7 @@ public sealed class ProjectDockController : IDisposable
         _activity = activity;
         _activity?.Changed += OnActivityChanged;
         _spin.Tick += OnSpinTick;
+        WindowSpinStateChanged += OnWindowSpinStateChanged;
         _project = project;
         _projects = projects;
         _registry = registry;
@@ -70,7 +91,7 @@ public sealed class ProjectDockController : IDisposable
             FloatingMode = DockFloatingMode.Disabled,
             EmptyDocumentContent = emptyContent,
             Workspace = new DockWorkspace { Root = new DockDocumentArea() },
-            PaneResolver = id => _project.Items.FirstOrDefault(i => i.Id == id) is { TabClosed: false } item ? PaneOf(item) : null,
+            PaneResolver = id => _project.Items.FirstOrDefault(i => i.Id == id) is { TabClosed: false } item ? PaneOf(item, deferContent: _loading) : null,
         };
 
         _loading = true;
@@ -81,7 +102,7 @@ public sealed class ProjectDockController : IDisposable
                 _hidden.Add(item.Id);
                 continue;
             }
-            PaneOf(item);
+            PaneOf(item, deferContent: true);
         }
         if (project.DockLayout is { Length: > 0 } json)
         {
@@ -95,6 +116,7 @@ public sealed class ProjectDockController : IDisposable
         {
             Layout.ActivePane = activePane;
         }
+        HydrateVisiblePanes();
         _loading = false;
 
         Layout.LayoutChanged += OnLayoutChanged;
@@ -253,6 +275,7 @@ public sealed class ProjectDockController : IDisposable
         ++_activateVersion;
         _spin.Stop();
         _spin.Tick -= OnSpinTick;
+        WindowSpinStateChanged -= OnWindowSpinStateChanged;
         Layout.LayoutChanged -= OnLayoutChanged;
         Layout.ActivePaneChanged -= OnActivePaneChanged;
         Layout.PaneClosing -= OnPaneClosing;
@@ -274,6 +297,7 @@ public sealed class ProjectDockController : IDisposable
         }
         _panes.Clear();
         _hidden.Clear();
+        _deferredPaneIds.Clear();
         _pendingRelease.Clear();
         _paneCleanups.Clear();
     }
@@ -308,25 +332,98 @@ public sealed class ProjectDockController : IDisposable
 
     private void FocusInLayout(DockPane pane, bool focusContent)
     {
+        EnsurePaneContent(pane);
         _syncing = true;
         try { Layout.Activate(pane); }
         finally { _syncing = false; }
+        SyncGroupVisibility(pane.Group);
         if (focusContent && !_disposed)
         {
             _registry.Find(pane.Id)?.FocusContent();
         }
     }
 
-    private DockPane PaneOf(ProjectItem item)
+    private static bool IsPaneVisibleInGroup(DockPane pane) =>
+        pane.Group is null || ReferenceEquals(pane.Group.ActivePane, pane);
+
+    private void HydrateVisiblePanes()
     {
-        if (_panes.TryGetValue(item.Id, out var existing))
+        foreach (var pane in _panes.Values)
         {
-            return existing;
+            if (IsPaneVisibleInGroup(pane) || ReferenceEquals(pane, Layout.ActivePane))
+            {
+                EnsurePaneContent(pane);
+            }
+        }
+    }
+
+    private void EnsurePaneContent(DockPane pane)
+    {
+        if (!_deferredPaneIds.Remove(pane.Id))
+        {
+            return;
+        }
+        var item = _project.Items.FirstOrDefault(i => i.Id == pane.Id);
+        if (item is null)
+        {
+            return;
         }
         var content = _registry.GetOrCreate(_project, item);
         if (content is ITabContent tabContent)
         {
-            tabContent.SetHostVisible(_active);
+            tabContent.SetHostVisible(_active && IsPaneVisibleInGroup(pane));
+        }
+        pane.Content = content;
+        ShowUnsavedMark(pane, item);
+    }
+
+    private void SyncGroupVisibility(DockGroup? group)
+    {
+        if (group is null || _disposed)
+        {
+            return;
+        }
+        var front = group.ActivePane;
+        for (var i = 0; i < group.Panes.Count; i++)
+        {
+            var member = group.Panes[i];
+            if (ReferenceEquals(member, front))
+            {
+                EnsurePaneContent(member);
+                if (_active)
+                {
+                    _registry.Find(member.Id)?.SetHostVisible(true);
+                }
+            }
+            else if (!_deferredPaneIds.Contains(member.Id))
+            {
+                _registry.Find(member.Id)?.SetHostVisible(false);
+            }
+        }
+    }
+
+    private DockPane PaneOf(ProjectItem item, bool deferContent = false)
+    {
+        if (_panes.TryGetValue(item.Id, out var existing))
+        {
+            if (!deferContent)
+            {
+                EnsurePaneContent(existing);
+            }
+            return existing;
+        }
+        Control? content = null;
+        if (deferContent)
+        {
+            _deferredPaneIds.Add(item.Id);
+        }
+        else
+        {
+            content = _registry.GetOrCreate(_project, item);
+            if (content is ITabContent tabContent)
+            {
+                tabContent.SetHostVisible(_active);
+            }
         }
         var pane = new DockPane
         {
@@ -337,7 +434,10 @@ public sealed class ProjectDockController : IDisposable
             Content = content,
         };
         _panes[item.Id] = pane;
-        ShowUnsavedMark(pane, item);
+        if (!deferContent)
+        {
+            ShowUnsavedMark(pane, item);
+        }
         return pane;
     }
 
@@ -402,25 +502,49 @@ public sealed class ProjectDockController : IDisposable
             foreach (var (id, pane) in _panes)
             {
                 if (IsWorking(id)) pane.Icon = SpinFrames[_spinFrame];
-                _registry.Find(id)?.SetHostVisible(true);
+                if (IsPaneVisibleInGroup(pane) || ReferenceEquals(pane, Layout.ActivePane))
+                {
+                    EnsurePaneContent(pane);
+                    _registry.Find(id)?.SetHostVisible(true);
+                }
+                else if (!_deferredPaneIds.Contains(id))
+                {
+                    _registry.Find(id)?.SetHostVisible(false);
+                }
             }
         }
         else
         {
             foreach (var id in _panes.Keys)
             {
-                _registry.Find(id)?.SetHostVisible(false);
+                if (!_deferredPaneIds.Contains(id))
+                {
+                    _registry.Find(id)?.SetHostVisible(false);
+                }
             }
         }
     }
 
+    private void OnWindowSpinStateChanged() => ApplySpinTimer();
+
     private void SetSpinning(bool on)
     {
-        on &= _active;
-        if (on == _spin.IsEnabled) return;
-        if (on) _spinClock.Restart();
+        _wantsSpin = on;
+        ApplySpinTimer();
+    }
+
+    private void ApplySpinTimer()
+    {
+        var shouldRun = _wantsSpin && _active && s_windowVisible && !_disposed;
+        var interval = s_windowActive ? ActiveSpinInterval : InactiveSpinInterval;
+        if (_spin.Interval != interval)
+        {
+            _spin.Interval = interval;
+        }
+        if (shouldRun == _spin.IsEnabled) return;
+        if (shouldRun) _spinClock.Restart();
         else _spinClock.Stop();
-        _spin.IsEnabled = on;
+        _spin.IsEnabled = shouldRun;
     }
 
     private void Spin()
@@ -488,6 +612,11 @@ public sealed class ProjectDockController : IDisposable
 
     private void OnActivePaneChanged(object? sender, DockPaneEventArgs e)
     {
+        if (!_disposed && e.Pane is { } changedPane)
+        {
+            EnsurePaneContent(changedPane);
+            SyncGroupVisibility(changedPane.Group);
+        }
         if (_syncing || _loading || _disposed || !_active || e.Pane is not { } pane)
         {
             return;
@@ -571,6 +700,7 @@ public sealed class ProjectDockController : IDisposable
             return;
         }
         _panes.Remove(pane.Id);
+        _deferredPaneIds.Remove(pane.Id);
         CleanupPane(pane.Id, pane);
         if (HidesOnClose(pane.Id))
         {
@@ -587,16 +717,19 @@ public sealed class ProjectDockController : IDisposable
                 }
             }
             finally { _syncing = false; }
+            HydrateVisiblePanes();
             return;
         }
         ScheduleRelease(pane.Id);
         if (_diffKeys.Remove(pane.Id))
         {
+            HydrateVisiblePanes();
             return;
         }
         _syncing = true;
         try { _projects.RemoveItem(pane.Id); }
         finally { _syncing = false; }
+        HydrateVisiblePanes();
     }
 
     private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
@@ -653,6 +786,7 @@ public sealed class ProjectDockController : IDisposable
             finally { _syncing = false; }
             if (_panes.Remove(gone))
             {
+                _deferredPaneIds.Remove(gone);
                 CleanupPane(gone, pane);
                 if (_project.Items.Any(i => i.Id == gone))
                 {
@@ -684,7 +818,7 @@ public sealed class ProjectDockController : IDisposable
                 _syncing = true;
                 try
                 {
-                    Layout.Open(PaneOf(item), NewTabGroup is { Panes.Count: > 0 } target ? DockTarget.Into(target) : null);
+                    Layout.Open(PaneOf(item, deferContent: false), NewTabGroup is { Panes.Count: > 0 } target ? DockTarget.Into(target) : null);
                 }
                 finally { _syncing = false; }
                 continue;
@@ -692,10 +826,11 @@ public sealed class ProjectDockController : IDisposable
             _syncing = true;
             try
             {
-                Layout.Open(PaneOf(item), NewTabGroup is { Panes.Count: > 0 } group ? DockTarget.Into(group) : null);
+                Layout.Open(PaneOf(item, deferContent: true), NewTabGroup is { Panes.Count: > 0 } group ? DockTarget.Into(group) : null);
                 Layout.Activate(behind);
             }
             finally { _syncing = false; }
         }
+        HydrateVisiblePanes();
     }
 }

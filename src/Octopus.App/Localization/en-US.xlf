@@ -131,6 +131,9 @@
     <unit id="SettingsAgentsSubtitle"><segment><source>{0} agents found on this machine. What you can configure for each one depends on what it supports.</source></segment></unit>
     <unit id="SettingsDefaultPermission"><segment><source>Default permission</source></segment></unit>
     <unit id="SettingsDefaultPermissionHint"><segment><source>Used by every agent that has no permission of its own</source></segment></unit>
+    <unit id="SettingsDefaultModel"><segment><source>Default model</source></segment></unit>
+    <unit id="SettingsDefaultModelHint"><segment><source>Used by every agent that has no model of its own. The id is passed to the agent as it is; leave empty to use each agent's own default.</source></segment></unit>
+    <unit id="SettingsDefaultModelPlaceholder"><segment><source>Not set · the agent's own default</source></segment></unit>
     <unit id="SettingsUseSystemProxy"><segment><source>Use the system proxy</source></segment></unit>
     <unit id="SettingsUseSystemProxyHint"><segment><source>Agents and terminals started here go through the system proxy. A proxy already set in the environment (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY) is kept. Takes effect on the next start.</source></segment></unit>
     <unit id="SettingsFullAccessWarningTitle"><segment><source>Full access skips every approval</source></segment></unit>
@@ -1044,6 +1047,15 @@
     <unit id="AgentGuiSend"><segment><source>Send</source></segment></unit>
     <unit id="AgentGuiStop"><segment><source>Stop</source></segment></unit>
     <unit id="AgentGuiContextUsage"><segment><source>{0} / {1}</source></segment></unit>
+    <unit id="AgentGuiUsageDetailsTitle"><segment><source>Usage details</source></segment></unit>
+    <unit id="AgentGuiUsageDetailsContext"><segment><source>Current context</source></segment></unit>
+    <unit id="AgentGuiUsageDetailsSession"><segment><source>Session cumulative</source></segment></unit>
+    <unit id="AgentGuiUsageDetailsTokens"><segment><source>Tokens</source></segment></unit>
+    <unit id="AgentGuiUsageDetailsCost"><segment><source>Estimated cost</source></segment></unit>
+    <unit id="AgentGuiUsageDetailsDuration"><segment><source>Active duration</source></segment></unit>
+    <unit id="AgentGuiUsageDetailsTools"><segment><source>Tool calls</source></segment></unit>
+    <unit id="AgentGuiUsageDetailsTurns"><segment><source>Turns</source></segment></unit>
+    <unit id="AgentGuiUsageDetailsRetries"><segment><source>Retries</source></segment></unit>
     <unit id="AgentGuiToolRunning"><segment><source>Running</source></segment></unit>
     <unit id="AgentGuiToolDone"><segment><source>Done</source></segment></unit>
     <unit id="AgentGuiToolFailed"><segment><source>Failed</source></segment></unit>
@@ -1929,5 +1941,11 @@
     <unit id="UnpinPluginMarketplace"><segment><source>Unpin from sidebar</source></segment></unit>
     <unit id="RailOverflowMore"><segment><source>More (Hidden projects &amp; Marketplace)</source></segment></unit>
     <unit id="SettingsKeyTogglePluginMarketplace"><segment><source>Toggle Plugin Marketplace</source></segment></unit>
+    <unit id="BotNotifyWaitingToast"><segment><source>{0} needs permission in {1}</source></segment></unit>
+    <unit id="BotNotifyDoneToast"><segment><source>{0} completed a task in {1}</source></segment></unit>
+    <unit id="BotNotifyFailedToast"><segment><source>{0} could not complete a task in {1}</source></segment></unit>
+    <unit id="AccountCloudLastErrorPrefix"><segment><source>Failure reason: {0}</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryLoadMore"><segment><source>Load more</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryRetry"><segment><source>Retry</source></segment></unit>
   </file>
 </xliff>

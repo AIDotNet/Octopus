@@ -131,6 +131,9 @@
     <unit id="SettingsAgentsSubtitle"><segment><source>{0} agents found on this machine. What you can configure for each one depends on what it supports.</source><target state="translated">已扫描到 {0} 个已安装的智能体。每个智能体能配置什么，取决于它自己支持什么。</target></segment></unit>
     <unit id="SettingsDefaultPermission"><segment><source>Default permission</source><target state="translated">默认权限</target></segment></unit>
     <unit id="SettingsDefaultPermissionHint"><segment><source>Used by every agent that has no permission of its own</source><target state="translated">未单独设置权限的智能体都使用它</target></segment></unit>
+    <unit id="SettingsDefaultModel"><segment><source>Default model</source><target state="translated">默认模型</target></segment></unit>
+    <unit id="SettingsDefaultModelHint"><segment><source>Used by every agent that has no model of its own. The id is passed to the agent as it is; leave empty to use each agent's own default.</source><target state="translated">未单独设置模型的智能体都使用它。模型 id 原样传给智能体；留空则各智能体用自身默认。</target></segment></unit>
+    <unit id="SettingsDefaultModelPlaceholder"><segment><source>Not set · the agent's own default</source><target state="translated">未设置 · 智能体自身默认</target></segment></unit>
     <unit id="SettingsUseSystemProxy"><segment><source>Use the system proxy</source><target state="translated">使用系统代理</target></segment></unit>
     <unit id="SettingsUseSystemProxyHint"><segment><source>Agents and terminals started here go through the system proxy. A proxy already set in the environment (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY) is kept. Takes effect on the next start.</source><target state="translated">在这里启动的智能体和终端会走系统代理。环境里已经设置的代理（HTTP_PROXY、HTTPS_PROXY、ALL_PROXY）会保留，不会被覆盖。下次启动时生效。</target></segment></unit>
     <unit id="SettingsFullAccessWarningTitle"><segment><source>Full access skips every approval</source><target state="translated">完全访问会跳过所有审批</target></segment></unit>
@@ -1045,6 +1048,15 @@
     <unit id="AgentGuiSend"><segment><source>Send</source><target state="translated">发送</target></segment></unit>
     <unit id="AgentGuiStop"><segment><source>Stop</source><target state="translated">停止</target></segment></unit>
     <unit id="AgentGuiContextUsage"><segment><source>{0} / {1}</source><target state="translated">{0} / {1}</target></segment></unit>
+    <unit id="AgentGuiUsageDetailsTitle"><segment><source>Usage details</source><target state="translated">用量详情</target></segment></unit>
+    <unit id="AgentGuiUsageDetailsContext"><segment><source>Current context</source><target state="translated">当前上下文</target></segment></unit>
+    <unit id="AgentGuiUsageDetailsSession"><segment><source>Session cumulative</source><target state="translated">会话累计</target></segment></unit>
+    <unit id="AgentGuiUsageDetailsTokens"><segment><source>Tokens</source><target state="translated">Token</target></segment></unit>
+    <unit id="AgentGuiUsageDetailsCost"><segment><source>Estimated cost</source><target state="translated">预估费用</target></segment></unit>
+    <unit id="AgentGuiUsageDetailsDuration"><segment><source>Active duration</source><target state="translated">活跃时长</target></segment></unit>
+    <unit id="AgentGuiUsageDetailsTools"><segment><source>Tool calls</source><target state="translated">工具调用</target></segment></unit>
+    <unit id="AgentGuiUsageDetailsTurns"><segment><source>Turns</source><target state="translated">轮次</target></segment></unit>
+    <unit id="AgentGuiUsageDetailsRetries"><segment><source>Retries</source><target state="translated">重试</target></segment></unit>
     <unit id="AgentGuiToolRunning"><segment><source>Running</source><target state="translated">执行中</target></segment></unit>
     <unit id="AgentGuiToolDone"><segment><source>Done</source><target state="translated">完成</target></segment></unit>
     <unit id="AgentGuiToolFailed"><segment><source>Failed</source><target state="translated">失败</target></segment></unit>
@@ -1930,5 +1942,11 @@
     <unit id="UnpinPluginMarketplace"><segment><source>Unpin from sidebar</source><target state="translated">取消钉选（收起到三点）</target></segment></unit>
     <unit id="RailOverflowMore"><segment><source>More (Hidden projects &amp; Marketplace)</source><target state="translated">更多（隐藏项目与插件市场）</target></segment></unit>
     <unit id="SettingsKeyTogglePluginMarketplace"><segment><source>Toggle Plugin Marketplace</source><target state="translated">切换插件市场</target></segment></unit>
+    <unit id="BotNotifyWaitingToast"><segment><source>{0} needs permission in {1}</source><target state="translated">{0} 在 {1} 需要权限</target></segment></unit>
+    <unit id="BotNotifyDoneToast"><segment><source>{0} completed a task in {1}</source><target state="translated">{0} 在 {1} 完成了任务</target></segment></unit>
+    <unit id="BotNotifyFailedToast"><segment><source>{0} could not complete a task in {1}</source><target state="translated">{0} 在 {1} 无法完成任务</target></segment></unit>
+    <unit id="AccountCloudLastErrorPrefix"><segment><source>Failure reason: {0}</source><target state="translated">失败原因：{0}</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryLoadMore"><segment><source>Load more</source><target state="translated">加载更多</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryRetry"><segment><source>Retry</source><target state="translated">重试</target></segment></unit>
   </file>
 </xliff>

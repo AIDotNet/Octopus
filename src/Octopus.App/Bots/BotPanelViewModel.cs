@@ -276,6 +276,7 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
     private readonly EventHandler<BotChangedEventArgs> _onBotsChanged;
     private readonly EventHandler<BotGroupChangedEventArgs>? _onBotGroupsChanged;
     private readonly EventHandler<string>? _onActivityChanged;
+    private readonly EventHandler _onKeymapChanged;
     private bool _disposed;
 
     public BotPanelViewModel(
@@ -344,6 +345,11 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         }
 
         ArcLanguage.Changed += OnLanguageChanged;
+        _onKeymapChanged = (_, _) => UiContext.Run(() =>
+        {
+            if (!_disposed) OnPropertyChanged(nameof(NewBotShortcutHint));
+        });
+        _keymap.Changed += _onKeymapChanged;
 
         RebuildTemplates();
         Rebuild();
@@ -386,6 +392,7 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
             _activity.Changed -= _onActivityChanged;
         }
         ArcLanguage.Changed -= OnLanguageChanged;
+        _keymap.Changed -= _onKeymapChanged;
     }
 
     public ObservableCollection<BotGroupTreeNodeViewModel> GroupNodes { get; } = [];

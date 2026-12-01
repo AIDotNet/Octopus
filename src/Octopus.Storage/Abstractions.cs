@@ -4,6 +4,7 @@ using Octopus.Core.Plugins;
 using Octopus.Core.Projects;
 using Octopus.Core.Sandboxes;
 using Octopus.Core.Settings;
+using Octopus.Core.Usage;
 
 namespace Octopus.Storage;
 
@@ -139,4 +140,38 @@ public interface ISandboxStore
 
     /// <summary>Changes <see cref="Current"/>, normalizes it, and writes the file.</summary>
     void Update(Action<SandboxesDocument> mutate);
+}
+
+/// <summary>
+/// Persists cumulative per-session execution statistics (tokens, duration, cost, tool calls, failures, exit reason)
+/// in <c>&lt;DataDirectory&gt;/stats/sessions.db</c>.
+/// </summary>
+public interface ISessionStatsStore
+{
+    /// <summary>Inserts or replaces the full cumulative statistics record for a session.</summary>
+    void Upsert(SessionStatsRecord record);
+
+    /// <summary>Atomically increments a session's persisted statistics with a completed or failed turn's delta.</summary>
+    void RecordTurn(SessionTurnStatsUpdate update);
+
+    /// <summary>Records the terminal timestamp and exit reason for a session.</summary>
+    void FinalizeSession(string sessionId, DateTimeOffset endedAt, string exitReason, long? durationMs = null);
+
+    /// <summary>Gets persisted stats for one session, or <c>null</c> when none were recorded.</summary>
+    SessionStatsRecord? GetBySessionId(string sessionId);
+
+    /// <summary>Batch-loads persisted stats keyed by <c>SessionId</c>.</summary>
+    IReadOnlyDictionary<string, SessionStatsRecord> GetBySessionIds(IEnumerable<string> sessionIds);
+
+    /// <summary>Queries most recently updated sessions belonging to <paramref name="projectId"/>.</summary>
+    IReadOnlyList<SessionStatsRecord> QueryByProject(string projectId, int limit = 200);
+
+    /// <summary>Queries most recently updated sessions across all projects.</summary>
+    IReadOnlyList<SessionStatsRecord> QueryRecent(int limit = 200);
+
+    /// <summary>Applies age-based retention and bounded LRU entry pruning, returning the number of deleted rows.</summary>
+    int Prune(DateTimeOffset? now = null);
+
+    /// <summary>Deletes statistics for a single session.</summary>
+    void DeleteBySessionId(string sessionId);
 }

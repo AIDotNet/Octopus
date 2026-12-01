@@ -132,6 +132,25 @@ public interface IDialogService
         string? defaultTitle = null,
         string? defaultBody = null) =>
         Task.FromResult<Octopus.App.Services.Forge.CreatePullRequestRequest?>(null);
+
+    /// <summary>
+    /// Prompts the user how to resolve a conflict when adding an ACP Registry entry whose ID or name matches an
+    /// existing agent definition in the catalog.
+    /// </summary>
+    Task<AcpRegistryConflictResolution> AskAcpRegistryConflictAsync(
+        string agentName,
+        string candidateId,
+        string existingId,
+        string existingName) =>
+        Task.FromResult(AcpRegistryConflictResolution.Cancel);
+}
+
+/// <summary>User's choice when an ACP Registry entry collides with an existing agent definition.</summary>
+public enum AcpRegistryConflictResolution
+{
+    Cancel,
+    UpdateExisting,
+    SaveAsNew,
 }
 
 /// <summary>Choice returned by the window-close tray prompt.</summary>

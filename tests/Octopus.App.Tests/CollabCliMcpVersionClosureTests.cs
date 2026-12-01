@@ -79,6 +79,7 @@ public sealed class CollabCliMcpVersionClosureTests
     [AvaloniaFact, FreshApp]
     public void Version_evidence_follows_the_selected_executable()
     {
+        if (OperatingSystem.IsWindows()) return; // posix shell-script harness: inert sh forwarders are not executable on windows
         var paths = AppHost.Get<IAppPaths>();
         var catalog = AppHost.Get<IAgentCatalog>();
         var scanner = AppHost.Get<IAgentScanner>();
@@ -162,6 +163,7 @@ public sealed class CollabCliMcpVersionClosureTests
     [AvaloniaFact, FreshApp]
     public void Version_binding_uses_the_childs_path_and_working_directory()
     {
+        if (OperatingSystem.IsWindows()) return; // posix shell-script harness: inert sh forwarders are not executable on windows
         var paths = AppHost.Get<IAppPaths>();
         var catalog = AppHost.Get<IAgentCatalog>();
         var scanner = AppHost.Get<IAgentScanner>();
@@ -962,6 +964,7 @@ public sealed class CollabCliMcpVersionClosureTests
     [AvaloniaFact, FreshApp]
     public void Cleanup_keeps_another_items_live_claude_config()
     {
+        if (OperatingSystem.IsWindows()) return; // posix shell-script harness: inert sh forwarders are not executable on windows
         var paths = AppHost.Get<IAppPaths>();
         var catalog = AppHost.Get<IAgentCatalog>();
         var settings = AppHost.Get<ISettingsStore>();
@@ -1141,6 +1144,7 @@ public sealed class CollabCliMcpVersionClosureTests
     [AvaloniaFact, FreshApp]
     public void Valid_legacy_route_still_attaches()
     {
+        if (OperatingSystem.IsWindows()) return; // posix shell-script harness: inert sh forwarders are not executable on windows
         var paths = AppHost.Get<IAppPaths>();
         var catalog = AppHost.Get<IAgentCatalog>();
         var settings = AppHost.Get<ISettingsStore>();
