@@ -34,12 +34,12 @@ public sealed class GuiQueuedStatusProbeTests
         projects.AddItem(project, parent);
 
         var startGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var entered = new ManualResetEventSlim();
+        var startEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var factory = AppHost.Get<FakeAcpSessionFactory>();
         factory.ConfigureNext = session =>
         {
             session.StartGate = startGate;
-            session.StartEntered = entered;
+            session.StartHandler = (_, _) => startEntered.TrySetResult();
         };
 
         try
@@ -60,10 +60,11 @@ public sealed class GuiQueuedStatusProbeTests
             var delegated = Body(result);
             var childId = delegated["session_id"]!.GetValue<string>();
             Assert.Equal("running", delegated["status"]!.GetValue<string>());
-            Dispatcher.UIThread.RunJobs();
+            await startEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+            // Delegation starts the model before any tab view is attached.
             var registry = AppHost.Get<ITabContentRegistry>();
-            var view = Assert.IsType<AgentGuiTabView>(registry.Find(childId));
-            var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+            var vm = Assert.Single(registry.GetOpenAgentGuis(), gui => ((ICollabSessionBridge)gui).ItemId == childId);
             var bridge = (ICollabSessionBridge)vm;
             Assert.True(vm.HasStarted);
             Assert.Equal(AgentGuiState.Connecting, vm.State);
