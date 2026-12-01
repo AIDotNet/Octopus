@@ -297,7 +297,9 @@ internal sealed class HostConnection : IAsyncDisposable
         _connection.Handle(RemoteMethods.AcpPrompt, json.AcpPromptMessage, json.Nothing, async (request, _) =>
         {
             _onUserInput?.Invoke();
-            await _workspace.PromptAsync(request).ConfigureAwait(false);
+            var peer = _connection.PeerDescription;
+            var sender = new PromptSenderContext(_connection.Peer.DeviceId, peer.Name);
+            await _workspace.PromptAsync(request, sender).ConfigureAwait(false);
             return new Nothing();
         });
         _connection.Handle(RemoteMethods.AcpCancel, json.AcpCancelMessage, json.Nothing, async (request, _) =>

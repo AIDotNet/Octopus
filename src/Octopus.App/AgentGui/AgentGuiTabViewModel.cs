@@ -68,7 +68,9 @@ public sealed partial class QueuedPrompt : ObservableObject
         string? collabTaskId = null,
         string? collabDeliveryId = null,
         bool collabExpectReply = false,
-        bool isTransferredSteering = false)
+        bool isTransferredSteering = false,
+        string? collabCallerLabel = null,
+        string? collabCallerDevice = null)
     {
         Text = text;
         Attachments = attachments;
@@ -76,6 +78,8 @@ public sealed partial class QueuedPrompt : ObservableObject
         CollabTaskId = collabTaskId;
         CollabDeliveryId = collabDeliveryId;
         CollabExpectReply = collabExpectReply;
+        CollabCallerLabel = collabCallerLabel;
+        CollabCallerDevice = collabCallerDevice;
         IsTransferredSteering = isTransferredSteering;
         _onSendNow = onSendNow;
         _onEdit = onEdit;
@@ -91,12 +95,17 @@ public sealed partial class QueuedPrompt : ObservableObject
     public string? CollabDeliveryId { get; }
     public bool CollabExpectReply { get; }
     public bool IsTransferredSteering { get; }
+    /// <summary>Display label of the collaborating session that sent this prompt, if known.</summary>
+    public string? CollabCallerLabel { get; }
+    /// <summary>Authenticated device name that delivered this prompt, captured when it arrived.</summary>
+    public string? CollabCallerDevice { get; }
     public bool HasCollabIdentity =>
         !string.IsNullOrWhiteSpace(CollabThreadId)
         || !string.IsNullOrWhiteSpace(CollabTaskId)
         || !string.IsNullOrWhiteSpace(CollabDeliveryId);
     public CollabTurnRef? CollabTurn => HasCollabIdentity
-        ? new CollabTurnRef(CollabThreadId, CollabTaskId, CollabDeliveryId)
+        ? new CollabTurnRef(CollabThreadId, CollabTaskId, CollabDeliveryId,
+            CallerLabel: CollabCallerLabel, CallerDevice: CollabCallerDevice)
         : null;
 
     [ObservableProperty] public partial int Position { get; set; } = 1;
@@ -2111,7 +2120,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         var initialThreadId = launch.CollabThreadId ?? parsedInitialCollab?.ThreadId;
                         var initialTaskId = launch.CollabTaskId ?? parsedInitialCollab?.TaskId;
                         var initialDeliveryId = launch.CollabDeliveryId;
-                        var initialTurn = new CollabTurnRef(initialThreadId, initialTaskId, initialDeliveryId);
+                        var initialCallerLabel = string.IsNullOrWhiteSpace(_item.CollabOriginSession)
+                            ? parsedInitialCollab?.FromLabel
+                            : _item.CollabOriginSession.Trim();
+                        var initialCallerDevice = string.IsNullOrWhiteSpace(_item.CollabOriginDevice)
+                            ? null
+                            : _item.CollabOriginDevice.Trim();
+                        var initialTurn = new CollabTurnRef(initialThreadId, initialTaskId, initialDeliveryId,
+                            CallerLabel: initialCallerLabel, CallerDevice: initialCallerDevice);
                         var isInitialCollab = initialTurn.HasIdentity;
                         var initialExpectReply = parsedInitialCollab?.ExpectsReply ?? isInitialCollab;
                         if (isInitialCollab && _collab?.IsInitialLaunchDeliveryCancelled(_item.Id, initialTurn) == true)
@@ -2129,10 +2145,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         }
                         if (_isTurnActive || IsTurnActive)
                         {
-                            EnqueuePrompt(firstPrompt, [], initialThreadId, initialTaskId, initialDeliveryId, collabExpectReply: initialExpectReply);
+                            EnqueuePrompt(firstPrompt, [], initialThreadId, initialTaskId, initialDeliveryId,
+                                collabExpectReply: initialExpectReply,
+                                collabCallerLabel: initialCallerLabel,
+                                collabCallerDevice: initialCallerDevice);
                             return;
                         }
-                        pump = StartPumpAsync(CreateQueuedPrompt(firstPrompt, [], initialThreadId, initialTaskId, initialDeliveryId, collabExpectReply: initialExpectReply));
+                        pump = StartPumpAsync(CreateQueuedPrompt(firstPrompt, [], initialThreadId, initialTaskId, initialDeliveryId,
+                            collabExpectReply: initialExpectReply,
+                            collabCallerLabel: initialCallerLabel,
+                            collabCallerDevice: initialCallerDevice));
                     }
                     else if (QueuedPrompts.Count > 0 && !_isTurnActive && !IsTurnActive)
                     {
@@ -2269,7 +2291,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         string? collabTaskId = null,
         string? collabDeliveryId = null,
         bool collabExpectReply = false,
-        bool isTransferredSteering = false) =>
+        bool isTransferredSteering = false,
+        string? collabCallerLabel = null,
+        string? collabCallerDevice = null) =>
         new(
             text,
             attachments,
@@ -2282,7 +2306,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             collabTaskId: collabTaskId,
             collabDeliveryId: collabDeliveryId,
             collabExpectReply: collabExpectReply,
-            isTransferredSteering: isTransferredSteering);
+            isTransferredSteering: isTransferredSteering,
+            collabCallerLabel: collabCallerLabel,
+            collabCallerDevice: collabCallerDevice);
 
     private void EnqueuePrompt(
         string text,
@@ -2290,9 +2316,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         string? collabThreadId = null,
         string? collabTaskId = null,
         string? collabDeliveryId = null,
-        bool collabExpectReply = false)
+        bool collabExpectReply = false,
+        string? collabCallerLabel = null,
+        string? collabCallerDevice = null)
     {
-        QueuedPrompts.Add(CreateQueuedPrompt(text, attachments, collabThreadId, collabTaskId, collabDeliveryId, collabExpectReply));
+        QueuedPrompts.Add(CreateQueuedPrompt(text, attachments, collabThreadId, collabTaskId, collabDeliveryId,
+            collabExpectReply, collabCallerLabel: collabCallerLabel, collabCallerDevice: collabCallerDevice));
         RefreshQueueState();
     }
 
@@ -2727,6 +2756,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         CollabTurnRef? collabTurn = null,
         bool collabExpectReply = false)
     {
+        if (collabTurn is { HasIdentity: true }
+            && string.IsNullOrWhiteSpace(collabTurn.CallerLabel)
+            && CollabEnvelope.TryExtractCorrelation(text)?.FromLabel is { Length: > 0 } fromLabel)
+        {
+            collabTurn = collabTurn with { CallerLabel = fromLabel };
+        }
         var operationId = collabTurn?.TaskId;
         var turnStartedAt = DateTimeOffset.UtcNow;
         var turnSettled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -3232,6 +3267,46 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     [RelayCommand(CanExecute = nameof(IsTurnActive), AllowConcurrentExecutions = true)]
     public Task CancelTurnAsync() => RequestCancelActiveTurnAsync(isManualStop: true);
 
+    CollabReportPublication ICollabSessionBridge.ReportStructuredResult(CollabTurnRef turn, Octopus.Remote.Protocol.AcpStructuredResultMessage result)
+    {
+        var outcome = CollabReportPublication.NoActiveTurn;
+        void Apply()
+        {
+            if (!turn.HasIdentity)
+            {
+                outcome = CollabReportPublication.NotAttempted;
+                return;
+            }
+            var target = _activeTurn;
+            if (target is not { IsStreaming: true }
+                || target.CollabCorrelation is not { } active
+                || !CollabDeliveryTracker.MatchesTurn(
+                    new CollabTurnRef(active.ThreadId, active.TaskId, active.DeliveryId), turn))
+            {
+                target = Timeline.OfType<AssistantTurnItem>().LastOrDefault(t =>
+                    t.IsStreaming
+                    && t.CollabCorrelation is { } correlation
+                    && CollabDeliveryTracker.MatchesTurn(
+                        new CollabTurnRef(correlation.ThreadId, correlation.TaskId, correlation.DeliveryId), turn));
+            }
+            if (target is not null)
+            {
+                target.StructuredResult = result;
+                outcome = CollabReportPublication.Published;
+                return;
+            }
+            outcome = Timeline.OfType<AssistantTurnItem>().Any(t =>
+                t.CollabCorrelation is { } correlation
+                && CollabDeliveryTracker.MatchesTurn(
+                    new CollabTurnRef(correlation.ThreadId, correlation.TaskId, correlation.DeliveryId), turn))
+                ? CollabReportPublication.TurnClosed
+                : CollabReportPublication.NoActiveTurn;
+        }
+        if (Application.Current is null || Dispatcher.UIThread.CheckAccess()) Apply();
+        else Dispatcher.UIThread.Invoke(Apply);
+        return outcome;
+    }
+
     Task ICollabSessionBridge.CancelActiveTurnAsync() =>
         ((ICollabSessionBridge)this).CancelActiveTurnAsync(new CollabTurnRef());
 
@@ -3431,7 +3506,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         IEnumerable<string> attachmentPaths,
         IReadOnlyList<MentionToken>? mentions = null,
         bool immediate = false,
-        string? collabDeliveryId = null)
+        string? collabDeliveryId = null,
+        string? collabSenderDevice = null)
     {
         if (_disposed || _session is null) return false;
         var attached = await ReadAttachmentsAsync(attachmentPaths);
@@ -3461,7 +3537,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             collabThreadId: parsedCollab?.ThreadId,
             collabTaskId: parsedCollab?.TaskId,
             collabDeliveryId: effectiveDeliveryId,
-            collabExpectReply: parsedCollab?.ExpectsReply ?? false);
+            collabExpectReply: parsedCollab?.ExpectsReply ?? false,
+            collabCallerLabel: parsedCollab?.FromLabel,
+            collabCallerDevice: string.IsNullOrWhiteSpace(collabSenderDevice) ? null : collabSenderDevice.Trim());
         if (_isTurnActive || IsTurnActive)
         {
             if (immediate)
