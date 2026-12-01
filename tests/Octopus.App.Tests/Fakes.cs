@@ -336,6 +336,25 @@ public sealed class FakeDialogService : IDialogService
         LastDescription = description;
         return Task.FromResult(Answer);
     }
+
+    public AcpRegistryConflictResolution AcpRegistryConflictAnswer { get; set; } = AcpRegistryConflictResolution.Cancel;
+    public Func<string, string, string, string, AcpRegistryConflictResolution>? AcpRegistryConflict { get; set; }
+    public int AcpRegistryConflictAsked { get; private set; }
+    public string? LastConflictExistingId { get; private set; }
+
+    public Task<AcpRegistryConflictResolution> AskAcpRegistryConflictAsync(
+        string agentName,
+        string candidateId,
+        string existingId,
+        string existingName)
+    {
+        AcpRegistryConflictAsked++;
+        LastConflictExistingId = existingId;
+        var choice = AcpRegistryConflict is not null
+            ? AcpRegistryConflict(agentName, candidateId, existingId, existingName)
+            : AcpRegistryConflictAnswer;
+        return Task.FromResult(choice);
+    }
 }
 
 public sealed class FakePickerService : IPickerService
@@ -346,6 +365,9 @@ public sealed class FakePickerService : IPickerService
     public Task<string?> PickFileAsync(string? startDirectory) => Task.FromResult(File);
     public string? Image { get; set; }
     public Task<string?> PickImageAsync() => Task.FromResult(Image);
+    public string? SavePath { get; set; }
+    public Task<string?> SaveFileAsync(string suggestedFileName, string? title = null, string? defaultExtension = null, IReadOnlyList<(string Name, IReadOnlyList<string> Patterns)>? filters = null) =>
+        Task.FromResult(SavePath);
 }
 
 /// <summary>A project store that counts its writes: the exit test checks that closing saved.</summary>

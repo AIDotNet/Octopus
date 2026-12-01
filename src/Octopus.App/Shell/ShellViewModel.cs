@@ -11,6 +11,7 @@ using Octopus.App.Explorer.Subagent;
 using Octopus.App.Launcher;
 using Octopus.App.Localization;
 using Octopus.App.Plugins.Marketplace;
+using Octopus.App.RunConfigs;
 using Octopus.App.Services;
 using Octopus.App.Shell.Chrome;
 using Octopus.App.Shell.Keymap;
@@ -42,6 +43,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     private readonly IBotGroupService? _botGroups;
     private readonly Octopus.Core.Usage.IUsageBudgetGuard? _budgetGuard;
     private readonly WorkbenchLayoutService? _layout;
+    private string? _lastProjectId;
 
     public ShellViewModel(
         ISettingsStore settings,
@@ -71,7 +73,9 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         Octopus.Core.Usage.IUsageBudgetGuard? budgetGuard = null,
         PluginMarketplaceViewModel? pluginMarketplace = null,
         WorkbenchLayoutService? layout = null,
-        CodexSidebarViewModel? codexSidebar = null)
+        CodexSidebarViewModel? codexSidebar = null,
+        QuickJump.QuickJumpViewModel? quickJump = null,
+        RunConfigsViewModel? runConfigs = null)
     {
         _settings = settings;
         _theme = theme;
@@ -89,6 +93,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         PluginMarketplace = pluginMarketplace;
         _layout?.Changed += (_, _) => UiContext.Run(SyncLayoutState);
         _settings.Changed += (_, _) => UiContext.Run(SyncLayoutState);
+        _keymap.Changed += (_, _) => UiContext.Run(NotifyShortcutHintsChanged);
         if (PluginMarketplace is not null)
         {
             IsPluginMarketplaceMode = PluginMarketplace.IsActive;
@@ -172,12 +177,25 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
             if (e.PropertyName == nameof(WorkspaceViewModel.ShowDockLayout))
             {
                 OnPropertyChanged(nameof(ShowWorkspaceToolbar));
+                OnPropertyChanged(nameof(ShowRunConfigsButton));
             }
         };
         Launcher = launcher;
+        RunConfigs = runConfigs;
         UpdateCard = updateCard;
         StarPrompt = starPrompt;
         CoWorkPrompt = coWorkPrompt;
+        QuickJump = quickJump ?? new QuickJump.QuickJumpViewModel(
+            projects,
+            keymap,
+            opener,
+            workspaceCommands,
+            navigator,
+            devices: deviceSwitcher,
+            bots: bots,
+            botGroups: botGroups,
+            marketplace: pluginMarketplace);
+        QuickJump.ConfigureShell(Execute, () => IsBotMode, CreateChatForCurrentBot);
         _baseLeftInset = chrome.LeftInset;
         LeftInset = _baseLeftInset;
         ShowsCaptionButtons = chrome.ShowsCaptionButtons;
@@ -188,7 +206,13 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         WeakReferenceMessenger.Default.Register<OpenBotSettingsRequested>(this);
     }
 
-    public void Dispose() => WeakReferenceMessenger.Default.UnregisterAll(this);
+    public void Dispose()
+    {
+        QuickJump.Dispose();
+        WeakReferenceMessenger.Default.UnregisterAll(this);
+    }
+
+    public QuickJump.QuickJumpViewModel QuickJump { get; }
 
     public DeviceSwitcherViewModel DeviceSwitcher { get; }
     /// <summary>Top-bar account capsule, centered sign-in dialog, and account menu (Scheme B).</summary>
@@ -202,6 +226,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public BotGroupRightPanelViewModel? BotGroupRightPanel { get; }
     public WorkspaceViewModel Workspace { get; }
     public LauncherViewModel Launcher { get; }
+    public RunConfigsViewModel? RunConfigs { get; }
     /// <summary>The update card at the bottom right (design/10-自动更新.md §10).</summary>
     public Octopus.App.Updates.UpdateCardViewModel UpdateCard { get; }
     /// <summary>The non-intrusive GitHub Star floating pill at the bottom right (Scheme C).</summary>
@@ -210,11 +235,11 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public Octopus.App.CoWorkPrompt.CoWorkPromptViewModel CoWorkPrompt { get; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowProjectSidebar), nameof(ShowClassicProjectSidebar), nameof(ShowCodexProjectSidebar), nameof(ShowPluginSidebarLayout), nameof(ShowBotSidebar), nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(StatusContextName), nameof(HasStatusContext), nameof(HasCurrentWorkspaceBranch), nameof(StatusModeText))]
+    [NotifyPropertyChangedFor(nameof(ShowProjectSidebar), nameof(ShowClassicProjectSidebar), nameof(ShowCodexProjectSidebar), nameof(ShowPluginSidebarLayout), nameof(ShowBotSidebar), nameof(ShowRunConfigsButton), nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(StatusContextName), nameof(HasStatusContext), nameof(HasCurrentWorkspaceBranch), nameof(StatusModeText))]
     public partial bool IsBotMode { get; private set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowProjectSidebar), nameof(ShowClassicProjectSidebar), nameof(ShowCodexProjectSidebar), nameof(ShowPluginSidebarLayout), nameof(ShowBotSidebar), nameof(ShowWorkspaceToolbar), nameof(StatusContextName), nameof(HasStatusContext), nameof(HasCurrentWorkspaceBranch), nameof(StatusModeText))]
+    [NotifyPropertyChangedFor(nameof(ShowProjectSidebar), nameof(ShowClassicProjectSidebar), nameof(ShowCodexProjectSidebar), nameof(ShowPluginSidebarLayout), nameof(ShowBotSidebar), nameof(ShowWorkspaceToolbar), nameof(ShowRunConfigsButton), nameof(StatusContextName), nameof(HasStatusContext), nameof(HasCurrentWorkspaceBranch), nameof(StatusModeText))]
     public partial bool IsPluginMarketplaceMode { get; private set; }
 
     [ObservableProperty]
@@ -236,6 +261,12 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public bool ShowStatusRightPanelButton => _layout?.IsStatusBarItemVisible(WorkbenchLayoutService.StatusItemRightPanel) ?? true;
     public bool ShowStatusSettingsButton => _layout?.IsStatusBarItemVisible(WorkbenchLayoutService.StatusItemSettings) ?? true;
     public bool ShowWorkspaceToolbar => Workspace.ShowDockLayout && !IsPluginMarketplaceMode;
+    public bool ShowRunConfigsButton => RunConfigs is not null
+        && ShowWorkspaceToolbar
+        && !IsBotMode
+        && _projects.Current is { } current
+        && Octopus.Core.Projects.ProjectLocation.IsOnThisComputer(current);
+    public string RunConfigsButtonTip => RunConfigText.Get("运行 / 测试配置", "Run / Test Configurations");
     public bool ShowSingleBotRightPanel => IsBotMode && !IsBotGroupActive;
     public bool ShowGroupRightPanel => IsBotMode && IsBotGroupActive;
 
@@ -294,6 +325,9 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
 
     [ObservableProperty] public partial bool IsRightPanelOpen { get; set; }
     [ObservableProperty] public partial double RightPanelWidth { get; set; }
+    /// <summary>Visual rail direction of the most recent project switch (<c>+1</c> down, <c>-1</c> up, <c>0</c> neutral).</summary>
+    public int LastProjectSwitchDirection { get; private set; }
+
     /// <summary>Folder and name of the current project (or the active tab's worktree folder), for the right panel; null without a project.</summary>
     [ObservableProperty] public partial string? CurrentProjectPath { get; private set; }
     /// <summary>The project's main root folder (always the project root even when viewing a worktree tab), used by the Sessions tab.</summary>
@@ -461,12 +495,20 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         var prevName = CurrentProjectName;
         var prevSshHost = CurrentProjectSshHost;
 
+        var nextProjectId = project?.Id;
+        if (!string.Equals(_lastProjectId, nextProjectId, StringComparison.Ordinal))
+        {
+            LastProjectSwitchDirection = ProjectSwitchMotion.ResolveDirection(_projects, _lastProjectId, nextProjectId);
+            _lastProjectId = nextProjectId;
+        }
+
         CurrentProjectRootPath = project?.Path;
         CurrentWorkspaceBranch = activeBranch;
         CurrentProjectPath = effectivePath;
         CurrentProjectRemoteHost = project?.RemoteHost;
         CurrentProjectName = project?.Name;
         CurrentProjectSshHost = project?.SshHost;
+        OnPropertyChanged(nameof(ShowRunConfigsButton));
 
         if (!string.Equals(prevRootPath, CurrentProjectRootPath, StringComparison.Ordinal)
             || !string.Equals(prevBranch, CurrentWorkspaceBranch, StringComparison.Ordinal)
@@ -542,6 +584,14 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public string NewTerminalHint => _keymap.Hint(AppCommand.NewTerminal);
     public string SplitRightHint => _keymap.Hint(AppCommand.SplitRight);
 
+    private void NotifyShortcutHintsChanged()
+    {
+        OnPropertyChanged(nameof(ToggleSidebarHint));
+        OnPropertyChanged(nameof(NewTerminalHint));
+        OnPropertyChanged(nameof(SplitRightHint));
+        OnPropertyChanged(nameof(ToggleRightPanelHint));
+    }
+
     /// <summary>Raised when the settings page should open; the argument is the section key or null.</summary>
     public event EventHandler<string?>? SettingsRequested;
 
@@ -610,6 +660,8 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
             case AppCommand.SplitRight: _workspaceCommands.SplitRight(); break;
             case AppCommand.OpenSettings: OpenSettings(); break;
             case AppCommand.TogglePluginMarketplace: PluginMarketplace?.Toggle(); break;
+            case AppCommand.QuickOpen: QuickJump.Open(commandMode: false); break;
+            case AppCommand.CommandPalette: QuickJump.Open(commandMode: true); break;
             default:
                 if (command >= AppCommand.Tab1 && command <= AppCommand.Tab9)
                 {
