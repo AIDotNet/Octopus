@@ -115,6 +115,61 @@ public sealed class SessionExportTests
             IncludeDiffs: true,
             HomeDirectory: "/Users/alice"));
 
+        const string expected = """
+            {
+              "metadata": {
+                "title": "Fix auth and export",
+                "sessionId": "sess-123",
+                "project": "Octopus",
+                "workingDirectory": "~/code/Octopus",
+                "gitBranch": "feat/export",
+                "agentId": "claude",
+                "agentName": "Claude Code",
+                "model": "claude-opus-4-5",
+                "startedAt": "2026-11-30T10:00:00+00:00",
+                "updatedAt": "2026-11-30T10:05:00+00:00",
+                "exportedAt": "2026-11-30T10:06:00+00:00",
+                "contextUsedTokens": 12500,
+                "contextSizeTokens": 200000,
+                "costAmount": 0.125,
+                "costCurrency": "USD"
+              },
+              "turns": [
+                {
+                  "role": "user",
+                  "text": "Check ~/secrets and fix auth.",
+                  "timestamp": "2026-11-30T10:00:00+00:00"
+                },
+                {
+                  "role": "assistant",
+                  "text": "## Done\n\nUpdated **Auth.cs** and verified tests.",
+                  "timestamp": "2026-11-30T10:01:00+00:00",
+                  "toolCalls": [
+                    {
+                      "toolCallId": "tool-1",
+                      "title": "Run tests",
+                      "kind": "execute",
+                      "status": "completed",
+                      "command": "OPENAI_KEY=[REDACTED] curl -H \u0022Authorization: Bearer [REDACTED]\u0022",
+                      "exitCode": 0,
+                      "outputSummary": "Summary output in ~/code/Octopus/test.log",
+                      "fullOutput": "Full line 1\nFull middle secret [REDACTED]\nFull AWS [REDACTED]\nFull line N",
+                      "diff": "--- a/Auth.cs\n\u002B\u002B\u002B b/Auth.cs\n@@ -1,2 \u002B1,2 @@\n-old\n\u002Bnew",
+                      "primaryPath": "~/code/Octopus/Auth.cs",
+                      "addedLines": 1,
+                      "removedLines": 1,
+                      "files": [
+                        "~/code/Octopus/Auth.cs"
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "schemaVersion": 1
+            }
+            """;
+        Assert.Equal(expected, json);
+
         using var parsed = JsonDocument.Parse(json);
         var root = parsed.RootElement;
         Assert.Equal(1, root.GetProperty("schemaVersion").GetInt32());
