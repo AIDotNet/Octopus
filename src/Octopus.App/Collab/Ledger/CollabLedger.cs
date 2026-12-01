@@ -395,17 +395,23 @@ internal sealed class CollabLedger : IDisposable
         int settled = 0, failed = 0, running = 0, queued = 0, reported = 0, tentative = 0, reached = 0;
         foreach (var member in batch.Members)
         {
-            if (member.Reported) reported++;
+            // Only explicit reports count; a terminal success is the compatible completion proof. Failed or
+            // cancelled members never substitute for a report, and tentative turn-end reports never count.
+            if (member.Reported)
+            {
+                reported++;
+                reached++;
+            }
             if (member.TentativeReported) tentative++;
             if (!Tasks.TryGetValue(member.TaskId, out var task))
             {
                 failed++;
                 continue;
             }
-            // Only explicit reports count; a terminal success is the compatible completion proof. Failed or
-            // cancelled members never substitute for a report, and tentative turn-end reports never count.
-            var memberReached = member.Reported || task.Status == CollabTaskStatus.Completed;
-            if (memberReached) reached++;
+            if (!member.Reported && task.Status == CollabTaskStatus.Completed)
+            {
+                reached++;
+            }
             switch (task.Status)
             {
                 case CollabTaskStatus.Completed:

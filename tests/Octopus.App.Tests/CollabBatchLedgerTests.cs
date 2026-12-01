@@ -577,6 +577,352 @@ public sealed class CollabBatchLedgerTests
         }
     }
 
+    [Fact]
+    public void Milestone_count_counts_retained_explicit_report_after_task_removal_live_and_restored()
+    {
+        // 1) Live sealed batch: task retention removes memberA's task while memberA.Reported stays true.
+        using (var liveLedger = new CollabLedger(store: null))
+        {
+            var liveBatch = new CollabBatchRecord
+            {
+                BatchId = "batch_count_live",
+                CallerItemId = "parent-item",
+                Title = "Count retention live",
+                JoinPolicy = CollabBatchJoinPolicy.Milestone,
+                WakePolicy = CollabBatchWakePolicy.IdleOnly,
+                MilestoneCount = 2,
+            };
+            liveLedger.AddBatch(liveBatch);
+            var memberA = NewMember("task-live-a", "worker-a");
+            memberA.Reported = true;
+            memberA.ReportStatus = "agreed";
+            memberA.ReportText = "Retained explicit report.";
+            var memberB = NewMember("task-live-b", "worker-b");
+            var taskA = NewTask(memberA.TaskId, liveBatch.CallerItemId, memberA.SessionId);
+            taskA.Status = CollabTaskStatus.Completed;
+            var taskB = NewTask(memberB.TaskId, liveBatch.CallerItemId, memberB.SessionId);
+            liveLedger.Add(taskA);
+            liveLedger.Add(taskB);
+            Assert.True(liveLedger.AddBatchMember(liveBatch, memberA));
+            Assert.True(liveLedger.AddBatchMember(liveBatch, memberB));
+            liveLedger.SealBatch(liveBatch, 2);
+
+            Assert.True(liveLedger.RemoveTask(memberA.TaskId));
+            Assert.True(liveLedger.MilestoneCriterionReachable(liveBatch));
+
+            var liveBefore = liveLedger.EvaluateBatch(liveBatch);
+            Assert.False(liveBefore.ShouldTrigger);
+            Assert.Equal(2, liveBefore.Expected);
+            Assert.Equal(1, liveBefore.Reported);
+            Assert.Equal(1, liveBefore.Reached);
+            Assert.Equal(1, liveBefore.Failed);
+            Assert.Equal(1, liveBefore.Running);
+
+            // Recording both explicit report and terminal completion on memberB must count once (no double count).
+            memberB.Reported = true;
+            memberB.ReportStatus = "agreed";
+            liveLedger.SetTaskStatus(taskB, CollabTaskStatus.Completed, "Agreed & completed");
+
+            var liveAfter = liveLedger.EvaluateBatch(liveBatch);
+            Assert.True(liveAfter.ShouldTrigger);
+            Assert.Equal("milestone_count", liveAfter.Reason);
+            Assert.Equal(2, liveAfter.Expected);
+            Assert.Equal(2, liveAfter.Reported);
+            Assert.Equal(2, liveAfter.Reached);
+            Assert.Equal(1, liveAfter.Settled);
+            Assert.Equal(1, liveAfter.Failed);
+        }
+
+        // 2) Restored open batch: older reported member survives on disk after task retention dropped its task;
+        //    a fresh post-restart member joins, seal is reachable, and the second explicit report settles the batch.
+        using var paths = NewPaths();
+        var store = new CollabStateStore(paths);
+        var reportedAt = new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+        using (var ledger = new CollabLedger(store))
+        {
+            var batch = new CollabBatchRecord
+            {
+                BatchId = "batch_count_restored",
+                CallerItemId = "parent-item",
+                Title = "Count retention restored",
+                JoinPolicy = CollabBatchJoinPolicy.Milestone,
+                WakePolicy = CollabBatchWakePolicy.IdleOnly,
+                MilestoneCount = 2,
+            };
+            ledger.AddBatch(batch);
+            var memberA = NewMember("task-a", "worker-a");
+            memberA.Reported = true;
+            memberA.ReportStatus = "agreed";
+            memberA.ReportText = "Retained explicit report.";
+            memberA.ReportedAt = reportedAt;
+            Assert.True(ledger.AddBatchMember(batch, memberA));
+            Assert.True(ledger.Flush());
+        }
+
+        using var restored = new CollabLedger(store);
+        restored.Restore();
+        Assert.False(restored.Tasks.ContainsKey("task-a"));
+        var saved = Assert.Single(restored.Batches.Values);
+        var savedA = Assert.Single(saved.Members);
+        Assert.True(savedA.Reported);
+
+        var memberB2 = NewMember("task-b", "worker-b");
+        var taskB2 = NewTask(memberB2.TaskId, saved.CallerItemId, memberB2.SessionId);
+        restored.Add(taskB2);
+        Assert.True(restored.AddBatchMember(saved, memberB2));
+        Assert.True(restored.MilestoneCriterionReachable(saved));
+        restored.SealBatch(saved, 2);
+
+        var restoredBefore = restored.EvaluateBatch(saved);
+        Assert.False(restoredBefore.ShouldTrigger);
+        Assert.Equal(2, restoredBefore.Expected);
+        Assert.Equal(1, restoredBefore.Reported);
+        Assert.Equal(1, restoredBefore.Reached);
+        Assert.Equal(1, restoredBefore.Failed);
+        Assert.Equal(1, restoredBefore.Running);
+
+        memberB2.Reported = true;
+        memberB2.ReportStatus = "agreed";
+        restored.SetTaskStatus(taskB2, CollabTaskStatus.Completed, "Agreed & completed");
+
+        var settled = restored.EvaluateBatch(saved);
+        Assert.True(settled.ShouldTrigger);
+        Assert.Equal("milestone_count", settled.Reason);
+        Assert.Equal(2, settled.Expected);
+        Assert.Equal(2, settled.Reported);
+        Assert.Equal(2, settled.Reached);
+        Assert.Equal(1, settled.Settled);
+        Assert.Equal(1, settled.Failed);
+    }
+
+    [Fact]
+    public void Milestone_ratio_counts_retained_explicit_reports_without_false_counts_and_keeps_exact_boundary()
+    {
+        // 1) Ratio 1.0 of 2: retained explicit report with pruned task + retained Completed member settles on restore.
+        using (var paths = NewPaths())
+        {
+            var store = new CollabStateStore(paths);
+            var ratioOne = new CollabBatchRecord
+            {
+                BatchId = "batch_ratio_one",
+                CallerItemId = "parent-item",
+                Title = "Ratio one retention",
+                JoinPolicy = CollabBatchJoinPolicy.Milestone,
+                WakePolicy = CollabBatchWakePolicy.IdleOnly,
+                MilestoneRatio = 1.0,
+            };
+
+            using (var ledger = new CollabLedger(store))
+            {
+                ledger.AddBatch(ratioOne);
+                var memberA = NewMember("task-r1-a", "worker-a");
+                memberA.Reported = true;
+                memberA.ReportStatus = "agreed";
+                var memberB = NewMember("task-r1-b", "worker-b");
+                var taskA = NewTask(memberA.TaskId, ratioOne.CallerItemId, memberA.SessionId);
+                taskA.Status = CollabTaskStatus.Completed;
+                var taskB = NewTask(memberB.TaskId, ratioOne.CallerItemId, memberB.SessionId);
+                ledger.Add(taskA);
+                ledger.Add(taskB);
+                Assert.True(ledger.AddBatchMember(ratioOne, memberA));
+                Assert.True(ledger.AddBatchMember(ratioOne, memberB));
+                ledger.SealBatch(ratioOne, 2);
+                Assert.True(ledger.RemoveTask(memberA.TaskId));
+
+                var liveBefore = ledger.EvaluateBatch(ratioOne);
+                Assert.False(liveBefore.ShouldTrigger);
+                Assert.Equal(1, liveBefore.Reached);
+                Assert.Equal(2, liveBefore.Expected);
+
+                memberB.Reported = true;
+                memberB.ReportStatus = "agreed";
+                ledger.SetTaskStatus(taskB, CollabTaskStatus.Completed, "Done");
+                var liveAfter = ledger.EvaluateBatch(ratioOne);
+                Assert.True(liveAfter.ShouldTrigger);
+                Assert.Equal("milestone_ratio", liveAfter.Reason);
+                Assert.Equal(2, liveAfter.Reached);
+                Assert.True(ledger.Flush());
+            }
+
+            using var restored = new CollabLedger(store);
+            restored.Restore();
+            Assert.False(restored.Tasks.ContainsKey("task-r1-a"));
+            var saved = Assert.Single(restored.Batches.Values);
+            Assert.True(restored.MilestoneCriterionReachable(saved));
+
+            var restoredEval = restored.EvaluateBatch(saved);
+            Assert.True(restoredEval.ShouldTrigger);
+            Assert.Equal("milestone_ratio", restoredEval.Reason);
+            Assert.Equal(2, restoredEval.Expected);
+            Assert.Equal(2, restoredEval.Reported);
+            Assert.Equal(2, restoredEval.Reached);
+            Assert.Equal(1, restoredEval.Settled);
+            Assert.Equal(1, restoredEval.Failed);
+        }
+
+        // 2) Unreported tentative pruned task never falsely counts, compatible retained Completed fallback still counts,
+        //    and ordinary all/any policies preserve their exact semantics.
+        using (var paths = NewPaths())
+        {
+            var store = new CollabStateStore(paths);
+            using (var ledger = new CollabLedger(store))
+            {
+                var milestone = new CollabBatchRecord
+                {
+                    BatchId = "batch_no_false_count",
+                    CallerItemId = "parent-item",
+                    Title = "No false count",
+                    JoinPolicy = CollabBatchJoinPolicy.Milestone,
+                    WakePolicy = CollabBatchWakePolicy.IdleOnly,
+                    MilestoneCount = 2,
+                };
+                ledger.AddBatch(milestone);
+                var tentativePruned = NewMember("task-m-pruned", "worker-1");
+                tentativePruned.TentativeReported = true;
+                var completedFallback = NewMember("task-m-completed", "worker-2");
+                var completedTask = NewTask(completedFallback.TaskId, milestone.CallerItemId, completedFallback.SessionId);
+                completedTask.Status = CollabTaskStatus.Completed;
+                ledger.Add(completedTask);
+                Assert.True(ledger.AddBatchMember(milestone, tentativePruned));
+                Assert.True(ledger.AddBatchMember(milestone, completedFallback));
+
+                var ordinaryAll = new CollabBatchRecord
+                {
+                    BatchId = "batch_all_retention",
+                    CallerItemId = "parent-item",
+                    Title = "All retention",
+                    JoinPolicy = CollabBatchJoinPolicy.All,
+                    WakePolicy = CollabBatchWakePolicy.IdleOnly,
+                };
+                ledger.AddBatch(ordinaryAll);
+                var allA = NewMember("task-all-a", "worker-a");
+                allA.Reported = true;
+                Assert.True(ledger.AddBatchMember(ordinaryAll, allA));
+
+                var ordinaryAny = new CollabBatchRecord
+                {
+                    BatchId = "batch_any_tentative_pruned",
+                    CallerItemId = "parent-item",
+                    Title = "Any tentative pruned",
+                    JoinPolicy = CollabBatchJoinPolicy.Any,
+                    WakePolicy = CollabBatchWakePolicy.IdleOnly,
+                };
+                ledger.AddBatch(ordinaryAny);
+                var anyPruned = NewMember("task-any-pruned", "worker-x");
+                anyPruned.TentativeReported = true;
+                ledger.Add(NewTask(anyPruned.TaskId, ordinaryAny.CallerItemId, anyPruned.SessionId));
+                Assert.True(ledger.AddBatchMember(ordinaryAny, anyPruned));
+                ledger.SealBatch(ordinaryAny, 1);
+                Assert.True(ledger.RemoveTask(anyPruned.TaskId));
+
+                Assert.True(ledger.Flush());
+            }
+
+            using var restored = new CollabLedger(store);
+            restored.Restore();
+
+            var mSaved = restored.FindBatch("batch_no_false_count")!;
+            var stillRunning = NewMember("task-m-running", "worker-3");
+            var runningTask = NewTask(stillRunning.TaskId, mSaved.CallerItemId, stillRunning.SessionId);
+            restored.Add(runningTask);
+            Assert.True(restored.AddBatchMember(mSaved, stillRunning));
+            Assert.True(restored.MilestoneCriterionReachable(mSaved));
+            restored.SealBatch(mSaved, 3);
+
+            var mEval = restored.EvaluateBatch(mSaved);
+            Assert.False(mEval.ShouldTrigger);
+            Assert.Equal(3, mEval.Expected);
+            Assert.Equal(0, mEval.Reported);
+            Assert.Equal(1, mEval.Tentative);
+            Assert.Equal(1, mEval.Settled);
+            Assert.Equal(1, mEval.Failed);
+            Assert.Equal(1, mEval.Running);
+            Assert.Equal(1, mEval.Reached);
+
+            var allSaved = restored.FindBatch("batch_all_retention")!;
+            var allB = NewMember("task-all-b", "worker-b");
+            var allBTask = NewTask(allB.TaskId, allSaved.CallerItemId, allB.SessionId);
+            restored.Add(allBTask);
+            Assert.True(restored.AddBatchMember(allSaved, allB));
+            restored.SealBatch(allSaved, 2);
+
+            var allEval = restored.EvaluateBatch(allSaved);
+            Assert.False(allEval.ShouldTrigger);
+            Assert.Equal(2, allEval.Expected);
+            Assert.Equal(1, allEval.Reported);
+            Assert.Equal(1, allEval.Failed);
+            Assert.Equal(1, allEval.Running);
+            Assert.Equal(1, allEval.Reached);
+            restored.SetTaskStatus(allBTask, CollabTaskStatus.Completed, "Done");
+            var allDone = restored.EvaluateBatch(allSaved);
+            Assert.True(allDone.ShouldTrigger);
+            Assert.Equal("all_members_settled", allDone.Reason);
+
+            var anySaved = restored.FindBatch("batch_any_tentative_pruned")!;
+            var anyEval = restored.EvaluateBatch(anySaved);
+            Assert.False(anyEval.ShouldTrigger);
+            Assert.Equal(0, anyEval.Reported);
+            Assert.Equal(1, anyEval.Tentative);
+            Assert.Equal(0, anyEval.Reached);
+        }
+
+        // 3) Exact ratio boundary 0.28 of 25 (= 7) with 6 retained explicit reports whose tasks were pruned.
+        using (var paths = NewPaths())
+        {
+            var store = new CollabStateStore(paths);
+            using (var ledger = new CollabLedger(store))
+            {
+                var boundary = new CollabBatchRecord
+                {
+                    BatchId = "batch_ratio_boundary_25",
+                    CallerItemId = "parent-item",
+                    Title = "Exact 7 of 25 retention",
+                    JoinPolicy = CollabBatchJoinPolicy.Milestone,
+                    WakePolicy = CollabBatchWakePolicy.IdleOnly,
+                    MilestoneRatio = 0.28,
+                };
+                ledger.AddBatch(boundary);
+                for (var i = 1; i <= 6; i++)
+                {
+                    var member = NewMember($"task-b-{i}", $"worker-{i}");
+                    member.Reported = true;
+                    member.ReportStatus = "agreed";
+                    Assert.True(ledger.AddBatchMember(boundary, member));
+                }
+                Assert.True(ledger.Flush());
+            }
+
+            using var restored = new CollabLedger(store);
+            restored.Restore();
+            var saved = Assert.Single(restored.Batches.Values);
+            for (var i = 7; i <= 25; i++)
+            {
+                var member = NewMember($"task-b-{i}", $"worker-{i}");
+                restored.Add(NewTask(member.TaskId, saved.CallerItemId, member.SessionId));
+                Assert.True(restored.AddBatchMember(saved, member));
+            }
+            Assert.True(restored.MilestoneCriterionReachable(saved));
+            restored.SealBatch(saved, 25);
+
+            var sixReached = restored.EvaluateBatch(saved);
+            Assert.False(sixReached.ShouldTrigger);
+            Assert.Equal(25, sixReached.Expected);
+            Assert.Equal(6, sixReached.Reported);
+            Assert.Equal(6, sixReached.Reached);
+
+            var seventh = Assert.Single(saved.Members, m => m.TaskId == "task-b-7");
+            seventh.Reported = true;
+            seventh.ReportStatus = "agreed";
+
+            var sevenReached = restored.EvaluateBatch(saved);
+            Assert.True(sevenReached.ShouldTrigger);
+            Assert.Equal("milestone_ratio", sevenReached.Reason);
+            Assert.Equal(25, sevenReached.Expected);
+            Assert.Equal(7, sevenReached.Reported);
+            Assert.Equal(7, sevenReached.Reached);
+        }
+    }
+
     private static string SupportedDocumentWithBatches(string batches) => $$"""
         {
           "version": 2,
