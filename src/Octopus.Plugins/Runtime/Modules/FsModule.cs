@@ -246,10 +246,14 @@ public sealed class FsModule : IPluginApiModule
             }
             var root = Read(call, "root", isDirectory: true);
             var glob = call.RequiredString("glob");
+            // modifiedAfter (Unix ms): leave out files not modified since, so a plugin polling a large tree for changes
+            // gets back only what changed. Directories are still walked; it only trims the answer.
+            var modifiedAfter = call.Long("modifiedAfter");
             var listing = _files.StatMany(root, glob, descend: d => Decide(call, d, FileAccessKind.Read, isDirectory: true).Allowed, ct);
             var entries = new JsonArray();
             foreach (var entry in listing.Entries)
             {
+                if (modifiedAfter is { } after && !entry.IsDirectory && entry.Modified.ToUnixTimeMilliseconds() < after) continue;
                 if (Decide(call, entry.Path, FileAccessKind.Read, entry.IsDirectory).Allowed) entries.Add((JsonNode)Stat(entry));
             }
             return PluginReply.Of(new JsonObject { ["entries"] = entries, ["truncated"] = listing.Truncated });

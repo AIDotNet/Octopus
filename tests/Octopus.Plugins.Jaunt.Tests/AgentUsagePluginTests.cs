@@ -999,6 +999,142 @@ public sealed class AgentUsagePluginTests
     private static async Task<JsonNode> ScanProjectHistoryAsync(PluginManager manager) =>
         (await manager.ExecuteCommandAsync("octopus.agent-usage.refresh", cancellationToken: TestContext.Current.CancellationToken))!;
 
+    [Fact]
+    public async Task History_Store_MigratesTheLegacySnapshot_KeepsDailySegments_AndRewritesOnlyWhatChanged()
+    {
+        var home = Directory.CreateTempSubdirectory("octopus-usage-home-").FullName;
+        try
+        {
+            var now = DateTimeOffset.Now;
+            var today = now.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            var yesterday = now.AddDays(-1).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+
+            // Today: one reply whose prompt (10000 input + 250000 cache read) passes the 200K context tier.
+            var claudeLog = Path.Combine(home, ".claude", "projects", "repo-app", "sess-1.jsonl");
+            Directory.CreateDirectory(Path.GetDirectoryName(claudeLog)!);
+            File.WriteAllLines(claudeLog, [
+                $$$$"""{"type":"assistant","timestamp":"{{{{now.ToUniversalTime():O}}}}","requestId":"r1","cwd":"/repo/app","message":{"model":"claude-sonnet-9","usage":{"input_tokens":10000,"output_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":250000}}}""",
+            ]);
+
+            const string priceJson = """
+                {
+                  "anthropic": { "models": { "claude-sonnet-9": { "cost": { "input": 3, "output": 15, "cache_read": 0.3, "cache_write": 3.75,
+                    "tiers": [{ "input": 6, "output": 22.5, "cache_read": 0.6, "cache_write": 7.5, "tier": { "type": "context", "size": 200000 } }] } } } }
+                }
+                """;
+
+            await using var harness = new Harness
+            {
+                PriceCatalog = _ => Task.FromResult<Stream>(new MemoryStream(Encoding.UTF8.GetBytes(priceJson))),
+            };
+
+            // Yesterday, as a version 2 snapshot stored it: per-prompt-size buckets, one of them (250K) past the tier,
+            // estimated at an older price ($1.00).
+            var store = harness.Paths.FilesDirectoryOf(Id);
+            Directory.CreateDirectory(store);
+            var legacy = Path.Combine(store, "usage-snapshot.json");
+            File.WriteAllText(legacy, $$"""
+                {
+                  "version": 2, "skipped": 0,
+                  "snapshotMeta": { "source": "builtin", "count": 1, "estimatedAt": 1, "mixed": false },
+                  "files": [],
+                  "totals": [["{{yesterday}}|/repo/old|claude|claude-sonnet-9", {
+                    "requests": 2, "input": 300000, "output": 1000, "cache": 0, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0,
+                    "total": 301000, "cost": 1.0, "unpriced": 0, "directCost": 0,
+                    "nonDirect": { "input": 300000, "output": 1000, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0 },
+                    "buckets": [[0, { "input": 50000, "output": 500, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0 }],
+                                [250000, { "input": 250000, "output": 500, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0 }]],
+                    "snapshotPrice": { "input": 1, "output": 5, "cacheRead": 0.1, "cacheWrite": 1.25 },
+                    "priceSource": "builtin", "estimatedAt": 1 }]]
+                }
+                """);
+
+            CopyDirectory(PackageSource(), Path.Combine(harness.BuiltinRoot, Id));
+            var pluginCatalog = new PluginCatalog(harness.Paths, harness.State, PluginHostInfo.Current(new SemanticVersion(1, 0, 0)),
+                new PluginCatalogOptions { BuiltinRoots = [harness.BuiltinRoot] });
+            var agentCatalog = new AgentCatalog(harness);
+            harness.ExtraModules.Add(new FakeAgents(includeFsScopes: false));
+            harness.ExtraModules.Add(new FsModule(
+                new FileAccessService(), new PluginAccessPolicy(), new NoTrashService(), harness.Paths, harness,
+                new EmptyProjectContext(), agentCatalog, pluginCatalog, home: new UserHome(home)));
+
+            var manager = await harness.StartAsync();
+            await manager.FireAsync("onAgentInstalled:claude");
+            await Harness.WaitUntil(() => manager.Find(Id)?.State is PluginHostState.Running or PluginHostState.Failed);
+            var plugin = manager.Find(Id)!;
+            Assert.True(plugin.State == PluginHostState.Running, plugin.LastError);
+
+            const string instanceId = "tab:history";
+            var context = new JsonObject { ["instanceId"] = instanceId, ["visible"] = true };
+            var opened = JsonNode.Parse(await plugin.InvokeAsync("view.open", ["view", "octopus.agent-usage.history", context], TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken))!;
+            JsonNode? LatestTree()
+            {
+                var update = harness.Captured.Notifications.LastOrDefault(n =>
+                    n.Plugin == Id && n.Method == "view.update" && n.Args?["instanceId"]?.GetValue<string>() == instanceId);
+                return update.Args?["tree"] ?? opened["tree"];
+            }
+
+            var usageDir = Path.Combine(store, "usage");
+            string[] Segments() => Directory.Exists(usageDir)
+                ? [.. Directory.GetFiles(usageDir, "????-??-??.*.json").Select(Path.GetFileName).Order(StringComparer.Ordinal)!]
+                : [];
+            JsonArray? rowCells = null;
+            JsonNode? rescan = null;
+            await Harness.WaitUntil(() =>
+            {
+                var tree = LatestTree();
+                rescan = FindButtonByIcon(tree, "lucide:refresh-cw");
+                var row = Find(tree, "Table")?["p"]?["rows"]?.AsArray().FirstOrDefault(r => r?["id"]?.GetValue<string>() == "claude|claude-sonnet-9");
+                rowCells = row?["cells"]?.AsArray();
+                return rescan?["p"]?["loading"]?.GetValue<bool>() == false && rowCells is { Count: >= 10 } && Segments().Length == 2;
+            }, 15_000, () => $"segments: {string.Join(", ", Segments())}; cells: {rowCells?.ToJsonString()}");
+
+            // Snapshot cost: yesterday's preserved $1.00 + today's reply at the tier rate
+            // (10000*6 + 1000*22.5 + 250000*0.6)/1e6 = $0.2325.
+            Assert.Equal(1.23, rowCells![2]!.GetValue<double>());
+            Assert.Equal(1.90, rowCells[8]!.GetValue<double>());
+            // At current prices the migrated buckets keep their split: (50000*3 + 500*15)/1e6 = $0.1575 below the tier and
+            // (250000*6 + 500*22.5)/1e6 = $1.51125 past it; with today's $0.2325 that is $1.90125.
+
+            // The single-file store is gone; one segment per day and a manifest replace it.
+            Assert.False(File.Exists(legacy));
+            Assert.True(File.Exists(Path.Combine(usageDir, "manifest.json")));
+            var first = Segments();
+            Assert.Contains(first, n => n.StartsWith(yesterday + ".", StringComparison.Ordinal));
+            Assert.Contains(first, n => n.StartsWith(today + ".", StringComparison.Ordinal));
+            var yesterdaySegment = first.Single(n => n.StartsWith(yesterday + ".", StringComparison.Ordinal));
+            var yesterdayText = File.ReadAllText(Path.Combine(usageDir, yesterdaySegment));
+            Assert.DoesNotContain("buckets", yesterdayText, StringComparison.Ordinal);
+
+            async Task Rescan()
+            {
+                var onClick = rescan!["p"]!["onClick"]!["$h"]!.GetValue<string>();
+                await plugin.InvokeAsync("view.event", [instanceId, onClick, new JsonArray()], TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken);
+            }
+
+            // Nothing changed: no segment is written again.
+            await Rescan();
+            Assert.Equal(first, Segments());
+
+            // A new reply today rewrites today's segment only.
+            File.AppendAllLines(claudeLog, [
+                $$$$"""{"type":"assistant","timestamp":"{{{{now.ToUniversalTime():O}}}}","requestId":"r2","cwd":"/repo/app","message":{"model":"claude-sonnet-9","usage":{"input_tokens":1000,"output_tokens":100,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}""",
+            ]);
+            await Rescan();
+            var second = Segments();
+            Assert.Contains(yesterdaySegment, second);
+            Assert.Equal(yesterdayText, File.ReadAllText(Path.Combine(usageDir, yesterdaySegment)));
+            Assert.DoesNotContain(first.Single(n => n.StartsWith(today + ".", StringComparison.Ordinal)), second);
+            Assert.Equal(2, second.Length);
+
+            await plugin.InvokeAsync("view.close", [instanceId], TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            try { Directory.Delete(home, true); } catch (IOException) { }
+        }
+    }
+
     private static JsonNode? FindButtonByIcon(JsonNode? node, string icon)
     {
         if (node is not JsonObject obj) return null;

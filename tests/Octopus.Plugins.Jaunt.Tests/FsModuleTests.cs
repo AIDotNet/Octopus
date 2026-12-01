@@ -52,6 +52,40 @@ public sealed class FsModuleTests : IAsyncDisposable
         """;
 
     [Fact]
+    public async Task StatMany_ModifiedAfter_ListsOnlyFilesModifiedSince()
+    {
+        var plugin = await StartAsync("""
+            import { commands, fs, path } from 'octopus';
+            export function activate(ctx) {
+              const root = path.join(ctx.dataPath, 'logs');
+              ctx.subscriptions.push(commands.register('test.fs.run', async () => {
+                await fs.createDirectory(path.join(root, 'nested'));
+                await fs.writeText(path.join(root, 'old.jsonl'), '{}');
+                await fs.writeText(path.join(root, 'nested', 'new.jsonl'), '{}');
+                return { root };
+              }));
+              ctx.subscriptions.push(commands.register('test.fs.list', async since => {
+                const names = async target => (await fs.statMany(target)).entries.map(e => e.name).sort();
+                return {
+                  all: await names({ root, glob: '**/*.jsonl' }),
+                  recent: await names({ root, glob: '**/*.jsonl', modifiedAfter: since }),
+                };
+              }));
+            }
+            """, """
+            "contributes": { "commands": [ { "id": "test.fs.run", "title": "Run" }, { "id": "test.fs.list", "title": "List" } ] }
+            """);
+        var root = (await CallAsync(plugin, "test.fs.run"))!["root"]!.GetValue<string>();
+        File.SetLastWriteTimeUtc(Path.Combine(root, "old.jsonl"), DateTime.UtcNow.AddDays(-3));
+        var since = DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeMilliseconds();
+
+        var result = JsonNode.Parse(await plugin.InvokeAsync("command:test.fs.list", [since], TimeSpan.FromSeconds(10), cancellationToken: TestContext.Current.CancellationToken))!;
+        Assert.Equal(["new.jsonl", "old.jsonl"], result["all"]!.AsArray().Select(n => n!.GetValue<string>()));
+        // Directories are still walked (new.jsonl is nested); only the file not modified since is left out.
+        Assert.Equal(["new.jsonl"], result["recent"]!.AsArray().Select(n => n!.GetValue<string>()));
+    }
+
+    [Fact]
     public async Task OwnDataDirectory_IsReadableAndWritable_WithoutAnyPermission()
     {
         var plugin = await StartAsync("""
