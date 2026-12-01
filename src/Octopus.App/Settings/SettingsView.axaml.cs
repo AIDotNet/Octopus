@@ -37,6 +37,18 @@ public partial class SettingsView : UserControl
     /// <summary>Key of the section to show first: <c>agents</c>, <c>general</c>, <c>terminal</c>, <c>appearance</c>, <c>shortcuts</c>.</summary>
     public string? InitialSection { get; set; }
 
+    /// <summary>Switches the already-open settings view to <paramref name="section"/>.</summary>
+    public void ShowSection(string? section)
+    {
+        InitialSection = section;
+        if (DataContext is SettingsViewModel viewModel)
+        {
+            viewModel.Show(section);
+            Nav.SelectedKey = viewModel.SelectedKey;
+            ScrollToTop();
+        }
+    }
+
     /// <summary>Raised by "Back to app" and by Escape.</summary>
     public event EventHandler? CloseRequested;
 

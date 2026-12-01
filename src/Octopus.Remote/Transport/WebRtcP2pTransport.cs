@@ -391,7 +391,8 @@ public sealed class WebRtcP2pTransport : IMessageTransport
     private readonly byte[] _recvKey;
     private readonly Channel<byte[]> _readyMessages = Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions { SingleReader = true });
     private readonly SemaphoreSlim _sendGate = new(1, 1);
-    private readonly object _stateLock = new();
+    private readonly SemaphoreSlim _inflightWake = new(0, 1);
+    private readonly Lock _stateLock = new();
     private readonly SortedDictionary<uint, SentPacket> _inflight = new();
     private readonly SortedDictionary<uint, ReceivedFragment> _outOfOrder = new();
     private readonly Dictionary<ushort, MessageReassembler> _reassemblers = new();
@@ -573,10 +574,15 @@ public sealed class WebRtcP2pTransport : IMessageTransport
                         if (_disposed != 0) throw new IOException("The P2P transport is closed.");
                         if (_inflight.Count < WindowSizePackets)
                         {
+                            var wasEmpty = _inflight.Count == 0;
                             var seq = _nextSendSeq++;
                             var datagram = BuildDataDatagram(msgId, fragIndex, fragCount, seq, slice.Span);
                             packet = new SentPacket(seq, datagram);
                             _inflight[seq] = packet;
+                            if (wasEmpty && _inflightWake.CurrentCount == 0)
+                            {
+                                _inflightWake.Release();
+                            }
                             break;
                         }
                         _windowSignal ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -839,20 +845,43 @@ public sealed class WebRtcP2pTransport : IMessageTransport
 
     private async Task RetransmitAndKeepAliveLoopAsync()
     {
+        const long keepAliveIntervalMs = 10_000;
         var lastKeepAlive = Environment.TickCount64;
         var keepAlivePacket = BuildControlPacket(IceP2pEndpoint.KindKeepAlive);
         while (!_stop.IsCancellationRequested)
         {
+            var now = Environment.TickCount64;
+            int waitMs;
+            lock (_stateLock)
+            {
+                if (_inflight.Count == 0)
+                {
+                    waitMs = (int)Math.Clamp(keepAliveIntervalMs - (now - lastKeepAlive), 50, keepAliveIntervalMs);
+                }
+                else
+                {
+                    var minWait = (long)_rtoMs;
+                    foreach (var (_, packet) in _inflight)
+                    {
+                        var remaining = _rtoMs - (now - packet.SentAtMs);
+                        if (remaining < minWait) minWait = remaining;
+                        if (minWait <= 10) break;
+                    }
+                    waitMs = (int)Math.Clamp(minWait, 10, 50);
+                }
+            }
+
             try
             {
-                await Task.Delay(20, _stop.Token).ConfigureAwait(false);
+                // Sleeps up to 10 s with zero idle wakeups when _inflight is empty, waking immediately on SendAsync.
+                await _inflightWake.WaitAsync(waitMs, _stop.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 return;
             }
 
-            var now = Environment.TickCount64;
+            now = Environment.TickCount64;
             List<byte[]>? expired = null;
             lock (_stateLock)
             {
@@ -872,7 +901,7 @@ public sealed class WebRtcP2pTransport : IMessageTransport
                 foreach (var dgram in expired) await SendDatagramAsync(dgram, CancellationToken.None).ConfigureAwait(false);
                 lastKeepAlive = now;
             }
-            else if (now - lastKeepAlive >= 10_000)
+            else if (now - lastKeepAlive >= keepAliveIntervalMs)
             {
                 await SendDatagramAsync(keepAlivePacket, CancellationToken.None).ConfigureAwait(false);
                 lastKeepAlive = now;
@@ -910,5 +939,6 @@ public sealed class WebRtcP2pTransport : IMessageTransport
         try { await Task.WhenAll(_receiveLoop, _timerLoop).ConfigureAwait(false); } catch { }
         _readyMessages.Writer.TryComplete();
         _stop.Dispose();
+        _inflightWake.Dispose();
     }
 }

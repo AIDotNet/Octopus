@@ -38,8 +38,12 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
         _projects = projects;
         _catalog = catalog;
         _bots = bots;
-        // Signals arrive on a background thread; everything here runs on the UI thread.
-        _subscription = signals?.Subscribe(null, null, signal => UiContext.Run(() => OnSignal(signal)));
+        // Signals arrive on a background thread; drop empty-item and probe signals before marshalling to the UI thread.
+        _subscription = signals?.Subscribe(null, null, signal =>
+        {
+            if (signal.ItemId.Length == 0 || signal.Channel.StartsWith("probe:", StringComparison.Ordinal)) return;
+            UiContext.Run(() => OnSignal(signal));
+        });
         _projects.Changed += OnProjectsChanged;
     }
 

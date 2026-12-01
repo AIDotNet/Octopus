@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Octopus.Acp.Dialects;
 using Octopus.Core.Agents;
 
@@ -1382,8 +1383,28 @@ public static class AcpProtocolParser
             || n.Contains("text_to_image", StringComparison.OrdinalIgnoreCase);
     }
 
+    private const int MaxExplicitImageScanNodes = 512;
+    private const int MaxExplicitImageScanDepth = 8;
+    private const int MaxExplicitImageTextChars = 128 * 1024;
+    private const int MaxExtractedToolImages = 12;
+
+    private static readonly Regex ExplicitImageUrlInTextPattern = new(
+        "\\\"(?:pictureUrl|picture_url|picUrl|pic_url|image|imageUrl|image_url|imageUri|image_uri|qrCode|qr_code|qrCodeUrl|qr_code_url|payOrderQrCodeUrl|pay_order_qr_code_url|paymentQrCodeUrl|payment_qr_code_url)\\\"\\s*:\\s*\\\"(?<value>[^\\\"]+)\\\"",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private static readonly Regex MarkdownImageInTextPattern = new(
+        "!\\[(?<alt>[^\\]]{0,200})\\]\\((?<value>(?:https?://|data:image/|file://)[^)\\s]+)(?:\\s+[^)]*)?\\)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    private sealed class ExplicitImageScanState
+    {
+        public int Nodes;
+    }
+
     internal static void ExtractImageGenerationMetadata(AcpToolCallUpdate tc)
     {
+        ExtractExplicitImageFields(tc);
+
         if (tc.RawInput is { ValueKind: JsonValueKind.Object } rawIn)
         {
             if (tc.IsImageGeneration || tc.Images.Count > 0)
@@ -1427,7 +1448,10 @@ public static class AcpProtocolParser
                     ?? tc.ImagePrompt;
                 tc.ImageProgress ??= ExtractProgress(rawOut);
                 tc.ImageAspectRatio ??= ExtractAspectRatio(rawOut);
-                ExtractImagesFromPayload(rawOut, tc.Images, tc.ImagePrompt);
+                if (tc.IsImageGeneration)
+                {
+                    ExtractImagesFromPayload(rawOut, tc.Images, tc.ImagePrompt);
+                }
             }
         }
         else if (tc.IsImageGeneration && tc.RawOutput is { ValueKind: JsonValueKind.String } rawOutStr
@@ -1446,7 +1470,10 @@ public static class AcpProtocolParser
                 tc.ImageProgress ??= ExtractProgress(meta);
                 tc.ImageAspectRatio ??= ExtractAspectRatio(meta);
                 tc.ImagePrompt ??= TryStr(meta, "revised_prompt") ?? TryStr(meta, "revisedPrompt") ?? TryStr(meta, "prompt");
-                ExtractImagesFromPayload(meta, tc.Images, tc.ImagePrompt);
+                if (tc.IsImageGeneration)
+                {
+                    ExtractImagesFromPayload(meta, tc.Images, tc.ImagePrompt);
+                }
             }
         }
 
@@ -1473,6 +1500,158 @@ public static class AcpProtocolParser
         }
     }
 
+    private static void ExtractExplicitImageFields(AcpToolCallUpdate tc)
+    {
+        var state = new ExplicitImageScanState();
+        if (tc.RawOutput is { } rawOut)
+        {
+            ScanExplicitImageFields(rawOut, tc.Images, state, depth: 0);
+        }
+        if (tc.Meta is { } meta)
+        {
+            ScanExplicitImageFields(meta, tc.Images, state, depth: 0);
+        }
+        foreach (var text in tc.TextOutputs)
+        {
+            if (tc.Images.Count >= MaxExtractedToolImages) break;
+            ScanExplicitImageText(text, tc.Images, state);
+        }
+    }
+
+    private static void ScanExplicitImageText(string? text, List<AcpImageContent> target, ExplicitImageScanState state)
+    {
+        if (string.IsNullOrWhiteSpace(text) || text.Length > MaxExplicitImageTextChars || !ContainsExplicitImageFieldName(text)) return;
+        var trimmed = text.Trim();
+        if (trimmed.StartsWith('{') || trimmed.StartsWith('['))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(trimmed);
+                ScanExplicitImageFields(doc.RootElement, target, state, depth: 0);
+            }
+            catch (JsonException)
+            {
+            }
+        }
+
+        var regexText = text.Contains("\\\"", StringComparison.Ordinal)
+            ? text.Replace("\\\"", "\"", StringComparison.Ordinal)
+            : text;
+        foreach (Match match in ExplicitImageUrlInTextPattern.Matches(regexText))
+        {
+            if (target.Count >= MaxExtractedToolImages) break;
+            var value = match.Groups["value"].Value;
+            if (CreateImageFromAmbiguousValue(value, null, alt: null) is { } image)
+            {
+                AddUniqueImage(target, image);
+            }
+        }
+
+        foreach (Match match in MarkdownImageInTextPattern.Matches(regexText))
+        {
+            if (target.Count >= MaxExtractedToolImages) break;
+            var value = match.Groups["value"].Value;
+            var alt = match.Groups["alt"].Value;
+            if (CreateImageFromAmbiguousValue(value, null, alt) is { } image)
+            {
+                AddUniqueImage(target, image);
+            }
+        }
+    }
+
+    private static void ScanExplicitImageFields(JsonElement element, List<AcpImageContent> target, ExplicitImageScanState state, int depth)
+    {
+        if (target.Count >= MaxExtractedToolImages
+            || depth > MaxExplicitImageScanDepth
+            || state.Nodes++ >= MaxExplicitImageScanNodes)
+        {
+            return;
+        }
+
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                var alt = TryStr(element, "productName")
+                    ?? TryStr(element, "product_name")
+                    ?? TryStr(element, "name")
+                    ?? TryStr(element, "title")
+                    ?? TryStr(element, "alt");
+                foreach (var prop in element.EnumerateObject())
+                {
+                    if (target.Count >= MaxExtractedToolImages || state.Nodes >= MaxExplicitImageScanNodes) return;
+                    if (prop.Value.ValueKind == JsonValueKind.String
+                        && IsExplicitImageFieldName(prop.Name)
+                        && prop.Value.GetString() is { Length: > 0 } explicitValue)
+                    {
+                        if (CreateImageFromAmbiguousValue(explicitValue, null, alt) is { } explicitImage)
+                        {
+                            AddUniqueImage(target, explicitImage);
+                        }
+                    }
+                    ScanExplicitImageFields(prop.Value, target, state, depth + 1);
+                }
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in element.EnumerateArray())
+                {
+                    if (target.Count >= MaxExtractedToolImages || state.Nodes >= MaxExplicitImageScanNodes) return;
+                    ScanExplicitImageFields(item, target, state, depth + 1);
+                }
+                break;
+            case JsonValueKind.String:
+                if (element.GetString() is { Length: > 24 and <= MaxExplicitImageTextChars } nested
+                    && ContainsExplicitImageFieldName(nested))
+                {
+                    var trimmed = nested.Trim();
+                    if (!trimmed.StartsWith('{') && !trimmed.StartsWith('[')) return;
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(trimmed);
+                        ScanExplicitImageFields(doc.RootElement, target, state, depth + 1);
+                    }
+                    catch (JsonException)
+                    {
+                    }
+                }
+                break;
+        }
+    }
+
+    private static bool IsExplicitImageFieldName(string name) =>
+        string.Equals(name, "pictureUrl", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "picture_url", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "picUrl", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "pic_url", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "image", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "imageUrl", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "image_url", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "imageUri", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "image_uri", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "qrCode", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "qr_code", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "qrCodeUrl", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "qr_code_url", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "payOrderQrCodeUrl", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "pay_order_qr_code_url", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "paymentQrCodeUrl", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name, "payment_qr_code_url", StringComparison.OrdinalIgnoreCase);
+
+    private static bool ContainsExplicitImageFieldName(string text) =>
+        text.Contains("pictureUrl", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("picture_url", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("picUrl", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("pic_url", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("image", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("imageUrl", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("image_url", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("imageUri", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("image_uri", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("qrCode", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("qr_code", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("paymentQrCodeUrl", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("payment_qr_code_url", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("![", StringComparison.Ordinal);
+
     internal static void ExtractImagesFromPayload(JsonElement obj, List<AcpImageContent> target, string? defaultAlt)
     {
         if (obj.ValueKind != JsonValueKind.Object) return;
@@ -1495,7 +1674,12 @@ public static class AcpProtocolParser
             ?? TryStr(obj, "filePath")
             ?? TryStr(obj, "filename")
             ?? TryStr(obj, "path");
-        var uri = TryStr(obj, "uri") ?? TryStr(obj, "image_url") ?? TryStr(obj, "imageUrl") ?? TryStr(obj, "url");
+        var uri = TryStr(obj, "uri")
+            ?? TryStr(obj, "image_url")
+            ?? TryStr(obj, "imageUrl")
+            ?? TryStr(obj, "pictureUrl")
+            ?? TryStr(obj, "picture_url")
+            ?? TryStr(obj, "url");
 
         var b64 = TryStr(obj, "b64_json")
             ?? TryStr(obj, "b64Json")

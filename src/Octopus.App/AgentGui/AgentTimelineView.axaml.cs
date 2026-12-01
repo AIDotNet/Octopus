@@ -551,33 +551,67 @@ public partial class AgentTimelineView : UserControl
 
     private void ReconcileVisibleItems(List<object> desired)
     {
-        var shared = Math.Min(_visibleItems.Count, desired.Count);
-        for (var i = 0; i < shared; i++)
+        // Match unchanged prefix and suffix first so collapsing an older turn (2 items -> 1 item) or expanding one
+        // removes/inserts only the affected turn without shifting and tearing down all recent expanded turns' visuals
+        // and re-parsing their Markdown blocks.
+        var oldCount = _visibleItems.Count;
+        var newCount = desired.Count;
+
+        var prefix = 0;
+        var minCount = Math.Min(oldCount, newCount);
+        while (prefix < minCount && AreVisibleItemsEquivalent(_visibleItems[prefix], desired[prefix]))
         {
-            var cur = _visibleItems[i];
-            var next = desired[i];
-            if (ReferenceEquals(cur, next)) continue;
-            if (cur is CollapsedTurnItem c1 && next is CollapsedTurnItem c2
-                && c1.TurnIndex == c2.TurnIndex
-                && ReferenceEquals(c1.UserTurn, c2.UserTurn)
-                && ReferenceEquals(c1.AssistantTurn, c2.AssistantTurn)
-                && c1.ToolCallCount == c2.ToolCallCount
-                && c1.DurationText == c2.DurationText
-                && c1.StatusLabel == c2.StatusLabel
-                && c1.PromptSnippet == c2.PromptSnippet)
+            prefix++;
+        }
+
+        var oldEnd = oldCount;
+        var newEnd = newCount;
+        while (oldEnd > prefix && newEnd > prefix && AreVisibleItemsEquivalent(_visibleItems[oldEnd - 1], desired[newEnd - 1]))
+        {
+            oldEnd--;
+            newEnd--;
+        }
+
+        // Reconcile only the changed middle slice [prefix..oldEnd) -> [prefix..newEnd).
+        var oldMid = oldEnd - prefix;
+        var newMid = newEnd - prefix;
+        var overlap = Math.Min(oldMid, newMid);
+        for (var i = 0; i < overlap; i++)
+        {
+            var idx = prefix + i;
+            if (!AreVisibleItemsEquivalent(_visibleItems[idx], desired[idx]))
             {
-                continue;
+                _visibleItems[idx] = desired[idx];
             }
-            _visibleItems[i] = next;
         }
-        while (_visibleItems.Count > desired.Count)
+        if (oldMid > newMid)
         {
-            _visibleItems.RemoveAt(_visibleItems.Count - 1);
+            for (var i = oldMid - 1; i >= newMid; i--)
+            {
+                _visibleItems.RemoveAt(prefix + i);
+            }
         }
-        for (var i = shared; i < desired.Count; i++)
+        else if (newMid > oldMid)
         {
-            _visibleItems.Add(desired[i]);
+            for (var i = oldMid; i < newMid; i++)
+            {
+                _visibleItems.Insert(prefix + i, desired[prefix + i]);
+            }
         }
+    }
+
+    private static bool AreVisibleItemsEquivalent(object cur, object next)
+    {
+        if (ReferenceEquals(cur, next)) return true;
+        return cur is CollapsedTurnItem c1
+            && next is CollapsedTurnItem c2
+            && c1.TurnIndex == c2.TurnIndex
+            && ReferenceEquals(c1.UserTurn, c2.UserTurn)
+            && ReferenceEquals(c1.AssistantTurn, c2.AssistantTurn)
+            && c1.ToolCallCount == c2.ToolCallCount
+            && c1.DurationText == c2.DurationText
+            && c1.StatusLabel == c2.StatusLabel
+            && c1.PromptSnippet == c2.PromptSnippet;
     }
 
     private void UpdateTurnStats(int totalTurns, int collapsedTurns, int expandedTurns, int rawCount)

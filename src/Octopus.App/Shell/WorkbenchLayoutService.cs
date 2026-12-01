@@ -42,7 +42,6 @@ public sealed class WorkbenchLayoutService
     public const string StatusItemProject = "builtin:project";
     public const string StatusItemMarketplace = "builtin:marketplace";
     public const string StatusItemReady = "builtin:ready";
-    public const string StatusItemRightPanel = "builtin:rightPanel";
     public const string StatusItemSettings = "builtin:settings";
 
     private static readonly string[] BuiltinSectionIds = [SectionProjects, SectionRecent, SectionBots];

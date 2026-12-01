@@ -1,5 +1,11 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using Octopus.App.Appearance;
 using Octopus.App.Composition;
 using Octopus.App.Explorer.Subagent;
 using Octopus.App.Launcher;
@@ -10,6 +16,7 @@ using Octopus.App.Sidebar;
 using Octopus.App.Workspace;
 using Octopus.Plugins.Runtime;
 using TKCode.Arc;
+using TKCode.Arc.Motion;
 
 namespace Octopus.App.Shell;
 
@@ -20,6 +27,14 @@ public partial class ShellView : UserControl
     private PluginSidebarSurfaceHost? _pluginSidebarLayout;
     private readonly PanelSlide _left;
     private readonly PanelSlide _right;
+    private readonly DispatcherTimer _peekOpenTimer;
+    private readonly DispatcherTimer _peekCloseTimer;
+    private MotionValue<double>? _peekProgress;
+    private TranslateTransform? _peekTranslate;
+    private int _peekGeneration;
+    private bool _isPeeking;
+    private bool _pointerInPeekTrigger;
+    private bool _pointerInPeekCard;
     /// <summary>What the columns are heading for (the model's state as the view last applied it).</summary>
     private bool _leftCollapsed;
     private bool _rightOpen;
@@ -33,11 +48,31 @@ public partial class ShellView : UserControl
         _left.Arrived += OnLeftArrived;
         _right.Frame += OnRightFrame;
         _right.Arrived += OnRightArrived;
+        _peekOpenTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(120) };
+        _peekOpenTimer.Tick += (_, _) =>
+        {
+            _peekOpenTimer.Stop();
+            if (_pointerInPeekTrigger || _pointerInPeekCard) SetLeftPeekOpen(true);
+        };
+        _peekCloseTimer = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(240) };
+        _peekCloseTimer.Tick += (_, _) =>
+        {
+            _peekCloseTimer.Stop();
+            if (!_pointerInPeekTrigger && !_pointerInPeekCard && !IsLeftPeekPopoverOpen)
+            {
+                SetLeftPeekOpen(false);
+            }
+        };
         AddHandler(LauncherRequest.RequestedEvent, OnLauncherRequested);
         AddHandler(RunConfigsRequest.RequestedEvent, OnRunConfigsRequested);
         AddHandler(DeviceSwitcherRequest.RequestedEvent, OnDeviceSwitcherRequested);
         // A "+" in a tab strip names its group for the next new tab; the choice ends with the menu.
-        LauncherPopover.Closed += (_, _) => _model?.Workspace.SetNewTabGroup(null);
+        LauncherPopover.Closed += (_, _) =>
+        {
+            _model?.Workspace.SetNewTabGroup(null);
+            SchedulePeekCloseIfNeeded();
+        };
+        DevicePopover.Closed += (_, _) => SchedulePeekCloseIfNeeded();
         RunConfigsPopover.Closed += (_, _) =>
         {
             if (_model?.RunConfigs is { } rc) rc.IsActive = false;
@@ -49,6 +84,22 @@ public partial class ShellView : UserControl
         RightPanel.DiffRequested += (_, request) => _model?.OpenDiffFromPanel(request);
         QuickJumpModal.CloseRequested += (_, _) => _model?.Workspace.FocusActive();
         UpdateInsets();
+    }
+
+    private bool IsLeftPeekPopoverOpen => DevicePopover.IsOpen || LauncherPopover.IsOpen;
+
+    internal bool IsLeftPeekOpen => _isPeeking;
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        EndPeekImmediate();
+        if (_peekProgress is not null)
+        {
+            _peekProgress.Changed -= ApplyPeekFrame;
+            _peekProgress.Dispose();
+            _peekProgress = null;
+        }
     }
 
     protected override void OnDataContextChanged(EventArgs e)
@@ -65,6 +116,7 @@ public partial class ShellView : UserControl
             _model.DeviceSwitcher.CloseRequested -= OnDeviceSwitcherCloseRequested;
             _model.Account.MenuRequested -= OnAccountMenuRequested;
             _model.Account.MenuCloseRequested -= OnAccountMenuCloseRequested;
+            _model.Account.PropertyChanged -= OnAccountPropertyChanged;
             _model.PropertyChanged -= OnModelPropertyChanged;
             _model.Workspace.PropertyChanged -= OnWorkspacePropertyChanged;
         }
@@ -80,6 +132,7 @@ public partial class ShellView : UserControl
             _model.DeviceSwitcher.CloseRequested += OnDeviceSwitcherCloseRequested;
             _model.Account.MenuRequested += OnAccountMenuRequested;
             _model.Account.MenuCloseRequested += OnAccountMenuCloseRequested;
+            _model.Account.PropertyChanged += OnAccountPropertyChanged;
             _model.PropertyChanged += OnModelPropertyChanged;
             _model.Workspace.PropertyChanged += OnWorkspacePropertyChanged;
             // The saved state is shown as it is, without a slide.
@@ -101,7 +154,7 @@ public partial class ShellView : UserControl
     private void SyncActiveSidebars()
     {
         if (_model is null) return;
-        var leftVisible = !_leftCollapsed || _left.IsSliding;
+        var leftVisible = !_leftCollapsed || _left.IsSliding || _isPeeking;
         _model.Panel.IsActive = leftVisible && _model.ShowClassicProjectSidebar;
         if (_model.CodexSidebar is { } codex)
         {
@@ -166,6 +219,7 @@ public partial class ShellView : UserControl
     /// <summary>The model's sidebar state changed (or its width): slide when the state flipped, set the width otherwise.</summary>
     private void SyncLeft()
     {
+        EndPeekImmediate();
         var collapsed = _model!.IsSidebarCollapsed;
         var target = _model.LeftColumnWidth.Value;
         if (collapsed != _leftCollapsed)
@@ -216,8 +270,10 @@ public partial class ShellView : UserControl
         // The area keeps its open width, pinned to the clip's right edge: the sidebar slides off to the left.
         LeftArea.Width = _model!.EffectiveRailWidth + _model.PanelWidth;
         LeftArea.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right;
+        LeftClip.ClipToBounds = true;
         LeftClip.IsVisible = true;
         LeftSplitter.IsVisible = false;
+        LeftEdgePeekZone.IsVisible = false;
         // Keep CollapsedLead in layout while sliding so its measured width drives UpdateLeftInset(),
         // then OnLeftArrived hides it (IsVisible = false) when expanded or reveals it when collapsed.
         CollapsedLead.IsVisible = true;
@@ -235,16 +291,193 @@ public partial class ShellView : UserControl
     private void OnLeftArrived()
     {
         LeftArea.Width = double.NaN;
-        LeftArea.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
+        LeftArea.HorizontalAlignment = HorizontalAlignment.Stretch;
         var visible = !_leftCollapsed;
+        LeftClip.ClipToBounds = false;
         LeftClip.IsVisible = visible;
         LeftSplitter.IsVisible = visible;
+        LeftEdgePeekZone.IsVisible = !visible;
         CollapsedLead.IsVisible = !visible;
         CollapsedLead.Opacity = visible ? 0 : 1;
         CollapsedLead.IsHitTestVisible = !visible;
         SyncActiveSidebars();
         ThawWorkspace();
         UpdateInsets();
+    }
+
+    // ---- Left-edge floating peek overlay (zero workspace/PTY reflow while collapsed) --------------------------------
+
+    private void OnLeftEdgePeekEntered(object? sender, PointerEventArgs e)
+    {
+        if (!_leftCollapsed || _left.IsSliding) return;
+        _pointerInPeekTrigger = true;
+        _peekCloseTimer.Stop();
+        if (_isPeeking) return;
+        _peekOpenTimer.Interval = TimeSpan.FromMilliseconds(110);
+        _peekOpenTimer.Stop();
+        _peekOpenTimer.Start();
+    }
+
+    private void OnCollapsedExpandPointerEntered(object? sender, PointerEventArgs e)
+    {
+        if (!_leftCollapsed || _left.IsSliding) return;
+        _pointerInPeekTrigger = true;
+        _peekCloseTimer.Stop();
+        if (_isPeeking) return;
+        _peekOpenTimer.Interval = TimeSpan.FromMilliseconds(220);
+        _peekOpenTimer.Stop();
+        _peekOpenTimer.Start();
+    }
+
+    private void OnLeftEdgePeekExited(object? sender, PointerEventArgs e)
+    {
+        _pointerInPeekTrigger = false;
+        _peekOpenTimer.Stop();
+        SchedulePeekCloseIfNeeded();
+    }
+
+    private void OnLeftCardPointerEntered(object? sender, PointerEventArgs e)
+    {
+        if (!_isPeeking) return;
+        _pointerInPeekCard = true;
+        _peekCloseTimer.Stop();
+    }
+
+    private void OnLeftCardPointerExited(object? sender, PointerEventArgs e)
+    {
+        if (!_isPeeking) return;
+        _pointerInPeekCard = false;
+        SchedulePeekCloseIfNeeded();
+    }
+
+    private void SchedulePeekCloseIfNeeded()
+    {
+        if (!_isPeeking || _pointerInPeekTrigger || _pointerInPeekCard || IsLeftPeekPopoverOpen)
+        {
+            return;
+        }
+        _peekCloseTimer.Stop();
+        _peekCloseTimer.Start();
+    }
+
+    internal void SetLeftPeekOpen(bool open)
+    {
+        if (_model is null) return;
+        if (open)
+        {
+            if (!_leftCollapsed || _left.IsSliding) return;
+            _peekCloseTimer.Stop();
+            var wasPeeking = _isPeeking;
+            _isPeeking = true;
+
+            var cardWidth = Math.Max(220.0, _model.EffectiveRailWidth + _model.PanelWidth);
+            Grid.SetColumnSpan(LeftClip, 3);
+            LeftClip.ZIndex = 36;
+            LeftClip.HorizontalAlignment = HorizontalAlignment.Left;
+            LeftClip.Width = cardWidth;
+            LeftClip.Margin = new Thickness(8, ThemeService.CurrentMetrics.TopRowHeight + 6, 0, 8);
+            LeftClip.IsVisible = true;
+            LeftClip.IsHitTestVisible = true;
+            SidebarIsland.Classes.Set("peeking", true);
+            SyncActiveSidebars();
+
+            if (!wasPeeking)
+            {
+                AnimatePeekTo(1.0);
+            }
+        }
+        else
+        {
+            if (!_isPeeking) return;
+            _peekOpenTimer.Stop();
+            _peekCloseTimer.Stop();
+            AnimatePeekTo(0.0);
+        }
+    }
+
+    private async void AnimatePeekTo(double target)
+    {
+        var generation = ++_peekGeneration;
+        var level = ArcMotion.GetEffectiveLevel(this);
+        if (level != ArcMotionLevel.Full || !this.IsAttachedToVisualTree())
+        {
+            if (target <= 0.001)
+            {
+                EndPeekImmediate();
+            }
+            else
+            {
+                _peekTranslate = null;
+                LeftClip.RenderTransform = null;
+                LeftClip.Opacity = 1;
+            }
+            return;
+        }
+
+        if (_peekProgress is null)
+        {
+            _peekProgress = new MotionValue<double>(this, target > 0.5 ? 0.0 : 1.0, MotionVectors.Double);
+            _peekProgress.Changed += ApplyPeekFrame;
+        }
+
+        _peekTranslate ??= new TranslateTransform();
+        LeftClip.RenderTransform = _peekTranslate;
+        if (target > 0.5)
+        {
+            _peekProgress.Jump(0.0);
+            ApplyPeekFrame(0.0);
+        }
+
+        var arrived = await _peekProgress.AnimateTo(target, MotionSpec.Spring(ArcSpring.Settle));
+        if (!arrived || generation != _peekGeneration)
+        {
+            return;
+        }
+
+        if (target <= 0.001)
+        {
+            EndPeekImmediate();
+        }
+        else
+        {
+            LeftClip.RenderTransform = null;
+            LeftClip.Opacity = 1;
+        }
+    }
+
+    private void ApplyPeekFrame(double value)
+    {
+        var t = Math.Clamp(value, 0.0, 1.0);
+        _peekTranslate?.X = -22.0 * (1.0 - t);
+        LeftClip.Opacity = t;
+    }
+
+    private void EndPeekImmediate()
+    {
+        _peekOpenTimer.Stop();
+        _peekCloseTimer.Stop();
+        _peekGeneration++;
+        _peekProgress?.Stop();
+        _pointerInPeekTrigger = false;
+        _pointerInPeekCard = false;
+        if (!_isPeeking && Grid.GetColumnSpan(LeftClip) == 1 && !SidebarIsland.Classes.Contains("peeking"))
+        {
+            return;
+        }
+        _isPeeking = false;
+        Grid.SetColumnSpan(LeftClip, 1);
+        LeftClip.ZIndex = 0;
+        LeftClip.HorizontalAlignment = HorizontalAlignment.Stretch;
+        LeftClip.Width = double.NaN;
+        LeftClip.Margin = default;
+        LeftClip.RenderTransform = null;
+        LeftClip.Opacity = 1;
+        SidebarIsland.Classes.Set("peeking", false);
+        if (_leftCollapsed && !_left.IsSliding)
+        {
+            LeftClip.IsVisible = false;
+        }
+        SyncActiveSidebars();
     }
 
     private void BeginRight()
@@ -258,6 +491,8 @@ public partial class ShellView : UserControl
         // The panel keeps the open width, pinned to the clip's right edge: it slides in from the window's edge.
         RightPanelHost.Width = _model!.RightPanelWidth;
         RightPanelHost.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right;
+        RightClip.ClipToBounds = true;
+        RightClip.IsVisible = true;
         RightPanelHost.IsVisible = true;
         SyncRightPanelActive();
         RightSplitter.IsVisible = false;
@@ -277,6 +512,8 @@ public partial class ShellView : UserControl
         RightPanelHost.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch;
         var open = _rightOpen;
         var column = Main.ColumnDefinitions[4];
+        RightClip.ClipToBounds = false;
+        RightClip.IsVisible = open;
         RightPanelHost.IsVisible = open;
         SyncRightPanelActive();
         RightSplitter.IsVisible = open;
@@ -353,7 +590,8 @@ public partial class ShellView : UserControl
         {
             // Panel closed: the toolbar sits left of the corner switch. Panel open: the switch is over the panel's own top row.
             var open = _rightOpen;
-            Toolbar.Margin = new Thickness(0, 0, open ? 6 : trailing, 0);
+            var top = TopRight.Margin.Top;
+            Toolbar.Margin = new Thickness(0, top, open ? 6 : trailing, 0);
             WorkspaceHost.RightInset = Toolbar.IsVisible ? Toolbar.Bounds.Width + Toolbar.Margin.Right : 0;
             PluginMarketplaceHost.RightInset = open ? 0 : trailing;
         }
@@ -473,9 +711,28 @@ public partial class ShellView : UserControl
 
     private void OnDeviceSwitcherCloseRequested(object? sender, EventArgs e) => DevicePopover.Close();
 
-    private void OnAccountMenuRequested(object? sender, EventArgs e) => AccountPopover.ShowAt(AccountCapsuleButton);
+    private void OnAccountMenuRequested(object? sender, EventArgs e)
+    {
+        if (_model is null)
+        {
+            return;
+        }
+        _model.DeviceSwitcher.Rebuild();
+        DevicePopover.Placement = PopoverPlacement.Bottom;
+        DevicePopover.Alignment = PopoverAlignment.Start;
+        DevicePopover.ShowAt(AccountCapsuleButton);
+    }
 
-    private void OnAccountMenuCloseRequested(object? sender, EventArgs e) => AccountPopover.Close();
+    // The sign-in entry now sits inside the merged menu; once it opens the sign-in dialog the menu has done its job.
+    private void OnAccountPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(Account.AccountViewModel.IsSignInDialogOpen) && _model?.Account.IsSignInDialogOpen == true)
+        {
+            DevicePopover.Close();
+        }
+    }
+
+    private void OnAccountMenuCloseRequested(object? sender, EventArgs e) => DevicePopover.Close();
 
     private void OnSplitterDragCompleted(object? sender, Avalonia.Input.VectorEventArgs e)
     {
@@ -521,6 +778,7 @@ public partial class ShellView : UserControl
     {
         if (_settings is not null)
         {
+            _settings.ShowSection(section);
             return;
         }
         var view = _settings = new SettingsView { InitialSection = section };

@@ -1848,7 +1848,12 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             }
             await InvokeOnUiAsync(() =>
             {
-                var control = _tabRegistryFactory?.Invoke()?.GetOrCreate(dupProject, dupItem);
+                var registry = _tabRegistryFactory?.Invoke();
+                if (registry is null || registry.TryEnsureAgentGuiStartedHeadless(dupProject, dupItem))
+                {
+                    return;
+                }
+                var control = registry.GetOrCreate(dupProject, dupItem);
                 if (control is AgentGui.AgentGuiTabView guiView)
                 {
                     guiView.EnsureStarted();
@@ -2111,7 +2116,12 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         await InvokeOnUiAsync(() =>
         {
             _projects.AddItem(callerProject, childItem, activate: false);
-            var control = _tabRegistryFactory?.Invoke()?.GetOrCreate(callerProject, childItem);
+            var registry = _tabRegistryFactory?.Invoke();
+            if (registry is null || registry.TryEnsureAgentGuiStartedHeadless(callerProject, childItem))
+            {
+                return;
+            }
+            var control = registry.GetOrCreate(callerProject, childItem);
             if (control is AgentGui.AgentGuiTabView guiView)
             {
                 guiView.EnsureStarted();

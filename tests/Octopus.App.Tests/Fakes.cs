@@ -231,6 +231,19 @@ public sealed class FakeDialogService : IDialogService
         return Task.FromResult(NameAnswer);
     }
 
+    public string? AccessPasswordAnswer { get; set; }
+    public string? LastAccessPasswordDevice { get; private set; }
+    public string? LastAccessPasswordError { get; private set; }
+    public int AccessPasswordAsked { get; private set; }
+
+    public Task<string?> AskAccessPasswordAsync(string deviceName, string? errorText = null)
+    {
+        AccessPasswordAsked++;
+        LastAccessPasswordDevice = deviceName;
+        LastAccessPasswordError = errorText;
+        return Task.FromResult(AccessPasswordAnswer);
+    }
+
     public bool LoginResult { get; set; } = true;
     public int LoginsRun { get; private set; }
     public LaunchSpec? LastLoginSpec { get; private set; }

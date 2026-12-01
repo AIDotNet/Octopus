@@ -155,4 +155,115 @@ public sealed class UiChartComponentTests
             """), null));
         Assert.Equal(0.85, progress.Value, 3);
     }
+
+    [AvaloniaFact]
+    public void Charts_FormatUsdValuesAndTicks_AndSupportAreaAndTopCaps()
+    {
+        Assert.Equal("$0", BarChartComponent.FormatTick(0, "USD"));
+        Assert.Equal("$1.5K", BarChartComponent.FormatTick(1500, "USD"));
+        Assert.Equal("$1,234.56", BarChartComponent.FormatMetric(1234.56, "USD", compact: true, exactUsd: true));
+        Assert.Equal("$2.5K", BarChartComponent.FormatMetric(2500, "USD", compact: true, exactUsd: false));
+        Assert.Equal("909.37M", BarChartComponent.FormatMetric(909_370_000, "", compact: true, exactUsd: false));
+
+        var renderer = new UiRenderer(new NoopSink());
+        var line = Assert.IsType<LineChart>(renderer.Render(Node("""
+            {
+              "t": "LineChart",
+              "p": {
+                "categories": ["11-01", "11-02"],
+                "series": [
+                  { "name": "Claude", "color": "#D97706", "values": [12.5, 45.0] },
+                  { "name": "Devin", "color": "#8B5CF6", "values": [4.0, 9.5] }
+                ],
+                "unit": "USD",
+                "area": true,
+                "compact": true
+              }
+            }
+            """), null));
+
+        Assert.Equal("$100", line.TickFormatter!(100));
+        Assert.Equal("", line.Unit);
+        Assert.True(line.Series[0].HasArea);
+        Assert.Equal(Color.Parse("#D97706"), line.Series[0].Color);
+        Assert.Equal(Color.Parse("#8B5CF6"), line.Series[1].Color);
+
+        var barHost = Assert.IsType<BarChartHost>(renderer.Render(Node("""
+            {
+              "t": "BarChart",
+              "p": {
+                "categories": ["11-01", "11-02"],
+                "series": [
+                  { "name": "Claude", "color": "#D97706", "values": [10.0, 20.0] },
+                  { "name": "Devin", "color": "#8B5CF6", "values": [5.0, 15.0] }
+                ],
+                "mode": "stacked",
+                "unit": "USD",
+                "showAverage": true,
+                "totalLabel": "Total"
+              }
+            }
+            """), null));
+        var window = new Window { Width = 640, Height = 360, Content = barHost };
+        window.Show();
+        try
+        {
+            Frames.Pump();
+            var day0 = barHost.MultiChart.Plot.RenderedSegments.Where(s => s.CategoryIndex == 0).ToList();
+            Assert.Equal(2, day0.Count);
+            Assert.False(day0[0].IsTopCap);
+            Assert.True(day0[1].IsTopCap);
+        }
+        finally
+        {
+            window.Close();
+            Frames.Pump();
+        }
+    }
+
+    [AvaloniaFact]
+    public void TableComponent_AppliesExplicitColumnWidths_MinWidth_AndCellPadding()
+    {
+        var renderer = new UiRenderer(new NoopSink());
+        var table = Assert.IsType<Table>(renderer.Render(Node("""
+            {
+              "t": "Table",
+              "p": {
+                "minWidth": 660,
+                "cellPadding": 8,
+                "columns": [
+                  { "id": "model", "title": "Model", "width": "*" },
+                  { "id": "agent", "title": "Agent", "width": 84 },
+                  { "id": "cost", "title": "Cost", "type": "number", "sortable": true, "format": "usd", "width": 92 },
+                  { "id": "share", "title": "Share", "align": "end", "width": "auto" }
+                ],
+                "rows": [
+                  { "id": "devin|swe-2-1-medium", "cells": ["swe-2-1-medium", "devin", 12.34, "50%"] }
+                ]
+              }
+            }
+            """), null));
+
+        Assert.Equal(4, table.Columns.Count);
+        Assert.Equal(GridLength.Star, table.Columns[0].Width);
+        Assert.Equal(new GridLength(84, GridUnitType.Pixel), table.Columns[1].Width);
+        Assert.Equal(new GridLength(92, GridUnitType.Pixel), table.Columns[2].Width);
+        Assert.Equal(GridLength.Auto, table.Columns[3].Width);
+        Assert.Equal(660.0, table.Resources[TKCode.Arc.DesignTokens.TableTokens.Key(TKCode.Arc.DesignTokens.TableTokenKind.MinTableWidth)]);
+        Assert.Equal(8.0, table.Resources[TKCode.Arc.DesignTokens.TableTokens.Key(TKCode.Arc.DesignTokens.TableTokenKind.CellInlinePadding)]);
+
+        var stat = Assert.IsType<StackPanel>(renderer.Render(Node("""
+            {
+              "t": "Stat",
+              "p": {
+                "label": "Cost vs prior",
+                "value": "-30.6%",
+                "color": "success",
+                "detail": "Prior $3,273.08 · -$1,002.16"
+              }
+            }
+            """), null));
+        var detailText = Assert.IsType<TextBlock>(stat.Children[2]);
+        Assert.Equal(TextWrapping.Wrap, detailText.TextWrapping);
+    }
 }

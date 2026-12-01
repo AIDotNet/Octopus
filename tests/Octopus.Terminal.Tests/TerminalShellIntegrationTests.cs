@@ -250,7 +250,7 @@ public sealed class TerminalShellIntegrationTests : IDisposable
         var spec = ShellIntegrationPlanner.Enrich(
             new ShellInfo("/bin/zsh", "zsh", ShellKind.Posix),
             new LaunchSpec("/bin/zsh", ["-l"], _root, MinimalEnv(home)), _root);
-        var output = RunShell("/bin/zsh", ["-i"], "false\necho hi\nexit\n", spec.Environment);
+        var output = RunShell("/bin/zsh", ["-i", "+Z"], "false\necho hi\nexit\n", spec.Environment);
 
         // The user's real rc ran exactly once; the fallback HOME/.zshrc did not.
         Assert.Equal(["MYZSHRC"], File.ReadAllLines(Path.Combine(home, "rc.log")));
@@ -298,7 +298,7 @@ public sealed class TerminalShellIntegrationTests : IDisposable
             new LaunchSpec("/bin/zsh", ["-l"], _root, env), _root);
         Assert.Equal(myzsh, spec.Environment["OCTOPUS_ORIG_ZDOTDIR"]);
 
-        RunShell("/bin/zsh", ["-i"], "exit\n", spec.Environment);
+        RunShell("/bin/zsh", ["-i", "+Z"], "exit\n", spec.Environment);
         Assert.Equal(["MYZSHRC"], File.ReadAllLines(Path.Combine(home, "rc.log")));
     }
 }

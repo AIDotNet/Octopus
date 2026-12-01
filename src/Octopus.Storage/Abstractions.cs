@@ -96,6 +96,17 @@ public interface IBotStore
     /// <summary>Changes <see cref="Current"/>, normalizes it, and schedules writing the file.</summary>
     void Update(Action<BotsDocument> mutate);
 
+    /// <summary>
+    /// Runs <paramref name="mutate"/> against <see cref="Current"/> and persists only when it returns <c>true</c>,
+    /// avoiding redundant normalization and disk writes on no-op startup syncs.
+    /// </summary>
+    bool TryUpdate(Func<BotsDocument, bool> mutate)
+    {
+        var changed = false;
+        Update(doc => changed = mutate(doc));
+        return changed;
+    }
+
     /// <summary>Writes a change that is still waiting to be written, before returning (the end of the app).</summary>
     void Flush();
 }

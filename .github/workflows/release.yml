@@ -113,7 +113,7 @@ jobs:
           # NativeAOT (Octopus.App.csproj); the stripped symbols (.pdb) are not shipped.
           dotnet publish src/Octopus.App -c Release -r win-x64 \
             -p:Version="$V" -p:DebugType=None -p:DebugSymbols=false -o build/win-x64
-          rm -f build/win-x64/*.pdb build/win-x64/*.xml
+          find build/win-x64 -type f \( -name '*.pdb' -o -name '*.xml' -o -name '*.dbg' -o -name '*.lib' -o -name '*.exp' -o -name '*.a' \) -delete
 
       - name: Portable zip
         shell: pwsh

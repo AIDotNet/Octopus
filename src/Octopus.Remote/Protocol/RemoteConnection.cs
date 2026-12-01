@@ -259,13 +259,20 @@ public sealed class RemoteConnection : IAsyncDisposable
         TransportMigrated?.Invoke();
     }
 
+    private int _disposed;
+
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         var channel = EndReceiving();
-        await _closed.CancelAsync().ConfigureAwait(false);
+        try { await _closed.CancelAsync().ConfigureAwait(false); } catch (ObjectDisposedException) { }
+        try { await _channelReceiveCts.CancelAsync().ConfigureAwait(false); } catch (ObjectDisposedException) { }
         // Unblock pending requests and completion listeners immediately before waiting on network close handshake.
         Finish(new IOException("The connection was closed."));
         await channel.DisposeAsync().ConfigureAwait(false);
+        try { _reusableSendCts?.Dispose(); } catch (ObjectDisposedException) { }
+        try { _channelReceiveCts.Dispose(); } catch (ObjectDisposedException) { }
+        try { _closed.Dispose(); } catch (ObjectDisposedException) { }
     }
 
     private static FrameFlags DefaultFlags(FrameType type) =>
@@ -273,7 +280,9 @@ public sealed class RemoteConnection : IAsyncDisposable
         : type is FrameType.Ping or FrameType.Pong ? FrameFlags.Droppable | FrameFlags.HighPriority
         : FrameFlags.None;
 
-    private ValueTask SendJsonAsync(FrameType type, Action<Utf8JsonWriter> write, CancellationToken cancellationToken)
+    private CancellationTokenSource? _reusableSendCts;
+
+    private async ValueTask SendJsonAsync(FrameType type, Action<Utf8JsonWriter> write, CancellationToken cancellationToken)
     {
         using var buffer = new PooledBufferWriter(256);
         using (var writer = new Utf8JsonWriter(buffer))
@@ -284,8 +293,7 @@ public sealed class RemoteConnection : IAsyncDisposable
         }
         var written = buffer.WrittenMemory;
         var flags = written.Length <= HighPriorityJsonMaxBytes ? FrameFlags.HighPriority : FrameFlags.None;
-        // Copy out of the writer's pooled buffer only if SendFrameAsync suspends; SendFrameAsync packs immediately under the gate.
-        return SendFrameAsync(new FrameHeader(type, flags, 0), written.ToArray(), cancellationToken);
+        await SendFrameAsync(new FrameHeader(type, flags, 0), written, cancellationToken).ConfigureAwait(false);
     }
 
     private async ValueTask SendFrameAsync(FrameHeader header, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
@@ -296,7 +304,23 @@ public sealed class RemoteConnection : IAsyncDisposable
             var (buffer, length) = FrameCodec.PackPooled(header, payload.Span, _compression, _compressThreshold);
             try
             {
-                using var sendLimit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closed.Token);
+                CancellationTokenSource? transientLimit = null;
+                CancellationTokenSource sendLimit;
+                if (!cancellationToken.CanBeCanceled)
+                {
+                    if (_reusableSendCts is null || !_reusableSendCts.TryReset())
+                    {
+                        _reusableSendCts?.Dispose();
+                        _reusableSendCts = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token);
+                    }
+                    sendLimit = _reusableSendCts;
+                }
+                else
+                {
+                    transientLimit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closed.Token);
+                    sendLimit = transientLimit;
+                }
+
                 sendLimit.CancelAfter(SendTimeout);
                 try
                 {
@@ -307,6 +331,18 @@ public sealed class RemoteConnection : IAsyncDisposable
                     // Stalled/half-open socket (e.g. after mobile backgrounding): tear down the dead connection so callers reconnect.
                     _ = Task.Run(() => DisposeAsync().AsTask());
                     throw new IOException("The connection timed out while sending.");
+                }
+                finally
+                {
+                    if (transientLimit is not null)
+                    {
+                        transientLimit.Dispose();
+                    }
+                    else
+                    {
+                        // Disarm timeout timer before returning to idle so TimerQueue has no active entry.
+                        sendLimit.CancelAfter(Timeout.InfiniteTimeSpan);
+                    }
                 }
             }
             finally
@@ -522,7 +558,7 @@ public sealed class RemoteConnection : IAsyncDisposable
 
     private void Finish(Exception reason)
     {
-        _closed.Cancel();
+        try { _closed.Cancel(); } catch (ObjectDisposedException) { }
         foreach (var answer in _pending.Values) answer.TrySetException(new IOException("The connection ended before the answer arrived.", reason));
         foreach (var ping in _pings.Values) ping.TrySetException(new IOException("The connection ended before the pong arrived.", reason));
         _completion.TrySetResult();

@@ -54,7 +54,7 @@
             <Setter Property="Padding" Value="6,0" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
-        <Style Selector="Border.ses-chip TextBlock">
+        <Style Selector="Border.ses-chip > TextBlock">
             <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeXS}" />
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
             <Setter Property="LineHeight" Value="16" />

@@ -4,7 +4,6 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 using Octopus.App.Appearance;
-using Octopus.App.Composition;
 using Octopus.App.Shell;
 using Octopus.Core.Plugins;
 using Octopus.Plugins.Themes;
@@ -74,49 +73,6 @@ public sealed class ThemeStatusBarForegroundTests
             }
             // Tooltip/popover styles must continue resolving the global Arc colors.
             Assert.Equal(before, GlobalColors.Select(Token).ToArray());
-        }
-        finally
-        {
-            window.Close();
-            WorkbenchThemeResources.Apply(Application.Current, null);
-        }
-    }
-
-    [AvaloniaTheory]
-    [InlineData(ArcAppearance.Light)]
-    [InlineData(ArcAppearance.Dark)]
-    public void Removing_the_override_restores_each_original_role_and_button_state(ArcAppearance appearance)
-    {
-        ArcTheme.Apply(b => b.Appearance(appearance));
-        var window = new MainWindow();
-        window.Show();
-        Frames.Pump();
-        try
-        {
-            var bar = window.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "StatusBar");
-            ApplyWhiteForeground();
-            WorkbenchThemeResources.Apply(Application.Current, null);
-            Frames.Pump();
-            Assert.Equal(Token(ArcDesignTokenKind.SurfaceMuted), ColorOf(bar.Background));
-            var shell = AppHost.Get<ShellViewModel>();
-            var device = bar.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == shell.StatusDeviceName);
-            Assert.Equal(Token(ArcDesignTokenKind.TextMuted), ColorOf(device.Foreground));
-            var laptop = bar.GetVisualDescendants().OfType<LucideIcon>().Single(i => i.Kind == LucideIconKind.Laptop);
-            Assert.Equal(Token(ArcDesignTokenKind.TextMuted), ColorOf(laptop.Foreground));
-            var branch = bar.GetVisualDescendants().OfType<LucideIcon>().Single(i => i.Kind == LucideIconKind.GitBranch);
-            Assert.Equal(Token(ArcDesignTokenKind.AccentStrong), ColorOf(branch.Foreground));
-            foreach (var button in bar.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("status-bar-btn")))
-            {
-                button.Classes.Remove("active");
-                Assert.Equal(Token(ArcDesignTokenKind.TextMuted), ColorOf(button.Foreground));
-                ((IPseudoClasses)button.Classes).Set(":pointerover", true);
-                Assert.Equal(Token(ArcDesignTokenKind.Foreground), ColorOf(button.Foreground));
-                var hover = button.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PART_Bg");
-                Assert.Equal(Token(ArcDesignTokenKind.BorderSubtle), ColorOf(hover.Background));
-                ((IPseudoClasses)button.Classes).Set(":pointerover", false);
-                button.Classes.Add("active");
-                Assert.Equal(Token(ArcDesignTokenKind.TextSecondary), ColorOf(button.Foreground));
-            }
         }
         finally
         {

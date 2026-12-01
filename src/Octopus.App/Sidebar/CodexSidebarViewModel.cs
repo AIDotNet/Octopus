@@ -242,10 +242,14 @@ public sealed partial class CodexSidebarViewModel : ObservableObject, IDisposabl
     /// <summary>Raised when the floating project popover should close after an action runs.</summary>
     public event EventHandler? CloseProjectPopoverRequested;
 
+    private readonly Explorer.Files.BatchObservableCollection<CodexProjectNodeViewModel> _visibleProjects = [];
+    private readonly Explorer.Files.BatchObservableCollection<CodexProjectNodeViewModel> _hiddenProjects = [];
+    private readonly Explorer.Files.BatchObservableCollection<CodexSessionItemViewModel> _recentSessions = [];
+
     public ObservableCollection<CodexSectionSlotViewModel> OrderedSections { get; } = [];
-    public ObservableCollection<CodexProjectNodeViewModel> VisibleProjects { get; } = [];
-    public ObservableCollection<CodexProjectNodeViewModel> HiddenProjects { get; } = [];
-    public ObservableCollection<CodexSessionItemViewModel> RecentSessions { get; } = [];
+    public ObservableCollection<CodexProjectNodeViewModel> VisibleProjects => _visibleProjects;
+    public ObservableCollection<CodexProjectNodeViewModel> HiddenProjects => _hiddenProjects;
+    public ObservableCollection<CodexSessionItemViewModel> RecentSessions => _recentSessions;
     public ObservableCollection<CodexProjectActionViewModel> ActiveProjectMenuActions { get; } = [];
 
     [ObservableProperty] public partial string SearchText { get; set; } = "";
@@ -566,10 +570,8 @@ public sealed partial class CodexSidebarViewModel : ObservableObject, IDisposabl
         var query = SearchText.Trim();
         var currentId = _projects.Current?.Id;
 
-        VisibleProjects.Clear();
-        HiddenProjects.Clear();
-        RecentSessions.Clear();
-
+        var visible = new List<CodexProjectNodeViewModel>(_projects.Projects.Count);
+        var hidden = new List<CodexProjectNodeViewModel>();
         var recent = new List<CodexSessionItemViewModel>();
         foreach (var project in _projects.Projects)
         {
@@ -588,7 +590,7 @@ public sealed partial class CodexSidebarViewModel : ObservableObject, IDisposabl
                     && string.Equals(project.ActiveItemId, item.Id, StringComparison.Ordinal);
                 var vm = new CodexSessionItemViewModel(project.Id, project.Name, item.Id, item.DisplayTitle, item.Kind, isActive, ActivateSession);
                 sessions.Add(vm);
-                if (!project.IsHidden)
+                if (!project.IsHidden && recent.Count < 8)
                 {
                     recent.Add(vm);
                 }
@@ -599,14 +601,13 @@ public sealed partial class CodexSidebarViewModel : ObservableObject, IDisposabl
             var isCurrent = string.Equals(currentId, project.Id, StringComparison.Ordinal);
             var isExpanded = !_collapsedProjects.Contains(project.Id);
             var node = new CodexProjectNodeViewModel(project, isCurrent, isExpanded, sessions, ToggleProjectExpand, LaunchNewChat);
-            if (project.IsHidden) HiddenProjects.Add(node);
-            else VisibleProjects.Add(node);
+            if (project.IsHidden) hidden.Add(node);
+            else visible.Add(node);
         }
 
-        foreach (var item in recent.Take(8))
-        {
-            RecentSessions.Add(item);
-        }
+        _visibleProjects.ReplaceAll(visible);
+        _hiddenProjects.ReplaceAll(hidden);
+        _recentSessions.ReplaceAll(recent);
 
         OnPropertyChanged(nameof(HasHiddenProjects));
         OnPropertyChanged(nameof(HiddenProjectsLabel));
@@ -617,10 +618,42 @@ public sealed partial class CodexSidebarViewModel : ObservableObject, IDisposabl
 
     private void RebuildSections()
     {
-        OrderedSections.Clear();
+        var desired = new List<SidebarSectionDescriptor>();
         foreach (var desc in _layout.GetOrderedSections())
         {
-            if (!desc.IsVisible) continue;
+            if (desc.IsVisible) desired.Add(desc);
+        }
+
+        // Skip clearing OrderedSections when order, labels, and plugin expanded states are unchanged
+        // so plugin sidebar controls are never detached and re-attached on every search keystroke or project switch.
+        if (desired.Count == OrderedSections.Count)
+        {
+            var same = true;
+            for (var i = 0; i < desired.Count; i++)
+            {
+                var d = desired[i];
+                var cur = OrderedSections[i];
+                if (!string.Equals(d.Id, cur.Id, StringComparison.Ordinal)
+                    || !string.Equals(d.Title, cur.Title, StringComparison.Ordinal)
+                    || d.IsPlugin != (cur.PluginSection is not null))
+                {
+                    same = false;
+                    break;
+                }
+                if (d.IsPlugin && cur.PluginSection is { } p
+                    && (!string.Equals(d.PluginName ?? "", p.PluginName, StringComparison.Ordinal)
+                        || p.IsExpanded != !_collapsedPluginSections.Contains(d.Id)))
+                {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) return;
+        }
+
+        OrderedSections.Clear();
+        foreach (var desc in desired)
+        {
             CodexPluginSectionViewModel? pluginVm = null;
             if (desc.IsPlugin)
             {

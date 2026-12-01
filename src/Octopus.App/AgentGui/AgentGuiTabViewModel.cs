@@ -294,8 +294,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private const int MinFileMentionSuggestions = 12;
     private const int StreamFlushIntervalMs = 33;
     private const int TurnStreamingThrottleMs = 200;
-    /// <summary>Maximum fallback diff text characters retained per impacted file (prevents LOH pinning on large edits).</summary>
-    private const int MaxRetainedImpactTextChars = 64 * 1024;
+    /// <summary>Maximum fallback diff text characters retained per impacted file (16K chars = 32 KB UTF-16, well below the 85 KB LOH threshold).</summary>
+    private const int MaxRetainedImpactTextChars = 16 * 1024;
+    /// <summary>Total fallback diff text characters retained across all impacted files in a single tab (~512 KB UTF-16).</summary>
+    private const int MaxTotalRetainedImpactTextChars = 256 * 1024;
 
     private enum QueuedUiEventKind
     {
@@ -422,6 +424,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private volatile bool _dropLateTurnEvents;
     private readonly object _fileImpactGate = new();
     private readonly Dictionary<string, List<RecordedFileImpact>> _localFileImpactsByToolId = new(StringComparer.Ordinal);
+    /// <summary>Per-file fallback diff text snapshots (at most earliest OriginalText and latest ModifiedText per normalized path, never duplicated per tool call).</summary>
+    private readonly Dictionary<string, (string? FirstOriginal, long FirstOriginalSeq, string? LastModified, long LastModifiedSeq)> _localImpactSnapshotsByKey = new(StringComparer.Ordinal);
+    private int _retainedImpactTextChars;
     private readonly Dictionary<string, (string? OriginalText, string? ModifiedText)> _impactedDiffByKey = new(StringComparer.Ordinal);
     private long _fileImpactSequence;
     private int _lastImpactedCount;
@@ -608,6 +613,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     public PlanPreviewViewModel? ActivePlanPreview => PlanPreview.IsOpen ? PlanPreview : null;
     public bool HasImpactedFiles => ImpactedFiles.Count > 0;
+    public bool HasHeaderTelemetry => HasImpactedFiles || HasUsageStats;
+    public bool HasHeaderTelemetrySeparator => HasImpactedFiles && HasUsageStats;
     public int ImpactedAddedTotal { get; private set; }
     public int ImpactedRemovedTotal { get; private set; }
     public bool HasImpactedAdded => ImpactedAddedTotal > 0;
@@ -2432,7 +2439,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             return;
         }
 
-        await StartPumpAsync(prompt);
+        var pumpTask = StartPumpAsync(prompt);
+        // Release captured attachments (e.g. large base64 images) from this async state machine while the turn runs.
+        captured = default;
+        prompt = null!;
+        await pumpTask;
     }
 
     /// <summary>Interrupts any active turn gracefully and immediately sends the composer's message.</summary>
@@ -2449,13 +2460,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             captured.CollabTurn?.TaskId,
             captured.CollabTurn?.DeliveryId,
             captured.CollabExpectReply);
+        captured = default;
         if (_isTurnActive || IsTurnActive)
         {
-            await InterruptAndSendAsync(prompt);
+            var interruptTask = InterruptAndSendAsync(prompt);
+            prompt = null!;
+            await interruptTask;
             return;
         }
 
-        await StartPumpAsync(prompt);
+        var pumpTask = StartPumpAsync(prompt);
+        prompt = null!;
+        await pumpTask;
     }
 
     /// <summary>Promotes a queued prompt and sends it immediately (gracefully interrupting any active turn).</summary>
@@ -5292,6 +5308,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         lock (_fileImpactGate)
         {
             _localFileImpactsByToolId.Clear();
+            _localImpactSnapshotsByKey.Clear();
+            _retainedImpactTextChars = 0;
             _impactedDiffByKey.Clear();
         }
         IsImpactedFilesOpen = false;
@@ -5322,16 +5340,20 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     var status = prev is not null && prev.Status == "A" && item.Status == "M" ? "A" : item.Status;
                     var added = item.AddedLines > 0 || item.RemovedLines > 0 ? item.AddedLines : (prev?.AddedLines ?? 0);
                     var removed = item.AddedLines > 0 || item.RemovedLines > 0 ? item.RemovedLines : (prev?.RemovedLines ?? 0);
-                    var originalText = prev?.OriginalText ?? item.OriginalText;
-                    var modifiedText = item.ModifiedText ?? prev?.ModifiedText;
+                    var itemSeq = prev?.Sequence ?? seq;
+                    if (MergeImpactTextSnapshotLocked(item.NormalizedKey, itemSeq, item.OriginalText, item.ModifiedText))
+                    {
+                        changed = true;
+                    }
+                    // Strip file body text from per-tool entries; deduplicated fallback snapshots live in _localImpactSnapshotsByKey.
                     merged.Add(item with
                     {
                         Status = status,
                         AddedLines = added,
                         RemovedLines = removed,
-                        Sequence = prev?.Sequence ?? seq,
-                        OriginalText = originalText,
-                        ModifiedText = modifiedText,
+                        Sequence = itemSeq,
+                        OriginalText = null,
+                        ModifiedText = null,
                     });
                 }
                 if (!FileImpactsEqual(existing, merged))
@@ -5343,7 +5365,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             else
             {
                 var seq = Interlocked.Increment(ref _fileImpactSequence);
-                _localFileImpactsByToolId[toolId] = [.. extracted.Select(e => e with { Sequence = seq })];
+                var stripped = new List<RecordedFileImpact>(extracted.Count);
+                foreach (var item in extracted)
+                {
+                    MergeImpactTextSnapshotLocked(item.NormalizedKey, seq, item.OriginalText, item.ModifiedText);
+                    stripped.Add(item with
+                    {
+                        Sequence = seq,
+                        OriginalText = null,
+                        ModifiedText = null,
+                    });
+                }
+                _localFileImpactsByToolId[toolId] = stripped;
                 changed = true;
             }
         }
@@ -5353,6 +5386,79 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             RefreshImpactedFiles();
             NotifyAncestorsImpactedFilesChanged();
         }
+    }
+
+    private bool MergeImpactTextSnapshotLocked(string normalizedKey, long seq, string? originalText, string? modifiedText)
+    {
+        if (originalText is null && modifiedText is null) return false;
+        if (!_localImpactSnapshotsByKey.TryGetValue(normalizedKey, out var cur))
+        {
+            var keptOrig = TryReserveImpactText(originalText);
+            var keptMod = TryReserveImpactText(modifiedText);
+            if (keptOrig is null && keptMod is null) return false;
+            _localImpactSnapshotsByKey[normalizedKey] = (keptOrig, keptOrig is not null ? seq : long.MaxValue, keptMod, keptMod is not null ? seq : long.MinValue);
+            return true;
+        }
+
+        var nextOrig = cur.FirstOriginal;
+        var nextOrigSeq = cur.FirstOriginalSeq;
+        if (originalText is not null && (cur.FirstOriginal is null || seq < cur.FirstOriginalSeq))
+        {
+            if (TryReplaceImpactText(cur.FirstOriginal, originalText, out var updatedOrig))
+            {
+                nextOrig = updatedOrig;
+                nextOrigSeq = seq;
+            }
+        }
+
+        var nextMod = cur.LastModified;
+        var nextModSeq = cur.LastModifiedSeq;
+        if (modifiedText is not null && (cur.LastModified is null || seq >= cur.LastModifiedSeq))
+        {
+            if (TryReplaceImpactText(cur.LastModified, modifiedText, out var updatedMod))
+            {
+                nextMod = updatedMod;
+                nextModSeq = seq;
+            }
+        }
+
+        if (string.Equals(nextOrig, cur.FirstOriginal, StringComparison.Ordinal)
+            && nextOrigSeq == cur.FirstOriginalSeq
+            && string.Equals(nextMod, cur.LastModified, StringComparison.Ordinal)
+            && nextModSeq == cur.LastModifiedSeq)
+        {
+            return false;
+        }
+
+        _localImpactSnapshotsByKey[normalizedKey] = (nextOrig, nextOrigSeq, nextMod, nextModSeq);
+        return true;
+    }
+
+    private string? TryReserveImpactText(string? text)
+    {
+        if (text is null || text.Length > MaxRetainedImpactTextChars) return null;
+        if (_retainedImpactTextChars + text.Length > MaxTotalRetainedImpactTextChars) return null;
+        _retainedImpactTextChars += text.Length;
+        return text;
+    }
+
+    private bool TryReplaceImpactText(string? existing, string candidate, out string? result)
+    {
+        if (candidate.Length > MaxRetainedImpactTextChars)
+        {
+            result = existing;
+            return false;
+        }
+        var existingLen = existing?.Length ?? 0;
+        var delta = candidate.Length - existingLen;
+        if (delta > 0 && _retainedImpactTextChars + delta > MaxTotalRetainedImpactTextChars)
+        {
+            result = existing;
+            return false;
+        }
+        _retainedImpactTextChars = Math.Max(0, _retainedImpactTextChars + delta);
+        result = candidate;
+        return true;
     }
 
     private List<RecordedFileImpact> ExtractFileImpacts(AcpToolCallUpdate update, string sourceAgentLabel, string? sourceAgentId)
@@ -5496,9 +5602,22 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 foreach (var entry in list)
                 {
-                    result.Add(string.IsNullOrWhiteSpace(overrideAgentLabel)
-                        ? entry
-                        : entry with { AgentLabel = overrideAgentLabel! });
+                    string? orig = null;
+                    string? mod = null;
+                    if (_localImpactSnapshotsByKey.TryGetValue(entry.NormalizedKey, out var snap))
+                    {
+                        if (entry.Sequence == snap.FirstOriginalSeq) orig = snap.FirstOriginal;
+                        if (entry.Sequence == snap.LastModifiedSeq) mod = snap.LastModified;
+                    }
+                    var item = orig is not null || mod is not null || !string.IsNullOrWhiteSpace(overrideAgentLabel)
+                        ? entry with
+                        {
+                            AgentLabel = string.IsNullOrWhiteSpace(overrideAgentLabel) ? entry.AgentLabel : overrideAgentLabel!,
+                            OriginalText = orig,
+                            ModifiedText = mod,
+                        }
+                        : entry;
+                    result.Add(item);
                 }
             }
             return result;
@@ -5711,7 +5830,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         ImpactedAddedTotal = totalAdded;
         ImpactedRemovedTotal = totalRemoved;
 
-        if (hadChanged) OnPropertyChanged(nameof(HasImpactedFiles));
+        if (hadChanged)
+        {
+            OnPropertyChanged(nameof(HasImpactedFiles));
+            OnPropertyChanged(nameof(HasHeaderTelemetry));
+            OnPropertyChanged(nameof(HasHeaderTelemetrySeparator));
+        }
         if (countChanged) OnPropertyChanged(nameof(ImpactedFilesCountText));
         if (addedChanged)
         {
@@ -7328,6 +7452,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         lock (_fileImpactGate)
         {
             _localFileImpactsByToolId.Clear();
+            _localImpactSnapshotsByKey.Clear();
+            _retainedImpactTextChars = 0;
             _impactedDiffByKey.Clear();
         }
         UiContext.Run(() =>
