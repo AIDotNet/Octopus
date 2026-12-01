@@ -67,8 +67,11 @@ public class MainWindow : ArcWindow
         PluginThemes.ActiveEffectsChanged += OnThemeEffectsChanged;
         Closed += (_, _) =>
         {
+            StartupTrace.Log("window:closed");
             _theme.DensityChanged -= OnDensityChanged;
             PluginThemes.ActiveEffectsChanged -= OnThemeEffectsChanged;
+            Workspace.ProjectDockController.SetWindowSpinState(visible: true, active: true);
+            Common.CalmActivityIndicator.SetWindowState(visible: true, active: true);
         };
 
         AppHost.Get<IWindowAccessor>().Window = this;
@@ -83,11 +86,13 @@ public class MainWindow : ArcWindow
         AddHandler(PointerPressedEvent, OnTopRowPressed, Avalonia.Interactivity.RoutingStrategies.Bubble);
         Opened += (_, _) =>
         {
+            StartupTrace.Log("window:opened");
             ApplyWindowGlass();
             SyncWindowSpinState();
         };
         Activated += (_, _) =>
         {
+            CrashBreadcrumbs.Record("window:activated");
             _shell.StarPrompt.SetWindowState(true, Bounds.Width);
             _shell.CoWorkPrompt.SetWindowState(true, Bounds.Width);
             ApplyWindowGlass();
@@ -95,6 +100,7 @@ public class MainWindow : ArcWindow
         };
         Deactivated += (_, _) =>
         {
+            CrashBreadcrumbs.Record("window:deactivated");
             _shell.StarPrompt.SetWindowState(false, Bounds.Width);
             _shell.CoWorkPrompt.SetWindowState(false, Bounds.Width);
             ApplyWindowGlass();
@@ -151,10 +157,12 @@ public class MainWindow : ArcWindow
             }
 
             var chrome = PluginThemes.CurrentChrome;
+            var hasSpecularRim = glass?.SpecularRim is { Enabled: true, Intensity: > 0.001 };
             Classes.Set("glass-theme", glass is not null);
             Classes.Set("glass-dark", glass is not null && isDark);
             Classes.Set("glass-light", glass is not null && !isDark);
             Classes.Set("glass-inactive", glass is not null && !IsActive);
+            Classes.Set("glass-specular-rim", hasSpecularRim);
             Classes.Set("chrome-floating-islands", chrome?.Layout == ThemeChromeLayout.FloatingIslands);
             Classes.Set("chrome-tab-pill", chrome?.TabStyle == ThemeTabStyle.Pill);
             Classes.Set("chrome-input-pill", chrome?.InputStyle == ThemeInputStyle.Pill);
@@ -168,6 +176,7 @@ public class MainWindow : ArcWindow
             if (_pushedGlassRuntime != runtime)
             {
                 _pushedGlassRuntime = runtime;
+                CrashBreadcrumbs.Record("window:glass", $"native={actualNative} active={IsActive} dark={isDark}");
                 PluginThemes.UpdateWindowGlassRuntime(actualNative, IsActive, a11y.ReduceTransparency, a11y.ReduceMotion);
             }
         }
@@ -200,6 +209,7 @@ public class MainWindow : ArcWindow
         }
         if (e.Property == WindowStateProperty)
         {
+            StartupTrace.Log("window:state", WindowState.ToString());
             _shell.SetFullScreen(WindowState == WindowState.FullScreen);
             SyncWindowSpinState();
             if (WindowState == WindowState.Minimized)
@@ -209,18 +219,22 @@ public class MainWindow : ArcWindow
         }
     }
 
-    private void SyncWindowSpinState() =>
-        Workspace.ProjectDockController.SetWindowSpinState(
-            visible: IsVisible && WindowState != WindowState.Minimized,
-            active: IsActive);
+    private void SyncWindowSpinState()
+    {
+        var visible = IsVisible && WindowState != WindowState.Minimized;
+        Workspace.ProjectDockController.SetWindowSpinState(visible: visible, active: IsActive);
+        Common.CalmActivityIndicator.SetWindowState(visible: visible, active: IsActive);
+    }
 
     private static void TrimGraphicsCaches()
     {
         try
         {
+            StartupTrace.Log("skia:purge-resource-cache:begin");
             // Release GPU/bitmap resource cache while hidden/minimized, but preserve the Skia font cache
             // so restoring the window never hitches re-rasterizing every UI/terminal glyph.
             SKGraphics.PurgeResourceCache();
+            StartupTrace.Log("skia:purge-resource-cache:end");
         }
         catch (Exception)
         {
@@ -294,6 +308,7 @@ public class MainWindow : ArcWindow
     protected override async void OnClosing(WindowClosingEventArgs e)
     {
         base.OnClosing(e);
+        StartupTrace.Log("window:closing", $"reason={e.CloseReason} programmatic={e.IsProgrammatic}");
         if (_shutDown)
         {
             return;

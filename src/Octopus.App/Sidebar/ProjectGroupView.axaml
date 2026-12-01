@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:common="using:Octopus.App.Common"
              xmlns:vm="using:Octopus.App.Sidebar"
              x:Class="Octopus.App.Sidebar.ProjectGroupView"
              x:DataType="vm:ProjectGroupViewModel">
@@ -52,13 +53,14 @@
                         <Ellipse Width="7" Height="7" HorizontalAlignment="Center" VerticalAlignment="Center"
                                  Fill="{arc:ArcDesignTokenResource Success}" />
                     </Border>
-                    <!-- A project in the closed group is working: a loading ring in the corner (the top right stays free for a count). -->
+                    <!-- A project in the closed group is working: calm orbital loading arc in the bottom-right status badge. -->
                     <Border IsVisible="{Binding IsWorking}" IsHitTestVisible="False" Width="{DynamicResource OctopusStatusBadgeSize}" Height="{DynamicResource OctopusStatusBadgeSize}" CornerRadius="{DynamicResource OctopusStatusBadgeCorner}"
                             HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,1,1"
                             Background="{arc:ArcDesignTokenResource Background}"
                             BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
-                        <arc:ArcSpinner Width="9" Height="9" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                        Foreground="{arc:ArcDesignTokenResource Accent}" />
+                        <common:CalmActivityIndicator Mode="Ring" Width="10" Height="10"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                      Foreground="{arc:ArcDesignTokenResource Accent}" />
                     </Border>
                     <!-- An agent of the project waits for the user: a yellow dot, over the ring. -->
                     <Border IsVisible="{Binding NeedsInput}" IsHitTestVisible="False" Width="{DynamicResource OctopusStatusBadgeSize}" Height="{DynamicResource OctopusStatusBadgeSize}" CornerRadius="{DynamicResource OctopusStatusBadgeCorner}"

@@ -13,6 +13,7 @@ using Octopus.App.Settings.Sandboxes;
 using Octopus.Core.Projects;
 using Octopus.Core.Sandboxes;
 using Octopus.FileSystem;
+using Octopus.Remote.Security;
 using Octopus.Ssh;
 using Octopus.Storage;
 using TKCode.Arc;
@@ -131,6 +132,38 @@ public sealed class DialogService(
             new DialogAction(AppLangResources.Get(AppLangResourceKind.Cancel), false),
             new DialogAction(confirmText, true, ButtonVariant.Primary));
         return result is true ? form.Name : null;
+    }
+
+    public async Task<string?> AskAccessPasswordAsync(string deviceName, string? errorText = null)
+    {
+        if (windows.Window is null)
+        {
+            return null;
+        }
+        while (true)
+        {
+            var form = new NameInputView(
+                AppLangResources.Get(AppLangResourceKind.AccountDevicesPassword),
+                null,
+                password: true,
+                errorText: errorText);
+            var result = await Dialog.ShowAsync(
+                windows.Window,
+                AppLangResources.Get(AppLangResourceKind.AccountDevicesEnterPassword),
+                form,
+                $"{deviceName} · {AppLangResources.Get(AppLangResourceKind.AccountDevicesEnterHint)}",
+                new DialogAction(AppLangResources.Get(AppLangResourceKind.Cancel), false),
+                new DialogAction(AppLangResources.Get(AppLangResourceKind.AccountDevicesConnect), true, ButtonVariant.Primary));
+            if (result is not true)
+            {
+                return null;
+            }
+            if (AccessPassword.Normalize(form.Name) is { } normalized)
+            {
+                return normalized;
+            }
+            errorText = AppLangResources.Get(AppLangResourceKind.AccountDevicesPasswordInvalid);
+        }
     }
 
     public async Task<Octopus.Core.Agents.AgentDefinition?> AskAgentDefinitionAsync(Octopus.App.Settings.Agents.AgentEditorModel model)

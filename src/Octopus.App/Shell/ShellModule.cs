@@ -85,6 +85,8 @@ internal static class ShellModule
         services.AddSingleton<Octopus.App.StarPrompt.StarPromptViewModel>();
         services.AddSingleton<Octopus.App.CoWorkPrompt.CoWorkPromptOptions>();
         services.AddSingleton<Octopus.App.CoWorkPrompt.CoWorkPromptViewModel>();
+        services.AddSingleton<Octopus.App.Onboarding.OnboardingViewModel>();
+        services.AddSingleton<Octopus.App.Onboarding.IOnboardingLauncher>(p => p.GetRequiredService<Octopus.App.Onboarding.OnboardingViewModel>());
         services.AddSingleton<QuickJump.QuickJumpViewModel>();
         services.AddSingleton<ShellViewModel>();
     }

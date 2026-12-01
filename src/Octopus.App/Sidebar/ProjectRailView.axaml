@@ -5,6 +5,7 @@
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:common="using:Octopus.App.Common"
              xmlns:vm="using:Octopus.App.Sidebar"
+             xmlns:account="using:Octopus.App.Account"
              x:Class="Octopus.App.Sidebar.ProjectRailView"
              x:DataType="vm:ProjectRailViewModel">
     <Grid Width="{DynamicResource OctopusRailWidth}" RowDefinitions="Auto,*,Auto"
@@ -44,24 +45,40 @@
                     </Panel>
                 </Button>
 
-                <!-- Bottom-right: current device connection status dot -->
+                <!-- Bottom-right: one merged status dot (worst of the device connection and the account relay link) -->
                 <Border IsHitTestVisible="False" Width="12" Height="12" CornerRadius="6"
                         HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,1,1"
                         Background="{arc:ArcDesignTokenResource SurfaceMuted}">
                     <Panel>
-                        <Ellipse Width="7" Height="7" IsVisible="{Binding Devices.CurrentDevice.IsOnlineStatus}"
+                        <Ellipse Width="7" Height="7" IsVisible="{Binding Devices.BadgeOnline}"
                                  Fill="{arc:ArcDesignTokenResource Success}" />
-                        <Ellipse Width="7" Height="7" IsVisible="{Binding Devices.CurrentDevice.IsConnecting}"
+                        <Ellipse Width="7" Height="7" IsVisible="{Binding Devices.BadgeConnecting}"
                                  Fill="{arc:ArcDesignTokenResource Warning}" />
-                        <Ellipse Width="7" Height="7" IsVisible="{Binding Devices.CurrentDevice.IsOffline}"
+                        <Ellipse Width="7" Height="7" IsVisible="{Binding Devices.BadgeOffline}"
                                  Fill="{arc:ArcDesignTokenResource TextMuted}" Opacity="0.55" />
-                        <Ellipse Width="7" Height="7" IsVisible="{Binding Devices.CurrentDevice.IsSshStatus}"
+                        <Ellipse Width="7" Height="7" IsVisible="{Binding Devices.BadgeSsh}"
                                  Fill="{arc:ArcDesignTokenResource Accent}" />
                     </Panel>
                 </Border>
 
-                <!-- Bottom-left: tiny chevron cue indicating this badge opens a switcher -->
-                <Border IsHitTestVisible="False" Width="13" Height="13" CornerRadius="6.5"
+                <!-- Bottom-left: the signed-in account rides on the device avatar as a small initial badge;
+                     session ended shows a danger "!"; signed out keeps the plain chevron cue that this badge opens a switcher. -->
+                <Border IsVisible="{Binding Devices.ShowAccountCorner}" IsHitTestVisible="False"
+                        Width="17" Height="17" CornerRadius="8.5"
+                        HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-1,0,0,-1"
+                        Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                        BorderBrush="{arc:ArcDesignTokenResource SurfaceMuted}" BorderThickness="1.5">
+                    <account:AccountAvatarView DataContext="{Binding Devices.OwnerAccount}" />
+                </Border>
+                <Border IsVisible="{Binding Devices.ShowAccountEndedCorner}" IsHitTestVisible="False"
+                        Width="15" Height="15" CornerRadius="7.5"
+                        HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                        Background="{arc:ArcDesignTokenResource Danger}"
+                        BorderBrush="{arc:ArcDesignTokenResource SurfaceMuted}" BorderThickness="1.5">
+                    <TextBlock Text="!" Foreground="White" FontSize="9" FontWeight="Bold"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <Border IsVisible="{Binding Devices.ShowChevronCorner}" IsHitTestVisible="False" Width="13" Height="13" CornerRadius="6.5"
                         HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="1,0,0,1"
                         Background="{arc:ArcDesignTokenResource Surface}"
                         BorderBrush="{arc:ArcDesignTokenResource Border}" BorderThickness="1">
@@ -85,8 +102,9 @@
                         HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-1,-1,0"
                         Background="{arc:ArcDesignTokenResource Background}"
                         BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
-                    <arc:ArcSpinner Width="9" Height="9" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                    Foreground="{arc:ArcDesignTokenResource Accent}" />
+                    <common:CalmActivityIndicator Mode="Ring" Width="10" Height="10"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                  Foreground="{arc:ArcDesignTokenResource Accent}" />
                 </Border>
             </Grid>
 
@@ -186,15 +204,16 @@
                                Text="{Binding BotAttentionBadgeText}" />
                 </Border>
 
-                <!-- Bottom-right: spinner when a Bot is working and nothing waits on the user -->
+                <!-- Bottom-right: calm orbital loading arc when a Bot is working and nothing waits on the user -->
                 <Border IsVisible="{Binding ShowBotWorking}" IsHitTestVisible="False"
                         Width="{DynamicResource OctopusStatusBadgeSize}" Height="{DynamicResource OctopusStatusBadgeSize}"
                         CornerRadius="{DynamicResource OctopusStatusBadgeCorner}"
                         HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-1,-1"
                         Background="{arc:ArcDesignTokenResource Background}"
                         BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
-                    <arc:ArcSpinner Width="9" Height="9" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                    Foreground="{arc:ArcDesignTokenResource Accent}" />
+                    <common:CalmActivityIndicator Mode="Ring" Width="10" Height="10"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                  Foreground="{arc:ArcDesignTokenResource Accent}" />
                 </Border>
             </Grid>
 
@@ -275,14 +294,15 @@
                                      IsHitTestVisible="False"
                                      HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,3,3,0"
                                      Fill="{arc:ArcDesignTokenResource Accent}" />
-                            <!-- Working spinner when a hidden project is actively running -->
+                            <!-- Calm orbital loading arc when a hidden project is actively running -->
                             <Border IsVisible="{Binding ShowHiddenWorking}"
                                     IsHitTestVisible="False"
                                     Width="12" Height="12" CornerRadius="6"
                                     HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,1,1,0"
                                     Background="{arc:ArcDesignTokenResource SurfaceMuted}">
-                                <arc:ArcSpinner Width="8" Height="8" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                Foreground="{arc:ArcDesignTokenResource Accent}" />
+                                <common:CalmActivityIndicator Mode="Ring" Width="9" Height="9"
+                                                              HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                              Foreground="{arc:ArcDesignTokenResource Accent}" />
                             </Border>
                             <!-- Quiet count pill when hidden projects are tucked inside -->
                             <Border IsVisible="{Binding ShowOverflowHiddenCount}"

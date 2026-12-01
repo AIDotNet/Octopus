@@ -52,7 +52,7 @@ public static class WorkbenchThemeResources
         new("composer.focusBorder", "OctopusThemeComposerFocusBorder", ArcDesignTokenKind.Accent),
         new("capsule.background", "OctopusThemeCapsuleBackground", ArcDesignTokenKind.Surface),
         new("capsule.border", "OctopusThemeCapsuleBorder", ArcDesignTokenKind.Border),
-        new("input.background", "OctopusThemeInputBackground", ArcDesignTokenKind.ControlFill),
+        new("input.background", "OctopusThemeInputBackground", ArcDesignTokenKind.Surface),
         new("input.border", "OctopusThemeInputBorder", ArcDesignTokenKind.Border),
         new("tooltip.background", "OctopusThemeTooltipBackground", ArcDesignTokenKind.Surface),
         new("tooltip.border", "OctopusThemeTooltipBorder", ArcDesignTokenKind.Border),
@@ -81,8 +81,19 @@ public static class WorkbenchThemeResources
                 && ThemeColor.TryParse(hex, out var tc))
             {
                 var alpha = tc.A;
+                var r = tc.R;
+                var g = tc.G;
+                var b = tc.B;
                 if (reduceTransparency && alpha > 0 && alpha < 0xD8 && IsSurfaceKey(mapping.WorkbenchKey))
                 {
+                    // The color was authored as a translucent tint over the desktop. Raising the alpha alone turns a
+                    // black veil (e.g. input.background #0000000B) into a solid black slab, so first composite it over
+                    // the opaque backdrop the theme assumes, then apply the opaque-ified alpha to that mixture.
+                    var t = alpha / 255.0;
+                    var backdrop = theme?.Appearance == ThemeAppearance.Dark ? 0 : 255;
+                    r = (byte)Math.Round(r * t + backdrop * (1 - t));
+                    g = (byte)Math.Round(g * t + backdrop * (1 - t));
+                    b = (byte)Math.Round(b * t + backdrop * (1 - t));
                     alpha = 0xE6;
                 }
                 else if (glass is not null && !nativeBackdrop && alpha > 0 && IsGlassSurfaceKey(mapping.WorkbenchKey))
@@ -90,7 +101,7 @@ public static class WorkbenchThemeResources
                     var minimumOpacity = mapping.WorkbenchKey == "workspace.background" ? glass.WorkspaceOpacity : glass.TintOpacity;
                     alpha = Math.Max(alpha, OpacityByte(minimumOpacity));
                 }
-                brush = new ImmutableSolidColorBrush(Color.FromArgb(alpha, tc.R, tc.G, tc.B));
+                brush = new ImmutableSolidColorBrush(Color.FromArgb(alpha, r, g, b));
             }
             else if (mapping.TransparentFallback)
             {
@@ -126,13 +137,13 @@ public static class WorkbenchThemeResources
         var bottomInset = statusBarFloating ? Math.Max(2, margin * 0.5) : margin;
 
         resources["OctopusThemeSidebarIslandMargin"] = floatingIslands
-            ? new Thickness(margin, topInset, 0, bottomInset)
+            ? new Thickness(margin, topInset, 0, margin)
             : new Thickness(0);
         resources["OctopusThemeWorkspaceIslandMargin"] = floatingIslands
             ? new Thickness(margin, topInset, margin, bottomInset)
             : new Thickness(0);
         resources["OctopusThemeRightIslandMargin"] = floatingIslands
-            ? new Thickness(0, topInset, margin, bottomInset)
+            ? new Thickness(0, topInset, margin, margin)
             : new Thickness(0);
         resources["OctopusThemeTopRightMargin"] = floatingIslands
             ? new Thickness(0, topInset, margin + 6, 0)

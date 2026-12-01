@@ -222,22 +222,22 @@
 
                     <StackPanel Spacing="4">
                         <TextBlock Classes="caption" Text="{Binding NameLabel}" />
-                        <TextBox x:Name="EditNameBox" Text="{Binding EditName, Mode=TwoWay}"
-                                 PlaceholderText="{Binding NamePlaceholder}" />
+                        <arc:Input Size="Small" IsLabelVisible="False" x:Name="EditNameBox" Text="{Binding EditName, Mode=TwoWay}"
+                                 Placeholder="{Binding NamePlaceholder}" />
                     </StackPanel>
 
                     <StackPanel Spacing="4">
                         <TextBlock Classes="caption" Text="{Binding CommandLabel}" />
-                        <TextBox x:Name="EditCommandBox" Text="{Binding EditCommand, Mode=TwoWay}"
+                        <arc:Input Size="Small" IsLabelVisible="False" x:Name="EditCommandBox" Text="{Binding EditCommand, Mode=TwoWay}"
                                  FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                 PlaceholderText="{Binding CommandPlaceholder}" />
+                                 Placeholder="{Binding CommandPlaceholder}" />
                     </StackPanel>
 
                     <StackPanel Spacing="4">
                         <TextBlock Classes="caption" Text="{Binding WorkingDirectoryLabel}" />
-                        <TextBox x:Name="EditCwdBox" Text="{Binding EditWorkingDirectory, Mode=TwoWay}"
+                        <arc:Input Size="Small" IsLabelVisible="False" x:Name="EditCwdBox" Text="{Binding EditWorkingDirectory, Mode=TwoWay}"
                                  FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                 PlaceholderText="{Binding WorkingDirectoryPlaceholder}" />
+                                 Placeholder="{Binding WorkingDirectoryPlaceholder}" />
                         <TextBlock IsVisible="{Binding !HasWorkingDirectoryError}"
                                    FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
                                    FontSize="10.5"
@@ -279,15 +279,15 @@
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:RunConfigEnvRowViewModel">
                                     <Grid ColumnDefinitions="120,*,Auto,Auto" ColumnSpacing="4">
-                                        <TextBox Grid.Column="0" Text="{Binding Key, Mode=TwoWay}"
+                                        <arc:Input Size="Small" IsLabelVisible="False" Grid.Column="0" Text="{Binding Key, Mode=TwoWay}"
                                                  FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
                                                  FontSize="{arc:ArcDesignTokenResource TypeXS}"
-                                                 PlaceholderText="{Binding KeyPlaceholder}" />
-                                        <TextBox Grid.Column="1" Text="{Binding Value, Mode=TwoWay}"
+                                                 Placeholder="{Binding KeyPlaceholder}" />
+                                        <arc:Input Size="Small" IsLabelVisible="False" Grid.Column="1" Text="{Binding Value, Mode=TwoWay}"
                                                  PasswordChar="{Binding EffectivePasswordChar}"
                                                  FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
                                                  FontSize="{arc:ArcDesignTokenResource TypeXS}"
-                                                 PlaceholderText="{Binding ValuePlaceholder}" />
+                                                 Placeholder="{Binding ValuePlaceholder}" />
                                         <arc:Button Grid.Column="2" Classes="icon" Variant="Ghost" Size="Small" Width="26" Height="26"
                                                     Command="{Binding ToggleSecretCommand}"
                                                     arc:Tooltip.Tip="{Binding SecretTip}">

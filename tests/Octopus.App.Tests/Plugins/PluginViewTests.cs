@@ -612,6 +612,94 @@ public sealed class PluginViewTests
         await Task.CompletedTask;
     }
 
+    [AvaloniaTheory]
+    [InlineData(ArcAppearance.Light)]
+    [InlineData(ArcAppearance.Dark)]
+    public void MarketplaceSidebar_IconContainer_UsesSurfaceInsteadOfControlFill(ArcAppearance appearance)
+    {
+        ArcTheme.Apply(b => b.Appearance(appearance).Accent(ArcAccentPreset.Neutral));
+        Octopus.App.Appearance.WorkbenchThemeResources.Apply(Application.Current, null);
+        Frames.Pump();
+
+        Assert.Equal(Token(ArcDesignTokenKind.Surface), ThemeResource("OctopusThemeInputBackground"));
+        Assert.NotEqual(Token(ArcDesignTokenKind.ControlFill), ThemeResource("OctopusThemeInputBackground"));
+
+        var marketplace = AppHost.Get<Octopus.App.Plugins.Marketplace.PluginMarketplaceViewModel>();
+        var dummyEntry = new Octopus.Plugins.Marketplace.MarketplaceCatalogEntry(
+            new Octopus.Plugins.Marketplace.MarketplacePluginSummary(
+                Id: "test.sidebar.icon",
+                PublisherSlug: "octopus",
+                PublisherName: "Octopus",
+                PublisherVerified: true,
+                Name: "Sidebar Icon Test",
+                LocalizedNameZh: null,
+                Description: "Verifies icon container contrast",
+                LocalizedDescriptionZh: null,
+                Category: "utility",
+                Tags: [],
+                Icon: "zap",
+                Homepage: null,
+                License: "MIT",
+                Downloads: 10,
+                Featured: false,
+                LatestVersion: "1.0.0",
+                UpdatedAt: DateTime.UtcNow),
+            new Octopus.Plugins.Marketplace.MarketplacePluginVersion(
+                PluginId: "test.sidebar.icon",
+                Version: "1.0.0",
+                ApiVersion: 0,
+                OctopusRange: null,
+                Permissions: [],
+                RiskLevel: "low",
+                PackageSize: 1024,
+                Sha256: new string('a', 64),
+                DownloadUrl: "https://octoterm.si/plugins/test.sidebar.icon.zip",
+                ReviewStatus: "approved",
+                Changelog: null,
+                SubmissionNotes: null,
+                SubmittedAt: DateTime.UtcNow,
+                PublishedAt: DateTime.UtcNow));
+        var marketRow = new Octopus.App.Plugins.Settings.MarketplacePluginRowViewModel(dummyEntry, installedVersion: null, localIconBitmap: null);
+        marketplace.Plugins.MarketItems.Add(marketRow);
+        var sidebar = new Octopus.App.Plugins.Marketplace.PluginMarketplaceSidebarView { DataContext = marketplace };
+        var window = new Window { Width = 320, Height = 640, Content = sidebar };
+        window.Show();
+        Frames.Pump();
+        try
+        {
+            var iconContainers = sidebar.GetVisualDescendants()
+                .OfType<Avalonia.Controls.Button>()
+                .Where(b => b.Classes.Contains("ext-sidebar-row"))
+                .Select(row => row.GetVisualDescendants().OfType<Border>()
+                    .First(b => Math.Abs(b.Width - 28) < 0.1 && Math.Abs(b.Height - 28) < 0.1))
+                .ToList();
+
+            Assert.NotEmpty(iconContainers);
+            var expectedBg = Token(ArcDesignTokenKind.Surface);
+            var expectedBorder = Token(ArcDesignTokenKind.BorderSubtle);
+            var expectedIconFg = Token(ArcDesignTokenKind.AccentStrong);
+            Assert.NotEqual(expectedBg, expectedIconFg);
+
+            foreach (var box in iconContainers)
+            {
+                var bg = Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(box.Background).Color;
+                var border = Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(box.BorderBrush).Color;
+                var icon = box.GetVisualDescendants().OfType<TKCode.Arc.Icons.Lucide.LucideIcon>().Single();
+                var fg = Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(icon.Foreground).Color;
+                Assert.Equal(expectedBg, bg);
+                Assert.Equal(expectedBorder, border);
+                Assert.Equal(expectedIconFg, fg);
+                Assert.NotEqual(bg, fg);
+            }
+        }
+        finally
+        {
+            window.Close();
+            marketplace.Plugins.MarketItems.Remove(marketRow);
+            Octopus.App.Appearance.WorkbenchThemeResources.Apply(Application.Current, null);
+        }
+    }
+
     private sealed class StubMarketHandler(string json) : System.Net.Http.HttpMessageHandler
     {
         protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request, CancellationToken cancellationToken) =>

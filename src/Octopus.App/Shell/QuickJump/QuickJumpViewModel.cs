@@ -36,6 +36,7 @@ public sealed partial class QuickJumpViewModel : ObservableObject, IDisposable
     private readonly IAppKeymap _keymap;
     private readonly IItemOpener _opener;
     private readonly IWorkspaceCommands _workspaceCommands;
+    private readonly Onboarding.IOnboardingLauncher? _onboarding;
     private readonly ISettingsNavigator _settingsNavigator;
     private readonly IItemActivityService? _activity;
     private readonly IWorkspaceFileIndex? _fileIndex;
@@ -89,8 +90,10 @@ public sealed partial class QuickJumpViewModel : ObservableObject, IDisposable
         IAgentCatalog? agentCatalog = null,
         IAgentScanner? agentScanner = null,
         RemoteClientRuntime? remoteRuntime = null,
-        ISshHostCatalog? sshCatalog = null)
+        ISshHostCatalog? sshCatalog = null,
+        Onboarding.IOnboardingLauncher? onboarding = null)
     {
+        _onboarding = onboarding;
         _projects = projects;
         _keymap = keymap;
         _opener = opener;
@@ -824,6 +827,17 @@ public sealed partial class QuickJumpViewModel : ObservableObject, IDisposable
                 LucideIconKind.FilePlus,
                 () => _ = _opener.PickAndOpenFileAsync()),
         };
+
+        if (_onboarding is not null)
+        {
+            list.Add(new(
+                QuickJumpText.Get("打开设置向导", "Open Setup Guide"),
+                QuickJumpText.Get("按步骤添加项目、安装 Agent 并启动第一个会话", "Add a project, install an agent and start a first session step by step"),
+                "setup guide onboarding wizard welcome getting started install agent 向导 引导 入门",
+                "",
+                LucideIconKind.Sparkles,
+                () => _onboarding.Open()));
+        }
 
         if (_bots is not null)
         {

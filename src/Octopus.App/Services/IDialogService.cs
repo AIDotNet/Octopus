@@ -26,6 +26,9 @@ public interface IDialogService
     /// <summary>Asks for one name (a new file, a rename); the trimmed name, or null when the dialog was dismissed.</summary>
     Task<string?> AskNameAsync(string title, string label, string? initial, string confirmText);
 
+    /// <summary>Asks for another computer's eight-character access password; normalized, or null when dismissed.</summary>
+    Task<string?> AskAccessPasswordAsync(string deviceName, string? errorText = null);
+
     /// <summary>
     /// Lets the person choose what the project's square shows; null when dismissed. A picture chosen in the dialog is
     /// already a thumbnail in the icon store; ones made and then not kept are deleted by the dialog.

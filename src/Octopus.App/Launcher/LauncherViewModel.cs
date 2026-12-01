@@ -49,6 +49,7 @@ public sealed partial class LauncherViewModel : ObservableObject
     private bool _lastHasPinnedPresets;
     private bool _lastShowScanning;
     private bool _lastShowNoAgents;
+    private readonly Onboarding.IOnboardingLauncher? _onboarding;
     private bool _lastHasViews;
 
     private readonly record struct AgentRowSpec(
@@ -88,8 +89,10 @@ public sealed partial class LauncherViewModel : ObservableObject
         IWorkspaceManager? workspaces = null,
         IModelProviderService? providers = null,
         IAgentBackendResolver? backends = null,
-        Remote.CloudAutoStartService? cloud = null)
+        Remote.CloudAutoStartService? cloud = null,
+        Onboarding.IOnboardingLauncher? onboarding = null)
     {
+        _onboarding = onboarding;
         _plugins = plugins;
         _accounts = accounts;
         _workspaces = workspaces;
@@ -676,6 +679,16 @@ public sealed partial class LauncherViewModel : ObservableObject
     {
         Close();
         _navigator.OpenSettings("agents");
+    }
+
+    public bool CanOpenOnboarding => _onboarding is not null;
+
+    /// <summary>No agent found: the setup guide walks through scanning or installing one.</summary>
+    [RelayCommand]
+    private void OpenOnboarding()
+    {
+        Close();
+        _onboarding?.Open();
     }
 
     [RelayCommand]

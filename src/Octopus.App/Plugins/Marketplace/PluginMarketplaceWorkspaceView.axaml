@@ -112,7 +112,7 @@
                     </arc:Button>
                 </StackPanel>
 
-                <!-- Dynamic clearance for floating TopRight (account capsule + right panel button + caption buttons) -->
+                <!-- Dynamic clearance for floating TopRight (right panel button + caption buttons) -->
                 <Border x:Name="HeaderRightSpacer" Grid.Column="4" Width="0" IsHitTestVisible="False" />
             </Grid>
         </Border>

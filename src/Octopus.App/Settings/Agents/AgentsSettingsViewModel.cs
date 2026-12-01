@@ -573,21 +573,9 @@ public sealed partial class AgentsSettingsViewModel : ObservableObject, IDisposa
         var needsAdmin = false;
         try
         {
-            var outcome = await flow.RunAsync(row.Name, plan, asAdmin: row.NeedsAdmin);
-            if (_disposed || outcome.Cancelled) return;
-            if (!outcome.Succeeded)
-            {
-                error = outcome.Error;
-                needsAdmin = outcome.NeedsAdmin;
-                return;
-            }
-            await _scanner.ScanAsync();
-            if (_disposed) return;
-            if (_scanner.Find(row.Id) is null) error = AppLangResources.Get(AppLangResourceKind.SettingsInstallAgentNotFound);
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            error = AppLangResources.Format(AppLangResourceKind.SettingsInstallAgentFailed, ex.Message);
+            var attempt = await flow.InstallAgentAsync(row.Id, row.Name, plan, row.NeedsAdmin, _scanner, () => _disposed);
+            error = attempt.Error;
+            needsAdmin = attempt.NeedsAdmin;
         }
         finally
         {
