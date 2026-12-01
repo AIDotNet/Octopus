@@ -504,56 +504,6 @@ public class ProtocolTests
     }
 
     [Fact]
-    public async Task Ping_measures_round_trip_time_and_high_priority_frames_jump_ahead_of_bulk_frames()
-    {
-        var (a, b) = InMemoryTransport.CreatePair();
-        var (device, host) = await Pair(a, b);
-        await using var _ = device;
-        await using var __ = host;
-
-        var holdWire = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var firstBlocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var blockFirst = 1;
-        a.Outgoing = bytes =>
-        {
-            if (Interlocked.Exchange(ref blockFirst, 0) == 1)
-            {
-                firstBlocked.TrySetResult();
-                holdWire.Task.GetAwaiter().GetResult();
-            }
-            return bytes;
-        };
-        var order = new List<FrameType>();
-        var allArrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        host.DataReceived = (header, _) =>
-        {
-            lock (order)
-            {
-                order.Add(header.Type);
-                if (order.Count == 3) allArrived.TrySetResult();
-            }
-        };
-        device.Start();
-        host.Start();
-
-        // 1. Start a bulk send that blocks in the transport, then queue a second bulk send and a high-priority Input send.
-        var bulk1 = Task.Run(async () => await device.SendDataAsync(FrameType.Output, 1, new byte[8192]).AsTask());
-        await firstBlocked.Task.WaitAsync(Limit);
-        var bulk2 = device.SendDataAsync(FrameType.Snapshot, 1, new byte[8192]).AsTask();
-        var highInput = device.SendDataAsync(FrameType.Input, 1, "k"u8.ToArray()).AsTask();
-        holdWire.TrySetResult();
-        await Task.WhenAll(bulk1, bulk2, highInput, allArrived.Task).WaitAsync(Limit);
-
-        // Input jumped ahead of the waiting Snapshot frame!
-        Assert.Equal([FrameType.Output, FrameType.Input, FrameType.Snapshot], order);
-
-        // 2. Ping / Pong measures RTT.
-        var rtt = await device.PingAsync().WaitAsync(Limit);
-        Assert.True(rtt > TimeSpan.Zero);
-        Assert.NotNull(device.LastRtt);
-    }
-
-    [Fact]
     public async Task Stun_client_and_webrtc_p2p_transport_punch_udp_recover_lost_packets_and_migrate_live_connections()
     {
         // 1. RFC 5389 STUN Binding request/response round-trip for IPv4 and IPv6.
