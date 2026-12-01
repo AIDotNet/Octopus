@@ -13,6 +13,7 @@ namespace Octopus.Remote.Relay;
 public static class RelayHttp
 {
     private static readonly TimeSpan DefaultConnectTimeout = TimeSpan.FromSeconds(10);
+    private static readonly IWebProxy? DefaultWebSocketProxy = GetDefaultWebSocketProxy();
 
     /// <summary>
     /// Optional platform override (for example, Android's native <c>AndroidMessageHandler</c>) configured at app
@@ -28,7 +29,12 @@ public static class RelayHttp
     public static RemoteCertificateValidationCallback? WebSocketCertificateValidationCallback { get; set; }
 
     /// <summary>Creates an <see cref="HttpMessageHandler"/> appropriate for the current platform.</summary>
-    public static HttpMessageHandler CreateHandler(bool automaticDecompression = false)
+    public static HttpMessageHandler CreateHandler(bool automaticDecompression = false) => CreateHandler(automaticDecompression, bypassLoopbackProxy: false);
+
+    /// <summary>Uses the platform's relay policy, bypassing a desktop system proxy for loopback requests only.</summary>
+    internal static HttpMessageHandler CreateRelayHandler() => CreateHandler(automaticDecompression: false, bypassLoopbackProxy: true);
+
+    private static HttpMessageHandler CreateHandler(bool automaticDecompression, bool bypassLoopbackProxy)
     {
         if (HandlerFactory is { } factory)
         {
@@ -39,16 +45,27 @@ public static class RelayHttp
         {
             return new HttpClientHandler
             {
+                Proxy = bypassLoopbackProxy ? new LoopbackBypassProxy(HttpClient.DefaultProxy) : null,
                 AutomaticDecompression = automaticDecompression ? DecompressionMethods.All : DecompressionMethods.None,
             };
         }
 
         return new SocketsHttpHandler
         {
+            Proxy = bypassLoopbackProxy ? new LoopbackBypassProxy(HttpClient.DefaultProxy) : null,
             PooledConnectionLifetime = TimeSpan.FromMinutes(5),
             ConnectTimeout = DefaultConnectTimeout,
             AutomaticDecompression = automaticDecompression ? DecompressionMethods.All : DecompressionMethods.None,
         };
+    }
+
+    // Delegate every non-loopback decision and credentials to the existing proxy. In particular, an automatic
+    // redirect from a local relay to an external origin must use that origin's normal proxy policy.
+    internal sealed class LoopbackBypassProxy(IWebProxy inner) : IWebProxy
+    {
+        public ICredentials? Credentials { get => inner.Credentials; set => inner.Credentials = value; }
+        public Uri? GetProxy(Uri destination) => destination.IsLoopback ? destination : inner.GetProxy(destination);
+        public bool IsBypassed(Uri host) => host.IsLoopback || inner.IsBypassed(host);
     }
 
     /// <summary>Parses all PEM-encoded X.509 certificates from <paramref name="pem"/>.</summary>
@@ -101,15 +118,27 @@ public static class RelayHttp
 
     /// <summary>
     /// Applies <see cref="WebSocketCertificateValidationCallback"/> to <paramref name="options"/> for <c>wss://</c>
-    /// connections, leaving plaintext <c>ws://</c> connections untouched.
+    /// connections. Loopback relays bypass the proxy; non-loopback requests retain the original proxy policy.
     /// </summary>
     internal static void ConfigureWebSocket(ClientWebSocketOptions options, Uri address)
     {
+        if (address.IsLoopback && options.Proxy is { } proxy)
+        {
+            // ClientWebSocket's default is an internal sentinel whose IWebProxy methods throw.
+            // Resolve that marker to the actual default HTTP proxy before wrapping it. Explicit null means direct.
+            options.Proxy = new LoopbackBypassProxy(ReferenceEquals(proxy, DefaultWebSocketProxy) ? HttpClient.DefaultProxy : proxy);
+        }
         if (address.Scheme.Equals("wss", StringComparison.OrdinalIgnoreCase)
             && WebSocketCertificateValidationCallback is { } validator)
         {
             options.RemoteCertificateValidationCallback = validator;
         }
+    }
+
+    private static IWebProxy? GetDefaultWebSocketProxy()
+    {
+        using var socket = new ClientWebSocket();
+        return socket.Options.Proxy;
     }
 
     /// <summary>

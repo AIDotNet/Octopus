@@ -74,6 +74,39 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         }
     }
 
+    public AcpHistoryMessage ReadHistory(Project project, ProjectItem item, AcpHistoryRequestMessage request)
+    {
+        if (request.Limit is < 1 or > AcpLimits.SnapshotEntries)
+            throw new RemoteException(RemoteProtocol.InvalidParams, "History page size is outside the supported range.");
+        var timeline = ModelOf(project, item).Timeline;
+        var end = timeline.Count;
+        if (request.BeforeId is { Length: > 0 } before)
+        {
+            end = -1;
+            for (var i = 0; i < timeline.Count; i++)
+            {
+                if (IdOf(timeline[i]) == before) { end = i; break; }
+            }
+            if (end < 0) throw new RemoteException(RemoteMethods.NotFound, "The history cursor expired. Reload the conversation.");
+        }
+        var page = new AcpHistoryMessage { ItemId = item.Id };
+        var budget = MessageBudget;
+        for (var i = end - 1; i >= 0; i--)
+        {
+            if (ToEntry(timeline[i]) is not { } entry) continue;
+            var size = SerializeLength(entry);
+            if (page.Entries.Count >= request.Limit || (size > budget && page.Entries.Count > 0))
+            {
+                page.HasEarlier = true;
+                break;
+            }
+            budget -= size;
+            page.Entries.Add(entry);
+        }
+        page.Entries.Reverse();
+        return page;
+    }
+
     public AcpMentionTargetsMessage ListMentionTargets(Project project, ProjectItem item, string query)
     {
         var model = ModelOf(project, item);

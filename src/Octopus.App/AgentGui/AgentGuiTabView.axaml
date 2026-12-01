@@ -769,28 +769,9 @@
         <appearance:ThemeAmbientGridOverlay Grid.RowSpan="4" />
 
         <!-- Slim Compact IDE Header Bar -->
-        <Border Grid.Row="0"
-                Height="{DynamicResource OctopusAgentGuiHeaderHeight}"
-                Padding="10,0,6,0"
-                Background="{arc:ArcDesignTokenResource Background}"
-                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
-                BorderThickness="0,0,0,1">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <gui:AgentConversationHeaderView Grid.Row="0">
+            <gui:AgentConversationHeaderView.Actions>
                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <common:AgentIcon AgentId="{Binding AgentId}" AgentName="{Binding AgentName}" Size="15" VerticalAlignment="Center" />
-                    <TextBlock Text="{Binding AgentName}" FontSize="{arc:ArcDesignTokenResource TypeSM}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    <Border Padding="5,0" CornerRadius="4" Background="{arc:ArcDesignTokenResource SurfaceMuted}" VerticalAlignment="Center"
-                            arc:Tooltip.Tip="{Binding SourceLabel}">
-                        <TextBlock Text="{Binding AcpProtocolBadgeText}" FontSize="10" FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
-                    </Border>
-                    <TextBlock Classes="hint" Text="·" VerticalAlignment="Center" />
-                    <TextBlock Classes="hint" Text="{Binding WorkingDirectoryName}" VerticalAlignment="Center"
-                               arc:Tooltip.Tip="{Binding WorkingDirectory}" />
-                    <TextBlock Classes="hint" Text="·" VerticalAlignment="Center" />
-                    <TextBlock Classes="hint" Text="{Binding StatusText}" VerticalAlignment="Center" />
-                </StackPanel>
-
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <!-- Capsule 1: Live Impacted Files + Context Telemetry -->
                     <Border Classes="headerCapsule" IsVisible="{Binding HasHeaderTelemetry}">
                         <StackPanel Orientation="Horizontal" Spacing="0" VerticalAlignment="Center">
@@ -1276,8 +1257,8 @@
                         </Button>
                     </Border>
                 </StackPanel>
-            </Grid>
-        </Border>
+            </gui:AgentConversationHeaderView.Actions>
+        </gui:AgentConversationHeaderView>
 
         <!-- Scheme C: Compact Docked Collab Topology Ribbon, Bubbled Child Approvals & Inline Negotiation Thread -->
         <StackPanel Grid.Row="1" Spacing="0">
@@ -1505,48 +1486,7 @@
                 </StackPanel>
 
                 <!-- Compact empty state with quick starter prompts -->
-                <arc:ScrollArea Grid.Row="1" IsVisible="{Binding ShowEmptyState}" Orientation="Vertical" FadeLength="0">
-                    <StackPanel MaxWidth="860"
-                                Margin="14,28,14,12"
-                                Spacing="7"
-                                HorizontalAlignment="Center">
-                        <common:AgentIcon AgentId="{Binding AgentId}" AgentName="{Binding AgentName}" Size="32" HorizontalAlignment="Center" />
-                        <TextBlock Text="{Binding EmptyTitle}" FontSize="{arc:ArcDesignTokenResource TypeLG}" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                        <TextBlock Classes="hint" Text="{l:AppLangResource AgentGuiEmptyHint}" TextWrapping="Wrap"
-                                   MaxWidth="440" TextAlignment="Center" HorizontalAlignment="Center" />
-                        <ItemsControl ItemsSource="{Binding Composer.CapabilityBadges}" HorizontalAlignment="Center">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <WrapPanel Orientation="Horizontal" />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="x:String">
-                                    <Border Margin="2" Padding="6,1" CornerRadius="8"
-                                            Background="{arc:ArcDesignTokenResource SurfaceMuted}">
-                                        <TextBlock Classes="hint" Text="{Binding}" />
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                        <ItemsControl ItemsSource="{Binding QuickPrompts}" HorizontalAlignment="Center" Margin="0,4,0,0">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <WrapPanel Orientation="Horizontal" />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="x:String">
-                                    <Button Classes="chipChoice" Margin="3"
-                                            Command="{Binding $parent[gui:AgentGuiTabView].((gui:AgentGuiTabViewModel)DataContext).UseQuickPromptCommand}"
-                                            CommandParameter="{Binding}">
-                                        <TextBlock Classes="hint" Foreground="{arc:ArcDesignTokenResource TextSecondary}" Text="{Binding}" />
-                                    </Button>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </StackPanel>
-                </arc:ScrollArea>
+                <gui:AgentConversationEmptyView Grid.Row="1" IsVisible="{Binding ShowEmptyState}" />
 
                 <!-- Shared Main Timeline (reused 1:1 by the right-panel Subagent inspector) -->
                 <gui:AgentTimelineView x:Name="TimelineView"
@@ -2948,69 +2888,7 @@
         </Border>
 
         <!-- Bash Style 2: Full Script Viewer Modal Overlay (lazy-mounted only while open) -->
-        <Border x:Name="ScriptPreviewModal"
-                Grid.RowSpan="3"
-                IsVisible="{Binding ScriptPreview.IsOpen}"
-                Background="#88000000"
-                Padding="24">
-            <ContentControl Content="{Binding ActiveScriptPreview}">
-                <ContentControl.ContentTemplate>
-                    <DataTemplate x:DataType="gui:ScriptPreviewViewModel">
-                        <Border MaxWidth="760" MaxHeight="560"
-                                HorizontalAlignment="Center" VerticalAlignment="Center"
-                                Background="{arc:ArcDesignTokenResource Background}"
-                                BorderBrush="{arc:ArcDesignTokenResource Border}"
-                                BorderThickness="1"
-                                CornerRadius="12"
-                                BoxShadow="0 20 56 0 #66000000"
-                                ClipToBounds="True">
-                            <Grid RowDefinitions="Auto,*">
-                                <Border Grid.Row="0" Background="{arc:ArcDesignTokenResource SurfaceMuted}"
-                                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,0,1"
-                                        Padding="12,8">
-                                    <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
-                                        <Border Grid.Column="0" IsVisible="{Binding HasLanguage}"
-                                                Padding="6,1" CornerRadius="4" Background="{arc:ArcDesignTokenResource AccentSubtle}" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Language}"
-                                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                       FontSize="10.5" FontWeight="SemiBold"
-                                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
-                                        </Border>
-                                        <TextBlock Grid.Column="1" Text="{Binding Title}"
-                                                   FontWeight="SemiBold" FontSize="12.5" MaxLines="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="2" Classes="hint" Text="{Binding LineCountText}" VerticalAlignment="Center" />
-                                        <arc:CopyButton Grid.Column="3" IsIconOnly="True" Value="{Binding FullScript}" />
-                                        <arc:Button Grid.Column="4" Classes="icon" Variant="Ghost" Command="{Binding CloseCommand}">
-                                            <lucide:LucideIcon Kind="X" Size="13" />
-                                        </arc:Button>
-                                    </Grid>
-                                </Border>
-                                <arc:ScrollArea Grid.Row="1" Orientation="Both" FadeLength="0" Padding="8,8">
-                                    <ItemsControl ItemsSource="{Binding Lines}">
-                                        <ItemsControl.ItemsPanel>
-                                            <ItemsPanelTemplate><StackPanel Spacing="1" /></ItemsPanelTemplate>
-                                        </ItemsControl.ItemsPanel>
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate x:DataType="gui:ScriptLineViewModel">
-                                                <Grid ColumnDefinitions="34,*" ColumnSpacing="10">
-                                                    <TextBlock Grid.Column="0" Text="{Binding LineNumber}"
-                                                               FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                               FontSize="11" HorizontalAlignment="Right" Opacity="0.45" />
-                                                    <SelectableTextBlock Grid.Column="1" Text="{Binding Text}"
-                                                                         FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                                         FontSize="11.5"
-                                                                         Foreground="{arc:ArcDesignTokenResource Foreground}" />
-                                                </Grid>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </arc:ScrollArea>
-                            </Grid>
-                        </Border>
-                    </DataTemplate>
-                </ContentControl.ContentTemplate>
-            </ContentControl>
-        </Border>
+        <gui:AgentScriptPreviewView Grid.RowSpan="3" DataContext="{Binding ActiveScriptPreview}" />
 
         <!-- Plan Mode: Full-Height Spacious Plan Document Reader Modal Overlay (lazy-mounted only while open, #38) -->
         <Border x:Name="PlanPreviewModal"

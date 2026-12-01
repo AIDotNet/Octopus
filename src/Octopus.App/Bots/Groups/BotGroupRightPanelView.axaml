@@ -115,6 +115,9 @@
                              SelectedValue="{Binding TabKey, Mode=TwoWay}"
                              Label="{l:AppLangResource BotGroupSectionGroups}" />
 
+        <TextBlock Grid.Row="1" Text="{Binding OperationErrorText}" IsVisible="{Binding HasOperationError}"
+                   Margin="12,6" TextWrapping="Wrap" Foreground="{arc:ArcDesignTokenResource Danger}" />
+
         <!-- No group selected -->
         <arc:EmptyState Grid.Row="2" IsVisible="{Binding HasNoGroup}" VerticalAlignment="Top" Margin="12,24"
                         Title="{l:AppLangResource BotGroupRightEmptyTitle}"
@@ -122,7 +125,7 @@
                         Icon="{x:Static arc:ArcIcons.Sparkles}" />
 
         <!-- ==================== TAB 1: LIVE TEAM ==================== -->
-        <arc:ScrollArea Grid.Row="2" IsVisible="{Binding IsTeamTab}" OverlayScrollbarMode="Auto" FadeLength="0">
+        <arc:ScrollArea Grid.Row="2" IsVisible="{Binding IsTeamTab}" IsEnabled="{Binding CanOperate}" OverlayScrollbarMode="Auto" FadeLength="0">
             <StackPanel Margin="12,8,12,20" Spacing="12">
                 <!-- Live member cards -->
                 <ItemsControl ItemsSource="{Binding Members}">
@@ -155,6 +158,7 @@
                                                 <Ellipse Width="6" Height="6" Fill="{Binding AgentAccent}" VerticalAlignment="Center" />
                                                 <TextBlock Classes="hint" FontSize="11" Text="{Binding AgentName}" TextTrimming="CharacterEllipsis" />
                                             </StackPanel>
+                                            <TextBlock Classes="hint" FontSize="11" Text="{Binding HostName}" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
 
                                         <!-- Live status badge -->
@@ -247,7 +251,7 @@
         </arc:ScrollArea>
 
         <!-- ==================== TAB 2: TEAM IMPACTED FILES ==================== -->
-        <arc:ScrollArea Grid.Row="2" IsVisible="{Binding IsFilesTab}" OverlayScrollbarMode="Auto" FadeLength="0">
+        <arc:ScrollArea Grid.Row="2" IsVisible="{Binding IsFilesTab}" IsEnabled="{Binding CanOperate}" OverlayScrollbarMode="Auto" FadeLength="0">
             <StackPanel Margin="12,8,12,20" Spacing="10">
                 <StackPanel IsVisible="{Binding HasNoImpactedFiles}" HorizontalAlignment="Center" Margin="12,36,12,18" Spacing="8" MaxWidth="260">
                     <lucide:LucideIcon Kind="FileDiff" Size="24" Foreground="{arc:ArcDesignTokenResource TextMuted}" HorizontalAlignment="Center" />
@@ -322,7 +326,7 @@
         </arc:ScrollArea>
 
         <!-- ==================== TAB 3: GROUP SETTINGS ==================== -->
-        <arc:ScrollArea Grid.Row="2" IsVisible="{Binding IsSettingsTab}" OverlayScrollbarMode="Auto" FadeLength="0">
+        <arc:ScrollArea Grid.Row="2" IsVisible="{Binding IsSettingsTab}" IsEnabled="{Binding CanOperate}" OverlayScrollbarMode="Auto" FadeLength="0">
             <StackPanel Margin="12,8,12,20" Spacing="14">
                 <!-- Group Identity Header -->
                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
@@ -450,6 +454,7 @@
                                         <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
                                             <TextBlock Classes="body" FontWeight="SemiBold" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
                                             <TextBlock Classes="hint" FontSize="11" Text="{Binding AgentName}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Classes="hint" FontSize="11" Text="{Binding HostName}" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                         <arc:Button Grid.Column="2" Classes="ex-icon" Variant="Ghost" VerticalAlignment="Center"
                                                     Command="{Binding JumpToBotCommand}"
@@ -490,7 +495,7 @@
         </arc:ScrollArea>
 
         <!-- ==================== SLIDE-OVER: INLINE ACP PROCESS INSPECTOR ==================== -->
-        <Grid Grid.Row="1" Grid.RowSpan="2"
+        <Grid Grid.Row="2"
               IsVisible="{Binding IsInspectingMember}"
               RowDefinitions="Auto,Auto,*,Auto">
             <!-- Inspector Header -->

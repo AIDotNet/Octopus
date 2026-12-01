@@ -3,6 +3,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Octopus.Agents;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Groups;
 using Octopus.App.Common.Mentions;
@@ -11,6 +12,7 @@ using Octopus.App.Dialogs;
 using Octopus.App.Services;
 using Octopus.Core.Bots;
 using Octopus.Ssh;
+using Octopus.Storage;
 using TKCode.Arc.Icons.Lucide;
 using Xunit;
 
@@ -219,6 +221,45 @@ public sealed class BotGroupUiTests
             await groups.DeleteGroupAsync(group.Id);
             bots.DeleteBot(bot1.Id);
             bots.DeleteBot(bot2.Id);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Panel_mentions_target_the_owning_room_when_group_bot_and_chat_ids_match()
+    {
+        var bots = AppHost.Get<IBotService>();
+        var groups = AppHost.Get<IBotGroupService>();
+        var bot = bots.CreateBot(new NewBotRequest("Sage", "claude", "#d97757", null, null));
+        var group = groups.CreateGroup(new CreateBotGroupRequest("Team", [bot.Id]));
+        var firstRoom = AppHost.Get<BotGroupRoomViewModel>();
+        var firstPanel = AppHost.Get<BotGroupRightPanelViewModel>();
+        try
+        {
+            // Mirror the identifiers, as two independently paired hosts are allowed to do.
+            var otherStore = new InMemoryBotGroupStore();
+            otherStore.Update(document => document.Groups.Add(group));
+            using var otherGroups = new BotGroupService(otherStore, bots, () => null);
+            var dialogs = AppHost.Get<IDialogService>();
+            var catalog = AppHost.Get<IAgentCatalog>();
+            using var otherRoom = new BotGroupRoomViewModel(otherGroups, bots, dialogs, catalog);
+            using var otherPanel = new BotGroupRightPanelViewModel(otherGroups, bots, dialogs, catalog);
+
+            otherRoom.ComposerText = "other draft";
+            Assert.Single(firstPanel.Members).MentionCommand.Execute(null);
+            Assert.Contains("@Sage", firstRoom.ComposerText);
+            Assert.Equal("other draft", otherRoom.ComposerText);
+
+            firstRoom.ComposerText = "first draft";
+            otherRoom.ComposerText = "";
+            otherPanel.OpenInlineInspector(bot.Id);
+            otherPanel.MentionInspectedBotCommand.Execute(null);
+            Assert.Contains("@Sage", otherRoom.ComposerText);
+            Assert.Equal("first draft", firstRoom.ComposerText);
+        }
+        finally
+        {
+            await groups.DeleteGroupAsync(group.Id);
+            bots.DeleteBot(bot.Id);
         }
     }
 

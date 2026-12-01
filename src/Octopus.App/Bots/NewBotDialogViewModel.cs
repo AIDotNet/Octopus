@@ -13,6 +13,7 @@ using Octopus.App.Settings;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Remote.Client;
+using Octopus.Remote.Protocol;
 using Octopus.Storage;
 using TKCode.Arc;
 using TKCode.Arc.Icons.Lucide;
@@ -66,6 +67,7 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
     private bool _disposed;
     private CancellationTokenSource? _modelDiscoveryCts;
     private BotTemplateDefinition _selectedTemplate;
+    internal const string CustomModelOption = "__octopus_custom_model__";
 
     public NewBotDialogViewModel(
         IAgentCatalog catalog,
@@ -114,8 +116,15 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
                 ? initialHostKey
                 : HostOptions[0].Value?.ToString() ?? "local";
 
+        _scanner.Changed += OnLocalScanChanged;
         RebuildAgentOptions();
         _initialized = true;
+        if (_remoteHosts is not null)
+        {
+            _remoteHosts.StateChanged += OnRemoteHostChanged;
+            _remoteHosts.AgentsChanged += OnRemoteHostChanged;
+        }
+        RefreshRemoteAgents();
 
         foreach (var tpl in BotCatalog.Templates)
         {
@@ -133,8 +142,15 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
     public IReadOnlyList<SelectOption> HostOptions { get; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasAgents))]
+    [NotifyPropertyChangedFor(nameof(HasAgents), nameof(CanCreate))]
     public partial IReadOnlyList<SelectOption> AgentOptions { get; private set; } = [];
+
+    public bool IsSshHost => SelectedHostKey.StartsWith("ssh:", StringComparison.Ordinal);
+    public string SshHostHint => IsChinese()
+        ? "SSH 连接可用于终端。要在这台主机上运行 Bot，请连接该机的 Octopus 桌面端。"
+        : "SSH provides terminal access. To run a Bot here, connect to Octopus on that computer.";
+    public bool CanCreate => !IsSshHost && AgentOptions.Any(o => Equals(o.Value, SelectedAgentId))
+        && (!IsCustomModelSelected || !string.IsNullOrWhiteSpace(CustomModelId));
 
     public bool HasAgents => AgentOptions.Count > 0;
 
@@ -143,6 +159,15 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
     public partial IReadOnlyList<SelectOption> ModelOptions { get; private set; } = [];
 
     public bool HasModelOptions => ModelOptions.Count > 0;
+    public bool IsCustomModelSelected => IsPairedHost && SelectedModelId == CustomModelOption;
+    public string CustomModelLabel => IsChinese() ? "自定义模型 ID" : "Custom model ID";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCreate))]
+    public partial string CustomModelId { get; set; } = "";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasRemoteModelHint))]
+    public partial string RemoteModelHint { get; private set; } = "";
+    public bool HasRemoteModelHint => !string.IsNullOrWhiteSpace(RemoteModelHint);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(AvatarInitial))]
@@ -159,18 +184,29 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
 
     public Bitmap? AvatarImage => _icons?.Load(SelectedImage);
     public bool HasAvatarImage => AvatarImage is not null;
-    public bool CanPickImage => _pickers is not null && _icons is not null;
+    private bool IsPairedHost => SelectedHostKey.StartsWith("remote:", StringComparison.Ordinal);
+    public bool CanPickImage => SelectedHostKey == "local" && _pickers is not null && _icons is not null;
 
     [ObservableProperty] public partial string SelectedHostKey { get; set; } = "local";
-    [ObservableProperty] public partial string SelectedAgentId { get; set; } = "";
-    [ObservableProperty] public partial string SelectedModelId { get; set; } = "";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCreate))]
+    public partial string SelectedAgentId { get; set; } = "";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsCustomModelSelected), nameof(CanCreate))]
+    public partial string SelectedModelId { get; set; } = "";
     [ObservableProperty] public partial string Soul { get; set; } = "";
 
     partial void OnSelectedHostKeyChanged(string value)
     {
+        OnPropertyChanged(nameof(CanPickImage));
+        OnPropertyChanged(nameof(IsSshHost));
+        OnPropertyChanged(nameof(CanCreate));
+        SelectedModelId = CustomModelId = "";
+        if (IsPairedHost) SelectedImage = null;
         if (_initialized)
         {
             RebuildAgentOptions();
+            RefreshRemoteAgents();
         }
     }
 
@@ -182,6 +218,24 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         }
     }
 
+    private void OnLocalScanChanged(object? sender, EventArgs e) => UiContext.Run(() =>
+    {
+        if (!_disposed && SelectedHostKey == "local" && !_scanner.IsScanning) RebuildAgentOptions();
+    });
+
+    private void OnRemoteHostChanged(string hostId) => UiContext.Run(() =>
+    {
+        if (!_disposed && SelectedHostKey == "remote:" + hostId) RebuildAgentOptions();
+    });
+
+    private void RefreshRemoteAgents()
+    {
+        if (!_disposed && _remoteHosts is { } hosts && SelectedHostKey.StartsWith("remote:", StringComparison.Ordinal))
+        {
+            _ = hosts.RefreshAgentsAsync(SelectedHostKey["remote:".Length..]);
+        }
+    }
+
     private void RebuildAgentOptions()
     {
         var prevAgentId = SelectedAgentId;
@@ -189,24 +243,22 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string? preferredDefault = null;
 
-        if (SelectedHostKey.StartsWith("remote:", StringComparison.Ordinal) && _remoteHosts is not null)
+        if (SelectedHostKey.StartsWith("remote:", StringComparison.Ordinal) && _remoteHosts is not null && _remoteHosts.ClientOf(SelectedHostKey["remote:".Length..])?.SupportsBots == true)
         {
             var peerId = SelectedHostKey["remote:".Length..];
-            foreach (var agent in _remoteHosts.AgentsOf(peerId))
+            var available = _remoteHosts.AgentsOf(peerId);
+            preferredDefault = Remote.SharedBotsViewModel.SelectCreationAgent(available)?.Id;
+            foreach (var agent in available)
             {
-                if (!seen.Add(agent.Id))
+                if (!Remote.SharedBotsViewModel.IsGuiAgent(agent) || !seen.Add(agent.Id))
                 {
                     continue;
                 }
                 options.Add(new SelectOption(agent.Id, agent.Name));
-                if (agent.IsDefault && preferredDefault is null)
-                {
-                    preferredDefault = agent.Id;
-                }
             }
         }
 
-        if (options.Count == 0)
+        if (SelectedHostKey == "local")
         {
             var agentSettings = _settings.Current.Agents;
             preferredDefault = agentSettings.DefaultAgentId;
@@ -219,25 +271,13 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
                     options.Add(new SelectOption(def.Id, def.Name));
                 }
             }
-
-            // SSH hosts are not scanned locally, so fall back to enabled catalog agents for them.
-            if (SelectedHostKey.StartsWith("ssh:", StringComparison.Ordinal))
-            {
-                foreach (var def in _catalog.Definitions)
-                {
-                    if (agentSettings.ProfileOf(def.Id).Enabled && seen.Add(def.Id))
-                    {
-                        options.Add(new SelectOption(def.Id, def.Name));
-                    }
-                }
-            }
         }
 
         _rebuildingAgents = true;
         try
         {
             AgentOptions = options;
-            SelectedAgentId = PickSelectedAgentId(options, SelectedAgentId, preferredDefault);
+            SelectedAgentId = PickSelectedAgentId(options, prevAgentId, preferredDefault);
         }
         finally
         {
@@ -250,6 +290,22 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
 
     private void RebuildModelOptions(bool resetSelection, bool triggerDiscovery)
     {
+        if (IsPairedHost)
+        {
+            _modelDiscoveryCts?.Cancel();
+            var agent = _remoteHosts?.AgentsOf(SelectedHostKey["remote:".Length..]).FirstOrDefault(a => a.Id == SelectedAgentId);
+            var remoteCurrentModel = resetSelection ? "" : SelectedModelId;
+            var remoteOptions = BuildRemoteModelSelectOptions(agent);
+            ModelOptions = remoteOptions;
+            SelectedModelId = remoteOptions.Any(o => Equals(o.Value, remoteCurrentModel)) ? remoteCurrentModel : "";
+            if (resetSelection) CustomModelId = "";
+            RemoteModelHint = agent is null ? "" : agent.Models.Count == 0 && string.IsNullOrWhiteSpace(agent.DefaultModel)
+                ? IsChinese() ? "主机未提供模型列表。可跟随主机默认模型" + (agent.AllowCustomModel ? "，或填写该主机支持的模型 ID。" : "。")
+                    : "The host did not provide a model list. Follow its default" + (agent.AllowCustomModel ? ", or enter a model ID supported by that host." : ".")
+                : "";
+            return;
+        }
+        RemoteModelHint = "";
         var agentId = SelectedAgentId;
         var definition = string.IsNullOrWhiteSpace(agentId) ? null : _catalog.Find(agentId);
         var profile = definition is null ? null : _settings.Current.Agents.ProfileOf(definition.Id);
@@ -346,9 +402,33 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
     public void Dispose()
     {
         _disposed = true;
+        _scanner.Changed -= OnLocalScanChanged;
+        if (_remoteHosts is not null)
+        {
+            _remoteHosts.StateChanged -= OnRemoteHostChanged;
+            _remoteHosts.AgentsChanged -= OnRemoteHostChanged;
+        }
         _modelDiscoveryCts?.Cancel();
         _modelDiscoveryCts?.Dispose();
         _modelDiscoveryCts = null;
+    }
+
+    internal static IReadOnlyList<SelectOption> BuildRemoteModelSelectOptions(AgentMessage? agent, string? currentModel = null, bool includeCustom = true)
+    {
+        if (agent is null && string.IsNullOrWhiteSpace(currentModel)) return [];
+        var follow = AppLangResources.Get(AppLangResourceKind.BotSettingsModelFollowAgent);
+        if (!string.IsNullOrWhiteSpace(agent?.DefaultModel)) follow += " (" + agent.DefaultModel + ")";
+        var result = new List<SelectOption> { new("", follow) };
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var model in agent?.Models ?? [])
+        {
+            if (!string.IsNullOrWhiteSpace(model.Id) && seen.Add(model.Id))
+                result.Add(new SelectOption(model.Id, string.IsNullOrWhiteSpace(model.Label) ? model.Id : model.Label));
+        }
+        if (!string.IsNullOrWhiteSpace(agent?.DefaultModel) && seen.Add(agent.DefaultModel)) result.Add(new SelectOption(agent.DefaultModel, agent.DefaultModel));
+        if (!string.IsNullOrWhiteSpace(currentModel) && seen.Add(currentModel)) result.Add(new SelectOption(currentModel, currentModel));
+        if (includeCustom && agent?.AllowCustomModel == true) result.Add(new SelectOption(CustomModelOption, IsChinese() ? "自定义模型…" : "Custom model…"));
+        return result;
     }
 
     internal static IReadOnlyList<SelectOption> BuildModelSelectOptions(
@@ -584,12 +664,13 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         string.IsNullOrWhiteSpace(Soul) ? null : Soul.Trim(),
         SelectedHostKey,
         HasAvatarImage ? SelectedImage : null,
-        HasModelOptions && !string.IsNullOrWhiteSpace(SelectedModelId) ? SelectedModelId.Trim() : null);
+        IsCustomModelSelected ? CustomModelId.Trim()
+            : HasModelOptions && !string.IsNullOrWhiteSpace(SelectedModelId) ? SelectedModelId.Trim() : null);
 
     [RelayCommand]
     private async Task PickImageAsync()
     {
-        if (_pickers is null || _icons is null) return;
+        if (!CanPickImage || _pickers is null || _icons is null) return;
         var path = await _pickers.PickImageAsync();
         if (string.IsNullOrWhiteSpace(path)) return;
         var fileName = await _icons.ImportAsync("bot-" + _draftId, path);

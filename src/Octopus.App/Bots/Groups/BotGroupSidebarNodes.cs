@@ -83,6 +83,7 @@ public sealed partial class BotGroupTreeNodeViewModel : ObservableObject
         GroupId = group.Id;
         GroupRevision = group.Revision;
         Name = group.Name;
+        SortAt = group.Latest?.At ?? group.CreatedAt;
         PreviewText = previewText;
         MemberCountText = AppLangResources.Format(AppLangResourceKind.BotGroupMemberCount, group.Members.Count);
         IsUnread = group.IsUnread;
@@ -106,6 +107,7 @@ public sealed partial class BotGroupTreeNodeViewModel : ObservableObject
     }
 
     public string GroupId { get; }
+    public DateTimeOffset SortAt { get; }
     public int GroupRevision { get; }
     public string Name { get; }
     public string MemberCountText { get; }

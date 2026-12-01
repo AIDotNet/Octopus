@@ -824,7 +824,8 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
     private const int PageStep = 60;
 
     private readonly IBotGroupService _groups;
-    private readonly IBotService _bots;
+    private readonly IBotGroupBotSource _bots;
+    private readonly IBotService? _localBots;
     private readonly IDialogService _dialogs;
     private readonly IAgentCatalog _catalog;
     private readonly IProjectIconStore? _icons;
@@ -861,13 +862,22 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
         IBotService bots,
         IDialogService dialogs,
         IAgentCatalog catalog,
-        IProjectIconStore? icons = null)
+        IProjectIconStore? icons = null,
+        Octopus.App.Bots.Remote.SharedBotsViewModel? sharedBots = null)
+        : this(groups, new LocalBotGroupBotSource(bots, groups, sharedBots, icons), dialogs, catalog, icons) { _localBots = bots; }
+
+    internal BotGroupRoomViewModel(
+        IBotGroupService groups,
+        IBotGroupBotSource bots,
+        IDialogService dialogs,
+        IAgentCatalog catalog,
+        IProjectIconStore? icons)
     {
         _groups = groups;
         _bots = bots;
         _dialogs = dialogs;
         _catalog = catalog;
-        _icons = icons;
+        _icons = bots as IProjectIconStore ?? icons;
         _onBotsChanged = (_, _) => UiContext.Run(() =>
         {
             if (!_disposed && _activeGroupId is not null)
@@ -887,7 +897,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
 
     public void Receive(InsertBotGroupMentionRequested message) => UiContext.Run(() =>
     {
-        if (_disposed)
+        if (_disposed || (message.GroupService is { } target ? !ReferenceEquals(target, _groups) : _localBots is null))
         {
             return;
         }
@@ -1018,7 +1028,8 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
 
     public bool HasMultipleApprovals => ApprovalCount > 1;
     public string ApprovalCountText => AppLangResources.Format(AppLangResourceKind.BotGroupApprovalCount, ApprovalCount);
-    public bool CanSend => HasGroup
+    public bool CanOperate => (_groups as IBotGroupConnectionState)?.CanOperate ?? true;
+    public bool CanSend => CanOperate && HasGroup
         && !IsSending
         && !HasAudienceError
         && !IsMentionRequiredWarning
@@ -1148,6 +1159,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
                 return;
             }
             else if (e.Kind == BotGroupChangeKind.Groups
+                && _groups is not IBotGroupConnectionState
                 && group is not null
                 && group.Revision == _lastGroupRevision
                 && group.Threads.Count == _lastThreadCount)
@@ -1262,6 +1274,13 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
 
     public void Refresh(bool scrollToBottomIfNew = false)
     {
+        OnPropertyChanged(nameof(CanOperate));
+        OnPropertyChanged(nameof(CanSend));
+        if (_groups is IBotGroupConnectionState { OperationError: { Length: > 0 } error })
+        {
+            SendErrorText = error;
+            HasSendError = true;
+        }
         var group = _groups.CurrentGroup;
         if (group is null)
         {
@@ -1322,7 +1341,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
         ActiveRoomTitle = ResolveActiveRoomTitle(group, threadId);
         MemberCountText = AppLangResources.Format(AppLangResourceKind.BotGroupMemberCount, group.Members.Count);
 
-        var avatars = BotGroupUiHelpers.BuildAvatarCluster(group, _bots, _icons, 4);
+        var avatars = BotGroupUiHelpers.BuildAvatarCluster(group, _bots.Bots, _icons, 4);
         GroupAvatars.Clear();
         foreach (var tile in avatars)
         {
@@ -1946,7 +1965,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
         {
             return;
         }
-        await _groups.SetPermissionModeAsync(group.Id, mode);
+        await RunCommandAsync(() => _groups.SetPermissionModeAsync(group.Id, mode));
     }
 
     private void SelectApproval(string approvalId)
@@ -2114,6 +2133,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
         }
 
         var text = ComposerText.Trim();
+        var threadId = _activeThreadId;
         if (text.Length == 0)
         {
             return;
@@ -2124,7 +2144,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
         HasSendError = false;
         try
         {
-            await _groups.SendMessageAsync(group.Id, group.Revision, text, _activeThreadId);
+            await _groups.SendMessageAsync(group.Id, group.Revision, text, threadId);
             if (_promptHistory.Count == 0 || !string.Equals(_promptHistory[^1], text, StringComparison.Ordinal))
             {
                 _promptHistory.Add(text);
@@ -2133,13 +2153,19 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
                     _promptHistory.RemoveAt(0);
                 }
             }
-            _historyCursor = -1;
-            _historyDraft = "";
-            ClearDraftMentions();
-            IsMentionPopupOpen = false;
-            ComposerText = "";
-            ComposerCaretIndex = 0;
-            ScrollToBottomRequested?.Invoke(this, true);
+            if (_activeGroupId == group.Id && _activeThreadId == threadId)
+            {
+                if (ComposerText.Trim() == text)
+                {
+                    _historyCursor = -1;
+                    _historyDraft = "";
+                    ClearDraftMentions();
+                    IsMentionPopupOpen = false;
+                    ComposerText = "";
+                    ComposerCaretIndex = 0;
+                }
+                ScrollToBottomRequested?.Invoke(this, true);
+            }
         }
         catch (Exception ex)
         {
@@ -2159,7 +2185,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
         {
             return;
         }
-        await _groups.StopAllRoomsAsync(_activeGroupId);
+        await RunCommandAsync(() => _groups.StopAllRoomsAsync(_activeGroupId));
     }
 
     [RelayCommand]
@@ -2169,7 +2195,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
         {
             return;
         }
-        await _groups.CreateThreadAsync(_activeGroupId);
+        await RunCommandAsync(() => _groups.CreateThreadAsync(_activeGroupId));
     }
 
     [RelayCommand]
@@ -2180,18 +2206,24 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
         {
             return;
         }
-        var result = await _dialogs.AskEditBotGroupAsync(group, _bots.Bots);
-        if (result is null)
+        await RunCommandAsync(async () =>
         {
-            return;
-        }
-        await _groups.UpdateGroupAsync(new UpdateBotGroupRequest(
-            group.Id,
-            group.Revision,
-            result.Name,
-            result.BotIds,
-            result.ReplyMode,
-            result.MaxHops));
+            var options = new BotGroupSelectionOptions(await _bots.GetMemberOptionsAsync(group), group);
+            var result = await _dialogs.AskEditBotGroupAsync(group, options.Bots, options);
+            if (result is null)
+            {
+                return;
+            }
+            options = new BotGroupSelectionOptions(await _bots.GetMemberOptionsAsync(group), group);
+            await _groups.UpdateGroupAsync(new UpdateBotGroupRequest(
+                group.Id,
+                group.Revision,
+                result.Name,
+                result.BotIds,
+                result.ReplyMode,
+                result.MaxHops,
+                Members: options.BuildReferences(result.BotIds)));
+        });
     }
 
     [RelayCommand]
@@ -2209,10 +2241,10 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
         {
             return;
         }
-        await _groups.UpdateGroupAsync(new UpdateBotGroupRequest(
+        await RunCommandAsync(() => _groups.UpdateGroupAsync(new UpdateBotGroupRequest(
             group.Id,
             group.Revision,
-            ReplyMode: mode));
+            ReplyMode: mode)));
     }
 
     /// <summary>Moves highlight inside an open inline <c>@</c> mention picker.</summary>
@@ -2381,7 +2413,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
         {
             return;
         }
-        await _groups.StopAsync(_activeGroupId, _activeThreadId, botId);
+        await RunCommandAsync(() => _groups.StopAsync(_activeGroupId, _activeThreadId, botId));
     }
 
     private void ReplyToBot(string botId)
@@ -2511,7 +2543,8 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
     private void OpenMemberImpactedFile(string botId, string chatId, string filePath)
     {
         IsImpactedFilesOpen = false;
-        if (!string.IsNullOrWhiteSpace(filePath))
+        if (_localBots is { } localBots && !string.IsNullOrWhiteSpace(filePath)
+            && localBots.Bots.FirstOrDefault(b => b.Id == botId) is { } bot)
         {
             var candidate = filePath.Trim();
             string? fullPath = null;
@@ -2519,16 +2552,16 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
             {
                 fullPath = candidate;
             }
-            else if (_bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal)) is { } bot)
+            else
             {
-                var backing = _bots.GetBackingProject(bot);
+                var backing = localBots.GetBackingProject(bot);
                 if (!string.IsNullOrWhiteSpace(backing.Path))
                 {
                     fullPath = Path.Combine(backing.Path, candidate);
                 }
             }
 
-            if (!string.IsNullOrWhiteSpace(fullPath) && File.Exists(fullPath) && _bots.OpenFile(botId, fullPath) is not null)
+            if (!string.IsNullOrWhiteSpace(fullPath) && File.Exists(fullPath) && localBots.OpenFile(botId, fullPath) is not null)
             {
                 return;
             }
@@ -2546,9 +2579,23 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
         {
             return;
         }
-        await _groups.ContinueHandoffAsync(_activeGroupId, pausedMessageId, extraHops: 3);
+        await RunCommandAsync(() => _groups.ContinueHandoffAsync(_activeGroupId, pausedMessageId, extraHops: 3));
     }
 
     private void RespondApproval(string approvalId, string? optionId) =>
         _groups.RespondApproval(approvalId, optionId);
+
+    private async Task RunCommandAsync(Func<Task> action)
+    {
+        try
+        {
+            if (!CanOperate) throw new IOException("主机未连接，暂时无法操作群聊。");
+            await action();
+        }
+        catch (Exception e)
+        {
+            SendErrorText = e.Message;
+            HasSendError = true;
+        }
+    }
 }

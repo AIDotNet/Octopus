@@ -168,6 +168,7 @@ internal sealed class HostConnection : IAsyncDisposable
         }
         _connection.DataReceived = OnData;
         _workspace.Changed += OnWorkspaceChanged;
+        _workspace.AgentCatalogChanged += OnAgentCatalogChanged;
         _workspace.ItemChanged += OnItemChanged;
         _connection.Start();
         _ = _connection.Completion.ContinueWith(_ => Release(), TaskScheduler.Default);
@@ -191,6 +192,7 @@ internal sealed class HostConnection : IAsyncDisposable
         }
         _llmProxy?.OnConnectionClosed(_connection);
         _workspace.Changed -= OnWorkspaceChanged;
+        _workspace.AgentCatalogChanged -= OnAgentCatalogChanged;
         _workspace.ItemChanged -= OnItemChanged;
         foreach (var channel in _subscribers.Keys)
         {
@@ -307,6 +309,8 @@ internal sealed class HostConnection : IAsyncDisposable
     private void RegisterConversations(RemoteJsonContext json)
     {
         _connection.Handle(RemoteMethods.AcpAttach, json.AcpRefMessage, json.AcpSnapshotMessage, (request, _) => AttachConversationAsync(request.ItemId));
+        _connection.Handle(RemoteMethods.AcpHistory, json.AcpHistoryRequestMessage, json.AcpHistoryMessage,
+            (request, _) => _workspace.ReadConversationHistoryAsync(request));
         _connection.Handle(RemoteMethods.AcpDetach, json.AcpRefMessage, json.Nothing, (request, _) =>
         {
             StopConversation(request.ItemId);
@@ -348,6 +352,8 @@ internal sealed class HostConnection : IAsyncDisposable
     {
         _connection.Handle(RemoteMethods.BotList, json.Nothing, json.BotListMessage,
             async (_, _) => new BotListMessage { Bots = [.. await _workspace.ListBotsAsync().ConfigureAwait(false)] });
+        _connection.Handle(RemoteMethods.BotAvatar, json.BotRefMessage, json.ProjectIconMessage,
+            (request, _) => _workspace.GetBotAvatarAsync(request.BotId));
         _connection.Handle(RemoteMethods.BotCreate, json.CreateBotMessage, json.BotMessage,
             (request, _) => _workspace.CreateBotAsync(request));
         _connection.Handle(RemoteMethods.BotImport, json.ImportBotMessage, json.BotMessage,
@@ -356,6 +362,11 @@ internal sealed class HostConnection : IAsyncDisposable
             (request, ct) => _workspace.ListBotDefaultModelsAsync(request, ct));
         _connection.Handle(RemoteMethods.BotUpdate, json.UpdateBotMessage, json.BotMessage,
             (request, _) => _workspace.UpdateBotAsync(request));
+        _connection.Handle(RemoteMethods.BotFileWrite, json.WriteBotFileMessage, json.Nothing, async (request, _) =>
+        {
+            await _workspace.WriteBotFileAsync(request).ConfigureAwait(false);
+            return new Nothing();
+        });
         _connection.Handle(RemoteMethods.BotDelete, json.BotRefMessage, json.Nothing, async (request, _) =>
         {
             await _workspace.DeleteBotAsync(request.BotId).ConfigureAwait(false);
@@ -394,6 +405,8 @@ internal sealed class HostConnection : IAsyncDisposable
 
     private void RegisterBotGroups(RemoteJsonContext json)
     {
+        _connection.Handle(RemoteMethods.BotGroupCandidates, json.Nothing, json.BotGroupCandidateListMessage,
+            async (_, ct) => new BotGroupCandidateListMessage { Members = [.. await _workspace.ListBotGroupCandidatesAsync(ct).ConfigureAwait(false)] });
         _connection.Handle(RemoteMethods.BotGroupList, json.Nothing, json.BotGroupListMessage,
             async (_, _) => new BotGroupListMessage { Groups = [.. await _workspace.ListBotGroupsAsync().ConfigureAwait(false)] });
         _connection.Handle(RemoteMethods.BotGroupCreate, json.CreateBotGroupMessage, json.BotGroupMessageDto,
@@ -1050,6 +1063,14 @@ internal sealed class HostConnection : IAsyncDisposable
         if (sendTrailing)
         {
             _ = NotifyAsync(RemoteMethods.WorkspaceChanged, new Nothing(), RemoteJsonContext.Default.Nothing);
+        }
+    }
+
+    private void OnAgentCatalogChanged()
+    {
+        if (_theirs is { } theirs && RemoteHello.Shared(_hello, theirs).Contains(RemoteMethods.CapabilityAgentModelDiscovery))
+        {
+            _ = NotifyAsync(RemoteMethods.AgentCatalogChanged, new Nothing(), RemoteJsonContext.Default.Nothing);
         }
     }
 

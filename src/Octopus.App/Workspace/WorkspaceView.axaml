@@ -4,6 +4,7 @@
              xmlns:l="using:Octopus.App.Localization"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:grp="using:Octopus.App.Bots.Groups"
+             xmlns:sharedBots="using:Octopus.App.Bots.Remote"
              xmlns:vm="using:Octopus.App.Workspace"
              x:Class="Octopus.App.Workspace.WorkspaceView"
              x:DataType="vm:WorkspaceViewModel">
@@ -21,8 +22,13 @@
             <!-- Reserves top chrome room for floating CollapsedLead / TopRight controls on non-dock views (#47). -->
             <Border x:Name="NonDockTopChrome" Grid.Row="0" Height="{DynamicResource OctopusTopRowHeight}"
                     IsVisible="False" IsHitTestVisible="False" />
+            <Panel Grid.Row="1" IsVisible="{Binding IsSharedBotMode}">
+                <Panel IsVisible="{Binding SharedBots.HasSelectedBot}">
+                    <sharedBots:SharedBotWorkspaceView DataContext="{Binding SharedBots}" />
+                </Panel>
+            </Panel>
             <Panel Grid.Row="1" IsVisible="{Binding IsGroupRoomActive}">
-                <grp:BotGroupRoomView DataContext="{Binding GroupRoom}" />
+                <grp:BotGroupRoomView DataContext="{Binding ActiveGroupRoom}" />
             </Panel>
             <Panel Grid.Row="1" IsVisible="{Binding ShowNoProjectEmpty}">
                 <vm:NoProjectView DataContext="{Binding EmptyState}" />

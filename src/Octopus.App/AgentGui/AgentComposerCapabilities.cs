@@ -1102,6 +1102,39 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         }
     }
 
+    /// <summary>Shows only choices exported by an existing host-owned conversation, using the same desktop pickers.</summary>
+    internal void UpdateFromRemote(Octopus.Remote.Protocol.AcpComposerMessage composer)
+    {
+        _syncing = true;
+        try
+        {
+            _sessionInitialized = true;
+            SupportsSlashCommands = SupportsFileMentions = SupportsImageAttachments = false;
+            ShowPermissionSelector = ShowFastToggle = ShowThinkingToggle = ShowCustomOptionsButton = false;
+            AllCommands.Clear();
+            PermissionChoices.Clear();
+            CustomConfigOptions.Clear();
+            _modeConfigId = _modelConfigId = null;
+            _effortConfigId = "effort";
+            ModeOptions = composer.Modes.Select(o => new SelectOption(o.Id, o.Label)).ToList();
+            SelectedModeId = composer.Mode;
+            ShowModeSelector = composer.Modes.Count > 1;
+            RebuildModeChoices(composer.Modes.Select(o => (o.Id, o.Label, o.Detail)));
+            _hasSessionModels = composer.Models.Count > 0;
+            _sessionModelItems = composer.Models.Select(o => (o.Id, o.Label, o.Detail, (string?)null)).ToList();
+            SelectedModelId = composer.Model;
+            RebuildEffectiveSessionModels();
+            _hasLiveEffort = composer.Efforts.Count > 0;
+            EffortOptions = composer.Efforts.Select(o => new SelectOption(o.Id, o.Label)).ToList();
+            SelectedEffortId = composer.Effort;
+            ShowEffortSelector = _hasLiveEffort;
+            RebuildEffortChoices(composer.Efforts.Select(o => (o.Id, o.Label, o.Detail)));
+            SyncAllSelectionStates();
+            RebuildCapabilityBadges();
+        }
+        finally { _syncing = false; }
+    }
+
     private static bool IsEffortOption(AcpSessionConfigOption opt) =>
         string.Equals(opt.Category, "thought_level", StringComparison.OrdinalIgnoreCase)
         || string.Equals(opt.Category, "reasoning_effort", StringComparison.OrdinalIgnoreCase)

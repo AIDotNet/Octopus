@@ -37,6 +37,7 @@ public class RemoteHostConnections : IDisposable
     private readonly Lazy<PairedPeerStore> _hosts;
     private CancellationTokenSource _retryWake = new();
     private bool _disposed;
+    private bool _followPairedHosts;
 
     private sealed class Link
     {
@@ -44,12 +45,20 @@ public class RemoteHostConnections : IDisposable
         public Task<RemoteHostClient>? Connecting;
         public string? Error;
         public IReadOnlyList<AgentMessage> Agents = [];
+        public AgentRefresh? AgentRefresh;
         /// <summary>Something shows this host: when the connection drops it is made again.</summary>
         public bool Wanted;
         public bool Retrying;
         public bool ThroughRelay;
         /// <summary>The person disconnected: a connection still being made is closed when it arrives rather than kept.</summary>
         public bool Closed;
+    }
+
+    private sealed class AgentRefresh(RemoteHostClient client)
+    {
+        public RemoteHostClient Client { get; } = client;
+        public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool Dirty;
     }
 
     /// <param name="identity">This device's key (read from its keystore on first use).</param>
@@ -129,6 +138,8 @@ public class RemoteHostConnections : IDisposable
     public event Action<string, CloudWakeProgress>? CloudHostWaking;
     /// <summary>A connected host says its projects or items changed.</summary>
     public event Action<string>? WorkspaceChanged;
+    /// <summary>The cached agent catalog changed. Raised on any thread, separately from workspace activity.</summary>
+    public event Action<string>? AgentsChanged;
     /// <summary>A connected host says one item's title or activity changed.</summary>
     public event Action<string, ItemMessage>? ItemChanged;
 
@@ -155,16 +166,64 @@ public class RemoteHostConnections : IDisposable
         lock (_gate) return _links.GetValueOrDefault(hostId)?.Client;
     }
 
-    /// <summary>The agents the host offers, as of the last connection.</summary>
+    /// <summary>The agents and models from the latest completed catalog refresh.</summary>
     public IReadOnlyList<AgentMessage> AgentsOf(string hostId)
     {
         lock (_gate) return _links.GetValueOrDefault(hostId)?.Agents ?? [];
+    }
+
+    /// <summary>Refreshes an already connected host's catalog. Concurrent callers share one request;
+    /// canceling a caller does not cancel the shared refresh. Does not connect or run an agent.</summary>
+    public Task RefreshAgentsAsync(string hostId, CancellationToken cancellationToken = default) =>
+        QueueAgentRefresh(hostId, null, invalidate: false).WaitAsync(cancellationToken);
+
+    private Task QueueAgentRefresh(string hostId, RemoteHostClient? source, bool invalidate)
+    {
+        Link link;
+        AgentRefresh refresh;
+        lock (_gate)
+        {
+            if (_disposed || !_links.TryGetValue(hostId, out link!) || link.Client is not { } client
+                || source is not null && !ReferenceEquals(source, client))
+            {
+                return Task.CompletedTask;
+            }
+            if (link.AgentRefresh is { } pending && ReferenceEquals(pending.Client, client))
+            {
+                pending.Dirty |= invalidate;
+                return pending.Completion.Task;
+            }
+            link.AgentRefresh = refresh = new AgentRefresh(client);
+        }
+        _ = LoadAgentsAsync(hostId, link, refresh);
+        return refresh.Completion.Task;
     }
 
     public string HostName(string hostId) => Hosts.Find(hostId)?.Name ?? hostId;
 
     /// <summary>What this device calls itself to a host.</summary>
     public DeviceDescription Description => _description();
+
+    /// <summary>Starts following saved hosts once, and keeps newly paired connections wanted as well.
+    /// Explicit disconnect still stops retries for that host.</summary>
+    public void FollowPairedHosts()
+    {
+        lock (_gate)
+        {
+            if (_disposed || _followPairedHosts) return;
+            _followPairedHosts = true;
+        }
+        foreach (var peer in Hosts.Peers) _ = StartFollowingAsync(peer.Id);
+    }
+
+    private async Task StartFollowingAsync(string hostId)
+    {
+        try { await ConnectAsync(hostId).ConfigureAwait(false); }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException)
+        {
+            // ConnectCoreAsync already publishes the failure and schedules the next attempt.
+        }
+    }
 
     /// <summary>
     /// The connection to a paired host, made when there is none. From now on the host is wanted: a connection that
@@ -635,31 +694,60 @@ public class RemoteHostConnections : IDisposable
                 return;
             }
             link.Client = client;
+            link.AgentRefresh = null;
+            link.Agents = [];
+            link.Wanted |= _followPairedHosts;
             link.ThroughRelay = throughRelay;
             link.Connecting = null;
             link.Error = null;
             link.Retrying = false;
         }
         client.WorkspaceChanged += () => WorkspaceChanged?.Invoke(hostId);
+        client.AgentCatalogChanged += () => _ = QueueAgentRefresh(hostId, client, invalidate: true);
         client.ItemChanged += item => ItemChanged?.Invoke(hostId, item);
         LlmProxy?.Attach(hostId, client);
         _ = client.Completion.ContinueWith(_ => OnLost(hostId, client), TaskScheduler.Default);
-        _ = LoadAgentsAsync(hostId, client);
+        _ = QueueAgentRefresh(hostId, client, invalidate: false);
         StateChanged?.Invoke(hostId);
     }
 
-    private async Task LoadAgentsAsync(string hostId, RemoteHostClient client)
+    private async Task LoadAgentsAsync(string hostId, Link link, AgentRefresh refresh)
     {
         try
         {
-            var agents = await client.ListAgentsAsync().ConfigureAwait(false);
+            while (true)
+            {
+                lock (_gate)
+                {
+                    if (!IsCurrent()) return;
+                    refresh.Dirty = false;
+                }
+                var agents = await refresh.Client.ListAgentsAsync().ConfigureAwait(false);
+                lock (_gate)
+                {
+                    if (!IsCurrent()) return;
+                    // A notification may precede the response to the request that started discovery.
+                    // Finish the next read before publishing; never temporarily replace fresh choices with that old snapshot.
+                    if (refresh.Dirty) continue;
+                    link.Agents = agents;
+                    link.AgentRefresh = null;
+                }
+                AgentsChanged?.Invoke(hostId);
+                return;
+            }
+        }
+        catch (Exception e) when (e is IOException or RemoteException or ObjectDisposedException or OperationCanceledException) { }
+        finally
+        {
             lock (_gate)
             {
-                if (_links.TryGetValue(hostId, out var link) && ReferenceEquals(link.Client, client)) link.Agents = agents;
+                if (ReferenceEquals(link.AgentRefresh, refresh)) link.AgentRefresh = null;
             }
-            StateChanged?.Invoke(hostId);
+            refresh.Completion.TrySetResult();
         }
-        catch (Exception e) when (e is IOException or RemoteException) { }
+
+        bool IsCurrent() => !_disposed && _links.TryGetValue(hostId, out var current) && ReferenceEquals(current, link)
+            && ReferenceEquals(link.Client, refresh.Client) && ReferenceEquals(link.AgentRefresh, refresh);
     }
 
     private void OnLost(string hostId, RemoteHostClient client)

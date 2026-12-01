@@ -3990,6 +3990,20 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         if (hadExpandable != CanExpandWork) OnPropertyChanged(nameof(CanExpandWork));
     }
 
+    /// <summary>Imports an already-folded text step, without merging it into the final Markdown response.</summary>
+    public void AppendWorkNote(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        _activeThoughtStep?.FinishThought();
+        _activeThoughtStep = null;
+        _activeMarkdownSegment = null;
+        AddWorkStep(WorkStepViewModel.CreateText(text));
+        RefreshWorkSummary();
+        SyncLiveTicker();
+        OnPropertyChanged(nameof(HasWorkArea));
+        OnPropertyChanged(nameof(CanExpandWork));
+    }
+
     public void AppendMessage(string delta, string? messageId = null)
     {
         if (string.IsNullOrEmpty(delta)) return;

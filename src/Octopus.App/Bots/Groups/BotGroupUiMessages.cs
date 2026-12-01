@@ -7,4 +7,4 @@ public sealed record OpenBotGroupRightPanelRequested(
     string? InspectChatId = null);
 
 /// <summary>Requests inserting an <c>@BotName</c> mention into the active Bot Group composer.</summary>
-public sealed record InsertBotGroupMentionRequested(string BotId);
+public sealed record InsertBotGroupMentionRequested(string BotId, IBotGroupService? GroupService = null);

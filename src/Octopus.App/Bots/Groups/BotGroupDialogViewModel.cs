@@ -29,11 +29,18 @@ public sealed partial class BotGroupMemberOptionViewModel : ObservableObject
         string agentName,
         bool isSelected,
         Bitmap? avatarImage,
-        Action onChanged)
+        Action onChanged,
+        string hostName = "本机",
+        bool canSelect = true,
+        string? unavailableReason = null,
+        bool isExistingMember = false)
     {
         BotId = bot.Id;
         Name = bot.Name;
         AgentName = agentName;
+        HostName = hostName;
+        CanToggle = canSelect || isExistingMember;
+        UnavailableReason = unavailableReason;
         Initial = bot.Name.Length > 0 ? bot.Name[..1].ToUpperInvariant() : "B";
         AvatarBrush = ParseBrush(bot.Color);
         AvatarImage = avatarImage;
@@ -49,6 +56,10 @@ public sealed partial class BotGroupMemberOptionViewModel : ObservableObject
     public string BotId { get; }
     public string Name { get; }
     public string AgentName { get; }
+    public string HostName { get; }
+    public bool CanToggle { get; }
+    public string? UnavailableReason { get; }
+    public bool HasUnavailableReason => !string.IsNullOrWhiteSpace(UnavailableReason);
     public string Initial { get; }
     public IBrush AvatarBrush { get; }
     public Bitmap? AvatarImage { get; }
@@ -63,7 +74,10 @@ public sealed partial class BotGroupMemberOptionViewModel : ObservableObject
     partial void OnIsSelectedChanged(bool value) => _onChanged?.Invoke();
 
     [RelayCommand]
-    private void Toggle() => IsSelected = !IsSelected;
+    private void Toggle()
+    {
+        if (CanToggle) IsSelected = !IsSelected;
+    }
 
     private static IBrush ParseBrush(string? hex)
     {
@@ -84,24 +98,31 @@ public sealed partial class BotGroupDialogViewModel : ObservableObject
         IReadOnlyList<BotDefinition> availableBots,
         IAgentCatalog? catalog = null,
         IProjectIconStore? icons = null,
-        BotGroupDefinition? existingGroup = null)
+        BotGroupDefinition? existingGroup = null,
+        BotGroupSelectionOptions? options = null)
     {
         IsEditing = existingGroup is not null;
         Name = existingGroup?.Name ?? "";
+        options ??= new(availableBots.Select(b => new BotGroupBotOption(b, "本机")).ToArray(), existingGroup);
 
         var preselected = existingGroup is not null
             ? existingGroup.Members.Select(m => m.BotId).ToHashSet(StringComparer.Ordinal)
-            : availableBots.Take(Math.Min(availableBots.Count, 2)).Select(b => b.Id).ToHashSet(StringComparer.Ordinal);
+            : options.Members.Where(m => m.CanSelect).Take(2).Select(m => m.Bot.Id).ToHashSet(StringComparer.Ordinal);
 
-        foreach (var bot in availableBots)
+        foreach (var option in options.Members)
         {
-            var agentName = catalog?.Find(bot.AgentId)?.Name ?? bot.AgentId;
+            var bot = option.Bot;
+            var agentName = option.AgentName ?? (bot.HostDeviceKey == "local" ? catalog?.Find(bot.AgentId)?.Name : null) ?? bot.AgentId;
             Members.Add(new BotGroupMemberOptionViewModel(
                 bot,
                 agentName,
                 preselected.Contains(bot.Id),
-                icons?.Load(bot.Image),
-                OnMemberSelectionChanged));
+                option.AvatarImage ?? (bot.HostDeviceKey == "local" ? icons?.Load(bot.Image) : null),
+                OnMemberSelectionChanged,
+                option.HostName,
+                option.CanSelect,
+                option.UnavailableReason,
+                options.IsExistingMember(bot.Id)));
         }
 
         ReplyModeOptions =
@@ -175,7 +196,7 @@ public sealed partial class BotGroupDialogViewModel : ObservableObject
     public BotGroupDialogResult? BuildResult()
     {
         var selectedIds = Members.Where(m => m.IsSelected).Select(m => m.BotId).ToList();
-        if (selectedIds.Count == 0)
+        if (selectedIds.Count == 0 || Members.Any(m => m.IsSelected && !m.CanToggle))
         {
             return null;
         }
@@ -215,13 +236,13 @@ public sealed partial class BotGroupDialogViewModel : ObservableObject
         var selected = Members.Where(m => m.IsSelected).ToList();
         SelectedCount = selected.Count;
         MembersHeading = AppLangResources.Format(AppLangResourceKind.BotGroupDialogMembersLabel, SelectedCount);
-        CanConfirm = SelectedCount > 0;
+        CanConfirm = SelectedCount > 0 && selected.All(m => m.CanToggle);
         HasValidationError = SelectedCount == 0;
 
         DefaultBotOptions.Clear();
         foreach (var member in selected)
         {
-            DefaultBotOptions.Add(new SelectOption(member.BotId, member.Name));
+            DefaultBotOptions.Add(new SelectOption(member.BotId, $"{member.Name} · {member.HostName}"));
         }
         if (selected.Count > 0 && !selected.Any(m => string.Equals(m.BotId, SelectedDefaultBotId, StringComparison.Ordinal)))
         {

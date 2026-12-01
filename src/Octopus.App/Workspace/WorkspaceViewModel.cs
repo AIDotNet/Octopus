@@ -2,6 +2,7 @@ using System.Runtime.ExceptionServices;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Groups;
+using Octopus.App.Bots.Remote;
 using Octopus.App.Common;
 using Octopus.App.Files;
 using Octopus.App.Localization;
@@ -38,12 +39,14 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         Activity.IItemActivityService? activity = null,
         IBotService? bots = null,
         IBotGroupService? botGroups = null,
-        BotGroupRoomViewModel? groupRoom = null)
+        BotGroupRoomViewModel? groupRoom = null,
+        SharedBotsViewModel? sharedBots = null)
     {
         _activity = activity;
         _bots = bots;
         _botGroups = botGroups;
         GroupRoom = groupRoom;
+        SharedBots = sharedBots;
         _projects = projects;
         _registry = registry;
         _opener = opener;
@@ -52,11 +55,18 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         _projects.Changed += OnProjectsChanged;
         _bots?.Changed += OnBotsChanged;
         _botGroups?.Changed += OnBotGroupsChanged;
+        SharedBots?.PropertyChanged += OnSharedBotsChanged;
         Refresh();
     }
 
     public EmptyStateViewModel EmptyState { get; }
     public BotGroupRoomViewModel? GroupRoom { get; }
+    public SharedBotsViewModel? SharedBots { get; }
+    public BotGroupRoomViewModel? ActiveGroupRoom => IsSharedBotMode ? SharedBots?.NativeGroupRoom : GroupRoom;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowDockLayout), nameof(ShowNoBotEmpty))]
+    public partial bool IsSharedBotMode { get; private set; }
 
     /// <summary>Raised when a project or bot dock controller is disposed so views hosting its layout can detach it immediately.</summary>
     public event EventHandler<object>? LayoutDisposed;
@@ -84,24 +94,30 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
     [NotifyPropertyChangedFor(nameof(ShowDockLayout), nameof(ShowNoProjectEmpty), nameof(ShowNoBotEmpty))]
     public partial bool IsGroupRoomActive { get; private set; }
 
-    public bool ShowDockLayout => HasProject && !IsGroupRoomActive;
+    public bool ShowDockLayout => HasProject && !IsGroupRoomActive && !IsSharedBotMode;
     public bool ShowNoProjectEmpty => !HasProject && !IsBotMode;
-    public bool ShowNoBotEmpty => !HasProject && IsBotMode;
+    public bool ShowNoBotEmpty => !HasProject && IsBotMode && !IsSharedBotMode;
 
     [CommunityToolkit.Mvvm.Input.RelayCommand]
     private async Task NewBotAsync()
     {
         if (_bots is null) return;
-        var dialogs = Composition.AppHost.Get<IDialogService>();
-        var request = await dialogs.AskNewBotAsync();
-        if (request is not null) _bots.CreateBot(request);
+        await Composition.AppHost.Get<BotPanelViewModel>().NewBotAsync();
     }
 
     private ProjectDockController? CurrentController =>
         !IsBotMode && _projects.Current is { } project && _controllers.TryGetValue(project.Id, out var controller) ? controller : null;
 
     private BotDockController? CurrentBotController =>
-        IsBotMode && _bots?.CurrentBot is { } bot && _botControllers.TryGetValue(bot.Id, out var controller) ? controller : null;
+        IsBotMode && !IsSharedBotMode && _bots?.CurrentBot is { } bot && _botControllers.TryGetValue(bot.Id, out var controller) ? controller : null;
+
+    private void OnSharedBotsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(SharedBotsViewModel.HasRemoteSelection) or nameof(SharedBotsViewModel.NativeGroupRoom))
+        {
+            UiContext.Run(Refresh);
+        }
+    }
 
     private void OnBotsChanged(object? sender, BotChangedEventArgs e)
     {
@@ -167,7 +183,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         {
             foreach (var item in goneProject.Items) _ = _registry.ReleaseAsync(item.Id);
         }
-        if (e.Kind is ProjectChangeKind.Projects or ProjectChangeKind.CurrentProject)
+        if (e.Kind is ProjectChangeKind.Projects or ProjectChangeKind.CurrentProject or ProjectChangeKind.Device)
         {
             Refresh();
         }
@@ -194,6 +210,18 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         }
 
         IsBotMode = _bots?.IsBotMode == true;
+        IsSharedBotMode = IsBotMode && SharedBots?.HasRemoteSelection == true;
+
+        OnPropertyChanged(nameof(ActiveGroupRoom));
+        if (IsSharedBotMode)
+        {
+            foreach (var controller in _controllers.Values) controller.SetActive(false);
+            foreach (var controller in _botControllers.Values) controller.SetActive(false);
+            HasProject = false;
+            IsGroupRoomActive = SharedBots?.HasSelectedGroup == true;
+            CurrentLayout = null;
+            return;
+        }
 
         if (IsBotMode && _bots is not null)
         {
@@ -300,7 +328,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         });
 
     /// <summary>Asks once when programs still run in some tab; true when the app may quit.</summary>
-    public Task<bool> ConfirmQuitAsync() => _confirmation.ConfirmQuitAsync();
+    public Task<bool> ConfirmQuitAsync() => _confirmation.ConfirmQuitAsync(SharedBots?.OpenFiles.Any(f => f.HasUnsavedChanges) == true);
 
     /// <summary>Ends every process and waits until they are gone (the window is closing).</summary>
     public async Task CloseAllAsync()
@@ -308,6 +336,8 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         _projects.Changed -= OnProjectsChanged;
         _bots?.Changed -= OnBotsChanged;
         _botGroups?.Changed -= OnBotGroupsChanged;
+        SharedBots?.PropertyChanged -= OnSharedBotsChanged;
+        SharedBots?.Dispose();
         foreach (var controller in _controllers.Values)
         {
             var layout = controller.Layout;
@@ -350,19 +380,22 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
 
     public void CloseActiveTab()
     {
-        if (CurrentBotController is { } botController) botController.CloseActive();
+        if (IsSharedBotMode) SharedBots?.CloseActiveDocument();
+        else if (CurrentBotController is { } botController) botController.CloseActive();
         else CurrentController?.CloseActive();
     }
 
     public void SelectTab(int number)
     {
-        if (CurrentBotController is { } botController) botController.SelectTab(number);
+        if (IsSharedBotMode) SharedBots?.SelectDocument(number);
+        else if (CurrentBotController is { } botController) botController.SelectTab(number);
         else CurrentController?.SelectTab(number);
     }
 
     public void CycleTab(int delta)
     {
-        if (CurrentBotController is { } botController) botController.CycleTab(delta);
+        if (IsSharedBotMode) SharedBots?.CycleDocument(delta);
+        else if (CurrentBotController is { } botController) botController.CycleTab(delta);
         else CurrentController?.CycleTab(delta);
     }
 
@@ -374,7 +407,8 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
 
     public void FocusActive()
     {
-        if (CurrentBotController is { } botController) botController.ActivateCurrent();
+        if (IsSharedBotMode) SharedBots?.FocusDocument();
+        else if (CurrentBotController is { } botController) botController.ActivateCurrent();
         else CurrentController?.ActivateCurrent();
     }
 

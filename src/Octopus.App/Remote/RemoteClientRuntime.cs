@@ -5,6 +5,8 @@ using Octopus.Remote.Client;
 using Octopus.Remote.Security;
 using Octopus.Storage;
 
+using Octopus.Remote.Protocol;
+
 namespace Octopus.App.Remote;
 
 /// <summary>This computer's device key, shared by its two roles (a host for other devices, a device for other hosts). Made on first use.</summary>
@@ -15,6 +17,7 @@ public sealed class RemoteIdentityProvider(IAppPaths paths, ISecretStore secrets
     private DeviceIdentity? _identity;
 
     /// <summary>Where the paired devices and hosts are kept.</summary>
+    internal string? LoadedDeviceId => _identity?.Id;
     public string Folder => Path.Combine(paths.DataDirectory, "remote");
 
     public async Task<DeviceIdentity> GetAsync()
@@ -75,6 +78,9 @@ public sealed class RemoteIdentityProvider(IAppPaths paths, ISecretStore secrets
 /// </summary>
 public sealed class RemoteClientRuntime : RemoteHostConnections
 {
+    private readonly RemoteIdentityProvider _localIdentity;
+    internal string? LocalDeviceId => _localIdentity.LoadedDeviceId;
+
     public RemoteClientRuntime(
         RemoteIdentityProvider identity,
         ISettingsStore settings,
@@ -85,9 +91,19 @@ public sealed class RemoteClientRuntime : RemoteHostConnections
             identity.GetAsync,
             () => new PairedPeerStore(Path.Combine(identity.Folder, "hosts.json")),
             () => new DeviceDescription(string.IsNullOrWhiteSpace(settings.Current.Remote.DeviceName) ? Environment.MachineName : settings.Current.Remote.DeviceName!.Trim(), DeviceKind.Desktop),
-            RemoteHostRuntime.Hello,
+            new HelloMessage
+            {
+                AppVersion = RemoteHostRuntime.Hello.AppVersion,
+                Protocol = RemoteHostRuntime.Hello.Protocol,
+                MinProtocol = RemoteHostRuntime.Hello.MinProtocol,
+                MaxProtocol = RemoteHostRuntime.Hello.MaxProtocol,
+                Transport = RemoteHostRuntime.Hello.Transport,
+                TerminalBuild = RemoteHostRuntime.Hello.TerminalBuild,
+                Capabilities = [.. RemoteHostRuntime.Hello.Capabilities.Where(c => c != RemoteMethods.CapabilityAcpV2)],
+            },
             relay)
     {
+        _localIdentity = identity;
         if (providers is not null)
         {
             LlmProxy = new RemoteLlmProxyHandler(new LocalProviderTunnelResolver(providers, cowork));

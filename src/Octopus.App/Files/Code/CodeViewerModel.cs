@@ -15,6 +15,8 @@ public enum CodeBanner
     None,
     /// <summary>Opened read-only because the bytes are not valid UTF-8.</summary>
     ReadOnlyNotUtf8,
+    /// <summary>The owner allows this file to be viewed without editing.</summary>
+    ReadOnlyRemote,
     /// <summary>The file changed on disk while there are unsaved edits.</summary>
     DiskChanged,
     /// <summary>Saving failed.</summary>
@@ -127,7 +129,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
     public bool IsReadOnly => !IsEditing;
     public bool ShowUnsaved => IsDirty && IsEditing;
     public bool ShowSave => IsEditing && UseCodeEditor;
-    public bool BannerIsInfo => Banner == CodeBanner.ReadOnlyNotUtf8;
+    public bool BannerIsInfo => Banner is CodeBanner.ReadOnlyNotUtf8 or CodeBanner.ReadOnlyRemote;
     public bool BannerIsDiskChanged => Banner == CodeBanner.DiskChanged;
     public bool BannerIsSaveFailed => Banner == CodeBanner.SaveFailed;
 
@@ -264,6 +266,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
         codeEditorEnabled
         && (Context.Settings?.Current.Experiments.LanguageServer ?? false)
         && Context.Remote is null
+        && !Context.IsReadOnly
         && !string.IsNullOrWhiteSpace(Path);
 
     private void OnSettingsChanged(object? sender, EventArgs e)
@@ -278,14 +281,15 @@ public sealed partial class CodeViewerModel : FileViewerModel
                 UseCodeEditor = wantEditor;
                 if (HasContent)
                 {
-                    IsEditing = wantEditor && _fileIsUtf8;
+                    IsEditing = wantEditor && _fileIsUtf8 && !Context.IsReadOnly;
                     if (!wantEditor)
                     {
                         SetBanner(CodeBanner.None, "");
                     }
                     else
                     {
-                        if (_fileIsUtf8) SetBanner(CodeBanner.None, "");
+                        if (Context.IsReadOnly) SetBanner(CodeBanner.ReadOnlyRemote, "此文件以只读方式打开。");
+                        else if (_fileIsUtf8) SetBanner(CodeBanner.None, "");
                         else SetBanner(CodeBanner.ReadOnlyNotUtf8, AppLangResources.Get(AppLangResourceKind.MdReadOnlyNotUtf8));
                         EditorText = Text;
                         LoadId++;
@@ -415,8 +419,9 @@ public sealed partial class CodeViewerModel : FileViewerModel
             document = CodeFileText.Empty with { Text = raw };
         }
         _document = document;
-        IsEditing = UseCodeEditor && utf8;
-        if (!UseCodeEditor || utf8) SetBanner(CodeBanner.None, "");
+        IsEditing = UseCodeEditor && utf8 && !Context.IsReadOnly;
+        if (Context.IsReadOnly) SetBanner(CodeBanner.ReadOnlyRemote, "此文件以只读方式打开。");
+        else if (!UseCodeEditor || utf8) SetBanner(CodeBanner.None, "");
         else SetBanner(CodeBanner.ReadOnlyNotUtf8, AppLangResources.Get(AppLangResourceKind.MdReadOnlyNotUtf8));
         OnPropertyChanged(nameof(CanConvertToUtf8));
 
