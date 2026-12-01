@@ -79,9 +79,6 @@ public class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             desktop.MainWindow = new MainWindow();
-            var externalCapture = ExternalCaptureDraftReceiver.Track(
-                AppHost.Get<Octopus.Platform.IAppPaths>().DataDirectory, desktop.MainWindow,
-                () => BringToFront(desktop.MainWindow), AppHost.Get<Octopus.Storage.ISettingsStore>());
             StartupTrace.Log("app:initialize:main-window");
             var protocolServer = ProtocolActivation.StartServer(
                 uri => HandleProtocolUri(desktop, uri),
@@ -101,7 +98,13 @@ public class App : Application
                     () => HandleProtocolUri(desktop, startupUri),
                     Avalonia.Threading.DispatcherPriority.Background);
             }
-            AppHost.Get<Shell.TrayService>().Start(this);
+            var tray = AppHost.Get<TrayService>();
+            tray.Start(this);
+            var settings = AppHost.Get<Octopus.Storage.ISettingsStore>();
+            var captureMenu = ExternalCaptureMenuBar.Create(settings, tray.ShowWindow, AppHost.Get<ISettingsNavigator>());
+            var externalCapture = ExternalCaptureDraftReceiver.Track(
+                AppHost.Get<Octopus.Platform.IAppPaths>().DataDirectory, desktop.MainWindow,
+                () => BringToFront(desktop.MainWindow), settings, captureMenu);
             StartupTrace.Log("app:initialize:tray");
             AppHost.Get<Activity.AgentAttentionNotifier>().Start();
             StartupTrace.Log("app:initialize:attention-notifier");
@@ -174,6 +177,7 @@ public class App : Application
                 StartupTrace.Log("desktop:exit");
                 protocolServer.Dispose();
                 externalCapture?.Dispose();
+                captureMenu?.Dispose();
                 // No ssh process of a tunnel outlives the app (an installer that starts now may replace the files they run from).
                 AppHost.Get<Octopus.App.Services.ITunnelService>().StopAll();
                 // Settings and bots are written a moment after each change: the last ones go to disk before an installer starts.

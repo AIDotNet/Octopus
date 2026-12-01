@@ -106,6 +106,7 @@
         <AvaloniaResource Include="Assets/ConnectorIcons/connector-icons.json" />
         <!-- The window icon and the in-app logo (octopus.ico / .icns are for the exe and an .app bundle, not loaded at run time). -->
         <AvaloniaResource Include="Assets/Icon/*.png" />
+        <AvaloniaResource Include="Assets/Icon/capture-menu-*.pdf" />
     </ItemGroup>
 
     <ItemGroup>

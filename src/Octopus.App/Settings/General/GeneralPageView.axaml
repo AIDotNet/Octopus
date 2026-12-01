@@ -36,7 +36,7 @@
             <arc:SettingsRow Header="{l:AppLangResource SettingsAcceptExternalCaptures}"
                              IsVisible="{Binding SupportsExternalCaptures}"
                              settings:SettingHelp.Tip="{l:AppLangResource SettingsAcceptExternalCapturesHint}">
-                <arc:Switch IsChecked="{Binding AcceptExternalCaptures, Mode=TwoWay}"
+                <arc:Switch x:Name="ExternalCaptureSwitch" IsChecked="{Binding AcceptExternalCaptures, Mode=TwoWay}"
                             AutomationProperties.Name="{l:AppLangResource SettingsAcceptExternalCaptures}" />
             </arc:SettingsRow>
             <arc:SettingsRow Header="{l:AppLangResource SettingsTrayShow}"

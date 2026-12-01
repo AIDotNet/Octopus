@@ -552,6 +552,7 @@ public enum AppLangResourceKind
     SettingsRestoreAgentsHint,
     SettingsResumeAgents,
     SettingsResumeAgentsHint,
+    TrayOpenCaptureSettings,
     SettingsTrayShow,
     SettingsTrayShowHint,
     SettingsTrayClose,

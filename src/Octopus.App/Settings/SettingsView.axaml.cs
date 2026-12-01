@@ -22,6 +22,8 @@ namespace Octopus.App.Settings;
 /// </summary>
 public partial class SettingsView : UserControl
 {
+    internal const string ExternalCaptureSection = "general.external-captures";
+
     private Window? _hostWindow;
     private SettingsSearchResult? _pendingSearchTarget;
 
@@ -43,9 +45,10 @@ public partial class SettingsView : UserControl
         InitialSection = section;
         if (DataContext is SettingsViewModel viewModel)
         {
-            viewModel.Show(section);
+            viewModel.Show(section == ExternalCaptureSection ? "general" : section);
             Nav.SelectedKey = viewModel.SelectedKey;
             ScrollToTop();
+            FocusExternalCaptureSetting();
         }
     }
 
@@ -66,11 +69,25 @@ public partial class SettingsView : UserControl
         var viewModel = (SettingsViewModel)DataContext!;
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
         viewModel.SearchTargetActivated += OnSearchTargetActivated;
-        viewModel.Show(InitialSection);
+        viewModel.Show(InitialSection == ExternalCaptureSection ? "general" : InitialSection);
         BuildNavigation(viewModel);
         ArcLanguage.Changed += OnLanguageChanged;
         ScrollToTop();
         Focus();
+        FocusExternalCaptureSetting();
+    }
+
+    private void FocusExternalCaptureSetting()
+    {
+        if (InitialSection != ExternalCaptureSection) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (InitialSection != ExternalCaptureSection) return;
+            var toggle = ContentScroll.GetVisualDescendants().OfType<Control>()
+                .FirstOrDefault(control => control.Name == "ExternalCaptureSwitch");
+            toggle?.BringIntoView();
+            toggle?.Focus();
+        }, DispatcherPriority.Loaded);
     }
 
     protected override void OnUnloaded(RoutedEventArgs e)

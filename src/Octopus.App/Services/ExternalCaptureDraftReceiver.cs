@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Octopus.App.AgentGui;
+using Octopus.App.Shell;
 using Octopus.Storage;
 
 namespace Octopus.App.Services;
@@ -17,25 +18,29 @@ internal sealed class ExternalCaptureDraftReceiver : IDisposable
     private readonly Window _window;
     private readonly Action _activate;
     private readonly ISettingsStore _settings;
+    private readonly ExternalCaptureMenuBar? _menuBar;
     private CancellationTokenSource? _stopping;
     private Socket? _listener;
     private FileStream? _ownership;
     private bool _disposed;
 
-    private ExternalCaptureDraftReceiver(string directory, Window window, Action activate, ISettingsStore settings)
+    private ExternalCaptureDraftReceiver(string directory, Window window, Action activate, ISettingsStore settings,
+        ExternalCaptureMenuBar? menuBar)
     {
         _directory = directory;
         _window = window;
         _activate = activate;
         _settings = settings;
+        _menuBar = menuBar;
     }
 
     internal static bool IsSupported => OperatingSystem.IsMacOS();
 
-    internal static IDisposable? Track(string dataDirectory, Window window, Action activate, ISettingsStore settings)
+    internal static IDisposable? Track(string dataDirectory, Window window, Action activate, ISettingsStore settings,
+        ExternalCaptureMenuBar? menuBar = null)
     {
         if (!IsSupported) return null;
-        var receiver = new ExternalCaptureDraftReceiver(Path.Combine(dataDirectory, "capture"), window, activate, settings);
+        var receiver = new ExternalCaptureDraftReceiver(Path.Combine(dataDirectory, "capture"), window, activate, settings, menuBar);
         settings.Changed += receiver.OnSettingsChanged;
         receiver.ApplySettings();
         return receiver;
@@ -50,8 +55,15 @@ internal sealed class ExternalCaptureDraftReceiver : IDisposable
     private void ApplySettings()
     {
         if (_disposed) return;
-        if (_settings.Current.AcceptExternalCaptures) Start();
-        else Stop();
+        if (_settings.Current.AcceptExternalCaptures)
+        {
+            Start();
+            _menuBar?.SetListening(_listener is not null);
+        }
+        else
+        {
+            Stop();
+        }
     }
 
     public void Dispose()
@@ -87,6 +99,7 @@ internal sealed class ExternalCaptureDraftReceiver : IDisposable
 
     private void Stop()
     {
+        _menuBar?.SetListening(false);
         if (_listener is null) return;
         _stopping!.Cancel();
         _listener.Dispose();
@@ -138,9 +151,27 @@ internal sealed class ExternalCaptureDraftReceiver : IDisposable
     {
         while (!stopping.IsCancellationRequested)
         {
+            Socket accepted;
             try
             {
-                using var peer = await listener.AcceptAsync(stopping).ConfigureAwait(false);
+                accepted = await listener.AcceptAsync(stopping).ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is SocketException or OperationCanceledException or ObjectDisposedException)
+            {
+                if (!stopping.IsCancellationRequested)
+                {
+                    StartupTrace.LogException("external-capture:listen", error);
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (ReferenceEquals(_listener, listener)) Stop();
+                    });
+                }
+                return;
+            }
+
+            using var peer = accepted;
+            try
+            {
                 if (!IsCurrentUser(peer)) continue;
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stopping);
                 timeout.CancelAfter(TimeSpan.FromSeconds(5));
@@ -167,6 +198,7 @@ internal sealed class ExternalCaptureDraftReceiver : IDisposable
                 if (!target.TryGetTarget(out var model) || !model.CanReceiveExternalCapture) continue;
                 var chip = model.TryAddExternalCapture(capture);
                 if (chip is null) return null;
+                _menuBar?.FlashAccepted();
                 _activate();
                 return capture.WantsCardBounds
                     ? CaptureCardPlacement.WaitAsync(_window, () => FindCard(model, chip), ct)
