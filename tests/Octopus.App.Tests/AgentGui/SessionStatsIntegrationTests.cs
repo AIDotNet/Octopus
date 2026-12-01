@@ -42,7 +42,7 @@ public sealed class SessionStatsIntegrationTests
         public Task<SessionMigrationChoice?> AskAsync(SessionMigrationFormViewModel form) => Task.FromResult<SessionMigrationChoice?>(null);
     }
 
-    private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs = 4000)
+    private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs = 4000, string failureMessage = "Timed out waiting for condition.")
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
         while (!predicate() && DateTime.UtcNow < deadline)
@@ -51,7 +51,7 @@ public sealed class SessionStatsIntegrationTests
             await Task.Delay(15);
         }
         Dispatcher.UIThread.RunJobs();
-        Assert.True(predicate(), "Timed out waiting for condition.");
+        Assert.True(predicate(), failureMessage);
     }
 
     [AvaloniaFact]
@@ -167,7 +167,8 @@ public sealed class SessionStatsIntegrationTests
             window.MouseMove(usageCenter.Value - new Vector(1, 0));
             window.MouseMove(usageCenter.Value);
             Assert.True(usageBadge.IsPointerOver, "The pointer did not reach the usage badge.");
-            Assert.True(Frames.Until(() => usageHoverCard.IsOpen, milliseconds: 1500), "Usage hover card did not open.");
+            // Yield to Avalonia's dispatcher loop so it can deliver the hover-intent timer.
+            await WaitUntilAsync(() => usageHoverCard.IsOpen, timeoutMs: 1500, failureMessage: "Usage hover card did not open.");
 
             // Closing the tab finalizes EndedAt & ExitReason = completed.
             await vm.CloseAsync();
