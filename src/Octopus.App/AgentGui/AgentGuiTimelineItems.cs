@@ -2622,6 +2622,8 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
     [ObservableProperty] public partial string? AltText { get; private set; }
     [ObservableProperty] public partial string? ErrorMessage { get; private set; }
     [ObservableProperty] public partial string? FilePath { get; private set; }
+    /// <summary>The http(s) URL the image was loaded from, when the tool returned one (carried to remote mirrors).</summary>
+    public string? SourceUri { get; private set; }
 
     public bool HasPrompt => !string.IsNullOrWhiteSpace(Prompt);
     public bool HasFilePath => !string.IsNullOrWhiteSpace(FilePath);
@@ -2818,6 +2820,7 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
         var remoteUri = IsRemoteImageUri(image.Uri)
             ? ImagePipeline.NormalizeUrl(image.Uri!) ?? image.Uri!.Trim()
             : null;
+        if (remoteUri is not null) SourceUri = remoteUri;
         // Compute a lightweight fingerprint so identical updates don't re-decode bitmaps unnecessarily.
         var key = !string.IsNullOrEmpty(image.Base64Data)
             ? $"b64:{image.Base64Data.Length}:{(image.Base64Data.Length > 24 ? image.Base64Data[^24..] : image.Base64Data)}"

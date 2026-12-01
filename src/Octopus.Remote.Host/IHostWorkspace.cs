@@ -155,6 +155,7 @@ public interface IHostWorkspace
     Task DeleteBotChatAsync(string botId, string chatId) => throw NoBots();
     Task ResolveBotItemAsync(ResolveBotItemMessage request) => throw NoBots();
     Task ToggleBotConnectorAsync(ToggleBotConnectorMessage request) => throw NoBots();
+    Task<BotMessage> ConfigureBotConnectorAsync(ConfigureBotConnectorMessage request) => throw NoBots();
 
     // Bot Groups (multi-bot collaborative rooms, BotGroupMessages.cs).
     bool SupportsBotGroups => false;

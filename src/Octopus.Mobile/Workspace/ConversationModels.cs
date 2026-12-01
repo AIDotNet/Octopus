@@ -243,6 +243,33 @@ public sealed partial class ConversationImageSegment(string imageId) : Conversat
     [NotifyPropertyChangedFor(nameof(HasError))]
     public partial string? ErrorMessage { get; set; }
 
+    /// <summary>An http(s) URL the host got from a tool (product photo, payment QR code); loaded on the phone and openable in the browser.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUri), nameof(HasNoUri), nameof(UriMarkdown), nameof(IsQrCode), nameof(OpenInBrowserLabel))]
+    public partial string? Uri { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UriMarkdown), nameof(IsQrCode), nameof(OpenInBrowserLabel))]
+    public partial string? AltText { get; set; }
+
+    public bool HasUri => !string.IsNullOrEmpty(Uri);
+    public bool HasNoUri => !HasUri;
+
+    /// <summary>The image as Markdown, so the phone's Markdown image pipeline loads, caches and sizes it.</summary>
+    public string UriMarkdown => HasUri
+        ? $"![{(AltText ?? "").Replace("[", "(").Replace("]", ")").ReplaceLineEndings(" ")}]({Uri!.Replace(" ", "%20").Replace(")", "%29")})"
+        : "";
+
+    /// <summary>A QR code can't be scanned from the phone that shows it, so it gets an "open in browser" action worded for that.</summary>
+    public bool IsQrCode => HasUri
+        && ((AltText?.Contains("二维码", StringComparison.Ordinal) ?? false)
+            || (AltText?.Contains("QR", StringComparison.OrdinalIgnoreCase) ?? false)
+            || Uri!.Contains("qr", StringComparison.OrdinalIgnoreCase));
+
+    public string OpenInBrowserLabel => MobileLangResources.Get(IsQrCode
+        ? MobileLangResourceKind.ConversationOpenQrInBrowser
+        : MobileLangResourceKind.ConversationOpenImageInBrowser);
+
     public bool HasFilePath => !string.IsNullOrEmpty(FilePath);
     public bool IsWorking => Status is "queued" or "generating";
     public bool HasError => Status == "error" || !string.IsNullOrEmpty(ErrorMessage);
@@ -581,6 +608,8 @@ public sealed partial class ConversationAssistantEntry(string id) : Conversation
                     }
                     seg.Prompt = string.IsNullOrWhiteSpace(img.Prompt) ? img.AltText : img.Prompt;
                     seg.FilePath = string.IsNullOrWhiteSpace(img.FilePath) ? null : img.FilePath;
+                    seg.AltText = img.AltText;
+                    seg.Uri = Octopus.Mobile.Common.MobileFileLinks.IsWebUrl(img.Uri) ? img.Uri!.Trim() : null;
                     seg.Status = string.IsNullOrWhiteSpace(img.Status) ? "done" : img.Status;
                     seg.ErrorMessage = string.IsNullOrWhiteSpace(img.ErrorMessage) ? null : img.ErrorMessage;
                     nextSegments.Add(seg);

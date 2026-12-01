@@ -1281,6 +1281,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                                 Prompt = Blank(img.Prompt),
                                 AltText = Blank(img.AltText),
                                 FilePath = Blank(img.FilePath),
+                                Uri = Blank(img.SourceUri),
                                 ErrorMessage = Blank(img.ErrorMessage),
                             },
                         });
@@ -1489,6 +1490,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             && string.Equals(a.Prompt, b.Prompt, StringComparison.Ordinal)
             && string.Equals(a.AltText, b.AltText, StringComparison.Ordinal)
             && string.Equals(a.FilePath, b.FilePath, StringComparison.Ordinal)
+            && string.Equals(a.Uri, b.Uri, StringComparison.Ordinal)
             && string.Equals(a.ErrorMessage, b.ErrorMessage, StringComparison.Ordinal);
     }
 

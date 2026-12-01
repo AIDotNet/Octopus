@@ -218,6 +218,7 @@ public sealed class HelloMessage
 [JsonSerializable(typeof(RenameBotChatMessage))]
 [JsonSerializable(typeof(ResolveBotItemMessage))]
 [JsonSerializable(typeof(ToggleBotConnectorMessage))]
+[JsonSerializable(typeof(ConfigureBotConnectorMessage))]
 [JsonSerializable(typeof(BotGroupMessageDto))]
 [JsonSerializable(typeof(BotGroupMemberDto))]
 [JsonSerializable(typeof(BotGroupThreadDto))]

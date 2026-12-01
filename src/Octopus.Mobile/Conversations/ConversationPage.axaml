@@ -1136,7 +1136,25 @@
                                         </DataTemplate>
 
                                         <DataTemplate DataType="ws:ConversationImageSegment">
+                                            <StackPanel Spacing="6">
+                                            <StackPanel Spacing="6" IsVisible="{Binding HasUri}">
+                                                <common:MobileMarkdownView Markdown="{Binding UriMarkdown}"
+                                                                           ImageContext="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).MarkdownImageContext}"
+                                                                           LinkTargetCommand="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).OpenLinkCommand}" />
+                                                <Button Classes="plainHit"
+                                                        HorizontalAlignment="Left"
+                                                        Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).OpenLinkCommand}"
+                                                        CommandParameter="{Binding Uri}">
+                                                    <Border Classes="attachChip">
+                                                        <TextBlock Text="{Binding OpenInBrowserLabel}"
+                                                                   FontSize="12"
+                                                                   Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                                   VerticalAlignment="Center" />
+                                                    </Border>
+                                                </Button>
+                                            </StackPanel>
                                             <Button Classes="plainHit"
+                                                    IsVisible="{Binding HasNoUri}"
                                                     HorizontalAlignment="Left"
                                                     IsEnabled="{Binding HasFilePath}"
                                                     Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).OpenFileCommand}"
@@ -1153,6 +1171,7 @@
                                                     </StackPanel>
                                                 </Border>
                                             </Button>
+                                            </StackPanel>
                                         </DataTemplate>
 
                                         <DataTemplate DataType="ws:ConversationNoticeSegment">
