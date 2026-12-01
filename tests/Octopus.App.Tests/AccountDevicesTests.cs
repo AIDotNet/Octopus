@@ -8,6 +8,7 @@ using Octopus.App.Composition;
 using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.App.Settings.Remote;
+using Octopus.App.Sidebar;
 using Octopus.App.Workspace;
 using Octopus.Platform;
 using Octopus.Remote.Client;
@@ -199,6 +200,17 @@ public class AccountDevicesTests
         Assert.True(studio.NeedsPassword);
         Assert.DoesNotContain(page.Devices, row => row.Name == "Bob's Mac");
 
+        // The sidebar device switcher lists the same online computer before pairing, as one a password opens.
+        var switcher = AppHost.Get<DeviceSwitcherViewModel>();
+        await Until(() => switcher.RemoteDevices.Any(row => row.Name == "Studio" && row.RequiresPassword), "the sidebar lists Studio as password-accessible");
+        var studioDevice = switcher.RemoteDevices.Single(row => row.Name == "Studio");
+        Assert.Equal("输入密码", studioDevice.StatusText);
+        var officeDevice = switcher.RemoteDevices.Single(row => row.Name == "Office PC");
+        Assert.True(officeDevice.IsOffline);
+        Assert.False(officeDevice.RequiresPassword);
+        Assert.DoesNotContain(switcher.RemoteDevices, row => row.Name == "Bob's Mac");
+        Assert.DoesNotContain(switcher.RemoteDevices, row => row.Name == "Ada's iPhone");
+
         // A wrong password: turned away, nothing remembered on either side.
         studio.BeginEnteringCommand.Execute(null);
         studio.Password = "AAAA-BBBB";
@@ -214,12 +226,12 @@ public class AccountDevicesTests
         studio.Password = "k7pq-2m9";
         Assert.False(studio.CanSubmit);
 
-        // The right one, typed as people do: in, remembered as paired by password on both sides, connected.
-        studio.Password = "k7pq 2m9x";
-        studio.SubmitCommand.Execute(null);
-        await Wait(studio.Connecting);
-        Assert.Null(studio.ErrorText);
-        Assert.False(studio.IsEntering);
+        // The right one from the sidebar: in, remembered as paired by password on both sides, connected and selected.
+        AppHost.Get<FakeDialogService>().AccessPasswordAnswer = "k7pq 2m9x";
+        studioDevice.SelectCommand.Execute(null);
+        await Until(() => client.Hosts.Find(other.Identity.Id) is not null, "the sidebar password flow paired Studio");
+        await Until(() => client.StateOf(other.Identity.Id) == RemoteHostState.Connected, "Studio is connected");
+        await Until(() => AppHost.Get<IProjectService>().ActiveDeviceKey == Octopus.Core.Projects.DeviceKeys.Remote(other.Identity.Id), "Studio becomes the active device");
         var remembered = client.Hosts.Find(other.Identity.Id);
         Assert.NotNull(remembered);
         Assert.Equal(PairedVia.Password, remembered!.Via);
@@ -238,6 +250,28 @@ public class AccountDevicesTests
         Assert.DoesNotContain(StudioPassword, carried);
         Assert.DoesNotContain("K7PQ", carried, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("studio-project", carried);
+    }
+
+    [AvaloniaFact]
+    public async Task An_account_computer_referenced_by_projects_keeps_its_account_row_before_pairing()
+    {
+        await using var relay = new FakeRelay();
+        await using var other = await OtherComputer.StartAsync(relay);
+        await Until(() => other.Link.State == RelayLinkState.Online, "the other computer is on the relay");
+        await Until(() => relay.FeaturesOf(other.Identity.Id).Contains(RelayHostFeatures.PasswordAccess), "the other computer says it takes passwords");
+        await SignIn(relay);
+
+        var projects = AppHost.Get<IProjectService>();
+        projects.AddRemoteProject(other.Identity.Id, "studio-remote-project", "/home/studio/project", "studio-remote-project");
+        projects.SetActiveDevice(Octopus.Core.Projects.DeviceKeys.Local);
+
+        var switcher = AppHost.Get<DeviceSwitcherViewModel>();
+        await Until(() => switcher.RemoteDevices.Any(row => row.Name == "Studio" && row.RequiresPassword), "the account row is not hidden by the project reference");
+        var studio = switcher.RemoteDevices.Single(row => row.Name == "Studio");
+        Assert.True(studio.IsAccountDevice);
+        Assert.True(studio.RequiresPassword);
+        Assert.Equal(1, studio.ProjectCount);
+        Assert.DoesNotContain(switcher.RemoteDevices, row => row.Name == other.Identity.Id);
     }
 
     [AvaloniaFact]
