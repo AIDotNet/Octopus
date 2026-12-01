@@ -373,6 +373,101 @@ public sealed class DevContainerImporterTests
         }
     }
 
+    [Fact]
+    public async Task CreateBuildContextTarGzAsync_HonorsDockerIgnoreAndNegations()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "octopus-dc-dockerignore-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "logs"));
+        Directory.CreateDirectory(Path.Combine(root, "src", "obj-ish"));
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "keep.txt"), "keep");
+            File.WriteAllText(Path.Combine(root, "secret.txt"), "secret");
+            File.WriteAllText(Path.Combine(root, "logs", "app.log"), "log");
+            File.WriteAllText(Path.Combine(root, "logs", "important.log"), "important");
+            File.WriteAllText(Path.Combine(root, "src", "code.cs"), "code");
+            File.WriteAllText(Path.Combine(root, ".dockerignore"), """
+                # comment line
+                secret.txt
+                **/*.log
+                !**/important.log
+                """);
+
+            var entries = await PackEntriesAsync(root);
+
+            Assert.Contains("keep.txt", entries);
+            Assert.Contains("src/code.cs", entries);
+            Assert.Contains("logs/important.log", entries);
+            Assert.DoesNotContain("secret.txt", entries);
+            Assert.DoesNotContain("logs/app.log", entries);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task CreateBuildContextTarGzAsync_NeverPacksCredentialDirectories()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "octopus-dc-creds-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, ".ssh"));
+        Directory.CreateDirectory(Path.Combine(root, "sub", ".aws"));
+        Directory.CreateDirectory(Path.Combine(root, "src"));
+        try
+        {
+            File.WriteAllText(Path.Combine(root, ".ssh", "id_rsa"), "KEY");
+            File.WriteAllText(Path.Combine(root, "sub", ".aws", "credentials"), "AWS");
+            File.WriteAllText(Path.Combine(root, "src", "ok.txt"), "ok");
+
+            var entries = await PackEntriesAsync(root);
+
+            Assert.Contains("src/ok.txt", entries);
+            Assert.DoesNotContain(entries, e => e.Contains("id_rsa", StringComparison.Ordinal)
+                || e.Contains("credentials", StringComparison.Ordinal)
+                || e.Contains(".ssh", StringComparison.Ordinal)
+                || e.Contains(".aws", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void DockerIgnoreMatcher_MatchesDockerSemantics()
+    {
+        var matcher = DockerIgnoreMatcher.Parse(["*.md", "!README.md", "build", "docs/**/temp"]);
+        Assert.True(matcher.IsExcluded("notes.md"));
+        Assert.False(matcher.IsExcluded("README.md"));
+        Assert.True(matcher.IsExcluded("build"));
+        Assert.True(matcher.IsExcluded("build/output.bin"));
+        Assert.True(matcher.IsExcluded("docs/a/b/temp"));
+        Assert.False(matcher.IsExcluded("docs/a/b/temperature"));
+        Assert.False(matcher.IsExcluded("src/notes.mdx"));
+        Assert.True(matcher.HasNegations);
+
+        var rootOnly = DockerIgnoreMatcher.Parse(["/*.md"]);
+        Assert.True(rootOnly.IsExcluded("top.md"));
+        Assert.False(rootOnly.IsExcluded("sub/top.md"));
+
+        var star = DockerIgnoreMatcher.Parse(["*.md"]);
+        Assert.False(star.IsExcluded("sub/deep.md"));
+    }
+
+    private static async Task<List<string>> PackEntriesAsync(string contextDir)
+    {
+        await using var tarStream = await DockerEngineClient.CreateBuildContextTarGzAsync(contextDir, CancellationToken.None);
+        await using var gzip = new GZipStream(tarStream, CompressionMode.Decompress);
+        await using var tar = new TarReader(gzip);
+        var entries = new List<string>();
+        while (await tar.GetNextEntryAsync() is { } entry)
+        {
+            entries.Add(entry.Name);
+        }
+        return entries;
+    }
+
     private sealed class BuildCaptureHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

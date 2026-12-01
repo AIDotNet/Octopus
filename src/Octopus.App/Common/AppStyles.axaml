@@ -584,7 +584,7 @@
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="CornerRadius" Value="4" />
-        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+        <Setter Property="Foreground" Value="{DynamicResource OctopusThemeStatusBarMutedForeground}" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Focusable" Value="False" />
         <Setter Property="FocusAdorner" Value="{x:Null}" />
@@ -603,13 +603,13 @@
             </ControlTemplate>
         </Setter>
         <Style Selector="^:pointerover">
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            <Setter Property="Foreground" Value="{DynamicResource OctopusThemeStatusBarHoverForeground}" />
         </Style>
         <Style Selector="^:pointerover /template/ Border#PART_Bg">
-            <Setter Property="Background" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            <Setter Property="Background" Value="{DynamicResource OctopusThemeStatusBarHoverBackground}" />
         </Style>
         <Style Selector="^.active">
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+            <Setter Property="Foreground" Value="{DynamicResource OctopusThemeStatusBarForeground}" />
         </Style>
     </Style>
 
