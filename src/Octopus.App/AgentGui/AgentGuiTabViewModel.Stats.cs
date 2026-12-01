@@ -576,6 +576,8 @@ public sealed partial class AgentGuiTabViewModel
     private void NotifyUsagePresentationProperties()
     {
         OnPropertyChanged(nameof(HasUsageStats));
+        OnPropertyChanged(nameof(HasHeaderTelemetry));
+        OnPropertyChanged(nameof(HasHeaderTelemetrySeparator));
         OnPropertyChanged(nameof(UsageStatsText));
         OnPropertyChanged(nameof(ContextUsageValueText));
         OnPropertyChanged(nameof(HasContextUsageLimit));

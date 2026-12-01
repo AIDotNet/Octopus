@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
+using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -11,8 +12,10 @@ using Octopus.Acp.Protocol;
 using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.App.Plugins;
+using Octopus.App.Services;
 using Octopus.Ticker;
 using StreamMark.Avalonia;
+using StreamMark.Avalonia.Images;
 using TKCode.Arc;
 using TKCode.Arc.Icons.Lucide;
 
@@ -439,8 +442,24 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
     public bool CanOpenScriptPreview => _openScript is not null && IsLargeCommand;
     public bool IsOutputTruncated => _isOutputTruncated;
     public bool IsDiffTruncated => _isDiffTruncated;
-    public string? FullOutputPath => _fullCombinedOutputPath ?? _fullStdoutPath ?? _fullOutputTextPath ?? _fullStderrPath;
-    public string? FullDiffPath => _fullDiffPath;
+    public string? FullOutputPath
+    {
+        get
+        {
+            var path = _fullCombinedOutputPath ?? _fullStdoutPath ?? _fullOutputTextPath ?? _fullStderrPath;
+            if (path is not null) (_spillStore ?? _ownedSpillStore)?.FlushPending();
+            return path;
+        }
+    }
+
+    public string? FullDiffPath
+    {
+        get
+        {
+            if (_fullDiffPath is not null) (_spillStore ?? _ownedSpillStore)?.FlushPending();
+            return _fullDiffPath;
+        }
+    }
     public bool CanViewFullOutput => _openFullOutput is not null && _isOutputTruncated;
     public bool CanViewFullDiff => _openFullDiff is not null && _isDiffTruncated;
     public bool CanExportRaw => _exportRaw is not null && (_isOutputTruncated || _isDiffTruncated);
@@ -689,6 +708,8 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
     /// <summary>Returns a file path on disk containing the full un-truncated output for opening in a viewer tab or exporting.</summary>
     public string? GetOrCreateFullOutputFilePath()
     {
+        var store = _spillStore ?? _ownedSpillStore;
+        store?.FlushPending();
         var hasStdout = !string.IsNullOrEmpty(Stdout) || _fullStdoutPath is not null;
         var hasStderr = !string.IsNullOrEmpty(Stderr) || _fullStderrPath is not null;
         var hasText = !string.IsNullOrEmpty(OutputText) || _fullOutputTextPath is not null;
@@ -701,17 +722,22 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
         }
         var full = ReadFullOutput();
         if (string.IsNullOrEmpty(full)) return null;
-        _fullCombinedOutputPath = GetOrCreateSpillStore().WriteSnapshot($"{_spillKeyPrefix}.full-output.log", full);
+        var activeStore = GetOrCreateSpillStore();
+        _fullCombinedOutputPath = activeStore.WriteSnapshot($"{_spillKeyPrefix}.full-output.log", full);
+        activeStore.FlushPending();
         return _fullCombinedOutputPath;
     }
 
     /// <summary>Returns a file path on disk containing the full un-truncated diff for opening in a viewer tab or exporting.</summary>
     public string? GetOrCreateFullDiffFilePath()
     {
+        (_spillStore ?? _ownedSpillStore)?.FlushPending();
         if (_fullDiffPath is not null && File.Exists(_fullDiffPath)) return _fullDiffPath;
         var full = ReadFullDiff();
         if (string.IsNullOrEmpty(full)) return null;
-        _fullDiffPath = GetOrCreateSpillStore().WriteSnapshot($"{_spillKeyPrefix}.diff", full);
+        var activeStore = GetOrCreateSpillStore();
+        _fullDiffPath = activeStore.WriteSnapshot($"{_spillKeyPrefix}.diff", full);
+        activeStore.FlushPending();
         return _fullDiffPath;
     }
 
@@ -2537,7 +2563,9 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
 
     private readonly Action<string>? _openFile;
     private readonly string? _workingDirectory;
+    private readonly MarkdownImageCacheService? _imageCache;
     private Bitmap? _currentBitmap;
+    private ImageLease? _remoteLease;
     private int _decodeGeneration;
     private bool _decodePending;
     private string? _lastSourceKey;
@@ -2550,11 +2578,13 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
         string id,
         Action<string>? openFile = null,
         string? workingDirectory = null,
-        bool isReplay = false)
+        bool isReplay = false,
+        MarkdownImageCacheService? imageCache = null)
     {
         Id = id;
         _openFile = openFile;
         _workingDirectory = workingDirectory;
+        _imageCache = imageCache;
         IsReplay = isReplay;
         Seed = Math.Abs(StringComparer.Ordinal.GetHashCode(id)) % 997 + 1;
         Labels = CreateLocalizedLabels();
@@ -2712,11 +2742,14 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
         _cachedBase64 = null;
         Source = null;
         var bmp = _currentBitmap;
+        var remoteLease = _remoteLease;
         _currentBitmap = null;
+        _remoteLease = null;
         if (bmp is not null)
         {
             try { bmp.Dispose(); } catch { }
         }
+        remoteLease?.Dispose();
     }
 
     private void SetPrompt(string value)
@@ -2763,18 +2796,32 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
             _cachedBase64 = existingFile is not null ? null : image.Base64Data;
         }
 
+        var remoteUri = IsRemoteImageUri(image.Uri)
+            ? ImagePipeline.NormalizeUrl(image.Uri!) ?? image.Uri!.Trim()
+            : null;
         // Compute a lightweight fingerprint so identical updates don't re-decode bitmaps unnecessarily.
         var key = !string.IsNullOrEmpty(image.Base64Data)
             ? $"b64:{image.Base64Data.Length}:{(image.Base64Data.Length > 24 ? image.Base64Data[^24..] : image.Base64Data)}"
-            : !string.IsNullOrEmpty(image.FilePath)
-                ? $"file:{image.FilePath}"
-                : null;
+            : remoteUri is not null && existingFile is null
+                ? $"uri:{remoteUri}"
+                : !string.IsNullOrEmpty(image.FilePath)
+                    ? $"file:{image.FilePath}"
+                    : remoteUri is not null
+                        ? $"uri:{remoteUri}"
+                        : null;
         if (key is null || string.Equals(key, _lastSourceKey, StringComparison.Ordinal))
         {
             return;
         }
 
         var b64 = image.Base64Data;
+        if (string.IsNullOrEmpty(b64) && existingFile is null && remoteUri is not null)
+        {
+            _lastSourceKey = key;
+            BeginRemoteImageLoad(remoteUri, key);
+            return;
+        }
+
         var shouldDecodeAsync = (!string.IsNullOrEmpty(b64) && b64.Length > SyncDecodeMaxBase64Chars)
             || (string.IsNullOrEmpty(b64) && existingFile is not null && TryGetFileLength(existingFile) > SyncDecodeMaxFileBytes);
 
@@ -2864,6 +2911,96 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
         });
     }
 
+    private void BeginRemoteImageLoad(string normalizedUri, string key)
+    {
+        var pipeline = (_imageCache ?? MarkdownImageCacheService.TryCurrent)?.Images;
+        if (pipeline is null)
+        {
+            _decodePending = false;
+            ErrorMessage ??= AppLangResources.Get(AppLangResourceKind.AgentGuiImageFailed);
+            RevealStatus = ImageRevealStatus.Error;
+            return;
+        }
+
+        _decodePending = true;
+        var gen = Interlocked.Increment(ref _decodeGeneration);
+        _ = LoadRemoteImageAsync(pipeline, normalizedUri, key, gen);
+    }
+
+    private async Task LoadRemoteImageAsync(ImagePipeline pipeline, string normalizedUri, string key, int gen)
+    {
+        ImageLease? lease = null;
+        PixelSize pixelSize = default;
+        string? failure = null;
+        try
+        {
+            using var loaded = await pipeline.LoadAsync(normalizedUri, MaxDecodeWidthPx, CancellationToken.None).ConfigureAwait(false);
+            if (loaded.Status == ImageLoadStatus.Loaded && loaded.Lease is not null)
+            {
+                lease = loaded.Lease.AddRef();
+                pixelSize = loaded.PixelSize;
+            }
+            else
+            {
+                failure = loaded.Reason;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or TaskCanceledException or InvalidOperationException or NotSupportedException or ObjectDisposedException or ArgumentException or FormatException)
+        {
+            failure = ex.Message;
+        }
+
+        UiContext.PostToUi(() =>
+        {
+            if (_disposed || gen != Volatile.Read(ref _decodeGeneration) || !string.Equals(key, _lastSourceKey, StringComparison.Ordinal))
+            {
+                lease?.Dispose();
+                return;
+            }
+
+            _decodePending = false;
+            if (lease is not null)
+            {
+                ReplaceRemoteLease(lease, pixelSize);
+                if (RevealStatus == ImageRevealStatus.Error)
+                {
+                    ErrorMessage = null;
+                    RevealStatus = IsReplay ? null : ImageRevealStatus.Done;
+                }
+            }
+            else if (Source is null)
+            {
+                ErrorMessage ??= FirstNonEmpty(failure, AppLangResources.Get(AppLangResourceKind.AgentGuiImageFailed));
+                RevealStatus = ImageRevealStatus.Error;
+            }
+            NotifyComputedProperties();
+        });
+    }
+
+    private void ReplaceRemoteLease(ImageLease lease, PixelSize pixelSize)
+    {
+        if (pixelSize.Width > 0 && pixelSize.Height > 0)
+        {
+            AspectRatio = Math.Clamp((double)pixelSize.Width / pixelSize.Height, 0.45, 2.4);
+        }
+
+        var previousLease = _remoteLease;
+        var previousBitmap = _currentBitmap;
+        _remoteLease = lease;
+        _currentBitmap = null;
+        Source = lease.Image;
+        if (previousBitmap is not null)
+        {
+            try { previousBitmap.Dispose(); } catch { }
+        }
+        previousLease?.Dispose();
+    }
+
+    private static bool IsRemoteImageUri(string? uri) =>
+        !string.IsNullOrWhiteSpace(uri)
+        && Uri.TryCreate(uri, UriKind.Absolute, out var parsed)
+        && (parsed.Scheme == Uri.UriSchemeHttp || parsed.Scheme == Uri.UriSchemeHttps);
+
     private void ReplaceCurrentBitmap(Bitmap decoded)
     {
         if (decoded.PixelSize.Width > 0 && decoded.PixelSize.Height > 0)
@@ -2871,13 +3008,17 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
             AspectRatio = Math.Clamp((double)decoded.PixelSize.Width / decoded.PixelSize.Height, 0.45, 2.4);
         }
         var previous = _currentBitmap;
+        var previousLease = _remoteLease;
+        _remoteLease = null;
         _currentBitmap = decoded;
         Source = decoded;
+        Services.CrashBreadcrumbs.Record("img:agent-bitmap", $"{decoded.PixelSize.Width}x{decoded.PixelSize.Height} replaced={(previous is not null ? 1 : 0)}");
         // Dispose superseded streaming preview bitmap immediately instead of leaking every preview until turn Dispose.
         if (previous is not null && !ReferenceEquals(previous, decoded))
         {
             try { previous.Dispose(); } catch { }
         }
+        previousLease?.Dispose();
     }
 
     private void NotifyComputedProperties()

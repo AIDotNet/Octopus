@@ -351,7 +351,8 @@ function serializeFile(file) {
   const out = { ...file };
   if (file.seen instanceof Set) out.seen = [...file.seen];
   if (file.seenTurns instanceof Set) out.seenTurns = [...file.seenTurns];
-  if (file.lastShutdown instanceof Map) out.lastShutdown = Object.fromEntries(file.lastShutdown);
+  // Serialize dynamic-key Maps as entry arrays instead of plain objects so Jaunt does not spawn a unique Shape per dynamic key.
+  if (file.lastShutdown instanceof Map) out.lastShutdown = [...file.lastShutdown.entries()];
   return out;
 }
 
@@ -359,10 +360,30 @@ function deserializeFile(raw) {
   const file = { ...(raw ?? {}) };
   if (Array.isArray(file.seen)) file.seen = new Set(file.seen);
   if (Array.isArray(file.seenTurns)) file.seenTurns = new Set(file.seenTurns);
-  if (file.lastShutdown && typeof file.lastShutdown === 'object' && !(file.lastShutdown instanceof Map)) {
+  if (Array.isArray(file.lastShutdown)) {
+    file.lastShutdown = new Map(file.lastShutdown);
+  } else if (file.lastShutdown && typeof file.lastShutdown === 'object' && !(file.lastShutdown instanceof Map)) {
     file.lastShutdown = new Map(Object.entries(file.lastShutdown));
   }
   return file;
+}
+
+function serializeRow(row) {
+  const out = { ...row };
+  if (row.buckets instanceof Map) out.buckets = [...row.buckets.entries()];
+  return out;
+}
+
+function deserializeRow(raw) {
+  const row = { ...(raw ?? {}) };
+  if (Array.isArray(row.buckets)) {
+    row.buckets = new Map(row.buckets);
+  } else if (row.buckets && typeof row.buckets === 'object' && !(row.buckets instanceof Map)) {
+    row.buckets = new Map(Object.entries(row.buckets).map(([k, v]) => [Number(k), v]));
+  } else if (!(row.buckets instanceof Map)) {
+    row.buckets = new Map();
+  }
+  return row;
 }
 
 async function ensureLoaded() {
@@ -374,15 +395,27 @@ async function ensureLoaded() {
         if (snapPath && await fs.exists(snapPath)) {
           const parsed = JSON.parse(await fs.readText(snapPath));
           if (parsed && typeof parsed === 'object') {
-            if (parsed.files && typeof parsed.files === 'object') {
+            if (Array.isArray(parsed.files)) {
+              for (const entry of parsed.files) {
+                if (Array.isArray(entry) && entry.length >= 2) files.set(entry[0], deserializeFile(entry[1]));
+              }
+            } else if (parsed.files && typeof parsed.files === 'object') {
               for (const [p, f] of Object.entries(parsed.files)) files.set(p, deserializeFile(f));
             }
             const cutoffDay = localDay(Date.now() - MAX_DAYS * DAY);
-            if (parsed.totals && typeof parsed.totals === 'object') {
+            if (Array.isArray(parsed.totals)) {
+              for (const entry of parsed.totals) {
+                if (!Array.isArray(entry) || entry.length < 2) continue;
+                const [k, row] = entry;
+                const day = typeof k === 'string' ? k.split('|')[0] : '';
+                if (day && day < cutoffDay) continue;
+                if (row && typeof row === 'object') totals.set(k, deserializeRow(row));
+              }
+            } else if (parsed.totals && typeof parsed.totals === 'object') {
               for (const [k, row] of Object.entries(parsed.totals)) {
                 const day = k.split('|')[0];
                 if (day && day < cutoffDay) continue;
-                if (row && typeof row === 'object') totals.set(k, row);
+                if (row && typeof row === 'object') totals.set(k, deserializeRow(row));
               }
             }
             if (parsed.snapshotMeta && typeof parsed.snapshotMeta === 'object') {
@@ -417,12 +450,13 @@ function enqueueWrite(fn) {
 async function saveSnapshot() {
   const path = dataFile(SNAPSHOT_FILE);
   if (!path) return;
-  const serializedFiles = {};
-  for (const [p, f] of files) serializedFiles[p] = serializeFile(f);
-  const serializedTotals = {};
-  for (const [k, row] of totals) serializedTotals[k] = row;
+  // v2 stores dynamic Maps as [key, value] arrays so serializing and re-parsing never builds dynamic-key object Shapes in Jaunt.
+  const serializedFiles = [];
+  for (const [p, f] of files) serializedFiles.push([p, serializeFile(f)]);
+  const serializedTotals = [];
+  for (const [k, row] of totals) serializedTotals.push([k, serializeRow(row)]);
   const payload = JSON.stringify({
-    version: 1,
+    version: 2,
     snapshotMeta,
     skipped,
     files: serializedFiles,
@@ -474,7 +508,7 @@ function record(timestamp, agent, model, tokens, { requests = 1, directCost, cwd
     total: 0, cost: 0, unpriced: 0,
     directCost: 0,
     nonDirect: { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 },
-    buckets: {},
+    buckets: new Map(),
     snapshotPrice: clonePrice(curPrice),
     priceSource: curInfo.source,
     priceSyncedAt: curInfo.syncedAt,
@@ -504,11 +538,14 @@ function record(timestamp, agent, model, tokens, { requests = 1, directCost, cwd
     row.nonDirect.cacheWrite1h += cacheWrite1h;
 
     const promptSize = input + cacheRead + cacheWrite5m + cacheWrite1h;
-    const bucketKey = String(promptSize <= 50_000 ? 0 : Math.ceil(promptSize / 1000) * 1000);
-    row.buckets ??= {};
-    const b = row.buckets[bucketKey] ?? { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 };
+    const bucketKey = promptSize <= 50_000 ? 0 : Math.ceil(promptSize / 1000) * 1000;
+    if (!(row.buckets instanceof Map)) row.buckets = new Map();
+    let b = row.buckets.get(bucketKey);
+    if (!b) {
+      b = { input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0 };
+      row.buckets.set(bucketKey, b);
+    }
     b.input += input; b.output += output; b.cacheRead += cacheRead; b.cacheWrite5m += cacheWrite5m; b.cacheWrite1h += cacheWrite1h;
-    row.buckets[bucketKey] = b;
 
     const cost = costOf(model, tokens);
     if (cost === undefined) row.unpriced += input + output + cache;
@@ -534,8 +571,10 @@ function currentCostOfRow(row, model) {
   if (price === undefined) return { cost: row.cost, unpriced: row.unpriced };
   let cost = row.directCost ?? 0;
   let unpriced = 0;
-  const buckets = row.buckets && Object.keys(row.buckets).length > 0 ? row.buckets : { '0': row.nonDirect };
-  for (const [bucketKey, tok] of Object.entries(buckets)) {
+  const bucketEntries = row.buckets instanceof Map && row.buckets.size > 0
+    ? row.buckets.entries()
+    : [[0, row.nonDirect]];
+  for (const [bucketKey, tok] of bucketEntries) {
     const promptSize = Number(bucketKey);
     const c = costAtPrice(price, { ...tok, promptSize });
     if (c === undefined) {
@@ -721,6 +760,9 @@ export function scan({ refreshPrices = false } = {}) {
       }
       await refreshProjects();
       const work = [];
+      const cutoff = Date.now() - MAX_DAYS * DAY;
+      const scannedRoots = [];
+      const livePaths = new Set();
       for (const source of SOURCES) {
         if (!permissions.has(`fs.agentData.${source.agent}`)) continue;
         for (const root of roots(source.agent)) {
@@ -730,12 +772,28 @@ export function scan({ refreshPrices = false } = {}) {
           } catch {
             continue;
           }
+          scannedRoots.push(root);
           for (const entry of listing.entries) {
-            if (entry.type !== 'file' || entry.mtime < Date.now() - MAX_DAYS * DAY) continue;
+            if (entry.type !== 'file' || entry.mtime < cutoff) continue;
+            livePaths.add(entry.path);
             const known = files.get(entry.path);
             if (known && known.size === entry.size && known.mtime === entry.mtime) continue;
             work.push({ source, entry });
           }
+        }
+      }
+      // Prune stale file-state entries older than retention or removed under successfully scanned roots
+      // so usage-snapshot.json stays bounded over long-term use. Also release per-file streaming dedup
+      // windows (`seen`) on files untouched for > 24h so thousands of old transcripts don't hold Sets in RAM.
+      const seenCutoff = Date.now() - DAY;
+      for (const [path, meta] of files) {
+        if ((typeof meta?.mtime === 'number' && meta.mtime < cutoff)
+            || (!livePaths.has(path) && scannedRoots.some(r => path.startsWith(r)))) {
+          files.delete(path);
+          dirty = true;
+        } else if (meta?.seen && typeof meta.mtime === 'number' && meta.mtime < seenCutoff) {
+          delete meta.seen;
+          dirty = true;
         }
       }
       progress = { done: 0, total: work.length };
