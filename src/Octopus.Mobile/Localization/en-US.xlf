@@ -274,6 +274,7 @@
     <unit id="UploadDone"><segment><source>Picture uploaded: its path is in the input.</source></segment></unit>
     <unit id="UploadTooLarge"><segment><source>The picture is too large: at most {0} MB.</source></segment></unit>
     <unit id="UploadUnreadable"><segment><source>This picture cannot be read. Try a JPG or PNG.</source></segment></unit>
+    <unit id="UploadImageLabel"><segment><source>Image{0}</source></segment></unit>
     <unit id="UploadFailed"><segment><source>The picture was not sent: {0}</source></segment></unit>
     <unit id="HostSearchPlaceholder"><segment><source>Search projects, paths, or branches…</source></segment></unit>
     <unit id="HostFilterAll"><segment><source>All</source></segment></unit>

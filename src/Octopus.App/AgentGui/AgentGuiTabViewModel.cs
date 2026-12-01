@@ -1643,6 +1643,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         CancelTurnCommand.NotifyCanExecuteChanged();
         ResumeQueueCommand.NotifyCanExecuteChanged();
         ForkSessionCommand.NotifyCanExecuteChanged();
+        SideQuestCommand.NotifyCanExecuteChanged();
         LogoutCommand.NotifyCanExecuteChanged();
 
         if (_pendingStateCancelledOverride)
@@ -1713,6 +1714,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         if (HasStarted || _disposed) return;
         HasStarted = true;
+        SeedLaunchDraft();
         if (!string.IsNullOrWhiteSpace(WorkingDirectory))
         {
             _ = _workspaceFileIndex.WarmAsync(WorkingDirectory);
@@ -2053,6 +2055,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 OnPropertyChanged(nameof(CanForkSession));
                 OnPropertyChanged(nameof(CanListSessions));
                 ForkSessionCommand.NotifyCanExecuteChanged();
+                SideQuestCommand.NotifyCanExecuteChanged();
                 LogoutCommand.NotifyCanExecuteChanged();
                 RefreshDiagnostics();
             });
@@ -2529,6 +2532,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 // Mentions travel as attachments once captured; bring them back as inline tokens.
                 _draftMentions.Add(new MentionToken(att.Kind, att.Path, att.DisplayName, att.MimeType));
                 continue;
+            }
+            if (att.Kind == "image" && !string.IsNullOrEmpty(att.DisplayName) && item.Text.Contains("#" + att.DisplayName, StringComparison.Ordinal))
+            {
+                _draftMentions.Add(MentionText.BuildImageToken(att.DisplayName));
             }
             Attachments.Add(AttachmentChipViewModel.Removable(att, RemoveAttachment));
         }
@@ -3676,14 +3683,28 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public bool AttachImageBytes(byte[] pngBytes, string displayName = "clipboard.png", string mimeType = "image/png")
     {
         if (!Composer.SupportsImageAttachments || pngBytes.Length == 0) return false;
+
+        // The image is named "图1", "图2"… and that name is written into the prompt at the caret as an inline token, so the
+        // sentence can say which picture it means ("把 #图1 的按钮改成 #图2 的样式").
+        var label = AppLangResources.Format(
+            AppLangResourceKind.AgentGuiPastedImageLabel,
+            MentionText.NextImageNumber(_draftMentions));
         AddAttachment(new AcpPromptAttachment
         {
             Kind = "image",
             Path = "",
-            DisplayName = displayName,
+            DisplayName = label,
             MimeType = mimeType,
             Base64Data = Convert.ToBase64String(pngBytes),
         });
+        var token = MentionText.BuildImageToken(label);
+        _draftMentions.Add(token);
+        PublishMentionTokens();
+        var text = InputText;
+        var caret = Math.Clamp(ComposerCaretIndex, 0, text.Length);
+        var inserted = MentionText.InsertToken(text, caret, caret, token.Text);
+        InputText = inserted.Text;
+        ComposerCaretIndex = inserted.Caret;
         return true;
     }
 
@@ -4011,6 +4032,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var result = new List<AcpPromptAttachment>();
         foreach (var token in MentionText.DistinctInOrder(_mentionSpans))
         {
+            if (token.Kind == MentionText.ImageKind) continue; // the image itself is an attachment chip
             result.Add(new AcpPromptAttachment
             {
                 Kind = token.Kind,
@@ -4130,10 +4152,32 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private void RemoveAttachment(AttachmentChipViewModel chip)
     {
         Attachments.Remove(chip);
+        RemoveImageToken(chip.Attachment);
         OnPropertyChanged(nameof(HasAttachments));
         OnPropertyChanged(nameof(HasSessionMention));
         if (!HasSessionMention) IsDirectRelayMode = false;
         NotifyComposerActionStateChanged();
+    }
+
+    /// <summary>Drops a removed image's <c>#图1</c> token from the draft, and from the prompt text with the space after it.</summary>
+    private void RemoveImageToken(AcpPromptAttachment attachment)
+    {
+        if (attachment.Kind != "image") return;
+        var token = _draftMentions.FirstOrDefault(t => t.Kind == MentionText.ImageKind && t.TargetId == attachment.DisplayName);
+        if (token is null) return;
+
+        MentionSpan? found = null;
+        foreach (var candidate in _mentionSpans)
+        {
+            if (candidate.Token == token) { found = candidate; break; }
+        }
+        _draftMentions.Remove(token);
+        PublishMentionTokens();
+        if (found is not { } span) return;
+        var text = InputText;
+        var end = span.End < text.Length && text[span.End] == ' ' ? span.End + 1 : span.End;
+        InputText = string.Concat(text.AsSpan(0, span.Start), text.AsSpan(end));
+        ComposerCaretIndex = span.Start;
     }
 
     private void UpdateInlinePickers(string text)
@@ -4610,12 +4654,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     ContextSize = usage.Usage.Size;
                     ContextCostAmount = usage.Usage.CostAmount;
                     ContextCostCurrency = usage.Usage.CostCurrency;
-                    OnPropertyChanged(nameof(HasContextUsage));
-                    OnPropertyChanged(nameof(ContextUsageText));
-                    OnPropertyChanged(nameof(ContextUsagePercent));
-                    OnPropertyChanged(nameof(ContextUsageTooltip));
-                    NotifyUsagePresentationProperties();
                 }
+                // The context and stats properties are raised together, once per burst (OnStatsUsageEvent schedules it).
                 OnStatsUsageEvent(usage.Usage);
                 _telemetry?.RecordContextUsage(_item.Id, usage.Usage.Used, usage.Usage.Size, usage.Usage.CostAmount, usage.Usage.CostCurrency);
                 return false;
@@ -6688,7 +6728,36 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     }
 
     [RelayCommand(CanExecute = nameof(CanForkSession))]
-    public async Task ForkSessionAsync()
+    public Task ForkSessionAsync() => ForkIntoNewTabAsync(draftText: null);
+
+    /// <summary>
+    /// Quote reply: puts the selected text into the composer as a <c>&gt;</c> quote at the caret and leaves the caret
+    /// under it, ready for the follow-up.
+    /// </summary>
+    [RelayCommand]
+    public void QuoteSelection(string? selection)
+    {
+        var quote = QuoteText.Format(selection);
+        if (quote.Length == 0) return;
+        var inserted = QuoteText.Insert(InputText, ComposerCaretIndex, quote);
+        InputText = inserted.Text;
+        ComposerCaretIndex = inserted.Caret;
+        FocusComposerRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// New session with the selection: forks this session (the new one continues from here and knows the task so far),
+    /// nests it under this one in the sidebar, and leaves a draft in its composer: an @mention of this session, so it can
+    /// read what this one is doing now, and the selected text as a quote.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanForkSession))]
+    public Task SideQuestAsync(string? selection)
+    {
+        var quote = QuoteText.Format(selection);
+        return quote.Length == 0 ? Task.CompletedTask : ForkIntoNewTabAsync(quote + "\n\n");
+    }
+
+    private async Task ForkIntoNewTabAsync(string? draftText)
     {
         if (_session is null || !CanForkSession) return;
         try
@@ -6703,8 +6772,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 Fast = Composer.ShowFastToggle ? Composer.FastMode : null,
                 AccountId = _item.Launch?.AccountId,
                 SessionId = forked.SessionId,
+                DraftText = draftText,
+                DraftSourceItemId = draftText is null ? null : _item.Id,
             };
-            _opener.OpenAgent(_definition.Id, opts, _item.WorkspaceId, _item.WorkingDirectory);
+            _opener.OpenAgent(_definition.Id, opts, _item.WorkspaceId, _item.WorkingDirectory, parentItemId: draftText is null ? null : _item.Id);
         }
         catch (Exception ex)
         {
@@ -6714,6 +6785,46 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 OnPropertyChanged(nameof(HasErrorBanner));
             });
         }
+    }
+
+    /// <summary>
+    /// Puts the draft a launch carries (see <see cref="AgentLaunchOptions.DraftText"/>) into the composer, once: first
+    /// an @mention of the session it came from, then the text, with the caret at the end.
+    /// </summary>
+    private void SeedLaunchDraft()
+    {
+        if (_item.Launch is not { } launch || string.IsNullOrWhiteSpace(launch.DraftText)) return;
+        var text = launch.DraftText;
+        var sourceId = launch.DraftSourceItemId;
+        launch.DraftText = null;
+        launch.DraftSourceItemId = null;
+
+        var lead = "";
+        if (!string.IsNullOrEmpty(sourceId) && _projects.FindItem(sourceId) is { } source)
+        {
+            var label = MentionText.BuildLabel(SourceAgentName(source), source.Title, "session", source.Id, _draftMentions);
+            if (!_draftMentions.Any(m => m.Kind == "session" && m.TargetId == source.Id))
+            {
+                _draftMentions.Add(new MentionToken("session", source.Id, label, source.AgentId));
+                PublishMentionTokens();
+            }
+            lead = label + "\n\n";
+        }
+        InputText = lead + text;
+        ComposerCaretIndex = InputText.Length;
+        FocusComposerRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private string SourceAgentName(ProjectItem source)
+    {
+        if (_collab is not null && !string.IsNullOrEmpty(source.AgentId))
+        {
+            foreach (var agent in _collab.ListAvailableAgents())
+            {
+                if (string.Equals(agent.AgentId, source.AgentId, StringComparison.OrdinalIgnoreCase)) return agent.Name;
+            }
+        }
+        return string.IsNullOrEmpty(source.AgentId) ? source.Title : source.AgentId;
     }
 
     partial void OnIsSessionHistoryOpenChanged(bool value)

@@ -288,6 +288,7 @@ public enum MobileLangResourceKind
     UploadDone,
     UploadTooLarge,
     UploadUnreadable,
+    UploadImageLabel,
     UploadFailed,
     // Scheme A smart accordion project list (design/ui/移动端项目列表方案.html, A).
     HostSearchPlaceholder,

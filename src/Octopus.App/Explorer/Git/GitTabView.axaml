@@ -82,6 +82,26 @@
             <Setter Property="MinWidth" Value="18" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
+
+        <!-- The branch graph in the narrow side panel: drop the card chrome (the section header already names it, and the
+             branch shows as a pill on its tip), the heading row and the summary line, so the commits get the whole width
+             and height instead of sitting in a card inside a card. -->
+        <Style Selector="arc|BranchGraph.git-branch-graph">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="MaxWidth" Value="{x:Static x:Double.PositiveInfinity}" />
+        </Style>
+        <Style Selector="arc|BranchGraph.git-branch-graph /template/ Grid#PART_Header">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="arc|BranchGraph.git-branch-graph /template/ Grid > Border">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="arc|BranchGraph.git-branch-graph /template/ arc|BranchGraphStage">
+            <Setter Property="Margin" Value="0" />
+        </Style>
     </UserControl.Styles>
 
     <Grid RowDefinitions="Auto,Auto,*">
@@ -446,8 +466,8 @@
                         </arc:Button>
                     </Grid>
 
-                    <Border x:Name="BranchGraphHost" Grid.Row="1" MaxHeight="340" IsVisible="{Binding IsBranchGraphExpanded}">
-                        <Panel Margin="2,4,2,2">
+                    <Border x:Name="BranchGraphHost" Grid.Row="1" MaxHeight="420" IsVisible="{Binding IsBranchGraphExpanded}">
+                        <Panel Margin="0,4,0,2">
                             <StackPanel Orientation="Horizontal" Spacing="6" Margin="16,10"
                                         IsVisible="{Binding IsLoadingBranchGraph}">
                                 <arc:ArcSpinner Width="12" Height="12" VerticalAlignment="Center" />
@@ -457,7 +477,7 @@
                                        Text="{l:AppLangResource ExplorerNoCommits}" />
                             <arc:ScrollArea FadeLength="0" HorizontalScrollBarVisibility="Disabled"
                                             IsVisible="{Binding ShowBranchGraphControl}">
-                                <Border x:Name="BranchGraphSlot" Margin="2,0,2,4" />
+                                <Border x:Name="BranchGraphSlot" Margin="0,0,0,4" />
                             </arc:ScrollArea>
                         </Panel>
                     </Border>

@@ -344,29 +344,23 @@
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Accent}" />
         </Style>
 
-        <!-- Floating Liquid Glass composer capsule (single-row pill -> multi-line glass card) & unified model/effort sheet styles. -->
+        <!-- Floating Liquid Glass composer capsule (two-row glass card: prompt on top, actions below) & unified model/effort sheet styles. -->
         <Style Selector="arc|GlassCard.composerGlass">
-            <Setter Property="CornerRadius" Value="26" />
-            <Setter Property="Padding" Value="8,5,8,5" />
-        </Style>
-        <Style Selector="arc|GlassCard.composerGlass.expanded">
-            <Setter Property="CornerRadius" Value="20" />
-            <Setter Property="Padding" Value="10,8,10,7" />
+            <Setter Property="CornerRadius" Value="22" />
+            <Setter Property="Padding" Value="12,8,8,6" />
         </Style>
         <Style Selector="arcm|TextArea.composerPromptField">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Padding" Value="4,8" />
-            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Padding" Value="0,6" />
+            <Setter Property="VerticalContentAlignment" Value="Top" />
         </Style>
         <Style Selector="arcm|TextArea.composerPromptField:focus">
             <Setter Property="BorderBrush" Value="Transparent" />
         </Style>
         <Style Selector="arcm|TextArea.composerPromptField.multiline">
-            <Setter Property="Padding" Value="4,6,4,6" />
-            <Setter Property="VerticalContentAlignment" Value="Top" />
-            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="0,6,32,6" />
         </Style>
         <Style Selector="Button.composerExpandBtn">
             <Setter Property="Width" Value="28" />
@@ -1856,10 +1850,9 @@
                        VerticalAlignment="Center" />
         </StackPanel>
 
-        <!-- Floating Liquid Glass capsule composer: single-row pill at rest, expands cleanly for multi-line / attachments. -->
+        <!-- Floating Liquid Glass capsule composer: prompt field on top, action toolbar below. -->
         <arc:GlassCard Name="ComposerBar"
                        Classes="composerGlass"
-                       Classes.expanded="{Binding IsComposerExpanded}"
                        MaxTilt="0"
                        SheenIntensity="0.22">
             <StackPanel Spacing="6">
@@ -1902,165 +1895,137 @@
                     </ItemsControl>
                 </ScrollViewer>
 
-                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="4">
-                    <!-- Left slot: '+' menu (image/file/voice) at bottom + WeChat-style expand button at top when multiline; keyboard toggle when in voice mode. -->
-                    <Panel Grid.Column="0" VerticalAlignment="Stretch">
-                        <Grid RowDefinitions="Auto,*,Auto"
-                              VerticalAlignment="Stretch"
-                              IsVisible="{Binding !Voice.IsVoiceMode}">
-                            <Button Name="ExpandComposerButton"
-                                    Grid.Row="0"
-                                    Classes="composerExpandBtn"
-                                    Margin="0,4,0,2"
-                                    HorizontalAlignment="Center"
-                                    VerticalAlignment="Top"
-                                    Command="{Binding OpenExpandedComposerCommand}"
-                                    IsVisible="{Binding IsPromptMultiline}"
-                                    AutomationProperties.Name="{l:MobileLangResource ConversationExpandComposer}">
-                                <arc:ArcGlyph Data="{StaticResource ExpandComposerGlyph}"
-                                              Size="15"
-                                              Foreground="{arc:ArcDesignTokenResource TextMuted}" />
-                            </Button>
-                            <arcm:IconButton Name="AttachButton"
-                                             Grid.Row="2"
-                                             VerticalAlignment="Bottom"
-                                             Variant="Plain"
-                                             Icon="{x:Static arc:ArcIcons.Plus}"
-                                             Command="{Binding OpenAttachPickerCommand}"
-                                             IsVisible="{Binding CanOpenPlusMenu}"
-                                             IsEnabled="{Binding IsPlusButtonEnabled}"
-                                             AutomationProperties.Name="{l:MobileLangResource ConversationPlusMenu}" />
-                        </Grid>
-                        <arcm:IconButton Name="KeyboardModeButton"
-                                         VerticalAlignment="Bottom"
-                                         Variant="Plain"
-                                         Icon="{StaticResource KeyboardGlyph}"
-                                         Command="{Binding Voice.ToggleVoiceModeCommand}"
-                                         IsVisible="{Binding Voice.IsVoiceMode}"
-                                         AutomationProperties.Name="{l:MobileLangResource VoiceSwitchToKeyboard}" />
+                <!-- Two-row composer: the prompt field gets the full card width on top, the action buttons sit on a toolbar row below. -->
+                <Grid RowDefinitions="Auto,Auto" RowSpacing="2">
+                    <!-- Borderless multi-line composer inside the frosted glass card; '@' triggers inline mention strip. -->
+                    <Panel Grid.Row="0">
+                        <arcm:TextArea Name="PromptField"
+                                       Classes="composerPromptField"
+                                       Classes.multiline="{Binding IsPromptMultiline}"
+                                       Text="{Binding PromptText, Mode=TwoWay}"
+                                       CaretIndex="{Binding PromptCaretIndex, Mode=TwoWay}"
+                                       mentions:MentionEditing.Tokens="{Binding MentionTokens}"
+                                       mentions:MentionEditing.HighlightBrush="{arc:ArcDesignTokenResource AccentSubtle}"
+                                       AcceptsReturn="True"
+                                       TextWrapping="Wrap"
+                                       ShowClearButton="False"
+                                       MinLines="2"
+                                       FontSize="15"
+                                       LineHeight="22"
+                                       ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                       ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                       Height="NaN"
+                                       MinHeight="60"
+                                       MaxHeight="164"
+                                       PlaceholderText="{l:MobileLangResource ConversationPlaceholder}"
+                                       IsVisible="{Binding !Voice.IsVoiceMode}"
+                                       VerticalAlignment="Stretch" />
+                        <!-- WeChat-style expand button, pinned to the top-right corner once the prompt spans several lines. -->
+                        <Button Name="ExpandComposerButton"
+                                Classes="composerExpandBtn"
+                                Margin="0,2,0,0"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Top"
+                                Command="{Binding OpenExpandedComposerCommand}"
+                                IsVisible="{Binding IsPromptMultiline}"
+                                AutomationProperties.Name="{l:MobileLangResource ConversationExpandComposer}">
+                            <arc:ArcGlyph Data="{StaticResource ExpandComposerGlyph}"
+                                          Size="15"
+                                          Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                        </Button>
                     </Panel>
-                    <!-- Borderless multi-line composer inside the frosted glass capsule; '@' triggers inline mention strip. -->
-                    <arcm:TextArea Name="PromptField"
-                                   Classes="composerPromptField"
-                                   Classes.multiline="{Binding IsPromptMultiline}"
-                                   Grid.Column="1"
-                                   Text="{Binding PromptText, Mode=TwoWay}"
-                                   CaretIndex="{Binding PromptCaretIndex, Mode=TwoWay}"
-                                   mentions:MentionEditing.Tokens="{Binding MentionTokens}"
-                                   mentions:MentionEditing.HighlightBrush="{arc:ArcDesignTokenResource AccentSubtle}"
-                                   AcceptsReturn="True"
-                                   TextWrapping="Wrap"
-                                   ShowClearButton="False"
-                                   MinLines="1"
-                                   FontSize="15"
-                                   LineHeight="22"
-                                   ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                   ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                   Height="NaN"
-                                   MinHeight="40"
-                                   MaxHeight="164"
-                                   PlaceholderText="{l:MobileLangResource ConversationPlaceholder}"
-                                   IsVisible="{Binding !Voice.IsVoiceMode}"
-                                   VerticalAlignment="Center" />
-                    <!-- Pressed, held, dragged and released: ConversationPage.axaml.cs reports the finger to Voice. -->
-                    <Border Name="HoldToTalkBar"
-                            Grid.Column="1"
-                            Grid.ColumnSpan="2"
-                            Classes="holdToTalk"
-                            Classes.pressed="{Binding Voice.IsRecording}"
-                            IsVisible="{Binding Voice.IsVoiceMode}"
-                            AutomationProperties.Name="{l:MobileLangResource VoiceHoldToTalk}">
-                        <TextBlock Text="{Binding Voice.HoldText}" />
-                    </Border>
-                    <!-- Inline compact Model + Effort composite trigger (single-row state, matching reference Image 2). -->
-                    <Button Name="ModelEffortTrigger"
-                            Grid.Column="2"
-                            Classes="inlineModelPill"
-                            VerticalAlignment="Bottom"
-                            IsVisible="{Binding ShowSingleRowModelTrigger}"
-                            Command="{Binding OpenComposerSettingsCommand}"
-                            AutomationProperties.Name="{l:MobileLangResource ConversationModel}">
-                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                            <appCommon:ModelIconView IconKey="{Binding SelectedModelIconKey}"
-                                                     Size="14"
-                                                     VerticalAlignment="Center" />
-                            <TextBlock Text="{Binding CompactModelLabel}"
-                                       FontSize="12.5"
-                                       FontWeight="Medium"
-                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
-                                       MaxWidth="88"
-                                       TextTrimming="CharacterEllipsis"
-                                       VerticalAlignment="Center" />
-                            <TextBlock Text="{Binding CompactEffortLabel}"
-                                       FontSize="11.5"
-                                       Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                       IsVisible="{Binding HasCompactEffortLabel}"
-                                       VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                    <!-- Merged right-side primary circular action: Stop when active & empty; Send (queue when active) otherwise. -->
-                    <Panel Grid.Column="3" VerticalAlignment="Bottom">
-                        <arcm:IconButton Name="StopButton"
-                                         Variant="Tinted"
-                                         Icon="{StaticResource StopGlyph}"
-                                         Command="{Binding CancelCommand}"
-                                         IsVisible="{Binding ShowComposerStop}"
-                                         AutomationProperties.Name="{l:MobileLangResource ConversationStop}" />
-                        <Panel IsVisible="{Binding !Voice.IsVoiceMode}">
-                            <arcm:IconButton Name="SendButton"
-                                             Variant="Filled"
-                                             Icon="{x:Static arc:ArcIcons.ArrowUp}"
-                                             Command="{Binding SendCommand}"
-                                             IsVisible="{Binding ShowComposerSend}"
-                                             IsEnabled="{Binding CanSend}"
-                                             AutomationProperties.Name="{l:MobileLangResource Send}" />
-                        </Panel>
-                    </Panel>
-                </Grid>
 
-                <!-- Expanded bottom row inside the same glass card when typing multi-line / attachments / non-default mode. -->
-                <Grid Name="ComposerExpandedRow"
-                      ColumnDefinitions="Auto,*,Auto"
-                      ColumnSpacing="6"
-                      IsVisible="{Binding ShowExpandedToolbarRow}">
-                    <Button Grid.Column="0"
-                            Classes="activeModeBadge"
-                            IsVisible="{Binding HasActiveModeBadge}"
-                            Command="{Binding ResetModeCommand}">
-                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding Composer.ModeLabel}"
-                                       FontSize="11.5"
-                                       FontWeight="SemiBold"
-                                       Foreground="{arc:ArcDesignTokenResource Accent}" />
-                            <TextBlock Text="×"
-                                       FontSize="11.5"
-                                       Foreground="{arc:ArcDesignTokenResource Accent}"
-                                       Opacity="0.7" />
-                        </StackPanel>
-                    </Button>
-                    <Button Name="ModelEffortTriggerExpanded"
-                            Grid.Column="2"
-                            Classes="inlineModelPill"
-                            Command="{Binding OpenComposerSettingsCommand}"
-                            AutomationProperties.Name="{l:MobileLangResource ConversationModel}">
-                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                            <appCommon:ModelIconView IconKey="{Binding SelectedModelIconKey}"
-                                                     Size="14"
-                                                     VerticalAlignment="Center" />
-                            <TextBlock Text="{Binding CompactModelLabel}"
-                                       FontSize="12.5"
-                                       FontWeight="Medium"
-                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
-                                       MaxWidth="140"
-                                       TextTrimming="CharacterEllipsis"
-                                       VerticalAlignment="Center" />
-                            <TextBlock Text="{Binding CompactEffortLabel}"
-                                       FontSize="11.5"
-                                       Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                       IsVisible="{Binding HasCompactEffortLabel}"
-                                       VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
+                    <!-- Toolbar row: '+' menu (keyboard toggle in voice mode), active-mode badge, model/effort trigger, then Stop / Send. -->
+                    <Grid Name="ComposerToolbarRow"
+                          Grid.Row="1"
+                          ColumnDefinitions="Auto,Auto,Auto,*,Auto"
+                          ColumnSpacing="4">
+                        <Panel Grid.Column="0" VerticalAlignment="Center">
+                            <Panel IsVisible="{Binding !Voice.IsVoiceMode}">
+                                <arcm:IconButton Name="AttachButton"
+                                                 Variant="Plain"
+                                                 Icon="{x:Static arc:ArcIcons.Plus}"
+                                                 Command="{Binding OpenAttachPickerCommand}"
+                                                 IsVisible="{Binding CanOpenPlusMenu}"
+                                                 IsEnabled="{Binding IsPlusButtonEnabled}"
+                                                 AutomationProperties.Name="{l:MobileLangResource ConversationPlusMenu}" />
+                            </Panel>
+                            <arcm:IconButton Name="KeyboardModeButton"
+                                             Variant="Plain"
+                                             Icon="{StaticResource KeyboardGlyph}"
+                                             Command="{Binding Voice.ToggleVoiceModeCommand}"
+                                             IsVisible="{Binding Voice.IsVoiceMode}"
+                                             AutomationProperties.Name="{l:MobileLangResource VoiceSwitchToKeyboard}" />
+                        </Panel>
+                        <Button Grid.Column="1"
+                                Classes="activeModeBadge"
+                                IsVisible="{Binding HasActiveModeBadge}"
+                                Command="{Binding ResetModeCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Composer.ModeLabel}"
+                                           FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{arc:ArcDesignTokenResource Accent}" />
+                                <TextBlock Text="×"
+                                           FontSize="11.5"
+                                           Foreground="{arc:ArcDesignTokenResource Accent}"
+                                           Opacity="0.7" />
+                            </StackPanel>
+                        </Button>
+                        <!-- Compact Model + Effort composite trigger. -->
+                        <Button Name="ModelEffortTrigger"
+                                Grid.Column="2"
+                                Classes="inlineModelPill"
+                                IsVisible="{Binding ShowInlineModelTrigger}"
+                                Command="{Binding OpenComposerSettingsCommand}"
+                                AutomationProperties.Name="{l:MobileLangResource ConversationModel}">
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <appCommon:ModelIconView IconKey="{Binding SelectedModelIconKey}"
+                                                         Size="14"
+                                                         VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding CompactModelLabel}"
+                                           FontSize="12.5"
+                                           FontWeight="Medium"
+                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                           MaxWidth="140"
+                                           TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding CompactEffortLabel}"
+                                           FontSize="11.5"
+                                           Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                           IsVisible="{Binding HasCompactEffortLabel}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <!-- Pressed, held, dragged and released: ConversationPage.axaml.cs reports the finger to Voice. -->
+                        <Border Name="HoldToTalkBar"
+                                Grid.Column="1"
+                                Grid.ColumnSpan="3"
+                                Classes="holdToTalk"
+                                Classes.pressed="{Binding Voice.IsRecording}"
+                                IsVisible="{Binding Voice.IsVoiceMode}"
+                                AutomationProperties.Name="{l:MobileLangResource VoiceHoldToTalk}">
+                            <TextBlock Text="{Binding Voice.HoldText}" />
+                        </Border>
+                        <!-- Primary circular action: Stop when active & empty; Send (queue when active) otherwise. -->
+                        <Panel Grid.Column="4" VerticalAlignment="Center">
+                            <arcm:IconButton Name="StopButton"
+                                             Variant="Tinted"
+                                             Icon="{StaticResource StopGlyph}"
+                                             Command="{Binding CancelCommand}"
+                                             IsVisible="{Binding ShowComposerStop}"
+                                             AutomationProperties.Name="{l:MobileLangResource ConversationStop}" />
+                            <Panel IsVisible="{Binding !Voice.IsVoiceMode}">
+                                <arcm:IconButton Name="SendButton"
+                                                 Variant="Filled"
+                                                 Icon="{x:Static arc:ArcIcons.ArrowUp}"
+                                                 Command="{Binding SendCommand}"
+                                                 IsVisible="{Binding ShowComposerSend}"
+                                                 IsEnabled="{Binding CanSend}"
+                                                 AutomationProperties.Name="{l:MobileLangResource Send}" />
+                            </Panel>
+                        </Panel>
+                    </Grid>
                 </Grid>
             </StackPanel>
         </arc:GlassCard>

@@ -354,6 +354,18 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     [RelayCommand]
     public Task ReloadAsync() => AttachOrConnectAsync(forceReset: true);
 
+    /// <summary>Quote reply: the selected text goes into the composer as a <c>&gt;</c> quote at the caret, caret under it.</summary>
+    [RelayCommand]
+    public void QuoteSelection(string? selection)
+    {
+        var quote = QuoteText.Format(selection);
+        if (quote.Length == 0) return;
+        var inserted = QuoteText.Insert(InputText, ComposerCaretIndex, quote);
+        InputText = inserted.Text;
+        ComposerCaretIndex = inserted.Caret;
+        FocusComposerRequested?.Invoke(this, EventArgs.Empty);
+    }
+
     [RelayCommand]
     private void ToggleTasksExpanded() => IsTasksExpanded = !IsTasksExpanded;
 
@@ -381,7 +393,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     {
         if (!CanSend) return;
         var text = InputText.Trim();
-        var mentions = MentionText.DistinctInOrder(_mentionSpans);
+        var mentions = MentionText.DistinctInOrder(_mentionSpans).Where(static m => m.Kind != MentionText.ImageKind).ToList();
         var remoteAttachments = _pendingAttachments.Select(a => a.RemotePath).ToList();
         if (text.Length == 0 && remoteAttachments.Count == 0) return;
 
@@ -503,7 +515,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         try
         {
             var remotePath = await client.UploadAsync(_item.Id, fileName, pngBytes).ConfigureAwait(false);
-            Ui(() => AddPendingAttachment(remotePath, fileName));
+            Ui(() => AddPastedImage(remotePath));
         }
         catch (Exception e) when (e is IOException or RemoteException or InvalidDataException)
         {
@@ -515,10 +527,49 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         }
     }
 
-    private void AddPendingAttachment(string remotePath, string displayName)
+    /// <summary>
+    /// A pasted image is named "图1", "图2"… and that name goes into the prompt at the caret as an inline <c>#图1</c> token,
+    /// so the sentence can say which picture it means.
+    /// </summary>
+    private void AddPastedImage(string remotePath)
+    {
+        var label = AppLangResources.Format(AppLangResourceKind.AgentGuiPastedImageLabel, MentionText.NextImageNumber(_draftMentions));
+        AddPendingAttachment(remotePath, label, "image");
+        var token = MentionText.BuildImageToken(label);
+        _draftMentions.Add(token);
+        var text = InputText;
+        var caret = Math.Clamp(ComposerCaretIndex, 0, text.Length);
+        var inserted = MentionText.InsertToken(text, caret, caret, token.Text);
+        // Make the token known before the text changes, so the edit is not mistaken for a half-deleted token.
+        RefreshMentions(text);
+        InputText = inserted.Text;
+        ComposerCaretIndex = inserted.Caret;
+    }
+
+    private void RemoveImageToken(AcpPromptAttachment attachment)
+    {
+        if (attachment.Kind != "image") return;
+        var token = _draftMentions.FirstOrDefault(t => t.Kind == MentionText.ImageKind && t.TargetId == attachment.DisplayName);
+        if (token is null) return;
+
+        MentionSpan? found = null;
+        foreach (var candidate in _mentionSpans)
+        {
+            if (candidate.Token == token) { found = candidate; break; }
+        }
+        _draftMentions.Remove(token);
+        RefreshMentions(InputText);
+        if (found is not { } span) return;
+        var text = InputText;
+        var end = span.End < text.Length && text[span.End] == ' ' ? span.End + 1 : span.End;
+        InputText = string.Concat(text.AsSpan(0, span.Start), text.AsSpan(end));
+        ComposerCaretIndex = span.Start;
+    }
+
+    private void AddPendingAttachment(string remotePath, string displayName, string? kindOverride = null)
     {
         var ext = Path.GetExtension(displayName).ToLowerInvariant();
-        var kind = ext is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" ? "image" : "file";
+        var kind = kindOverride ?? (ext is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" ? "image" : "file");
         AttachmentChipViewModel? chip = null;
         chip = AttachmentChipViewModel.Removable(new AcpPromptAttachment
         {
@@ -530,6 +581,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
             var idx = _pendingAttachments.FindIndex(p => ReferenceEquals(p.Chip, removed));
             if (idx >= 0) _pendingAttachments.RemoveAt(idx);
             Attachments.Remove(removed);
+            RemoveImageToken(removed.Attachment);
             OnPropertyChanged(nameof(HasAttachments));
             NotifyComposerActionChanged();
         });

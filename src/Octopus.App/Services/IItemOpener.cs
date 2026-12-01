@@ -10,7 +10,8 @@ public interface IItemOpener
     const string DefaultWorkspaceId = "";
 
     ProjectItem? OpenTerminal(string? workspaceId = null, string? workingDirectory = null);
-    ProjectItem? OpenAgent(string agentId, AgentLaunchOptions? launch = null, string? workspaceId = null, string? workingDirectory = null);
+    /// <summary>Starts an agent tab. <paramref name="parentItemId"/> nests it under that session in the sidebar and its collab ribbon.</summary>
+    ProjectItem? OpenAgent(string agentId, AgentLaunchOptions? launch = null, string? workspaceId = null, string? workingDirectory = null, string? parentItemId = null);
     ProjectItem? OpenFile(string path);
     /// <summary>A file of the project's SSH host: copied here read-only and opened (see <c>ItemOpener</c>).</summary>
     Task<ProjectItem?> OpenRemoteFileAsync(string remotePath);

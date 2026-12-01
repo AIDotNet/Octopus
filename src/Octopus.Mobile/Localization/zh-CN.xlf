@@ -274,6 +274,7 @@
     <unit id="UploadDone"><segment><source>Picture uploaded: its path is in the input.</source><target state="translated">图片已上传，路径已填入输入。</target></segment></unit>
     <unit id="UploadTooLarge"><segment><source>The picture is too large: at most {0} MB.</source><target state="translated">图片太大，最多 {0} MB。</target></segment></unit>
     <unit id="UploadUnreadable"><segment><source>This picture cannot be read. Try a JPG or PNG.</source><target state="translated">无法读取这张图片，请换成 JPG 或 PNG。</target></segment></unit>
+    <unit id="UploadImageLabel"><segment><source>Image{0}</source><target state="translated">图{0}</target></segment></unit>
     <unit id="UploadFailed"><segment><source>The picture was not sent: {0}</source><target state="translated">图片没有发送：{0}</target></segment></unit>
     <unit id="HostSearchPlaceholder"><segment><source>Search projects, paths, or branches…</source><target state="translated">搜索项目、路径或分支…</target></segment></unit>
     <unit id="HostFilterAll"><segment><source>All</source><target state="translated">全部</target></segment></unit>

@@ -1356,6 +1356,36 @@
             </ItemsControl.Template>
         </ItemsControl>
 
+        <!-- Selection bar: shown under a text selection in a message; quote reply / new session with the selection -->
+        <Border x:Name="SelectionBar"
+                IsVisible="False"
+                HorizontalAlignment="Left" VerticalAlignment="Top"
+                Background="{arc:ArcDesignTokenResource Surface}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="3"
+                BoxShadow="0 6 18 0 #24000000">
+            <StackPanel Orientation="Horizontal" Spacing="2">
+                <arc:Button x:Name="QuoteSelectionButton"
+                            Variant="Ghost" Size="Small" Focusable="False"
+                            Click="OnQuoteSelectionClick">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <lucide:LucideIcon Kind="TextQuote" Size="12" VerticalAlignment="Center" />
+                        <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}" Text="{l:AppLangResource AgentGuiQuoteReply}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </arc:Button>
+                <arc:Button x:Name="SideQuestSelectionButton"
+                            Variant="Ghost" Size="Small" Focusable="False"
+                            Click="OnSideQuestSelectionClick">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <lucide:LucideIcon Kind="GitFork" Size="12" VerticalAlignment="Center" />
+                        <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}" Text="{l:AppLangResource AgentGuiSideQuest}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </arc:Button>
+            </StackPanel>
+        </Border>
+
         <!-- Smart auto-scroll paused indicator: Jump back to latest -->
         <arc:Button x:Name="JumpToBottomButton"
                     Variant="Secondary" Size="Small"

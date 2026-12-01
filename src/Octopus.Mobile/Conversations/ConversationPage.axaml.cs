@@ -24,7 +24,7 @@ public partial class ConversationPage : Page, IClosablePage
     private const double MinTimelineBottomClearance = 136;
     private const double TimelineBottomDockMargin = 8;
     private const double TimelineBottomExtraWhitespace = 32;
-    private const double PromptMultilineHeightThreshold = 52;
+    private const double PromptMultilineHeightThreshold = 68;
     /// <summary>How far above the bar the finger must go to be over "cancel" or "send" (the targets sit about this high).</summary>
     private const double TargetRise = 72;
 

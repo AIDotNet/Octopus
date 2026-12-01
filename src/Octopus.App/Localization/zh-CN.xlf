@@ -1177,6 +1177,7 @@
     <unit id="AgentGuiReusePrompt"><segment><source>Edit and resend</source><target state="translated">编辑重发</target></segment></unit>
     <unit id="AgentGuiUserTurnExpand"><segment><source>Show more</source><target state="translated">展开</target></segment></unit>
     <unit id="AgentGuiUserTurnCollapse"><segment><source>Show less</source><target state="translated">收起</target></segment></unit>
+    <unit id="AgentGuiPastedImageLabel"><segment><source>Image{0}</source><target state="translated">图{0}</target></segment></unit>
     <unit id="AgentGuiNewSession"><segment><source>New session</source><target state="translated">新建会话</target></segment></unit>
     <unit id="AgentGuiExplorationSummary"><segment><source>Explored {0} steps ({1})</source><target state="translated">探索了 {0} 项操作（{1}）</target></segment></unit>
     <unit id="AgentGuiExploreRead"><segment><source>read {0}</source><target state="translated">阅读 {0}</target></segment></unit>
@@ -1487,6 +1488,8 @@
     <unit id="SettingsAcpClientTerminal"><segment><source>Client-hosted terminals (ACP terminal/*)</source><target state="translated">客户端托管终端执行（ACP terminal/*）</target></segment></unit>
     <unit id="SettingsAcpClientTerminalHint"><segment><source>Advertise terminal/* callbacks so ACP agents can spawn and monitor commands inside Octopus. Off by default.</source><target state="translated">声明 terminal/* 回调，允许 ACP 智能体通过 Octopus 创建与监控命令执行（默认关闭）。</target></segment></unit>
     <unit id="AgentGuiForkSession"><segment><source>Fork session</source><target state="translated">分叉会话</target></segment></unit>
+    <unit id="AgentGuiQuoteReply"><segment><source>Quote reply</source><target state="translated">引用回复</target></segment></unit>
+    <unit id="AgentGuiSideQuest"><segment><source>New session with selection</source><target state="translated">带着选中内容开新会话</target></segment></unit>
     <unit id="AgentGuiSessionHistory"><segment><source>ACP sessions</source><target state="translated">ACP 会话历史</target></segment></unit>
     <unit id="AgentGuiSessionHistoryEmpty"><segment><source>No saved ACP sessions found for this workspace.</source><target state="translated">当前工作区暂无可恢复的 ACP 会话。</target></segment></unit>
     <unit id="AgentGuiSessionDelete"><segment><source>Delete session</source><target state="translated">删除会话</target></segment></unit>

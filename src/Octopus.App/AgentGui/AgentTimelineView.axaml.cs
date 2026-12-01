@@ -162,6 +162,7 @@ public partial class AgentTimelineView : UserControl
         TimelineList.TemplateApplied += OnTimelineTemplateApplied;
         MarkdownServices.SetServices(this, MarkdownImageCacheService.TryCurrent?.AgentServices ?? AgentMarkdownLinks.Services);
         AddHandler(TKCode.Arc.Markdown.LinkClickedEvent, OnMarkdownLinkClicked);
+        InitializeSelectionBar();
     }
 
     /// <summary>Bounded realized slice of <see cref="ItemsSource"/> currently rendered in the visual tree.</summary>
@@ -1053,6 +1054,7 @@ public partial class AgentTimelineView : UserControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        HideSelectionBar();
         _isAttached = false;
         _pointerPressedInTimeline = false;
         UnsubscribeSource();
@@ -1063,6 +1065,8 @@ public partial class AgentTimelineView : UserControl
 
     private void OnTimelineScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
+        // The selection moves with the text; the bar does not, so it would be left hanging in the air.
+        if (e.OffsetDelta.Y != 0) HideSelectionBar();
         if (_timelineScroller is null || _adjustingScroll) return;
         var extentY = _timelineScroller.Extent.Height;
         var viewportY = _timelineScroller.Viewport.Height;
