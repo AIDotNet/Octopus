@@ -39,13 +39,31 @@ public sealed class ProjectDockController : IDisposable
     /// and takes the angle from the clock, not from a tick count: a tick that comes late (an agent printing fast keeps
     /// the UI thread busy) then skips ahead instead of slowing the ring down. At Render priority, so output being drawn
     /// does not starve it.
+    /// <summary>
+    /// Tab-strip spinner cadence: 12 Hz when the window is focused (down from 30 Hz, cutting full-window layout/Metal
+    /// repaints by 60%), 3 Hz when visible in the background, and paused (0 Hz) when minimized or hidden.
     /// </summary>
-    private readonly DispatcherTimer _spin = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(1000.0 / 30) };
+    private static readonly TimeSpan ActiveSpinInterval = TimeSpan.FromMilliseconds(1000.0 / 12);
+    private static readonly TimeSpan InactiveSpinInterval = TimeSpan.FromMilliseconds(1000.0 / 3);
+    private static bool s_windowVisible = true;
+    private static bool s_windowActive = true;
+    private static event Action? WindowSpinStateChanged;
+
+    internal static void SetWindowSpinState(bool visible, bool active)
+    {
+        if (s_windowVisible == visible && s_windowActive == active) return;
+        s_windowVisible = visible;
+        s_windowActive = active;
+        WindowSpinStateChanged?.Invoke();
+    }
+
+    private readonly DispatcherTimer _spin = new(DispatcherPriority.Background) { Interval = ActiveSpinInterval };
     private readonly System.Diagnostics.Stopwatch _spinClock = new();
     /// <summary>One turn, as long as Arc's spinner in the sidebar takes, so the two rings turn alike.</summary>
     private const double SpinTurnMs = 700;
-    private const int SpinFrameCount = 120;
+    private const int SpinFrameCount = 24;
     private int _spinFrame;
+    private bool _wantsSpin;
     private readonly bool _loading;
 
     public ProjectDockController(
@@ -60,6 +78,7 @@ public sealed class ProjectDockController : IDisposable
         _activity = activity;
         _activity?.Changed += OnActivityChanged;
         _spin.Tick += OnSpinTick;
+        WindowSpinStateChanged += OnWindowSpinStateChanged;
         _project = project;
         _projects = projects;
         _registry = registry;
@@ -256,6 +275,7 @@ public sealed class ProjectDockController : IDisposable
         ++_activateVersion;
         _spin.Stop();
         _spin.Tick -= OnSpinTick;
+        WindowSpinStateChanged -= OnWindowSpinStateChanged;
         Layout.LayoutChanged -= OnLayoutChanged;
         Layout.ActivePaneChanged -= OnActivePaneChanged;
         Layout.PaneClosing -= OnPaneClosing;
@@ -505,13 +525,26 @@ public sealed class ProjectDockController : IDisposable
         }
     }
 
+    private void OnWindowSpinStateChanged() => ApplySpinTimer();
+
     private void SetSpinning(bool on)
     {
-        on &= _active;
-        if (on == _spin.IsEnabled) return;
-        if (on) _spinClock.Restart();
+        _wantsSpin = on;
+        ApplySpinTimer();
+    }
+
+    private void ApplySpinTimer()
+    {
+        var shouldRun = _wantsSpin && _active && s_windowVisible && !_disposed;
+        var interval = s_windowActive ? ActiveSpinInterval : InactiveSpinInterval;
+        if (_spin.Interval != interval)
+        {
+            _spin.Interval = interval;
+        }
+        if (shouldRun == _spin.IsEnabled) return;
+        if (shouldRun) _spinClock.Restart();
         else _spinClock.Stop();
-        _spin.IsEnabled = on;
+        _spin.IsEnabled = shouldRun;
     }
 
     private void Spin()
