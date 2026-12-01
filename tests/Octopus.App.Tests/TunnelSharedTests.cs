@@ -336,9 +336,14 @@ public class TunnelSharedTests : IDisposable
         var a = Local(5173);
         var b = Remote(9000);
         var run = await StartRefused(service, project, a);
-        service.Start(project, b);
         await InState(run, TunnelState.Running);
+
+        service.Start(project, b);
+        Assert.Single(_host.Started, process => !process.IsAnchor);
         await InState(service.RunOf(b.Id), TunnelState.Running);
+        Assert.Equal(["-L 127.0.0.1:5173:localhost:5173", "-R 127.0.0.1:9000:localhost:3000"],
+            _shared.Forwards.Order(StringComparer.Ordinal));
+        Assert.Single(Anchors);
 
         service.StopAll();
 

@@ -1,6 +1,5 @@
 using System.Text.Json;
 using Avalonia.Controls;
-using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -993,6 +992,8 @@ public class AgentGuiTests
     [AvaloniaFact]
     public void Live_ticker_slides_rows_upward_with_spring_motion_and_respects_reduced_motion()
     {
+        var clock = new ManualFrameClock();
+        using var animationClock = clock.Install();
         var turn = new AssistantTurnItem("codex", "Codex");
         var host = new AgentGuiTabView();
         var tickerHost = new ContentControl { Content = turn.LiveTicker };
@@ -1005,20 +1006,8 @@ public class AgentGuiTests
         window.Show();
         try
         {
-            static bool StepUntil(Func<bool> done, Action? onFrame = null, int milliseconds = 3000)
-            {
-                var end = DateTime.UtcNow.AddMilliseconds(milliseconds);
-                while (DateTime.UtcNow < end)
-                {
-                    Dispatcher.UIThread.RunJobs();
-                    AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-                    Dispatcher.UIThread.RunJobs();
-                    onFrame?.Invoke();
-                    if (done()) return true;
-                    Thread.Sleep(16);
-                }
-                return false;
-            }
+            bool StepUntil(Func<bool> done, Action? onFrame = null, int maxFrames = 180) =>
+                Frames.StepUntil(clock, window, done, onFrame, maxFrames);
 
             // Start with 1 step (Preparing -> Step 1) and settle.
             turn.UpsertToolCall(new AcpToolCallUpdate { ToolCallId = "t1", Kind = "edit", Title = "File A.cs", Status = "completed" });
@@ -1100,7 +1089,7 @@ public class AgentGuiTests
                 .OfType<TKCode.Arc.Primitives.ArcSpinner>()
                 .First(s => s.IsVisible && s.IsEffectivelyVisible);
             var startAngle = activeSpinner.Angle;
-            Assert.True(StepUntil(() => activeSpinner.IsSpinning && Math.Abs(activeSpinner.Angle - startAngle) > 1.0, milliseconds: 1500),
+            Assert.True(StepUntil(() => activeSpinner.IsSpinning && Math.Abs(activeSpinner.Angle - startAngle) > 1.0, maxFrames: 90),
                 $"Expected bottom row ArcSpinner to spin after 5->5 shift (IsSpinning={activeSpinner.IsSpinning}, start={startAngle}, now={activeSpinner.Angle}).");
 
             // Active thought updates inside the bottom ticker slot animate smoothly on prefix continuation AND line switch.

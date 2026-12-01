@@ -40,10 +40,10 @@ internal static class Frames
     }
 
     /// <summary>Samples each spring frame after updating layout, using an installed manual motion clock.</summary>
-    public static bool StepUntil(ManualFrameClock clock, Window window, Func<bool> done, Action? onFrame = null)
+    public static bool StepUntil(ManualFrameClock clock, Window window, Func<bool> done, Action? onFrame = null, int maxFrames = 240)
     {
         var frame = TimeSpan.FromSeconds(1.0 / 60);
-        for (var i = 0; i < 240; i++)
+        for (var i = 0; i < maxFrames; i++)
         {
             Dispatcher.UIThread.RunJobs();
             clock.Advance(frame, frame);

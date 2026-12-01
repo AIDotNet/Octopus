@@ -10,6 +10,7 @@ using Octopus.App.Shell;
 using Octopus.Core.Projects;
 using Octopus.Storage;
 using TKCode.Arc;
+using TKCode.Arc.Motion;
 using Xunit;
 
 namespace Octopus.App.Tests;
@@ -342,20 +343,20 @@ public class RightPanelTests
     [AvaloniaFact]
     public void A_second_toggle_in_mid_slide_turns_the_panel_around_without_a_jump()
     {
+        var clock = new ManualFrameClock();
+        using var animationClock = clock.Install();
         var (window, panel) = Open();
         var shell = AppHost.Get<ShellViewModel>();
         shell.ToggleRightPanelCommand.Execute(null);
-        var widths = new List<double>();
-        Assert.True(Frames.Until(() => RightWidth(window) > shell.RightPanelWidth * 0.4, () => widths.Add(RightWidth(window))));
+        Assert.True(Frames.StepUntil(clock, window, () => RightWidth(window) > shell.RightPanelWidth * 0.4));
         var turned = RightWidth(window);
 
         shell.ToggleRightPanelCommand.Execute(null);
         Assert.False(AppHost.Get<ShellViewModel>().IsRightPanelOpen);
-        // Turning around starts where the slide was: no jump to open or to closed. (Frame-to-frame steps are not
-        // compared: the motion runs on the clock, and a loaded machine makes a late frame a long step.)
+        // Reversing starts at the current width.
         Assert.Equal(turned, RightWidth(window), 1.0);
         var closing = new List<double> { RightWidth(window) };
-        Assert.True(Frames.Until(() => RightWidth(window) < 0.01, () => closing.Add(RightWidth(window))));
+        Assert.True(Frames.StepUntil(clock, window, () => RightWidth(window) < 0.01, () => closing.Add(RightWidth(window))));
         Assert.True(closing.Count >= 3, "the panel closed at once");
         // The spring keeps its speed, so the panel coasts a little further before it turns; from that peak it only closes.
         var text = $"widths: {string.Join(", ", closing.Select(w => w.ToString("0.0")))}";

@@ -473,7 +473,7 @@ public class OnboardingTests
 
         await host.Vm.AddProjectCommand.ExecuteAsync(null);
         var only = Assert.Single(host.Vm.Projects);
-        Assert.Equal(ProjectPath, only.Path);
+        Assert.Equal(Path.GetFullPath(ProjectPath), only.Path);
     }
 
     // ───────────────────────────── View ─────────────────────────────
