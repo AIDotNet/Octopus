@@ -252,7 +252,7 @@ public partial class TerminalTabView : UserControl, ITabContent
         var ownerLinks = !string.IsNullOrWhiteSpace(onlyOwnerLinkId)
             ? new HashSet<string>(StringComparer.Ordinal) { onlyOwnerLinkId }
             : null;
-        collab?.NotifySessionAborted(itemId, reason, failed: true, onlyOwnerLinkIds: ownerLinks);
+        collab?.NotifySessionAborted(itemId, reason, failed: true, onlyOwnerLinkIds: ownerLinks, kind: Collab.CollabAbortKind.ProcessExit);
     }
 
     private void ApplyFont()

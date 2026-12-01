@@ -61,6 +61,8 @@ public sealed record CollabBatchOpenRequest
     public double? MilestoneRatio { get; init; }
     public IReadOnlyList<string> MilestoneTasks { get; init; } = [];
     public string? MilestoneStage { get; init; }
+    /// <summary>Per-batch exception overrides; every exception stays record-only unless a supported rule names another policy.</summary>
+    public IReadOnlyDictionary<string, string> ExceptionalRules { get; init; } = new Dictionary<string, string>();
     public string? IdempotencyKey { get; init; }
 }
 
@@ -287,6 +289,31 @@ public readonly struct CollabToolArgs(JsonObject? args)
             values.Add(value.Trim());
         }
         list = values;
+        return true;
+    }
+
+    /// <summary>An explicit string-valued object. Wrong shapes and non-string values are malformed, not silently dropped.</summary>
+    public bool TryStringMap(string key, out IReadOnlyDictionary<string, string> values, out string? error)
+    {
+        values = new Dictionary<string, string>();
+        error = null;
+        if (!HasKey(key)) return true;
+        if (args![key] is not JsonObject obj)
+        {
+            error = $"'{key}' must be an object whose values are strings.";
+            return false;
+        }
+        var map = new Dictionary<string, string>();
+        foreach (var prop in obj)
+        {
+            if (prop.Value is not JsonValue value || !value.TryGetValue<string>(out var text))
+            {
+                error = $"'{key}' must be an object whose values are strings.";
+                return false;
+            }
+            map[prop.Key] = text;
+        }
+        values = map;
         return true;
     }
 }

@@ -396,4 +396,14 @@ public sealed record CollabEnvelope(string RawHeader, string Header, string Body
         }
         return body;
     }
+
+    /// <summary>A human-review notice emitted by a batch exception rule before the batch settles.</summary>
+    public static string BatchNotice(string batchId, string title, string eventKind, string policy, string memberLabel, string detail) =>
+        $"""
+        [octopus batch {eventKind.Replace('_', '-')}: {title}]
+        Batch: {batchId}
+        Policy: {policy.Replace('_', ' ')}
+        Member: {memberLabel}
+        {detail}
+        """;
 }

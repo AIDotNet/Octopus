@@ -139,21 +139,14 @@ public static class CollabBatchKeys
         _ => null,
     };
 
-    /// <summary>
-    /// The rules a batch starts with: every exception is recorded only, except an approval request, which breaks through
-    /// even an <c>all</c> batch so parent and child cannot wait on each other forever. A <c>manual</c> batch stays silent
-    /// unless the caller asks for a wake or a pause explicitly.
-    /// </summary>
+    /// <summary>The rules a batch starts with: every exception is recorded only unless the caller explicitly configures another policy.</summary>
     public static Dictionary<CollabBatchExceptionKind, CollabBatchExceptionPolicy> DefaultExceptionalRules(
         CollabBatchJoinPolicy joinPolicy)
     {
         var rules = new Dictionary<CollabBatchExceptionKind, CollabBatchExceptionPolicy>();
         foreach (var kind in Enum.GetValues<CollabBatchExceptionKind>())
         {
-            rules[kind] = kind == CollabBatchExceptionKind.ApprovalRequired
-                && joinPolicy != CollabBatchJoinPolicy.Manual
-                    ? CollabBatchExceptionPolicy.WakeImmediately
-                    : CollabBatchExceptionPolicy.RecordOnly;
+            rules[kind] = CollabBatchExceptionPolicy.RecordOnly;
         }
         return rules;
     }
@@ -189,6 +182,8 @@ public sealed class CollabBatchRecord
     public CollabBatchJoinPolicy JoinPolicy { get; init; } = CollabBatchJoinPolicy.All;
     public CollabBatchWakePolicy WakePolicy { get; init; } = CollabBatchWakePolicy.IdleOnly;
     public CollabBatchState State { get; set; } = CollabBatchState.Open;
+    /// <summary>A human pause that keeps the open/sealed state intact; <c>batch_resume</c> clears it.</summary>
+    public bool Paused { get; set; }
 
     public int? MilestoneCount { get; init; }
     public double? MilestoneRatio { get; init; }
@@ -220,8 +215,8 @@ public sealed class CollabBatchRecord
     public string? OpenKey { get; init; }
     public string? SealKey { get; set; }
 
-    /// <summary>"taskId:kind" for each exceptional notice already sent, so repeats and restarts stay silent.</summary>
-    public List<string> NotifiedExceptions { get; init; } = [];
+    /// <summary>"taskId:kind" for each exceptional fact already recorded, so repeats and restarts stay silent.</summary>
+    public List<string> ExceptionalEvents { get; init; } = [];
 
     public long UpdatedSeq { get; set; }
 }

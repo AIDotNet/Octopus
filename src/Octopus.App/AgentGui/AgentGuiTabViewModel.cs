@@ -938,7 +938,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             reason,
             failed: true,
             onlyDeliveryIds: discardedOwnedIds.Count > 0 ? discardedOwnedIds : null,
-            exitReason: CollabExitReasons.ConnectFailed);
+            exitReason: CollabExitReasons.ConnectFailed,
+            kind: CollabAbortKind.Disconnect);
     }
 
     private void AbandonDraftCollabTurn(string reason)
@@ -6548,7 +6549,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 opt => SetUi(() => ResolvePermission(opt))));
 
             // Bubble spawned child permission requests up to the parent session so the user can approve in-place.
-            if (!string.IsNullOrEmpty(_item.ParentItemId) && _collab is not null)
+            // A reused standalone session has no structural parent; an open batch owner is its approval parent instead.
+            var approvalParentItemId = _item.ParentItemId;
+            if (string.IsNullOrEmpty(approvalParentItemId) && _collab is not null)
+            {
+                approvalParentItemId = _collab.FindBatchOwnerForItem(_item.Id);
+            }
+            if (!string.IsNullOrEmpty(approvalParentItemId) && _collab is not null)
             {
                 var allowOption = request.Options.FirstOrDefault(o =>
                     string.Equals(o.Kind, "allow_once", StringComparison.OrdinalIgnoreCase)
@@ -6564,7 +6571,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 var detail = request.ActionDetail ?? request.ToolCall.Command ?? toolTitle;
                 _collab.ReportChildApproval(new CollabBubbledApproval(
                     approvalId,
-                    _item.ParentItemId,
+                    approvalParentItemId,
                     _item.Id,
                     AgentId,
                     _item.DisplayTitle,

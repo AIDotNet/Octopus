@@ -3,6 +3,19 @@ using Octopus.Core.Agents;
 
 namespace Octopus.App.Collab;
 
+/// <summary>The lifecycle fact behind an aborted turn or session; batch exception rules use this rather than a failure flag alone.</summary>
+public enum CollabAbortKind
+{
+    /// <summary>The provider reported an error (or authentication ended the turn).</summary>
+    Error,
+    /// <summary>The process exited unexpectedly without a user action.</summary>
+    ProcessExit,
+    /// <summary>The channel or terminal link closed or failed to connect.</summary>
+    Disconnect,
+    /// <summary>The user stopped the turn or removed its queued prompt; not an exceptional batch fact.</summary>
+    UserStop,
+}
+
 public enum CollabTaskStatus
 {
     Queued,

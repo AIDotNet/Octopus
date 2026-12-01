@@ -33,6 +33,7 @@ internal sealed class CollabBatchDocument
     [JsonPropertyName("join_policy")] public string? JoinPolicy { get; set; }
     [JsonPropertyName("wake_policy")] public string? WakePolicy { get; set; }
     [JsonPropertyName("state")] public string? State { get; set; }
+    [JsonPropertyName("paused")] public bool Paused { get; set; }
     [JsonPropertyName("milestone_count")] public int? MilestoneCount { get; set; }
     [JsonPropertyName("milestone_ratio")] public double? MilestoneRatio { get; set; }
     [JsonPropertyName("milestone_tasks")] public List<string> MilestoneTasks { get; set; } = [];
@@ -50,6 +51,8 @@ internal sealed class CollabBatchDocument
     [JsonPropertyName("wake_delivery_state")] public string? WakeDeliveryState { get; set; }
     [JsonPropertyName("open_key")] public string? OpenKey { get; set; }
     [JsonPropertyName("seal_key")] public string? SealKey { get; set; }
+    [JsonPropertyName("exceptional_events")] public List<string> ExceptionalEvents { get; set; } = [];
+    /// <summary>Legacy spelling used before record-only facts were persisted too.</summary>
     [JsonPropertyName("notified_exceptions")] public List<string> NotifiedExceptions { get; set; } = [];
     [JsonPropertyName("seq")] public long Seq { get; set; }
 }
