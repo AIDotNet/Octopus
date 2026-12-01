@@ -131,17 +131,14 @@ public sealed class RemoteHostClient : IAsyncDisposable
         var ownHandshake = await endpoint.GatherAsync(stunServer, includeLoopback: true, cancellationToken).ConfigureAwait(false);
         var hostHandshake = await CallAsync(RemoteMethods.TransportP2pHandshake, ownHandshake,
             RemoteJsonContext.Default.P2pHandshakeMessage, RemoteJsonContext.Default.P2pHandshakeMessage, cancellationToken).ConfigureAwait(false);
-        var p2pTransport = await endpoint.PunchAsync(hostHandshake, TimeSpan.FromSeconds(8), cancellationToken).ConfigureAwait(false);
-        try
+        var punchLimit = TimeSpan.FromSeconds(8);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(punchLimit + TimeSpan.FromSeconds(15));
+        await _connection.MigrateAfterHandshakeAsync(async token =>
         {
-            var newChannel = await SecureChannel.ConnectAsync(p2pTransport, identity, description, PeerExpectation.Paired(Host), cancellationToken: cancellationToken).ConfigureAwait(false);
-            await MigrateTransportAsync(newChannel, cancellationToken).ConfigureAwait(false);
-        }
-        catch
-        {
-            await p2pTransport.DisposeAsync().ConfigureAwait(false);
-            throw;
-        }
+            var p2pTransport = await endpoint.PunchAsync(hostHandshake, punchLimit, token).ConfigureAwait(false);
+            return await SecureChannel.ConnectAsync(p2pTransport, identity, description, PeerExpectation.Paired(Host), cancellationToken: token).ConfigureAwait(false);
+        }, deadline.Token).ConfigureAwait(false);
     }
 
     /// <summary>Both sides carry the same build of the terminal library: terminals are handed over as its own snapshot.</summary>
