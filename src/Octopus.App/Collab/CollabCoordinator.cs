@@ -3528,6 +3528,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 _ledger.TrySetEventState(eventId, "ambiguous");
                 madeAmbiguous = true;
             }
+            _ledger.ReleaseDeliveryClaim(eventId);
             _ledger.ReleaseEventPublication(eventId);
         }
         if (madeAmbiguous) _ledger.Flush();
@@ -5287,6 +5288,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var batchWakeFailed = false;
         var batchWakeAlreadyTriggered = false;
         var settlementSaveFailed = false;
+        var persistedDispatchMarker = false;
         if (reportBatch is not null && dispatch)
         {
             var settlement = await TrySettleBatchAsync(reportBatch, durableEventId, ct).ConfigureAwait(false);
@@ -5295,14 +5297,23 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             settlementSaveFailed = settlement.SaveFailed;
             batchWakeAlreadyTriggered = settlement.Triggered && !settlement.WakeAttemptedByThisCall;
             batchWakeFailed = settlement.Triggered && settlement.WakeAttemptedByThisCall && !settlement.Delivered && !settlement.Deferred;
+            persistedDispatchMarker = durableEventId is not null && settlement.WakeAttemptedByThisCall;
         }
 
         var dispatchMarkerSaved = true;
         if (durableEventId is not null && dispatch && !suppressIndividualWake)
         {
             // Written before the bridge is called: after a crash this becomes "ambiguous", never a silent re-send.
-            // If it cannot be saved, do not dispatch: an untracked wake could never be recovered as ambiguous.
+            // If it cannot be saved, roll back the in-memory state and do not dispatch: an untracked wake could never
+            // be recovered as ambiguous, and a stale in-memory "dispatching" marker must not misclassify skipped reports.
+            string? priorState;
+            lock (_ledger.Gate) { priorState = _ledger.FindEvent(durableEventId)?.State; }
             dispatchMarkerSaved = SetDurableEventState(durableEventId, "dispatching");
+            if (!dispatchMarkerSaved && priorState is not null)
+            {
+                lock (_ledger.Gate) { _ledger.TrySetEventState(durableEventId, priorState); }
+            }
+            persistedDispatchMarker = dispatchMarkerSaved;
         }
 
         var deliveryOutcome = ReplyDeliveryOutcome.Skipped;
@@ -5414,13 +5425,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 ReplyDeliveryOutcome.QueuedForIdle => "queued_for_idle",
                 _ => "skipped",
             };
-            bool wasDispatching;
-            lock (_ledger.Gate)
-            {
-                wasDispatching = string.Equals(_ledger.FindEvent(durableEventId)?.State, "dispatching", StringComparison.Ordinal);
-            }
             var outcomePersisted = SetDurableEventState(durableEventId, finalState, finalDelivery);
-            if (!outcomePersisted && wasDispatching)
+            if (!outcomePersisted && persistedDispatchMarker)
             {
                 deliveryOutcome = ReplyDeliveryOutcome.Ambiguous;
                 deliveryError = "delivery_outcome_not_saved";

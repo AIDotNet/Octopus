@@ -540,4 +540,197 @@ public sealed class CollabBatchSameKeyOwnershipTests
         Assert.Equal("delivered", replay["delivery"]!.GetValue<string>());
         Assert.Single(parentBridge.Prompts());
     }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Non_batch_keyed_reply_with_sustained_marker_and_outcome_save_failures_reports_skipped_and_never_wakes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("octopus-nonbatch-marker-fail-").FullName;
+        var (parent, worker, parentBridge, workerBridge) = CreatePair(dir);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-nonbatch-marker-fail-store-").FullName);
+        var store = new CollabStateStore(paths);
+        var originalPath = store.FilePath;
+        using var coordinator = NewCoordinator(store);
+        coordinator.RegisterGuiSession(parentBridge);
+        coordinator.RegisterGuiSession(workerBridge);
+
+        var delegated = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = worker.Id,
+            ["goal"] = "Ordinary task with sustained store failure after reservation",
+        }, ct));
+        var report = new JsonObject
+        {
+            ["thread_id"] = delegated["thread_id"]!.GetValue<string>(),
+            ["delivery_id"] = delegated["delivery_id"]!.GetValue<string>(),
+            ["message"] = "Ordinary report with unsaved dispatch marker",
+            ["outcome"] = "agreed",
+            ["idempotency_key"] = "nonbatch-marker-fail-key",
+        };
+
+        // Save #1 (reservation) succeeds; save #2 (dispatching marker) and save #3 (final state) both fail.
+        paths.Arm();
+        paths.FailFromSave(2);
+
+        var first = Body(await coordinator.CallToolAsync(worker.Id, "reply_thread", report.DeepClone().AsObject(), ct));
+        Assert.Empty(parentBridge.Prompts());
+        Assert.True(first["recorded"]!.GetValue<bool>());
+        Assert.False(first["deduplicated"]!.GetValue<bool>());
+        Assert.Equal("skipped", first["delivery"]!.GetValue<string>());
+        Assert.False(first["wakeup_delivered"]!.GetValue<bool>());
+        Assert.Null(first["delivery_error"]);
+        Assert.Contains("dispatch marker could not be saved", first["note"]!.GetValue<string>(), StringComparison.Ordinal);
+
+        var snapshot = File.ReadAllText(originalPath);
+        var stored = Assert.Single(JsonNode.Parse(snapshot)!["inbox"]!.AsArray())!;
+        Assert.Equal("reserving", stored["state"]!.GetValue<string>());
+
+        var liveCursor = Body(await coordinator.CallToolAsync(
+            parent.Id,
+            "await_events",
+            new JsonObject { ["after_seq"] = 0, ["timeout_seconds"] = 1 },
+            ct));
+        var ev = Assert.Single(liveCursor["events"]!.AsArray())!;
+        Assert.Equal(first["event_id"]!.GetValue<string>(), ev["event_id"]!.GetValue<string>());
+        Assert.Equal("skipped", ev["state"]!.GetValue<string>());
+        Assert.Equal("skipped", ev["payload"]!["delivery"]!.GetValue<string>());
+
+        var liveReplay = Body(await coordinator.CallToolAsync(worker.Id, "reply_thread", report.DeepClone().AsObject(), ct));
+        Assert.True(liveReplay["deduplicated"]!.GetValue<bool>());
+        Assert.Equal("skipped", liveReplay["delivery"]!.GetValue<string>());
+        Assert.False(liveReplay["wakeup_delivered"]!.GetValue<bool>());
+        Assert.Empty(parentBridge.Prompts());
+
+        using var restartPaths = new TempPaths(Directory.CreateTempSubdirectory("octopus-nonbatch-marker-fail-restart-").FullName);
+        var restartStore = new CollabStateStore(restartPaths);
+        Directory.CreateDirectory(Path.GetDirectoryName(restartStore.FilePath)!);
+        File.WriteAllText(restartStore.FilePath, snapshot);
+
+        using var restarted = NewCoordinator(restartStore);
+        var restartedBridge = new FakeBridge(parent.Id, "claude", parent.Title, dir);
+        restarted.RegisterGuiSession(restartedBridge);
+        var restartReplay = Body(await restarted.CallToolAsync(worker.Id, "reply_thread", report.DeepClone().AsObject(), ct));
+        Assert.True(restartReplay["deduplicated"]!.GetValue<bool>());
+        Assert.Equal("skipped", restartReplay["delivery"]!.GetValue<string>());
+        Assert.False(restartReplay["wakeup_delivered"]!.GetValue<bool>());
+        Assert.Empty(restartedBridge.Prompts());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Non_batch_keyed_reply_post_wake_outcome_flush_failure_stays_ambiguous_live_and_after_restart()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("octopus-nonbatch-outcome-fail-").FullName;
+        var (parent, worker, parentBridge, workerBridge) = CreatePair(dir);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-nonbatch-outcome-fail-store-").FullName);
+        var store = new CollabStateStore(paths);
+        var originalPath = store.FilePath;
+        using var coordinator = NewCoordinator(store);
+        coordinator.RegisterGuiSession(parentBridge);
+        coordinator.RegisterGuiSession(workerBridge);
+
+        var delegated = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = worker.Id,
+            ["goal"] = "Ordinary task with post-wake outcome flush failure",
+        }, ct));
+        var report = new JsonObject
+        {
+            ["thread_id"] = delegated["thread_id"]!.GetValue<string>(),
+            ["delivery_id"] = delegated["delivery_id"]!.GetValue<string>(),
+            ["message"] = "Ordinary report after saved dispatch marker",
+            ["outcome"] = "agreed",
+            ["idempotency_key"] = "nonbatch-outcome-fail-key",
+        };
+
+        // Save #1 (reservation) and save #2 (dispatching marker) succeed; save #3 (final outcome) fails.
+        paths.Arm();
+        paths.FailFromSave(3);
+
+        var first = Body(await coordinator.CallToolAsync(worker.Id, "reply_thread", report.DeepClone().AsObject(), ct));
+        var onlyPrompt = Assert.Single(parentBridge.Prompts());
+        Assert.StartsWith("[Octopus Collab Reply", onlyPrompt, StringComparison.Ordinal);
+        Assert.Equal("ambiguous", first["delivery"]!.GetValue<string>());
+        Assert.False(first["wakeup_delivered"]!.GetValue<bool>());
+        Assert.Equal("delivery_outcome_not_saved", first["delivery_error"]!.GetValue<string>());
+
+        var snapshot = File.ReadAllText(originalPath);
+        var stored = Assert.Single(JsonNode.Parse(snapshot)!["inbox"]!.AsArray())!;
+        Assert.Equal("dispatching", stored["state"]!.GetValue<string>());
+
+        var liveReplay = Body(await coordinator.CallToolAsync(worker.Id, "reply_thread", report.DeepClone().AsObject(), ct));
+        Assert.True(liveReplay["deduplicated"]!.GetValue<bool>());
+        Assert.Equal("ambiguous", liveReplay["delivery"]!.GetValue<string>());
+        Assert.Single(parentBridge.Prompts());
+
+        using var restartPaths = new TempPaths(Directory.CreateTempSubdirectory("octopus-nonbatch-outcome-fail-restart-").FullName);
+        var restartStore = new CollabStateStore(restartPaths);
+        Directory.CreateDirectory(Path.GetDirectoryName(restartStore.FilePath)!);
+        File.WriteAllText(restartStore.FilePath, snapshot);
+
+        using var restarted = NewCoordinator(restartStore);
+        var restartedBridge = new FakeBridge(parent.Id, "claude", parent.Title, dir);
+        restarted.RegisterGuiSession(restartedBridge);
+        var restartReplay = Body(await restarted.CallToolAsync(worker.Id, "reply_thread", report.DeepClone().AsObject(), ct));
+        Assert.True(restartReplay["deduplicated"]!.GetValue<bool>());
+        Assert.Equal("ambiguous", restartReplay["delivery"]!.GetValue<string>());
+        Assert.False(restartReplay["wakeup_delivered"]!.GetValue<bool>());
+        Assert.Empty(restartedBridge.Prompts());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Pre_projection_exception_releases_delivery_claim_for_subsequent_report()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("octopus-preproj-claim-").FullName;
+        var (parent, worker, parentBridge, workerBridge) = CreatePair(dir);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-preproj-claim-store-").FullName);
+        var store = new CollabStateStore(paths);
+        using var coordinator = NewCoordinator(store);
+        coordinator.RegisterGuiSession(parentBridge);
+        coordinator.RegisterGuiSession(workerBridge);
+
+        var delegated = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = worker.Id,
+            ["goal"] = "Task whose first keyed reply throws before projection",
+        }, ct));
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+        var deliveryId = delegated["delivery_id"]!.GetValue<string>();
+
+        workerBridge.BeforeProjection = () => throw new InvalidOperationException("injected pre-projection failure");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => coordinator.CallToolAsync(
+            worker.Id,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["delivery_id"] = deliveryId,
+                ["message"] = "Aborted before projection",
+                ["outcome"] = "agreed",
+                ["idempotency_key"] = "preproj-boom-key",
+            },
+            ct));
+        Assert.Empty(parentBridge.Prompts());
+
+        workerBridge.BeforeProjection = null;
+        var followUpResult = await coordinator.CallToolAsync(
+            worker.Id,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = threadId,
+                ["delivery_id"] = deliveryId,
+                ["message"] = "Clean report after pre-projection failure",
+                ["outcome"] = "agreed",
+                ["idempotency_key"] = "preproj-followup-key",
+            },
+            ct);
+        Assert.False(followUpResult["isError"]?.GetValue<bool>() == true, followUpResult["content"]![0]!["text"]!.GetValue<string>());
+        var followUp = Body(followUpResult);
+        Assert.Equal("delivered", followUp["delivery"]!.GetValue<string>());
+        Assert.Equal(deliveryId, followUp["delivery_id"]!.GetValue<string>());
+        var onlyPrompt = Assert.Single(parentBridge.Prompts());
+        Assert.StartsWith("[Octopus Collab Reply", onlyPrompt, StringComparison.Ordinal);
+    }
 }
