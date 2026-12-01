@@ -394,6 +394,11 @@ public sealed class ConfigBackupService : IConfigBackupService
                 DeviceIds: findings.DeviceIds,
                 ReauthorizationItems: findings.ReauthItems);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await TryRollbackAsync(snapshot, pluginStore).ConfigureAwait(false);
+            throw;
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or JsonException)
         {
             await TryRollbackAsync(snapshot, pluginStore).ConfigureAwait(false);
@@ -567,11 +572,11 @@ public sealed class ConfigBackupService : IConfigBackupService
     private static T DeserializeRequired<T>(
         Dictionary<string, byte[]> rawPayloads,
         string entryName,
-        JsonTypeInfo<T> typeInfo) where T : new()
+        JsonTypeInfo<T> typeInfo)
     {
         if (!rawPayloads.TryGetValue(entryName, out var bytes))
         {
-            return new T();
+            throw new InvalidDataException($"Missing required backup section '{entryName}'.");
         }
         return JsonSerializer.Deserialize(bytes, typeInfo)
             ?? throw new JsonException($"Null JSON document in '{entryName}'.");
