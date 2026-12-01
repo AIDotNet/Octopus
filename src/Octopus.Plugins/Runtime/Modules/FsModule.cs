@@ -529,11 +529,18 @@ public sealed class FsModule : IPluginApiModule
 
     private string Write(PluginCall call, string name, string operation, bool? isDirectory = null) => Checked(call, name, FileAccessKind.ReadWrite, operation, isDirectory);
 
-    private string Checked(PluginCall call, string name, FileAccessKind access, string operation, bool? isDirectory)
+    private string Checked(PluginCall call, string name, FileAccessKind access, string operation, bool? isDirectory) =>
+        CheckedPath(call.Plugin, call.RequiredString(name), access, operation, isDirectory);
+
+    /// <summary>Validates that <paramref name="plugin"/> may read <paramref name="path"/> and returns the resolved real path.</summary>
+    public string ResolveReadablePath(PluginHost plugin, string path, string operation = "read") =>
+        CheckedPath(plugin, path, FileAccessKind.Read, operation, isDirectory: false);
+
+    private string CheckedPath(PluginHost plugin, string path, FileAccessKind access, string operation, bool? isDirectory)
     {
-        var path = call.RequiredString(name);
-        var decision = Decide(call, path, access, isDirectory);
-        AuditOf(call.Plugin).RecordAccess(operation, access, decision, path);
+        var grants = GrantsOf(plugin);
+        var decision = _policy.Check(grants.Set, path, access, grants.Context, isDirectory);
+        AuditOf(plugin).RecordAccess(operation, access, decision, path);
         if (!decision.Allowed)
         {
             var canRequest = decision.Denial == AccessDenial.NotInScope;

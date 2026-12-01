@@ -739,9 +739,29 @@ export const layout = Object.freeze({
   applyPreset: presetId => request('layout.applyPreset', { presetId }),
 });
 
+function serializeDraftAttachment(att) {
+  if (!att || typeof att !== 'object') return att;
+  const out = { ...att };
+  if (out.bytes !== undefined && out.bytes !== null) {
+    out.base64 = bytesOut(out.bytes);
+    delete out.bytes;
+  }
+  return out;
+}
+
 export const sessions = Object.freeze({
   list: () => request('sessions.list'),
   get active() { return sync('sessions.active') ?? undefined; },
+  appendDraft(input = {}) {
+    if (!input || typeof input !== 'object') {
+      throw new OctopusError('InvalidArg', 'sessions.appendDraft requires an input object.');
+    }
+    const payload = { ...input };
+    if (Array.isArray(input.attachments)) {
+      payload.attachments = input.attachments.map(serializeDraftAttachment);
+    }
+    return request('sessions.appendDraft', payload);
+  },
   sendPrompt: (itemId, prompt, options = {}) => request('sessions.sendPrompt', { itemId, prompt, ...options }),
   cancel: itemId => request('sessions.cancel', { itemId }),
   onDidStartSession: onHost('sessions.started'),
