@@ -87,6 +87,7 @@ internal sealed class CollabTaskDocument
     [JsonPropertyName("delivery_id")] public string? DeliveryId { get; set; }
     [JsonPropertyName("result_delivery_id")] public string? ResultDeliveryId { get; set; }
     [JsonPropertyName("outcome")] public string? Outcome { get; set; }
+    /// <summary>Typed terminal reason; absent in documents written before it existed.</summary>
     [JsonPropertyName("exit_reason")] public string? ExitReason { get; set; }
     [JsonPropertyName("artifacts")] public List<string>? Artifacts { get; set; }
     [JsonPropertyName("modified_files")] public List<string>? ModifiedFiles { get; set; }

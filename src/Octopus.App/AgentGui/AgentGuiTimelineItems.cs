@@ -19,7 +19,11 @@ using TKCode.Arc.Icons.Lucide;
 namespace Octopus.App.AgentGui;
 
 /// <summary>Base class for every block rendered in the lightweight Agent GUI timeline.</summary>
-public abstract class AgentTimelineItem : ObservableObject;
+public abstract class AgentTimelineItem : ObservableObject
+{
+    /// <summary>Lightweight diagnostic summary describing this timeline item's state and footprint.</summary>
+    public virtual string DiagnosticSummary => GetType().Name;
+}
 
 /// <summary>A user-authored prompt rendered as a compact right-aligned capsule.</summary>
 public sealed partial class UserTurnItem : AgentTimelineItem
@@ -153,6 +157,9 @@ public sealed partial class UserTurnItem : AgentTimelineItem
 
     /// <summary>The prompt as the person wrote it: without the <c>&lt;octopus-mentions&gt;</c> block a replayed turn carries.</summary>
     public string PromptText => IsCollabMessage ? Text : _displaySource;
+
+    public override string DiagnosticSummary =>
+        $"User(chars={_displaySource.Length}, attachments={Attachments.Count}, collab={IsCollabMessage}, expanded={IsExpanded})";
 
     private const string MentionBlockOpen = "<octopus-mentions>";
 
@@ -313,17 +320,23 @@ public sealed class PlanEntryViewModel(AcpPlanEntry entry)
 }
 
 /// <summary>One tool execution record inside an assistant turn, updated in place by <see cref="ToolCallId"/>.</summary>
-public sealed partial class ToolCallItemViewModel : ObservableObject
+public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposable
 {
     /// <summary>Maximum characters retained per output stream (Stdout / Stderr / OutputText) to bound memory in long sessions.</summary>
     internal const int MaxOutputChars = 32 * 1024;
     private const int OutputHeadChars = 4 * 1024;
-    private const int MaxDiffLines = 120;
-    private const int MaxRetainedRawDiffChars = 16 * 1024;
+    internal const int MaxDiffLines = 120;
+    internal const int MaxRetainedRawDiffChars = 16 * 1024;
 
     private readonly Action<string>? _openFile;
     private readonly Action<string>? _openDiff;
     private readonly Action<ToolCallItemViewModel>? _openScript;
+    private readonly Action<ToolCallItemViewModel>? _openFullOutput;
+    private readonly Action<ToolCallItemViewModel>? _openFullDiff;
+    private readonly Action<ToolCallItemViewModel>? _exportRaw;
+    private readonly ToolOutputSpillStore? _spillStore;
+    private ToolOutputSpillStore? _ownedSpillStore;
+    private readonly string _spillKeyPrefix;
     private readonly long _startedTimestamp;
     private double? _elapsedSeconds;
 
@@ -339,17 +352,35 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
     private List<string>? _remoteDiffLines;
     private bool _diffLinesMaterialized;
 
+    // Disk-spilled backing references for outputs > MaxOutputChars or diffs > MaxRetainedRawDiffChars / MaxDiffLines (#99).
+    private string? _fullStdoutPath;
+    private string? _fullStderrPath;
+    private string? _fullOutputTextPath;
+    private string? _fullCombinedOutputPath;
+    private string? _fullDiffPath;
+    private bool _isOutputTruncated;
+    private bool _isDiffTruncated;
+
     public ToolCallItemViewModel(
         string toolCallId,
         Action<string>? openFile = null,
         Action<string>? openDiff = null,
         Action<ToolCallItemViewModel>? openScript = null,
-        bool isReplay = false)
+        bool isReplay = false,
+        ToolOutputSpillStore? spillStore = null,
+        Action<ToolCallItemViewModel>? openFullOutput = null,
+        Action<ToolCallItemViewModel>? openFullDiff = null,
+        Action<ToolCallItemViewModel>? exportRaw = null)
     {
         ToolCallId = toolCallId;
         _openFile = openFile;
         _openDiff = openDiff;
         _openScript = openScript;
+        _spillStore = spillStore;
+        _openFullOutput = openFullOutput;
+        _openFullDiff = openFullDiff;
+        _exportRaw = exportRaw;
+        _spillKeyPrefix = $"{(string.IsNullOrWhiteSpace(toolCallId) ? "tool" : toolCallId)}-{Guid.NewGuid():N}";
         _startedTimestamp = isReplay ? 0 : Stopwatch.GetTimestamp();
     }
 
@@ -406,6 +437,13 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
     public bool CanOpenFile => _openFile is not null && !string.IsNullOrWhiteSpace(PrimaryPath);
     public bool CanOpenDiff => _openDiff is not null && !string.IsNullOrWhiteSpace(PrimaryPath) && (HasDiff || Kind is "edit" or "delete" or "move");
     public bool CanOpenScriptPreview => _openScript is not null && IsLargeCommand;
+    public bool IsOutputTruncated => _isOutputTruncated;
+    public bool IsDiffTruncated => _isDiffTruncated;
+    public string? FullOutputPath => _fullCombinedOutputPath ?? _fullStdoutPath ?? _fullOutputTextPath ?? _fullStderrPath;
+    public string? FullDiffPath => _fullDiffPath;
+    public bool CanViewFullOutput => _openFullOutput is not null && _isOutputTruncated;
+    public bool CanViewFullDiff => _openFullDiff is not null && _isDiffTruncated;
+    public bool CanExportRaw => _exportRaw is not null && (_isOutputTruncated || _isDiffTruncated);
 
     public string DurationText => _elapsedSeconds is >= 0.1
         ? FormatShortDuration(_elapsedSeconds.Value)
@@ -586,6 +624,137 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
         }
     }
 
+    [RelayCommand]
+    private void ViewFullOutput()
+    {
+        if (CanViewFullOutput)
+        {
+            _openFullOutput!(this);
+        }
+    }
+
+    [RelayCommand]
+    private void ViewFullDiff()
+    {
+        if (CanViewFullDiff)
+        {
+            _openFullDiff!(this);
+        }
+    }
+
+    [RelayCommand]
+    private void ExportRaw()
+    {
+        if (CanExportRaw)
+        {
+            _exportRaw!(this);
+        }
+    }
+
+    /// <summary>
+    /// Reads the complete un-truncated output across stdout/stderr/text output, loading spilled streams from disk when truncated.
+    /// </summary>
+    public string? ReadFullOutput()
+    {
+        var parts = new List<string>(3);
+        var fullStdout = ToolOutputSpillStore.ReadAll(_fullStdoutPath) ?? Stdout;
+        var fullStderr = ToolOutputSpillStore.ReadAll(_fullStderrPath) ?? Stderr;
+        var fullText = ToolOutputSpillStore.ReadAll(_fullOutputTextPath) ?? OutputText;
+        if (!string.IsNullOrWhiteSpace(fullStdout)) parts.Add(fullStdout);
+        if (!string.IsNullOrWhiteSpace(fullStderr)) parts.Add(fullStderr);
+        if (!string.IsNullOrWhiteSpace(fullText)) parts.Add(fullText);
+        return parts.Count > 0 ? string.Join("\n", parts) : null;
+    }
+
+    /// <summary>
+    /// Reads the complete un-truncated unified diff, loading the spilled diff file from disk when truncated.
+    /// </summary>
+    public string? ReadFullDiff()
+    {
+        if (ToolOutputSpillStore.ReadAll(_fullDiffPath) is { Length: > 0 } spilled)
+        {
+            return spilled;
+        }
+        if (_rawDiffs is { Count: > 0 } diffs)
+        {
+            return FormatFullDiffText(diffs);
+        }
+        if (_remoteDiffLines is { Count: > 0 } remote)
+        {
+            return string.Join("\n", remote);
+        }
+        return null;
+    }
+
+    /// <summary>Returns a file path on disk containing the full un-truncated output for opening in a viewer tab or exporting.</summary>
+    public string? GetOrCreateFullOutputFilePath()
+    {
+        var hasStdout = !string.IsNullOrEmpty(Stdout) || _fullStdoutPath is not null;
+        var hasStderr = !string.IsNullOrEmpty(Stderr) || _fullStderrPath is not null;
+        var hasText = !string.IsNullOrEmpty(OutputText) || _fullOutputTextPath is not null;
+        var streamCount = (hasStdout ? 1 : 0) + (hasStderr ? 1 : 0) + (hasText ? 1 : 0);
+        if (streamCount == 1)
+        {
+            if (_fullStdoutPath is not null && File.Exists(_fullStdoutPath)) return _fullStdoutPath;
+            if (_fullStderrPath is not null && File.Exists(_fullStderrPath)) return _fullStderrPath;
+            if (_fullOutputTextPath is not null && File.Exists(_fullOutputTextPath)) return _fullOutputTextPath;
+        }
+        var full = ReadFullOutput();
+        if (string.IsNullOrEmpty(full)) return null;
+        _fullCombinedOutputPath = GetOrCreateSpillStore().WriteSnapshot($"{_spillKeyPrefix}.full-output.log", full);
+        return _fullCombinedOutputPath;
+    }
+
+    /// <summary>Returns a file path on disk containing the full un-truncated diff for opening in a viewer tab or exporting.</summary>
+    public string? GetOrCreateFullDiffFilePath()
+    {
+        if (_fullDiffPath is not null && File.Exists(_fullDiffPath)) return _fullDiffPath;
+        var full = ReadFullDiff();
+        if (string.IsNullOrEmpty(full)) return null;
+        _fullDiffPath = GetOrCreateSpillStore().WriteSnapshot($"{_spillKeyPrefix}.diff", full);
+        return _fullDiffPath;
+    }
+
+    private ToolOutputSpillStore GetOrCreateSpillStore() =>
+        _spillStore ?? (_ownedSpillStore ??= new ToolOutputSpillStore());
+
+    private void UpdateTruncationFlags(bool notifyOutput, bool notifyDiff)
+    {
+        var nextOutputTruncated = _fullStdoutPath is not null || _fullStderrPath is not null || _fullOutputTextPath is not null;
+        if (nextOutputTruncated != _isOutputTruncated)
+        {
+            _isOutputTruncated = nextOutputTruncated;
+            OnPropertyChanged(nameof(IsOutputTruncated));
+            OnPropertyChanged(nameof(FullOutputPath));
+            OnPropertyChanged(nameof(CanViewFullOutput));
+            OnPropertyChanged(nameof(CanExportRaw));
+        }
+        else if (notifyOutput && _isOutputTruncated)
+        {
+            OnPropertyChanged(nameof(FullOutputPath));
+        }
+
+        var nextDiffTruncated = _fullDiffPath is not null;
+        if (nextDiffTruncated != _isDiffTruncated)
+        {
+            _isDiffTruncated = nextDiffTruncated;
+            OnPropertyChanged(nameof(IsDiffTruncated));
+            OnPropertyChanged(nameof(FullDiffPath));
+            OnPropertyChanged(nameof(CanViewFullDiff));
+            OnPropertyChanged(nameof(CanExportRaw));
+        }
+        else if (notifyDiff && _isDiffTruncated)
+        {
+            OnPropertyChanged(nameof(FullDiffPath));
+        }
+    }
+
+    public void Dispose()
+    {
+        _ownedSpillStore?.Dispose();
+        _ownedSpillStore = null;
+    }
+
     public void Apply(AcpToolCallUpdate update)
     {
         var wasRunning = IsRunning;
@@ -608,11 +777,31 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
         if (update.IsBackground && !IsBackground) { IsBackground = true; }
         if (update.Stdout is not null)
         {
+            if (update.Stdout.Length > MaxOutputChars)
+            {
+                _fullStdoutPath = GetOrCreateSpillStore().WriteSnapshot($"{_spillKeyPrefix}.stdout.log", update.Stdout);
+                _fullCombinedOutputPath = null;
+            }
+            else if (_fullStdoutPath is not null)
+            {
+                _fullStdoutPath = null;
+                _fullCombinedOutputPath = null;
+            }
             var bounded = TruncateOutput(update.Stdout, MaxOutputChars);
             if (bounded != Stdout) { Stdout = bounded; outputChanged = true; }
         }
         if (update.Stderr is not null)
         {
+            if (update.Stderr.Length > MaxOutputChars)
+            {
+                _fullStderrPath = GetOrCreateSpillStore().WriteSnapshot($"{_spillKeyPrefix}.stderr.log", update.Stderr);
+                _fullCombinedOutputPath = null;
+            }
+            else if (_fullStderrPath is not null)
+            {
+                _fullStderrPath = null;
+                _fullCombinedOutputPath = null;
+            }
             var bounded = TruncateOutput(update.Stderr, MaxOutputChars);
             if (bounded != Stderr) { Stderr = bounded; outputChanged = true; }
         }
@@ -632,6 +821,25 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
 
         if (update.TextOutputs.Count > 0)
         {
+            if (_fullOutputTextPath is not null)
+            {
+                GetOrCreateSpillStore().AppendChunks($"{_spillKeyPrefix}.output.log", initialPrefix: null, update.TextOutputs);
+                _fullCombinedOutputPath = null;
+            }
+            else
+            {
+                var additionsTotal = 0;
+                for (var i = 0; i < update.TextOutputs.Count; i++)
+                {
+                    if (OutputText.Length > 0 || i > 0) additionsTotal++;
+                    additionsTotal += update.TextOutputs[i].Length;
+                }
+                if (OutputText.Length + additionsTotal > MaxOutputChars)
+                {
+                    _fullOutputTextPath = GetOrCreateSpillStore().AppendChunks($"{_spillKeyPrefix}.output.log", OutputText, update.TextOutputs);
+                    _fullCombinedOutputPath = null;
+                }
+            }
             var nextOut = AppendBoundedOutput(OutputText, update.TextOutputs, MaxOutputChars);
             if (nextOut != OutputText) { OutputText = nextOut; outputChanged = true; }
         }
@@ -639,6 +847,11 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
             && update.RawOutput is { ValueKind: System.Text.Json.JsonValueKind.String } rawOutStr
             && rawOutStr.GetString() is { Length: > 0 } rawStr)
         {
+            if (rawStr.Length > MaxOutputChars)
+            {
+                _fullOutputTextPath = GetOrCreateSpillStore().WriteSnapshot($"{_spillKeyPrefix}.output.log", rawStr);
+                _fullCombinedOutputPath = null;
+            }
             OutputText = TruncateOutput(rawStr, MaxOutputChars);
             outputChanged = true;
         }
@@ -667,14 +880,18 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
                 int added;
                 int removed;
                 bool hasAny;
+                int totalDiffLines;
                 if (totalRawDiffChars > MaxRetainedRawDiffChars)
                 {
                     // Avoid pinning multi-hundred-KB OldText/NewText payloads forever in _rawDiffs:
-                    // materialize only the bounded <= MaxDiffLines preview lines and release the raw strings.
-                    var built = BuildDiffViewModels(update.Diffs, MaxDiffLines, out added, out removed);
+                    // materialize only the bounded <= MaxDiffLines preview lines and spill full diff to disk.
+                    var built = BuildDiffViewModels(update.Diffs, MaxDiffLines, out added, out removed, out totalDiffLines);
                     hasAny = built.Count > 0 || added > 0 || removed > 0;
                     _rawDiffs = null;
                     _remoteDiffLines = built.Count > 0 ? BuildCompactDiffStrings(built) : null;
+                    _fullDiffPath = hasAny
+                        ? GetOrCreateSpillStore().WriteSnapshot($"{_spillKeyPrefix}.diff", FormatFullDiffText(update.Diffs))
+                        : null;
                     if (IsExpanded)
                     {
                         ReconcileCollection(DiffLines, built);
@@ -687,15 +904,18 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
                     _remoteDiffLines = null;
                     if (IsExpanded)
                     {
-                        var nextDiffLines = BuildDiffViewModels(_rawDiffs, MaxDiffLines, out added, out removed);
+                        var nextDiffLines = BuildDiffViewModels(_rawDiffs, MaxDiffLines, out added, out removed, out totalDiffLines);
                         hasAny = nextDiffLines.Count > 0;
                         ReconcileCollection(DiffLines, nextDiffLines);
                         _diffLinesMaterialized = true;
                     }
                     else
                     {
-                        ComputeDiffStats(_rawDiffs, out added, out removed, out hasAny);
+                        ComputeDiffStats(_rawDiffs, out added, out removed, out hasAny, out totalDiffLines);
                     }
+                    _fullDiffPath = hasAny && totalDiffLines > MaxDiffLines
+                        ? GetOrCreateSpillStore().WriteSnapshot($"{_spillKeyPrefix}.diff", FormatFullDiffText(_rawDiffs))
+                        : null;
                 }
 
                 if (_hasDiff != hasAny || AddedLines != added || RemovedLines != removed)
@@ -711,6 +931,8 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
                 }
             }
         }
+
+        UpdateTruncationFlags(outputChanged, diffChanged);
 
         if (wasRunning && !IsRunning && _startedTimestamp != 0 && _elapsedSeconds is null)
         {
@@ -1054,11 +1276,12 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
         return true;
     }
 
-    private static void ComputeDiffStats(IReadOnlyList<AcpToolDiff> diffs, out int added, out int removed, out bool hasAny)
+    private static void ComputeDiffStats(IReadOnlyList<AcpToolDiff> diffs, out int added, out int removed, out bool hasAny, out int totalDiffLines)
     {
         added = 0;
         removed = 0;
         hasAny = false;
+        totalDiffLines = 0;
         for (var i = 0; i < diffs.Count; i++)
         {
             var oldLines = SplitLinesNormalized(diffs[i].OldText);
@@ -1076,11 +1299,17 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
             var newChanged = newLines.Length - suffix - prefix;
             removed += oldChanged;
             added += newChanged;
+            var leadingContext = Math.Min(2, prefix);
+            var trailingContext = Math.Min(2, suffix);
+            totalDiffLines += leadingContext + oldChanged + newChanged + trailingContext;
             if (oldLines.Length > 0 || newLines.Length > 0) hasAny = true;
         }
     }
 
-    private static List<DiffLineViewModel> BuildDiffViewModels(IReadOnlyList<AcpToolDiff> diffs, int maxLines, out int added, out int removed)
+    private static List<DiffLineViewModel> BuildDiffViewModels(IReadOnlyList<AcpToolDiff> diffs, int maxLines, out int added, out int removed) =>
+        BuildDiffViewModels(diffs, maxLines, out added, out removed, out _);
+
+    private static List<DiffLineViewModel> BuildDiffViewModels(IReadOnlyList<AcpToolDiff> diffs, int maxLines, out int added, out int removed, out int totalDiffLines)
     {
         var result = new List<DiffLineViewModel>(Math.Min(maxLines + 1, 32));
         added = 0;
@@ -1093,11 +1322,68 @@ public sealed partial class ToolCallItemViewModel : ObservableObject
             result.AddRange(lines);
             remainingBudget = Math.Max(0, maxLines - result.Count);
         }
+        totalDiffLines = result.Count + overflowLines;
         if (overflowLines > 0)
         {
             result.Add(new DiffLineViewModel(" ", $"… ({overflowLines} more lines)", false, false));
         }
         return result;
+    }
+
+    internal static string FormatFullDiffText(IReadOnlyList<AcpToolDiff> diffs)
+    {
+        var sb = new StringBuilder();
+        for (var i = 0; i < diffs.Count; i++)
+        {
+            if (i > 0) sb.Append('\n');
+            var d = diffs[i];
+            var path = string.IsNullOrWhiteSpace(d.Path) ? "diff" : d.Path.Replace('\\', '/');
+            var oldLines = SplitLinesNormalized(d.OldText);
+            var newLines = SplitLinesNormalized(d.NewText);
+            var prefix = 0;
+            while (prefix < oldLines.Length && prefix < newLines.Length && oldLines[prefix] == newLines[prefix])
+            {
+                prefix++;
+            }
+            var suffix = 0;
+            while (suffix < oldLines.Length - prefix
+                && suffix < newLines.Length - prefix
+                && oldLines[oldLines.Length - 1 - suffix] == newLines[newLines.Length - 1 - suffix])
+            {
+                suffix++;
+            }
+
+            var oldChangedEnd = oldLines.Length - suffix;
+            var newChangedEnd = newLines.Length - suffix;
+            var contextStart = Math.Max(0, prefix - 3);
+            var contextEnd = Math.Min(newLines.Length, newChangedEnd + 3);
+            var trailingCount = contextEnd - newChangedEnd;
+            var oldCount = (prefix - contextStart) + (oldChangedEnd - prefix) + trailingCount;
+            var newCount = (prefix - contextStart) + (newChangedEnd - prefix) + trailingCount;
+
+            sb.Append("--- a/").Append(path).Append('\n');
+            sb.Append("+++ b/").Append(path).Append('\n');
+            sb.Append("@@ -").Append(contextStart + 1).Append(',').Append(oldCount)
+              .Append(" +").Append(contextStart + 1).Append(',').Append(newCount).Append(" @@\n");
+
+            for (var line = contextStart; line < prefix; line++)
+            {
+                sb.Append(' ').Append(oldLines[line]).Append('\n');
+            }
+            for (var line = prefix; line < oldChangedEnd; line++)
+            {
+                sb.Append('-').Append(oldLines[line]).Append('\n');
+            }
+            for (var line = prefix; line < newChangedEnd; line++)
+            {
+                sb.Append('+').Append(newLines[line]).Append('\n');
+            }
+            for (var line = newChangedEnd; line < contextEnd; line++)
+            {
+                sb.Append(' ').Append(newLines[line]).Append('\n');
+            }
+        }
+        return sb.ToString().TrimEnd('\n');
     }
 
     private static List<DiffLineViewModel> BuildDiffViewModelsFromRemote(IReadOnlyList<string> lines)
@@ -3035,6 +3321,11 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     private readonly Action<string>? _openDiff;
     private readonly Action<ToolCallItemViewModel>? _openScript;
     private readonly Action<string, string>? _openPlanPreview;
+    private readonly Action<ToolCallItemViewModel>? _openFullOutput;
+    private readonly Action<ToolCallItemViewModel>? _openFullDiff;
+    private readonly Action<ToolCallItemViewModel>? _exportRaw;
+    private readonly ToolOutputSpillStore? _spillStore;
+    private ToolOutputSpillStore? _ownedSpillStore;
     private readonly string? _workingDirectory;
     private readonly Stopwatch? _elapsed;
     private readonly bool _isReplay;
@@ -3069,7 +3360,11 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         Action<ToolCallItemViewModel>? openScript = null,
         bool isReplay = false,
         string? workingDirectory = null,
-        Action<string, string>? openPlanPreview = null)
+        Action<string, string>? openPlanPreview = null,
+        ToolOutputSpillStore? spillStore = null,
+        Action<ToolCallItemViewModel>? openFullOutput = null,
+        Action<ToolCallItemViewModel>? openFullDiff = null,
+        Action<ToolCallItemViewModel>? exportRaw = null)
     {
         AgentId = agentId;
         AgentName = agentName;
@@ -3077,6 +3372,10 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         _openDiff = openDiff;
         _openScript = openScript;
         _openPlanPreview = openPlanPreview;
+        _spillStore = spillStore;
+        _openFullOutput = openFullOutput;
+        _openFullDiff = openFullDiff;
+        _exportRaw = exportRaw;
         _workingDirectory = workingDirectory;
         _isReplay = isReplay;
         if (isReplay)
@@ -3259,13 +3558,90 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
 
     [ObservableProperty] public partial string? PlanMarkdown { get; set; }
     [ObservableProperty] public partial bool IsStreaming { get; set; } = true;
+    [ObservableProperty] public partial bool IsFrozen { get; private set; }
     [ObservableProperty] public partial bool IsWaitingForInput { get; set; }
     [ObservableProperty] public partial bool IsWorkExpanded { get; set; }
     [ObservableProperty] public partial string? ErrorText { get; set; }
     [ObservableProperty] public partial string? StopReasonNotice { get; set; }
     public string? StopReason { get; private set; }
+    /// <summary>Typed stop kind for remote mirrors (<see cref="Octopus.Remote.Protocol.AcpStopKinds"/>); null when unclassified.</summary>
+    public string? StopKind { get; private set; }
+    public int ToolCallCount => ToolCalls.Count;
+
+    public string StatusSummary
+    {
+        get
+        {
+            if (IsStreaming) return PluginText.Get("进行中", "Running");
+            if (HasError) return PluginText.Get("错误", "Error");
+            if (string.Equals(StopReason, "cancelled", StringComparison.OrdinalIgnoreCase))
+                return PluginText.Get("已取消", "Cancelled");
+            for (var i = 0; i < ToolCalls.Count; i++)
+            {
+                if (ToolCalls[i].IsFailed) return PluginText.Get("部分失败", "Partial");
+            }
+            return PluginText.Get("已完成", "Done");
+        }
+    }
+
+    public override string DiagnosticSummary =>
+        $"Assistant(streaming={IsStreaming}, frozen={IsFrozen}, segments={Segments.Count}, tools={ToolCalls.Count}, status={StatusSummary}, duration={(HasDuration ? DurationText : "-")})";
+
+    /// <summary>
+    /// Freezes a completed historical turn in memory by sealing any unsealed blocks, collapsing expanded
+    /// work clusters/tool diffs, and releasing any live ticker without altering underlying turn content.
+    /// </summary>
+    public void FreezeForHistory()
+    {
+        if (IsStreaming) return;
+
+        if (IsWorkExpanded)
+        {
+            IsWorkExpanded = false;
+        }
+        for (var i = 0; i < Segments.Count; i++)
+        {
+            switch (Segments[i])
+            {
+                case MarkdownSegment md:
+                    md.Block.Seal();
+                    break;
+                case WorkClusterSegment cluster:
+                    if (cluster.IsExpanded) cluster.IsExpanded = false;
+                    break;
+            }
+        }
+        for (var i = 0; i < _workSteps.Count; i++)
+        {
+            if (_workSteps[i].IsExpanded) _workSteps[i].IsExpanded = false;
+        }
+        for (var i = 0; i < ToolCalls.Count; i++)
+        {
+            if (ToolCalls[i].IsExpanded) ToolCalls[i].IsExpanded = false;
+        }
+        _ticker = null;
+        if (!IsFrozen)
+        {
+            IsFrozen = true;
+            OnPropertyChanged(nameof(DiagnosticSummary));
+        }
+    }
     /// <summary>Structured collaboration attribution preserved for remote mirrors independently of display text or snapshot truncation.</summary>
     public Octopus.Remote.Protocol.AcpCollabCorrelationMessage? CollabCorrelation { get; set; }
+
+    private Octopus.Remote.Protocol.AcpStructuredResultMessage? _structuredResult;
+
+    /// <summary>Typed result a reporting tool attached to this turn; setting it sends that result to remote mirrors.</summary>
+    public Octopus.Remote.Protocol.AcpStructuredResultMessage? StructuredResult
+    {
+        get => _structuredResult;
+        set
+        {
+            if (ReferenceEquals(_structuredResult, value)) return;
+            _structuredResult = value;
+            OnPropertyChanged();
+        }
+    }
 
     /// <summary>Tells remote mirrors whether this turn is still waiting on child delegations.</summary>
     public void SetCollabDeferred(bool deferred)
@@ -3529,7 +3905,16 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         {
             SealActiveMarkdownInPlace();
             var cluster = EnsureTailWorkCluster();
-            var vm = new ToolCallItemViewModel(id, _openFile, _openDiff, _openScript, isReplay: _isReplay);
+            var vm = new ToolCallItemViewModel(
+                id,
+                _openFile,
+                _openDiff,
+                _openScript,
+                isReplay: _isReplay,
+                spillStore: EffectiveSpillStore(),
+                openFullOutput: _openFullOutput,
+                openFullDiff: _openFullDiff,
+                exportRaw: _exportRaw);
             vm.Apply(update);
             var step = WorkStepViewModel.CreateTool(vm);
             _toolsById[id] = (vm, step, cluster);
@@ -3700,9 +4085,10 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         OnPropertyChanged(nameof(HasCompactionNotice));
     }
 
-    public void Complete(string? error = null, bool showDuration = true, string? stopReasonNotice = null, string? stopReason = null)
+    public void Complete(string? error = null, bool showDuration = true, string? stopReasonNotice = null, string? stopReason = null, string? stopKind = null)
     {
         StopReason = string.IsNullOrWhiteSpace(stopReason) ? null : stopReason.Trim();
+        StopKind = string.IsNullOrWhiteSpace(stopKind) ? null : stopKind.Trim();
         _activeThoughtStep?.FinishThought();
         _activeThoughtStep = null;
         for (var i = 0; i < _workSteps.Count; i++)
@@ -3843,7 +4229,16 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
             if (!seenToolIds.Add(id)) continue;
             if (!_toolsById.TryGetValue(id, out var existing))
             {
-                var vm = new ToolCallItemViewModel(id, _openFile, _openDiff, _openScript, isReplay: !message.IsStreaming);
+                var vm = new ToolCallItemViewModel(
+                    id,
+                    _openFile,
+                    _openDiff,
+                    _openScript,
+                    isReplay: !message.IsStreaming,
+                    spillStore: EffectiveSpillStore(),
+                    openFullOutput: _openFullOutput,
+                    openFullDiff: _openFullDiff,
+                    exportRaw: _exportRaw);
                 vm.SyncFromRemote(toolMsg);
                 var step = WorkStepViewModel.CreateTool(vm);
                 var hostCluster = _activeCluster ?? new WorkClusterSegment(isActive: message.IsStreaming);
@@ -4773,6 +5168,9 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         }
     }
 
+    private ToolOutputSpillStore EffectiveSpillStore() =>
+        _spillStore ?? (_ownedSpillStore ??= new ToolOutputSpillStore());
+
     public void Dispose()
     {
         for (var i = 0; i < Segments.Count; i++)
@@ -4790,6 +5188,12 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         }
         GeneratedImages.Clear();
         _imagesById.Clear();
+        for (var i = 0; i < ToolCalls.Count; i++)
+        {
+            ToolCalls[i].Dispose();
+        }
+        _ownedSpillStore?.Dispose();
+        _ownedSpillStore = null;
     }
 
     private static bool CanContinueMessage(string? existingId, string? incomingId) =>
@@ -5154,7 +5558,119 @@ public static class AgentGuiLabels
     public static string ImpactedFilesTitle => PluginText.Get("变更文件总览", "Changed Files");
     public static string OpenFile => PluginText.Get("打开文件", "Open file");
     public static string OpenDiff => PluginText.Get("查看差异", "View diff");
+    public static string ViewFullOutput => PluginText.Get("查看完整输出", "View full output");
+    public static string ViewFullDiff => PluginText.Get("查看完整差异", "View full diff");
+    public static string ExportRaw => PluginText.Get("导出原始输出", "Export raw");
+    public static string ExportSession => PluginText.Get("导出会话", "Export session");
+    public static string ExportSessionTip => PluginText.Get("导出会话记录 (Markdown / JSON / HTML)", "Export session transcript (Markdown / JSON / HTML)");
+    public static string ExportMarkdown => PluginText.Get("导出为 Markdown (.md)", "Export as Markdown (.md)");
+    public static string ExportJson => PluginText.Get("导出为 JSON (.json)", "Export as JSON (.json)");
+    public static string ExportHtml => PluginText.Get("导出为 HTML (.html)", "Export as HTML (.html)");
+    public static string ExportOptionRedactSecrets => PluginText.Get("脱敏敏感信息 (Key / Token)", "Redact secrets (keys / tokens)");
+    public static string ExportOptionFullToolOutput => PluginText.Get("包含完整工具输出", "Include full tool output");
+    public static string ExportOptionIncludeDiffs => PluginText.Get("包含代码差异", "Include diffs");
     public static string AllProviders => PluginText.Get("全部", "All");
+    public static string ExpandAllTurns => PluginText.Get("展开全部", "Expand all");
+    public static string CollapseOlderTurns => PluginText.Get("收起历史", "Collapse older");
+    public static string CollapseTurn => PluginText.Get("收起本轮", "Collapse turn");
+    public static string ExpandTurnTip => PluginText.Get("点击展开此历史对话轮次", "Click to expand this historical turn");
+    public static string SearchTimelinePlaceholder => PluginText.Get("搜索历史对话…", "Search turns…");
+}
+
+/// <summary>
+/// Lightweight summary header replacing a collapsed historical turn in <see cref="AgentTimelineView"/>
+/// so hundreds of completed turns avoid heavy Markdown/Diff visual trees until explicitly expanded (#98).
+/// </summary>
+public sealed partial class CollapsedTurnItem : AgentTimelineItem
+{
+    private readonly Action<CollapsedTurnItem> _onExpand;
+
+    public CollapsedTurnItem(
+        int turnIndex,
+        IReadOnlyList<AgentTimelineItem> originalItems,
+        UserTurnItem? userTurn,
+        AssistantTurnItem? assistantTurn,
+        Action<CollapsedTurnItem> onExpand)
+    {
+        TurnIndex = turnIndex;
+        OriginalItems = originalItems;
+        UserTurn = userTurn;
+        AssistantTurn = assistantTurn;
+        _onExpand = onExpand;
+
+        TurnNumberLabel = $"#{turnIndex + 1}";
+        PromptSnippet = BuildPromptSnippet(userTurn, assistantTurn);
+        ToolCallCount = originalItems.OfType<AssistantTurnItem>().Sum(a => a.ToolCallCount);
+        ToolCallBadgeText = ToolCallCount > 0
+            ? PluginText.Get($"{ToolCallCount} 次工具", ToolCallCount == 1 ? "1 tool" : $"{ToolCallCount} tools")
+            : "";
+
+        var lastAssistant = originalItems.OfType<AssistantTurnItem>().LastOrDefault();
+        DurationText = lastAssistant?.DurationText ?? "";
+        HasError = originalItems.OfType<AssistantTurnItem>().Any(a => a.HasError);
+        IsCancelled = lastAssistant is not null && string.Equals(lastAssistant.StopReason, "cancelled", StringComparison.OrdinalIgnoreCase);
+        HasPartialFailure = !HasError && originalItems.OfType<AssistantTurnItem>().Any(a => a.ToolCalls.Any(t => t.IsFailed));
+        StatusLabel = lastAssistant?.StatusSummary ?? PluginText.Get("已完成", "Done");
+        ExpandCommand = new RelayCommand(() => _onExpand(this));
+    }
+
+    public int TurnIndex { get; }
+    public int TurnNumber => TurnIndex + 1;
+    public string TurnNumberLabel { get; }
+    public IReadOnlyList<AgentTimelineItem> OriginalItems { get; }
+    public UserTurnItem? UserTurn { get; }
+    public AssistantTurnItem? AssistantTurn { get; }
+    public string PromptSnippet { get; }
+    public int ToolCallCount { get; }
+    public bool HasToolCalls => ToolCallCount > 0;
+    public string ToolCallBadgeText { get; }
+    public string DurationText { get; }
+    public bool HasDuration => !string.IsNullOrEmpty(DurationText);
+    public string StatusLabel { get; }
+    public bool HasError { get; }
+    public bool IsCancelled { get; }
+    public bool HasPartialFailure { get; }
+    public bool IsSuccessStatus => !HasError && !IsCancelled && !HasPartialFailure;
+    public IRelayCommand ExpandCommand { get; }
+
+    public override string DiagnosticSummary =>
+        $"CollapsedTurn(#{TurnNumber}, tools={ToolCallCount}, status={StatusLabel}, duration={(HasDuration ? DurationText : "-")})";
+
+    private static string BuildPromptSnippet(UserTurnItem? userTurn, AssistantTurnItem? assistantTurn)
+    {
+        var raw = userTurn?.DisplayText;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            raw = assistantTurn?.MarkdownText;
+        }
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return PluginText.Get("（历史对话轮次）", "(Historical turn)");
+        }
+        var single = ToolCallItemViewModel.ToSingleLine(raw) ?? "";
+        return single.Length <= 88 ? single : string.Concat(single.AsSpan(0, 87), "…");
+    }
+}
+
+/// <summary>
+/// Slim 1-line header shown above a manually expanded historical turn so it can be collapsed back in one click (#98).
+/// </summary>
+public sealed class ExpandedTurnBannerItem : AgentTimelineItem
+{
+    public ExpandedTurnBannerItem(int turnIndex, string snippet, Action onCollapse)
+    {
+        TurnIndex = turnIndex;
+        TurnNumberLabel = $"#{turnIndex + 1}";
+        Snippet = snippet;
+        CollapseCommand = new RelayCommand(onCollapse);
+    }
+
+    public int TurnIndex { get; }
+    public string TurnNumberLabel { get; }
+    public string Snippet { get; }
+    public IRelayCommand CollapseCommand { get; }
+
+    public override string DiagnosticSummary => $"ExpandedTurnBanner(#{TurnIndex + 1})";
 }
 
 /// <summary>Payload raised when the user clicks Expand on any plan card or plan step inside the timeline.</summary>

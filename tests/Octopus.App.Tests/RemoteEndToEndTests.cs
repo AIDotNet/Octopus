@@ -126,11 +126,11 @@ public class RemoteEndToEndTests
     private static readonly LaunchSpec Remote = new("remote", [], null, new Dictionary<string, string>());
 
     /// <summary>Connects a paired device to the host.</summary>
-    private static async Task<RemoteHostClient> Connect(HostSide host, DeviceIdentity device, string terminalBuild = "build-1", ConnectOptions? options = null, PeerExpectation? expected = null)
+    private static async Task<RemoteHostClient> Connect(HostSide host, DeviceIdentity device, string terminalBuild = "build-1", ConnectOptions? options = null, PeerExpectation? expected = null, HelloMessage? deviceHello = null)
     {
         var (a, b) = InMemoryTransport.CreatePair();
         _ = host.Service.ServeAsync(b);
-        return await Wait(RemoteHostClient.ConnectAsync(a, device, Laptop, expected ?? PeerExpectation.Paired(host.Identity.PublicKey), Hello(terminalBuild), options));
+        return await Wait(RemoteHostClient.ConnectAsync(a, device, Laptop, expected ?? PeerExpectation.Paired(host.Identity.PublicKey), deviceHello ?? Hello(terminalBuild), options));
     }
 
     /// <summary>Waits while the UI thread keeps running what the host posts to it (the test itself is on that thread).</summary>
@@ -157,6 +157,40 @@ public class RemoteEndToEndTests
             await Task.Delay(5);
         }
         Assert.True(done(), what);
+    }
+
+    [AvaloniaFact]
+    public async Task Collaboration_capability_is_negotiated_over_the_handshake_and_absent_on_an_older_host()
+    {
+        // The name is a wire contract: both sides advertise it in hello and share it only when both lists contain it.
+        const string collab = "collab.remote";
+        Assert.Contains(collab, RemoteHostRuntime.Hello.Capabilities);
+        Assert.Contains("collab.stopReasons", RemoteHostRuntime.Hello.Capabilities);
+
+        static HelloMessage With(string terminalBuild, bool collab) => new()
+        {
+            AppVersion = "test",
+            Capabilities = collab
+                ? [RemoteMethods.CapabilityWorkspace, RemoteMethods.CapabilityAcpGui, "collab.remote", "collab.stopReasons"]
+                : [RemoteMethods.CapabilityWorkspace, RemoteMethods.CapabilityAcpGui],
+            TerminalBuild = terminalBuild,
+        };
+
+        await using var newHost = new HostSide(hello: With("build-1", collab: true));
+        using var device = DeviceIdentity.Create();
+        newHost.Devices.Add(device.PublicKey, Laptop);
+        await using var client = await Connect(newHost, device, deviceHello: With("build-1", collab: true));
+        Assert.Contains(collab, RemoteHello.Shared(client.OwnHello, client.HostHello));
+        Assert.True(client.SupportsCollabRemote);
+        Assert.True(client.SupportsCollabStopReasons);
+
+        await using var oldHost = new HostSide(hello: With("build-1", collab: false));
+        using var other = DeviceIdentity.Create();
+        oldHost.Devices.Add(other.PublicKey, Laptop);
+        await using var oldClient = await Connect(oldHost, other, deviceHello: With("build-1", collab: true));
+        Assert.DoesNotContain(collab, RemoteHello.Shared(oldClient.OwnHello, oldClient.HostHello));
+        Assert.False(oldClient.SupportsCollabRemote);
+        Assert.False(oldClient.SupportsCollabStopReasons);
     }
 
     [AvaloniaFact]

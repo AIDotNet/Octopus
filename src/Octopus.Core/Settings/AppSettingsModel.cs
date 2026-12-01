@@ -26,6 +26,8 @@ public sealed class AppSettingsModel
     public StarPromptSettings StarPrompt { get; set; } = new();
     public CoWorkPromptSettings CoWorkPrompt { get; set; } = new();
     public UsageBudgetSettings UsageBudget { get; set; } = new();
+    /// <summary>Custom keyboard shortcut overrides keyed by <c>AppCommand</c> name (empty string clears/disables the shortcut).</summary>
+    public Dictionary<string, string> ShortcutOverrides { get; set; } = [];
 }
 
 /// <summary>Disk cache preferences for Markdown and cross-machine remote images.</summary>
@@ -366,6 +368,8 @@ public sealed class AgentSettings
     public CollabSettings Collab { get; set; } = new();
     /// <summary>The permission level of every agent that has none of its own.</summary>
     public string DefaultPermission { get; set; } = PermissionModes.Default;
+    /// <summary>The model of every agent that has none of its own; null means "the agent's own default".</summary>
+    public string? DefaultModel { get; set; }
     /// <summary>
     /// Agents and local terminals started here use the operating system's proxy, unless their environment already names
     /// one (<c>HTTP_PROXY</c>, <c>HTTPS_PROXY</c> or <c>ALL_PROXY</c>). Off: they start with the environment as it is.

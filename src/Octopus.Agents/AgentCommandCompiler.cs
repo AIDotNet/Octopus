@@ -64,7 +64,7 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
             args.AddRange(signals.Arguments);
         }
 
-        var model = Normalize(launch?.Model ?? profile.Model);
+        var model = Normalize(launch?.Model ?? profile.Model ?? request.DefaultModel);
         var effort = Normalize(launch?.Effort ?? profile.Effort);
         var fast = launch?.Fast ?? profile.Fast;
 
@@ -298,7 +298,8 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
                 return name;
             }
         }
-        return def.Detect.Executables.Count > 0 ? def.Detect.Executables[0] : def.Id;
+        var first = def.Detect?.Executables?.FirstOrDefault(name => !string.IsNullOrWhiteSpace(name));
+        return string.IsNullOrWhiteSpace(first) ? def.Id : first;
     }
 
     private static void ApplyFeature(AgentFeature feature, AgentProfile profile, List<string> args, Dictionary<string, string> env)

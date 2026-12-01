@@ -204,6 +204,17 @@ public sealed class CollabMcpServer : IDisposable
         }
     }
 
+    /// <summary>A snapshot of the live item/lease pairs. Used to keep cleanup away from a config another item still uses.</summary>
+    internal IReadOnlyList<(string ItemId, string LeaseId)> ActiveLeases()
+    {
+        lock (_gate)
+        {
+            return _leases
+                .SelectMany(entry => entry.Value.Keys.Select(leaseId => (entry.Key, leaseId)))
+                .ToList();
+        }
+    }
+
     internal int GetActiveLeaseCount(string itemId)
     {
         if (string.IsNullOrWhiteSpace(itemId)) return 0;

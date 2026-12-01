@@ -104,6 +104,34 @@ public sealed class ItemLaunchService(
             : null;
         if (item.Kind != ProjectItemKind.Agent)
         {
+            if (!string.IsNullOrWhiteSpace(item.RunCommand))
+            {
+                if (sandboxProfile is not null)
+                {
+                    var shell = string.IsNullOrWhiteSpace(sandboxProfile.Shell) ? SandboxProfile.DefaultShell : sandboxProfile.Shell;
+                    var hostBaseDir = workspace?.Path ?? project.Path;
+                    var containerCwd = ResolveContainerWorkingDirectory(hostBaseDir, cwd, sandboxProfile.MountPolicy.ContainerWorkdir);
+                    var containerEnv = new Dictionary<string, string>(StringComparer.Ordinal);
+                    if (item.RunEnvironment is not null)
+                    {
+                        foreach (var (k, v) in item.RunEnvironment)
+                        {
+                            containerEnv[k] = v;
+                        }
+                    }
+                    var containerCmd = $"cd -- {QuotePosix(containerCwd)}; {item.RunCommand}";
+                    return new TerminalLaunch(new LaunchSpec(
+                        shell,
+                        ["-lc", containerCmd],
+                        containerCwd,
+                        containerEnv));
+                }
+                if (project.SshHost is null)
+                {
+                    var commandSpec = planner.PlanCommand(item.RunCommand, cwd, item.RunEnvironment, current.Terminal.Shell);
+                    return new TerminalLaunch(UseSystemProxy(commandSpec, current.Agents.UseSystemProxy));
+                }
+            }
             if (sandboxProfile is not null)
             {
                 var shell = string.IsNullOrWhiteSpace(sandboxProfile.Shell) ? SandboxProfile.DefaultShell : sandboxProfile.Shell;
@@ -180,7 +208,7 @@ public sealed class ItemLaunchService(
             && !string.IsNullOrWhiteSpace(item.Launch.TunnelLoopbackBaseUrl)
             && materializer is not null)
         {
-            var chosenModel = !string.IsNullOrWhiteSpace(launch.Model) ? launch.Model : profile.Model;
+            var chosenModel = Octopus.Agents.Providers.AgentBackendResolver.ChosenModel(launch, profile, current.Agents.DefaultModel);
             var materialized = materializer.MaterializeTunnel(definition, tunnelSpec, item.Launch.TunnelLoopbackBaseUrl!, chosenModel);
             backendEnv = materialized.Environment;
             unsetEnv = materialized.UnsetEnvironment;
@@ -190,7 +218,7 @@ public sealed class ItemLaunchService(
         }
         else if (backends is not null)
         {
-            var resolved = backends.ResolveAsync(definition, profile, project, launch).GetAwaiter().GetResult();
+            var resolved = backends.ResolveAsync(definition, profile, project, launch, defaultModel: current.Agents.DefaultModel).GetAwaiter().GetResult();
             backendEnv = resolved.Environment;
             unsetEnv = resolved.UnsetEnvironment;
             modelPrefix = resolved.ModelPrefix;
@@ -253,7 +281,8 @@ public sealed class ItemLaunchService(
             ForceEnvironmentValues: forceEnvironmentValues,
             BackendArgs: backendArgs,
             DefaultAccountEnvironment: defaultAccountEnvironment,
-            DefaultAccountDirectory: defaultAccountDirectory);
+            DefaultAccountDirectory: defaultAccountDirectory,
+            DefaultModel: current.Agents.DefaultModel);
         var command = compiler.Compile(request);
         if (sandboxProfile is not null)
         {
@@ -285,11 +314,45 @@ public sealed class ItemLaunchService(
         // the forwarder. Nothing of the user's own configuration is changed; without a hub or forwarder the agent
         // simply starts as before.
         var signal = Attach(definition, item, cwd, command);
-        var collab = current.Agents.Collab is { Enabled: true, EnableTerminalBridge: true }
-            ? (useLease
-                ? collabInjector?.PlanLease(definition, item, ResolveForwarderPath(), leaseId)
-                : collabInjector?.Plan(definition, item, ResolveForwarderPath()))
-            : null;
+        CollabCliAttachment? collab = null;
+        string? conditionalExpectedExecutable = null;
+        if (collabInjector is not null && current.Agents.Collab is { Enabled: true, EnableTerminalBridge: true })
+        {
+            var installation = scanner.Find(definition.Id);
+            if (!collabInjector.RequiresVersionEvidence(definition))
+            {
+                collab = useLease
+                    ? collabInjector.PlanLease(definition, item, ResolveForwarderPath(), command.Executable, installedVersion: null, leaseId)
+                    : collabInjector.Plan(definition, item, ResolveForwarderPath(), command.Executable, installedVersion: null);
+            }
+            else if (!AgentExecutables.IsBareName(command.Executable))
+            {
+                // An explicit absolute or child-cwd-relative path resolves without running shell startup.
+                var launchExecutable = AgentExecutables.ResolveLaunchExecutable(command.Executable, cwd, command.Environment);
+                var installedVersion = AgentExecutables.IsSameExecutable(installation?.Path, launchExecutable)
+                    ? installation?.Version
+                    : null;
+                collab = useLease
+                    ? collabInjector.PlanLease(definition, item, ResolveForwarderPath(), command.Executable, installedVersion, leaseId)
+                    : collabInjector.Plan(definition, item, ResolveForwarderPath(), command.Executable, installedVersion);
+            }
+            else if (planner.SupportsConditionalAgentLaunch(current.Terminal.Shell)
+                && AgentExecutables.ResolveLaunchExecutable(installation?.Path, cwd, null) is { } expectedScannedPath
+                && !string.IsNullOrWhiteSpace(installation?.Version))
+            {
+                // A bare command goes through the user's interactive login shell, which may change PATH or define
+                // aliases/functions during startup. Keep startup single-run and defer the attach/detach decision to
+                // the final invocation point inside that same login shell, comparing the resolved external file by
+                // inode/device against the scanned binary.
+                collab = useLease
+                    ? collabInjector.PlanLease(definition, item, ResolveForwarderPath(), command.Executable, installation.Version, leaseId)
+                    : collabInjector.Plan(definition, item, ResolveForwarderPath(), command.Executable, installation.Version);
+                if (collab is not null)
+                {
+                    conditionalExpectedExecutable = expectedScannedPath;
+                }
+            }
+        }
         var userMcp = current.Agents.McpServers.Count > 0 && appPaths is not null
             ? (mcpInjector ?? new Octopus.Agents.Mcp.McpConfigInjector()).PlanCliAttachment(
                 definition.Id,
@@ -305,66 +368,97 @@ public sealed class ItemLaunchService(
             : null;
         try
         {
+            var baseArgs = new List<string>();
+            var baseEnv = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (signal is not null)
+            {
+                baseArgs.AddRange(signal.Arguments);
+                foreach (var (k, v) in signal.Environment) baseEnv[k] = v;
+            }
+            if (userMcp is not null)
+            {
+                baseArgs.AddRange(userMcp.Arguments);
+                foreach (var (k, v) in userMcp.Environment)
+                {
+                    if (k == "OPENCODE_CONFIG_CONTENT" && baseEnv.TryGetValue(k, out var existing))
+                    {
+                        baseEnv[k] = ProviderMaterializer.MergeOpenCodeConfigJson(existing, v);
+                    }
+                    else
+                    {
+                        baseEnv[k] = v;
+                    }
+                }
+            }
+            if (pluginMcpAttachment is { Attachment: var pluginMcp })
+            {
+                baseArgs.AddRange(pluginMcp.Arguments);
+                foreach (var (k, v) in pluginMcp.Environment)
+                {
+                    if (k == "OPENCODE_CONFIG_CONTENT" && baseEnv.TryGetValue(k, out var existing))
+                    {
+                        baseEnv[k] = ProviderMaterializer.MergeOpenCodeConfigJson(existing, v);
+                    }
+                    else
+                    {
+                        baseEnv[k] = v;
+                    }
+                }
+            }
+            if (memoryAttachment is not null)
+            {
+                baseArgs.AddRange(memoryAttachment.Arguments);
+                foreach (var (k, v) in memoryAttachment.Environment)
+                {
+                    if (k == "OPENCODE_CONFIG_CONTENT" && baseEnv.TryGetValue(k, out var existing))
+                    {
+                        baseEnv[k] = ProviderMaterializer.MergeOpenCodeConfigJson(existing, v);
+                    }
+                    else
+                    {
+                        baseEnv[k] = v;
+                    }
+                }
+            }
+
+            if (conditionalExpectedExecutable is not null && collab is not null)
+            {
+                var detachedCommand = baseArgs.Count > 0 || baseEnv.Count > 0
+                    ? compiler.Compile(request with { Signals = new SignalAttachment(baseArgs, baseEnv) })
+                    : command;
+                var attachedArgs = new List<string>(baseArgs.Count + collab.Arguments.Count);
+                attachedArgs.AddRange(baseArgs);
+                attachedArgs.AddRange(collab.Arguments);
+                var attachedEnv = new Dictionary<string, string>(baseEnv, StringComparer.Ordinal);
+                foreach (var (k, v) in collab.Environment) attachedEnv[k] = v;
+                var attachedCommand = compiler.Compile(request with { Signals = new SignalAttachment(attachedArgs, attachedEnv) });
+
+                // Preserve any environment key that the detached command itself requires (such as Signal's
+                // OCTOPUS_ITEM_ID) while always removing collaboration-only credentials and URL on detach.
+                var detachedUnsetVariables = collab.Environment.Keys
+                    .Where(key => !detachedCommand.Environment.ContainsKey(key)
+                        || string.Equals(key, CollabMcpServer.TokenEnvVariable, StringComparison.Ordinal)
+                        || string.Equals(key, CollabMcpServer.UrlEnvVariable, StringComparison.Ordinal))
+                    .ToList();
+
+                var conditionalSpec = planner.PlanConditionalAgent(
+                    UseSystemProxy(attachedCommand, current.Agents.UseSystemProxy),
+                    UseSystemProxy(detachedCommand, current.Agents.UseSystemProxy),
+                    conditionalExpectedExecutable,
+                    detachedUnsetVariables,
+                    cwd,
+                    current.Terminal.Shell);
+                return new TerminalLaunch(conditionalSpec, CombineLeases(useLease ? collab.Lease : null, pluginMcpAttachment?.Lease));
+            }
+
             if (signal is not null || collab is not null || userMcp is not null || memoryAttachment is not null || pluginMcpAttachment is not null)
             {
-                var mergedArgs = new List<string>();
-                var mergedEnv = new Dictionary<string, string>(StringComparer.Ordinal);
-                if (signal is not null)
-                {
-                    mergedArgs.AddRange(signal.Arguments);
-                    foreach (var (k, v) in signal.Environment) mergedEnv[k] = v;
-                }
-                if (userMcp is not null)
-                {
-                    mergedArgs.AddRange(userMcp.Arguments);
-                    foreach (var (k, v) in userMcp.Environment)
-                    {
-                        if (k == "OPENCODE_CONFIG_CONTENT" && mergedEnv.TryGetValue(k, out var existing))
-                        {
-                            mergedEnv[k] = ProviderMaterializer.MergeOpenCodeConfigJson(existing, v);
-                        }
-                        else
-                        {
-                            mergedEnv[k] = v;
-                        }
-                    }
-                }
-                if (pluginMcpAttachment is { Attachment: var pMcp })
-                {
-                    mergedArgs.AddRange(pMcp.Arguments);
-                    foreach (var (k, v) in pMcp.Environment)
-                    {
-                        if (k == "OPENCODE_CONFIG_CONTENT" && mergedEnv.TryGetValue(k, out var existing))
-                        {
-                            mergedEnv[k] = ProviderMaterializer.MergeOpenCodeConfigJson(existing, v);
-                        }
-                        else
-                        {
-                            mergedEnv[k] = v;
-                        }
-                    }
-                }
-                if (memoryAttachment is not null)
-                {
-                    mergedArgs.AddRange(memoryAttachment.Arguments);
-                    foreach (var (k, v) in memoryAttachment.Environment)
-                    {
-                        if (k == "OPENCODE_CONFIG_CONTENT" && mergedEnv.TryGetValue(k, out var existing))
-                        {
-                            mergedEnv[k] = ProviderMaterializer.MergeOpenCodeConfigJson(existing, v);
-                        }
-                        else
-                        {
-                            mergedEnv[k] = v;
-                        }
-                    }
-                }
                 if (collab is not null)
                 {
-                    mergedArgs.AddRange(collab.Arguments);
-                    foreach (var (k, v) in collab.Environment) mergedEnv[k] = v;
+                    baseArgs.AddRange(collab.Arguments);
+                    foreach (var (k, v) in collab.Environment) baseEnv[k] = v;
                 }
-                command = compiler.Compile(request with { Signals = new SignalAttachment(mergedArgs, mergedEnv) });
+                command = compiler.Compile(request with { Signals = new SignalAttachment(baseArgs, baseEnv) });
             }
             // Some CLIs keep only a single --mcp-config (Claude Code): when the user MCP registry, the
             // collaboration bridge, or launch features each produced one, the referenced files are merged
@@ -576,6 +670,28 @@ public sealed class ItemLaunchService(
             return "''";
         }
         return "'" + value.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
+    }
+
+    private static string ResolveContainerWorkingDirectory(string hostBaseDir, string hostCwd, string containerWorkdir)
+    {
+        if (string.IsNullOrWhiteSpace(hostBaseDir) || string.IsNullOrWhiteSpace(hostCwd))
+        {
+            return containerWorkdir;
+        }
+        try
+        {
+            var rel = Path.GetRelativePath(Path.GetFullPath(hostBaseDir), Path.GetFullPath(hostCwd));
+            if (string.IsNullOrWhiteSpace(rel) || rel == "." || rel.StartsWith("..", StringComparison.Ordinal))
+            {
+                return containerWorkdir;
+            }
+            var posixRel = rel.Replace('\\', '/').Trim('/');
+            return posixRel.Length == 0 ? containerWorkdir : containerWorkdir.TrimEnd('/') + "/" + posixRel;
+        }
+        catch
+        {
+            return containerWorkdir;
+        }
     }
 
     /// <summary>
