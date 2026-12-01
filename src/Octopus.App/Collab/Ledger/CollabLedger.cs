@@ -2149,10 +2149,77 @@ internal sealed class CollabLedger : IDisposable
     public bool Flush() => FlushCore(isDisposing: false, requiredBatchId: null);
 
     /// <summary>
-    /// Writes dirty state synchronously and verifies that <paramref name="batchId"/> was included in the
-    /// persisted snapshot rather than evicted by finished-batch retention.
+    /// Writes dirty state synchronously only if <paramref name="batchId"/> is included in the candidate snapshot.
+    /// Returns false without overwriting the previously persisted store document if retention would omit it or the store rejects the write.
     /// </summary>
     public bool FlushBatch(string batchId) => FlushCore(isDisposing: false, requiredBatchId: batchId);
+
+    /// <summary>
+    /// Atomically stages a batch transition under <see cref="Gate"/> while holding <see cref="_persistGate"/> so no
+    /// concurrent or background flush can observe or persist the staged transition (or a coupled keyed-report dispatch
+    /// marker) before it either saves with <paramref name="batchId"/> included in the snapshot or rolls back under
+    /// <see cref="Gate"/>. Slow JSON serialization and store I/O run outside <see cref="Gate"/>.
+    /// </summary>
+    public bool TryCommitBatchTransition(
+        string batchId,
+        Func<bool> stageLocked,
+        Action rollbackLocked,
+        Action? onCommittedLocked,
+        out bool staged)
+    {
+        staged = false;
+        lock (_persistGate)
+        {
+            CollabLedgerDocument doc;
+            long snapshotVersion;
+            HashSet<string> snapshotBatchIds;
+            lock (Gate)
+            {
+                if (!stageLocked()) return true;
+                staged = true;
+
+                if (_store is null)
+                {
+                    onCommittedLocked?.Invoke();
+                    return true;
+                }
+                if (_disposed || _preserveStoreDocument)
+                {
+                    rollbackLocked();
+                    return false;
+                }
+
+                snapshotVersion = _dirtyVersion;
+                PruneInMemoryIfOversizedLocked();
+                doc = ToDocument();
+                snapshotBatchIds = doc.Batches.Select(b => b.BatchId).ToHashSet(StringComparer.Ordinal);
+                if (!snapshotBatchIds.Contains(batchId))
+                {
+                    rollbackLocked();
+                    return false;
+                }
+            }
+
+            // Serialize and save outside Gate so concurrent collab operations never stall behind I/O,
+            // while _persistGate prevents any other flush from capturing the staged transition before commit or rollback.
+            var json = JsonSerializer.Serialize(doc, Json.CollabLedgerDocument);
+            var saved = _store.Save(json);
+
+            lock (Gate)
+            {
+                if (saved)
+                {
+                    RecordPersistSuccessLocked(snapshotVersion, snapshotBatchIds);
+                    onCommittedLocked?.Invoke();
+                    return true;
+                }
+
+                rollbackLocked();
+                RecordPersistFailureLocked(snapshotVersion, isDisposing: false);
+                return false;
+            }
+        }
+    }
 
     private bool FlushCore(bool isDisposing, string? requiredBatchId = null)
     {
@@ -2177,6 +2244,10 @@ internal sealed class CollabLedger : IDisposable
                 PruneInMemoryIfOversizedLocked();
                 doc = ToDocument();
                 snapshotBatchIds = doc.Batches.Select(b => b.BatchId).ToHashSet(StringComparer.Ordinal);
+                if (requiredBatchId is not null && !snapshotBatchIds.Contains(requiredBatchId))
+                {
+                    return false;
+                }
             }
 
             // Serialize outside Gate so concurrent collab operations never stall behind multi-megabyte JSON formatting.
@@ -2187,43 +2258,53 @@ internal sealed class CollabLedger : IDisposable
             {
                 if (saved)
                 {
-                    if (snapshotVersion > _persistedVersion) _persistedVersion = snapshotVersion;
-                    _persistedBatchIds = snapshotBatchIds;
-                    _consecutivePersistFailures = 0;
-                    _failedRetryVersion = 0;
-                    if (!_disposed && _dirtyVersion <= _persistedVersion)
-                    {
-                        _persistTimer?.Change(Timeout.Infinite, Timeout.Infinite);
-                    }
+                    RecordPersistSuccessLocked(snapshotVersion, snapshotBatchIds);
                 }
                 else
                 {
-                    if (_dirtyVersion > snapshotVersion)
-                    {
-                        _consecutivePersistFailures = 0;
-                        _failedRetryVersion = snapshotVersion;
-                        if (!_disposed && !isDisposing) ArmTimerLocked(PersistDebounceMs);
-                    }
-                    else
-                    {
-                        if (snapshotVersion > _failedRetryVersion)
-                        {
-                            _consecutivePersistFailures = 1;
-                            _failedRetryVersion = snapshotVersion;
-                        }
-                        else
-                        {
-                            _consecutivePersistFailures++;
-                        }
-                        if (!_disposed && !isDisposing && _consecutivePersistFailures <= MaxPersistRetries)
-                        {
-                            ArmTimerLocked(ComputeRetryDelayMs(_consecutivePersistFailures));
-                        }
-                    }
+                    RecordPersistFailureLocked(snapshotVersion, isDisposing);
                 }
             }
 
-            return saved && (requiredBatchId is null || snapshotBatchIds.Contains(requiredBatchId));
+            return saved;
+        }
+    }
+
+    private void RecordPersistSuccessLocked(long snapshotVersion, HashSet<string> snapshotBatchIds)
+    {
+        if (snapshotVersion > _persistedVersion) _persistedVersion = snapshotVersion;
+        _persistedBatchIds = snapshotBatchIds;
+        _consecutivePersistFailures = 0;
+        _failedRetryVersion = 0;
+        if (!_disposed && _dirtyVersion <= _persistedVersion)
+        {
+            _persistTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+        }
+    }
+
+    private void RecordPersistFailureLocked(long snapshotVersion, bool isDisposing)
+    {
+        if (_dirtyVersion > snapshotVersion)
+        {
+            _consecutivePersistFailures = 0;
+            _failedRetryVersion = snapshotVersion;
+            if (!_disposed && !isDisposing) ArmTimerLocked(PersistDebounceMs);
+        }
+        else
+        {
+            if (snapshotVersion > _failedRetryVersion)
+            {
+                _consecutivePersistFailures = 1;
+                _failedRetryVersion = snapshotVersion;
+            }
+            else
+            {
+                _consecutivePersistFailures++;
+            }
+            if (!_disposed && !isDisposing && _consecutivePersistFailures <= MaxPersistRetries)
+            {
+                ArmTimerLocked(ComputeRetryDelayMs(_consecutivePersistFailures));
+            }
         }
     }
 

@@ -4485,10 +4485,13 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         string? forcedReason = null,
         string? wakeNote = null)
     {
-        BatchEvaluation evaluation;
+        BatchEvaluation evaluation = null!;
         string? wakeDeliveryId = null;
         string? reportEventStateBeforeDispatch = null;
         var reportEventMarkedDispatching = false;
+        var missingDurableReportEvent = false;
+        var alreadyTriggered = false;
+        string? existingWakeDeliveryId = null;
         var sendWake = false;
         var wakeAttemptInFlight = false;
         using (await AcquireBatchOperationGateAsync(batch.CallerItemId, batch.BatchId, ct).ConfigureAwait(false))
@@ -4500,26 +4503,38 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 {
                     return new BatchSettlementResult(batch.Triggered, false, false, false, batch.WakeDeliveryId, evaluation, false);
                 }
-                if (durableReportEventId is not null && _ledger.FindEvent(durableReportEventId) is { } reportEvent)
-                {
-                    reportEventStateBeforeDispatch = reportEvent.State;
-                    reportEventMarkedDispatching = _ledger.TrySetEventState(durableReportEventId, "dispatching");
-                }
-                if (durableReportEventId is not null && !reportEventMarkedDispatching)
-                {
-                    return new BatchSettlementResult(false, false, false, true, null, evaluation with { ShouldTrigger = true }, false);
-                }
-                var reason = force ? forcedReason ?? "manual_resume" : evaluation.Reason;
-                evaluation = evaluation with { ShouldTrigger = true, Reason = reason };
-                sendWake = batch.WakePolicy == CollabBatchWakePolicy.IdleOnly;
-                wakeDeliveryId = sendWake ? _ledger.NextId("bwake") : null;
-                batch.WakeDeliveryId = wakeDeliveryId;
-                _ledger.MarkBatchTriggered(batch, reason);
             }
 
-            if (!_ledger.FlushBatch(batch.BatchId))
-            {
-                lock (_ledger.Gate)
+            var committed = _ledger.TryCommitBatchTransition(
+                batch.BatchId,
+                stageLocked: () =>
+                {
+                    evaluation = _ledger.EvaluateBatch(batch);
+                    if (batch.Triggered || (!force && !evaluation.ShouldTrigger))
+                    {
+                        alreadyTriggered = batch.Triggered;
+                        existingWakeDeliveryId = batch.WakeDeliveryId;
+                        return false;
+                    }
+                    if (durableReportEventId is not null && _ledger.FindEvent(durableReportEventId) is { } reportEvent)
+                    {
+                        reportEventStateBeforeDispatch = reportEvent.State;
+                        reportEventMarkedDispatching = _ledger.TrySetEventState(durableReportEventId, "dispatching");
+                    }
+                    if (durableReportEventId is not null && !reportEventMarkedDispatching)
+                    {
+                        missingDurableReportEvent = true;
+                        return false;
+                    }
+                    var reason = force ? forcedReason ?? "manual_resume" : evaluation.Reason;
+                    evaluation = evaluation with { ShouldTrigger = true, Reason = reason };
+                    sendWake = batch.WakePolicy == CollabBatchWakePolicy.IdleOnly;
+                    wakeDeliveryId = sendWake ? _ledger.NextId("bwake") : null;
+                    batch.WakeDeliveryId = wakeDeliveryId;
+                    _ledger.MarkBatchTriggered(batch, reason);
+                    return true;
+                },
+                rollbackLocked: () =>
                 {
                     if (reportEventMarkedDispatching)
                     {
@@ -4531,13 +4546,28 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     batch.SettledAt = null;
                     batch.WakeDeliveryId = null;
                     _ledger.Touch(batch);
-                }
-                return new BatchSettlementResult(false, false, false, true, null, evaluation with { ShouldTrigger = true }, false);
-            }
-            if (sendWake)
+                },
+                onCommittedLocked: () =>
+                {
+                    if (sendWake)
+                    {
+                        _batchWakeAttemptsInFlight.Add(batch.BatchId);
+                        wakeAttemptInFlight = true;
+                    }
+                },
+                out var staged);
+
+            if (!staged)
             {
-                lock (_ledger.Gate) _batchWakeAttemptsInFlight.Add(batch.BatchId);
-                wakeAttemptInFlight = true;
+                if (missingDurableReportEvent)
+                {
+                    return new BatchSettlementResult(false, false, false, true, null, evaluation with { ShouldTrigger = true }, false);
+                }
+                return new BatchSettlementResult(alreadyTriggered, false, false, false, existingWakeDeliveryId, evaluation, false);
+            }
+            if (!committed)
+            {
+                return new BatchSettlementResult(false, false, false, true, null, evaluation with { ShouldTrigger = true }, false);
             }
         }
 

@@ -803,4 +803,255 @@ public sealed class CollabBatchManualTests
         Assert.Equal("delivered", replay["wake_delivery_state"]!.GetValue<string>());
         Assert.Empty(fresh.DeliveredPrompts);
     }
+
+    private static CollabLedger LedgerOf(CollabCoordinator coordinator) =>
+        (CollabLedger)typeof(CollabCoordinator)
+            .GetField("_ledger", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(coordinator)!;
+
+    private static long Seed200HigherSequenceFinishedBatchesLocked(CollabLedger ledger, string ownerItemId, DateTimeOffset oldCreatedAt, string prefix)
+    {
+        var baseSeq = ledger.LatestEventSeq + 1000;
+        for (var i = 0; i < 200; i++)
+        {
+            var createdAt = oldCreatedAt.AddTicks((i + 1) * 10);
+            var newer = new CollabBatchRecord
+            {
+                BatchId = $"{prefix}_{i:D3}",
+                CallerItemId = ownerItemId,
+                Title = $"Cap collider {i}",
+                JoinPolicy = CollabBatchJoinPolicy.All,
+                WakePolicy = CollabBatchWakePolicy.IdleOnly,
+                State = CollabBatchState.Settled,
+                ExpectedMemberCount = 1,
+                CreatedAt = createdAt,
+                SealedAt = createdAt,
+                SettledAt = createdAt,
+                Triggered = true,
+                TriggeredReason = "all_members_settled",
+                WakeDeliveryId = $"bwake_{prefix}_{i:D3}",
+                WakeDeliveryState = "delivered",
+                UpdatedSeq = baseSeq + i,
+            };
+            ledger.Batches[newer.BatchId] = newer;
+        }
+        return baseSeq + 200;
+    }
+
+    private static void AdvanceEventSeqLocked(CollabLedger ledger, long targetSeq)
+    {
+        var field = typeof(CollabLedger).GetField("_eventSeq", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var current = (long)field.GetValue(ledger)!;
+        if (targetSeq > current) field.SetValue(ledger, targetSeq);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task A_manual_resume_cap_miss_preserves_previously_persisted_sealed_batch_on_disk_and_retries_cleanly()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-0c-batch-manual-cap-miss-").FullName);
+        var store = new CollabStateStore(paths);
+        var f = await CreateAsync(1, store);
+        var batchId = await OpenManualAsync(f.Coordinator, f.Parent, ct);
+        var task = await DelegateAsync(f.Coordinator, f.Parent, f.Workers[0], "Manual cap-miss work.", batchId, ct);
+        await f.Coordinator.CallToolAsync(f.Parent.Id, "batch_seal", new JsonObject { ["batch_id"] = batchId }, ct);
+        await ReportAsync(f.Coordinator, f.Workers[0], task["thread_id"]!.GetValue<string>(), "Cap-miss manual result.", "agreed", ct);
+        Assert.Empty(f.ParentBridge.DeliveredPrompts);
+
+        var ledger = LedgerOf(f.Coordinator);
+        long highSeq;
+        lock (ledger.Gate)
+        {
+            highSeq = Seed200HigherSequenceFinishedBatchesLocked(ledger, f.Parent.Id, ledger.FindBatch(batchId)!.CreatedAt, "batch_manual_cap");
+        }
+
+        // First resume misses the 200-finished cap in the candidate snapshot: must fail without wake and keep sealed on disk.
+        var missed = await ResumeAsync(f.Coordinator, f.Parent, batchId, ct);
+        Assert.True(missed["isError"]?.GetValue<bool>() ?? false, Message(missed));
+        Assert.Contains("could not be saved", Message(missed), StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(f.ParentBridge.DeliveredPrompts);
+
+        // Reload the actual persisted snapshot immediately (simulating crash before any later flush).
+        using (var reloadedAfterMiss = new CollabLedger(store))
+        {
+            reloadedAfterMiss.Restore();
+            var persisted = reloadedAfterMiss.FindBatch(batchId);
+            Assert.NotNull(persisted);
+            Assert.Equal(CollabBatchState.Sealed, persisted.State);
+            Assert.False(persisted.Triggered);
+            Assert.Null(persisted.WakeDeliveryId);
+        }
+
+        // Even if a subsequent shared Flush runs after rollback, the batch stays sealed (never leaks Settled).
+        Assert.True(ledger.Flush());
+        using (var reloadedAfterFlush = new CollabLedger(store))
+        {
+            reloadedAfterFlush.Restore();
+            var persisted = reloadedAfterFlush.FindBatch(batchId);
+            Assert.NotNull(persisted);
+            Assert.Equal(CollabBatchState.Sealed, persisted.State);
+            Assert.False(persisted.Triggered);
+        }
+
+        // Once sequence is monotonic past the 200 finished batches, retry succeeds with one wake and persists receipt.
+        lock (ledger.Gate)
+        {
+            AdvanceEventSeqLocked(ledger, highSeq);
+        }
+        var retried = Body(await ResumeAsync(f.Coordinator, f.Parent, batchId, ct));
+        Assert.True(retried["triggered"]!.GetValue<bool>());
+        Assert.Equal("settled", retried["state"]!.GetValue<string>());
+        Assert.Equal("delivered", retried["delivery"]!.GetValue<string>());
+        var wakeDeliveryId = retried["wake_delivery"]!.GetValue<string>();
+        Assert.StartsWith("bwake_", wakeDeliveryId, StringComparison.Ordinal);
+        var prompt = Assert.Single(f.ParentBridge.DeliveredPrompts);
+        Assert.Contains("Cap-miss manual result.", prompt, StringComparison.Ordinal);
+        f.Coordinator.Dispose();
+
+        using (var restoredLedger = new CollabLedger(store))
+        {
+            restoredLedger.Restore();
+            Assert.Equal(200, restoredLedger.Batches.Values.Count(b => b.IsFinished));
+            var saved = restoredLedger.FindBatch(batchId);
+            Assert.NotNull(saved);
+            Assert.True(saved.Triggered);
+            Assert.Equal(wakeDeliveryId, saved.WakeDeliveryId);
+            Assert.Equal("delivered", saved.WakeDeliveryState);
+        }
+
+        var reopened = new CollabCoordinator(
+            AppHost.Get<IProjectService>(),
+            AppHost.Get<IAgentCatalog>(),
+            AppHost.Get<IAgentScanner>(),
+            AppHost.Get<ISettingsStore>(),
+            new CollabMcpServer(),
+            store: store);
+        reopened.Server.Start();
+        using var _ = reopened;
+        var fresh = new RecordingBridge(f.Parent.Id, "claude", f.Parent.Title, f.Project.Path);
+        reopened.RegisterGuiSession(fresh);
+
+        var replay = Body(await ResumeAsync(reopened, f.Parent, batchId, ct));
+        Assert.True(replay["deduplicated"]!.GetValue<bool>());
+        Assert.Equal(wakeDeliveryId, replay["wake_delivery"]!.GetValue<string>());
+        Assert.Equal("delivered", replay["wake_delivery_state"]!.GetValue<string>());
+        Assert.Empty(fresh.DeliveredPrompts);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task A_keyed_automatic_report_cap_miss_preserves_sealed_batch_and_recorded_marker_and_retries_cleanly()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-0c-batch-keyed-cap-miss-").FullName);
+        var store = new CollabStateStore(paths);
+        var f = await CreateAsync(1, store);
+        var opened = Body(await f.Coordinator.CallToolAsync(
+            f.Parent.Id,
+            "batch_open",
+            new JsonObject { ["title"] = "Auto keyed wave", ["join_policy"] = "all", ["wake_policy"] = "idle_only" },
+            ct));
+        var batchId = opened["batch_id"]!.GetValue<string>();
+        var task = await DelegateAsync(f.Coordinator, f.Parent, f.Workers[0], "Auto keyed work.", batchId, ct);
+        await f.Coordinator.CallToolAsync(f.Parent.Id, "batch_seal", new JsonObject { ["batch_id"] = batchId }, ct);
+
+        var ledger = LedgerOf(f.Coordinator);
+        long highSeq;
+        lock (ledger.Gate)
+        {
+            highSeq = Seed200HigherSequenceFinishedBatchesLocked(ledger, f.Parent.Id, ledger.FindBatch(batchId)!.CreatedAt, "batch_keyed_cap");
+        }
+
+        // First: direct TrySettleBatchAsync crash-window check with a persisted "recorded" keyed report event.
+        string directEventId;
+        CollabBatchRecord batchRecord;
+        lock (ledger.Gate)
+        {
+            batchRecord = ledger.FindBatch(batchId)!;
+            var evt = ledger.AppendEvent(
+                ownerItemId: f.Parent.Id,
+                actorItemId: f.Workers[0].Id,
+                kind: "report",
+                threadId: task["thread_id"]!.GetValue<string>(),
+                taskId: task["task_id"]!.GetValue<string>(),
+                deliveryId: "del_direct_cap_miss",
+                state: "recorded",
+                payload: """{"message_id":"msg_direct"}""",
+                tool: "reply_thread",
+                idempotencyKey: "direct-cap-miss-key");
+            directEventId = evt.EventId;
+        }
+        Assert.True(ledger.Flush());
+
+        var trySettle = typeof(CollabCoordinator).GetMethod("TrySettleBatchAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var directTask = (Task)trySettle.Invoke(f.Coordinator, [batchRecord, directEventId, ct, true, "all_members_settled", null])!;
+        await directTask;
+        var directResult = directTask.GetType().GetProperty("Result")!.GetValue(directTask)!;
+        Assert.True((bool)directResult.GetType().GetProperty("SaveFailed")!.GetValue(directResult)!);
+        Assert.Empty(f.ParentBridge.DeliveredPrompts);
+
+        using (var reloadedDirect = new CollabLedger(store))
+        {
+            reloadedDirect.Restore();
+            var restoredBatch = reloadedDirect.FindBatch(batchId);
+            Assert.NotNull(restoredBatch);
+            Assert.Equal(CollabBatchState.Sealed, restoredBatch.State);
+            Assert.False(restoredBatch.Triggered);
+            var restoredEvent = reloadedDirect.FindEvent(directEventId);
+            Assert.NotNull(restoredEvent);
+            Assert.Equal("recorded", restoredEvent.State);
+        }
+
+        // Second: full public keyed reply_thread hitting cap miss during settlement, followed by normal batch_seal retry.
+        var keyedReport = Body(await f.Coordinator.CallToolAsync(
+            f.Workers[0].Id,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = task["thread_id"]!.GetValue<string>(),
+                ["message"] = "Keyed report under cap miss.",
+                ["status"] = "agreed",
+                ["idempotency_key"] = "keyed-cap-miss-public",
+            },
+            ct));
+        Assert.Equal("batched_pending_seal", keyedReport["delivery"]!.GetValue<string>());
+        var publicEventId = keyedReport["event_id"]!.GetValue<string>();
+        Assert.Empty(f.ParentBridge.DeliveredPrompts);
+
+        using (var reloadedPublic = new CollabLedger(store))
+        {
+            reloadedPublic.Restore();
+            var restoredBatch = reloadedPublic.FindBatch(batchId);
+            Assert.NotNull(restoredBatch);
+            Assert.Equal(CollabBatchState.Sealed, restoredBatch.State);
+            Assert.False(restoredBatch.Triggered);
+            var restoredEvent = reloadedPublic.FindEvent(publicEventId);
+            Assert.NotNull(restoredEvent);
+            Assert.Equal("recorded", restoredEvent.State);
+        }
+
+        // Restore monotonic sequence and retry settlement via keyless batch_seal -> exactly one aggregate wake.
+        lock (ledger.Gate)
+        {
+            AdvanceEventSeqLocked(ledger, highSeq);
+        }
+        var settled = Body(await f.Coordinator.CallToolAsync(
+            f.Parent.Id, "batch_seal", new JsonObject { ["batch_id"] = batchId }, ct));
+        Assert.True(settled["triggered"]!.GetValue<bool>());
+        Assert.Equal("settled", settled["state"]!.GetValue<string>());
+        Assert.Equal("delivered", settled["delivery"]!.GetValue<string>());
+        var wakeDeliveryId = settled["wake_delivery"]!.GetValue<string>();
+        Assert.StartsWith("bwake_", wakeDeliveryId, StringComparison.Ordinal);
+        var prompt = Assert.Single(f.ParentBridge.DeliveredPrompts);
+        Assert.Contains("Keyed report under cap miss.", prompt, StringComparison.Ordinal);
+        f.Coordinator.Dispose();
+
+        using var finalLedger = new CollabLedger(store);
+        finalLedger.Restore();
+        Assert.Equal(200, finalLedger.Batches.Values.Count(b => b.IsFinished));
+        var finalBatch = finalLedger.FindBatch(batchId);
+        Assert.NotNull(finalBatch);
+        Assert.True(finalBatch.Triggered);
+        Assert.Equal(wakeDeliveryId, finalBatch.WakeDeliveryId);
+        Assert.Equal("delivered", finalBatch.WakeDeliveryState);
+    }
 }

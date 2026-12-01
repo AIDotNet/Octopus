@@ -631,6 +631,230 @@ public sealed class CollabBatchLedgerTests
     }
 
     [Fact]
+    public void FlushBatch_cap_miss_preserves_previously_persisted_sealed_batch_and_keyed_event_without_overwriting_disk()
+    {
+        using var paths = NewPaths();
+        var store = new CollabStateStore(paths);
+        string eventId;
+        string snapshotBeforeMiss;
+
+        using (var ledger = new CollabLedger(store))
+        {
+            CollabBatchRecord sealedBatch;
+            lock (ledger.Gate)
+            {
+                sealedBatch = NewBatch("batch-sealed-preserve");
+                ledger.AddBatch(sealedBatch);
+                ledger.AddBatchMember(sealedBatch, NewMember("task-preserve", "worker-a"));
+                ledger.SealBatch(sealedBatch, 1);
+
+                var evt = ledger.AppendEvent(
+                    ownerItemId: "owner",
+                    actorItemId: "worker-a",
+                    kind: "report",
+                    threadId: "thread-preserve",
+                    taskId: "task-preserve",
+                    deliveryId: "del-preserve",
+                    state: "recorded",
+                    payload: """{"message_id":"msg-1"}""",
+                    tool: "reply_thread",
+                    idempotencyKey: "key-preserve");
+                eventId = evt.EventId;
+            }
+            Assert.True(ledger.Flush());
+            snapshotBeforeMiss = File.ReadAllText(store.FilePath);
+
+            lock (ledger.Gate)
+            {
+                Assert.True(ledger.TrySetEventState(eventId, "dispatching"));
+                sealedBatch.WakeDeliveryId = "bwake-displaced";
+                ledger.MarkBatchTriggered(sealedBatch, "all_members_settled");
+
+                for (var i = 0; i < 200; i++)
+                {
+                    var newer = NewBatch($"batch-cap-newer-{i:D3}");
+                    ledger.AddBatch(newer);
+                    ledger.MarkBatchTriggered(newer, "all_members_settled");
+                }
+            }
+
+            Assert.False(ledger.FlushBatch("batch-sealed-preserve"));
+            Assert.Equal(snapshotBeforeMiss, File.ReadAllText(store.FilePath));
+
+            using (var reloadedAfterMiss = new CollabLedger(store))
+            {
+                reloadedAfterMiss.Restore();
+                var restoredBatch = reloadedAfterMiss.FindBatch("batch-sealed-preserve");
+                Assert.NotNull(restoredBatch);
+                Assert.Equal(CollabBatchState.Sealed, restoredBatch.State);
+                Assert.False(restoredBatch.Triggered);
+                Assert.Null(restoredBatch.WakeDeliveryId);
+                var restoredEvent = reloadedAfterMiss.FindEvent(eventId);
+                Assert.NotNull(restoredEvent);
+                Assert.Equal("recorded", restoredEvent.State);
+            }
+
+            // A subsequent FlushBatch for an included newer batch still saves cleanly within the 200-finished cap.
+            Assert.True(ledger.FlushBatch("batch-cap-newer-199"));
+        }
+
+        using var finalReload = new CollabLedger(store);
+        finalReload.Restore();
+        Assert.Equal(200, finalReload.Batches.Values.Count(b => b.IsFinished));
+        Assert.NotNull(finalReload.FindBatch("batch-cap-newer-199"));
+    }
+
+    [Fact]
+    public void TryCommitBatchTransition_rolls_back_atomically_under_persist_gate_on_cap_miss_and_store_failure()
+    {
+        using var paths = NewPaths();
+        var store = new CollabStateStore(paths);
+        using var ledger = new CollabLedger(store);
+
+        CollabBatchRecord sealedBatch;
+        string eventId;
+        lock (ledger.Gate)
+        {
+            sealedBatch = NewBatch("batch-atomic-transition");
+            ledger.AddBatch(sealedBatch);
+            ledger.AddBatchMember(sealedBatch, NewMember("task-atomic", "worker-a"));
+            ledger.SealBatch(sealedBatch, 1);
+            eventId = ledger.AppendEvent(
+                ownerItemId: "owner",
+                actorItemId: "worker-a",
+                kind: "report",
+                threadId: "thread-atomic",
+                taskId: "task-atomic",
+                deliveryId: "del-atomic",
+                state: "recorded",
+                payload: """{"message_id":"msg-atomic"}""",
+                tool: "reply_thread",
+                idempotencyKey: "key-atomic").EventId;
+        }
+        Assert.True(ledger.Flush());
+        var baselineBytes = File.ReadAllText(store.FilePath);
+
+        // 1. Cap-miss rejection leaves disk untouched and rolls back batch + event before releasing persist gate.
+        lock (ledger.Gate)
+        {
+            var highBase = ledger.LatestEventSeq + 1000;
+            for (var i = 0; i < 200; i++)
+            {
+                var newer = NewBatch($"batch-atomic-newer-{i:D3}");
+                newer.State = CollabBatchState.Settled;
+                newer.Triggered = true;
+                newer.SettledAt = DateTimeOffset.UtcNow;
+                newer.UpdatedSeq = highBase + i;
+                ledger.Batches[newer.BatchId] = newer;
+            }
+        }
+        var committed = false;
+        var capOk = ledger.TryCommitBatchTransition(
+            sealedBatch.BatchId,
+            stageLocked: () =>
+            {
+                Assert.True(ledger.TrySetEventState(eventId, "dispatching"));
+                sealedBatch.WakeDeliveryId = "bwake-cap";
+                ledger.MarkBatchTriggered(sealedBatch, "manual_resume");
+                return true;
+            },
+            rollbackLocked: () =>
+            {
+                Assert.True(ledger.TrySetEventState(eventId, "recorded"));
+                sealedBatch.Triggered = false;
+                sealedBatch.TriggeredReason = null;
+                sealedBatch.State = CollabBatchState.Sealed;
+                sealedBatch.SettledAt = null;
+                sealedBatch.WakeDeliveryId = null;
+                ledger.Touch(sealedBatch);
+            },
+            onCommittedLocked: () => committed = true,
+            out var staged);
+        Assert.True(staged);
+        Assert.False(capOk);
+        Assert.False(committed);
+        Assert.Equal(baselineBytes, File.ReadAllText(store.FilePath));
+
+        // 2. Store write failure also rolls back before releasing persist gate so a subsequent Flush never leaks staged state.
+        var realData = paths.DataDirectory;
+        var blocked = Path.Combine(realData, "blocked");
+        Directory.CreateDirectory(blocked);
+        File.WriteAllText(Path.Combine(blocked, "collab"), "not a directory");
+        paths.DataDirectory = blocked;
+
+        lock (ledger.Gate)
+        {
+            // Advance past the 200 seeded finished batches so the candidate snapshot includes sealedBatch, isolating store failure.
+            typeof(CollabLedger)
+                .GetField("_eventSeq", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .SetValue(ledger, ledger.LatestEventSeq + 2000);
+        }
+
+        var saveOk = ledger.TryCommitBatchTransition(
+            sealedBatch.BatchId,
+            stageLocked: () =>
+            {
+                Assert.True(ledger.TrySetEventState(eventId, "dispatching"));
+                sealedBatch.WakeDeliveryId = "bwake-outage";
+                ledger.MarkBatchTriggered(sealedBatch, "manual_resume");
+                return true;
+            },
+            rollbackLocked: () =>
+            {
+                Assert.True(ledger.TrySetEventState(eventId, "recorded"));
+                sealedBatch.Triggered = false;
+                sealedBatch.TriggeredReason = null;
+                sealedBatch.State = CollabBatchState.Sealed;
+                sealedBatch.SettledAt = null;
+                sealedBatch.WakeDeliveryId = null;
+                ledger.Touch(sealedBatch);
+            },
+            onCommittedLocked: () => committed = true,
+            out var outageStaged);
+        Assert.True(outageStaged);
+        Assert.False(saveOk);
+        Assert.False(committed);
+
+        paths.DataDirectory = realData;
+        Assert.True(ledger.Flush());
+        using (var afterOutage = new CollabLedger(store))
+        {
+            afterOutage.Restore();
+            var restoredBatch = afterOutage.FindBatch(sealedBatch.BatchId);
+            Assert.NotNull(restoredBatch);
+            Assert.Equal(CollabBatchState.Sealed, restoredBatch.State);
+            Assert.False(restoredBatch.Triggered);
+            Assert.Null(restoredBatch.WakeDeliveryId);
+            Assert.Equal("recorded", afterOutage.FindEvent(eventId)?.State);
+        }
+
+        // 3. Retry succeeds cleanly once storage is healthy and persists within the 200-finished cap.
+        var retryOk = ledger.TryCommitBatchTransition(
+            sealedBatch.BatchId,
+            stageLocked: () =>
+            {
+                Assert.True(ledger.TrySetEventState(eventId, "dispatching"));
+                sealedBatch.WakeDeliveryId = "bwake-retry-ok";
+                ledger.MarkBatchTriggered(sealedBatch, "manual_resume");
+                return true;
+            },
+            rollbackLocked: () => throw new InvalidOperationException("Should not roll back on healthy save."),
+            onCommittedLocked: () => committed = true,
+            out var retryStaged);
+        Assert.True(retryStaged);
+        Assert.True(retryOk);
+        Assert.True(committed);
+
+        using var afterRetry = new CollabLedger(store);
+        afterRetry.Restore();
+        Assert.Equal(200, afterRetry.Batches.Values.Count(b => b.IsFinished));
+        var finalBatch = afterRetry.FindBatch(sealedBatch.BatchId);
+        Assert.NotNull(finalBatch);
+        Assert.True(finalBatch.Triggered);
+        Assert.Equal("bwake-retry-ok", finalBatch.WakeDeliveryId);
+    }
+
+    [Fact]
     public void Existing_c1_records_and_batch_one_shot_state_survive_restart_together()
     {
         using var paths = NewPaths();
