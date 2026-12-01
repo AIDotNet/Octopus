@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using TKCode.Arc.Motion;
 
 namespace Octopus.App.Tests;
 
@@ -34,6 +35,22 @@ internal static class Frames
             {
                 return true;
             }
+        }
+        return false;
+    }
+
+    /// <summary>Samples each spring frame after updating layout, using an installed manual motion clock.</summary>
+    public static bool StepUntil(ManualFrameClock clock, Window window, Func<bool> done, Action? onFrame = null)
+    {
+        var frame = TimeSpan.FromSeconds(1.0 / 60);
+        for (var i = 0; i < 240; i++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            clock.Advance(frame, frame);
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            onFrame?.Invoke();
+            if (done()) return true;
         }
         return false;
     }

@@ -6,6 +6,7 @@ using Octopus.App.Composition;
 using Octopus.App.Services;
 using Octopus.App.Sidebar;
 using Octopus.Core.Projects;
+using TKCode.Arc.Motion;
 using Xunit;
 
 namespace Octopus.App.Tests;
@@ -245,6 +246,8 @@ public class ProjectGroupTests
     [AvaloniaFact, FreshApp]
     public void A_folder_springs_open_and_closed()
     {
+        var clock = new ManualFrameClock();
+        using var animationClock = clock.Install();
         var projects = AppHost.Get<IProjectService>();
         var work = projects.AddGroup("Work", [Add("a").Id, Add("b").Id, Add("c").Id]);
         projects.SetExpandedGroup(null);
@@ -265,7 +268,7 @@ public class ProjectGroupTests
 
         var heights = new List<double>();
         projects.SetExpandedGroup(work.Id);
-        Assert.True(Frames.Until(() => !folder.IsVisible, () => heights.Add(view.Bounds.Height)));
+        Assert.True(Frames.StepUntil(clock, window, () => !folder.IsVisible, () => heights.Add(view.Bounds.Height)));
         Frames.Pump();
         Assert.True(capsule.IsVisible);
         Assert.True(double.IsNaN(frame.Height));
@@ -275,7 +278,7 @@ public class ProjectGroupTests
         Assert.Contains(heights, h => h > slotSize && h < open);
 
         projects.SetExpandedGroup(null);
-        Assert.True(Frames.Until(() => !capsule.IsVisible));
+        Assert.True(Frames.StepUntil(clock, window, () => !capsule.IsVisible));
         Frames.Pump();
         Assert.True(folder.IsVisible);
         Assert.Equal(1, folder.Opacity);

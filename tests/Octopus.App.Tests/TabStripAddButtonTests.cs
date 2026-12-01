@@ -10,6 +10,7 @@ using Octopus.App.Shell;
 using Octopus.App.Workspace;
 using Octopus.Core.Projects;
 using TKCode.Arc;
+using TKCode.Arc.Motion;
 using Xunit;
 
 namespace Octopus.App.Tests;
@@ -138,11 +139,13 @@ public class TabStripAddButtonTests
     [AvaloniaFact]
     public void The_plus_of_the_first_group_does_not_overlap_the_collapsed_lead()
     {
+        var clock = new ManualFrameClock();
+        using var animationClock = clock.Install();
         var window = Open();
         ProjectWithTabs(2);
         var shell = AppHost.Get<ShellViewModel>();
         shell.IsSidebarCollapsed = true;
-        Assert.True(Frames.Until(() => window.GetVisualDescendants().OfType<Grid>().First(g => g.Name == "Main").ColumnDefinitions[0].Width.Value < 0.01));
+        Assert.True(Frames.StepUntil(clock, window, () => window.GetVisualDescendants().OfType<Grid>().First(g => g.Name == "Main").ColumnDefinitions[0].Width.Value < 0.01));
         Settle(window);
 
         var lead = In(window, window.GetVisualDescendants().OfType<StackPanel>().First(p => p.Name == "CollapsedLead"));

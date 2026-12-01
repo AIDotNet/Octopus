@@ -223,7 +223,7 @@ public class ExplorerTabsTests
         var filesWidths = new List<double>();
         var gitWidths = new List<double>();
         ClickContainer(window, group, 1);
-        Assert.True(StepUntil(clock, window,
+        Assert.True(Frames.StepUntil(clock, window,
             () => !labels.Any(l => l.IsRunning) && RectClose(indicator.CurrentRect, ContainerRect(group, indicator, 1), 0.5),
             () =>
             {
@@ -244,7 +244,7 @@ public class ExplorerTabsTests
         // Switch Git -> Files via view model command: glides smoothly back to Files.
         xs.Clear();
         view.Model.ShowFilesCommand.Execute(null);
-        Assert.True(StepUntil(clock, window,
+        Assert.True(Frames.StepUntil(clock, window,
             () => !labels.Any(l => l.IsRunning) && RectClose(indicator.CurrentRect, ContainerRect(group, indicator, 0), 0.5),
             () => xs.Add(indicator.CurrentRect.X)));
 
@@ -255,12 +255,12 @@ public class ExplorerTabsTests
 
         // Mid-flight redirect: Files -> Git, then click Sessions before settling.
         ClickContainer(window, group, 1);
-        Assert.True(StepUntil(clock, window, () => indicator.CurrentRect.X > filesFinal.X + 1.0));
+        Assert.True(Frames.StepUntil(clock, window, () => indicator.CurrentRect.X > filesFinal.X + 1.0));
         var midX = indicator.CurrentRect.X;
         Assert.InRange(midX, filesFinal.X + 1.0, gitFinal.X - 0.5);
         ClickContainer(window, group, 2);
         var redirectXs = new List<double> { indicator.CurrentRect.X };
-        Assert.True(StepUntil(clock, window,
+        Assert.True(Frames.StepUntil(clock, window,
             () => !labels.Any(l => l.IsRunning) && RectClose(indicator.CurrentRect, ContainerRect(group, indicator, 2), 0.5),
             () => redirectXs.Add(indicator.CurrentRect.X)));
         var sessionsFinal = ContainerRect(group, indicator, 2);
@@ -331,7 +331,7 @@ public class ExplorerTabsTests
             {
                 var observedRows = new HashSet<int>();
                 ClickContainer(window, group, targetIndex);
-                Assert.True(StepUntil(clock, window,
+                Assert.True(Frames.StepUntil(clock, window,
                     () => !labels.Any(l => l.IsRunning),
                     () => observedRows.Add(Grid.GetRow(group))));
                 Frames.Pump();
@@ -352,7 +352,7 @@ public class ExplorerTabsTests
             {
                 var observedRows = new HashSet<int>();
                 ClickContainer(window, group, targetIndex);
-                Assert.True(StepUntil(clock, window,
+                Assert.True(Frames.StepUntil(clock, window,
                     () => !labels.Any(l => l.IsRunning),
                     () =>
                     {
@@ -372,24 +372,6 @@ public class ExplorerTabsTests
         {
             ArcLanguage.Set(previousLanguage);
         }
-    }
-
-    /// <summary>
-    /// Samples each spring frame after updating layout. Pointer input and dispatcher work cannot advance the spring.
-    /// </summary>
-    private static bool StepUntil(ManualFrameClock clock, Window window, Func<bool> done, Action? onFrame = null)
-    {
-        var frame = TimeSpan.FromSeconds(1.0 / 60);
-        for (var i = 0; i < 240; i++)
-        {
-            Dispatcher.UIThread.RunJobs();
-            clock.Advance(frame, frame);
-            window.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
-            onFrame?.Invoke();
-            if (done()) return true;
-        }
-        return false;
     }
 
     private static void ClickContainer(Window window, ToggleGroup group, int index)

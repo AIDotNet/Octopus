@@ -16,6 +16,7 @@ using Octopus.App.Shell.Chrome;
 using Octopus.App.Sidebar;
 using Octopus.App.Workspace;
 using Octopus.Storage;
+using TKCode.Arc.Motion;
 using Xunit;
 
 namespace Octopus.App.Tests;
@@ -71,6 +72,8 @@ public class ShellLayoutFixesTests
     [AvaloniaFact]
     public void Collapsed_sidebar_toggles_lead_visibility_and_reserves_non_dock_top_chrome()
     {
+        var clock = new ManualFrameClock();
+        using var animationClock = clock.Install();
         var window = new MainWindow();
         window.Show();
         Frames.Pump();
@@ -93,7 +96,7 @@ public class ShellLayoutFixesTests
 
             // Collapse sidebar: CollapsedLead becomes visible and WorkspaceView reserves top chrome clearance.
             shell.IsSidebarCollapsed = true;
-            Assert.True(Frames.Until(() => main.ColumnDefinitions[0].Width.Value < 0.01));
+            Assert.True(Frames.StepUntil(clock, window, () => main.ColumnDefinitions[0].Width.Value < 0.01));
             Frames.Pump();
             window.UpdateLayout();
 
@@ -105,7 +108,7 @@ public class ShellLayoutFixesTests
 
             // Expand sidebar again: wait for slide to settle, then CollapsedLead hides cleanly.
             shell.IsSidebarCollapsed = false;
-            Assert.True(Frames.Until(() => Math.Abs(main.ColumnDefinitions[0].Width.Value - shell.LeftColumnWidth.Value) < 0.01 && !lead.IsVisible));
+            Assert.True(Frames.StepUntil(clock, window, () => Math.Abs(main.ColumnDefinitions[0].Width.Value - shell.LeftColumnWidth.Value) < 0.01 && !lead.IsVisible));
             Frames.Pump();
             window.UpdateLayout();
 
@@ -124,6 +127,8 @@ public class ShellLayoutFixesTests
     {
         Assert.True(ShellViewModel.MaxRightPanelWidth >= 900);
 
+        var clock = new ManualFrameClock();
+        using var animationClock = clock.Install();
         var window = new MainWindow();
         window.Show();
         Dispatcher.UIThread.RunJobs();
@@ -132,7 +137,7 @@ public class ShellLayoutFixesTests
             var shell = AppHost.Get<ShellViewModel>();
             var main = window.GetVisualDescendants().OfType<Grid>().First(g => g.Name == "Main");
             shell.IsRightPanelOpen = true;
-            Assert.True(Frames.Until(() => Math.Abs(main.ColumnDefinitions[4].Width.Value - shell.RightPanelWidth) < 0.01));
+            Assert.True(Frames.StepUntil(clock, window, () => Math.Abs(main.ColumnDefinitions[4].Width.Value - shell.RightPanelWidth) < 0.01));
             Frames.Pump();
             window.UpdateLayout();
 
