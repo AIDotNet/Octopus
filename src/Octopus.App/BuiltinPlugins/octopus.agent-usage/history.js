@@ -76,6 +76,8 @@ const dirtyDays = new Set();
 /** Live segment generations as the manifest names them: day → gen; `gen` is the last generation used. */
 let manifest = { gen: 0, segs: new Map() };
 let manifestDirty = false;
+/** False when the store on disk could not be read: nothing is written over it (or removed) this session. */
+let storeWritable = false;
 /** Price entries shared by every row estimated at the same price, so thousands of rows keep a handful of objects. */
 const internedPrices = new Map();
 /** { source, syncedAt?, count, estimatedAt, mixed } of the active historical snapshot. */
@@ -815,15 +817,25 @@ async function ensureLoaded() {
     loadPromise = (async () => {
       const cutoffDay = localDay(Date.now() - MAX_DAYS * DAY);
       let migrated = false;
+      // Set once the store on disk is understood (its manifest read, or rebuilt from its segments, or there is none):
+      // only then may stray files be removed and saves write over it. A store that can't be read is left alone.
+      let storeKnown = false;
       try {
         const manifestPath = dataFile(STORE_DIR, MANIFEST_FILE);
+        let parsed;
         if (manifestPath && await fs.exists(manifestPath)) {
-          const parsed = JSON.parse(await fs.readText(manifestPath));
-          manifest = { gen: num0(parsed?.gen), segs: new Map() };
-          if (parsed?.meta && typeof parsed.meta === 'object') snapshotMeta = parsed.meta;
-          if (typeof parsed?.skipped === 'number' && Number.isFinite(parsed.skipped)) skipped = parsed.skipped;
-          if (typeof parsed?.lastFullListing === 'number') lastFullListing = parsed.lastFullListing;
-          for (const entry of Array.isArray(parsed?.segs) ? parsed.segs : []) {
+          try {
+            parsed = JSON.parse(await fs.readText(manifestPath));
+          } catch {
+            parsed = undefined; // unreadable: rebuilt from the segments below
+          }
+        }
+        if (parsed && typeof parsed === 'object' && Array.isArray(parsed.segs)) {
+          manifest = { gen: num0(parsed.gen), segs: new Map() };
+          if (parsed.meta && typeof parsed.meta === 'object') snapshotMeta = parsed.meta;
+          if (typeof parsed.skipped === 'number' && Number.isFinite(parsed.skipped)) skipped = parsed.skipped;
+          if (typeof parsed.lastFullListing === 'number') lastFullListing = parsed.lastFullListing;
+          for (const entry of parsed.segs) {
             if (!Array.isArray(entry) || typeof entry[0] !== 'string' || typeof entry[1] !== 'number') continue;
             const [day, gen] = entry;
             manifest.segs.set(day, gen);
@@ -838,17 +850,25 @@ async function ensureLoaded() {
               // A segment that can't be read loses only its own day.
             }
           }
+          storeKnown = true;
         } else {
-          const legacyPath = dataFile(LEGACY_SNAPSHOT_FILE);
-          if (legacyPath && await fs.exists(legacyPath)) {
-            const parsed = JSON.parse(await fs.readText(legacyPath));
-            if (parsed && typeof parsed === 'object') await migrateLegacySnapshot(parsed, cutoffDay);
-            migrated = true;
+          const found = await listSegments();
+          if (found.size > 0) {
+            await recoverSegments(found, cutoffDay);
+          } else {
+            const legacyPath = dataFile(LEGACY_SNAPSHOT_FILE);
+            if (legacyPath && await fs.exists(legacyPath)) {
+              const legacy = JSON.parse(await fs.readText(legacyPath));
+              if (legacy && typeof legacy === 'object') await migrateLegacySnapshot(legacy, cutoffDay);
+              migrated = true;
+            }
           }
+          storeKnown = true;
         }
       } catch {
-        // Corrupted or unavailable data file: start from empty state cleanly.
+        // The store could not be read: count in memory this session and leave the files for the next start.
       }
+      storeWritable = storeKnown;
       try {
         const billsPath = dataFile(BILL_SNAPSHOTS_FILE);
         if (billsPath && await fs.exists(billsPath)) {
@@ -861,11 +881,52 @@ async function ensureLoaded() {
       snapshotLoaded = true;
       // The old single file stays as it was (never read again while the manifest exists): a rollback to a version
       // that only knows it resumes from a consistent state instead of counting everything again.
-      if (migrated) await saveSnapshot();
-      await removeStraySegments();
+      if (migrated || manifestDirty) await saveSnapshot();
+      if (storeKnown) await removeStraySegments();
     })();
   }
   await loadPromise;
+}
+
+/** The segment files on disk: day → their generations, newest first. */
+async function listSegments() {
+  const found = new Map();
+  const dir = dataFile(STORE_DIR);
+  if (!dir || !await fs.exists(dir)) return found;
+  const listing = await fs.list(dir);
+  for (const entry of listing?.entries ?? []) {
+    const m = /^(\d{4}-\d{2}-\d{2})\.(\d+)\.json$/.exec(entry.name ?? '');
+    if (!m) continue;
+    const gens = found.get(m[1]) ?? [];
+    gens.push(Number(m[2]));
+    found.set(m[1], gens);
+  }
+  for (const gens of found.values()) gens.sort((a, b) => b - a);
+  return found;
+}
+
+/**
+ * The manifest is missing or unreadable but segments are there: each day's newest generation that reads is taken
+ * (a save writes every changed segment before the manifest, so these belong to the last save), and a new manifest is
+ * written. Generations only grow from the highest one seen, so no later save reuses a file name.
+ */
+async function recoverSegments(found, cutoffDay) {
+  let maxGen = 0;
+  for (const [day, gens] of found) {
+    maxGen = Math.max(maxGen, gens[0]);
+    if (day < cutoffDay) continue;
+    for (const gen of gens) {
+      try {
+        loadSegment(day, await fs.readText(dataFile(STORE_DIR, `${day}.${gen}.json`)));
+        manifest.segs.set(day, gen);
+        break;
+      } catch {
+        // Try the day's next older generation.
+      }
+    }
+  }
+  manifest.gen = maxGen;
+  manifestDirty = true;
 }
 
 /** Deletes segment files the manifest no longer names (an interrupted save, or a superseded generation). */
@@ -919,7 +980,7 @@ function pruneExpiredDays() {
  * (normally only today), not the whole history.
  */
 async function saveSnapshot() {
-  if (!dataFile(STORE_DIR)) return;
+  if (!dataFile(STORE_DIR) || !storeWritable) return;
   return enqueueWrite(async () => {
     pruneExpiredDays();
     if (dirtyDays.size === 0 && !manifestDirty) return;
