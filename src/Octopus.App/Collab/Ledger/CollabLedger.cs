@@ -349,6 +349,14 @@ internal sealed class CollabLedger : IDisposable
         return memberCount + 1;
     }
 
+    /// <summary>An any batch can only settle if a member already reported or one can still report.</summary>
+    public bool AnyCriterionReachable(CollabBatchRecord batch) =>
+        batch.Members.Any(member => member.Reported
+            || (Tasks.TryGetValue(member.TaskId, out var task)
+                && task.Status is CollabTaskStatus.Queued
+                    or CollabTaskStatus.Running
+                    or CollabTaskStatus.WaitingApproval));
+
     /// <summary>True when at least one OR-ed milestone alternative can still be reached by the sealed membership.</summary>
     public bool MilestoneCriterionReachable(CollabBatchRecord batch)
     {
@@ -405,7 +413,9 @@ internal sealed class CollabLedger : IDisposable
             if (member.TentativeReported) tentative++;
             if (!Tasks.TryGetValue(member.TaskId, out var task))
             {
-                failed++;
+                // The task was pruned; a retained explicit report still tells how the member ended.
+                if (member.Reported && member.ReportStatus != "blocked") settled++;
+                else failed++;
                 continue;
             }
             if (!member.Reported && task.Status == CollabTaskStatus.Completed)

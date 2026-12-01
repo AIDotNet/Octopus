@@ -4102,7 +4102,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             return ToolError("milestone_count must be at least 1.");
         }
-        if (request.MilestoneRatio is <= 0 or > 1)
+        if (request.MilestoneRatio is { } milestoneRatio
+            && (!double.IsFinite(milestoneRatio) || milestoneRatio <= 0 || milestoneRatio > 1))
         {
             return ToolError("milestone_ratio must be greater than 0 and at most 1.");
         }
@@ -4224,6 +4225,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     if (expectedCount is { } expected && expected != batch.Members.Count)
                     {
                         return ToolError($"expected_count {expected} does not match the {batch.Members.Count} members in batch '{batchId}'.");
+                    }
+                    if (batch.JoinPolicy == CollabBatchJoinPolicy.Any
+                        && !_ledger.AnyCriterionReachable(batch))
+                    {
+                        return ToolError($"No member of batch '{batchId}' has reported or can still report; delegate a task that is still running before sealing an any batch.");
                     }
                     if (batch.JoinPolicy == CollabBatchJoinPolicy.Milestone
                         && !_ledger.MilestoneCriterionReachable(batch))
@@ -4401,7 +4407,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 _ledger.Tasks.TryGetValue(member.TaskId, out var task);
                 members.Add((
                     member.SessionId,
-                    (task?.Status ?? CollabTaskStatus.Cancelled).ToString().ToLowerInvariant(),
+                    task is not null
+                        ? task.Status.ToString().ToLowerInvariant()
+                        : member.Reported
+                            ? (member.ReportStatus == "blocked" ? "failed" : "completed")
+                            : "cancelled",
                     member.TentativeReported && !member.Reported,
                     task?.ResultSummary ?? member.ReportText));
             }
@@ -5258,11 +5268,21 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                             var member = memberBatch!.Members.FirstOrDefault(m => string.Equals(m.TaskId, task.TaskId, StringComparison.Ordinal));
                             if (member is not null)
                             {
-                                if (isImplicitFallback) member.TentativeReported = true;
-                                else member.Reported = true;
-                                member.ReportStatus = status;
-                                member.ReportText = TruncateBody(message, _policy.MaxReplyChars);
-                                member.ReportedAt = DateTimeOffset.UtcNow;
+                                // A turn-end fallback is only tentative; it must never replace an explicit report.
+                                if (isImplicitFallback)
+                                {
+                                    member.TentativeReported = true;
+                                }
+                                else
+                                {
+                                    member.Reported = true;
+                                }
+                                if (!isImplicitFallback || !member.Reported)
+                                {
+                                    member.ReportStatus = status;
+                                    member.ReportText = recordSummary;
+                                    member.ReportedAt = DateTimeOffset.UtcNow;
+                                }
                                 _ledger.Touch(memberBatch);
                             }
                             reportBatch = memberBatch;

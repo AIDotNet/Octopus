@@ -759,6 +759,38 @@ public sealed class CollabBatchThresholdTests
         Assert.Empty(restarted.ParentBridge.DeliveredPrompts);
     }
 
+    [AvaloniaFact, FreshApp]
+    public async Task A_non_finite_milestone_ratio_is_rejected_before_anything_is_recorded()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var f = await CreateAsync(1);
+        using var _ = f.Coordinator;
+        var result = await f.Coordinator.CallToolAsync(
+            f.Parent.Id,
+            "batch_open",
+            new JsonObject { ["join_policy"] = "milestone", ["milestone_ratio"] = double.NaN },
+            ct);
+        Assert.True(result["isError"]!.GetValue<bool>());
+    }
+
+    [AvaloniaTheory, FreshApp]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_any_batch_whose_members_are_all_terminal_without_a_report_fails_seal(bool failed)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var f = await CreateAsync(1);
+        using var _ = f.Coordinator;
+        var batchId = await OpenAsync(f.Coordinator, f.Parent, new JsonObject { ["join_policy"] = "any" }, ct);
+        await DelegateAsync(f.Coordinator, f.Parent, f.Workers[0], "Stop before seal.", batchId, stage: null, ct);
+
+        f.Coordinator.NotifyTurnAborted(f.Workers[0].Id, failed ? "The worker errored." : "The worker was cancelled.", failed);
+
+        var seal = await SealAsync(f.Coordinator, f.Parent, batchId, ct);
+        Assert.True(seal["isError"]?.GetValue<bool>() == true, seal.ToJsonString());
+        Assert.Contains("can still report", Message(seal), StringComparison.Ordinal);
+    }
+
     [AvaloniaTheory, FreshApp]
     [InlineData(true)]
     [InlineData(false)]

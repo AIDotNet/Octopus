@@ -615,7 +615,8 @@ public sealed class CollabBatchLedgerTests
             Assert.Equal(2, liveBefore.Expected);
             Assert.Equal(1, liveBefore.Reported);
             Assert.Equal(1, liveBefore.Reached);
-            Assert.Equal(1, liveBefore.Failed);
+            Assert.Equal(1, liveBefore.Settled);
+            Assert.Equal(0, liveBefore.Failed);
             Assert.Equal(1, liveBefore.Running);
 
             // Recording both explicit report and terminal completion on memberB must count once (no double count).
@@ -629,8 +630,8 @@ public sealed class CollabBatchLedgerTests
             Assert.Equal(2, liveAfter.Expected);
             Assert.Equal(2, liveAfter.Reported);
             Assert.Equal(2, liveAfter.Reached);
-            Assert.Equal(1, liveAfter.Settled);
-            Assert.Equal(1, liveAfter.Failed);
+            Assert.Equal(2, liveAfter.Settled);
+            Assert.Equal(0, liveAfter.Failed);
         }
 
         // 2) Restored open batch: older reported member survives on disk after task retention dropped its task;
@@ -678,7 +679,8 @@ public sealed class CollabBatchLedgerTests
         Assert.Equal(2, restoredBefore.Expected);
         Assert.Equal(1, restoredBefore.Reported);
         Assert.Equal(1, restoredBefore.Reached);
-        Assert.Equal(1, restoredBefore.Failed);
+        Assert.Equal(1, restoredBefore.Settled);
+        Assert.Equal(0, restoredBefore.Failed);
         Assert.Equal(1, restoredBefore.Running);
 
         memberB2.Reported = true;
@@ -691,8 +693,8 @@ public sealed class CollabBatchLedgerTests
         Assert.Equal(2, settled.Expected);
         Assert.Equal(2, settled.Reported);
         Assert.Equal(2, settled.Reached);
-        Assert.Equal(1, settled.Settled);
-        Assert.Equal(1, settled.Failed);
+        Assert.Equal(2, settled.Settled);
+        Assert.Equal(0, settled.Failed);
     }
 
     [Fact]
@@ -756,8 +758,8 @@ public sealed class CollabBatchLedgerTests
             Assert.Equal(2, restoredEval.Expected);
             Assert.Equal(2, restoredEval.Reported);
             Assert.Equal(2, restoredEval.Reached);
-            Assert.Equal(1, restoredEval.Settled);
-            Assert.Equal(1, restoredEval.Failed);
+            Assert.Equal(2, restoredEval.Settled);
+            Assert.Equal(0, restoredEval.Failed);
         }
 
         // 2) Unreported tentative pruned task never falsely counts, compatible retained Completed fallback still counts,
@@ -850,7 +852,8 @@ public sealed class CollabBatchLedgerTests
             Assert.False(allEval.ShouldTrigger);
             Assert.Equal(2, allEval.Expected);
             Assert.Equal(1, allEval.Reported);
-            Assert.Equal(1, allEval.Failed);
+            Assert.Equal(1, allEval.Settled);
+            Assert.Equal(0, allEval.Failed);
             Assert.Equal(1, allEval.Running);
             Assert.Equal(1, allEval.Reached);
             restored.SetTaskStatus(allBTask, CollabTaskStatus.Completed, "Done");
