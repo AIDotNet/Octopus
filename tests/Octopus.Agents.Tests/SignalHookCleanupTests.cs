@@ -183,6 +183,75 @@ public sealed class SignalHookCleanupTests : IDisposable
     }
 
     [Fact]
+    public void Copilot_removes_hooks_from_default_current_recorded_and_managed_account_directories()
+    {
+        var planner = new SignalAttachPlanner(new TestPaths(Path.Combine(_dir.Path, "app")));
+        var currentCopilotHome = Path.Combine(_dir.Path, "current-copilot");
+        var recordedCopilotHome = Path.Combine(_dir.Path, "recorded-copilot");
+        var managedCopilotHome = Path.Combine(_dir.Path, "managed-copilot");
+        var unownedCopilotHome = Path.Combine(_dir.Path, "unowned-copilot");
+
+        void Attach(string? copilotHome)
+        {
+            var env = new Dictionary<string, string> { ["HOME"] = _home, ["USERPROFILE"] = _home };
+            if (copilotHome is not null)
+            {
+                env["COPILOT_HOME"] = copilotHome;
+            }
+            var attachment = planner.Plan(new SignalAttachRequest(
+                Builtins.Get("copilot"),
+                "item-1",
+                "/opt/octopus/octopus-signal",
+                new SignalEndpoint("/tmp/octo/hub.sock", "tok"),
+                "1.0.117",
+                env,
+                _dir.Path));
+            Assert.False(attachment.IsEmpty);
+        }
+
+        // Install into default ~/.copilot, current COPILOT_HOME, and another recorded launch directory.
+        Attach(null);
+        Attach(currentCopilotHome);
+        Attach(recordedCopilotHome);
+
+        // Simulate a managed Copilot account recorded in accounts.json whose cache index entry is absent.
+        var managedHooksPath = Path.Combine(managedCopilotHome, "hooks", SignalAttachContent.CopilotHooksFileName);
+        Directory.CreateDirectory(Path.GetDirectoryName(managedHooksPath)!);
+        File.WriteAllText(managedHooksPath, File.ReadAllText(CopilotHooksPath));
+
+        // Simulate an unowned octopus-signal.json in another managed account directory: must stay untouched.
+        var unownedHooksPath = Path.Combine(unownedCopilotHome, "hooks", SignalAttachContent.CopilotHooksFileName);
+        Directory.CreateDirectory(Path.GetDirectoryName(unownedHooksPath)!);
+        File.WriteAllText(unownedHooksPath, """{"version":1,"hooks":{}}""");
+
+        Directory.CreateDirectory(_dataDir);
+        File.WriteAllText(
+            Path.Combine(_dataDir, "accounts.json"),
+            JsonSerializer.Serialize(new
+            {
+                accounts = new[]
+                {
+                    new { agentId = "copilot", id = "acc-1", directory = managedCopilotHome },
+                    new { agentId = "copilot", id = "acc-2", directory = unownedCopilotHome },
+                },
+            }));
+
+        var result = SignalHookCleanup.CleanAll(
+            _home,
+            _dataDir,
+            _cacheDir,
+            throttleDirectory: _throttleDir,
+            copilotHome: currentCopilotHome);
+
+        Assert.True(result.CopilotHooksRemoved);
+        Assert.False(File.Exists(CopilotHooksPath));
+        Assert.False(File.Exists(Path.Combine(currentCopilotHome, "hooks", SignalAttachContent.CopilotHooksFileName)));
+        Assert.False(File.Exists(Path.Combine(recordedCopilotHome, "hooks", SignalAttachContent.CopilotHooksFileName)));
+        Assert.False(File.Exists(managedHooksPath));
+        Assert.True(File.Exists(unownedHooksPath));
+    }
+
+    [Fact]
     public void CleanAll_removes_generated_signal_caches_and_hooks_together()
     {
         AttachAgy();

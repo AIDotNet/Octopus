@@ -278,6 +278,43 @@ public sealed class SignalAttachPlannerTests : IDisposable
     }
 
     [Fact]
+    public void Copilot_preserves_an_unowned_octopus_signal_file_and_skips_attaching()
+    {
+        const string userContent = """{"version":1,"hooks":{"preToolUse":[{"type":"command","bash":"./custom.sh"}]}}""";
+        Directory.CreateDirectory(Path.GetDirectoryName(CopilotHooksPath)!);
+        File.WriteAllText(CopilotHooksPath, userContent);
+
+        var attachment = Plan(Builtins.Get("copilot"), "1.0.117");
+
+        Assert.True(attachment.IsEmpty);
+        Assert.Equal(userContent, File.ReadAllText(CopilotHooksPath));
+    }
+
+    [Fact]
+    public void Copilot_updates_an_existing_file_that_octopus_owns()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(CopilotHooksPath)!);
+        File.WriteAllText(CopilotHooksPath, """{"version":1,"hooks":{"agentStop":[{"type":"command","bash":"echo $OCTOPUS_SIGNAL_FORWARDER"}]}}""");
+
+        var attachment = Plan(Builtins.Get("copilot"), "1.0.117");
+
+        Assert.False(attachment.IsEmpty);
+        var hooks = ReadJson(CopilotHooksPath).GetProperty("hooks");
+        Assert.Equal(["agentStop", "preToolUse", "userPromptSubmitted"], hooks.EnumerateObject().Select(p => p.Name).Order().ToList());
+    }
+
+    [Fact]
+    public void Cache_attach_directory_io_error_returns_empty_instead_of_throwing()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(AttachDirectory)!);
+        File.WriteAllText(AttachDirectory, "blocks directory creation");
+
+        var attachment = Plan(Builtins.Get("claude"), "2.1.322");
+
+        Assert.True(attachment.IsEmpty);
+    }
+
+    [Fact]
     public void Forwarder_paths_with_spaces_are_quoted_for_the_shell()
     {
         var attachment = _planner.Plan(new SignalAttachRequest(Builtins.Get("claude"), "i", "/Users/x/My Apps/octo's/octopus-signal", Endpoint, "2.1.322"));
