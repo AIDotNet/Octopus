@@ -259,13 +259,6 @@
                         <TextBlock Foreground="{DynamicResource OctopusThemeStatusBarMutedForeground}" Classes="hint" FontSize="11" Text="{Binding StatusModeText}"
                                    IsVisible="{Binding ShowStatusModeText}"
                                    Margin="0,0,4,0" VerticalAlignment="Center" />
-                        <Button Classes="status-bar-btn" Classes.active="{Binding IsRightPanelOpen}"
-                                IsVisible="{Binding ShowStatusRightPanelButton}"
-                                Command="{Binding ToggleRightPanelCommand}"
-                                AutomationProperties.Name="{l:AppLangResource ToggleRightPanel}"
-                                arc:Tooltip.Tip="{l:AppLangResource ToggleRightPanel}" arc:Tooltip.Side="Top">
-                            <lucide:LucideIcon Kind="PanelRight" Size="12" />
-                        </Button>
                         <Button Classes="status-bar-btn"
                                 IsVisible="{Binding ShowStatusSettingsButton}"
                                 Command="{Binding OpenSettingsPageCommand}"

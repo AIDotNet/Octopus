@@ -344,7 +344,6 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public bool ShowStatusBar => _layout?.ShowStatusBar ?? true;
     public bool ShowStatusProjectContext => _layout?.IsStatusBarItemVisible(WorkbenchLayoutService.StatusItemProject) ?? true;
     public bool ShowStatusModeText => _layout?.IsStatusBarItemVisible(WorkbenchLayoutService.StatusItemReady) ?? true;
-    public bool ShowStatusRightPanelButton => _layout?.IsStatusBarItemVisible(WorkbenchLayoutService.StatusItemRightPanel) ?? true;
     public bool ShowStatusSettingsButton => _layout?.IsStatusBarItemVisible(WorkbenchLayoutService.StatusItemSettings) ?? true;
     public bool ShowWorkspaceToolbar => Workspace.ShowDockLayout && !IsPluginMarketplaceMode;
     public bool ShowRunConfigsButton => RunConfigs is not null
@@ -379,7 +378,6 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         OnPropertyChanged(nameof(ShowPluginSidebarLayout));
         OnPropertyChanged(nameof(ShowStatusProjectContext));
         OnPropertyChanged(nameof(ShowStatusModeText));
-        OnPropertyChanged(nameof(ShowStatusRightPanelButton));
         OnPropertyChanged(nameof(ShowStatusSettingsButton));
     }
 
