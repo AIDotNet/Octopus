@@ -39,7 +39,7 @@ public sealed class MobileMarkdownView : ContentControl
     public static readonly StyledProperty<MobileMarkdownImageContext?> ImageContextProperty =
         AvaloniaProperty.Register<MobileMarkdownView, MobileMarkdownImageContext?>(nameof(ImageContext));
 
-    private readonly TKCode.Arc.Markdown _markdown;
+    private TKCode.Arc.Markdown _markdown;
     private DispatcherTimer? _throttleTimer;
     private string? _lastRawMarkdown;
     private string _appliedSource = "";
@@ -61,18 +61,8 @@ public sealed class MobileMarkdownView : ContentControl
 
     public MobileMarkdownView()
     {
-        _markdown = new TKCode.Arc.Markdown
-        {
-            OpensLinks = false,
-            IsPaced = false,
-            RevealFadeInReducedMotion = false,
-            FontSize = 13.5,
-            LineHeight = 21,
-            BlockSpacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-        };
-        _markdown.LinkClicked += OnMarkdownLinkClicked;
-        ApplyServicesAndBaseUri();
+        _markdown = CreateMarkdown();
+        UpdateImageResolution();
         Content = _markdown;
     }
 
@@ -139,8 +129,7 @@ public sealed class MobileMarkdownView : ContentControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        ApplyServicesAndBaseUri();
-        if (!string.Equals(_lastRawMarkdown, Markdown, StringComparison.Ordinal))
+        if (UpdateImageResolution() || !string.Equals(_lastRawMarkdown, Markdown, StringComparison.Ordinal))
         {
             StopThrottleTimer();
             ApplyMarkdown(forceStatic: !IsStreaming);
@@ -155,40 +144,63 @@ public sealed class MobileMarkdownView : ContentControl
 
     private void OnImageContextChanged()
     {
-        ApplyServicesAndBaseUri();
-        if (_lastRawMarkdown is not null)
+        var resolutionChanged = UpdateImageResolution();
+        if (_lastRawMarkdown is not null
+            && (resolutionChanged || !string.Equals(PrepareMarkdown(_lastRawMarkdown), _appliedSource, StringComparison.Ordinal)))
         {
-            var rewritten = PrepareMarkdown(_lastRawMarkdown);
-            if (!string.Equals(rewritten, _appliedSource, StringComparison.Ordinal))
-            {
-                StopThrottleTimer();
-                ApplyMarkdown(forceStatic: true);
-            }
+            StopThrottleTimer();
+            ApplyMarkdown(forceStatic: !IsStreaming);
         }
     }
 
-    private void ApplyServicesAndBaseUri()
+    private TKCode.Arc.Markdown CreateMarkdown()
+    {
+        var markdown = new TKCode.Arc.Markdown
+        {
+            OpensLinks = false,
+            IsPaced = false,
+            RevealFadeInReducedMotion = false,
+            FontSize = 13.5,
+            LineHeight = 21,
+            BlockSpacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        markdown.LinkClicked += OnMarkdownLinkClicked;
+        return markdown;
+    }
+
+    private bool UpdateImageResolution()
     {
         var context = ImageContext;
         var pipeline = MobileMarkdownImagePipeline.Resolve(context?.Workspace);
-        if (!ReferenceEquals(_markdown.Services, pipeline.Services))
+        string? baseUri = null;
+        if (context is not null)
         {
-            _markdown.Services = pipeline.Services;
+            pipeline.RegisterProject(context.Project);
+            baseUri = MobileMarkdownImageUri.BuildBaseUri(context.Project, context.BaseDirectory);
         }
 
-        if (context?.Project is { } project)
+        if (ReferenceEquals(_markdown.Services, pipeline.Services)
+            && string.Equals(MarkdownServices.GetImageBaseUri(_markdown), baseUri, StringComparison.Ordinal))
         {
-            pipeline.RegisterProject(project);
-            var baseUri = MobileMarkdownImageUri.BuildBaseUri(project, context.BaseDirectory);
-            if (!string.Equals(MarkdownServices.GetImageBaseUri(_markdown), baseUri, StringComparison.Ordinal))
-            {
-                MarkdownServices.SetImageBaseUri(_markdown, baseUri);
-            }
+            return false;
         }
-        else if (MarkdownServices.GetImageBaseUri(_markdown) is not null)
+
+        // Arc can lay out its previous snapshot while the rewritten source is parsed.
+        // Start with an empty renderer before binding a different workspace or base URI.
+        var replace = _markdown.Text is not null || _markdown.Stream is not null;
+        if (replace)
         {
-            MarkdownServices.SetImageBaseUri(_markdown, null);
+            _markdown.LinkClicked -= OnMarkdownLinkClicked;
+            _markdown = CreateMarkdown();
+            _appliedSource = "";
+            _previousRawApplied = "";
+            _streamOpen = false;
         }
+        _markdown.Services = pipeline.Services;
+        MarkdownServices.SetImageBaseUri(_markdown, baseUri);
+        if (replace) Content = _markdown;
+        return true;
     }
 
     private void OnMarkdownChanged()

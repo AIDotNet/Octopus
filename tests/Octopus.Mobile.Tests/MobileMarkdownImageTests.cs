@@ -1,14 +1,20 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.Media.TextFormatting;
+using Avalonia.VisualTree;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Demo;
 using Octopus.Mobile.Files;
 using Octopus.Mobile.Workspace;
 using Octopus.Remote.Tests;
+using StreamMark.Avalonia;
+using StreamMark.Avalonia.Extensions;
 using StreamMark.Avalonia.Images;
+using StreamMark.Avalonia.Rendering;
 using Xunit;
 
 namespace Octopus.Mobile.Tests;
@@ -94,23 +100,32 @@ public class MobileMarkdownImageTests
     }
 
     [AvaloniaFact]
-    public async Task Markdown_file_renders_remote_images_and_caches_in_memory_without_refetching()
+    public void Markdown_file_renders_remote_images_and_caches_in_memory_without_refetching()
     {
         using var phone = new Phone();
         var project = phone.Workspace.Hosts[0].Projects[0];
 
         // Open a Markdown view containing both relative and absolute remote paths to the same logo.png.
         var md = $"# Preview\n\n![Logo](assets/logo.png)\n\n![SameLogo]({project.Path}/assets/logo.png)\n";
-        var view1 = new MobileMarkdownView
-        {
-            Markdown = md,
-            ImageContext = new MobileMarkdownImageContext(phone.Workspace, project, project.Path),
-        };
+        var view1 = new MobileMarkdownView { Markdown = md };
         var window = new Window { Width = 390, Height = 640, Content = view1 };
         window.Show();
         try
         {
             Assert.True(Phone.Until(() => view1.ArcMarkdown.IsDocumentReady));
+            var renderer = Assert.Single(view1.GetVisualDescendants().OfType<MarkdownView>());
+            renderer.PropertyChanged += (_, e) =>
+            {
+                if (e.Property == MarkdownServices.ImageBaseUriProperty)
+                {
+                    // Lay out the already parsed document as soon as the renderer sees the new base URI.
+                    renderer.ApplyLatest();
+                    renderer.Measure(new Size(window.Width, window.Height));
+                }
+            };
+            var imageContext = new MobileMarkdownImageContext(phone.Workspace, project, project.Path);
+            view1.ImageContext = imageContext;
+
             var expectedUrl = MobileMarkdownImageUri.BuildHostUri(project.Host.Id, project.Path + "/assets/logo.png")!;
             var pipeline = MobileMarkdownImagePipeline.Resolve(phone.Workspace);
             Assert.True(Phone.Until(() =>
@@ -119,19 +134,16 @@ public class MobileMarkdownImageTests
                 return lease is not null;
             }));
 
-            // Both relative and absolute references resolved to the exact same normalized URI -> fetched ONLY ONCE!
-            Assert.Single(phone.Workspace.FileBytesRead);
+            Assert.True(Phone.Until(() => CountDisplayedLogos(view1) == 2));
+            Assert.Equal(project.Path + "/assets/logo.png", Assert.Single(phone.Workspace.FileBytesRead));
 
-            // Mounting a second MobileMarkdownView for the same image hits L1 memory cache with ZERO additional remote reads.
             var view2 = new MobileMarkdownView
             {
                 Markdown = "![Cached](./assets/logo.png)",
-                ImageContext = new MobileMarkdownImageContext(phone.Workspace, project, project.Path),
+                ImageContext = imageContext,
             };
             window.Content = view2;
-            Assert.True(Phone.Until(() => view2.ArcMarkdown.IsDocumentReady));
-            await Task.Delay(50);
-            Phone.Pump();
+            Assert.True(Phone.Until(() => CountDisplayedLogos(view2) == 1));
 
             Assert.Single(phone.Workspace.FileBytesRead);
             using var secondLease = pipeline.Images.TryGetCached(expectedUrl, 0);
@@ -143,6 +155,13 @@ public class MobileMarkdownImageTests
             Phone.Pump();
         }
     }
+
+    private static int CountDisplayedLogos(MobileMarkdownView view) =>
+        view.GetVisualDescendants().OfType<TextSegmentView>()
+            .SelectMany(segment => segment.Layout?.TextLines ?? [])
+            .SelectMany(line => line.TextRuns)
+            .OfType<DrawableTextRun>()
+            .Count(run => run.Size == new Size(1, 1));
 
     [AvaloniaFact]
     public async Task Remote_markdown_images_persist_in_disk_cache_across_restarts_and_work_offline()
