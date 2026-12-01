@@ -25,8 +25,11 @@ public static class CrashLog
     private static readonly Lock Gate = new();
     private static int s_installed;
     private static int s_dispatcherAttached;
+    private static int s_wroteTerminatingCrash;
     private static string? s_directory;
     private static Exception? s_lastCrashException;
+
+    internal static bool HasWrittenTerminatingCrash => Volatile.Read(ref s_wroteTerminatingCrash) != 0;
 
     private static string AppVersion { get; } =
         typeof(CrashLog).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
@@ -62,6 +65,15 @@ public static class CrashLog
         s_directory = directory ?? ResolveLogDirectory();
         AppDomain.CurrentDomain.UnhandledException += OnAppDomainUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+
+        if (directory is null && OperatingSystem.IsWindows())
+        {
+            var nativeStatus = WindowsNativeCrashLog.Install(s_directory, StartupTrace.Path, AppVersion);
+            if (!string.IsNullOrEmpty(nativeStatus))
+            {
+                StartupTrace.Log("crashlog:windows-native", nativeStatus);
+            }
+        }
     }
 
     /// <summary>
@@ -108,6 +120,10 @@ public static class CrashLog
                 if (exception is not null)
                 {
                     s_lastCrashException = exception;
+                }
+                if (isTerminating)
+                {
+                    Volatile.Write(ref s_wroteTerminatingCrash, 1);
                 }
 
                 PruneOldCrashFiles(targetDir);
@@ -156,6 +172,7 @@ public static class CrashLog
         lock (Gate)
         {
             s_lastCrashException = null;
+            Volatile.Write(ref s_wroteTerminatingCrash, 0);
             RecoveredAt.Clear();
         }
     }
@@ -262,6 +279,10 @@ public static class CrashLog
         {
             sb.Append("ExceptionObject: ").AppendLine(exceptionObject?.ToString() ?? "<null>");
         }
+
+        sb.AppendLine();
+        sb.AppendLine("Recent Breadcrumbs:");
+        sb.AppendLine(CrashBreadcrumbs.FormatRecent());
 
         return sb.ToString();
     }
