@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Media.Imaging;
@@ -375,5 +376,77 @@ public sealed class SteppedPillSliderAfterburnerTests
         Assert.False(slider.IsAfterburnerTimerRunning);
 
         window.Close();
+    }
+
+    [AvaloniaFact]
+    public void Can_hit_test_and_drag_thumb_away_from_max_while_afterburner_is_active()
+    {
+        var slider = new SteppedPillSlider
+        {
+            Labels = EffortLabels,
+            SelectedIndex = 4,
+            Width = 320,
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top,
+            Margin = new Thickness(20, 20, 0, 0),
+        };
+        var window = new Window
+        {
+            Width = 420,
+            Height = 160,
+            Content = slider,
+        };
+        ArcMotion.SetLevel(window, ArcMotionLevel.Full);
+        window.Show();
+        Frames.Pump();
+        window.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(slider.IsAtMaxStep);
+        Assert.True(slider.IsAfterburnerTimerRunning);
+
+        // Hit-testing on the vibrating Max thumb (far right of track) must hit the slider itself.
+        var maxThumbPoint = new Point(20 + 320 - 13, 20 + 14);
+        Assert.Same(slider, window.InputHitTest(maxThumbPoint));
+
+        // Drag from the Max thumb back to the far left and verify selection moves cleanly back to 0.
+        window.MouseDown(maxThumbPoint, MouseButton.Left);
+        Frames.Pump();
+        window.MouseMove(new Point(20 + 160, 20 + 14));
+        Frames.Pump();
+        Assert.Equal(2, slider.SelectedIndex);
+
+        window.MouseMove(new Point(20 + 13, 20 + 14));
+        Frames.Pump();
+        Assert.Equal(0, slider.SelectedIndex);
+
+        window.MouseUp(new Point(20 + 13, 20 + 14), MouseButton.Left);
+        Frames.Pump();
+        Assert.Equal(0, slider.SelectedIndex);
+
+        // Drag right back to Max (and slightly past into over-drag), release, and verify we can STILL drag back left!
+        window.MouseDown(new Point(20 + 13, 20 + 14), MouseButton.Left);
+        Frames.Pump();
+        window.MouseMove(new Point(20 + 340, 20 + 14));
+        Frames.Pump();
+        Assert.Equal(4, slider.SelectedIndex);
+        Assert.True(slider.AfterburnerOverdrag > 0.0);
+
+        window.MouseUp(new Point(20 + 340, 20 + 14), MouseButton.Left);
+        Frames.Pump();
+        Assert.Equal(4, slider.SelectedIndex);
+
+        // Now grab the Max thumb again and drag left: must still be draggable!
+        Assert.Same(slider, window.InputHitTest(maxThumbPoint));
+        window.MouseDown(maxThumbPoint, MouseButton.Left);
+        Frames.Pump();
+        window.MouseMove(new Point(20 + 100, 20 + 14));
+        Frames.Pump();
+        Assert.True(slider.SelectedIndex < 4);
+        window.MouseUp(new Point(20 + 100, 20 + 14), MouseButton.Left);
+        Frames.Pump();
+
+        window.Close();
+        Dispatcher.UIThread.RunJobs();
     }
 }

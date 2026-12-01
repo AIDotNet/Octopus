@@ -1034,6 +1034,10 @@ public sealed class SteppedPillSlider : Control
             ? ThumbRadiusDrag
             : _isPointerHovering ? ThumbRadiusHover : ThumbRadiusRest;
 
+        // Transparent full-bounds hit target keeps the entire track, vibrating thumb, and label strip
+        // reliably pointer-interactive even when the track & thumb are rendered via the Skia custom draw op.
+        context.FillRectangle(Brushes.Transparent, new Rect(0, 0, width, Math.Max(TrackAreaHeight, Bounds.Height)));
+
         using (IsEnabled ? default : context.PushOpacity(0.45))
         {
             if (hasDynamicJet)
@@ -1573,7 +1577,12 @@ public sealed class SteppedPillSlider : Control
 
         public Rect Bounds => bounds;
         public bool Equals(ICustomDrawOperation? other) => false;
-        public bool HitTest(Point p) => false;
+        public bool HitTest(Point p) =>
+            !warmup
+            && p.X >= -4.0
+            && p.X <= trackWidth + 4.0
+            && p.Y >= 0.0
+            && p.Y <= TrackAreaHeight;
 
         public void Dispose()
         {
