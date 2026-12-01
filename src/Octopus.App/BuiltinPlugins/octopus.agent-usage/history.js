@@ -27,7 +27,7 @@ const t = (zh, en) => ((env.language ?? '').startsWith('zh') ? zh : en);
 const DAY = 24 * 60 * 60_000;
 // The tab charts up to 30 days; the bill export reaches back as far as this (a quarter, or a month and a half more).
 const MAX_DAYS = 92;
-/** The single-file store of versions up to 2: read once to migrate, then removed. */
+/** The single-file store of versions up to 2: read once to migrate, then left untouched for a rollback. */
 const LEGACY_SNAPSHOT_FILE = 'usage-snapshot.json';
 const STORE_DIR = 'usage';
 const MANIFEST_FILE = 'manifest.json';
@@ -58,7 +58,7 @@ const files = new Map();
 /** day → paths of the file states stored in that day's segment. */
 const segFiles = new Map();
 /**
- * day → (`${cwd}|${agent}|${model}` → row). A row is { day, cwd, agent, model, requests, input, output, cache,
+ * day → (JSON [cwd, agent, model] → row). A row is { day, cwd, agent, model, requests, input, output, cache,
  * cacheRead, cacheWrite5m, cacheWrite1h, total, cost, unpriced, directCost, nonDirect, tierPart, snapshotPrice,
  * priceSource, priceSyncedAt, estimatedAt }: `nonDirect` holds the tokens priced from the table (not by the agent),
  * `tierPart` the share of them from replies whose prompt passed the model's context tier.
@@ -597,7 +597,8 @@ function rowOf(day, cwd, agent, model) {
     byKey = new Map();
     days.set(day, byKey);
   }
-  const key = `${cwd}|${agent}|${model}`;
+  // Encoded, not pipe-joined: directories and model names may contain '|' (a joined key could merge two rows).
+  const key = JSON.stringify([cwd, agent, model]);
   let row = byKey.get(key);
   if (!row) {
     row = newRow(day, cwd, agent, model);
@@ -674,12 +675,14 @@ function serializeSegment(day) {
   const byKey = days.get(day);
   if (byKey) {
     for (const row of byKey.values()) {
-      const pk = `${JSON.stringify(row.snapshotPrice ?? null)}|${row.priceSource ?? ''}|${row.priceSyncedAt ?? ''}`;
+      // undefined (a mixed price version, no single price) is stored as 0, null (no price for the model) as null.
+      const price = row.snapshotPrice === undefined ? 0 : row.snapshotPrice;
+      const pk = JSON.stringify([price, row.priceSource ?? null, row.priceSyncedAt ?? null]);
       let pi = priceIndex.get(pk);
       if (pi === undefined) {
         pi = prices.length;
         priceIndex.set(pk, pi);
-        prices.push([row.snapshotPrice ?? null, row.priceSource ?? null, row.priceSyncedAt ?? null]);
+        prices.push([price, row.priceSource ?? null, row.priceSyncedAt ?? null]);
       }
       rows.push([row.cwd, row.agent, row.model, row.requests, row.input, row.output, row.cacheRead, row.cacheWrite5m,
         row.cacheWrite1h, row.cost, row.unpriced, row.directCost, pi, row.estimatedAt,
@@ -711,7 +714,7 @@ function loadSegment(day, text) {
     row.directCost = num0(r[11]);
     const price = prices[r[12]];
     if (Array.isArray(price)) {
-      row.snapshotPrice = price[0] ? internPrice(price[0]) : price[0] === null ? null : undefined;
+      row.snapshotPrice = price[0] === null ? null : price[0] && typeof price[0] === 'object' ? internPrice(price[0]) : undefined;
       row.priceSource = price[1] ?? undefined;
       row.priceSyncedAt = price[2] ?? undefined;
     }
@@ -744,16 +747,20 @@ async function migrateLegacySnapshot(parsed, cutoffDay) {
     if (!Array.isArray(entry) || entry.length < 2 || typeof entry[0] !== 'string') continue;
     const [key, raw] = entry;
     if (!raw || typeof raw !== 'object') continue;
-    const parts = key.split('|');
-    if (parts.length < 4) continue;
-    const day = parts[0];
+    let { day, cwd, agent, model } = raw;
+    if (typeof day !== 'string' || typeof cwd !== 'string' || typeof agent !== 'string' || typeof model !== 'string') {
+      // v1 objects and v2 entry arrays used day|cwd|agent|model. If more than one agent fits, take the rightmost one:
+      // an old key that already combined two records cannot be told apart.
+      const parts = key.split('|');
+      if (parts.length < 4) continue;
+      let i = parts.length - 2;
+      while (i > 2 && !SOURCES.some(source => source.agent === parts[i])) i--;
+      day = parts[0];
+      cwd = parts.slice(1, i).join('|');
+      agent = parts[i];
+      model = parts.slice(i + 1).join('|');
+    }
     if (!day || day < cutoffDay) continue;
-    const model = parts[parts.length - 1];
-    const agent = parts[parts.length - 2];
-    // Claude rows from before the store change counted each content block of a reply when the transcript had no
-    // requestId: they are read again from the transcripts instead of carried over.
-    if (agent === 'claude') continue;
-    const cwd = parts.slice(1, -2).join('|');
     const row = rowOf(day, cwd, agent, model);
     row.requests = num0(raw.requests);
     setTokens(row, raw.input, raw.output, raw.cacheRead, raw.cacheWrite5m, raw.cacheWrite1h);
@@ -783,17 +790,8 @@ async function migrateLegacySnapshot(parsed, cutoffDay) {
   const fileEntries = Array.isArray(parsed.files) ? parsed.files
     : parsed.files && typeof parsed.files === 'object' ? Object.entries(parsed.files) : [];
   const today = localDay(Date.now());
-  let claudeRoots = [];
-  try {
-    claudeRoots = roots('claude');
-  } catch {
-    // No scopes: Claude transcripts are recognised by their place below.
-  }
-  const isClaudeTranscript = path => claudeRoots.some(r => path.startsWith(r)) || /[\\/]projects[\\/].*\.jsonl$/.test(path) && !/rollout-|events\.jsonl$|transcript\.jsonl$/.test(path);
   for (const entry of fileEntries) {
     if (!Array.isArray(entry) || typeof entry[0] !== 'string') continue;
-    // Start Claude transcripts over (see above), so their rows are counted once.
-    if (isClaudeTranscript(entry[0])) continue;
     const file = deserializeFile(entry[1]);
     // The day the file last changed stands in for the day its state did.
     const day = typeof file.mtime === 'number' && Number.isFinite(file.mtime) ? localDay(Math.min(file.mtime, Date.now())) : today;
@@ -855,14 +853,9 @@ async function ensureLoaded() {
         exportSnapshots = [];
       }
       snapshotLoaded = true;
-      if (migrated) {
-        await saveSnapshot();
-        try {
-          await fs.delete(dataFile(LEGACY_SNAPSHOT_FILE), { permanent: true });
-        } catch {
-          // Left behind, it is ignored: the manifest wins.
-        }
-      }
+      // The old single file stays as it was (never read again while the manifest exists): a rollback to a version
+      // that only knows it resumes from a consistent state instead of counting everything again.
+      if (migrated) await saveSnapshot();
       await removeStraySegments();
     })();
   }
@@ -997,7 +990,7 @@ function record(timestamp, agent, model, tokens, { requests = 1, directCost, cwd
   const ms = typeof timestamp === 'number' ? timestamp : Date.parse(timestamp);
   if (!Number.isFinite(ms) || ms < Date.now() - MAX_DAYS * DAY) return;
   const day = localDay(ms);
-  const row = rowOf(day, normalizeDir(cwd), agent, model);
+  const row = rowOf(day, normalizeDir(cwd), agent, String(model));
   const { input = 0, output = 0, cacheRead = 0, cacheWrite5m = 0, cacheWrite1h = 0 } = tokens;
   const cache = cacheRead + cacheWrite5m + cacheWrite1h;
   row.requests += Math.max(0, requests);
@@ -1014,6 +1007,24 @@ function record(timestamp, agent, model, tokens, { requests = 1, directCost, cwd
     row.directCost += directCost;
     row.cost += directCost;
   } else {
+    if (input + output + cache > 0) {
+      const cur = priceSource();
+      if (hasNonDirectTokens(row)) {
+        mergePriceVersion(row, cur.source, cur.syncedAt);
+        if (row.priceSource === 'mixed') row.snapshotPrice = undefined;
+      } else {
+        row.priceSource = cur.source;
+        row.priceSyncedAt = cur.syncedAt;
+        row.snapshotPrice = internPrice(priceOf(model));
+      }
+      if (!snapshotMeta) {
+        snapshotMeta = { source: cur.source, syncedAt: cur.syncedAt, count: cur.count, estimatedAt: row.estimatedAt, mixed: false };
+        manifestDirty = true;
+      } else if (!snapshotMeta.mixed && (cur.source !== snapshotMeta.source || cur.syncedAt !== snapshotMeta.syncedAt)) {
+        snapshotMeta.mixed = true;
+        manifestDirty = true;
+      }
+    }
     const nd = row.nonDirect ??= zeroTokens();
     nd.input += input;
     nd.output += output;
@@ -1034,11 +1045,16 @@ function record(timestamp, agent, model, tokens, { requests = 1, directCost, cwd
     const cost = costOf(model, tokens);
     if (cost === undefined) row.unpriced += input + output + cache;
     else row.cost += cost;
-    if (snapshotMeta && (row.priceSyncedAt !== snapshotMeta.syncedAt || row.priceSource !== snapshotMeta.source)) {
-      snapshotMeta.mixed = true;
-    }
   }
   dirtyDays.add(day);
+}
+
+/** A mixed row has no single catalog timestamp, even if both prices came from models.dev. */
+function mergePriceVersion(row, source, syncedAt) {
+  if (row.priceSource !== source || row.priceSyncedAt !== syncedAt) {
+    row.priceSource = 'mixed';
+    row.priceSyncedAt = undefined;
+  }
 }
 
 function hasNonDirectTokens(row) {
@@ -1108,8 +1124,7 @@ export function usageRows() {
     m.cache += row.cache;
     m.cost += row.cost;
     m.unpriced += row.unpriced;
-    if (row.priceSource && m.priceSource && row.priceSource !== m.priceSource) m.priceSource = 'mixed';
-    if (row.priceSyncedAt !== m.priceSyncedAt) m.priceSyncedAt = undefined;
+    mergePriceVersion(m, row.priceSource, row.priceSyncedAt);
     if (typeof row.estimatedAt === 'number') {
       m.estimatedAt = typeof m.estimatedAt === 'number' ? Math.max(m.estimatedAt, row.estimatedAt) : row.estimatedAt;
     }
@@ -1315,7 +1330,6 @@ export function scan({ refreshPrices = false } = {}) {
       work.sort((a, b) => b.entry.mtime - a.entry.mtime);
       progress = { done: 0, total: work.length };
       changed();
-      const rowsBefore = rowsCreated;
       let paceStarted = 0;
       let paceBytes = 0;
       let lastSave = Date.now();
@@ -1392,12 +1406,6 @@ export function scan({ refreshPrices = false } = {}) {
         const cur = priceSource();
         snapshotMeta = { source: cur.source, syncedAt: cur.syncedAt, count: cur.count, estimatedAt: Date.now(), mixed: false };
         manifestDirty = true;
-      } else if (rowsCreated > rowsBefore && snapshotMeta) {
-        const cur = priceSource();
-        if (cur.syncedAt !== snapshotMeta.syncedAt || cur.source !== snapshotMeta.source) {
-          snapshotMeta.mixed = true;
-          manifestDirty = true;
-        }
       }
       await saveSnapshot();
       lastScan = Date.now();
