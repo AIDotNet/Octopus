@@ -212,8 +212,28 @@ public sealed class CollabBatchRecord
     /// <summary>The one aggregate wake delivery id; recorded so a retry, reseal or restart never sends a second one.</summary>
     public string? WakeDeliveryId { get; set; }
 
+    /// <summary>The caller's idempotency keys, scoped to the opening session and the tool that used them.</summary>
+    public string? OpenKey { get; init; }
+    public string? SealKey { get; set; }
+
     /// <summary>"taskId:kind" for each exceptional notice already sent, so repeats and restarts stay silent.</summary>
     public List<string> NotifiedExceptions { get; init; } = [];
 
     public long UpdatedSeq { get; set; }
+}
+
+/// <summary>What a batch looks like at one moment: settled counts and whether the join policy is now met.</summary>
+public sealed record BatchEvaluation(
+    bool ShouldTrigger,
+    string? Reason,
+    int Expected,
+    int Settled,
+    int Failed,
+    int Running,
+    int Queued,
+    int Reported,
+    int Tentative)
+{
+    /// <summary>Every expected member reached a terminal state.</summary>
+    public bool AllTerminal => Expected > 0 && Settled + Failed >= Expected;
 }

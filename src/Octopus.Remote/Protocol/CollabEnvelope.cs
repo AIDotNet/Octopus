@@ -135,6 +135,47 @@ public sealed record CollabEnvelope(string RawHeader, string Header, string Body
         return sb.ToString();
     }
 
+
+    /// <summary>One member line of a <see cref="BatchSettlement"/> wake.</summary>
+    public readonly record struct BatchSettlementMember(
+        string Label,
+        string SessionId,
+        string Status,
+        bool Tentative,
+        string? Result);
+
+    /// <summary>The single wake a settled batch sends to its owner instead of one wake per member report.</summary>
+    public static string BatchSettlement(
+        string batchId,
+        string title,
+        string joinPolicy,
+        int expected,
+        int settled,
+        int failed,
+        IReadOnlyList<BatchSettlementMember> members)
+    {
+        var sb = new StringBuilder();
+        sb.Append("[Octopus Collab Batch · ").Append(title)
+          .Append(" · Batch #").Append(batchId)
+          .Append(" · ").Append(joinPolicy).AppendLine("]");
+        sb.Append(settled).Append('/').Append(expected).Append(" tasks settled");
+        if (failed > 0) sb.Append(" (").Append(failed).Append(" failed or stopped)");
+        sb.AppendLine(".");
+        sb.AppendLine();
+        foreach (var member in members)
+        {
+            sb.Append("- @").Append(member.Label).Append(" (").Append(member.SessionId).Append("): ").Append(member.Status);
+            if (member.Tentative) sb.Append(" [turn ended without reply_thread]");
+            var result = member.Result?.Trim();
+            if (!string.IsNullOrEmpty(result)) sb.Append(" — ").Append(result);
+            sb.AppendLine();
+        }
+        sb.AppendLine();
+        sb.Append("This is the batch's single settlement wake; do not wait for another one. ")
+          .Append("Read the member threads, await_events, or read_session for details.");
+        return sb.ToString();
+    }
+
     /// <summary>What the user typed into a thread between agents.</summary>
     public static string Interjection(string threadId, string text) =>
         $"[Octopus Collab · User Interjection · Thread #{threadId}]\n{text.Trim()}\n{InterjectionFooter} via reply_thread.)";
