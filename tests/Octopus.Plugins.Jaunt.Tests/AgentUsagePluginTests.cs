@@ -687,6 +687,76 @@ public sealed class AgentUsagePluginTests
         }
     }
 
+    [Theory]
+    [InlineData("/demo")]
+    [InlineData("/other")]
+    public async Task History_BillPreservesMixedPriceVersionsUntilReestimated(string secondDirectory)
+    {
+        await using var harness = new Harness();
+        var rate = 10;
+        harness.PriceCatalog = _ => Task.FromResult<Stream>(new MemoryStream(Encoding.UTF8.GetBytes(
+            $$$$"""{"anthropic":{"models":{"fixture-model":{"cost":{"input":{{{{rate}}}},"output":0} } } } }""")));
+        var home = Path.Combine(Path.GetDirectoryName(harness.DataDirectory)!, "home");
+        var log = Path.Combine(home, ".claude", "projects", "demo", "session.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(log)!);
+        var iso = DateTimeOffset.UtcNow.ToString("O");
+        void Append(string id, string cwd) => File.AppendAllLines(log, [
+            $$$$"""{"type":"assistant","timestamp":"{{{{iso}}}}","requestId":"{{{{id}}}}","cwd":"{{{{cwd}}}}","message":{"model":"fixture-model","usage":{"input_tokens":100000}}}""",
+        ]);
+
+        // Drive the shipped scanner and bill renderers directly, without background scans from the usage indicator.
+        var package = Path.Combine(harness.BuiltinRoot, Id);
+        CopyDirectory(PackageSource(), package);
+        File.WriteAllText(Path.Combine(package, "main.js"), """
+            import { commands } from "octopus";
+            import { scan, usageSnapshot, reestimateAtCurrentPrices } from "./history.js";
+            import { buildBill, renderCsv, renderHtml } from "./bill.js";
+            export function activate() {
+              commands.register("octopus.agent-usage.refresh", async (reestimate) => {
+                if (reestimate) await reestimateAtCurrentPrices(); else await scan();
+                const { rows, meta } = usageSnapshot();
+                const bill = buildBill(rows, { pricing: meta });
+                return { meta, total: bill.total, csv: renderCsv(rows, { pricing: bill.pricing }), html: renderHtml(bill) };
+              });
+            }
+            """);
+        var catalog = new PluginCatalog(harness.Paths, harness.State, PluginHostInfo.Current(new SemanticVersion(1, 0, 0)),
+            new PluginCatalogOptions { BuiltinRoots = [harness.BuiltinRoot] });
+        harness.ExtraModules.Add(new FsModule(new FileAccessService(), new PluginAccessPolicy(), new NoTrashService(),
+            harness.Paths, harness, new EmptyProjectContext(), new AgentCatalog(harness), catalog, home: new UserHome(home)));
+        var manager = await harness.StartAsync();
+        async Task<JsonNode> Bill(bool reestimate = false) => (await manager.ExecuteCommandAsync(Id + ".refresh", [reestimate], TestContext.Current.CancellationToken))!;
+        static string Stamp(JsonNode bill) => DateTimeOffset.FromUnixTimeMilliseconds(bill["meta"]!["syncedAt"]!.GetValue<long>()).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
+        static void AssertMixed(JsonNode bill)
+        {
+            Assert.Equal(2, bill["total"]!["requests"]!.GetValue<int>());
+            Assert.Equal(200000, bill["total"]!["input"]!.GetValue<int>());
+            Assert.Equal(4, bill["total"]!["cost"]!.GetValue<double>());
+            Assert.True(bill["meta"]!["mixed"]!.GetValue<bool>());
+            Assert.Contains(",4.000000,0,mixed,,", bill["csv"]!.GetValue<string>());
+            Assert.Contains("Multi-version snapshot", bill["html"]!.GetValue<string>());
+        }
+
+        Append("one", "/demo");
+        var first = await Bill();
+        Assert.Equal(1, first["total"]!["cost"]!.GetValue<double>());
+        Assert.Contains($",1.000000,0,models.dev,{Stamp(first)},", first["csv"]!.GetValue<string>());
+        rate = 30;
+        await harness.Prices.EnsureFreshAsync(force: true);
+        var unchanged = await Bill();
+        Assert.False(unchanged["meta"]!["mixed"]!.GetValue<bool>());
+        Assert.Equal(first["csv"]!.GetValue<string>(), unchanged["csv"]!.GetValue<string>());
+
+        Append("two", secondDirectory);
+        AssertMixed(await Bill());
+        await manager.ReloadAsync(Id);
+        AssertMixed(await Bill());
+        var updated = await Bill(reestimate: true);
+        Assert.False(updated["meta"]!["mixed"]!.GetValue<bool>());
+        Assert.NotEqual(Stamp(first), Stamp(updated));
+        Assert.Contains($",6.000000,0,models.dev,{Stamp(updated)},", updated["csv"]!.GetValue<string>());
+    }
+
     [Fact]
     public async Task History_SpendReport_CarriesPerProjectTotals_AndFeedsTheBudgetGuard()
     {
