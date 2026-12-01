@@ -17,12 +17,15 @@ using Octopus.Core.Agents;
 using Octopus.Platform;
 using Octopus.Storage;
 using Octopus.Terminal;
+using TKCode.Arc;
+using TKCode.Arc.Localization;
 using Xunit;
 
-// Every test gets a fresh app on the headless platform, and the tests run one after another (Avalonia has one UI thread).
+// Keep one dispatcher for the assembly. Recreating it between cases lets a background completion claim the UI dispatcher.
+// FreshApp resets the services, theme and windows for each sequential case.
 [assembly: AvaloniaTestApplication(typeof(Octopus.App.Tests.TestApp))]
 [assembly: AvaloniaTestFramework]
-[assembly: AvaloniaTestIsolation(AvaloniaTestIsolationLevel.PerTest)]
+[assembly: AvaloniaTestIsolation(AvaloniaTestIsolationLevel.PerAssembly)]
 [assembly: CollectionBehavior(DisableTestParallelization = true)]
 [assembly: Octopus.App.Tests.FreshApp]
 
@@ -42,7 +45,22 @@ public static class TestApp
         ReleaseActiveTabs();
         CloseWindows();
         AppHost.Reset();
-        AppHost.Get<ThemeService>().Track();
+        var theme = AppHost.Get<ThemeService>();
+        ArcLanguage.Set(Octopus.App.Localization.AppLanguages.Initial);
+        ArcTheme.Apply(theme.ApplyStartupTheme);
+        // Publish the restored density and workbench resources together. Each individual write
+        // would otherwise notify the shared application's resource subscribers between cases.
+        var app = Application.Current!;
+        var resources = app.Resources;
+        resources.RemoveOwner(app);
+        try
+        {
+            theme.Track();
+        }
+        finally
+        {
+            resources.AddOwner(app);
+        }
     }
 
     /// <summary>Drops the container of the test that ran: active tabs release, watchers stop, the data folder goes.</summary>
