@@ -1568,14 +1568,8 @@ public sealed class BotService : IBotService
     {
         EnsureLoaded();
         if (FindBot(botId) is null) return false;
-        var changed = false;
-        _store.Update(d =>
-        {
-            if (d.Bots.FirstOrDefault(b => b.Id == botId) is { } target)
-            {
-                changed = mutate(target.Schedules);
-            }
-        });
+        var changed = _store.TryUpdate(d =>
+            d.Bots.FirstOrDefault(b => b.Id == botId) is { } target && mutate(target.Schedules));
         if (changed)
         {
             Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Schedules, FindBot(botId)));

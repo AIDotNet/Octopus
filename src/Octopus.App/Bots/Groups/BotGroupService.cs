@@ -1153,6 +1153,184 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         _bots.OpenChat(botId, chatId);
     }
 
+    public BotGroupMemberLiveActivity? GetMemberLiveActivity(string groupId, string? threadId, string botId)
+    {
+        EnsureLoaded();
+        var group = FindGroup(groupId);
+        if (group is null)
+        {
+            return null;
+        }
+        var member = group.GetRoomMembers(threadId)
+            .FirstOrDefault(m => string.Equals(m.BotId, botId, StringComparison.Ordinal));
+        if (member is null)
+        {
+            return null;
+        }
+
+        var hasPending = GetPendingApprovals(groupId, threadId)
+            .Any(a => string.Equals(a.BotId, botId, StringComparison.Ordinal));
+        var isRunning = false;
+        string? currentTool = null;
+        var toolCount = 0;
+
+        try
+        {
+            var room = _store.ReadRoom(groupId);
+            isRunning = room.Messages.Any(m =>
+                string.Equals(m.ThreadId ?? "", threadId ?? "", StringComparison.Ordinal)
+                && m.Turns.Any(t =>
+                    string.Equals(t.BotId, botId, StringComparison.Ordinal)
+                    && t.Status is BotGroupTurnStatus.Queued or BotGroupTurnStatus.Running));
+
+            if (TryGetLiveAgentTab(member.ChatId) is { } liveVm)
+            {
+                var lastTurn = liveVm.Timeline.ToArray().OfType<AssistantTurnItem>().LastOrDefault();
+                if (lastTurn is not null)
+                {
+                    if (lastTurn.IsStreaming)
+                    {
+                        isRunning = true;
+                    }
+                    var tools = lastTurn.ToolCalls.ToArray();
+                    toolCount = tools.Length;
+                    var activeTool = tools.LastOrDefault(t => t.IsRunning) ?? tools.LastOrDefault();
+                    if (activeTool is not null && (isRunning || hasPending))
+                    {
+                        currentTool = !string.IsNullOrWhiteSpace(activeTool.DisplayTitle)
+                            ? activeTool.DisplayTitle
+                            : activeTool.PrimaryPath;
+                    }
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // Defensive: live timeline may mutate concurrently.
+        }
+
+        return new BotGroupMemberLiveActivity(
+            botId,
+            member.ChatId,
+            isRunning,
+            currentTool,
+            toolCount,
+            hasPending);
+    }
+
+    public IReadOnlyList<BotGroupTraceStep> GetMemberTraceSteps(string groupId, string? threadId, string botId)
+    {
+        EnsureLoaded();
+        var group = FindGroup(groupId);
+        if (group is null)
+        {
+            return [];
+        }
+        var member = group.GetRoomMembers(threadId)
+            .FirstOrDefault(m => string.Equals(m.BotId, botId, StringComparison.Ordinal));
+        if (member is null)
+        {
+            return [];
+        }
+
+        var steps = new List<BotGroupTraceStep>();
+        try
+        {
+            if (TryGetLiveAgentTab(member.ChatId) is { } liveVm)
+            {
+                var turns = liveVm.Timeline.ToArray().OfType<AssistantTurnItem>().TakeLast(2).ToList();
+                var seq = 0;
+                foreach (var turn in turns)
+                {
+                    var workSteps = turn.WorkSteps.ToArray();
+                    foreach (var ws in workSteps)
+                    {
+                        seq++;
+                        if (ws.IsThought && !string.IsNullOrWhiteSpace(ws.ThoughtText))
+                        {
+                            var text = ws.ThoughtText.Trim();
+                            if (text.Length > 1200)
+                            {
+                                text = text[..1200] + "…";
+                            }
+                            steps.Add(new BotGroupTraceStep(
+                                $"thought-{seq}",
+                                IsThought: true,
+                                Title: Plugins.PluginText.Get("思考过程", "Thinking"),
+                                StatusLabel: ws.IsRunning
+                                    ? Plugins.PluginText.Get("进行中", "Running")
+                                    : Plugins.PluginText.Get("已完成", "Done"),
+                                Body: text,
+                                IsRunning: ws.IsRunning,
+                                IsFailed: false));
+                        }
+                        else if (ws.IsTool && ws.Tool is { } tool)
+                        {
+                            var body = FormatTraceToolBody(tool);
+                            var statusLabel = tool.IsRunning
+                                ? Plugins.PluginText.Get("进行中", "Running")
+                                : tool.IsFailed
+                                    ? Plugins.PluginText.Get("失败", "Failed")
+                                    : Plugins.PluginText.Get("已完成", "Done");
+                            steps.Add(new BotGroupTraceStep(
+                                $"tool-{seq}",
+                                IsThought: false,
+                                Title: string.IsNullOrWhiteSpace(tool.DisplayTitle) ? tool.Kind : tool.DisplayTitle,
+                                StatusLabel: statusLabel,
+                                Body: body,
+                                IsRunning: tool.IsRunning,
+                                IsFailed: tool.IsFailed));
+                        }
+                    }
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // Defensive: live timeline may mutate concurrently.
+        }
+
+        return steps;
+    }
+
+    private static string FormatTraceToolBody(ToolCallItemViewModel tool)
+    {
+        var parts = new List<string>(3);
+        if (!string.IsNullOrWhiteSpace(tool.CommandText))
+        {
+            parts.Add(tool.CommandText!.Trim());
+        }
+        else if (!string.IsNullOrWhiteSpace(tool.InputSummary))
+        {
+            parts.Add(tool.InputSummary!.Trim());
+        }
+        else if (!string.IsNullOrWhiteSpace(tool.PrimaryPath))
+        {
+            parts.Add(tool.PrimaryPath!.Trim());
+        }
+
+        if (tool.HasDiff && (tool.AddedLines > 0 || tool.RemovedLines > 0))
+        {
+            parts.Add($"+{tool.AddedLines} / -{tool.RemovedLines}");
+        }
+
+        var output = !string.IsNullOrWhiteSpace(tool.Stderr)
+            ? tool.Stderr!
+            : !string.IsNullOrWhiteSpace(tool.Stdout)
+                ? tool.Stdout!
+                : tool.OutputText;
+        if (!string.IsNullOrWhiteSpace(output))
+        {
+            var trimmed = output.Trim();
+            if (trimmed.Length > 600)
+            {
+                trimmed = trimmed[..600] + "…";
+            }
+            parts.Add(trimmed);
+        }
+        return parts.Count > 0 ? string.Join("\n", parts) : "";
+    }
+
     public string? ResolveHandoffContent(string groupId, BotGroupMessage message)
     {
         if (!message.IsMentionHandoff)

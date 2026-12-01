@@ -885,6 +885,15 @@ public sealed class BotsTests
         Assert.Null(BotCatalog.ResolveMcpUrl(tencentMap));
         Assert.Equal("https://mcp.map.qq.com/mcp?key=qq-key-789&format=0", BotCatalog.ResolveMcpUrl(tencentMap, "qq-key-789"));
 
+        var luckin = BotCatalog.FindConnectorApp("luckin")!;
+        Assert.Equal("https://gwmcp.lkcoffee.com/order/user/mcp", BotCatalog.ResolveMcpUrl(luckin));
+        Assert.Equal("http", luckin.Transport);
+        Assert.Equal("bearer", luckin.AuthMode);
+        Assert.Equal("瑞幸咖啡", luckin.DisplayName(isZh: true));
+        Assert.Contains("queryProductDetailInfo", luckin.AgentInstructions!);
+        Assert.Contains("couponCodeList", luckin.AgentInstructions!);
+        Assert.Contains("payOrderQrCodeUrl", luckin.AgentInstructions!);
+
         // 2. Verify Feishu-style POST-only 401 WWW-Authenticate discovery + cross-origin path issuer metadata
         var handler = new StubHttpHandler((req, _) =>
         {
