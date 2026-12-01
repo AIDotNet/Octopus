@@ -1169,4 +1169,65 @@ public sealed class BotsTests
         right.BotWorkingDirectory = "/tmp/gamecrew-verify-2";
         Assert.Equal("/tmp/gamecrew-verify-2", bots.GetGroupMemberBackingItem(bot.Id, chat.Id)?.WorkingDirectory);
     }
+
+    [AvaloniaFact]
+    public void BotSettingsPage_GroupAndWorkingDirectoryTextBoxes_DisplayAndCommit()
+    {
+        var bots = AppHost.Get<IBotService>();
+        var right = AppHost.Get<BotRightPanelViewModel>();
+
+        var bot = bots.CreateBot(new NewBotRequest("设置验证", "claude", "#2f9e63", "blank", null,
+            WorkingDirectory: "/tmp/gamecrew-ui"));
+        right.TabKey = "home";
+        right.IsSettingsOpen = true;
+        right.Refresh();
+
+        var view = new BotRightPanelView { DataContext = right };
+        var win = new Window { Width = 310, Height = 640, Content = view };
+        win.Show();
+        try
+        {
+            win.UpdateLayout();
+
+            var groupInput = view.FindControl<TKCode.Arc.Input>("BotGroupInput")!;
+            var wdInput = view.FindControl<TKCode.Arc.Input>("BotWorkingDirectoryInput")!;
+
+            // Display path: a persisted working directory must show up in the TextBox.
+            Assert.Equal("/tmp/gamecrew-ui", wdInput!.Text);
+
+            // Mid-edit refresh: a concurrent Bots-changed event triggers Refresh() while
+            // the user is typing; the uncommitted text must survive (not be wiped).
+            groupInput!.Text = "项目A";
+            groupInput.Focus();
+            right.Refresh();
+            win.UpdateLayout();
+            Assert.Equal("项目A", groupInput.Text);
+
+            // Commit path: clicking a sibling Button (like the clear × or the back
+            // chevron) must first commit the typed text via LostFocus, then run the command.
+            var backButton = view.FindControl<Avalonia.Controls.Button>("SettingsBackButton");
+            Assert.NotNull(backButton);
+            backButton!.Focus();
+            win.UpdateLayout();
+            Assert.Equal("项目A", bots.Bots.Single(b => b.Id == bot.Id).Group);
+            Assert.Equal("项目A", right.BotGroup);
+            Assert.Equal("项目A", groupInput.Text);
+
+            // Typing into the working directory and losing focus persists, and the
+            // committed value stays visible afterwards.
+            wdInput.Text = "/tmp/gamecrew-ui-2";
+            wdInput.Focus();
+            groupInput.Focus();
+            win.UpdateLayout();
+            right.Refresh();
+            win.UpdateLayout();
+            Assert.Equal("/tmp/gamecrew-ui-2", bots.Bots.Single(b => b.Id == bot.Id).WorkingDirectory);
+            Assert.Equal("/tmp/gamecrew-ui-2", wdInput.Text);
+        }
+        finally
+        {
+            win.Close();
+        }
+    }
+
 }

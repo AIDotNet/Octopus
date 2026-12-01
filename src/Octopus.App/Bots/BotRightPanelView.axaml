@@ -270,7 +270,7 @@
         <Grid Grid.Row="2" IsVisible="{Binding IsHomeSettings}" RowDefinitions="Auto,*">
             <!-- Back header -->
             <Border BorderThickness="0,0,0,1" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" Padding="6,6,10,8">
-                <Button Classes="row" Padding="6,4" HorizontalAlignment="Left" Command="{Binding CloseSettingsCommand}">
+                <Button x:Name="SettingsBackButton" Classes="row" Padding="6,4" HorizontalAlignment="Left" Command="{Binding CloseSettingsCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                         <lucide:LucideIcon Kind="ChevronLeft" Size="15" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
                         <TextBlock Classes="body" Foreground="{arc:ArcDesignTokenResource TextSecondary}" Text="{Binding BotName}" VerticalAlignment="Center" />
@@ -345,34 +345,33 @@
                                 </Grid>
                                 <Border Classes="bot-settings-sep" />
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="12,7">
-                                    <lucide:LucideIcon Kind="Tags" Size="15" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
-                                    <StackPanel Grid.Column="1" Spacing="2">
-                                        <TextBlock Classes="body" Text="分组 / Group" />
-                                        <TextBox Text="{Binding BotGroup, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
-                                                 PlaceholderText="留空不分组 / Leave empty for no group"
-                                                 MinWidth="170" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2">
-                                        <arc:Button Classes="ex-icon" Variant="Ghost" Command="{Binding ClearBotGroupCommand}"
-                                                    arc:Tooltip.Tip="清除分组 / Clear group">
-                                            <lucide:LucideIcon Kind="X" Size="14" />
-                                        </arc:Button>
-                                    </StackPanel>
+                                    <lucide:LucideIcon Kind="Tags" Size="15" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Top" Margin="0,4,0,0" />
+                                    <arc:Input x:Name="BotGroupInput" Grid.Column="1" Size="Small"
+                                               Label="分组 / Group"
+                                               Placeholder="留空不分组 / Leave empty for no group"
+                                               Text="{Binding BotGroup, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                               MaxLength="48" />
+                                    <arc:Button Grid.Column="2" Classes="ex-icon" Variant="Ghost" VerticalAlignment="Bottom" Margin="0,0,0,6"
+                                                Command="{Binding ClearBotGroupCommand}"
+                                                arc:Tooltip.Tip="清除分组 / Clear group">
+                                        <lucide:LucideIcon Kind="X" Size="14" />
+                                    </arc:Button>
                                 </Grid>
                                 <Border Classes="bot-settings-sep" />
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="12,7">
-                                    <lucide:LucideIcon Kind="FolderOpen" Size="15" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
-                                    <StackPanel Grid.Column="1" Spacing="2">
-                                        <TextBlock Classes="body" Text="工作目录 / Working directory" />
-                                        <TextBox Text="{Binding BotWorkingDirectory, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
-                                                 PlaceholderText="留空使用 Bot 主目录 / Leave empty for Bot home"
-                                                 MinWidth="170" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2">
-                                        <arc:Button Classes="ex-icon" Variant="Ghost" Command="{Binding ChooseBotWorkingDirectoryCommand}">
+                                    <lucide:LucideIcon Kind="FolderOpen" Size="15" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Top" Margin="0,4,0,0" />
+                                    <arc:Input x:Name="BotWorkingDirectoryInput" Grid.Column="1" Size="Small"
+                                               Label="工作目录 / Working directory"
+                                               Placeholder="留空使用 Bot 主目录 / Leave empty for Bot home"
+                                               Text="{Binding BotWorkingDirectory, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                               MaxLength="512" />
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Bottom" Margin="0,0,0,6">
+                                        <arc:Button Classes="ex-icon" Variant="Ghost" Command="{Binding ChooseBotWorkingDirectoryCommand}"
+                                                    arc:Tooltip.Tip="选择目录 / Choose folder">
                                             <lucide:LucideIcon Kind="FolderOpen" Size="14" />
                                         </arc:Button>
-                                        <arc:Button Classes="ex-icon" Variant="Ghost" Command="{Binding ClearBotWorkingDirectoryCommand}">
+                                        <arc:Button Classes="ex-icon" Variant="Ghost" Command="{Binding ClearBotWorkingDirectoryCommand}"
+                                                    arc:Tooltip.Tip="清除目录 / Clear directory">
                                             <lucide:LucideIcon Kind="X" Size="14" />
                                         </arc:Button>
                                     </StackPanel>
