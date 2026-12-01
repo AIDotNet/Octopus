@@ -78,6 +78,13 @@ public sealed record SessionExportDocument(
     IReadOnlyList<SessionExportTurn> Turns,
     int SchemaVersion = 1);
 
+[JsonSourceGenerationOptions(
+    WriteIndented = true,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(SessionExportDocument))]
+internal sealed partial class SessionExportJsonContext : JsonSerializerContext;
+
 /// <summary>
 /// Exports live <see cref="AgentTimelineItem"/> conversations and saved <see cref="SessionTranscript"/> records
 /// to Markdown, structured JSON, or self-contained HTML with default secret redaction and home-directory masking.
@@ -85,14 +92,6 @@ public sealed record SessionExportDocument(
 public static partial class SessionTranscriptExporter
 {
     private const int SummaryOutputMaxChars = 600;
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
-    };
 
     /// <summary>Builds a <see cref="SessionExportDocument"/> from a live Agent GUI timeline.</summary>
     public static SessionExportDocument FromTimeline(
@@ -416,7 +415,7 @@ public static partial class SessionTranscriptExporter
     }
 
     private static string ExportJson(SessionExportDocument document) =>
-        JsonSerializer.Serialize(document, JsonOptions);
+        JsonSerializer.Serialize(document, SessionExportJsonContext.Default.SessionExportDocument);
 
     private static string ExportMarkdown(SessionExportDocument doc, SessionExportOptions options)
     {
