@@ -263,13 +263,28 @@ public sealed partial class BotTreeNodeViewModel : ObservableObject
 }
 
 /// <summary>A section of the Bot list: ungrouped bots, or all bots sharing one group label. Sectionless layout is preserved when no bot has a group.</summary>
-public sealed class BotListSectionViewModel(string? group, IReadOnlyList<BotTreeNodeViewModel> bots)
+public sealed partial class BotListSectionViewModel : ObservableObject
 {
-    public string? Group { get; } = group;
+    private readonly Action<BotListSectionViewModel>? _toggle;
+
+    public BotListSectionViewModel(string? group, IReadOnlyList<BotTreeNodeViewModel> bots, bool isExpanded, Action<BotListSectionViewModel>? toggle = null)
+    {
+        Group = group;
+        Bots = new ObservableCollection<BotTreeNodeViewModel>(bots);
+        IsExpanded = isExpanded;
+        _toggle = toggle;
+    }
+
+    public string? Group { get; }
     public string Header => Group ?? "";
     public bool ShowHeader => Group is not null;
-    public string CountText => bots.Count.ToString();
-    public ObservableCollection<BotTreeNodeViewModel> Bots { get; } = new(bots);
+    public string CountText => Bots.Count.ToString();
+    public ObservableCollection<BotTreeNodeViewModel> Bots { get; }
+
+    [ObservableProperty] public partial bool IsExpanded { get; set; }
+
+    [RelayCommand]
+    private void Toggle() => _toggle?.Invoke(this);
 }
 
 /// <summary>
@@ -409,6 +424,8 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
 
     public ObservableCollection<BotGroupTreeNodeViewModel> GroupNodes { get; } = [];
     public ObservableCollection<BotListSectionViewModel> BotSections { get; } = [];
+    /// <summary>Collapse state per group label, kept across rebuilds (chat/status updates rebuild the tree constantly).</summary>
+    private readonly Dictionary<string, bool> _sectionExpanded = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>All bot nodes flattened across sections, in display order.</summary>
     public IReadOnlyList<BotTreeNodeViewModel> BotNodes => [.. BotSections.SelectMany(s => s.Bots)];
     public ObservableCollection<BotQuickTemplateViewModel> StarterTemplates { get; } = [];
@@ -760,21 +777,56 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         }
 
         // Ungrouped bots stay on top (matching the flat list when no bot has a group);
-        // grouped bots follow under one section header per group label, in first-encounter order.
+        // grouped bots follow under one collapsible header per group label, in first-encounter order.
+        // Search forces sections open so matches stay visible; otherwise the remembered state applies.
+        var searching = query.Length > 0;
         var ungrouped = nodes.Where(n => n.Group is null).ToList();
         var grouped = nodes.Where(n => n.Group is not null).ToList();
         if (grouped.Count == 0)
         {
-            BotSections.Add(new BotListSectionViewModel(null, nodes));
+            BotSections.Add(new BotListSectionViewModel(null, nodes, isExpanded: true));
             return;
         }
         if (ungrouped.Count > 0)
         {
-            BotSections.Add(new BotListSectionViewModel(null, ungrouped));
+            BotSections.Add(new BotListSectionViewModel(null, ungrouped, isExpanded: true));
         }
         foreach (var section in grouped.GroupBy(n => n.Group!, StringComparer.OrdinalIgnoreCase))
         {
-            BotSections.Add(new BotListSectionViewModel(section.Key, section.ToList()));
+            var isExpanded = searching
+                || !_sectionExpanded.TryGetValue(section.Key, out var remembered)
+                || remembered;
+            BotSections.Add(new BotListSectionViewModel(section.Key, section.ToList(), isExpanded, OnToggleSection));
+        }
+    }
+
+    private void OnToggleSection(BotListSectionViewModel section)
+    {
+        if (section.Group is null) return;
+        var next = !section.IsExpanded;
+        section.IsExpanded = next;
+        _sectionExpanded[section.Group] = next;
+    }
+
+    [RelayCommand]
+    public async Task NewCategoryAsync()
+    {
+        if (_bots.Bots.Count == 0)
+        {
+            await _dialogs.ConfirmAsync(
+                AppLangResources.Get(AppLangResourceKind.BotGroupNoBotsTitle),
+                AppLangResources.Get(AppLangResourceKind.BotGroupNoBotsBody),
+                AppLangResources.Get(AppLangResourceKind.UpdateClose));
+            return;
+        }
+        var result = await _dialogs.AskNewBotCategoryAsync(_bots.Bots);
+        if (result is null)
+        {
+            return;
+        }
+        foreach (var botId in result.BotIds)
+        {
+            _bots.UpdateBotSettings(botId, b => b.Group = result.Name);
         }
     }
 

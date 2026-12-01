@@ -924,6 +924,63 @@ public sealed class DialogService(
     public Task<Octopus.App.Bots.Groups.BotGroupDialogResult?> AskNewBotGroupAsync(IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots) =>
         ShowBotGroupDialogAsync(existingGroup: null, bots);
 
+    public Task<Octopus.App.Bots.BotCategoryDialogResult?> AskNewBotCategoryAsync(IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots) =>
+        OnUiAsync(async () =>
+        {
+            if (windows.Window is null)
+            {
+                return null;
+            }
+            var catalog = Composition.AppHost.Get<Octopus.Agents.IAgentCatalog>();
+            var model = new Octopus.App.Bots.BotCategoryDialogViewModel(bots, catalog, icons);
+            var view = new Octopus.App.Bots.BotCategoryDialogView(model);
+
+            var cancelButton = new TKCode.Arc.Button
+            {
+                Content = AppLangResources.Get(AppLangResourceKind.Cancel),
+                Variant = ButtonVariant.Secondary,
+                Size = ControlSize.Small,
+            };
+            var confirmButton = new TKCode.Arc.Button
+            {
+                Content = "创建分组 / Create",
+                Variant = ButtonVariant.Primary,
+                Size = ControlSize.Small,
+                IsEnabled = model.CanConfirm,
+            };
+            var actions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Spacing = 8,
+            };
+            actions.Children.Add(cancelButton);
+            actions.Children.Add(confirmButton);
+
+            var dialog = new Dialog
+            {
+                Size = ControlSize.Medium,
+                Title = "新建分组 / New bot group",
+                Description = "把选中的 Bot 归入同一个分组，便于按项目组织与区分同名 Bot。/ Put the selected bots into one label to organize them per project.",
+                Content = view,
+                Actions = actions,
+            };
+            dialog.Resources[DialogSurfaceTokens.Key(DialogSurfaceTokenKind.PanelWidthMD)] = 500.0;
+
+            model.ValidationChanged += (_, _) => Dispatcher.UIThread.Post(() => confirmButton.IsEnabled = model.CanConfirm);
+            cancelButton.Click += (_, _) => dialog.Close(false);
+            confirmButton.Click += (_, _) =>
+            {
+                if (model.CanConfirm)
+                {
+                    dialog.Close(true);
+                }
+            };
+
+            var result = await dialog.ShowAsync(windows.Window);
+            return result is true ? model.BuildResult() : null;
+        });
+
     public Task<Octopus.App.Bots.Groups.BotGroupDialogResult?> AskEditBotGroupAsync(
         Octopus.Core.Bots.BotGroupDefinition group,
         IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots) =>

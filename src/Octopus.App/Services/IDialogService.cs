@@ -114,6 +114,10 @@ public interface IDialogService
         IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots) =>
         Task.FromResult<Octopus.App.Bots.Groups.BotGroupDialogResult?>(null);
 
+    /// <summary>Shows the "New bot group label" dialog; returns the category name and member bot ids, or null when dismissed.</summary>
+    Task<Octopus.App.Bots.BotCategoryDialogResult?> AskNewBotCategoryAsync(IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots) =>
+        Task.FromResult<Octopus.App.Bots.BotCategoryDialogResult?>(null);
+
     /// <summary>Asks whether closing the main window should minimize to the system tray or quit Octopus.</summary>
     Task<CloseWindowPromptResult> AskCloseWindowActionAsync() =>
         Task.FromResult(new CloseWindowPromptResult(CloseWindowDecision.Quit, false));

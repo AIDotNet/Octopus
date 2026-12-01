@@ -350,6 +350,7 @@
                                                Label="分组 / Group"
                                                Placeholder="留空不分组 / Leave empty for no group"
                                                Text="{Binding BotGroup, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                               KeyDown="OnSettingsInputKeyDown"
                                                MaxLength="48" />
                                     <arc:Button Grid.Column="2" Classes="ex-icon" Variant="Ghost" VerticalAlignment="Bottom" Margin="0,0,0,6"
                                                 Command="{Binding ClearBotGroupCommand}"
@@ -364,6 +365,7 @@
                                                Label="工作目录 / Working directory"
                                                Placeholder="留空使用 Bot 主目录 / Leave empty for Bot home"
                                                Text="{Binding BotWorkingDirectory, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                               KeyDown="OnSettingsInputKeyDown"
                                                MaxLength="512" />
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Bottom" Margin="0,0,0,6">
                                         <arc:Button Classes="ex-icon" Variant="Ghost" Command="{Binding ChooseBotWorkingDirectoryCommand}"

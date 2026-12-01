@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media;
 using Avalonia.VisualTree;
@@ -1228,6 +1229,104 @@ public sealed class BotsTests
         {
             win.Close();
         }
+    }
+
+
+    [AvaloniaFact]
+    public void BotSettingsPage_EnterKeyCommitsImmediately()
+    {
+        var bots = AppHost.Get<IBotService>();
+        var right = AppHost.Get<BotRightPanelViewModel>();
+        var bot = bots.CreateBot(new NewBotRequest("回车验证", "claude", "#2f9e63", "blank", null));
+        right.TabKey = "home";
+        right.IsSettingsOpen = true;
+        right.Refresh();
+
+        var view = new BotRightPanelView { DataContext = right };
+        var win = new Window { Width = 310, Height = 640, Content = view };
+        win.Show();
+        try
+        {
+            win.UpdateLayout();
+            var groupInput = view.FindControl<TKCode.Arc.Input>("BotGroupInput")!;
+            groupInput.Focus();
+            groupInput.Text = "回车分组";
+
+            // Enter alone (no click anywhere) must persist the typed value.
+            groupInput.RaiseEvent(new KeyEventArgs
+            {
+                RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent,
+                Key = Key.Enter,
+            });
+            win.UpdateLayout();
+
+            Assert.Equal("回车分组", bots.Bots.Single(b => b.Id == bot.Id).Group);
+            Assert.Equal("回车分组", right.BotGroup);
+        }
+        finally
+        {
+            win.Close();
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task BotPanel_NewCategoryCommand_AssignsGroupToSelectedBots()
+    {
+        var bots = AppHost.Get<IBotService>();
+        var panel = AppHost.Get<BotPanelViewModel>();
+        var dialogs = AppHost.Get<FakeDialogService>();
+
+        var a = bots.CreateBot(new NewBotRequest("策划甲", "claude", "#2f9e63", "blank", null));
+        var b = bots.CreateBot(new NewBotRequest("策划乙", "claude", "#3b82d6", "blank", null));
+        var c = bots.CreateBot(new NewBotRequest("程序", "claude", "#5b5bd6", "blank", null, Group: "已有组"));
+
+        dialogs.NextBotCategory = new BotCategoryDialogResult("新分组", [a.Id, b.Id]);
+        await panel.NewCategoryCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, dialogs.NewBotCategoryAsked);
+        Assert.Equal("新分组", bots.Bots.Single(x => x.Id == a.Id).Group);
+        Assert.Equal("新分组", bots.Bots.Single(x => x.Id == b.Id).Group);
+        Assert.Equal("已有组", bots.Bots.Single(x => x.Id == c.Id).Group);
+
+        var section = panel.BotSections.Single(s => s.Header == "新分组");
+        Assert.Equal(2, section.Bots.Count);
+        Assert.True(section.IsExpanded);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void BotPanel_SectionsCollapseAndRememberStateAcrossRebuilds()
+    {
+        var bots = AppHost.Get<IBotService>();
+        var panel = AppHost.Get<BotPanelViewModel>();
+
+        var a = bots.CreateBot(new NewBotRequest("甲", "claude", "#2f9e63", "blank", null, Group: "组一"));
+        var b = bots.CreateBot(new NewBotRequest("乙", "claude", "#3b82d6", "blank", null, Group: "组二"));
+        var loose = bots.CreateBot(new NewBotRequest("散", "claude", "#5b5bd6", "blank", null));
+
+        var sectionOne = panel.BotSections.Single(s => s.Header == "组一");
+        Assert.True(sectionOne.IsExpanded);
+
+        // Collapse via the header command.
+        sectionOne.ToggleCommand.Execute(null);
+        Assert.False(sectionOne.IsExpanded);
+
+        // An unrelated bot change rebuilds the tree; collapse state must survive.
+        bots.SetBotPaused(loose.Id, true);
+        var rebuiltOne = panel.BotSections.Single(s => s.Header == "组一");
+        Assert.False(rebuiltOne.IsExpanded);
+        var rebuiltTwo = panel.BotSections.Single(s => s.Header == "组二");
+        Assert.True(rebuiltTwo.IsExpanded);
+        Assert.Single(panel.BotSections[0].Bots);
+
+        // Search forces collapsed sections open so matches stay visible.
+        panel.SearchQuery = "甲";
+        Assert.True(panel.BotSections.Single(s => s.Header == "组一").IsExpanded);
+        panel.SearchQuery = "";
+        Assert.False(panel.BotSections.Single(s => s.Header == "组一").IsExpanded);
+
+        // Collapsed section still contributes its bot to the flat accessor.
+        Assert.Equal(3, panel.BotNodes.Count);
+        Assert.Contains(panel.BotNodes, n => n.BotId == a.Id);
     }
 
 }
