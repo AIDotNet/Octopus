@@ -447,7 +447,11 @@ public sealed class ItemLaunchService(
                     conditionalExpectedExecutable,
                     detachedUnsetVariables,
                     cwd,
-                    current.Terminal.Shell);
+                    current.Terminal.Shell) with
+                {
+                    AccountId = resolvedAccountId,
+                    BackendRef = resolvedBackendRef,
+                };
                 return new TerminalLaunch(conditionalSpec, CombineLeases(useLease ? collab.Lease : null, pluginMcpAttachment?.Lease));
             }
 
