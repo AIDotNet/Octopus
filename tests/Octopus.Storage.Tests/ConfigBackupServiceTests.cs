@@ -1,5 +1,7 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Core.Mcp;
@@ -763,6 +765,78 @@ public sealed class ConfigBackupServiceTests : IDisposable
         Assert.Equal(originalSettingsJson, await File.ReadAllTextAsync(Path.Combine(_targetPaths.DataDirectory, "settings.json"), ct));
         Assert.Equal(originalProjectsJson, await File.ReadAllTextAsync(Path.Combine(_targetPaths.DataDirectory, "projects.json"), ct));
     }
+
+    [Fact]
+    public async Task Cancelling_restore_at_the_project_write_preserves_the_original_configuration()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var settings = new JsonSettingsStore(_targetPaths, new MemorySecretStore());
+        var projects = new JsonProjectStore(_targetPaths);
+        var service = CreateRestoreService(settings, projects);
+        settings.Update(s => s.Appearance.Theme = "dark");
+        var backupPath = Path.Combine(_root, "before-changes.zip");
+        var export = await service.ExportBackupAsync(backupPath, ct);
+        Assert.True(export.Success, export.Error);
+
+        settings.Update(s => s.Appearance.Theme = "light");
+        settings.Flush();
+        await projects.SaveAsync(new ProjectsDocument { Projects = [new Project { Id = "local", Name = "Local" }] }, ct);
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        settings.Changed += (_, _) => cancel.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.RestoreBackupAsync(backupPath, BackupRestoreMode.Overwrite, cancel.Token));
+
+        Assert.Equal("light", settings.Current.Appearance.Theme);
+        using var reloaded = new JsonSettingsStore(_targetPaths, new MemorySecretStore());
+        reloaded.Load();
+        Assert.Equal("light", reloaded.Current.Appearance.Theme);
+        Assert.Equal("local", Assert.Single((await projects.LoadAsync(ct)).Projects).Id);
+    }
+
+    [Fact]
+    public async Task Incomplete_v1_backup_is_rejected_during_inspection_and_restore()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var settings = new InMemorySettingsStore();
+        var projects = new JsonProjectStore(_targetPaths);
+        var service = CreateRestoreService(settings, projects);
+        var archivePath = Path.Combine(_root, "partial.zip");
+        var export = await service.ExportBackupAsync(archivePath, ct);
+        Assert.True(export.Success, export.Error);
+        var manifest = Assert.IsType<BackupManifest>(export.Manifest);
+        const string missingSection = "payload/projects.json";
+        Assert.True(manifest.Entries.Remove(missingSection));
+        var manifestBytes = JsonSerializer.SerializeToUtf8Bytes(manifest, OctopusJsonContext.FileTypeInfo<BackupManifest>());
+        using (var archive = ZipFile.Open(archivePath, ZipArchiveMode.Update))
+        {
+            archive.GetEntry(missingSection)!.Delete();
+            ReplaceEntry("manifest.json", manifestBytes);
+            ReplaceEntry("manifest.sha256", Encoding.UTF8.GetBytes(Convert.ToHexStringLower(SHA256.HashData(manifestBytes))));
+
+            void ReplaceEntry(string name, byte[] bytes)
+            {
+                archive.GetEntry(name)!.Delete();
+                using var stream = archive.CreateEntry(name).Open();
+                stream.Write(bytes);
+            }
+        }
+
+        await projects.SaveAsync(new ProjectsDocument { Projects = [new Project { Id = "local", Name = "Local" }] }, ct);
+        settings.Update(s => s.Appearance.Theme = "light");
+        var inspection = await service.InspectBackupAsync(archivePath, ct);
+        var result = await service.RestoreBackupAsync(archivePath, BackupRestoreMode.Overwrite, ct);
+
+        Assert.Equal("local", Assert.Single((await projects.LoadAsync(ct)).Projects).Id);
+        Assert.Equal("light", settings.Current.Appearance.Theme);
+        Assert.False(inspection.IsValid);
+        Assert.Contains(missingSection, inspection.ValidationError, StringComparison.Ordinal);
+        Assert.False(result.Success);
+    }
+
+    private ConfigBackupService CreateRestoreService(ISettingsStore settings, IProjectStore projects) =>
+        new(_targetPaths, projects, settings, new InMemoryProviderStore(), new InMemoryAccountStore(),
+            new InMemoryBotStore(), new InMemoryBotGroupStore(), new InMemorySandboxStore());
 
     private static ConfigBackupService CreateService(
         IAppPaths paths,
