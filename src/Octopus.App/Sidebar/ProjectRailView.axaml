@@ -220,7 +220,8 @@
             <Border Width="24" Height="1" Background="{arc:ArcDesignTokenResource Border}" HorizontalAlignment="Center" />
         </StackPanel>
 
-        <arc:ScrollArea Grid.Row="1" OverlayScrollbarMode="Auto" FadeLength="0">
+        <!-- Scrollbar hidden on purpose: wheel / trackpad scrolling still works. -->
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden">
             <Panel x:Name="RailEntriesHost">
                 <!-- Gliding left-edge selection pill that smoothly springs to whichever project (or closed group) is active. -->
                 <Border x:Name="ActiveProjectPill"
@@ -257,7 +258,7 @@
                     </arc:Button>
                 </StackPanel>
             </Panel>
-        </arc:ScrollArea>
+        </ScrollViewer>
         <!-- Bottom utility dock (Scheme D): "..." hover drawer (hidden projects + Plugin Marketplace) + pinned Marketplace + Settings -->
         <StackPanel Grid.Row="2" ZIndex="20" HorizontalAlignment="Center" Spacing="4"
                     Margin="0,4,0,8" ClipToBounds="False">
