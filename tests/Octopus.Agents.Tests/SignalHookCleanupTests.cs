@@ -148,6 +148,40 @@ public sealed class SignalHookCleanupTests : IDisposable
         Assert.False(Directory.Exists(bridge.Directory));
     }
 
+    private string CopilotHooksPath => Path.Combine(_home, ".copilot", "hooks", SignalAttachContent.CopilotHooksFileName);
+
+    [Fact]
+    public void Copilot_removes_only_its_own_hooks_file()
+    {
+        var planner = new SignalAttachPlanner(new TestPaths(Path.Combine(_dir.Path, "app")));
+        var attachment = planner.Plan(new SignalAttachRequest(
+            Builtins.Get("copilot"),
+            "item-1",
+            "/opt/octopus/octopus-signal",
+            new SignalEndpoint("/tmp/octo/hub.sock", "tok"),
+            "1.0.117",
+            new Dictionary<string, string> { ["HOME"] = _home, ["USERPROFILE"] = _home },
+            _dir.Path));
+        Assert.False(attachment.IsEmpty);
+        var users = Path.Combine(_home, ".copilot", "hooks", "lint.json");
+        File.WriteAllText(users, "{}");
+
+        Assert.True(SignalHookCleanup.CleanAll(_home, null, null, throttleDirectory: _throttleDir).CopilotHooksRemoved);
+
+        Assert.False(File.Exists(CopilotHooksPath));
+        Assert.True(File.Exists(users));
+    }
+
+    [Fact]
+    public void Copilot_leaves_a_hooks_file_that_is_not_ours_alone()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(CopilotHooksPath)!);
+        File.WriteAllText(CopilotHooksPath, """{"version":1,"hooks":{}}""");
+
+        Assert.False(SignalHookCleanup.CleanAll(_home, null, null, throttleDirectory: _throttleDir).CopilotHooksRemoved);
+        Assert.True(File.Exists(CopilotHooksPath));
+    }
+
     [Fact]
     public void CleanAll_removes_generated_signal_caches_and_hooks_together()
     {

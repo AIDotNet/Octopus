@@ -79,13 +79,18 @@ public sealed class SignalAttachPlanner : ISignalAttachPlanner
         return new SignalAttachment(arguments, environment);
     }
 
-    /// <summary>Writes <paramref name="content"/> unless the file already holds exactly that; null when it cannot.</summary>
-    private string? EnsureFile(string relativePath, string content)
+    /// <summary>Writes <paramref name="content"/> under the attach directory unless the file already holds exactly that.</summary>
+    private string? EnsureFile(string relativePath, string content) =>
+        EnsureFileAt(Path.Combine(AttachDirectory(), relativePath), content);
+
+    /// <summary>
+    /// Writes <paramref name="path"/> unless the file already holds exactly <paramref name="content"/>; null when it
+    /// cannot. For a file the agent reads from a directory of its own, outside Octopus' cache.
+    /// </summary>
+    private string? EnsureFileAt(string path, string content)
     {
         try
         {
-            var root = AttachDirectory();
-            var path = Path.Combine(root, relativePath);
             if (File.Exists(path) && File.ReadAllText(path) == content)
             {
                 return path;
@@ -252,7 +257,12 @@ public sealed class SignalAttachPlanner : ISignalAttachPlanner
                 _ => null,
             },
             "{signalNotify}" => Notify(),
-            "{signalHooks}" => Dialect == "agy" ? AgyHooks() : null,
+            "{signalHooks}" => Dialect switch
+            {
+                "agy" => AgyHooks(),
+                "copilot" => CopilotHooksFile(),
+                _ => null,
+            },
             _ => null,
         };
 
@@ -403,6 +413,33 @@ public sealed class SignalAttachPlanner : ISignalAttachPlanner
             {
                 return null;
             }
+        }
+
+        /// <summary>
+        /// Copilot CLI runs the hooks of every <c>*.json</c> in <c>$COPILOT_HOME/hooks</c>, whether or not the folder is
+        /// trusted, and has no argument that loads a hook file for one session: its <c>--plugin-dir</c> plugins' hooks
+        /// are skipped until the folder is trusted. Octopus keeps one file of its own beside the user's; its commands
+        /// run the forwarder the session's <c>OCTOPUS_SIGNAL_FORWARDER</c> points at and do nothing in a session that is
+        /// not Octopus'. The file's path is returned so the launch can carry it, like agy's; the user's files are
+        /// neither read nor changed.
+        /// </summary>
+        private string? CopilotHooksFile()
+        {
+            var hooks = new List<SignalAttachContent.CopilotHook>();
+            foreach (var (name, channel) in _signals.Channels.OrderBy(c => c.Key, StringComparer.Ordinal))
+            {
+                if (channel.Via == SignalVia.Hook && !string.IsNullOrEmpty(channel.Event))
+                {
+                    hooks.Add(new SignalAttachContent.CopilotHook(channel.Event, name));
+                }
+            }
+            var directory = AccountDirectory;
+            if (hooks.Count == 0 || directory.Length == 0)
+            {
+                return null;
+            }
+            var content = SignalAttachContent.CopilotHooks(_definition.Id, hooks, HookTimeoutSeconds);
+            return planner.EnsureFileAt(Path.Combine(directory, "hooks", SignalAttachContent.CopilotHooksFileName), content);
         }
 
         private string? GrokOverlay()

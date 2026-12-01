@@ -10,14 +10,16 @@ public sealed record HookCleanupResult(
     int ClaudeStatusLinesRestored,
     bool SignalAttachCacheRemoved,
     bool SignalHubCacheRemoved,
-    bool SignalThrottleRemoved)
+    bool SignalThrottleRemoved,
+    bool CopilotHooksRemoved = false)
 {
     public bool AnyCleaned =>
         AgyHooksRemoved
         || ClaudeStatusLinesRestored > 0
         || SignalAttachCacheRemoved
         || SignalHubCacheRemoved
-        || SignalThrottleRemoved;
+        || SignalThrottleRemoved
+        || CopilotHooksRemoved;
 }
 
 /// <summary>
@@ -33,9 +35,12 @@ public static class SignalHookCleanup
         string? cacheDirectory,
         string? claudeConfigDir = null,
         string? throttleDirectory = null,
-        IEnumerable<string>? additionalDataDirectories = null)
+        IEnumerable<string>? additionalDataDirectories = null,
+        string? copilotHome = null)
     {
         var agyRemoved = !string.IsNullOrWhiteSpace(home) && RemoveAgyHooks(home);
+        var copilotRemoved = RemoveCopilotHooks(
+            string.IsNullOrWhiteSpace(copilotHome) && !string.IsNullOrWhiteSpace(home) ? Path.Combine(home, ".copilot") : copilotHome ?? "");
         var claudeRestored = RestoreClaudeStatusLines(home, dataDirectory, claudeConfigDir);
         if (additionalDataDirectories is not null)
         {
@@ -54,7 +59,7 @@ public static class SignalHookCleanup
             string.IsNullOrWhiteSpace(cacheDirectory) ? null : Path.Combine(cacheDirectory, SignalHub.RootDirectoryName));
         var throttleRemoved = DeleteDirectoryIfExists(throttleDirectory ?? DefaultThrottleDirectory());
 
-        return new HookCleanupResult(agyRemoved, claudeRestored, attachRemoved, hubRemoved, throttleRemoved);
+        return new HookCleanupResult(agyRemoved, claudeRestored, attachRemoved, hubRemoved, throttleRemoved, copilotRemoved);
     }
 
     /// <summary>
@@ -89,6 +94,32 @@ public static class SignalHookCleanup
                 default:
                     return false;
             }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Removes the hooks file Octopus keeps in Copilot CLI's personal hooks directory (<c>~/.copilot/hooks</c>), and
+    /// only when it is ours: one that names the forwarder variable. Every other file there is the user's.
+    /// </summary>
+    public static bool RemoveCopilotHooks(string copilotHome)
+    {
+        if (string.IsNullOrWhiteSpace(copilotHome))
+        {
+            return false;
+        }
+        var path = Path.Combine(copilotHome, "hooks", SignalAttachContent.CopilotHooksFileName);
+        try
+        {
+            if (!File.Exists(path) || !File.ReadAllText(path).Contains(SignalAttachContent.ForwarderVariable, StringComparison.Ordinal))
+            {
+                return false;
+            }
+            File.Delete(path);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
