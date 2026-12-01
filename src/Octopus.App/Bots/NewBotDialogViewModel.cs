@@ -78,7 +78,8 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         IPickerService? pickers = null,
         IProjectIconStore? icons = null,
         IModelDiscovery? modelDiscovery = null,
-        IModelProviderService? providers = null)
+        IModelProviderService? providers = null,
+        IReadOnlyList<string>? existingGroups = null)
     {
         _catalog = catalog;
         _scanner = scanner;
@@ -115,6 +116,19 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
                 : HostOptions[0].Value?.ToString() ?? "local";
 
         RebuildAgentOptions();
+        var groupOptions = new List<SelectOption>
+        {
+            new("", AppLangResources.Get(AppLangResourceKind.BotSettingsGroupNoGroup)),
+        };
+        foreach (var group in (existingGroups ?? [])
+            .Where(g => !string.IsNullOrWhiteSpace(g))
+            .Select(g => g.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(g => g, StringComparer.OrdinalIgnoreCase))
+        {
+            groupOptions.Add(new SelectOption(group, group));
+        }
+        GroupOptions = groupOptions;
         _initialized = true;
 
         foreach (var tpl in BotCatalog.Templates)
@@ -165,7 +179,9 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
     [ObservableProperty] public partial string SelectedAgentId { get; set; } = "";
     [ObservableProperty] public partial string SelectedModelId { get; set; } = "";
     [ObservableProperty] public partial string Soul { get; set; } = "";
-    [ObservableProperty] public partial string Group { get; set; } = "";
+    /// <summary>Selected group label; empty means no group. Groups are created from the Bot panel, never typed here.</summary>
+    [ObservableProperty] public partial string SelectedGroupId { get; set; } = "";
+    public IReadOnlyList<SelectOption> GroupOptions { get; } = [];
 
     partial void OnSelectedHostKeyChanged(string value)
     {
@@ -586,7 +602,7 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         SelectedHostKey,
         HasAvatarImage ? SelectedImage : null,
         HasModelOptions && !string.IsNullOrWhiteSpace(SelectedModelId) ? SelectedModelId.Trim() : null,
-        Group: string.IsNullOrWhiteSpace(Group) ? null : Group.Trim());
+        Group: string.IsNullOrWhiteSpace(SelectedGroupId) ? null : SelectedGroupId.Trim());
 
     [RelayCommand]
     private async Task PickImageAsync()

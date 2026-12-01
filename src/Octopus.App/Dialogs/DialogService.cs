@@ -752,7 +752,7 @@ public sealed class DialogService(
                 hostOptions.Add(new SelectOption("ssh:" + ssh.Alias, ssh.Alias));
             }
             var initialHost = projects?.ActiveDeviceKey ?? "local";
-            using var model = new Octopus.App.Bots.NewBotDialogViewModel(catalog, scanner, settings, initialTemplateId, hostOptions, initialHost, remoteRuntime, pickers, icons, discovery);
+            using var model = new Octopus.App.Bots.NewBotDialogViewModel(catalog, scanner, settings, initialTemplateId, hostOptions, initialHost, remoteRuntime, pickers, icons, discovery, existingGroups: ExistingBotGroups());
             var view = new Octopus.App.Bots.NewBotDialogView(model);
             var dialog = new Dialog
             {
@@ -772,6 +772,17 @@ public sealed class DialogService(
             model.DiscardUnusedImages(request?.Image);
             return request;
         });
+
+    private static IReadOnlyList<string> ExistingBotGroups()
+    {
+        var bots = Composition.AppHost.Get<Octopus.App.Bots.IBotService>();
+        return [.. bots.Bots
+            .Select(b => b.Group)
+            .OfType<string>()
+            .Select(g => g.Trim())
+            .Where(g => g.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
 
     public Task ShowConnectorCatalogAsync(Octopus.Core.Bots.BotDefinition bot, Octopus.App.Bots.IBotService bots) =>
         OnUiAsync(async () =>
@@ -943,7 +954,7 @@ public sealed class DialogService(
             };
             var confirmButton = new TKCode.Arc.Button
             {
-                Content = "创建分组 / Create",
+                Content = AppLangResources.Get(AppLangResourceKind.BotCategoryDialogCreate),
                 Variant = ButtonVariant.Primary,
                 Size = ControlSize.Small,
                 IsEnabled = model.CanConfirm,
@@ -960,8 +971,8 @@ public sealed class DialogService(
             var dialog = new Dialog
             {
                 Size = ControlSize.Medium,
-                Title = "新建分组 / New bot group",
-                Description = "把选中的 Bot 归入同一个分组，便于按项目组织与区分同名 Bot。/ Put the selected bots into one label to organize them per project.",
+                Title = AppLangResources.Get(AppLangResourceKind.BotCategoryDialogCreateTitle),
+                Description = AppLangResources.Get(AppLangResourceKind.BotCategoryDialogCreateDescription),
                 Content = view,
                 Actions = actions,
             };

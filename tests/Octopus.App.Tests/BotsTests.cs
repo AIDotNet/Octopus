@@ -1145,20 +1145,26 @@ public sealed class BotsTests
         var bots = AppHost.Get<IBotService>();
         var right = AppHost.Get<BotRightPanelViewModel>();
 
+        var colleague = bots.CreateBot(new NewBotRequest("同事", "claude", "#3b82d6", "blank", null, Group: "项目A"));
         var bot = bots.CreateBot(new NewBotRequest("验收员", "claude", "#2f9e63", "blank", null,
             WorkingDirectory: "/tmp/gamecrew-verify"));
         right.Refresh();
 
         Assert.Equal("/tmp/gamecrew-verify", right.BotWorkingDirectory);
-        Assert.Equal("", right.BotGroup);
+        Assert.Equal("", right.SelectedBotGroup);
 
-        // Typing a group in the right panel persists on the bot.
-        right.BotGroup = "项目A";
+        // The dropdown derives options from groups bots already use, plus "no group".
+        Assert.Equal("", right.BotGroupOptions[0].Value?.ToString());
+        Assert.Contains(right.BotGroupOptions, o => string.Equals(o.Value?.ToString(), "项目A", StringComparison.Ordinal));
+
+        // Picking a group in the dropdown persists it on the bot.
+        right.SelectedBotGroup = "项目A";
         Assert.Equal("项目A", bots.Bots.Single(b => b.Id == bot.Id).Group);
 
-        // Clearing the field clears the persisted group.
-        right.BotGroup = "";
+        // Picking "no group" clears the persisted group.
+        right.SelectedBotGroup = "";
         Assert.Null(bots.Bots.Single(b => b.Id == bot.Id).Group);
+        Assert.Equal("项目A", bots.Bots.Single(b => b.Id == colleague.Id).Group);
 
         // Chat items created afterwards pick up the bot's working directory instead of the home path.
         var chat = bots.CreateChat(bot.Id);
@@ -1172,13 +1178,13 @@ public sealed class BotsTests
     }
 
     [AvaloniaFact]
-    public void BotSettingsPage_GroupAndWorkingDirectoryTextBoxes_DisplayAndCommit()
+    public void BotSettingsPage_GroupDropdownAndWorkingDirectoryInput_DisplayAndCommit()
     {
         var bots = AppHost.Get<IBotService>();
         var right = AppHost.Get<BotRightPanelViewModel>();
 
         var bot = bots.CreateBot(new NewBotRequest("设置验证", "claude", "#2f9e63", "blank", null,
-            WorkingDirectory: "/tmp/gamecrew-ui"));
+            WorkingDirectory: "/tmp/gamecrew-ui", Group: "已有组"));
         right.TabKey = "home";
         right.IsSettingsOpen = true;
         right.Refresh();
@@ -1190,37 +1196,21 @@ public sealed class BotsTests
         {
             win.UpdateLayout();
 
-            var groupInput = view.FindControl<TKCode.Arc.Input>("BotGroupInput")!;
+            var groupSelect = view.FindControl<Octopus.App.Common.SearchableSelect>("BotGroupSelect");
+            Assert.NotNull(groupSelect);
+            Assert.Equal("已有组", groupSelect!.SelectedValue?.ToString());
+
             var wdInput = view.FindControl<TKCode.Arc.Input>("BotWorkingDirectoryInput")!;
 
-            // Display path: a persisted working directory must show up in the TextBox.
+            // Display path: a persisted working directory must show up in the input.
             Assert.Equal("/tmp/gamecrew-ui", wdInput!.Text);
 
-            // Mid-edit refresh: a concurrent Bots-changed event triggers Refresh() while
-            // the user is typing; the uncommitted text must survive (not be wiped).
-            groupInput!.Text = "项目A";
-            groupInput.Focus();
-            right.Refresh();
-            win.UpdateLayout();
-            Assert.Equal("项目A", groupInput.Text);
-
-            // Commit path: clicking a sibling Button (like the clear × or the back
-            // chevron) must first commit the typed text via LostFocus, then run the command.
+            // Commit path: moving focus away (e.g. clicking the back chevron) persists the typed text.
+            wdInput.Text = "/tmp/gamecrew-ui-2";
             var backButton = view.FindControl<Avalonia.Controls.Button>("SettingsBackButton");
             Assert.NotNull(backButton);
-            backButton!.Focus();
-            win.UpdateLayout();
-            Assert.Equal("项目A", bots.Bots.Single(b => b.Id == bot.Id).Group);
-            Assert.Equal("项目A", right.BotGroup);
-            Assert.Equal("项目A", groupInput.Text);
-
-            // Typing into the working directory and losing focus persists, and the
-            // committed value stays visible afterwards.
-            wdInput.Text = "/tmp/gamecrew-ui-2";
             wdInput.Focus();
-            groupInput.Focus();
-            win.UpdateLayout();
-            right.Refresh();
+            backButton!.Focus();
             win.UpdateLayout();
             Assert.Equal("/tmp/gamecrew-ui-2", bots.Bots.Single(b => b.Id == bot.Id).WorkingDirectory);
             Assert.Equal("/tmp/gamecrew-ui-2", wdInput.Text);
@@ -1248,20 +1238,20 @@ public sealed class BotsTests
         try
         {
             win.UpdateLayout();
-            var groupInput = view.FindControl<TKCode.Arc.Input>("BotGroupInput")!;
-            groupInput.Focus();
-            groupInput.Text = "回车分组";
+            var wdInput = view.FindControl<TKCode.Arc.Input>("BotWorkingDirectoryInput")!;
+            wdInput.Focus();
+            wdInput.Text = "/tmp/enter-commit";
 
             // Enter alone (no click anywhere) must persist the typed value.
-            groupInput.RaiseEvent(new KeyEventArgs
+            wdInput.RaiseEvent(new KeyEventArgs
             {
                 RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent,
                 Key = Key.Enter,
             });
             win.UpdateLayout();
 
-            Assert.Equal("回车分组", bots.Bots.Single(b => b.Id == bot.Id).Group);
-            Assert.Equal("回车分组", right.BotGroup);
+            Assert.Equal("/tmp/enter-commit", bots.Bots.Single(b => b.Id == bot.Id).WorkingDirectory);
+            Assert.Equal("/tmp/enter-commit", right.BotWorkingDirectory);
         }
         finally
         {

@@ -43,8 +43,8 @@
     <StackPanel Spacing="14" HorizontalAlignment="Stretch">
         <!-- Category name -->
         <arc:Input x:Name="NameInput" Size="Small"
-                   Label="分组名称 / Group name"
-                   Placeholder="例如：项目A / e.g. Project A"
+                   Label="{l:AppLangResource BotCategoryDialogNameLabel}"
+                   Placeholder="{l:AppLangResource BotCategoryDialogNamePlaceholder}"
                    Text="{Binding Name, Mode=TwoWay}"
                    MaxLength="48" />
 
@@ -55,7 +55,7 @@
                 <TextBlock Grid.Column="1" FontSize="{arc:ArcDesignTokenResource TypeXS}"
                            Foreground="{arc:ArcDesignTokenResource Danger}"
                            IsVisible="{Binding HasValidationError}"
-                           Text="至少选择一个 Bot 并填写分组名 / Pick at least one bot and a name"
+                           Text="{l:AppLangResource BotCategoryDialogMembersRequired}"
                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
             </Grid>
             <Border Background="{arc:ArcDesignTokenResource Surface}"
@@ -128,7 +128,7 @@
         <StackPanel Orientation="Horizontal" Spacing="6">
             <lucide:LucideIcon Kind="Tags" Size="13" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
             <TextBlock Classes="hint" TextWrapping="Wrap"
-                       Text="同名 Bot 可放在不同分组下；分组成员列表在 Bot 面板中折叠展开。/ Same-name bots can live in different groups; sections collapse in the Bot panel."
+                       Text="{l:AppLangResource BotCategoryDialogHint}"
                        VerticalAlignment="Center" />
         </StackPanel>
     </StackPanel>

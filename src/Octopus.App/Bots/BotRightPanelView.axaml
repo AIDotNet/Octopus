@@ -344,36 +344,30 @@
                                                              SelectedValue="{Binding SelectedPermissionMode, Mode=TwoWay}" />
                                 </Grid>
                                 <Border Classes="bot-settings-sep" />
-                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="12,7">
-                                    <lucide:LucideIcon Kind="Tags" Size="15" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Top" Margin="0,4,0,0" />
-                                    <arc:Input x:Name="BotGroupInput" Grid.Column="1" Size="Small"
-                                               Label="分组 / Group"
-                                               Placeholder="留空不分组 / Leave empty for no group"
-                                               Text="{Binding BotGroup, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
-                                               KeyDown="OnSettingsInputKeyDown"
-                                               MaxLength="48" />
-                                    <arc:Button Grid.Column="2" Classes="ex-icon" Variant="Ghost" VerticalAlignment="Bottom" Margin="0,0,0,6"
-                                                Command="{Binding ClearBotGroupCommand}"
-                                                arc:Tooltip.Tip="清除分组 / Clear group">
-                                        <lucide:LucideIcon Kind="X" Size="14" />
-                                    </arc:Button>
+                                <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="10" Margin="12,6">
+                                    <lucide:LucideIcon Kind="Tags" Size="15" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Classes="body" Text="{l:AppLangResource BotSettingsGroupLabel}" VerticalAlignment="Center" />
+                                    <common:SearchableSelect x:Name="BotGroupSelect" Grid.Column="2" HorizontalAlignment="Stretch" MinWidth="104"
+                                                             EnableSearch="True" Alignment="End"
+                                                             ItemsSource="{Binding BotGroupOptions}"
+                                                             SelectedValue="{Binding SelectedBotGroup, Mode=TwoWay}" />
                                 </Grid>
                                 <Border Classes="bot-settings-sep" />
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="12,7">
                                     <lucide:LucideIcon Kind="FolderOpen" Size="15" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Top" Margin="0,4,0,0" />
                                     <arc:Input x:Name="BotWorkingDirectoryInput" Grid.Column="1" Size="Small"
-                                               Label="工作目录 / Working directory"
-                                               Placeholder="留空使用 Bot 主目录 / Leave empty for Bot home"
+                                               Label="{l:AppLangResource BotSettingsWorkingDirectoryLabel}"
+                                               Placeholder="{l:AppLangResource BotSettingsWorkingDirectoryPlaceholder}"
                                                Text="{Binding BotWorkingDirectory, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
                                                KeyDown="OnSettingsInputKeyDown"
                                                MaxLength="512" />
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Bottom" Margin="0,0,0,6">
                                         <arc:Button Classes="ex-icon" Variant="Ghost" Command="{Binding ChooseBotWorkingDirectoryCommand}"
-                                                    arc:Tooltip.Tip="选择目录 / Choose folder">
+                                                    arc:Tooltip.Tip="{l:AppLangResource BotSettingsWorkingDirectoryChoose}">
                                             <lucide:LucideIcon Kind="FolderOpen" Size="14" />
                                         </arc:Button>
                                         <arc:Button Classes="ex-icon" Variant="Ghost" Command="{Binding ClearBotWorkingDirectoryCommand}"
-                                                    arc:Tooltip.Tip="清除目录 / Clear directory">
+                                                    arc:Tooltip.Tip="{l:AppLangResource BotSettingsWorkingDirectoryClear}">
                                             <lucide:LucideIcon Kind="X" Size="14" />
                                         </arc:Button>
                                     </StackPanel>

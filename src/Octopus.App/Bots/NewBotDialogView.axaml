@@ -237,12 +237,11 @@
                 </ItemsControl>
             </StackPanel>
         </Grid>
-        <!-- Row 1b: Optional group label to organize bots per project; same-name bots can live in different groups -->
-        <arc:Input Size="Small"
-                   Label="分组 / Group (optional)"
-                   Placeholder="留空不分组 / Leave empty for no group"
-                   Text="{Binding Group, Mode=TwoWay}"
-                   MaxLength="48" />
+        <!-- Row 1b: Optional group dropdown (groups are created via the Bot panel's new-group dialog) -->
+        <common:SearchableSelect x:Name="GroupSelect" EnableSearch="True"
+                                 Label="{l:AppLangResource BotDialogGroupLabel}"
+                                 ItemsSource="{Binding GroupOptions}"
+                                 SelectedValue="{Binding SelectedGroupId, Mode=TwoWay}" />
 
         <!-- Row 2: SOUL.md responsibilities multiline textarea -->
         <StackPanel Spacing="6">

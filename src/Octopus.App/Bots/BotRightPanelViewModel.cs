@@ -581,6 +581,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     public ObservableCollection<SelectOption> StaleDayOptions { get; } = [];
     public ObservableCollection<SelectOption> AgentOptions { get; } = [];
     public ObservableCollection<SelectOption> ModelOptions { get; } = [];
+    public ObservableCollection<SelectOption> BotGroupOptions { get; } = [];
     public ObservableCollection<SelectOption> PermissionOptions { get; } = [];
     public ObservableCollection<SelectOption> WhoCanAskOptions { get; } = [];
 
@@ -601,7 +602,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     [ObservableProperty] public partial string BotSlug { get; private set; } = "bot";
     [ObservableProperty] public partial string BotHomePath { get; private set; } = "";
     [ObservableProperty] public partial string BotWorkingDirectory { get; set; } = "";
-    [ObservableProperty] public partial string BotGroup { get; set; } = "";
+    /// <summary>Selected group label; empty string means no group. Options come from existing bots' groups.</summary>
+    [ObservableProperty] public partial string SelectedBotGroup { get; set; } = "";
     [ObservableProperty] public partial string BotInitial { get; private set; } = "B";
     [ObservableProperty] public partial IBrush BotAvatarBrush { get; private set; } = SolidColorBrush.Parse("#5b5bd6");
     [ObservableProperty] public partial Bitmap? BotAvatarImage { get; private set; }
@@ -715,7 +717,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         _bots.UpdateBotSettings(bot.Id, b => b.WorkingDirectory = normalized);
     }
 
-    partial void OnBotGroupChanged(string value)
+    partial void OnSelectedBotGroupChanged(string value)
     {
         if (_hydrating || _bots.CurrentBot is not { } bot) return;
         var normalized = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
@@ -813,6 +815,28 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         foreach (var scope in WhoCanAskModes)
         {
             WhoCanAskOptions.Add(new SelectOption(scope, FormatWhoCanAsk(scope)));
+        }
+    }
+
+    /// <summary>Group options derive from the labels bots already use; groups are created via the "New bot group" dialog, never typed here.</summary>
+    private void BuildBotGroupOptions(string? currentGroup)
+    {
+        BotGroupOptions.Clear();
+        BotGroupOptions.Add(new SelectOption("", AppLangResources.Get(AppLangResourceKind.BotSettingsGroupNoGroup)));
+        foreach (var group in _bots.Bots
+            .Select(b => b.Group)
+            .OfType<string>()
+            .Select(g => g.Trim())
+            .Where(g => g.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(g => g, StringComparer.OrdinalIgnoreCase))
+        {
+            BotGroupOptions.Add(new SelectOption(group, group));
+        }
+        if (!string.IsNullOrWhiteSpace(currentGroup)
+            && BotGroupOptions.All(o => !string.Equals(o.Value?.ToString(), currentGroup.Trim(), StringComparison.OrdinalIgnoreCase)))
+        {
+            BotGroupOptions.Add(new SelectOption(currentGroup.Trim(), currentGroup.Trim()));
         }
     }
 
@@ -980,7 +1004,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             BotSlug = "bot";
             BotHomePath = "";
             BotWorkingDirectory = "";
-            BotGroup = "";
+            SelectedBotGroup = "";
             HasModelOptions = false;
             ModelOptions.Clear();
             SelectedModelId = "";
@@ -1013,7 +1037,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             BotSlug = bot.Slug;
             BotHomePath = _bots.Home.EnsureHome(bot);
             BotWorkingDirectory = bot.WorkingDirectory ?? "";
-            BotGroup = bot.Group ?? "";
+            BuildBotGroupOptions(bot.Group);
+            SelectedBotGroup = bot.Group ?? "";
             BotInitial = bot.Name.Length > 0 ? bot.Name[..1].ToUpperInvariant() : "B";
             BotAvatarBrush = SolidColorBrush.Parse(bot.Color);
             BotAvatarImage = _icons?.Load(bot.Image);
@@ -1459,9 +1484,6 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
 
     [RelayCommand]
     private void ClearBotWorkingDirectory() => BotWorkingDirectory = "";
-
-    [RelayCommand]
-    private void ClearBotGroup() => BotGroup = "";
 
     [RelayCommand]
     private void NewChat()
