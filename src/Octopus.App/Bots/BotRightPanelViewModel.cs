@@ -43,6 +43,7 @@ public sealed partial class BotConnectorItemViewModel : ObservableObject, IDispo
     private readonly IBotService _bots;
     private readonly Action<string, bool>? _setEnabled;
     private readonly Action<string> _remove;
+    private readonly Action<string>? _openUrl;
     private CancellationTokenSource? _oauthCts;
 
     public BotConnectorItemViewModel(
@@ -50,9 +51,11 @@ public sealed partial class BotConnectorItemViewModel : ObservableObject, IDispo
         BotConnectorBinding binding,
         IBotService bots,
         Action<string, bool> setEnabled,
-        Action<string> remove)
+        Action<string> remove,
+        Action<string>? openUrl = null)
     {
         _botId = botId;
+        _openUrl = openUrl;
         _bots = bots;
         Id = binding.Id;
         AppId = binding.AppId;
@@ -90,6 +93,9 @@ public sealed partial class BotConnectorItemViewModel : ObservableObject, IDispo
                         _ => AppLangResources.Get(AppLangResourceKind.BotConnectorAuthOAuthNeeded),
                     };
 
+        TokenUrl = app?.TokenUrl;
+        HasTokenUrl = !string.IsNullOrWhiteSpace(TokenUrl) && _openUrl is not null;
+
         HasUrlVariable = app?.UrlVariable is not null;
         UrlVariableLabel = app?.UrlVariable is { } v ? (isZh ? v.LabelZh : v.LabelEn) : "";
         UrlVariablePlaceholder = app?.UrlVariable?.Placeholder ?? "";
@@ -120,6 +126,9 @@ public sealed partial class BotConnectorItemViewModel : ObservableObject, IDispo
     public bool NeedsAttention { get; }
     public bool ShowBearerTokenInput => !IsApiKeyMode;
     public string AuthBadge { get; }
+    /// <summary>Where the user creates the token / API key for this connector; null when the catalog has no known page.</summary>
+    public string? TokenUrl { get; }
+    public bool HasTokenUrl { get; }
     public bool HasUrlVariable { get; }
     public string UrlVariableLabel { get; }
     public string UrlVariablePlaceholder { get; }
@@ -133,7 +142,7 @@ public sealed partial class BotConnectorItemViewModel : ObservableObject, IDispo
     [ObservableProperty] public partial bool IsEnabled { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowQuickOAuthBar), nameof(ShowCollapsedFeedback))]
+    [NotifyPropertyChangedFor(nameof(ShowQuickOAuthBar), nameof(ShowQuickTokenBar), nameof(ShowCollapsedFeedback))]
     public partial bool IsEditing { get; set; }
 
     [ObservableProperty]
@@ -185,6 +194,8 @@ public sealed partial class BotConnectorItemViewModel : ObservableObject, IDispo
     public bool CanUseOAuth =>
         !IsApiKeyMode && HasEffectiveUrl && (IsOAuthPreferred || DetectedOAuth || string.Equals(AppId, "custom-url", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>One-click "get token" shortcut for connectors that still need a token or API key.</summary>
+    public bool ShowQuickTokenBar => !IsEditing && HasTokenUrl && !IsAuthenticated && !IsNoAuth && !IsOAuthPreferred;
     public bool ShowQuickOAuthBar => !IsEditing && HasEndpoint && IsOAuthPreferred && !HasSecret;
     public bool ShowCollapsedFeedback => !IsEditing && HasProbeStatus;
     public bool ShowOAuthSignOut => IsOAuthSignedIn && !IsSigningInOAuth;
@@ -252,6 +263,12 @@ public sealed partial class BotConnectorItemViewModel : ObservableObject, IDispo
 
     [RelayCommand]
     private void CancelOAuth() => _oauthCts?.Cancel();
+
+    [RelayCommand]
+    private void OpenTokenPage()
+    {
+        if (HasTokenUrl) _openUrl?.Invoke(TokenUrl!);
+    }
 
     [RelayCommand]
     private async Task TestAsync()
@@ -1061,7 +1078,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
                 conn,
                 _bots,
                 setEnabled: (id, enabled) => _bots.SetConnectorEnabled(bot.Id, id, enabled),
-                remove: id => _bots.RemoveConnector(bot.Id, id));
+                remove: id => _bots.RemoveConnector(bot.Id, id),
+                openUrl: url => _fileOpener.OpenUrl(url));
             if (editingIds.Contains(conn.Id))
             {
                 item.IsEditing = true;

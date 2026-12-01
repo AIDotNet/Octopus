@@ -1635,6 +1635,7 @@
     <unit id="BotConnectorTransportLabel"><segment><source>Transport</source></segment></unit>
     <unit id="BotConnectorTokenLabel"><segment><source>Bearer Token (optional)</source></segment></unit>
     <unit id="BotConnectorTokenPlaceholder"><segment><source>Saved securely in OS keychain</source></segment></unit>
+    <unit id="BotConnectorGetToken"><segment><source>Get token</source></segment></unit>
     <unit id="BotConnectorTestButton"><segment><source>Test</source></segment></unit>
     <unit id="BotConnectorTesting"><segment><source>Testing...</source></segment></unit>
     <unit id="BotConnectorTestOk"><segment><source>Reachable ({0})</source></segment></unit>

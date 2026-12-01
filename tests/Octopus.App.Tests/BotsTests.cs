@@ -19,6 +19,72 @@ namespace Octopus.App.Tests;
 
 public sealed class BotsTests
 {
+    [Fact]
+    public void ConnectorTokenUrlsAreHttpsAndOnlyOnTokenConnectors()
+    {
+        var withUrl = BotCatalog.ConnectorApps.Where(a => a.TokenUrl is not null).ToList();
+        Assert.NotEmpty(withUrl);
+        foreach (var app in withUrl)
+        {
+            Assert.True(Uri.TryCreate(app.TokenUrl, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps, app.Id);
+            Assert.Contains(app.AuthMode, new[] { "bearer", "apikey" });
+        }
+
+        Assert.Equal("https://github.com/settings/personal-access-tokens/new", BotCatalog.FindConnectorApp("github")!.TokenUrl);
+        Assert.Null(BotCatalog.FindConnectorApp("context7")!.TokenUrl);
+    }
+
+    [Theory]
+    [InlineData("github", "https://api.githubcopilot.com/mcp/", "bearer", false, true)]
+    [InlineData("github", "https://api.githubcopilot.com/mcp/", "bearer", true, false)]
+    [InlineData("amap", null, "apikey", false, true)]
+    [InlineData("amap", "https://mcp.amap.com/mcp?key=k", "apikey", false, false)]
+    [InlineData("linear", "https://mcp.linear.app/mcp", "oauth", false, false)]
+    [InlineData("context7", "https://mcp.context7.com/mcp", "none", false, false)]
+    public void ConnectorItem_ShowsGetTokenShortcutOnlyWhileCredentialIsMissing(
+        string appId, string? url, string authMode, bool hasSecret, bool expectQuickBar)
+    {
+        string? opened = null;
+        var item = new BotConnectorItemViewModel(
+            "bot",
+            new BotConnectorBinding { AppId = appId, Url = url, AuthMode = authMode, HasSecret = hasSecret },
+            bots: null!,
+            setEnabled: (_, _) => { },
+            remove: _ => { },
+            openUrl: u => opened = u);
+
+        Assert.Equal(expectQuickBar, item.ShowQuickTokenBar);
+
+        if (BotCatalog.FindConnectorApp(appId)!.TokenUrl is { } tokenUrl)
+        {
+            Assert.True(item.HasTokenUrl);
+            item.OpenTokenPageCommand.Execute(null);
+            Assert.Equal(tokenUrl, opened);
+        }
+        else
+        {
+            Assert.False(item.HasTokenUrl);
+            item.OpenTokenPageCommand.Execute(null);
+            Assert.Null(opened);
+        }
+    }
+
+    [Fact]
+    public void CatalogRow_ExposesGetTokenShortcutOnlyForAppsWithTokenPage()
+    {
+        string? opened = null;
+        var github = new ConnectorAppRowViewModel(BotCatalog.FindConnectorApp("github")!, false, _ => { }, u => opened = u);
+        var context7 = new ConnectorAppRowViewModel(BotCatalog.FindConnectorApp("context7")!, false, _ => { }, u => opened = u);
+
+        Assert.True(github.HasTokenUrl);
+        Assert.False(context7.HasTokenUrl);
+
+        context7.OpenTokenPageCommand.Execute(null);
+        Assert.Null(opened);
+        github.OpenTokenPageCommand.Execute(null);
+        Assert.Equal("https://github.com/settings/personal-access-tokens/new", opened);
+    }
+
     [AvaloniaFact]
     public void CreateBot_CreatesHomeDirectoryWithOwnershipSplit()
     {

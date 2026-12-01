@@ -1636,6 +1636,7 @@
     <unit id="BotConnectorTransportLabel"><segment><source>Transport</source><target state="translated">传输协议</target></segment></unit>
     <unit id="BotConnectorTokenLabel"><segment><source>Bearer Token (optional)</source><target state="translated">Bearer Token（可选）</target></segment></unit>
     <unit id="BotConnectorTokenPlaceholder"><segment><source>Saved securely in OS keychain</source><target state="translated">安全存入系统钥匙串，不写入配置文件</target></segment></unit>
+    <unit id="BotConnectorGetToken"><segment><source>Get token</source><target state="translated">获取 Token</target></segment></unit>
     <unit id="BotConnectorTestButton"><segment><source>Test</source><target state="translated">测试</target></segment></unit>
     <unit id="BotConnectorTesting"><segment><source>Testing...</source><target state="translated">测试中...</target></segment></unit>
     <unit id="BotConnectorTestOk"><segment><source>Reachable ({0})</source><target state="translated">已连通 ({0})</target></segment></unit>

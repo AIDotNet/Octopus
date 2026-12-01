@@ -1667,6 +1667,7 @@ public enum AppLangResourceKind
     BotConnectorTransportLabel,
     BotConnectorTokenLabel,
     BotConnectorTokenPlaceholder,
+    BotConnectorGetToken,
     BotConnectorTestButton,
     BotConnectorTesting,
     BotConnectorTestOk,
