@@ -40,6 +40,7 @@ RUN --mount=type=cache,id=octopus-nuget,target=/root/.nuget/packages \
 
 FROM ${RUNTIME_BASE_IMAGE} AS runtime
 ARG DEBIAN_FRONTEND=noninteractive
+ARG TARGETARCH
 
 # Base developer toolchain + Avalonia Skia runtime libraries (libfontconfig1, libicu, etc.).
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -90,8 +91,18 @@ USER root
 ENV FNM_DIR=/usr/local/share/octo-tools/fnm \
     UV_INSTALL_DIR=/usr/local/bin \
     NPM_CONFIG_PREFIX=/usr/local/share/octo-tools/npm
-RUN mkdir -p "${FNM_DIR}" "${NPM_CONFIG_PREFIX}" \
-    && curl -fsSL https://fnm.vercel.app/install | bash -s -- --install-dir /usr/local/bin --skip-shell \
+# Update the release tag and both asset checksums together.
+RUN case "${TARGETARCH}" in \
+        amd64) fnm_asset=fnm-linux.zip; fnm_sha256=7807664f39d39fc518da1c35ba0181e4b3267603c4b1dedeb4b5fc6ae440a224 ;; \
+        arm64) fnm_asset=fnm-arm64.zip; fnm_sha256=4eaff58b2c5bf30d0934027572dd0b5bbb60d2a1af309230b53662d4b1d45599 ;; \
+        *) printf 'fnm is unavailable for architecture %s\n' "${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+    && curl -fsSL --retry 3 -o /tmp/fnm.zip "https://github.com/Schniz/fnm/releases/download/v1.39.0/${fnm_asset}" \
+    && printf '%s  %s\n' "${fnm_sha256}" /tmp/fnm.zip | sha256sum --check \
+    && unzip -p /tmp/fnm.zip fnm > /usr/local/bin/fnm \
+    && chmod 0755 /usr/local/bin/fnm \
+    && rm /tmp/fnm.zip \
+    && mkdir -p "${FNM_DIR}" "${NPM_CONFIG_PREFIX}" \
     && fnm install --lts \
     && fnm default lts-latest \
     && ln -sf "$(fnm exec --using=lts-latest which node)" /usr/local/bin/node \
