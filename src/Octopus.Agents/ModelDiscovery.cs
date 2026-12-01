@@ -71,17 +71,29 @@ public sealed partial class ModelDiscovery : IModelDiscovery
             {
                 return cached.Options;
             }
+            var created = false;
             var shared = _inflight.GetOrAdd(
                 cacheKey,
-                _ => RunDiscoverAsync(definition, executable, discover, kind, cacheKey, environmentOverrides, CancellationToken.None));
-            try
+                _ =>
+                {
+                    created = true;
+                    return RunDiscoverAsync(definition, executable, discover, kind, cacheKey, environmentOverrides, CancellationToken.None);
+                });
+            if (created)
             {
-                return await shared.WaitAsync(cancellationToken).ConfigureAwait(false);
+                // Always evict on completion even if every waiting caller cancelled before the task finished.
+                _ = shared.ContinueWith(
+                    static (task, state) =>
+                    {
+                        var (inflight, key) = ((ConcurrentDictionary<string, Task<IReadOnlyList<AgentOption>>>, string))state!;
+                        inflight.TryRemove(KeyValuePair.Create(key, task));
+                    },
+                    (_inflight, cacheKey),
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
             }
-            finally
-            {
-                if (shared.IsCompleted) _inflight.TryRemove(KeyValuePair.Create(cacheKey, shared));
-            }
+            return await shared.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
         return await RunDiscoverAsync(definition, executable, discover, kind, cacheKey, environmentOverrides, cancellationToken).ConfigureAwait(false);
     }

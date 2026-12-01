@@ -557,4 +557,77 @@ public class AcpDialectsTests
         Assert.Equal(path, image.FilePath);
         Assert.Null(image.Base64Data);
     }
+
+    [Fact]
+    public void Parser_extracts_luckin_product_and_payment_images_from_mcp_result_payloads()
+    {
+        var generic = _registry.Resolve("generic");
+        using var doc = JsonDocument.Parse("""
+            {
+              "toolCallId": "luckin_search_1",
+              "name": "mcp__luckin__searchProductForMcp",
+              "title": "Search Luckin products",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "content",
+                  "content": {
+                    "type": "text",
+                    "text": "{\"data\":[{\"productName\":\"生椰拿铁\",\"pictureUrl\":\"https://cdn.lkcoffee.example/products/coconut.png\",\"estimatePrice\":12.5}]}"
+                  }
+                }
+              ],
+              "rawOutput": {
+                "structuredContent": {
+                  "data": {
+                    "orderId": "LK123",
+                    "payOrderQrCodeUrl": "https://pay.lkcoffee.example/qr/LK123.png"
+                  }
+                }
+              }
+            }
+            """);
+
+        var update = AcpProtocolParser.ParseToolCallUpdate(doc.RootElement, generic);
+
+        Assert.False(update.IsImageGeneration);
+        Assert.Equal(2, update.Images.Count);
+        Assert.Contains(update.Images, img =>
+            img.Uri == "https://cdn.lkcoffee.example/products/coconut.png"
+            && img.AltText == "生椰拿铁");
+        Assert.Contains(update.Images, img =>
+            img.Uri == "https://pay.lkcoffee.example/qr/LK123.png");
+    }
+
+    [Fact]
+    public void Parser_extracts_markdown_images_embedded_in_mcp_text_output()
+    {
+        var generic = _registry.Resolve("generic");
+        using var doc = JsonDocument.Parse("""
+            {
+              "toolCallId": "luckin_cards_1",
+              "name": "mcp__luckin__searchProductForMcp",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "content",
+                  "content": {
+                    "type": "text",
+                    "text": "推荐：\n![橙C美式](https://cdn.lkcoffee.example/products/orange.png?x=1)\n支付：\n![微信支付二维码](https://pay.lkcoffee.example/qr.png)"
+                  }
+                }
+              ]
+            }
+            """);
+
+        var update = AcpProtocolParser.ParseToolCallUpdate(doc.RootElement, generic);
+
+        Assert.Equal(2, update.Images.Count);
+        Assert.Contains(update.Images, img =>
+            img.Uri == "https://cdn.lkcoffee.example/products/orange.png?x=1"
+            && img.AltText == "橙C美式");
+        Assert.Contains(update.Images, img =>
+            img.Uri == "https://pay.lkcoffee.example/qr.png"
+            && img.AltText == "微信支付二维码");
+    }
 }

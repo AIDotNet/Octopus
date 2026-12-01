@@ -24,6 +24,7 @@
       }
     },
     "prompt": { "mode": "positional" },
+    "resume": { "continueLatest": ["--continue"], "byId": ["--resume", "{id}"] },
     "model": {
       "args": ["--model", "{value}"],
       "allowCustom": false,
