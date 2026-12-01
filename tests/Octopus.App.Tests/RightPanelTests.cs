@@ -213,10 +213,16 @@ public class RightPanelTests
     [AvaloniaFact]
     public void Tabs_that_do_not_fit_beside_the_corner_take_a_row_of_their_own_under_the_top_row()
     {
+        var clock = new ManualFrameClock();
+        using var animationClock = clock.Install();
         var (window, panel) = Open();
         AppHost.Get<IProjectService>().AddProject(Folder("a.txt"));
-        AppHost.Get<ShellViewModel>().IsRightPanelOpen = true;
-        WaitForRight(window, AppHost.Get<ShellViewModel>().RightPanelWidth);
+        var shell = AppHost.Get<ShellViewModel>();
+        shell.IsRightPanelOpen = true;
+        var width = shell.RightPanelWidth;
+        Assert.True(Frames.StepUntil(clock, window, () => Math.Abs(RightWidth(window) - width) < 0.01),
+            $"the right column is {RightWidth(window)}, not {width}");
+        Frames.Pump();
         Dispatcher.UIThread.RunJobs();
         window.UpdateLayout();
 
@@ -375,6 +381,8 @@ public class RightPanelTests
     [AvaloniaFact]
     public void The_sidebar_slides_away_and_back_in_steps()
     {
+        var clock = new ManualFrameClock();
+        using var animationClock = clock.Install();
         var (window, _) = Open();
         AppHost.Get<IProjectService>().AddProject(Folder("a.txt"));
         var shell = AppHost.Get<ShellViewModel>();
@@ -384,8 +392,9 @@ public class RightPanelTests
 
         shell.ToggleSidebarCommand.Execute(null);
         var widths = new List<double>();
-        Assert.True(Frames.Until(() => main.ColumnDefinitions[0].Width.Value < 0.01, () => widths.Add(main.ColumnDefinitions[0].Width.Value)));
+        Assert.True(Frames.StepUntil(clock, window, () => main.ColumnDefinitions[0].Width.Value < 0.01, () => widths.Add(main.ColumnDefinitions[0].Width.Value)));
         Assert.True(widths.Count >= 5);
+        Assert.Contains(widths, width => width > 0.01 && width < full - 0.01);
         Assert.Equal(widths.OrderDescending().ToList(), widths);
         Frames.Pump();
         window.UpdateLayout();
@@ -395,8 +404,9 @@ public class RightPanelTests
         shell.ToggleSidebarCommand.Execute(null);
         Assert.Equal(0, lead.Opacity);
         widths.Clear();
-        Assert.True(Frames.Until(() => Math.Abs(main.ColumnDefinitions[0].Width.Value - full) < 0.01, () => widths.Add(main.ColumnDefinitions[0].Width.Value)));
+        Assert.True(Frames.StepUntil(clock, window, () => Math.Abs(main.ColumnDefinitions[0].Width.Value - full) < 0.01, () => widths.Add(main.ColumnDefinitions[0].Width.Value)));
         Assert.True(widths.Count >= 5);
+        Assert.Contains(widths, width => width > 0.01 && width < full - 0.01);
         Assert.Equal(widths.Order().ToList(), widths);
         Frames.Pump();
         window.UpdateLayout();
