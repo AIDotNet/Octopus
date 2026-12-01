@@ -23,8 +23,30 @@ public sealed class BatchOpenTool : ICollabTool
             ["join_policy"] = new JsonObject
             {
                 ["type"] = "string",
-                ["enum"] = new JsonArray("all"),
-                ["description"] = "'all': settle once every member is sealed and has reached a terminal state.",
+                ["enum"] = new JsonArray("all", "any", "milestone"),
+                ["description"] = "'all': settle once every member reaches a terminal state. 'any': settle on the first explicit report. "
+                    + "'milestone': settle when any configured count, ratio, named member or stage criterion is reached.",
+            },
+            ["milestone_count"] = new JsonObject
+            {
+                ["type"] = "integer",
+                ["description"] = "Milestone alternative: settle after this many members explicitly report or complete. Requires join_policy 'milestone'.",
+            },
+            ["milestone_ratio"] = new JsonObject
+            {
+                ["type"] = "number",
+                ["description"] = "Milestone alternative: settle after this ratio of sealed members report or complete, rounded up. Requires join_policy 'milestone'.",
+            },
+            ["milestone_tasks"] = new JsonObject
+            {
+                ["type"] = "array",
+                ["items"] = new JsonObject { ["type"] = "string" },
+                ["description"] = "Milestone alternative: task or session ids whose report or completion settles the batch. Requires join_policy 'milestone'.",
+            },
+            ["milestone_stage"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["description"] = "Milestone alternative: settle when a member delegated with this stage reports or completes. Requires join_policy 'milestone'.",
             },
             ["wake_policy"] = new JsonObject
             {
@@ -56,6 +78,22 @@ public sealed class BatchOpenTool : ICollabTool
         {
             return Task.FromResult(CollabToolResult.Error(wakeError!));
         }
+        if (!BatchToolArgs.TryOptionalInt(args, "milestone_count", out var milestoneCount, out var milestoneCountError))
+        {
+            return Task.FromResult(CollabToolResult.Error(milestoneCountError!));
+        }
+        if (!BatchToolArgs.TryOptionalNumber(args, "milestone_ratio", out var milestoneRatio, out var milestoneRatioError))
+        {
+            return Task.FromResult(CollabToolResult.Error(milestoneRatioError!));
+        }
+        if (!BatchToolArgs.TryOptionalStringList(args, "milestone_tasks", out var milestoneTasks, out var milestoneTasksError))
+        {
+            return Task.FromResult(CollabToolResult.Error(milestoneTasksError!));
+        }
+        if (!BatchToolArgs.TryOptionalString(args, "milestone_stage", out var milestoneStage, out var milestoneStageError))
+        {
+            return Task.FromResult(CollabToolResult.Error(milestoneStageError!));
+        }
         if (!BatchToolArgs.TryOptionalString(args, "idempotency_key", out var key, out var keyError))
         {
             return Task.FromResult(CollabToolResult.Error(keyError!));
@@ -66,6 +104,10 @@ public sealed class BatchOpenTool : ICollabTool
             Title = title,
             JoinPolicy = joinPolicy ?? "all",
             WakePolicy = wakePolicy ?? "idle_only",
+            MilestoneCount = milestoneCount,
+            MilestoneRatio = milestoneRatio,
+            MilestoneTasks = milestoneTasks,
+            MilestoneStage = milestoneStage,
             IdempotencyKey = key,
         }, ct);
     }
@@ -137,5 +179,38 @@ internal static class BatchToolArgs
         value = args.PresentString(key, out _, out var malformed);
         error = malformed ? $"'{key}' must be a string when present." : null;
         return !malformed;
+    }
+
+    public static bool TryOptionalInt(CollabToolArgs args, string key, out int? value, out string? error)
+    {
+        value = null;
+        error = null;
+        if (!args.HasKey(key) || args.IsNull(key)) return true;
+        value = args.Int(key);
+        if (value is not null) return true;
+        error = $"'{key}' must be an integer when present.";
+        return false;
+    }
+
+    public static bool TryOptionalNumber(CollabToolArgs args, string key, out double? value, out string? error)
+    {
+        value = null;
+        error = null;
+        if (!args.HasKey(key) || args.IsNull(key)) return true;
+        value = args.Number(key);
+        if (value is not null) return true;
+        error = $"'{key}' must be a number when present.";
+        return false;
+    }
+
+    public static bool TryOptionalStringList(CollabToolArgs args, string key, out IReadOnlyList<string> values, out string? error)
+    {
+        if (args.IsNull(key))
+        {
+            values = [];
+            error = null;
+            return true;
+        }
+        return args.TryExactStringList(key, out values, out error);
     }
 }

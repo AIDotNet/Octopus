@@ -51,10 +51,14 @@ public interface ICollabOperations
 public sealed record CollabBatchOpenRequest
 {
     public string? Title { get; init; }
-    /// <summary>Only <c>all</c> is accepted by this build.</summary>
+    /// <summary><c>all</c>, <c>any</c> or <c>milestone</c>; <c>manual</c> is reserved and rejected by this build.</summary>
     public string JoinPolicy { get; init; } = "all";
     /// <summary>Only <c>idle_only</c> is accepted by this build; other policies are rejected.</summary>
     public string WakePolicy { get; init; } = "idle_only";
+    public int? MilestoneCount { get; init; }
+    public double? MilestoneRatio { get; init; }
+    public IReadOnlyList<string> MilestoneTasks { get; init; } = [];
+    public string? MilestoneStage { get; init; }
     public string? IdempotencyKey { get; init; }
 }
 
@@ -85,6 +89,8 @@ public sealed record CollabDelegateRequest(string Target, string Goal)
     public string? Account { get; init; }
     /// <summary>An opt-in local batch opened by this caller; the task becomes one of its members.</summary>
     public string? BatchId { get; init; }
+    /// <summary>Optional batch-member stage label, used only by milestone batches.</summary>
+    public string? Stage { get; init; }
 }
 
 /// <summary>What <c>send_message</c> asks for.</summary>
@@ -233,6 +239,9 @@ public readonly struct CollabToolArgs(JsonObject? args)
         result = 0;
         return false;
     }
+
+    public double? Number(string key) =>
+        args is not null && args.TryGetPropertyValue(key, out var node) && node is JsonValue v && v.TryGetValue<double>(out var n) ? n : null;
 
     public bool? Bool(string key) =>
         args is not null && args.TryGetPropertyValue(key, out var node) && node is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;

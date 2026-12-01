@@ -978,12 +978,22 @@ public sealed class CollabBatchWakeTests
             Assert.Contains("idle_only", Message(result), StringComparison.Ordinal);
         }
 
+        foreach (var policy in new[] { "all", "any", "milestone" })
+        {
+            var extra = new JsonObject { ["join_policy"] = policy };
+            if (policy == "milestone") extra["milestone_count"] = 1;
+            var supportedJoin = await f.Coordinator.CallToolAsync(f.Parent.Id, "batch_open", extra, ct);
+            Assert.False(supportedJoin["isError"]?.GetValue<bool>() == true, Message(supportedJoin));
+            Assert.Equal(policy, Body(supportedJoin)["join_policy"]!.GetValue<string>());
+        }
+
         var unsupportedJoin = await f.Coordinator.CallToolAsync(
             f.Parent.Id,
             "batch_open",
-            new JsonObject { ["join_policy"] = "any" },
+            new JsonObject { ["join_policy"] = "manual" },
             ct);
         Assert.True(unsupportedJoin["isError"]?.GetValue<bool>());
+        Assert.Contains("manual", Message(unsupportedJoin), StringComparison.Ordinal);
     }
 
     [AvaloniaFact, FreshApp]
