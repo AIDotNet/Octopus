@@ -1140,6 +1140,10 @@ internal sealed class CollabLedger : IDisposable
         if (!string.IsNullOrWhiteSpace(eventId)) _publicationDeferredEventIds.Remove(eventId);
     }
 
+    /// <summary>True while a live writer still owns this event's projection and delivery finalization. In-memory only; hold <see cref="Gate"/>.</summary>
+    public bool IsEventPublicationDeferred(string eventId) =>
+        !string.IsNullOrWhiteSpace(eventId) && _publicationDeferredEventIds.Contains(eventId);
+
     /// <summary>True when another durable report already reserved this delivery while its write is still pending.</summary>
     public bool IsDeliveryClaimedByOther(string? deliveryId, string? eventId = null)
     {
