@@ -42,7 +42,7 @@ public sealed class SessionStatsIntegrationTests
         public Task<SessionMigrationChoice?> AskAsync(SessionMigrationFormViewModel form) => Task.FromResult<SessionMigrationChoice?>(null);
     }
 
-    private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs = 4000)
+    private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs = 4000, string failureMessage = "Timed out waiting for condition.")
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
         while (!predicate() && DateTime.UtcNow < deadline)
@@ -51,7 +51,7 @@ public sealed class SessionStatsIntegrationTests
             await Task.Delay(15);
         }
         Dispatcher.UIThread.RunJobs();
-        Assert.True(predicate(), "Timed out waiting for condition.");
+        Assert.True(predicate(), failureMessage);
     }
 
     [AvaloniaFact]
@@ -158,11 +158,17 @@ public sealed class SessionStatsIntegrationTests
             Assert.True(usageBadge.IsVisible);
             Assert.Null(oldStatsBadge);
 
+            // The usage update makes the badge visible and invalidates the composer layout.
+            window.UpdateLayout();
+            Frames.Pump();
             var usageCenter = usageBadge.TranslatePoint(new Point(usageBadge.Bounds.Width / 2, usageBadge.Bounds.Height / 2), window);
             Assert.NotNull(usageCenter);
+            // Arc requires motion inside the trigger so a badge appearing under a stationary pointer stays closed.
+            window.MouseMove(usageCenter.Value - new Vector(1, 0));
             window.MouseMove(usageCenter.Value);
-            Dispatcher.UIThread.RunJobs();
-            Assert.True(Frames.Until(() => usageHoverCard.IsOpen, milliseconds: 1500), "Usage hover card did not open.");
+            Assert.True(usageBadge.IsPointerOver, "The pointer did not reach the usage badge.");
+            // Yield to Avalonia's dispatcher loop so it can deliver the hover-intent timer.
+            await WaitUntilAsync(() => usageHoverCard.IsOpen, timeoutMs: 1500, failureMessage: "Usage hover card did not open.");
 
             // Closing the tab finalizes EndedAt & ExitReason = completed.
             await vm.CloseAsync();
