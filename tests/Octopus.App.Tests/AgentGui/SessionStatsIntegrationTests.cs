@@ -158,10 +158,15 @@ public sealed class SessionStatsIntegrationTests
             Assert.True(usageBadge.IsVisible);
             Assert.Null(oldStatsBadge);
 
+            // The usage update makes the badge visible and invalidates the composer layout.
+            window.UpdateLayout();
+            Frames.Pump();
             var usageCenter = usageBadge.TranslatePoint(new Point(usageBadge.Bounds.Width / 2, usageBadge.Bounds.Height / 2), window);
             Assert.NotNull(usageCenter);
+            // Arc requires motion inside the trigger so a badge appearing under a stationary pointer stays closed.
+            window.MouseMove(usageCenter.Value - new Vector(1, 0));
             window.MouseMove(usageCenter.Value);
-            Dispatcher.UIThread.RunJobs();
+            Assert.True(usageBadge.IsPointerOver, "The pointer did not reach the usage badge.");
             Assert.True(Frames.Until(() => usageHoverCard.IsOpen, milliseconds: 1500), "Usage hover card did not open.");
 
             // Closing the tab finalizes EndedAt & ExitReason = completed.
