@@ -284,6 +284,8 @@ public class RightPanelTests
     [AvaloniaFact]
     public void Terminals_are_not_resized_on_every_frame_of_the_slide()
     {
+        var clock = new ManualFrameClock();
+        using var animationClock = clock.Install();
         var (window, _) = Open();
         var projects = AppHost.Get<IProjectService>();
         projects.AddProject(Folder("a.txt"));
@@ -297,7 +299,7 @@ public class RightPanelTests
         var shell = AppHost.Get<ShellViewModel>();
         shell.ToggleRightPanelCommand.Execute(null);
         var frames = 0;
-        Assert.True(Frames.Until(() => Math.Abs(RightWidth(window) - shell.RightPanelWidth) < 0.01, () => frames++));
+        Assert.True(Frames.StepUntil(clock, window, () => Math.Abs(RightWidth(window) - shell.RightPanelWidth) < 0.01, () => frames++));
         Frames.Pump();
         window.UpdateLayout();
         Frames.Pump();
@@ -307,7 +309,7 @@ public class RightPanelTests
 
         before = connection.Resizes;
         shell.ToggleRightPanelCommand.Execute(null);
-        Assert.True(Frames.Until(() => RightWidth(window) < 0.01));
+        Assert.True(Frames.StepUntil(clock, window, () => RightWidth(window) < 0.01));
         Frames.Pump();
         window.UpdateLayout();
         Frames.Pump();
