@@ -1,7 +1,7 @@
 // The usage history tab (design/plugins/12 §10, issue #140): tokens per day, per agent and per model, from the local
-// session records of Claude, Codex, Antigravity CLI, GitHub Copilot CLI and Grok CLI. Only time, model, token counts
-// and cost numbers are read (fs.scanJsonLines projects them in the host; Grok's usage.json holds only usage figures);
-// conversation text never reaches the plugin.
+// session records of Claude, Codex, Antigravity CLI, GitHub Copilot CLI, Grok CLI, Devin CLI and OpenCode. Only time,
+// model, token counts and cost numbers are read (fs.scanJsonLines and fs.scanUsageDb project them in the host; Grok's
+// usage.json holds only usage figures); conversation text never reaches the plugin.
 //
 // Files are scanned incrementally and historical scan/export snapshots preserve their price version (source, syncedAt,
 // estimatedAt, and snapshot cost) alongside token breakdowns so models.dev price updates never silently overwrite
@@ -254,7 +254,123 @@ const SOURCES = [
       }
     },
   },
+  {
+    agent: 'devin',
+    kind: 'sqlite',
+    glob: 'sessions.db',
+    async scanFile(file, path, cutoff) {
+      file.cursor ??= 0;
+      let changedAny = false;
+      for (;;) {
+        const page = await fs.scanUsageDb(path, { kind: 'devin', afterCursor: file.cursor, sinceMs: cutoff, limit: 5000 });
+        const rows = Array.isArray(page?.rows) ? page.rows : [];
+        if (rows.length > 0) {
+          await ensurePrices(rows.map(r => r[2]));
+          for (const [, tsMs, model, cwd, input, output, cacheRead, cacheWrite] of rows) {
+            const inp = num0(input);
+            const out = num0(output);
+            const cr = num0(cacheRead);
+            const cw = num0(cacheWrite);
+            if (inp + out + cr + cw <= 0) continue;
+            // Devin's metrics.input_tokens is non-cached input (input_tokens + cache_read_tokens == context_input_tokens).
+            record(tsMs, 'devin', model || 'unknown', {
+              input: inp, output: out, cacheRead: cr, cacheWrite5m: cw,
+            }, { cwd });
+            changedAny = true;
+          }
+        }
+        if (typeof page?.nextCursor === 'number' && page.nextCursor > file.cursor) {
+          file.cursor = page.nextCursor;
+          changedAny = true;
+        }
+        if (!page || page.done || rows.length === 0) break;
+      }
+      return changedAny;
+    },
+  },
+  {
+    agent: 'opencode',
+    kind: 'sqlite',
+    glob: 'opencode.db',
+    async scanFile(file, path, cutoff) {
+      file.cursor ??= 0;
+      file.seenDb ??= new Map();
+      let afterId;
+      let changedAny = false;
+      for (;;) {
+        const page = await fs.scanUsageDb(path, { kind: 'opencode', afterCursor: file.cursor, afterId, sinceMs: cutoff, limit: 5000 });
+        const rows = Array.isArray(page?.rows) ? page.rows : [];
+        if (rows.length > 0) {
+          await ensurePrices(rows.map(r => r[2]));
+          for (const [id, tsMs, model, cwd, input, output, cacheRead, cacheWrite, directCost] of rows) {
+            const cur = {
+              input: num0(input),
+              output: num0(output),
+              cacheRead: num0(cacheRead),
+              cacheWrite: num0(cacheWrite),
+              cost: typeof directCost === 'number' && Number.isFinite(directCost) && directCost > 0 ? directCost : 0,
+              ts: tsMs,
+            };
+            const prev = file.seenDb.get(id);
+            const dIn = prev ? Math.max(0, cur.input - prev.input) : cur.input;
+            const dOut = prev ? Math.max(0, cur.output - prev.output) : cur.output;
+            const dCr = prev ? Math.max(0, cur.cacheRead - prev.cacheRead) : cur.cacheRead;
+            const dCw = prev ? Math.max(0, cur.cacheWrite - prev.cacheWrite) : cur.cacheWrite;
+            const dCost = prev ? Math.max(0, cur.cost - prev.cost) : cur.cost;
+            if (!prev || dIn + dOut + dCr + dCw > 0 || dCost > 0) {
+              file.seenDb.set(id, cur);
+              changedAny = true;
+            }
+            if (dIn + dOut + dCr + dCw <= 0) continue;
+            // OpenCode reports non-cached input, output+reasoning, cache read/write, and direct cost when known (>0).
+            record(tsMs, 'opencode', model || 'unknown', {
+              input: dIn, output: dOut, cacheRead: dCr, cacheWrite5m: dCw,
+            }, {
+              requests: prev ? 0 : 1,
+              directCost: dCost > 0 ? dCost : undefined,
+              cwd,
+            });
+          }
+        }
+        if (typeof page?.nextCursor === 'number' && page.nextCursor > file.cursor) {
+          file.cursor = page.nextCursor;
+          changedAny = true;
+        }
+        afterId = page?.nextId || undefined;
+        if (!page || page.done || rows.length === 0) break;
+      }
+      // Keep recent message snapshots for delta dedup across overlapping boundary scans without unbounded growth.
+      if (file.seenDb.size > 64) {
+        const pruneBefore = Date.now() - 7 * DAY;
+        for (const [id, rec] of file.seenDb) {
+          if ((rec?.ts ?? 0) < pruneBefore && file.seenDb.size > 64) {
+            file.seenDb.delete(id);
+            changedAny = true;
+          }
+        }
+      }
+      return changedAny;
+    },
+  },
 ];
+
+const AGENT_META = {
+  claude: { name: 'Claude', color: '#D97706' },
+  agy: { name: 'Antigravity', color: '#3B82F6' },
+  codex: { name: 'Codex', color: '#10B981' },
+  devin: { name: 'Devin', color: '#8B5CF6' },
+  opencode: { name: 'OpenCode', color: '#06B6D4' },
+  copilot: { name: 'Copilot', color: '#6366F1' },
+  grok: { name: 'Grok', color: '#EC4899' },
+};
+
+function agentDisplayName(agent) {
+  return AGENT_META[agent]?.name ?? agent;
+}
+
+function agentColor(agent) {
+  return AGENT_META[agent]?.color;
+}
 
 /** The directory Grok sessions keep in their path: sessions/<percent-encoded cwd>/<session>/usage.json. */
 function grokCwdOf(path) {
@@ -353,6 +469,7 @@ function serializeFile(file) {
   if (file.seenTurns instanceof Set) out.seenTurns = [...file.seenTurns];
   // Serialize dynamic-key Maps as entry arrays instead of plain objects so Jaunt does not spawn a unique Shape per dynamic key.
   if (file.lastShutdown instanceof Map) out.lastShutdown = [...file.lastShutdown.entries()];
+  if (file.seenDb instanceof Map) out.seenDb = [...file.seenDb.entries()];
   return out;
 }
 
@@ -364,6 +481,11 @@ function deserializeFile(raw) {
     file.lastShutdown = new Map(file.lastShutdown);
   } else if (file.lastShutdown && typeof file.lastShutdown === 'object' && !(file.lastShutdown instanceof Map)) {
     file.lastShutdown = new Map(Object.entries(file.lastShutdown));
+  }
+  if (Array.isArray(file.seenDb)) {
+    file.seenDb = new Map(file.seenDb);
+  } else if (file.seenDb && typeof file.seenDb === 'object' && !(file.seenDb instanceof Map)) {
+    file.seenDb = new Map(Object.entries(file.seenDb));
   }
   return file;
 }
@@ -497,7 +619,7 @@ async function addExportSnapshot(record) {
 }
 
 function record(timestamp, agent, model, tokens, { requests = 1, directCost, cwd } = {}) {
-  const ms = Date.parse(timestamp);
+  const ms = typeof timestamp === 'number' ? timestamp : Date.parse(timestamp);
   if (!Number.isFinite(ms) || ms < Date.now() - MAX_DAYS * DAY) return;
   const key = `${localDay(ms)}|${normalizeDir(cwd)}|${agent}|${model}`;
   const curInfo = priceSource();
@@ -516,7 +638,7 @@ function record(timestamp, agent, model, tokens, { requests = 1, directCost, cwd
   };
   const { input = 0, output = 0, cacheRead = 0, cacheWrite5m = 0, cacheWrite1h = 0 } = tokens;
   const cache = cacheRead + cacheWrite5m + cacheWrite1h;
-  row.requests += Math.max(1, requests);
+  row.requests += Math.max(0, requests);
   row.input += input;
   row.output += output;
   row.cache += cache;
@@ -774,10 +896,13 @@ export function scan({ refreshPrices = false } = {}) {
           }
           scannedRoots.push(root);
           for (const entry of listing.entries) {
-            if (entry.type !== 'file' || entry.mtime < cutoff) continue;
+            if (entry.type !== 'file') continue;
+            // SQLite databases in WAL mode write new rows to the sidecar -wal file before checkpointing, so the main
+            // .db file's mtime/size can lag behind live sessions. Always run their fast indexed incremental query.
+            if (source.kind !== 'sqlite' && entry.mtime < cutoff) continue;
             livePaths.add(entry.path);
             const known = files.get(entry.path);
-            if (known && known.size === entry.size && known.mtime === entry.mtime) continue;
+            if (source.kind !== 'sqlite' && known && known.size === entry.size && known.mtime === entry.mtime) continue;
             work.push({ source, entry });
           }
         }
@@ -787,8 +912,8 @@ export function scan({ refreshPrices = false } = {}) {
       // windows (`seen`) on files untouched for > 24h so thousands of old transcripts don't hold Sets in RAM.
       const seenCutoff = Date.now() - DAY;
       for (const [path, meta] of files) {
-        if ((typeof meta?.mtime === 'number' && meta.mtime < cutoff)
-            || (!livePaths.has(path) && scannedRoots.some(r => path.startsWith(r)))) {
+        if ((!livePaths.has(path) && scannedRoots.some(r => path.startsWith(r)))
+            || (!livePaths.has(path) && typeof meta?.mtime === 'number' && meta.mtime < cutoff)) {
           files.delete(path);
           dirty = true;
         } else if (meta?.seen && typeof meta.mtime === 'number' && meta.mtime < seenCutoff) {
@@ -801,7 +926,7 @@ export function scan({ refreshPrices = false } = {}) {
       const sizeBefore = totals.size;
       for (const { source, entry } of work) {
         let file = files.get(entry.path);
-        if (source.kind === 'json') {
+        if (source.kind === 'json' || source.kind === 'sqlite') {
           if (!file) {
             file = {};
             files.set(entry.path, file);
@@ -812,8 +937,18 @@ export function scan({ refreshPrices = false } = {}) {
           files.set(entry.path, file);
         }
         try {
-          if (source.kind === 'json') {
+          if (source.kind === 'sqlite') {
+            const dbChanged = await source.scanFile(file, entry.path, cutoff);
+            if (dbChanged || file.size !== entry.size || file.mtime !== entry.mtime) {
+              file.size = entry.size;
+              file.mtime = entry.mtime;
+              dirty = true;
+            }
+          } else if (source.kind === 'json') {
             await source.scanFile(file, entry.path);
+            file.size = entry.size;
+            file.mtime = entry.mtime;
+            dirty = true;
           } else {
             await source.prepare?.(file, entry.path);
             for (;;) {
@@ -825,10 +960,10 @@ export function scan({ refreshPrices = false } = {}) {
               file.offset = page.nextOffset;
               if (page.done || page.rows.length === 0) break;
             }
+            file.size = entry.size;
+            file.mtime = entry.mtime;
+            dirty = true;
           }
-          file.size = entry.size;
-          file.mtime = entry.mtime;
-          dirty = true;
         } catch {
           // A file being written or removed while we read it: try again on the next scan.
         }
@@ -891,34 +1026,36 @@ export class HistoryView {
 
   render() {
     const granted = SOURCES.filter(s => permissions.has(`fs.agentData.${s.agent}`));
-    const header = ui.row({ justify: 'between', align: 'center' }, [
-      ui.column({ gap: 0 }, [
-        ui.text(t('用量历史', 'Usage history'), { variant: 'title' }),
-        ui.text(t('仅本机记录：Claude、Codex、Antigravity、Copilot 与 Grok 会话记录里的 token 数；按 API 公开价格估算（非供应商实付金额）', 'This machine only: token counts from Claude, Codex, Antigravity, Copilot and Grok session records; API-equivalent estimates (not actual vendor billing)'), { variant: 'caption', color: 'muted' }),
-      ]),
-      ui.row({ gap: 2, align: 'center' }, [
-        ui.segmented({
-          value: String(this.days), options: [
-            { value: '7', label: t('7 天', '7 days') },
-            { value: '14', label: t('14 天', '14 days') },
-            { value: '30', label: t('30 天', '30 days') },
-            { value: '90', label: t('90 天', '90 days') },
-          ],
-          onChange: v => this.set('days', Number(v)),
-        }),
-        ui.segmented({
-          value: this.groupBy, options: [{ value: 'model', label: t('按模型', 'By model') }, { value: 'agent', label: t('按智能体', 'By agent') }, { value: 'project', label: t('按项目', 'By project') }],
-          onChange: v => this.set('groupBy', v),
-        }),
-        ui.button({
-          label: t('导出账单', 'Export bill'),
-          icon: 'lucide:receipt-text',
-          onClick: () => openBillExport(usageSnapshot, {
-            listSnapshots: listExportSnapshots,
-            saveSnapshot: addExportSnapshot,
+    const header = ui.column({ gap: 2 }, [
+      ui.row({ justify: 'between', align: 'center', gap: 2, wrap: true }, [
+        ui.column({ gap: 0 }, [
+          ui.text(t('用量历史', 'Usage history'), { variant: 'title' }),
+          ui.text(t('仅本机记录：Claude、Codex、Antigravity、Copilot、Grok、Devin 与 OpenCode 会话记录里的 token 数；按 API 公开价格估算（非供应商实付金额）', 'This machine only: token counts from Claude, Codex, Antigravity, Copilot, Grok, Devin and OpenCode session records; API-equivalent estimates (not actual vendor billing)'), { variant: 'caption', color: 'muted' }),
+        ]),
+        ui.row({ gap: 2, align: 'center', wrap: true }, [
+          ui.segmented({
+            value: String(this.days), options: [
+              { value: '7', label: t('7 天', '7 days') },
+              { value: '14', label: t('14 天', '14 days') },
+              { value: '30', label: t('30 天', '30 days') },
+              { value: '90', label: t('90 天', '90 days') },
+            ],
+            onChange: v => this.set('days', Number(v)),
           }),
-        }),
-        ui.button({ label: t('重新扫描', 'Rescan'), icon: 'lucide:refresh-cw', loading: !!scanning, onClick: () => scan({ refreshPrices: true }) }),
+          ui.segmented({
+            value: this.groupBy, options: [{ value: 'model', label: t('按模型', 'By model') }, { value: 'agent', label: t('按智能体', 'By agent') }, { value: 'project', label: t('按项目', 'By project') }],
+            onChange: v => this.set('groupBy', v),
+          }),
+          ui.button({
+            label: t('导出账单', 'Export bill'),
+            icon: 'lucide:receipt-text',
+            onClick: () => openBillExport(usageSnapshot, {
+              listSnapshots: listExportSnapshots,
+              saveSnapshot: addExportSnapshot,
+            }),
+          }),
+          ui.button({ label: t('重新扫描', 'Rescan'), icon: 'lucide:refresh-cw', loading: !!scanning, onClick: () => scan({ refreshPrices: true }) }),
+        ]),
       ]),
     ]);
 
@@ -972,7 +1109,8 @@ export class HistoryView {
       if (!sb) {
         sb = {
           key: seriesKey,
-          label: byProjectSeries ? projectLabelOf(seriesKey) : seriesKey,
+          label: byProjectSeries ? projectLabelOf(seriesKey) : agentDisplayName(seriesKey),
+          color: byProjectSeries ? undefined : agentColor(seriesKey),
           cost: new Array(days.length).fill(0),
           tokens: new Array(days.length).fill(0),
           totalCost: 0,
@@ -1016,7 +1154,7 @@ export class HistoryView {
     if (budgetSection) body.push(budgetSection);
 
     if (sum === 0 && !scanning) {
-      body.push(ui.emptyState({ icon: 'lucide:chart-column', title: t('这段时间没有记录', 'No records in this period'), description: t('用 Claude、Codex、Antigravity、Copilot 或 Grok 工作后，这里会按天显示 token 用量和费用。', 'After working with Claude, Codex, Antigravity, Copilot or Grok, daily tokens and cost show here.') }));
+      body.push(ui.emptyState({ icon: 'lucide:chart-column', title: t('这段时间没有记录', 'No records in this period'), description: t('用 Claude、Codex、Antigravity、Copilot、Grok、Devin 或 OpenCode 工作后，这里会按天显示 token 用量和费用。', 'After working with Claude, Codex, Antigravity, Copilot, Grok, Devin or OpenCode, daily tokens and cost show here.') }));
     } else {
       if (hasPriceChange) {
         const snapText = formatPriceVersion(snapshotMeta ?? {}, env.language);
@@ -1070,22 +1208,25 @@ export class HistoryView {
             ui.stat({
               label: t('费用环比', 'Cost vs prior'),
               value: formatChangePercent(cost, prevCost),
-              detail: t(`${usd(cost)} 对比 ${usd(prevCost)}（${signedMoney(cost - prevCost)}）`, `${usd(cost)} vs ${usd(prevCost)} (${signedMoney(cost - prevCost)})`),
+              color: changeColor(cost, prevCost),
+              detail: t(`上周期 ${usd(prevCost)} · ${signedMoney(cost - prevCost)}`, `Prior ${usd(prevCost)} · ${signedMoney(cost - prevCost)}`),
             }),
             ui.stat({
               label: t('Token 环比', 'Tokens vs prior'),
               value: formatChangePercent(sum, prevSum),
-              detail: t(`${compact(sum)} 对比 ${compact(prevSum)}`, `${compact(sum)} vs ${compact(prevSum)}`),
+              color: changeColor(sum, prevSum),
+              detail: t(`本周期 ${compact(sum)} · 上周期 ${compact(prevSum)}`, `${compact(sum)} vs ${compact(prevSum)}`),
             }),
             ui.stat({
               label: t('日均费用环比', 'Daily avg vs prior'),
               value: formatChangePercent(curDailyAvg, prevDailyAvg),
-              detail: t(`${usd(curDailyAvg)} 对比 ${usd(prevDailyAvg)}`, `${usd(curDailyAvg)} vs ${usd(prevDailyAvg)}`),
+              color: changeColor(curDailyAvg, prevDailyAvg),
+              detail: t(`本周期 ${usd(curDailyAvg)} · 上周期 ${usd(prevDailyAvg)}`, `${usd(curDailyAvg)} vs ${usd(prevDailyAvg)}`),
             }),
             ui.stat({
               label: t('活跃天数', 'Active days'),
-              value: `${activeDays} / ${prevActiveDays}`,
-              detail: t(`本周期 ${activeDays} 天 · 上周期 ${prevActiveDays} 天`, `${activeDays} days now · ${prevActiveDays} prior`),
+              value: `${activeDays} / ${this.days}`,
+              detail: t(`上周期 ${prevActiveDays} / ${this.days} 天`, `Prior ${prevActiveDays} / ${this.days} days`),
             }),
           ]),
         ]));
@@ -1102,30 +1243,35 @@ export class HistoryView {
         categories: days.map(d => d.slice(5)),
         series: chartSeries.length > 0 ? chartSeries : [{ name: byCost ? 'USD' : 'tokens', values: byCost ? costPerDay.map(round2) : tokensPerDay }],
         mode: this.chartMode === 'grouped' ? 'grouped' : 'stacked',
-        plotHeight: 200,
+        plotHeight: 224,
         label: byCost ? 'USD' : 'tokens',
         unit: byCost ? 'USD' : '',
         averageLabel: t('日均', 'Daily average'),
         valueLabel: t('当天', 'That day'),
+        totalLabel: t('合计', 'Total'),
+        showAverage: true,
+        area: true,
         compact: true,
-        showLegend: chartSeries.length > 1,
+        showLegend: chartSeries.length > 0,
         period: `${days[0]} – ${days[days.length - 1]}`,
       };
       body.push(ui.card({}, [
-        ui.row({ justify: 'between', align: 'center', gap: 2 }, [
+        ui.row({ justify: 'between', align: 'center', gap: 2, wrap: true }, [
           ui.text(byCost ? t('每天的费用（美元，API 估算）', 'Cost per day (USD, API est.)') : t('每天的 token', 'Tokens per day'), { variant: 'heading', grow: 1 }),
-          ui.segmented({
-            value: this.chartMode, options: [
-              { value: 'stacked', label: t('堆叠', 'Stacked') },
-              { value: 'grouped', label: t('分组', 'Grouped') },
-              { value: 'line', label: t('折线', 'Line') },
-            ],
-            onChange: v => this.set('chartMode', v),
-          }),
-          ui.segmented({
-            value: this.metric, options: [{ value: 'cost', label: t('费用', 'Cost') }, { value: 'tokens', label: 'Token' }],
-            onChange: v => this.set('metric', v),
-          }),
+          ui.row({ gap: 2, align: 'center' }, [
+            ui.segmented({
+              value: this.chartMode, options: [
+                { value: 'stacked', label: t('堆叠', 'Stacked') },
+                { value: 'grouped', label: t('分组', 'Grouped') },
+                { value: 'line', label: t('折线', 'Line') },
+              ],
+              onChange: v => this.set('chartMode', v),
+            }),
+            ui.segmented({
+              value: this.metric, options: [{ value: 'cost', label: t('费用', 'Cost') }, { value: 'tokens', label: 'Token' }],
+              onChange: v => this.set('metric', v),
+            }),
+          ]),
         ]),
         this.chartMode === 'line'
           ? ui.lineChart(chartProps)
@@ -1151,19 +1297,19 @@ export class HistoryView {
         };
       });
       const columns = [
-        ...(byProject ? [{ id: 'project', title: t('项目', 'Project') }] : byAgent ? [] : [{ id: 'model', title: t('模型', 'Model') }]),
-        ...(byProject ? [] : [{ id: 'agent', title: t('智能体', 'Agent') }]),
-        { id: 'cost', title: t('费用', 'Cost'), type: 'number', sortable: true, format: 'usd' },
-        { id: 'share', title: t('占比', 'Share'), align: 'end' },
-        { id: 'input', title: t('输入', 'Input'), type: 'number', sortable: true, format: 'compact' },
-        { id: 'output', title: t('输出', 'Output'), type: 'number', sortable: true, format: 'compact' },
-        { id: 'cache', title: t('缓存', 'Cache'), type: 'number', sortable: true, format: 'compact' },
-        { id: 'total', title: t('合计', 'Total'), type: 'number', sortable: true, format: 'compact' },
+        ...(byProject ? [{ id: 'project', title: t('项目', 'Project'), width: '*' }] : byAgent ? [] : [{ id: 'model', title: t('模型', 'Model'), width: '*' }]),
+        ...(byProject ? [] : [{ id: 'agent', title: t('智能体', 'Agent'), width: byAgent ? '*' : 84 }]),
+        { id: 'cost', title: t('费用', 'Cost'), type: 'number', sortable: true, format: 'usd', width: 92 },
+        { id: 'share', title: t('占比', 'Share'), align: 'end', width: 58 },
+        { id: 'input', title: t('输入', 'Input'), type: 'number', sortable: true, format: 'compact', width: 76 },
+        { id: 'output', title: t('输出', 'Output'), type: 'number', sortable: true, format: 'compact', width: 76 },
+        { id: 'cache', title: t('缓存', 'Cache'), type: 'number', sortable: true, format: 'compact', width: 76 },
+        { id: 'total', title: t('合计', 'Total'), type: 'number', sortable: true, format: 'compact', width: 76 },
       ];
       if (hasPriceChange) {
         columns.push(
-          { id: 'currentCost', title: t('按现价', 'At current'), type: 'number', sortable: true, format: 'usd' },
-          { id: 'delta', title: t('差额', 'Delta'), align: 'end' },
+          { id: 'currentCost', title: t('按现价', 'At current'), type: 'number', sortable: true, format: 'usd', width: 92 },
+          { id: 'delta', title: t('差额', 'Delta'), align: 'end', width: 86 },
         );
       }
       body.push(ui.card({ title: byProject ? t('按项目', 'By project') : byAgent ? t('按智能体', 'By agent') : t('按模型', 'By model') }, [
@@ -1171,6 +1317,8 @@ export class HistoryView {
           key: `${this.groupBy}:${hasPriceChange ? 'delta' : 'snap'}`,
           columns,
           rows,
+          minWidth: hasPriceChange ? 820 : (byAgent || byProject ? 580 : 660),
+          cellPadding: 8,
         }),
       ]));
     }
@@ -1230,11 +1378,12 @@ function buildChartSeries(seriesBuckets, byCost, dayCount) {
     .filter(s => (byCost ? s.totalCost > 0 : s.totalTokens > 0))
     .sort((a, b) => (byCost ? b.totalCost - a.totalCost : b.totalTokens - a.totalTokens) || b.totalTokens - a.totalTokens);
   if (ranked.length === 0) return [];
-  const maxSeries = 6;
+  const maxSeries = 7;
   const head = ranked.slice(0, maxSeries);
   const rest = ranked.slice(maxSeries);
   const out = head.map(s => ({
     name: s.label,
+    ...(s.color ? { color: s.color } : {}),
     values: (byCost ? s.cost.map(round2) : s.tokens),
   }));
   if (rest.length > 0) {
@@ -1245,10 +1394,19 @@ function buildChartSeries(seriesBuckets, byCost, dayCount) {
     }
     out.push({
       name: t('其他', 'Other'),
+      color: '#94A3B8',
       values: byCost ? otherValues.map(round2) : otherValues,
     });
   }
   return out;
+}
+
+function changeColor(current, previous) {
+  if (previous <= 0) return current > 0 ? 'accent' : 'muted';
+  const pct = ((current - previous) / previous) * 100;
+  if (pct <= -0.05) return 'success';
+  if (pct >= 20) return 'warning';
+  return 'default';
 }
 
 function formatChangePercent(current, previous) {

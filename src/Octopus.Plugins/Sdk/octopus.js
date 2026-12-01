@@ -342,6 +342,7 @@ export const fs = Object.freeze({
   readLines: (path, options = {}) => request('fs.readLines', { path, ...options }),
   tail: (path, options) => request('fs.tail', { path, ...options }),
   scanJsonLines: (path, options) => cancellable('fs.scanJsonLines', { path, fromOffset: options.fromOffset, where: options.where, select: options.select, limit: options.limit }, options.signal),
+  scanUsageDb: (path, options = {}) => cancellable('fs.scanUsageDb', { path, kind: options.kind, afterCursor: options.afterCursor, afterId: options.afterId, sinceMs: options.sinceMs, limit: options.limit }, options.signal),
   statMany: target => request('fs.statMany', Array.isArray(target) ? { paths: target } : target),
   async open(path, mode) {
     const { handle: h } = await request('fs.open', { path, mode });
