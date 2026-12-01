@@ -206,6 +206,7 @@ public sealed class FsModuleTests : IAsyncDisposable
                   '{"type":"assistant","message":{"model":"m1","usage":{"output_tokens":5}},"text":"secret"}\n' +
                   '{"type":"user","text":"hi"}\n' +
                   'not json\n' +
+                  '"assistant" but not json\n' +
                   '{"type":"assistant","message":{"model":"m2","usage":{"output_tokens":7}}}\n');
                 const first = await fs.scanJsonLines(file, { where: { type: 'assistant' }, select: ['message.model', 'message.usage.output_tokens'], limit: 1 });
                 const rest = await fs.scanJsonLines(file, { fromOffset: first.nextOffset, where: { type: 'assistant' }, select: ['message.model', 'message.usage.output_tokens'] });
@@ -217,6 +218,7 @@ public sealed class FsModuleTests : IAsyncDisposable
         Assert.Equal("""[["m1",5]]""", result["first"]!.ToJsonString());
         Assert.Equal("""[["m2",7]]""", result["rest"]!.ToJsonString());
         Assert.True(result["done"]!.GetValue<bool>());
+        // Only a broken line that could have matched counts: the one without "assistant" is passed over unparsed.
         Assert.Equal(1, result["skipped"]!.GetValue<int>());
     }
 

@@ -187,6 +187,7 @@ public sealed class FsModule : IPluginApiModule
                 FromOffset = call.Long("fromOffset") ?? 0,
                 Where = where,
                 Select = call.Strings("select"),
+                DistinctBy = call.String("distinctBy"),
                 Limit = (int)Math.Clamp(call.Long("limit") ?? FileAccessLimits.DefaultLineLimit, 1, 100_000),
             }, ct);
             // The rows are already JSON copied from the file: pasted in, not parsed and written again.

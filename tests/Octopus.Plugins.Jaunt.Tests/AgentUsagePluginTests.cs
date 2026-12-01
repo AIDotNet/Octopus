@@ -1009,12 +1009,13 @@ public sealed class AgentUsagePluginTests
             var today = now.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
             var yesterday = now.AddDays(-1).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
-            // Today: one reply whose prompt (10000 input + 250000 cache read) passes the 200K context tier.
+            // Today: one reply whose prompt (10000 input + 250000 cache read) passes the 200K context tier, written as Claude
+            // Code 2.1.3x does: one line per content block, each with the whole usage and no requestId.
             var claudeLog = Path.Combine(home, ".claude", "projects", "repo-app", "sess-1.jsonl");
             Directory.CreateDirectory(Path.GetDirectoryName(claudeLog)!);
-            File.WriteAllLines(claudeLog, [
-                $$$$"""{"type":"assistant","timestamp":"{{{{now.ToUniversalTime():O}}}}","requestId":"r1","cwd":"/repo/app","message":{"model":"claude-sonnet-9","usage":{"input_tokens":10000,"output_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":250000}}}""",
-            ]);
+            string Reply(string id, int input, int output, int cacheRead) =>
+                $$$$"""{"type":"assistant","timestamp":"{{{{now.ToUniversalTime():O}}}}","cwd":"/repo/app","message":{"id":"{{{{id}}}}","model":"claude-sonnet-9","usage":{"input_tokens":{{{{input}}}},"output_tokens":{{{{output}}}},"cache_creation_input_tokens":0,"cache_read_input_tokens":{{{{cacheRead}}}}}}}""";
+            File.WriteAllLines(claudeLog, [Reply("msg_1", 10000, 1000, 250000), Reply("msg_1", 10000, 1000, 250000)]);
 
             const string priceJson = """
                 {
@@ -1029,7 +1030,7 @@ public sealed class AgentUsagePluginTests
             };
 
             // Yesterday, as a version 2 snapshot stored it: per-prompt-size buckets, one of them (250K) past the tier,
-            // estimated at an older price ($1.00).
+            // estimated at an older price ($1.00). Its Claude row (counted per content block back then) is not kept.
             var store = harness.Paths.FilesDirectoryOf(Id);
             Directory.CreateDirectory(store);
             var legacy = Path.Combine(store, "usage-snapshot.json");
@@ -1038,7 +1039,9 @@ public sealed class AgentUsagePluginTests
                   "version": 2, "skipped": 0,
                   "snapshotMeta": { "source": "builtin", "count": 1, "estimatedAt": 1, "mixed": false },
                   "files": [],
-                  "totals": [["{{yesterday}}|/repo/old|claude|claude-sonnet-9", {
+                  "totals": [["{{yesterday}}|/repo/old|claude|claude-sonnet-9", { "requests": 9, "input": 9, "output": 9, "cost": 5.0,
+                    "nonDirect": { "input": 9, "output": 9, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0 } }],
+                  ["{{yesterday}}|/repo/old|codex|claude-sonnet-9", {
                     "requests": 2, "input": 300000, "output": 1000, "cache": 0, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0,
                     "total": 301000, "cost": 1.0, "unpriced": 0, "directCost": 0,
                     "nonDirect": { "input": 300000, "output": 1000, "cacheRead": 0, "cacheWrite5m": 0, "cacheWrite1h": 0 },
@@ -1078,23 +1081,30 @@ public sealed class AgentUsagePluginTests
             string[] Segments() => Directory.Exists(usageDir)
                 ? [.. Directory.GetFiles(usageDir, "????-??-??.*.json").Select(Path.GetFileName).Order(StringComparer.Ordinal)!]
                 : [];
-            JsonArray? rowCells = null;
+            JsonArray? claudeCells = null;
+            JsonArray? codexCells = null;
             JsonNode? rescan = null;
+            JsonArray? Cells(JsonNode? tree, string id) => Find(tree, "Table")?["p"]?["rows"]?.AsArray()
+                .FirstOrDefault(r => r?["id"]?.GetValue<string>() == id)?["cells"]?.AsArray();
             await Harness.WaitUntil(() =>
             {
                 var tree = LatestTree();
                 rescan = FindButtonByIcon(tree, "lucide:refresh-cw");
-                var row = Find(tree, "Table")?["p"]?["rows"]?.AsArray().FirstOrDefault(r => r?["id"]?.GetValue<string>() == "claude|claude-sonnet-9");
-                rowCells = row?["cells"]?.AsArray();
-                return rescan?["p"]?["loading"]?.GetValue<bool>() == false && rowCells is { Count: >= 10 } && Segments().Length == 2;
-            }, 15_000, () => $"segments: {string.Join(", ", Segments())}; cells: {rowCells?.ToJsonString()}");
+                claudeCells = Cells(tree, "claude|claude-sonnet-9");
+                codexCells = Cells(tree, "codex|claude-sonnet-9");
+                return rescan?["p"]?["loading"]?.GetValue<bool>() == false && claudeCells is { Count: >= 10 } && codexCells is { Count: >= 10 }
+                    && Segments().Length == 2;
+            }, 15_000, () => $"segments: {string.Join(", ", Segments())}; claude: {claudeCells?.ToJsonString()}; codex: {codexCells?.ToJsonString()}");
 
-            // Snapshot cost: yesterday's preserved $1.00 + today's reply at the tier rate
-            // (10000*6 + 1000*22.5 + 250000*0.6)/1e6 = $0.2325.
-            Assert.Equal(1.23, rowCells![2]!.GetValue<double>());
-            Assert.Equal(1.90, rowCells[8]!.GetValue<double>());
-            // At current prices the migrated buckets keep their split: (50000*3 + 500*15)/1e6 = $0.1575 below the tier and
-            // (250000*6 + 500*22.5)/1e6 = $1.51125 past it; with today's $0.2325 that is $1.90125.
+            // Claude: only today's reply, once although written twice, at the tier rate
+            // (10000*6 + 1000*22.5 + 250000*0.6)/1e6 = $0.2325; the old $5.00 row is gone.
+            Assert.Equal(0.23, claudeCells![2]!.GetValue<double>());
+            Assert.Equal(10000, claudeCells[4]!.GetValue<long>());
+            Assert.Equal(0.23, claudeCells[8]!.GetValue<double>());
+            // The migrated row keeps its $1.00 estimate; at current prices its buckets keep their split:
+            // (50000*3 + 500*15)/1e6 = $0.1575 below the tier and (250000*6 + 500*22.5)/1e6 = $1.51125 past it.
+            Assert.Equal(1.0, codexCells![2]!.GetValue<double>());
+            Assert.Equal(1.67, codexCells[8]!.GetValue<double>());
 
             // The single-file store is gone; one segment per day and a manifest replace it.
             Assert.False(File.Exists(legacy));
@@ -1117,9 +1127,7 @@ public sealed class AgentUsagePluginTests
             Assert.Equal(first, Segments());
 
             // A new reply today rewrites today's segment only.
-            File.AppendAllLines(claudeLog, [
-                $$$$"""{"type":"assistant","timestamp":"{{{{now.ToUniversalTime():O}}}}","requestId":"r2","cwd":"/repo/app","message":{"model":"claude-sonnet-9","usage":{"input_tokens":1000,"output_tokens":100,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}""",
-            ]);
+            File.AppendAllLines(claudeLog, [Reply("msg_2", 1000, 100, 0)]);
             await Rescan();
             var second = Segments();
             Assert.Contains(yesterdaySegment, second);

@@ -42,6 +42,12 @@ const FULL_LISTING_EVERY = 6 * 60 * 60_000;
 const LISTING_OVERLAP = 10 * 60_000;
 /** Views are told about scan progress at most this often. */
 const PROGRESS_NOTIFY_MS = 500;
+/** Files modified this recently are read first and at full speed: today's spend (and the budget guard) needs them. */
+const RECENT_WINDOW = 2 * DAY;
+/** Older backlog (a first scan, or after the store was lost) is read at most this fast, so it never hogs a core or the disk. */
+const BACKLOG_BYTES_PER_SECOND = 150 * 1024 * 1024;
+/** A long scan saves what it has read this often, so quitting part way doesn't lose it. */
+const SCAN_SAVE_EVERY = 30_000;
 const num0 = v => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
 // The project key of records with no working directory at all (some agents log none): it groups "we don't know" rows
 // without dropping them, and a budget can even be set on it. It is not a path, so it can never collide with one.
@@ -102,18 +108,23 @@ const SOURCES = [
     agent: 'claude',
     glob: 'projects/**/*.jsonl',
     where: { type: 'assistant' },
+    // Claude writes one line per content block of a reply, consecutively, each with the reply's whole usage: the host
+    // drops the consecutive repeats and `add` catches any left at a page boundary.
+    distinctBy: 'message.id',
     modelsOf: (file, rows) => rows.map(row => row[2]),
     select: ['timestamp', 'requestId', 'message.model', 'message.usage.input_tokens', 'message.usage.output_tokens',
       'message.usage.cache_creation_input_tokens', 'message.usage.cache_read_input_tokens',
-      'message.usage.cache_creation.ephemeral_1h_input_tokens', 'cwd'],
-    add(file, [timestamp, requestId, model, input, output, cacheWrite, cacheRead, write1h, cwd]) {
-      // Claude writes one line per content block of a reply, consecutively in the same transcript file, all with the
-      // same request id and usage. Only a small per-file window is needed instead of retaining every id for 92 days.
-      if (requestId) {
+      'message.usage.cache_creation.ephemeral_1h_input_tokens', 'cwd', 'message.id'],
+    add(file, [timestamp, requestId, model, input, output, cacheWrite, cacheRead, write1h, cwd, messageId]) {
+      // Claude Code 2.1.3x no longer writes requestId: the reply's message id identifies it then (without it, every
+      // content block counted the reply's usage again). Only a small per-file window is needed instead of retaining
+      // every id for 92 days.
+      const replyId = requestId || messageId;
+      if (replyId) {
         file.seen ??= new Set();
-        if (file.seen.has(requestId)) return;
+        if (file.seen.has(replyId)) return;
         if (file.seen.size >= 64) file.seen.delete(file.seen.values().next().value);
-        file.seen.add(requestId);
+        file.seen.add(replyId);
       }
       // Cache writes cost more for the 1-hour cache than for the 5-minute one; without the split, all are 5-minute.
       const oneHour = Math.min(write1h ?? 0, cacheWrite ?? 0);
@@ -739,6 +750,9 @@ async function migrateLegacySnapshot(parsed, cutoffDay) {
     if (!day || day < cutoffDay) continue;
     const model = parts[parts.length - 1];
     const agent = parts[parts.length - 2];
+    // Claude rows from before the store change counted each content block of a reply when the transcript had no
+    // requestId: they are read again from the transcripts instead of carried over.
+    if (agent === 'claude') continue;
     const cwd = parts.slice(1, -2).join('|');
     const row = rowOf(day, cwd, agent, model);
     row.requests = num0(raw.requests);
@@ -769,8 +783,17 @@ async function migrateLegacySnapshot(parsed, cutoffDay) {
   const fileEntries = Array.isArray(parsed.files) ? parsed.files
     : parsed.files && typeof parsed.files === 'object' ? Object.entries(parsed.files) : [];
   const today = localDay(Date.now());
+  let claudeRoots = [];
+  try {
+    claudeRoots = roots('claude');
+  } catch {
+    // No scopes: Claude transcripts are recognised by their place below.
+  }
+  const isClaudeTranscript = path => claudeRoots.some(r => path.startsWith(r)) || /[\\/]projects[\\/].*\.jsonl$/.test(path) && !/rollout-|events\.jsonl$|transcript\.jsonl$/.test(path);
   for (const entry of fileEntries) {
     if (!Array.isArray(entry) || typeof entry[0] !== 'string') continue;
+    // Start Claude transcripts over (see above), so their rows are counted once.
+    if (isClaudeTranscript(entry[0])) continue;
     const file = deserializeFile(entry[1]);
     // The day the file last changed stands in for the day its state did.
     const day = typeof file.mtime === 'number' && Number.isFinite(file.mtime) ? localDay(Math.min(file.mtime, Date.now())) : today;
@@ -1193,6 +1216,8 @@ function roots(agent) {
   return fs.scopes().filter(s => s.kind === 'agentdata' && s.agent === agent).map(s => s.root);
 }
 
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
 function changed() {
   lastNotify = Date.now();
   for (const listener of listeners) listener();
@@ -1285,10 +1310,24 @@ export function scan({ refreshPrices = false } = {}) {
           }
         }
       }
+      // Recent files first: they carry today's spend. The rest is backlog, read at a capped rate.
+      const recentSince = listingStarted - RECENT_WINDOW;
+      work.sort((a, b) => b.entry.mtime - a.entry.mtime);
       progress = { done: 0, total: work.length };
       changed();
       const rowsBefore = rowsCreated;
+      let paceStarted = 0;
+      let paceBytes = 0;
+      let lastSave = Date.now();
+      let reportedRecent = false;
       for (const { source, entry } of work) {
+        const backlog = entry.mtime < recentSince;
+        if (backlog && !reportedRecent) {
+          // Recent files are in: show them (and report today's spend) before the long tail.
+          reportedRecent = true;
+          changed();
+        }
+        if (backlog && paceStarted === 0) paceStarted = Date.now();
         let file = files.get(entry.path);
         if (source.kind === 'json' || source.kind === 'sqlite') {
           if (!file) {
@@ -1319,13 +1358,19 @@ export function scan({ refreshPrices = false } = {}) {
           } else {
             await source.prepare?.(file, entry.path);
             for (;;) {
-              const page = await fs.scanJsonLines(entry.path, { fromOffset: file.offset, where: source.where, select: source.select, limit: SCAN_PAGE_ROWS });
+              const from = file.offset;
+              const page = await fs.scanJsonLines(entry.path, { fromOffset: from, where: source.where, select: source.select, distinctBy: source.distinctBy, limit: SCAN_PAGE_ROWS });
               // Ensure current prices are loaded for the models on this page before recording new rows.
               await ensurePrices(source.modelsOf(file, page.rows));
               for (const row of page.rows) source.add(file, row);
               skipped += page.skipped;
               if (page.skipped > 0) manifestDirty = true;
               file.offset = page.nextOffset;
+              if (backlog) {
+                paceBytes += Math.max(0, page.nextOffset - from);
+                const wait = paceStarted + (paceBytes / BACKLOG_BYTES_PER_SECOND) * 1000 - Date.now();
+                if (wait > 20) await sleep(wait);
+              }
               if (page.done || page.rows.length === 0) break;
             }
             file.size = entry.size;
@@ -1338,6 +1383,10 @@ export function scan({ refreshPrices = false } = {}) {
         if (touched) touchFile(entry.path, file);
         progress = { done: progress.done + 1, total: progress.total };
         progressChanged();
+        if (Date.now() - lastSave > SCAN_SAVE_EVERY) {
+          await saveSnapshot();
+          lastSave = Date.now();
+        }
       }
       if (!snapshotMeta && days.size > 0) {
         const cur = priceSource();
