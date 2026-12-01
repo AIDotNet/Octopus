@@ -36,6 +36,11 @@ const BILL_SNAPSHOTS_FILE = 'bill-snapshots.json';
 const MAX_EXPORT_SNAPSHOTS = 50;
 /** Rows per scanJsonLines page: small enough that a reply (~170 bytes a row) stays out of the large-object heap. */
 const SCAN_PAGE_ROWS = 200;
+/**
+ * Rows per scanUsageDb page. Kept large: past the first page the Devin query checks every row against the rows before
+ * its cursor (to drop a reply seen in an earlier scan), so small pages turn one scan quadratic.
+ */
+const DB_PAGE_ROWS = 5000;
 /** How often a scan lists every session file (to notice deleted ones); in between it lists only modified ones. */
 const FULL_LISTING_EVERY = 6 * 60 * 60_000;
 /** Listings ask for files modified since the previous listing minus this, for coarse or skewed file clocks. */
@@ -117,14 +122,13 @@ const SOURCES = [
       'message.usage.cache_creation.ephemeral_1h_input_tokens', 'cwd', 'message.id'],
     add(file, [timestamp, requestId, model, input, output, cacheWrite, cacheRead, write1h, cwd, messageId]) {
       // Claude Code 2.1.3x no longer writes requestId: the reply's message id identifies it then (without it, every
-      // content block counted the reply's usage again). Only a small per-file window is needed instead of retaining
-      // every id for 92 days.
+      // content block counted the reply's usage again). A reply's lines are consecutive, so only the last reply id of
+      // the file is kept (the host already drops repeats inside a page); an older per-file window is read once.
       const replyId = requestId || messageId;
       if (replyId) {
-        file.seen ??= new Set();
-        if (file.seen.has(replyId)) return;
-        if (file.seen.size >= 64) file.seen.delete(file.seen.values().next().value);
-        file.seen.add(replyId);
+        if (file.lastReply === replyId || file.seen?.has(replyId)) return;
+        file.lastReply = replyId;
+        delete file.seen;
       }
       // Cache writes cost more for the 1-hour cache than for the 5-minute one; without the split, all are 5-minute.
       const oneHour = Math.min(write1h ?? 0, cacheWrite ?? 0);
@@ -319,7 +323,7 @@ const SOURCES = [
       file.cursor ??= 0;
       let changedAny = false;
       for (;;) {
-        const page = await fs.scanUsageDb(path, { kind: 'devin', afterCursor: file.cursor, sinceMs: cutoff, limit: SCAN_PAGE_ROWS });
+        const page = await fs.scanUsageDb(path, { kind: 'devin', afterCursor: file.cursor, sinceMs: cutoff, limit: DB_PAGE_ROWS });
         const rows = Array.isArray(page?.rows) ? page.rows : [];
         if (rows.length > 0) {
           await ensurePrices(rows.map(r => r[2]));
@@ -355,7 +359,7 @@ const SOURCES = [
       let afterId;
       let changedAny = false;
       for (;;) {
-        const page = await fs.scanUsageDb(path, { kind: 'opencode', afterCursor: file.cursor, afterId, sinceMs: cutoff, limit: SCAN_PAGE_ROWS });
+        const page = await fs.scanUsageDb(path, { kind: 'opencode', afterCursor: file.cursor, afterId, sinceMs: cutoff, limit: DB_PAGE_ROWS });
         const rows = Array.isArray(page?.rows) ? page.rows : [];
         if (rows.length > 0) {
           await ensurePrices(rows.map(r => r[2]));
@@ -631,20 +635,22 @@ function forEachRow(dayList, fn) {
   }
 }
 
-/** Records that a file's scan state changed today: it moves to today's segment, and both segments need saving. */
-function touchFile(path, file) {
-  const today = localDay(Date.now());
-  if (file.seg !== today) {
+/**
+ * Records that a file's scan state changed. It is stored in the segment of `day` (the day the file was last modified,
+ * so today's segment holds only files written today and old sessions are written once); a move dirties both segments.
+ */
+function touchFile(path, file, day) {
+  if (file.seg !== day) {
     if (file.seg) {
       segFiles.get(file.seg)?.delete(path);
       dirtyDays.add(file.seg);
     }
-    file.seg = today;
-    let set = segFiles.get(today);
-    if (!set) segFiles.set(today, set = new Set());
+    file.seg = day;
+    let set = segFiles.get(day);
+    if (!set) segFiles.set(day, set = new Set());
     set.add(path);
   }
-  dirtyDays.add(today);
+  dirtyDays.add(day);
 }
 
 function placeFile(path, file, day) {
@@ -1394,7 +1400,8 @@ export function scan({ refreshPrices = false } = {}) {
           // A file being written or removed while we read it: try again on the next scan.
           touched = true;
         }
-        if (touched) touchFile(entry.path, file);
+        // A database's file time can lag its WAL, so its state goes with the day it changed instead.
+        if (touched) touchFile(entry.path, file, localDay(source.kind === 'sqlite' ? listingStarted : Math.min(entry.mtime, listingStarted)));
         progress = { done: progress.done + 1, total: progress.total };
         progressChanged();
         if (Date.now() - lastSave > SCAN_SAVE_EVERY) {
