@@ -1626,6 +1626,7 @@ public sealed class ConfigBackupService : IConfigBackupService
         target.Cache = source.Cache;
         target.StarPrompt = source.StarPrompt;
         target.CoWorkPrompt = source.CoWorkPrompt;
+        target.Onboarding = source.Onboarding;
         target.UsageBudget = source.UsageBudget;
     }
 

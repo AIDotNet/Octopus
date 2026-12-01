@@ -20,9 +20,10 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
 
     private readonly string _path = Path.Combine(paths.DataDirectory, "settings.json");
     /// <summary>Guards <see cref="Current"/>, the pending flag and the timer.</summary>
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     /// <summary>One write at a time; each takes the latest settings once it holds this, so writes never land out of order.</summary>
-    private readonly object _writeGate = new();
+    private readonly Lock _writeGate = new();
+    private readonly Dictionary<string, string> _syncedSecretValues = new(StringComparer.Ordinal);
     private Timer? _timer;
     private bool _dirty;
     private bool _disposed;
@@ -43,6 +44,7 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
         HashSet<string> activeSecretKeys;
         lock (_writeGate)
         {
+            _syncedSecretValues.Clear();
             (loaded, activeSecretKeys) = ReadAndMigrate();
         }
         lock (_gate)
@@ -277,6 +279,7 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
                     if (!activeKeys.Contains(oldKey) && !failedKeys.Contains(oldKey))
                     {
                         await TryDeleteSecretAsync(oldKey).ConfigureAwait(false);
+                        _syncedSecretValues.Remove(oldKey);
                     }
                 }
             }
@@ -304,6 +307,7 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
                     if (resolved is not null)
                     {
                         memoryMap[key] = resolved;
+                        _syncedSecretValues[existingSecretName] = resolved;
                     }
                 }
             }
@@ -312,6 +316,7 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
                 var secretName = secretNameForKey(key);
                 if (await TrySetSecretAsync(secretName, value).ConfigureAwait(false))
                 {
+                    _syncedSecretValues[secretName] = value;
                     diskMap[key] = McpSecretReference.Prefix + secretName;
                     activeKeys.Add(secretName);
                     migrated = true;
@@ -336,13 +341,21 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
             else if (!string.IsNullOrEmpty(value) && secrets is { IsAvailable: true })
             {
                 var secretName = secretNameForKey(key);
-                if (await TrySetSecretAsync(secretName, value).ConfigureAwait(false))
+                if (_syncedSecretValues.TryGetValue(secretName, out var synced)
+                    && string.Equals(synced, value, StringComparison.Ordinal))
                 {
+                    diskMap[key] = McpSecretReference.Prefix + secretName;
+                    activeKeys.Add(secretName);
+                }
+                else if (await TrySetSecretAsync(secretName, value).ConfigureAwait(false))
+                {
+                    _syncedSecretValues[secretName] = value;
                     diskMap[key] = McpSecretReference.Prefix + secretName;
                     activeKeys.Add(secretName);
                 }
                 else
                 {
+                    _syncedSecretValues.Remove(secretName);
                     failedKeys.Add(secretName);
                 }
             }

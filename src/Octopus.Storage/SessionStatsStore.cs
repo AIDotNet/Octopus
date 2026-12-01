@@ -17,12 +17,14 @@ public sealed class SessionStatsStore : ISessionStatsStore, IDisposable
     private const int AutoPruneEveryWrites = 50;
     private const int QueryBatchSize = 500;
 
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly int _retentionDays;
     private readonly int _maxEntries;
     private readonly TimeProvider _timeProvider;
     private readonly string _connectionString;
+    private SqliteConnection? _connection;
     private bool _schemaInitialized;
+    private bool _walPermissionsEnforced;
     private int _writesSincePrune;
     private bool _disposed;
 
@@ -67,7 +69,7 @@ public sealed class SessionStatsStore : ISessionStatsStore, IDisposable
         lock (_gate)
         {
             if (_disposed) return;
-            using var connection = OpenConnectionLocked();
+            var connection = GetConnectionLocked();
             using var cmd = connection.CreateCommand();
             cmd.CommandText = """
                 INSERT INTO session_stats (
@@ -144,7 +146,7 @@ public sealed class SessionStatsStore : ISessionStatsStore, IDisposable
         lock (_gate)
         {
             if (_disposed) return;
-            using var connection = OpenConnectionLocked();
+            var connection = GetConnectionLocked();
             using var tx = connection.BeginTransaction();
 
             var existing = ReadSingleLocked(connection, update.SessionId, tx);
@@ -273,7 +275,7 @@ public sealed class SessionStatsStore : ISessionStatsStore, IDisposable
         lock (_gate)
         {
             if (_disposed) return;
-            using var connection = OpenConnectionLocked();
+            var connection = GetConnectionLocked();
             using var cmd = connection.CreateCommand();
             cmd.CommandText = """
                 UPDATE session_stats
@@ -301,7 +303,7 @@ public sealed class SessionStatsStore : ISessionStatsStore, IDisposable
         lock (_gate)
         {
             if (_disposed) return null;
-            using var connection = OpenConnectionLocked();
+            var connection = GetConnectionLocked();
             return ReadSingleLocked(connection, sessionId, tx: null);
         }
     }
@@ -319,7 +321,7 @@ public sealed class SessionStatsStore : ISessionStatsStore, IDisposable
         lock (_gate)
         {
             if (_disposed) return result;
-            using var connection = OpenConnectionLocked();
+            var connection = GetConnectionLocked();
             for (var offset = 0; offset < ids.Count; offset += QueryBatchSize)
             {
                 var count = Math.Min(QueryBatchSize, ids.Count - offset);
@@ -357,7 +359,7 @@ public sealed class SessionStatsStore : ISessionStatsStore, IDisposable
         lock (_gate)
         {
             if (_disposed) return [];
-            using var connection = OpenConnectionLocked();
+            var connection = GetConnectionLocked();
             using var cmd = connection.CreateCommand();
             cmd.CommandText = """
                 SELECT session_id, project_id, agent_id, account_id, model,
@@ -382,7 +384,7 @@ public sealed class SessionStatsStore : ISessionStatsStore, IDisposable
         lock (_gate)
         {
             if (_disposed) return [];
-            using var connection = OpenConnectionLocked();
+            var connection = GetConnectionLocked();
             using var cmd = connection.CreateCommand();
             cmd.CommandText = """
                 SELECT session_id, project_id, agent_id, account_id, model,
@@ -405,7 +407,7 @@ public sealed class SessionStatsStore : ISessionStatsStore, IDisposable
         lock (_gate)
         {
             if (_disposed) return 0;
-            using var connection = OpenConnectionLocked();
+            var connection = GetConnectionLocked();
             var deleted = PruneLocked(connection, effectiveNow);
             EnforcePrivateFilePermissions();
             return deleted;
@@ -418,7 +420,7 @@ public sealed class SessionStatsStore : ISessionStatsStore, IDisposable
         lock (_gate)
         {
             if (_disposed) return;
-            using var connection = OpenConnectionLocked();
+            var connection = GetConnectionLocked();
             using var cmd = connection.CreateCommand();
             cmd.CommandText = "DELETE FROM session_stats WHERE session_id = @session_id;";
             cmd.Parameters.AddWithValue("@session_id", sessionId);
@@ -431,11 +433,21 @@ public sealed class SessionStatsStore : ISessionStatsStore, IDisposable
         lock (_gate)
         {
             _disposed = true;
+            _connection?.Dispose();
+            _connection = null;
         }
     }
 
-    private SqliteConnection OpenConnectionLocked()
+    private SqliteConnection GetConnectionLocked()
     {
+        if (_connection is { State: System.Data.ConnectionState.Open })
+        {
+            return _connection;
+        }
+
+        _connection?.Dispose();
+        _connection = null;
+
         var dir = Path.GetDirectoryName(DatabasePath)!;
         UnixFile.EnsurePrivateDirectory(dir);
         EnsurePrivateDatabaseFileExists();
@@ -493,7 +505,9 @@ public sealed class SessionStatsStore : ISessionStatsStore, IDisposable
             busy.ExecuteNonQuery();
         }
 
+        _walPermissionsEnforced = false;
         EnforcePrivateFilePermissions();
+        _connection = connection;
         return connection;
     }
 
@@ -522,8 +536,9 @@ public sealed class SessionStatsStore : ISessionStatsStore, IDisposable
 
     private void EnforcePrivateFilePermissions()
     {
-        if (OperatingSystem.IsWindows()) return;
-        foreach (var path in (string[])[DatabasePath, DatabasePath + "-wal", DatabasePath + "-shm"])
+        if (OperatingSystem.IsWindows() || _walPermissionsEnforced) return;
+        var allPresent = true;
+        foreach (var path in (ReadOnlySpan<string>)[DatabasePath, DatabasePath + "-wal", DatabasePath + "-shm"])
         {
             try
             {
@@ -531,10 +546,19 @@ public sealed class SessionStatsStore : ISessionStatsStore, IDisposable
                 {
                     UnixFile.StripGroupAndOtherPermissions(path);
                 }
+                else
+                {
+                    allPresent = false;
+                }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
+                allPresent = false;
             }
+        }
+        if (allPresent)
+        {
+            _walPermissionsEnforced = true;
         }
     }
 

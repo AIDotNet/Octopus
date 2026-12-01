@@ -25,6 +25,8 @@ public sealed class AppSettingsModel
     public CacheSettings Cache { get; set; } = new();
     public StarPromptSettings StarPrompt { get; set; } = new();
     public CoWorkPromptSettings CoWorkPrompt { get; set; } = new();
+    /// <summary>Progress of the first-run setup guide (project → agent → backend → first session).</summary>
+    public OnboardingSettings Onboarding { get; set; } = new();
     public UsageBudgetSettings UsageBudget { get; set; } = new();
     /// <summary>Custom keyboard shortcut overrides keyed by <c>AppCommand</c> name (empty string clears/disables the shortcut).</summary>
     public Dictionary<string, string> ShortcutOverrides { get; set; } = [];
@@ -39,6 +41,44 @@ public sealed class CacheSettings
 
     /// <summary>Maximum disk cache size (in MiB) for Markdown and remote host images.</summary>
     public int ImageCacheMaxMb { get; set; } = DefaultImageCacheMaxMb;
+}
+
+/// <summary>Where the first-run setup guide stands.</summary>
+public enum OnboardingStatus
+{
+    /// <summary>Never opened; it opens by itself on a fresh install.</summary>
+    NotStarted,
+    /// <summary>Opened and left before the end: it opens again at the next start, where it was.</summary>
+    InProgress,
+    /// <summary>The user chose to skip it: it never opens by itself again.</summary>
+    Skipped,
+    /// <summary>A first session was started from it (or the user already had projects): it never opens by itself again.</summary>
+    Completed,
+}
+
+/// <summary>The steps of the first-run setup guide, in order.</summary>
+public enum OnboardingStep
+{
+    Project,
+    Agent,
+    Backend,
+    Launch,
+}
+
+/// <summary>
+/// Progress of the first-run setup guide, so that it can resume where it was left. The choices are hints only: the
+/// guide checks them against what exists (the project, the installed agent, the provider) before using them.
+/// </summary>
+public sealed class OnboardingSettings
+{
+    public OnboardingStatus Status { get; set; }
+    public OnboardingStep Step { get; set; }
+    public string? ProjectId { get; set; }
+    public string? AgentId { get; set; }
+    /// <summary><c>provider:&lt;id&gt;</c> when the user picked a managed provider; null for the agent's own sign-in.</summary>
+    public string? BackendRef { get; set; }
+    public AgentSurface? Surface { get; set; }
+    public DateTimeOffset? UpdatedUtc { get; set; }
 }
 
 /// <summary>Local-only frequency-control state for the non-intrusive CoWork binding reminder pill.</summary>

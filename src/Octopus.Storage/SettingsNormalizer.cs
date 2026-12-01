@@ -29,6 +29,13 @@ internal static class SettingsNormalizer
         if (string.IsNullOrWhiteSpace(settings.StarPrompt.LastActiveDate))
             settings.StarPrompt.LastActiveDate = null;
         settings.CoWorkPrompt ??= new();
+        settings.Onboarding ??= new();
+        if (string.IsNullOrWhiteSpace(settings.Onboarding.ProjectId))
+            settings.Onboarding.ProjectId = null;
+        if (string.IsNullOrWhiteSpace(settings.Onboarding.AgentId))
+            settings.Onboarding.AgentId = null;
+        if (string.IsNullOrWhiteSpace(settings.Onboarding.BackendRef))
+            settings.Onboarding.BackendRef = null;
         settings.CoWorkPrompt.PromptCount = Math.Max(0, settings.CoWorkPrompt.PromptCount);
         if (string.IsNullOrWhiteSpace(settings.CoWorkPrompt.AccountId))
             settings.CoWorkPrompt.AccountId = null;
