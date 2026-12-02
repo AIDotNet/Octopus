@@ -61,6 +61,13 @@ internal static class PluginsAppModule
             var projects = sp.GetService<IProjectService>();
             var guard = new UsageBudgetGuard(settings.Current.UsageBudget, projectKeyResolver: projects is null ? null : projects.ProjectKeyOf);
             settings.Changed += (_, _) => guard.UpdateSettings(settings.Current.UsageBudget);
+            projects?.Changed += (_, e) =>
+            {
+                if (e.Kind == ProjectChangeKind.Projects && e.PreviousPath is not null)
+                {
+                    guard.ReevaluateProjectKeys();
+                }
+            };
             return guard;
         });
         services.AddSingleton<ModelPriceCatalog>(sp => new ModelPriceCatalog(sp.GetRequiredService<PluginPaths>()));

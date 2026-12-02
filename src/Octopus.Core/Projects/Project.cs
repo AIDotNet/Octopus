@@ -8,6 +8,11 @@ public sealed class Project
     /// <summary>Absolute path of the project directory; the default working directory of its items.</summary>
     public string Path { get; set; } = "";
     /// <summary>
+    /// Previous local paths this project lived at before relocation, kept so same-day usage spend recorded under an
+    /// earlier folder path still rolls into this project's per-project budget accounting.
+    /// </summary>
+    public List<string> PreviousPaths { get; set; } = [];
+    /// <summary>
     /// The SSH host (an alias from ~/.ssh/config) when the project is on another machine: <see cref="Path"/> is then a
     /// folder on that host, kept as typed. Null: a folder on this computer.
     /// </summary>

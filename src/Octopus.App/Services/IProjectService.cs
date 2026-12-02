@@ -40,6 +40,8 @@ public interface IProjectService
     /// items, workspaces, agent bindings, run configurations and sandbox configuration.
     /// </summary>
     ProjectRelocateResult RelocateProject(string projectId, string newPath);
+    /// <summary>Updates the recorded path of a mirrored remote-host project after the host relocated it.</summary>
+    void UpdateRemoteProjectPath(string projectId, string path) { }
     void SetProjectColor(string projectId, string? color);
     /// <summary>Sets what the project's square shows: a color, a Lucide icon (null: the initial) and a thumbnail file (null: none).</summary>
     void SetProjectAppearance(string projectId, string? color, string? icon, string? image);

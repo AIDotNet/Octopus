@@ -2076,4 +2076,9 @@ public enum AppLangResourceKind
     ProjectFolderMissingAction,
     WorkspacePathMissingBadge,
     WorkspacePathMissingTip,
+    WorkspaceGitLinkBrokenBadge,
+    WorkspaceGitLinkBrokenTip,
+    RelocateWorktreeWarningTitle,
+    RelocateWorktreeWarningBody,
+    RelocateWorktreeWarningClose,
 }

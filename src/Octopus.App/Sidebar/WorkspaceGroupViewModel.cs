@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Localization;
 using Octopus.App.Services;
+using Octopus.App.Services.Workspaces;
 using Octopus.App.Settings.Sandboxes;
 using Octopus.Core.Projects;
 using Octopus.Core.Sandboxes;
@@ -48,7 +49,8 @@ public sealed partial class WorkspaceGroupViewModel : ObservableObject
         SandboxInstanceState? sandboxStateOverride = null,
         IReadOnlyList<SandboxPortMapping>? sandboxPortsOverride = null,
         Func<WorkspaceGroupViewModel, Task>? pushBranch = null,
-        bool isPathMissing = false)
+        bool isPathMissing = false,
+        WorkspacePathIssue? pathIssue = null)
     {
         Workspace = workspace;
         IsDefault = workspace is null;
@@ -56,7 +58,7 @@ public sealed partial class WorkspaceGroupViewModel : ObservableObject
         DisplayName = displayName;
         FullPath = fullPath;
         ShortPath = shortPath;
-        IsPathMissing = isPathMissing;
+        PathIssue = pathIssue ?? (isPathMissing ? WorkspacePathIssue.Missing : WorkspacePathIssue.None);
         TaskKey = workspace?.Task?.Key;
         TaskTitle = workspace?.Task?.Title;
         TaskUrl = workspace?.Task?.Url;
@@ -91,9 +93,16 @@ public sealed partial class WorkspaceGroupViewModel : ObservableObject
     public string DisplayName { get; }
     public string FullPath { get; }
     public string ShortPath { get; }
-    public bool IsPathMissing { get; }
-    public string MissingBadgeText => AppLangResources.Get(AppLangResourceKind.WorkspacePathMissingBadge);
-    public string MissingTip => AppLangResources.Get(AppLangResourceKind.WorkspacePathMissingTip);
+    public WorkspacePathIssue PathIssue { get; }
+    public bool IsPathMissing => PathIssue == WorkspacePathIssue.Missing;
+    public bool IsGitLinkBroken => PathIssue == WorkspacePathIssue.BrokenGitLink;
+    public bool HasPathIssue => PathIssue != WorkspacePathIssue.None;
+    public string MissingBadgeText => PathIssue == WorkspacePathIssue.BrokenGitLink
+        ? AppLangResources.Get(AppLangResourceKind.WorkspaceGitLinkBrokenBadge)
+        : AppLangResources.Get(AppLangResourceKind.WorkspacePathMissingBadge);
+    public string MissingTip => PathIssue == WorkspacePathIssue.BrokenGitLink
+        ? AppLangResources.Get(AppLangResourceKind.WorkspaceGitLinkBrokenTip)
+        : AppLangResources.Get(AppLangResourceKind.WorkspacePathMissingTip);
     public string? TaskKey { get; }
     public string? TaskTitle { get; }
     public string? TaskUrl { get; }

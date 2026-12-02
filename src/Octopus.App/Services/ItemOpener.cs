@@ -3,8 +3,10 @@ using Octopus.Agents.Accounts;
 using Octopus.Agents.Providers;
 using Octopus.App.Common;
 using Octopus.App.Localization;
+using Octopus.App.Services.Workspaces;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using Octopus.Git;
 using Octopus.Platform;
 using Octopus.Ssh;
 using Octopus.Storage;
@@ -26,7 +28,8 @@ public sealed class ItemOpener(
     Octopus.App.Remote.RemoteProjectAccess? access = null,
     IAgentAccountService? accounts = null,
     IAgentBackendResolver? backends = null,
-    ISecretStore? secrets = null) : IItemOpener
+    ISecretStore? secrets = null,
+    IGitService? git = null) : IItemOpener
 {
     public ProjectItem? OpenTerminal(string? workspaceId = null, string? workingDirectory = null)
     {
@@ -362,11 +365,41 @@ public sealed class ItemOpener(
             var result = projects.RelocateProject(project.Id, picked);
             if (result.Succeeded)
             {
+                if (git is not null && result.Project is { } relocated)
+                {
+                    var repair = await WorktreeHealth.RepairAfterRelocateAsync(git, relocated, result.PreviousPath, paths);
+                    result = result with { WorktreeRepair = repair };
+                    if (repair.HasIssues)
+                    {
+                        var detail = FormatWorktreeRepairWarning(repair);
+                        await dialogs.ConfirmAsync(
+                            AppLangResources.Get(AppLangResourceKind.RelocateWorktreeWarningTitle),
+                            AppLangResources.Format(AppLangResourceKind.RelocateWorktreeWarningBody, detail),
+                            AppLangResources.Get(AppLangResourceKind.RelocateWorktreeWarningClose));
+                    }
+                }
                 return result;
             }
             initialPath = picked;
             error = FormatRelocateError(result);
         }
+    }
+
+    private static string FormatWorktreeRepairWarning(WorktreeRepairReport repair)
+    {
+        var lines = new List<string>();
+        foreach (var issue in repair.Issues)
+        {
+            var reason = issue.Issue == WorkspacePathIssue.Missing
+                ? AppLangResources.Get(AppLangResourceKind.WorkspacePathMissingBadge)
+                : AppLangResources.Get(AppLangResourceKind.WorkspaceGitLinkBrokenBadge);
+            lines.Add($"• {issue.WorkspaceName} ({reason}): {issue.Path}");
+        }
+        if (!string.IsNullOrWhiteSpace(repair.RepairError))
+        {
+            lines.Add($"git worktree repair: {repair.RepairError}");
+        }
+        return lines.Count > 0 ? "\n\n" + string.Join("\n", lines) : "";
     }
 
     public static string FormatRelocateError(ProjectRelocateResult result) => result.Error switch

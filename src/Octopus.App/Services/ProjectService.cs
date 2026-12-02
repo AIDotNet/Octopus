@@ -134,6 +134,10 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             Name = string.IsNullOrWhiteSpace(name) ? PathText.NameOf(full) : name.Trim(),
             Color = Palette[_document.Projects.Count % Palette.Length],
         };
+        if (host is null)
+        {
+            ClearPreviousPathClaim(full);
+        }
         _document.Projects.Add(project);
         // Without a current project there is nothing on screen to keep: the new one becomes it either way.
         if (!activate && _document.ActiveProjectId is not null)
@@ -300,13 +304,33 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         var pathChanged = !string.Equals(previousPath, normalized, StringComparison.Ordinal);
         project.Path = normalized;
 
-        if (!string.IsNullOrWhiteSpace(previousPath) && !string.Equals(previousPath, normalized, StringComparison.Ordinal))
+        if (!string.IsNullOrWhiteSpace(previousPath) && pathChanged)
         {
-            RemapProjectItems(project, previousPath, normalized);
+            RecordRelocatedPreviousPath(project, previousPath, normalized);
+            var remappedWorkspaces = RemapProjectWorkspaces(project, previousPath, normalized);
+            RemapProjectItems(project, previousPath, normalized, remappedWorkspaces);
+            MigrateProjectBudgetLimit(previousPath, normalized);
         }
 
         Raise(ProjectChangeKind.Projects, project, save: pathChanged, previousPath: previousPath);
         return new ProjectRelocateResult(true, Project: project, PreviousPath: previousPath, NewPath: normalized);
+    }
+
+    public void UpdateRemoteProjectPath(string projectId, string path)
+    {
+        var project = Find(projectId);
+        if (project is null || !ProjectLocation.IsOnRemoteHost(project) || string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+        var normalized = RemotePath(path);
+        if (string.Equals(project.Path, normalized, StringComparison.Ordinal))
+        {
+            return;
+        }
+        var previousPath = project.Path;
+        project.Path = normalized;
+        Raise(ProjectChangeKind.Projects, project, previousPath: previousPath);
     }
 
     /// <summary>Validates and normalizes a local filesystem path for project relocation.</summary>
@@ -407,50 +431,235 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         }
     }
 
-    private void RemapProjectItems(Project project, string previousPath, string newPath)
+    private void ClearPreviousPathClaim(string path)
+    {
+        var normalized = TryFullPathOrRaw(path);
+        foreach (var existing in _document.Projects)
+        {
+            if (ProjectLocation.IsOnThisComputer(existing) && existing.PreviousPaths.Count > 0)
+            {
+                existing.PreviousPaths.RemoveAll(p => paths.Equals(TryFullPathOrRaw(p), normalized));
+            }
+        }
+    }
+
+    private void RecordRelocatedPreviousPath(Project project, string previousPath, string newPath)
     {
         var normalizedPrevious = TryFullPathOrRaw(previousPath);
+        ClearPreviousPathClaim(newPath);
+        if (!paths.Equals(normalizedPrevious, newPath)
+            && !project.PreviousPaths.Any(p => paths.Equals(TryFullPathOrRaw(p), normalizedPrevious)))
+        {
+            project.PreviousPaths.Add(normalizedPrevious);
+        }
+    }
+
+    private Dictionary<string, (string OldPath, string NewPath)> RemapProjectWorkspaces(Project project, string previousPath, string newPath)
+    {
+        var remapped = new Dictionary<string, (string OldPath, string NewPath)>(StringComparer.Ordinal);
+        if (project.Workspaces.Count == 0)
+        {
+            return remapped;
+        }
+        var normalizedPrevious = TryFullPathOrRaw(previousPath);
+        var newIsInsideOld = !paths.Equals(normalizedPrevious, newPath)
+            && paths.IsUnderOrEqual(normalizedPrevious, newPath);
+
+        foreach (var ws in project.Workspaces)
+        {
+            if (string.IsNullOrWhiteSpace(ws.Path))
+            {
+                continue;
+            }
+            var normalizedWs = TryFullPathOrRaw(ws.Path);
+            if (!paths.IsUnderOrEqual(normalizedPrevious, normalizedWs))
+            {
+                continue;
+            }
+            // When relocating into a subfolder of the old root, leave worktrees that already live under the new root untouched.
+            if (newIsInsideOld && paths.IsUnderOrEqual(newPath, normalizedWs))
+            {
+                continue;
+            }
+            var candidate = RemapSubpath(normalizedPrevious, newPath, normalizedWs);
+            if (candidate is null || paths.Equals(normalizedWs, candidate))
+            {
+                continue;
+            }
+            // Remap when the moved worktree exists at the new location (or when old path vanished and new target exists).
+            if (Directory.Exists(candidate))
+            {
+                var oldWsPath = ws.Path;
+                ws.Path = candidate;
+                remapped[ws.Id] = (TryFullPathOrRaw(oldWsPath), candidate);
+            }
+        }
+        return remapped;
+    }
+
+    private void RemapProjectItems(
+        Project project,
+        string previousPath,
+        string newPath,
+        IReadOnlyDictionary<string, (string OldPath, string NewPath)> remappedWorkspaces)
+    {
+        var normalizedPrevious = TryFullPathOrRaw(previousPath);
+        var newIsInsideOld = !paths.Equals(normalizedPrevious, newPath)
+            && paths.IsUnderOrEqual(normalizedPrevious, newPath);
+
         foreach (var item in project.Items)
         {
             if (!string.IsNullOrEmpty(item.WorkspaceId))
             {
-                // Worktree-bound items stay linked to their ProjectWorkspace record.
+                // Worktree-bound items stay linked to their ProjectWorkspace record and only remap when that workspace moved.
+                if (remappedWorkspaces.TryGetValue(item.WorkspaceId, out var wsMove))
+                {
+                    RemapItemPaths(item, wsMove.OldPath, wsMove.NewPath, allowRootFallbackWhenMissing: true);
+                }
                 continue;
             }
-            if (item.Kind is ProjectItemKind.Terminal or ProjectItemKind.Agent
-                && !string.IsNullOrWhiteSpace(item.WorkingDirectory)
-                && paths.IsUnderOrEqual(normalizedPrevious, item.WorkingDirectory))
+            RemapItemPaths(item, normalizedPrevious, newPath, allowRootFallbackWhenMissing: true, newIsInsideOld: newIsInsideOld);
+        }
+    }
+
+    private void RemapItemPaths(
+        ProjectItem item,
+        string oldRoot,
+        string newRoot,
+        bool allowRootFallbackWhenMissing,
+        bool newIsInsideOld = false)
+    {
+        if (item.Kind is ProjectItemKind.Terminal or ProjectItemKind.Agent
+            && !string.IsNullOrWhiteSpace(item.WorkingDirectory))
+        {
+            var normalizedDir = TryFullPathOrRaw(item.WorkingDirectory);
+            if (!paths.IsUnderOrEqual(oldRoot, normalizedDir))
             {
-                if (paths.Equals(normalizedPrevious, item.WorkingDirectory))
-                {
-                    item.WorkingDirectory = newPath;
-                }
-                else
-                {
-                    var remapped = RemapSubpath(normalizedPrevious, newPath, item.WorkingDirectory);
-                    if (remapped is not null && Directory.Exists(remapped))
-                    {
-                        item.WorkingDirectory = remapped;
-                    }
-                    else if (!Directory.Exists(item.WorkingDirectory))
-                    {
-                        item.WorkingDirectory = newPath;
-                    }
-                }
+                return;
             }
-            else if (item.Kind == ProjectItemKind.File
-                && item.RemotePath is null
-                && !string.IsNullOrWhiteSpace(item.FilePath)
-                && paths.IsUnderOrEqual(normalizedPrevious, item.FilePath))
+            if (newIsInsideOld && paths.IsUnderOrEqual(newRoot, normalizedDir))
             {
-                var remapped = RemapSubpath(normalizedPrevious, newPath, item.FilePath);
-                if (remapped is not null && File.Exists(remapped))
+                return;
+            }
+            if (paths.Equals(oldRoot, normalizedDir))
+            {
+                item.WorkingDirectory = newRoot;
+            }
+            else
+            {
+                var remapped = RemapSubpath(oldRoot, newRoot, normalizedDir);
+                if (remapped is not null && Directory.Exists(remapped))
                 {
-                    item.FilePath = remapped;
+                    item.WorkingDirectory = remapped;
+                }
+                else if (allowRootFallbackWhenMissing && !Directory.Exists(normalizedDir))
+                {
+                    item.WorkingDirectory = newRoot;
                 }
             }
         }
+        else if (item.Kind == ProjectItemKind.File
+            && item.RemotePath is null
+            && !string.IsNullOrWhiteSpace(item.FilePath))
+        {
+            var normalizedFile = TryFullPathOrRaw(item.FilePath);
+            if (!paths.IsUnderOrEqual(oldRoot, normalizedFile))
+            {
+                return;
+            }
+            if (newIsInsideOld && paths.IsUnderOrEqual(newRoot, normalizedFile))
+            {
+                return;
+            }
+            var remapped = RemapSubpath(oldRoot, newRoot, normalizedFile);
+            if (remapped is not null && File.Exists(remapped))
+            {
+                item.FilePath = remapped;
+            }
+        }
     }
+
+    private void MigrateProjectBudgetLimit(string previousPath, string newPath)
+    {
+        if (settings is null)
+        {
+            return;
+        }
+        var normalizedPrevious = TryFullPathOrRaw(previousPath);
+        if (paths.Equals(normalizedPrevious, newPath))
+        {
+            return;
+        }
+        var currentLimits = settings.Current.UsageBudget.PerProjectDailyLimits;
+        var hasMatchingKey = false;
+        foreach (var key in currentLimits.Keys)
+        {
+            if (IsMatchingLocalBudgetKey(key, normalizedPrevious))
+            {
+                hasMatchingKey = true;
+                break;
+            }
+        }
+        if (!hasMatchingKey)
+        {
+            return;
+        }
+
+        settings.Update(s =>
+        {
+            var limits = s.UsageBudget.PerProjectDailyLimits;
+            var matchedKeys = new List<string>();
+            double? migratedLimit = null;
+            foreach (var (key, value) in limits)
+            {
+                if (IsMatchingLocalBudgetKey(key, normalizedPrevious))
+                {
+                    matchedKeys.Add(key);
+                    if (value > 0)
+                    {
+                        migratedLimit = migratedLimit is { } current ? Math.Min(current, value) : value;
+                    }
+                }
+            }
+            if (matchedKeys.Count == 0)
+            {
+                return;
+            }
+            foreach (var key in matchedKeys)
+            {
+                limits.Remove(key);
+            }
+            if (migratedLimit is > 0)
+            {
+                double? existingTarget = null;
+                var existingTargetKeys = new List<string>();
+                foreach (var (key, value) in limits)
+                {
+                    if (IsMatchingLocalBudgetKey(key, newPath))
+                    {
+                        existingTargetKeys.Add(key);
+                        if (value > 0)
+                        {
+                            existingTarget = existingTarget is { } current ? Math.Min(current, value) : value;
+                        }
+                    }
+                }
+                foreach (var key in existingTargetKeys)
+                {
+                    limits.Remove(key);
+                }
+                limits[newPath] = existingTarget is > 0
+                    ? Math.Min(existingTarget.Value, migratedLimit.Value)
+                    : migratedLimit.Value;
+            }
+        });
+    }
+
+    private bool IsMatchingLocalBudgetKey(string key, string normalizedPath) =>
+        !string.IsNullOrWhiteSpace(key)
+        && key != "?"
+        && Path.IsPathFullyQualified(key)
+        && paths.Equals(TryFullPathOrRaw(key), normalizedPath);
 
     private static string? RemapSubpath(string oldRoot, string newRoot, string fullPath)
     {
@@ -460,6 +669,13 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             if (string.IsNullOrEmpty(relative) || relative == ".")
             {
                 return newRoot;
+            }
+            if (Path.IsPathRooted(relative)
+                || relative == ".."
+                || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                || relative.StartsWith(".." + Path.AltDirectorySeparatorChar, StringComparison.Ordinal))
+            {
+                return null;
             }
             return Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(newRoot, relative)));
         }
@@ -966,7 +1182,8 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         if (dir.Length > 1) dir = dir.TrimEnd('/', '\\');
         if (dir == "?") return dir;
         // The longest matching root wins, so a branch workspace of one project inside another project's directory is
-        // still counted under the project it was created for.
+        // still counted under the project it was created for. Active project roots always take precedence over
+        // historical pre-relocation paths.
         string? best = null;
         var bestLength = -1;
         foreach (var project in _document.Projects)
@@ -979,6 +1196,21 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
                 {
                     best = project.Path;
                     bestLength = root.Length;
+                }
+            }
+        }
+        if (best is not null) return best;
+
+        foreach (var project in _document.Projects)
+        {
+            if (!DeviceKeys.Matches(project, DeviceKeys.Local) || project.PreviousPaths.Count == 0) continue;
+            foreach (var previous in project.PreviousPaths)
+            {
+                if (string.IsNullOrWhiteSpace(previous)) continue;
+                if (previous.Length > bestLength && paths.IsUnderOrEqual(previous, dir))
+                {
+                    best = project.Path;
+                    bestLength = previous.Length;
                 }
             }
         }
@@ -1300,6 +1532,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             Id = project.Id,
             Name = project.Name,
             Path = project.Path,
+            PreviousPaths = [.. project.PreviousPaths],
             SshHost = project.SshHost,
             RemoteHost = project.RemoteHost,
             RemoteId = project.RemoteId,

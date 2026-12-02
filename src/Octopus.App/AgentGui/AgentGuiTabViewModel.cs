@@ -1804,6 +1804,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
         try
         {
+            if (!AgentLaunchPaths.TryValidateWorkingDirectory(_project, _item, out _, out var cwdError))
+            {
+                throw new InvalidOperationException(cwdError ?? "Workspace directory is unavailable.");
+            }
             var agentSettings = _settings.Current.Agents;
             var profile = agentSettings.ProfileOf(_definition.Id);
             IReadOnlyDictionary<string, string>? accountEnv = null;

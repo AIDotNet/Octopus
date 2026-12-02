@@ -54,7 +54,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     private readonly Dictionary<string, bool> _defaultCollapsed = [];
     private readonly ConcurrentDictionary<string, (bool PathExists, bool IsGit, string? Branch)> _gitProbeCache =
         new(OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
-    private HashSet<string> _missingWorkspaceIds = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _pendingRelocatePreviousPaths = new(StringComparer.Ordinal);
+    private Dictionary<string, WorkspacePathIssue> _workspacePathIssues = new(StringComparer.Ordinal);
     private bool _updatingName;
     private bool _moving;
     private bool _isActive = true;
@@ -358,6 +359,10 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         if (e.Kind == ProjectChangeKind.Projects && e.PreviousPath is not null)
         {
             _gitProbeCache.TryRemove(e.PreviousPath, out _);
+            if (e.Project?.Id is { Length: > 0 } relocatedId)
+            {
+                _pendingRelocatePreviousPaths[relocatedId] = e.PreviousPath;
+            }
             if (e.Project?.Path is { Length: > 0 } nextPath)
             {
                 _gitProbeCache.TryRemove(nextPath, out _);
@@ -491,7 +496,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         if (!string.Equals(previousProjectId, project?.Id, StringComparison.Ordinal))
         {
             LastProjectSwitchDirection = ProjectSwitchMotion.ResolveDirection(_projects, previousProjectId, project?.Id);
-            _missingWorkspaceIds.Clear();
+            _workspacePathIssues.Clear();
             if (project is not null && ProjectLocation.IsOnThisComputer(project)
                 && _gitProbeCache.TryGetValue(project.Path, out var cachedGit))
             {
@@ -736,7 +741,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 pushBranch: _git is not null
                     ? g => PushSandboxBranchAsync(project, g.Workspace)
                     : null,
-                isPathMissing: _missingWorkspaceIds.Contains(ws.Id)));
+                pathIssue: _workspacePathIssues.GetValueOrDefault(ws.Id, WorkspacePathIssue.None)));
         }
     }
 
@@ -797,7 +802,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         if (project is null || !ProjectLocation.IsOnThisComputer(project) || string.IsNullOrWhiteSpace(project.Path))
         {
             IsProjectPathMissing = false;
-            _missingWorkspaceIds.Clear();
+            _workspacePathIssues.Clear();
             IsGitProject = false;
             DefaultBranchName = null;
             return;
@@ -805,32 +810,53 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         var projectPath = project.Path;
         var workspaceSnapshots = project.Workspaces.Select(w => (w.Id, w.Path)).ToList();
         var checkGit = _git is not null;
-        // Fast, zero-subprocess folder + .git/HEAD probe off the UI thread.
-        var (pathExists, isGit, branch, missingWs) = await Task.Run(() =>
+        var pendingPreviousPath = _pendingRelocatePreviousPaths.TryRemove(project.Id, out var prevPath) ? prevPath : null;
+
+        static Dictionary<string, WorkspacePathIssue> ProbeWorkspaces(
+            IReadOnlyList<(string Id, string Path)> snapshots,
+            string? repoProjectPath)
+        {
+            var issues = new Dictionary<string, WorkspacePathIssue>(StringComparer.Ordinal);
+            foreach (var (id, wsPath) in snapshots)
+            {
+                var issue = WorktreeHealth.Check(wsPath, repoProjectPath);
+                if (issue != WorkspacePathIssue.None)
+                {
+                    issues[id] = issue;
+                }
+            }
+            return issues;
+        }
+
+        // Fast, zero-subprocess folder + .git/HEAD + linked-worktree probe off the UI thread.
+        var (pathExists, isGit, branch, wsIssues) = await Task.Run(() =>
         {
             var (exists, gitFound, gitBranch) = checkGit
                 ? ProbeGitHeadFast(projectPath)
                 : (Directory.Exists(projectPath), false, null);
-            var missing = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var (id, wsPath) in workspaceSnapshots)
-            {
-                if (string.IsNullOrWhiteSpace(wsPath) || !Directory.Exists(wsPath))
-                {
-                    missing.Add(id);
-                }
-            }
-            return (exists, gitFound, gitBranch, missing);
+            var issues = ProbeWorkspaces(workspaceSnapshots, gitFound ? projectPath : null);
+            return (exists, gitFound, gitBranch, issues);
         }).ConfigureAwait(false);
         if (version != _gitCheckVersion) return;
+
+        // After relocating a git project, repair linked worktrees non-destructively before finalizing UI badges.
+        if (isGit && _git is not null && pendingPreviousPath is not null)
+        {
+            await WorktreeHealth.RepairAfterRelocateAsync(_git, project, pendingPreviousPath).ConfigureAwait(false);
+            if (version != _gitCheckVersion) return;
+            wsIssues = await Task.Run(() => ProbeWorkspaces(workspaceSnapshots, projectPath)).ConfigureAwait(false);
+            if (version != _gitCheckVersion) return;
+        }
+
         _gitProbeCache[projectPath] = (pathExists, isGit, branch);
 
         UiContext.PostToUi(() =>
         {
             if (version != _gitCheckVersion) return;
             var branchChanged = DefaultBranchName != branch;
-            var missingChanged = IsProjectPathMissing != !pathExists || !_missingWorkspaceIds.SetEquals(missingWs);
+            var missingChanged = IsProjectPathMissing != !pathExists || !WorkspaceIssuesEqual(_workspacePathIssues, wsIssues);
             IsProjectPathMissing = !pathExists;
-            _missingWorkspaceIds = missingWs;
+            _workspacePathIssues = wsIssues;
             IsGitProject = isGit;
             DefaultBranchName = branch;
             if ((branchChanged || missingChanged) && HasWorkspaces && _isActive) Rebuild();
@@ -843,7 +869,34 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 if (version != _gitCheckVersion) return;
             }
             await _workspaces.SyncAsync(project).ConfigureAwait(false);
+            if (version != _gitCheckVersion) return;
+
+            // Re-probe after sync in case SyncAsync repaired a broken worktree link.
+            var postSyncSnapshots = project.Workspaces.Select(w => (w.Id, w.Path)).ToList();
+            var postSyncIssues = await Task.Run(() => ProbeWorkspaces(postSyncSnapshots, projectPath)).ConfigureAwait(false);
+            if (version != _gitCheckVersion) return;
+            UiContext.PostToUi(() =>
+            {
+                if (version != _gitCheckVersion) return;
+                if (!WorkspaceIssuesEqual(_workspacePathIssues, postSyncIssues))
+                {
+                    _workspacePathIssues = postSyncIssues;
+                    if (HasWorkspaces && _isActive) Rebuild();
+                }
+            });
         }
+    }
+
+    private static bool WorkspaceIssuesEqual(
+        Dictionary<string, WorkspacePathIssue> a,
+        Dictionary<string, WorkspacePathIssue> b)
+    {
+        if (a.Count != b.Count) return false;
+        foreach (var (key, value) in a)
+        {
+            if (!b.TryGetValue(key, out var other) || other != value) return false;
+        }
+        return true;
     }
 
     private static (bool PathExists, bool IsGit, string? Branch) ProbeGitHeadFast(string projectPath)

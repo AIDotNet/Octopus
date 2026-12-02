@@ -766,7 +766,7 @@ public sealed class ProjectDockController : IDisposable
         }
     }
 
-    /// <summary>Rebinds open, unmodified file tabs whose backing <see cref="ProjectItem.FilePath"/> was remapped by project relocation.</summary>
+    /// <summary>Rebinds open file tabs whose backing <see cref="ProjectItem.FilePath"/> was remapped by project relocation.</summary>
     private void RefreshRelocatedFilePanes()
     {
         foreach (var item in _project.Items)
@@ -777,9 +777,16 @@ public sealed class ProjectDockController : IDisposable
             }
             if (!_panes.TryGetValue(item.Id, out var pane)
                 || pane.Content is not Control { DataContext: FileTabViewModel file }
-                || file.HasUnsavedChanges
                 || string.Equals(file.Path, item.FilePath, StringComparison.Ordinal))
             {
+                continue;
+            }
+            if (file.HasUnsavedChanges)
+            {
+                // Keep unsaved edits in place, but retarget the viewer and file watcher so Save writes to the new location.
+                file.Relocate(item.FilePath, _project.Path);
+                pane.Title = TitleOf(item, file);
+                ShowUnsavedMark(pane, item);
                 continue;
             }
             CleanupPane(item.Id, pane);

@@ -9,15 +9,21 @@ using Octopus.App.Common;
 using Octopus.App.Composition;
 using Octopus.App.Dialogs;
 using Octopus.App.Explorer;
+using Octopus.App.Files;
+using Octopus.App.Files.Code;
 using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.App.Services.Workspaces;
+using Octopus.App.Settings.Budget;
 using Octopus.App.Shell;
 using Octopus.App.Sidebar;
 using Octopus.App.Tests.Explorer;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Core.Sandboxes;
+using Octopus.Core.Usage;
+using Octopus.FileSystem;
+using Octopus.Git;
 using Octopus.Storage;
 using TKCode.Arc;
 using Xunit;
@@ -177,8 +183,10 @@ public class ProjectRelocateTests
             Assert.Equal(Path.Combine(newDir, "packages", "web"), subdirTerminal.WorkingDirectory);
             Assert.Equal(ws.Id, worktreeAgent.WorkspaceId);
             Assert.Equal(missingWsDir, worktreeAgent.WorkingDirectory);
-            // Missing worktree directory falls back cleanly to new project root on launch while keeping WorkspaceId.
-            Assert.Equal(newDir, AgentLaunchPaths.EffectiveWorkingDirectory(project, worktreeAgent));
+            // Missing worktree directory must NOT silently fall back to the new project root on launch.
+            Assert.Equal(missingWsDir, AgentLaunchPaths.EffectiveWorkingDirectory(project, worktreeAgent));
+            Assert.False(AgentLaunchPaths.TryValidateWorkingDirectory(project, worktreeAgent, out _, out var missingWsError));
+            Assert.False(string.IsNullOrWhiteSpace(missingWsError));
             Assert.Equal(Path.Combine(newDir, "README.md"), readmeFile.FilePath);
             var keptWs = Assert.Single(project.Workspaces);
             Assert.Equal(ws.Id, keptWs.Id);
@@ -573,5 +581,419 @@ public class ProjectRelocateTests
         {
             try { Directory.Delete(root, recursive: true); } catch (IOException) { }
         }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Relocate_repairs_external_and_internal_git_worktrees_remaps_internal_workspace_and_blocks_broken_launch()
+    {
+        if (ExplorerFixture.FindGit() is null) return;
+        var root = Directory.CreateTempSubdirectory("octopus-relocate-wt-").FullName;
+        var oldRepo = Path.Combine(root, "OldRepo");
+        var newRepo = Path.Combine(root, "NewRepo");
+        var extWt = Path.Combine(root, "ext-worktree");
+        var intrOldWt = Path.Combine(oldRepo, ".worktrees", "intr-worktree");
+        Directory.CreateDirectory(oldRepo);
+        try
+        {
+            var git = AppHost.Get<IGitService>();
+            var projects = AppHost.Get<IProjectService>();
+            var opener = AppHost.Get<IItemOpener>();
+            var dialogs = AppHost.Get<FakeDialogService>();
+            var launcher = AppHost.Get<IItemLaunchService>();
+
+            RunGit(oldRepo, "init", "-q", "-b", "main");
+            RunGit(oldRepo, "config", "user.name", "Tester");
+            RunGit(oldRepo, "config", "user.email", "t@example.com");
+            RunGit(oldRepo, "config", "commit.gpgsign", "false");
+            File.WriteAllText(Path.Combine(oldRepo, "README.md"), "# demo\n");
+            RunGit(oldRepo, "add", ".");
+            RunGit(oldRepo, "commit", "-q", "-m", "init");
+
+            Assert.True((await git.AddWorktreeAsync(oldRepo, extWt, "feat/external", "main", createBranch: true, cancellationToken: TestContext.Current.CancellationToken)).Succeeded);
+            Assert.True((await git.AddWorktreeAsync(oldRepo, intrOldWt, "feat/internal", "main", createBranch: true, cancellationToken: TestContext.Current.CancellationToken)).Succeeded);
+
+            // Uncommitted user files in both worktrees must never be deleted by repair.
+            File.WriteAllText(Path.Combine(extWt, "ext-wip.txt"), "ext-data\n");
+            File.WriteAllText(Path.Combine(intrOldWt, "intr-wip.txt"), "intr-data\n");
+
+            var project = projects.AddProject(oldRepo, "Repo");
+            var wsExt = projects.AddWorkspace(project, new ProjectWorkspace { Name = "feat/external", Branch = "feat/external", Path = extWt });
+            var wsIntr = projects.AddWorkspace(project, new ProjectWorkspace { Name = "feat/internal", Branch = "feat/internal", Path = intrOldWt });
+            var extTerm = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "ext", WorkspaceId = wsExt.Id, WorkingDirectory = extWt };
+            var intrTerm = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "intr", WorkspaceId = wsIntr.Id, WorkingDirectory = intrOldWt };
+            var intrFile = new ProjectItem { Kind = ProjectItemKind.File, Title = "intr-wip.txt", WorkspaceId = wsIntr.Id, FilePath = Path.Combine(intrOldWt, "intr-wip.txt") };
+            projects.AddItem(project, extTerm);
+            projects.AddItem(project, intrTerm);
+            projects.AddItem(project, intrFile);
+
+            // Move the main repository on disk: both worktrees' .git files still point at OldRepo and are broken!
+            Directory.Move(oldRepo, newRepo);
+            var intrNewWt = Path.Combine(newRepo, ".worktrees", "intr-worktree");
+
+            Assert.Equal(WorkspacePathIssue.BrokenGitLink, WorktreeHealth.Check(extWt, newRepo));
+            Assert.Equal(WorkspacePathIssue.BrokenGitLink, WorktreeHealth.Check(intrNewWt, newRepo));
+            Assert.Null(await git.GetStatusAsync(extWt, TestContext.Current.CancellationToken));
+            Assert.Null(await git.GetStatusAsync(intrNewWt, TestContext.Current.CancellationToken));
+
+            // Before repair, launching a terminal bound to the broken worktree refuses to silently fall back to main!
+            var ex = Assert.Throws<InvalidOperationException>(() => launcher.Plan(project, extTerm));
+            Assert.Contains("git worktree", ex.Message, StringComparison.OrdinalIgnoreCase);
+
+            // Relocate via PickAndRelocateProjectAsync: remaps internal workspace + items AND runs git worktree repair!
+            dialogs.RelocateAnswers.Enqueue(newRepo);
+            var result = await opener.PickAndRelocateProjectAsync(project.Id);
+
+            Assert.NotNull(result);
+            Assert.True(result!.Succeeded);
+            Assert.NotNull(result.WorktreeRepair);
+            Assert.True(result.WorktreeRepair!.IsGitRepository);
+            Assert.True(result.WorktreeRepair.Attempted);
+            Assert.False(result.WorktreeRepair.HasIssues);
+            Assert.Equal(0, dialogs.Asked);
+
+            // Internal workspace and its bound items were remapped cleanly; external workspace kept its path.
+            Assert.Equal(extWt, wsExt.Path);
+            Assert.Equal(intrNewWt, wsIntr.Path);
+            Assert.Equal(intrNewWt, intrTerm.WorkingDirectory);
+            Assert.Equal(Path.Combine(intrNewWt, "intr-wip.txt"), intrFile.FilePath);
+
+            // Both worktrees are healthy again and git status succeeds on their branches.
+            Assert.Equal(WorkspacePathIssue.None, WorktreeHealth.Check(extWt, newRepo));
+            Assert.Equal(WorkspacePathIssue.None, WorktreeHealth.Check(intrNewWt, newRepo));
+            var extStatus = await git.GetStatusAsync(extWt, TestContext.Current.CancellationToken);
+            var intrStatus = await git.GetStatusAsync(intrNewWt, TestContext.Current.CancellationToken);
+            Assert.Equal("feat/external", extStatus?.Branch);
+            Assert.Equal("feat/internal", intrStatus?.Branch);
+
+            // User files were untouched.
+            Assert.Equal("ext-data\n", File.ReadAllText(Path.Combine(extWt, "ext-wip.txt")));
+            Assert.Equal("intr-data\n", File.ReadAllText(Path.Combine(intrNewWt, "intr-wip.txt")));
+
+            // Launching bound terminals now succeeds in their respective worktree directories (not project root).
+            Assert.Equal(extWt, launcher.Plan(project, extTerm).WorkingDirectory);
+            Assert.Equal(intrNewWt, launcher.Plan(project, intrTerm).WorkingDirectory);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Project_panel_detects_broken_git_link_on_existing_directory_and_relocate_warns_on_unrepairable_worktree()
+    {
+        if (ExplorerFixture.FindGit() is null) return;
+        var root = Directory.CreateTempSubdirectory("octopus-relocate-broken-").FullName;
+        var oldRepo = Path.Combine(root, "OldRepo");
+        var newRepo = Path.Combine(root, "NewRepo");
+        var brokenDir = Path.Combine(root, "BrokenLinkDir");
+        var missingDir = Path.Combine(root, "MissingWorktreeDir");
+        Directory.CreateDirectory(oldRepo);
+        Directory.CreateDirectory(brokenDir);
+        try
+        {
+            RunGit(oldRepo, "init", "-q", "-b", "main");
+            RunGit(oldRepo, "config", "user.name", "Tester");
+            RunGit(oldRepo, "config", "user.email", "t@example.com");
+            RunGit(oldRepo, "config", "commit.gpgsign", "false");
+            File.WriteAllText(Path.Combine(oldRepo, "a.txt"), "hello\n");
+            RunGit(oldRepo, "add", ".");
+            RunGit(oldRepo, "commit", "-q", "-m", "init");
+
+            // Create a directory that EXISTS on disk, with a corrupt/dangling .git pointer that cannot be repaired.
+            File.WriteAllText(Path.Combine(brokenDir, ".git"), "gitdir: /nonexistent/old/repo/.git/worktrees/ghost\n");
+
+            var projects = AppHost.Get<IProjectService>();
+            var panel = AppHost.Get<ProjectPanelViewModel>();
+            panel.WorkspaceSyncDelay = TimeSpan.Zero;
+            var opener = AppHost.Get<IItemOpener>();
+            var dialogs = AppHost.Get<FakeDialogService>();
+            var launcher = AppHost.Get<IItemLaunchService>();
+
+            var project = projects.AddProject(oldRepo, "Repo");
+            var brokenWs = projects.AddWorkspace(project, new ProjectWorkspace { Name = "feat/broken", Branch = "feat/broken", Path = brokenDir });
+            var missingWs = projects.AddWorkspace(project, new ProjectWorkspace { Name = "feat/missing", Branch = "feat/missing", Path = missingDir });
+            var brokenAgent = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Claude", Surface = AgentSurface.Gui, WorkspaceId = brokenWs.Id, WorkingDirectory = brokenDir };
+            projects.AddItem(project, brokenAgent);
+
+            Directory.Move(oldRepo, newRepo);
+
+            // Relocate via PickAndRelocateProjectAsync: must surface a warning dialog for unrepairable/missing worktrees.
+            dialogs.RelocateAnswers.Enqueue(newRepo);
+            var result = await opener.PickAndRelocateProjectAsync(project.Id);
+
+            Assert.NotNull(result);
+            Assert.True(result!.Succeeded);
+            Assert.NotNull(result.WorktreeRepair);
+            Assert.True(result.WorktreeRepair!.HasIssues);
+            Assert.Contains(result.WorktreeRepair.Issues, i => i.WorkspaceId == brokenWs.Id && i.Issue == WorkspacePathIssue.BrokenGitLink);
+            Assert.Contains(result.WorktreeRepair.Issues, i => i.WorkspaceId == missingWs.Id && i.Issue == WorkspacePathIssue.Missing);
+            Assert.True(dialogs.Asked >= 1);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.RelocateWorktreeWarningTitle), dialogs.LastTitle);
+            Assert.Contains("feat/broken", dialogs.LastDescription ?? "");
+            Assert.Contains("feat/missing", dialogs.LastDescription ?? "");
+
+            // Panel marks the existing broken-link directory with BrokenGitLink (not pretending it is healthy).
+            await WaitUntil(() =>
+                panel.WorkspaceGroups.Any(g => g.Workspace?.Id == brokenWs.Id && g.IsGitLinkBroken && g.HasPathIssue)
+                && panel.WorkspaceGroups.Any(g => g.Workspace?.Id == missingWs.Id && g.IsPathMissing && g.HasPathIssue));
+            var brokenGroup = panel.WorkspaceGroups.Single(g => g.Workspace?.Id == brokenWs.Id);
+            Assert.True(brokenGroup.IsGitLinkBroken);
+            Assert.False(brokenGroup.IsPathMissing);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.WorkspaceGitLinkBrokenBadge), brokenGroup.MissingBadgeText);
+
+            // Both terminal launch and GUI agent connect refuse to silently fall back to main project root.
+            Assert.Throws<InvalidOperationException>(() => launcher.Plan(project, new ProjectItem
+            {
+                Kind = ProjectItemKind.Terminal,
+                Title = "shell",
+                WorkspaceId = brokenWs.Id,
+                WorkingDirectory = brokenDir,
+            }));
+
+            var def = AppHost.Get<IAgentCatalog>().Find("claude")!;
+            using var vm = new AgentGuiTabViewModel(
+                project,
+                brokenAgent,
+                def,
+                AppHost.Get<ISettingsStore>(),
+                AppHost.Get<IAgentScanner>(),
+                AppHost.Get<IAgentCommandCompiler>(),
+                AppHost.Get<AcpLaunchResolver>(),
+                AppHost.Get<IAcpSessionFactory>(),
+                AppHost.Get<AcpDialectRegistry>(),
+                projects,
+                opener);
+            await vm.ConnectAsync();
+            await WaitUntil(() => vm.State == AgentGuiState.Error && !string.IsNullOrWhiteSpace(vm.ErrorBanner));
+            Assert.Contains("broken git worktree", vm.ErrorBanner!, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(brokenDir, vm.WorkingDirectory);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Relocate_migrates_per_project_budget_limit_and_preserves_same_day_spend_enforcement()
+    {
+        var root = Directory.CreateTempSubdirectory("octopus-relocate-budget-").FullName;
+        var oldDir = Path.Combine(root, "BudgetApp");
+        var newDir = Path.Combine(root, "Moved", "BudgetApp-v2");
+        var otherDir = Path.Combine(root, "OtherApp");
+        Directory.CreateDirectory(oldDir);
+        Directory.CreateDirectory(newDir);
+        Directory.CreateDirectory(otherDir);
+        try
+        {
+            var settings = AppHost.Get<ISettingsStore>();
+            var projects = AppHost.Get<IProjectService>();
+            var guard = AppHost.Get<IUsageBudgetGuard>();
+            var catalog = AppHost.Get<IAgentCatalog>();
+
+            var project = projects.AddProject(oldDir, "BudgetApp");
+            var other = projects.AddProject(otherDir, "OtherApp", activate: false);
+
+            settings.Update(s =>
+            {
+                s.UsageBudget.Enabled = true;
+                s.UsageBudget.DailyLimitUsd = 50.0;
+                s.UsageBudget.Action = UsageBudgetActions.PauseAllAgents;
+                s.UsageBudget.PerAgentDailyLimits["claude"] = 25.0;
+                s.UsageBudget.PerProjectDailyLimits[oldDir] = 5.0;
+                s.UsageBudget.PerProjectDailyLimits[otherDir] = 12.0;
+                s.UsageBudget.PerProjectDailyLimits["?"] = 3.0;
+            });
+
+            // Earlier today: $4.50 already spent under oldDir (below $5.00 cap).
+            guard.ReportSpend(new UsageSpendSnapshot(
+                TodayUsd: 5.5,
+                WeekUsd: 5.5,
+                MonthUsd: 5.5,
+                PerProjectTodayUsd: new Dictionary<string, double>
+                {
+                    [oldDir] = 4.5,
+                    [otherDir] = 1.0,
+                }));
+            Assert.True(guard.CheckLaunch("claude", oldDir).Allowed);
+
+            using var budgetVm = new BudgetSettingsViewModel(settings, guard, catalog, projects);
+            Assert.Contains(budgetVm.ProjectLimits, r => r.ProjectKey == oldDir && r.LimitText == "5");
+
+            // Relocate BudgetApp from oldDir -> newDir.
+            var result = projects.RelocateProject(project.Id, newDir);
+            Assert.True(result.Succeeded);
+
+            // Budget limit key was migrated cleanly with no orphan row and without touching unrelated settings.
+            var limits = settings.Current.UsageBudget.PerProjectDailyLimits;
+            Assert.False(limits.ContainsKey(oldDir));
+            Assert.Equal(5.0, limits[newDir]);
+            Assert.Equal(12.0, limits[otherDir]);
+            Assert.Equal(3.0, limits["?"]);
+            Assert.Equal(25.0, settings.Current.UsageBudget.PerAgentDailyLimits["claude"]);
+            Assert.Equal(50.0, settings.Current.UsageBudget.DailyLimitUsd);
+
+            // ProjectKeyOf maps historical oldDir (and subdirs) to the relocated newDir so same-day spend continues counting!
+            Assert.Equal(newDir, projects.ProjectKeyOf(oldDir));
+            Assert.Equal(newDir, projects.ProjectKeyOf(Path.Combine(oldDir, "src")));
+            Assert.Equal(otherDir, projects.ProjectKeyOf(otherDir));
+
+            // Already-reported spend ($4.50) rolled over to newDir; adding $0.60 at newDir crosses the $5.00 cap!
+            Assert.Equal(4.5, guard.CurrentSpend.PerProjectTodayUsd![newDir], precision: 2);
+            guard.ReportSpend(new UsageSpendSnapshot(
+                TodayUsd: 6.1,
+                WeekUsd: 6.1,
+                MonthUsd: 6.1,
+                PerProjectTodayUsd: new Dictionary<string, double>
+                {
+                    [oldDir] = 4.5,
+                    [newDir] = 0.6,
+                    [otherDir] = 1.0,
+                }));
+
+            var decision = guard.CheckLaunch("claude", newDir);
+            Assert.False(decision.Allowed);
+            Assert.True(guard.CheckLaunch("claude", other.Path).Allowed);
+
+            // Open Budget settings UI refreshes rows without leaving an orphan oldDir row.
+            await WaitUntil(() => budgetVm.ProjectLimits.Any(r => r.ProjectKey == newDir && r.LimitText == "5")
+                && budgetVm.ProjectLimits.All(r => r.ProjectKey != oldDir));
+
+            // PreviousPaths persists across save/reload.
+            await projects.FlushAsync();
+            Assert.Contains(oldDir, project.PreviousPaths);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public void Relocate_handles_nested_roots_and_does_not_remap_same_prefix_siblings()
+    {
+        var root = Directory.CreateTempSubdirectory("octopus-relocate-nested-").FullName;
+        var appRoot = Path.Combine(root, "app");
+        var nestedRoot = Path.Combine(appRoot, "nested");
+        var siblingRoot = Path.Combine(root, "app-other");
+        Directory.CreateDirectory(Path.Combine(appRoot, "src"));
+        Directory.CreateDirectory(Path.Combine(nestedRoot, "src"));
+        Directory.CreateDirectory(Path.Combine(nestedRoot, "already-here"));
+        Directory.CreateDirectory(Path.Combine(siblingRoot, "src"));
+        File.WriteAllText(Path.Combine(appRoot, "src", "a.cs"), "// old");
+        File.WriteAllText(Path.Combine(nestedRoot, "src", "a.cs"), "// nested");
+        File.WriteAllText(Path.Combine(nestedRoot, "already-here", "keep.cs"), "// keep");
+        File.WriteAllText(Path.Combine(siblingRoot, "src", "s.cs"), "// sibling");
+        try
+        {
+            var (service, _) = CreateService();
+            var project = service.AddProject(appRoot, "App");
+
+            var movedSubdirTerm = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "src", WorkingDirectory = Path.Combine(appRoot, "src") };
+            var alreadyNestedTerm = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "already", WorkingDirectory = Path.Combine(nestedRoot, "already-here") };
+            var alreadyNestedFile = new ProjectItem { Kind = ProjectItemKind.File, Title = "keep.cs", FilePath = Path.Combine(nestedRoot, "already-here", "keep.cs") };
+            var siblingTerm = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "sib", WorkingDirectory = Path.Combine(siblingRoot, "src") };
+            var siblingFile = new ProjectItem { Kind = ProjectItemKind.File, Title = "s.cs", FilePath = Path.Combine(siblingRoot, "src", "s.cs") };
+            var siblingWs = service.AddWorkspace(project, new ProjectWorkspace { Name = "sib-ws", Branch = "sib-ws", Path = siblingRoot });
+            var alreadyNestedWs = service.AddWorkspace(project, new ProjectWorkspace { Name = "nested-ws", Branch = "nested-ws", Path = Path.Combine(nestedRoot, "already-here") });
+
+            service.AddItem(project, movedSubdirTerm);
+            service.AddItem(project, alreadyNestedTerm);
+            service.AddItem(project, alreadyNestedFile);
+            service.AddItem(project, siblingTerm);
+            service.AddItem(project, siblingFile);
+
+            // Relocate into a nested child directory (/root/app -> /root/app/nested).
+            var intoNested = service.RelocateProject(project.Id, nestedRoot);
+            Assert.True(intoNested.Succeeded);
+
+            // Normal subpath remaps; already-under-newRoot paths are NOT double-nested; same-prefix siblings are untouched.
+            Assert.Equal(Path.Combine(nestedRoot, "src"), movedSubdirTerm.WorkingDirectory);
+            Assert.Equal(Path.Combine(nestedRoot, "already-here"), alreadyNestedTerm.WorkingDirectory);
+            Assert.Equal(Path.Combine(nestedRoot, "already-here", "keep.cs"), alreadyNestedFile.FilePath);
+            Assert.Equal(Path.Combine(nestedRoot, "already-here"), alreadyNestedWs.Path);
+            Assert.Equal(Path.Combine(siblingRoot, "src"), siblingTerm.WorkingDirectory);
+            Assert.Equal(Path.Combine(siblingRoot, "src", "s.cs"), siblingFile.FilePath);
+            Assert.Equal(siblingRoot, siblingWs.Path);
+
+            // Relocate back up to parent (/root/app/nested -> /root/app).
+            var backToParent = service.RelocateProject(project.Id, appRoot);
+            Assert.True(backToParent.Succeeded);
+            Assert.Equal(Path.Combine(appRoot, "src"), movedSubdirTerm.WorkingDirectory);
+            Assert.Equal(Path.Combine(siblingRoot, "src"), siblingTerm.WorkingDirectory);
+            Assert.Equal(siblingRoot, siblingWs.Path);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Relocate_retargets_dirty_open_file_pane_so_save_writes_to_relocated_path()
+    {
+        var root = Directory.CreateTempSubdirectory("octopus-relocate-dirty-file-").FullName;
+        var oldDir = Path.Combine(root, "OldDir");
+        var newDir = Path.Combine(root, "NewDir");
+        Directory.CreateDirectory(oldDir);
+        Directory.CreateDirectory(newDir);
+        var oldFile = Path.Combine(oldDir, "note.cs");
+        var newFile = Path.Combine(newDir, "note.cs");
+        File.WriteAllText(oldFile, "old-content\n");
+        File.WriteAllText(newFile, "initial-new-content\n");
+        try
+        {
+            var settings = AppHost.Get<ISettingsStore>();
+            var files = AppHost.Get<IFileTreeService>();
+            var dialogs = AppHost.Get<FakeDialogService>();
+            var item = new ProjectItem { Kind = ProjectItemKind.File, Title = "note.cs", FilePath = oldFile };
+
+            using var tab = new FileTabViewModel(item, files, settings, projectRoot: oldDir, dialogs: dialogs);
+            var code = Assert.IsType<CodeViewerModel>(tab.Viewer);
+            await WaitUntil(() => code.Text == "old-content\n");
+
+            // Simulate user editing the open file in Monaco so the tab is dirty.
+            var editorText = "edited-after-open\n";
+            code.ReadEditor = () => editorText;
+            code.EditorLoaded("old-content\n");
+            code.EditorChanged();
+            Assert.True(tab.HasUnsavedChanges);
+
+            // Project relocates: pane retargets to newFile without losing edits.
+            tab.Relocate(newFile, newDir);
+            Assert.Equal(newFile, tab.Path);
+            Assert.Equal(newFile, code.Path);
+            Assert.True(tab.HasUnsavedChanges);
+
+            // Saving writes to newFile and does NOT overwrite stale oldFile!
+            var saved = await tab.SaveAsync();
+            Assert.True(saved);
+            Assert.False(tab.HasUnsavedChanges);
+            Assert.Equal("edited-after-open\n", File.ReadAllText(newFile));
+            Assert.Equal("old-content\n", File.ReadAllText(oldFile));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    private static void RunGit(string workingDirectory, params string[] args)
+    {
+        var git = ExplorerFixture.FindGit()!;
+        var psi = new System.Diagnostics.ProcessStartInfo(git)
+        {
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        foreach (var arg in args) psi.ArgumentList.Add(arg);
+        using var proc = System.Diagnostics.Process.Start(psi)!;
+        var stderr = proc.StandardError.ReadToEnd();
+        proc.WaitForExit();
+        Assert.True(proc.ExitCode == 0, $"git {string.Join(' ', args)} failed: {stderr}");
     }
 }

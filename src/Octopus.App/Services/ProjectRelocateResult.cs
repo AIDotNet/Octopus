@@ -1,3 +1,4 @@
+using Octopus.App.Services.Workspaces;
 using Octopus.Core.Projects;
 
 namespace Octopus.App.Services;
@@ -22,4 +23,5 @@ public sealed record ProjectRelocateResult(
     string? PreviousPath = null,
     string? NewPath = null,
     ProjectRelocateError Error = ProjectRelocateError.None,
-    Project? ConflictingProject = null);
+    Project? ConflictingProject = null,
+    WorktreeRepairReport? WorktreeRepair = null);

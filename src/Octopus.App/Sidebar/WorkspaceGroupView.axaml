@@ -29,7 +29,7 @@
                     <TextBlock Grid.Column="2" Classes="caption" FontWeight="SemiBold" VerticalAlignment="Center"
                                Foreground="{arc:ArcDesignTokenResource Foreground}"
                                Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
-                    <Border Grid.Column="3" IsVisible="{Binding IsPathMissing}" VerticalAlignment="Center"
+                    <Border Grid.Column="3" IsVisible="{Binding HasPathIssue}" VerticalAlignment="Center"
                             Padding="4,0" CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
                             Background="{arc:ArcDesignTokenResource SurfaceMuted}"
                             arc:Tooltip.Tip="{Binding MissingTip}">

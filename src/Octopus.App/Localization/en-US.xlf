@@ -2037,5 +2037,10 @@
     <unit id="ProjectFolderMissingAction"><segment><source>Relocate…</source></segment></unit>
     <unit id="WorkspacePathMissingBadge"><segment><source>Missing</source></segment></unit>
     <unit id="WorkspacePathMissingTip"><segment><source>This workspace folder no longer exists on disk. Its record is preserved until you remove it.</source></segment></unit>
+    <unit id="WorkspaceGitLinkBrokenBadge"><segment><source>Broken link</source></segment></unit>
+    <unit id="WorkspaceGitLinkBrokenTip"><segment><source>This git worktree's .git link is broken (for example after moving the repository). Relocate the project again or run git worktree repair.</source></segment></unit>
+    <unit id="RelocateWorktreeWarningTitle"><segment><source>Some branch workspaces need attention</source></segment></unit>
+    <unit id="RelocateWorktreeWarningBody"><segment><source>The project was relocated, but one or more linked git worktrees could not be repaired or are missing on disk:{0}</source></segment></unit>
+    <unit id="RelocateWorktreeWarningClose"><segment><source>OK</source></segment></unit>
   </file>
 </xliff>
