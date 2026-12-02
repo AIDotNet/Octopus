@@ -13,6 +13,7 @@ using Octopus.Acp.Protocol;
 using Octopus.Acp.Transport;
 using Octopus.Agents;
 using Octopus.Agents.Accounts;
+using Octopus.Agents.Sessions;
 using Octopus.Agents.Subagents;
 using Octopus.App.Activity;
 using Octopus.App.Bots;
@@ -1869,6 +1870,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 }
                 mergedLaunchEnv = combined;
             }
+            var skipRestoredResume = !_hasConnectedOnce
+                && _projects.WasRestored(_item.Id)
+                && !_settings.Current.Terminal.ResumeAgentsOnRestart;
+            var requestedResumeId = skipRestoredResume ? null : (_item.AcpSessionId ?? _item.Launch?.SessionId);
+            mergedLaunchEnv = WithTranscriptConfigDir(mergedLaunchEnv, requestedResumeId, profile.Env, accountEnv, unsetEnv, defaultAccountEnv);
             var plan = await _launchResolver.ResolveAsync(
                 _definition,
                 installation,
@@ -2001,10 +2007,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 return;
             }
 
-            var skipRestoredResume = !_hasConnectedOnce
-                && _projects.WasRestored(_item.Id)
-                && !_settings.Current.Terminal.ResumeAgentsOnRestart;
-            var requestedResumeId = skipRestoredResume ? null : (_item.AcpSessionId ?? _item.Launch?.SessionId);
             _hasConnectedOnce = true;
 
             var started = await session.StartAsync(
@@ -3210,6 +3212,52 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     }
 
     /// <summary>Persists an ACP session id in the owning store. Bot backing items live outside <see cref="IProjectService"/>.</summary>
+    /// <summary>
+    /// A wrapper launcher (<c>profiles.claude.command = "rec"</c>) sets <c>CLAUDE_CONFIG_DIR</c> only for the CLI it
+    /// spawns, so the adapter replays <c>session/load</c> history from <c>~/.claude</c>, finds nothing and answers success
+    /// with an empty history. When the session's transcript is in another known configuration directory, hand the adapter
+    /// that directory (lowest priority: any explicit setting of the variable is kept).
+    /// </summary>
+    private IReadOnlyDictionary<string, string>? WithTranscriptConfigDir(
+        IReadOnlyDictionary<string, string>? launchEnv,
+        string? resumeSessionId,
+        IReadOnlyDictionary<string, string> profileEnv,
+        IReadOnlyDictionary<string, string>? accountEnv,
+        IReadOnlyList<string>? unsetEnv,
+        string? defaultAccountEnv)
+    {
+        const string variable = "CLAUDE_CONFIG_DIR";
+        if (!string.Equals(AgentId, "claude", StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(resumeSessionId)
+            || defaultAccountEnv is not null)
+        {
+            return launchEnv;
+        }
+
+        bool Has(IReadOnlyDictionary<string, string>? env) => env is not null && env.Keys.Any(k => string.Equals(k, variable, StringComparison.Ordinal));
+        if (Has(launchEnv) || Has(profileEnv) || Has(accountEnv) || (unsetEnv?.Contains(variable, StringComparer.Ordinal) ?? false))
+        {
+            return launchEnv;
+        }
+
+        try
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var found = ClaudeSessionLocator.FindOtherDirectory(home, Environment.GetEnvironmentVariable(variable), WorkingDirectory, resumeSessionId);
+            if (found is null) return launchEnv;
+
+            var combined = launchEnv is null
+                ? new Dictionary<string, string>(StringComparer.Ordinal)
+                : new Dictionary<string, string>(launchEnv, StringComparer.Ordinal);
+            combined[variable] = found;
+            return combined;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return launchEnv;
+        }
+    }
+
     private void PersistAcpSessionId(string? sessionId)
     {
         if (_bots?.SetChatSessionId(_item.Id, sessionId, isAcp: true) == true)
