@@ -788,14 +788,10 @@
                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         </Button>
                                         <Button Classes="projectChevronBtn" Command="{Binding ToggleExpandedCommand}">
-                                            <Panel>
-                                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ChevronRight}" Size="15"
-                                                              Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                                              IsVisible="{Binding !IsExpanded}" />
-                                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ChevronDown}" Size="15"
-                                                              Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                                              IsVisible="{Binding IsExpanded}" />
-                                            </Panel>
+                                            <arc:ArcGlyph Classes="disclosure-chevron"
+                                                          Classes.expanded="{Binding IsExpanded}"
+                                                          Data="{x:Static arc:ArcIcons.ChevronDown}" Size="15"
+                                                          Foreground="{arc:ArcDesignTokenResource TextMuted}" />
                                         </Button>
                                     </StackPanel>
                                 </Grid>
@@ -985,14 +981,11 @@
                                    Content="{Binding OtherDevicesTitle}"
                                    Command="{Binding ToggleOtherDevicesCommand}">
                         <arcm:ListItem.Trailing>
-                            <Panel VerticalAlignment="Center">
-                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ChevronRight}" Size="16"
-                                              Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                              IsVisible="{Binding !IsOtherDevicesOpen}" />
-                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ChevronDown}" Size="16"
-                                              Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                              IsVisible="{Binding IsOtherDevicesOpen}" />
-                            </Panel>
+                            <arc:ArcGlyph Classes="disclosure-chevron"
+                                          Classes.expanded="{Binding IsOtherDevicesOpen}"
+                                          Data="{x:Static arc:ArcIcons.ChevronDown}" Size="16"
+                                          Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                          VerticalAlignment="Center" />
                         </arcm:ListItem.Trailing>
                     </arcm:ListItem>
                 </arcm:ListGroup>

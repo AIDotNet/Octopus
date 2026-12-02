@@ -1278,6 +1278,7 @@ public enum AppLangResourceKind
     DeviceManageRemoteHosts,
     DeviceManageSshHosts,
     DeviceSwitchHeader,
+    DeviceOrphanedSubtitle,
 
     // Agent GUI: Docked Live Activity Tray (SubAgents, Background Bash, Workflow Tasks) & Large Bash Style 2
     AgentGuiActivityTrayTitleMixed,

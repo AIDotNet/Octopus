@@ -603,6 +603,12 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 }
             }
 
+            // Running delegates first; the rest keep the order they were started in.
+            foreach (var top in nextItems)
+            {
+                top.SortChildrenRunningFirst();
+            }
+
             if (_collab is not null)
             {
                 foreach (var top in nextItems)

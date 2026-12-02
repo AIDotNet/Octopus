@@ -135,14 +135,10 @@
                             </Button>
                             <Button Classes="projectChevronBtn"
                                     Command="{Binding ToggleExpandedCommand}">
-                                <Panel>
-                                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ChevronRight}" Size="15"
-                                                  Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                                  IsVisible="{Binding !IsExpanded}" />
-                                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ChevronDown}" Size="15"
-                                                  Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                                  IsVisible="{Binding IsExpanded}" />
-                                </Panel>
+                                <arc:ArcGlyph Classes="disclosure-chevron"
+                                              Classes.expanded="{Binding IsExpanded}"
+                                              Data="{x:Static arc:ArcIcons.ChevronDown}" Size="15"
+                                              Foreground="{arc:ArcDesignTokenResource TextMuted}" />
                             </Button>
                         </StackPanel>
                     </Grid>
@@ -555,14 +551,10 @@
                                                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
                                                     </Button>
                                                     <Button Classes="projectChevronBtn" Command="{Binding ToggleExpandedCommand}">
-                                                        <Panel>
-                                                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ChevronRight}" Size="15"
-                                                                          Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                                                          IsVisible="{Binding !IsExpanded}" />
-                                                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ChevronDown}" Size="15"
-                                                                          Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                                                          IsVisible="{Binding IsExpanded}" />
-                                                        </Panel>
+                                                        <arc:ArcGlyph Classes="disclosure-chevron"
+                                                                      Classes.expanded="{Binding IsExpanded}"
+                                                                      Data="{x:Static arc:ArcIcons.ChevronDown}" Size="15"
+                                                                      Foreground="{arc:ArcDesignTokenResource TextMuted}" />
                                                     </Button>
                                                 </StackPanel>
                                             </Grid>

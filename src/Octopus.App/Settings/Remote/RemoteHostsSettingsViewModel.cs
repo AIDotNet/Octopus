@@ -94,6 +94,7 @@ public sealed partial class RemoteHostsSettingsViewModel : ObservableObject, IDi
     {
         if (row is null) return;
         await _runtime.RemoveHostAsync(row.Id);
+        _projects.RemoveRemoteHostProjects(row.Id);
         Refresh();
     }
 

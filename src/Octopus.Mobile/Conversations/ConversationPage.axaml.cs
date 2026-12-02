@@ -58,6 +58,7 @@ public partial class ConversationPage : Page, IClosablePage
         SyncEffortSliderMarks();
         ScrollToBottomButton.Click += OnScrollToBottomClick;
         SelectTextCopyAllButton.Click += OnSelectTextCopyAllClick;
+        SelectTextQuoteButton.Click += OnSelectTextQuoteClick;
         TimelineScroll.ScrollChanged += OnTimelineScrollChanged;
         TimelineScroll.AddHandler(PointerPressedEvent, OnTimelinePointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         TimelineScroll.AddHandler(PointerReleasedEvent, OnTimelinePointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -110,6 +111,7 @@ public partial class ConversationPage : Page, IClosablePage
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         ScrollToBottomButton.Click -= OnScrollToBottomClick;
         SelectTextCopyAllButton.Click -= OnSelectTextCopyAllClick;
+        SelectTextQuoteButton.Click -= OnSelectTextQuoteClick;
         TimelineScroll.ScrollChanged -= OnTimelineScrollChanged;
         TimelineScroll.RemoveHandler(PointerPressedEvent, OnTimelinePointerPressed);
         TimelineScroll.RemoveHandler(PointerReleasedEvent, OnTimelinePointerReleased);
@@ -284,16 +286,34 @@ public partial class ConversationPage : Page, IClosablePage
         });
         OptionSheet.Actions.Add(new ActionSheetItem
         {
+            Content = MobileLangResources.Get(MobileLangResourceKind.ConversationQuote),
+            Command = new RelayCommand(() => QuoteIntoComposer(text)),
+        });
+        OptionSheet.Actions.Add(new ActionSheetItem
+        {
             Content = MobileLangResources.Get(MobileLangResourceKind.ConversationSelectText),
             Command = new RelayCommand(() => OpenSelectTextSheet(text)),
         });
         OptionSheet.IsOpen = true;
     }
 
+    private void QuoteIntoComposer(string? text)
+    {
+        _viewModel.AddQuote(text);
+        SelectTextSheet.IsOpen = false;
+    }
+
     private void OpenSelectTextSheet(string text)
     {
         SelectTextField.Text = text;
         SelectTextSheet.IsOpen = true;
+    }
+
+    /// <summary>Quotes what is selected in the sheet, or the whole text when nothing is.</summary>
+    private void OnSelectTextQuoteClick(object? sender, RoutedEventArgs e)
+    {
+        var selected = SelectTextField.SelectedText;
+        QuoteIntoComposer(string.IsNullOrWhiteSpace(selected) ? SelectTextField.Text : selected);
     }
 
     private void OnSelectTextCopyAllClick(object? sender, RoutedEventArgs e)

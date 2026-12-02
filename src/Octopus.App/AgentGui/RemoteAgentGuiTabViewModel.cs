@@ -115,6 +115,9 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     public ObservableCollection<AgentTimelineItem> Timeline { get; } = [];
     public ObservableCollection<WorkflowTaskViewModel> WorkflowTasks { get; } = [];
     public ObservableCollection<AttachmentChipViewModel> Attachments { get; } = [];
+    /// <summary>Quoted text staged above the composer; goes out as quote blocks ahead of the typed prompt.</summary>
+    public ObservableCollection<ComposerQuoteViewModel> Quotes { get; } = [];
+    public bool HasQuotes => Quotes.Count > 0;
     public ObservableCollection<FileMentionSuggestion> MentionSuggestions { get; } = [];
 
     // Composer choices mirrored from the host.
@@ -267,7 +270,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
 
     public string ComposerPlaceholder => AppLangResources.Format(AppLangResourceKind.AgentGuiComposerPlaceholder, AgentName);
 
-    public bool HasDraftContent => !string.IsNullOrWhiteSpace(InputText) || Attachments.Count > 0;
+    public bool HasDraftContent => !string.IsNullOrWhiteSpace(InputText) || Attachments.Count > 0 || Quotes.Count > 0;
     public bool CanSend => !_disposed && !IsUploading && State is AgentGuiState.Ready or AgentGuiState.Working or AgentGuiState.Waiting && HasDraftContent;
     public bool ShowComposerLoading => IsTurnActive && !HasDraftContent;
     public bool CanStopFromComposerButton => ShowComposerLoading;
@@ -354,16 +357,26 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     [RelayCommand]
     public Task ReloadAsync() => AttachOrConnectAsync(forceReset: true);
 
-    /// <summary>Quote reply: the selected text goes into the composer as a <c>&gt;</c> quote at the caret, caret under it.</summary>
+    /// <summary>Quote reply: stages the selected text as a card above the composer and focuses it for the follow-up.</summary>
     [RelayCommand]
     public void QuoteSelection(string? selection)
     {
-        var quote = QuoteText.Format(selection);
-        if (quote.Length == 0) return;
-        var inserted = QuoteText.Insert(InputText, ComposerCaretIndex, quote);
-        InputText = inserted.Text;
-        ComposerCaretIndex = inserted.Caret;
+        var text = selection?.Replace("\r\n", "\n").Trim('\r', '\n');
+        if (string.IsNullOrWhiteSpace(text)) return;
+        if (!Quotes.Any(q => q.Text == text))
+        {
+            Quotes.Add(new ComposerQuoteViewModel(text, RemoveQuote));
+            OnPropertyChanged(nameof(HasQuotes));
+            NotifyComposerActionChanged();
+        }
         FocusComposerRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void RemoveQuote(ComposerQuoteViewModel quote)
+    {
+        if (!Quotes.Remove(quote)) return;
+        OnPropertyChanged(nameof(HasQuotes));
+        NotifyComposerActionChanged();
     }
 
     [RelayCommand]
@@ -395,7 +408,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         var text = InputText.Trim();
         var mentions = MentionText.DistinctInOrder(_mentionSpans).Where(static m => m.Kind != MentionText.ImageKind).ToList();
         var remoteAttachments = _pendingAttachments.Select(a => a.RemotePath).ToList();
-        if (text.Length == 0 && remoteAttachments.Count == 0) return;
+        if (text.Length == 0 && remoteAttachments.Count == 0 && Quotes.Count == 0) return;
+        var prompt = QuoteText.Compose(Quotes.Select(static q => q.Text), text);
 
         var client = await EnsureClientAsync();
         if (client is null)
@@ -432,12 +446,14 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         _applyingHistory = false;
         _pendingAttachments.Clear();
         Attachments.Clear();
+        Quotes.Clear();
         OnPropertyChanged(nameof(HasAttachments));
+        OnPropertyChanged(nameof(HasQuotes));
         NotifyComposerActionChanged();
 
         try
         {
-            await client.SendPromptAsync(_item.Id, text, remoteAttachments.Count > 0 ? remoteAttachments : null, mentionMessages, immediate).ConfigureAwait(false);
+            await client.SendPromptAsync(_item.Id, prompt, remoteAttachments.Count > 0 ? remoteAttachments : null, mentionMessages, immediate).ConfigureAwait(false);
             Ui(() =>
             {
                 IsPinnedToBottom = true;

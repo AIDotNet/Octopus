@@ -245,6 +245,97 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         }
     }
 
+    public int RemoveRemoteHostProjects(string hostId, string? fallbackDeviceKey = null)
+    {
+        if (string.IsNullOrWhiteSpace(hostId))
+        {
+            return 0;
+        }
+
+        var normalizedHostId = hostId.Trim();
+        var deviceKey = DeviceKeys.Remote(normalizedHostId);
+        var toRemove = _document.Projects
+            .Where(p => string.Equals(p.RemoteHost, normalizedHostId, StringComparison.Ordinal))
+            .ToList();
+        var removedIds = toRemove.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
+        var removedLast = _document.LastProjectByDevice.Remove(deviceKey);
+        foreach (var k in _document.LastProjectByDevice.Where(kv => removedIds.Contains(kv.Value)).Select(kv => kv.Key).ToList())
+        {
+            _document.LastProjectByDevice.Remove(k);
+            removedLast = true;
+        }
+        var removedAppearance = _document.DeviceAppearances.Remove(deviceKey);
+        var wasActiveDevice = string.Equals(ActiveDeviceKey, deviceKey, StringComparison.Ordinal);
+
+        if (toRemove.Count == 0 && !removedLast && !removedAppearance && !wasActiveDevice)
+        {
+            return 0;
+        }
+
+        var wasCurrent = _document.ActiveProjectId is { } activeId && removedIds.Contains(activeId);
+        foreach (var project in toRemove)
+        {
+            _document.Projects.Remove(project);
+            foreach (var item in project.Items)
+            {
+                _restored.Remove(item.Id);
+            }
+            if (secrets?.IsAvailable == true && project.RunConfigurations.Count > 0)
+            {
+                foreach (var config in project.RunConfigurations)
+                {
+                    foreach (var key in config.SecretEnvKeys)
+                    {
+                        _ = secrets.DeleteAsync(RunConfigSecrets.SecretServiceName, RunConfigSecrets.SecretName(project.Id, config.Id, key));
+                    }
+                }
+            }
+        }
+
+        var previousActiveId = _document.ActiveProjectId;
+        if (wasActiveDevice)
+        {
+            var nextDevice = string.IsNullOrWhiteSpace(fallbackDeviceKey)
+                ? DeviceKeys.Local
+                : DeviceKeys.Normalize(fallbackDeviceKey);
+            if (string.Equals(nextDevice, deviceKey, StringComparison.Ordinal))
+            {
+                nextDevice = DeviceKeys.Local;
+            }
+            _document.ActiveDeviceKey = nextDevice;
+            var next = PickProjectForDevice(nextDevice);
+            _document.ActiveProjectId = next?.Id;
+            if (next is not null)
+            {
+                _document.LastProjectByDevice[nextDevice] = next.Id;
+            }
+        }
+        else if (wasCurrent)
+        {
+            var next = PickProjectForDevice(ActiveDeviceKey);
+            _document.ActiveProjectId = next?.Id;
+            if (next is not null)
+            {
+                _document.LastProjectByDevice[ActiveDeviceKey] = next.Id;
+            }
+        }
+
+        if (toRemove.Count > 0)
+        {
+            Raise(ProjectChangeKind.Projects, toRemove[0]);
+        }
+        if (wasActiveDevice || removedAppearance || toRemove.Count == 0)
+        {
+            Raise(ProjectChangeKind.Device, Current, save: toRemove.Count == 0);
+        }
+        if (wasCurrent || !string.Equals(previousActiveId, _document.ActiveProjectId, StringComparison.Ordinal))
+        {
+            Raise(ProjectChangeKind.CurrentProject, Current, save: false);
+        }
+
+        return toRemove.Count;
+    }
+
     public void RenameProject(string projectId, string name)
     {
         var project = Find(projectId);

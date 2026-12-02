@@ -122,10 +122,7 @@ public sealed partial class BotGroupTraceStepViewModel : ObservableObject
     public LucideIconKind Icon { get; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ChevronIcon))]
     public partial bool IsExpanded { get; set; }
-
-    public LucideIconKind ChevronIcon => IsExpanded ? LucideIconKind.ChevronDown : LucideIconKind.ChevronRight;
 
     [RelayCommand]
     private void ToggleExpanded()

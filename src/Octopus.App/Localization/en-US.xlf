@@ -1235,6 +1235,7 @@
     <unit id="DeviceManageRemoteHosts"><segment><source>Remote hosts</source></segment></unit>
     <unit id="DeviceManageSshHosts"><segment><source>SSH hosts</source></segment></unit>
     <unit id="DeviceSwitchHeader"><segment><source>Switch device</source></segment></unit>
+    <unit id="DeviceOrphanedSubtitle"><segment><source>Unpaired · click trash to clean up</source></segment></unit>
     <unit id="AgentGuiActivityTrayTitleMixed"><segment><source>Active Runs</source></segment></unit>
     <unit id="AgentGuiActivityTrayTitleSubagents"><segment><source>SubAgents</source></segment></unit>
     <unit id="AgentGuiActivityTrayTitleShells"><segment><source>Background Terminals</source></segment></unit>

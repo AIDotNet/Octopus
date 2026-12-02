@@ -406,7 +406,7 @@
         <arc:Popover x:Name="DevicePopover" Placement="Right" Alignment="Start">
             <common:DeferredContent x:Name="DeviceMenuSlot" IsRealized="{Binding #DevicePopover.IsOpen}">
                 <DataTemplate x:DataType="vm:ShellViewModel">
-                    <StackPanel Width="300" Spacing="8">
+                    <StackPanel Width="332" Spacing="8">
                         <account:AccountMenuHeaderView x:Name="AccountMenuHeader" DataContext="{Binding Account}" />
                         <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
                         <sidebar:DeviceSwitcherView x:Name="DeviceSwitcherMenuView" DataContext="{Binding DeviceSwitcher}" />

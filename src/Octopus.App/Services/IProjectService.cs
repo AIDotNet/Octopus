@@ -34,6 +34,12 @@ public interface IProjectService
     /// </summary>
     Project AddRemoteProject(string hostId, string remoteId, string path, string name);
     void RemoveProject(string projectId);
+    /// <summary>
+    /// Removes all projects, remembered last-project pointers, and custom device appearance associated with a remote
+    /// host (for example when a paired host is removed or a Cloud machine is reset/deleted). Returns how many projects
+    /// were removed.
+    /// </summary>
+    int RemoveRemoteHostProjects(string hostId, string? fallbackDeviceKey = null);
     void RenameProject(string projectId, string name);
     void SetProjectColor(string projectId, string? color);
     /// <summary>Sets what the project's square shows: a color, a Lucide icon (null: the initial) and a thumbnail file (null: none).</summary>

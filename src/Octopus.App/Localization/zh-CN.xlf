@@ -1236,6 +1236,7 @@
     <unit id="DeviceManageRemoteHosts"><segment><source>Remote hosts</source><target state="translated">远程主机</target></segment></unit>
     <unit id="DeviceManageSshHosts"><segment><source>SSH hosts</source><target state="translated">SSH 主机</target></segment></unit>
     <unit id="DeviceSwitchHeader"><segment><source>Switch device</source><target state="translated">切换设备</target></segment></unit>
+    <unit id="DeviceOrphanedSubtitle"><segment><source>Unpaired · click trash to clean up</source><target state="translated">未配对 · 可移除清理</target></segment></unit>
     <unit id="AgentGuiActivityTrayTitleMixed"><segment><source>Active Runs</source><target state="translated">运行中的任务与智能体</target></segment></unit>
     <unit id="AgentGuiActivityTrayTitleSubagents"><segment><source>SubAgents</source><target state="translated">子智能体</target></segment></unit>
     <unit id="AgentGuiActivityTrayTitleShells"><segment><source>Background Terminals</source><target state="translated">后台终端</target></segment></unit>
