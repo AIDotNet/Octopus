@@ -17,6 +17,11 @@ public static class RemoteProtocol
     public const int InternalError = -32603;
     /// <summary>The two sides speak different protocol versions; the message says which one has to be updated.</summary>
     public const int VersionMismatch = -33003;
+    /// <summary>
+    /// A request, answer or event does not fit in one frame: more than <see cref="TransportNegotiation.MaxPayloadBytes"/>,
+    /// or it does not compress into one secure-channel message. The connection stays up.
+    /// </summary>
+    public const int MessageTooLarge = -33004;
 }
 
 /// <summary>Names of payload compression algorithms negotiated in <see cref="TransportNegotiation.Compression"/>.</summary>
@@ -66,6 +71,12 @@ public sealed class TransportNegotiation
     public int? MaxChunkBytes { get; set; }
     /// <summary>Transport endpoints the host offers for direct connection or live transport migration.</summary>
     public List<TransportOffer>? Transports { get; set; }
+    /// <summary>
+    /// The largest frame payload, once decompressed, this side accepts; the host's answer carries the smaller of the two.
+    /// Null (earlier builds) means <see cref="Security.SecureChannel.MaxMessageLength"/>. A larger payload still has to
+    /// compress into one secure-channel message.
+    /// </summary>
+    public int? MaxPayloadBytes { get; set; }
 
     public static TransportNegotiation CreateDefault(List<TransportOffer>? transports = null) => new()
     {
@@ -74,6 +85,7 @@ public sealed class TransportNegotiation
         CompressThreshold = FrameCodec.DefaultThreshold,
         MaxChunkBytes = 64 * 1024,
         Transports = transports,
+        MaxPayloadBytes = FrameCodec.MaxDecompressedLength,
     };
 }
 

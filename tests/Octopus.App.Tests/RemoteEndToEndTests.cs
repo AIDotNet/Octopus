@@ -826,4 +826,52 @@ public class RemoteEndToEndTests
         Assert.True(resumedAttach.Resumed);
         Assert.Equal(0, resumedAttach.SnapshotLength);
     }
+
+    [AvaloniaFact]
+    public async Task A_resume_after_the_first_megabyte_of_output_replays_the_gap_instead_of_starting_over()
+    {
+        await using var host = new HostSide(hello: RemoteHostRuntime.Hello);
+        using var device = DeviceIdentity.Create();
+        host.Devices.Add(device.PublicKey, Laptop);
+        var project = AddHostProject();
+        var (a, b) = InMemoryTransport.CreatePair();
+        _ = host.Service.ServeAsync(b);
+        await using var client = await Wait(RemoteHostClient.ConnectAsync(a, device, Laptop, PeerExpectation.Paired(host.Identity.PublicKey), RemoteHostRuntime.Hello));
+        var shell = await Wait(client.CreateItemAsync(new CreateItemMessage { ProjectId = project.Id, Kind = ItemKinds.Terminal }));
+        await using var mirror = Mirror(client, shell.Id, 80, 24);
+        await Until(() => host.Programs.Count == 1, "program starts");
+        var program = host.Programs.Last;
+
+        // More than a megabyte in the terminal's life, all of it shown on the device...
+        var line = Encoding.ASCII.GetBytes(new string('y', 1022) + "\r\n");
+        ulong printed = 0;
+        for (var i = 0; i < 1100; i++)
+        {
+            program.Print(line);
+            printed += (ulong)line.Length;
+            if (i % 32 == 0) { Dispatcher.UIThread.RunJobs(); await Task.Delay(2); }
+        }
+        program.Print("END-OF-FLOOD\r\n");
+        printed += 14;
+        await Until(() => mirror.ReadText().Contains("END-OF-FLOOD"), "the mirror keeps up", 30000);
+
+        // ...then a device comes back without the last 64 KiB: it gets those from the ring, not a resync and a fresh start.
+        var (c, d) = InMemoryTransport.CreatePair();
+        _ = host.Service.ServeAsync(d);
+        await using var raw = new RemoteConnection(await Wait(SecureChannel.ConnectAsync(c, device, Laptop, PeerExpectation.Paired(host.Identity.PublicKey))));
+        var resyncs = 0;
+        long replayed = 0;
+        raw.On(RemoteMethods.SessionResync, RemoteJsonContext.Default.ChannelMessage, _ => Interlocked.Increment(ref resyncs));
+        raw.DataReceived = (header, payload) => { if (header.Type == FrameType.Output) Interlocked.Add(ref replayed, payload.Length - 8); };
+        raw.Start();
+        await Wait(RemoteHello.SendAsync(raw, RemoteHostRuntime.Hello));
+        const int gap = 64 * 1024;
+        var attached = await Wait(raw.RequestAsync(RemoteMethods.SessionAttach,
+            new AttachMessage { ItemId = shell.Id, Channel = 77, Columns = 80, Rows = 24, Snapshot = SnapshotFormats.Native, ResumeFrom = printed - gap },
+            RemoteJsonContext.Default.AttachMessage, RemoteJsonContext.Default.AttachedMessage));
+        Assert.True(attached.Resumed);
+        Assert.Equal(printed - gap, attached.Position);
+        await Until(() => Interlocked.Read(ref replayed) == gap, "the gap is replayed");
+        Assert.Equal(0, Volatile.Read(ref resyncs));
+    }
 }

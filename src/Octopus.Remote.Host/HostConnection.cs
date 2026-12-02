@@ -582,7 +582,14 @@ internal sealed class HostConnection : IAsyncDisposable
                         sequence = ++_sequence;
                     }
                     var numbered = AdaptUpdateForPeer(update, itemId, sequence, supportsV2);
-                    await owner._connection.NotifyAsync(RemoteMethods.AcpUpdate, numbered, RemoteJsonContext.Default.AcpUpdateMessage).ConfigureAwait(false);
+                    try
+                    {
+                        await owner._connection.NotifyAsync(RemoteMethods.AcpUpdate, numbered, RemoteJsonContext.Default.AcpUpdateMessage).ConfigureAwait(false);
+                    }
+                    catch (RemoteException e) when (e.Code == RemoteProtocol.MessageTooLarge)
+                    {
+                        // One update too large for the link is dropped; the ones after it still go.
+                    }
                 }
             }
             catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException)
@@ -1061,6 +1068,7 @@ internal sealed class HostConnection : IAsyncDisposable
     {
         try { await _connection.NotifyAsync(method, value, type).ConfigureAwait(false); }
         catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { }
+        catch (RemoteException e) when (e.Code == RemoteProtocol.MessageTooLarge) { }
     }
 
     /// <summary>
@@ -1078,6 +1086,7 @@ internal sealed class HostConnection : IAsyncDisposable
         private readonly Channel<Item> _queue = Channel.CreateUnbounded<Item>(new UnboundedChannelOptions { SingleReader = true });
         private readonly object _gate = new();
         private ulong _acknowledged;
+        private bool _begun;
         private bool _lagging;
         private int _disposed;
 
@@ -1090,7 +1099,11 @@ internal sealed class HostConnection : IAsyncDisposable
         public void Begin(ISessionAttachment attachment)
         {
             Attachment = attachment;
-            lock (_gate) _acknowledged = attachment.Position;
+            lock (_gate)
+            {
+                _acknowledged = attachment.Position;
+                _begun = true;
+            }
             var resumed = attachment.Resumed;
             var snapshot = resumed ? [] : attachment.TakeSnapshot();
             _ = Task.Run(() => SendLoopAsync(snapshot, resumed));
@@ -1109,7 +1122,9 @@ internal sealed class HostConnection : IAsyncDisposable
             lock (_gate)
             {
                 if (_lagging) return;
-                if (position + (ulong)bytes.Length - _acknowledged > MaxBacklog)
+                // Before Begin there is no starting point to measure from, and nothing has been sent: what queues
+                // meanwhile is a resume's replay from the ring (at most its megabyte) or output racing the attach.
+                if (_begun && position + (ulong)bytes.Length - _acknowledged > MaxBacklog)
                 {
                     _lagging = true;
                     _queue.Writer.TryComplete();
