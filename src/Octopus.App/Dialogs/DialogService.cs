@@ -100,7 +100,9 @@ public sealed class DialogService(
             {
                 return new CloseWindowPromptResult(CloseWindowDecision.Quit, false);
             }
-            var remember = new CheckBox
+            // Use Arc's checkbox: the plain Avalonia CheckBox does not toggle on a click in this Arc-only window,
+            // so "remember my choice" could never set IsChecked and the preference was never saved.
+            var remember = new TKCode.Arc.Checkbox
             {
                 Content = AppLangResources.Get(AppLangResourceKind.ClosePromptRemember),
                 IsChecked = false,
