@@ -4059,6 +4059,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         null or "" or "all" => CollabBatchJoinPolicy.All,
         "any" => CollabBatchJoinPolicy.Any,
         "milestone" => CollabBatchJoinPolicy.Milestone,
+        "manual" => CollabBatchJoinPolicy.Manual,
         _ => null,
     };
 
@@ -4082,7 +4083,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var joinPolicy = ParseBatchJoinPolicy(request.JoinPolicy);
         if (joinPolicy is null)
         {
-            return ToolError("join_policy must be \"all\", \"any\" or \"milestone\"; \"manual\" is not implemented in this build.");
+            return ToolError("join_policy must be \"all\", \"any\", \"milestone\", or \"manual\".");
         }
         var milestoneTasks = request.MilestoneTasks.Select(t => t.Trim()).Where(t => t.Length > 0).Distinct(StringComparer.Ordinal).ToList();
         var milestoneStage = string.IsNullOrWhiteSpace(request.MilestoneStage) ? null : request.MilestoneStage.Trim();
@@ -4283,6 +4284,140 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         return ToolOk(payload);
     }
 
+    public async Task<JsonObject> BatchResumeAsync(string callerItemId, string batchId, string? note, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(batchId))
+        {
+            return ToolError("batch_id is required.");
+        }
+
+        CollabBatchRecord batch;
+        var resumedPause = false;
+        using (await AcquireBatchOperationGateAsync(callerItemId, batchId, ct).ConfigureAwait(false))
+        {
+            lock (_ledger.Gate)
+            {
+                if (_ledger.FindBatch(batchId) is not { } found
+                    || !string.Equals(found.CallerItemId, callerItemId, StringComparison.Ordinal))
+                {
+                    return ToolError($"Unknown batch '{batchId}'.");
+                }
+                batch = found;
+
+                if (batch.State == CollabBatchState.Paused && !batch.Triggered)
+                {
+                    _ledger.SetBatchState(batch, CollabBatchState.Sealed);
+                    resumedPause = true;
+                }
+                else if (batch.JoinPolicy != CollabBatchJoinPolicy.Manual)
+                {
+                    return ToolError(
+                        $"Batch '{batchId}' settles automatically under join_policy '{batch.JoinPolicy.ToKey()}'; batch_resume is for manual or paused batches.");
+                }
+                else if (batch.Triggered || batch.State == CollabBatchState.Settled)
+                {
+                    var evaluation = _ledger.EvaluateBatch(batch);
+                    var settledReceipt = CaptureBatchWakeReceipt(batch);
+                    var existingWakeState = settledReceipt.WakeDeliveryState;
+                    var existingWakeInFlight = existingWakeState is null && settledReceipt.WakeAttemptInFlight;
+                    var already = BatchResumePayload(batch.BatchId, settledReceipt, evaluation, deduplicated: true, delivered: existingWakeState == "delivered");
+                    already["delivery"] = existingWakeState ?? (existingWakeInFlight ? "in_flight" : "unknown");
+                    already["note"] = BatchSettledWakeNote(existingWakeState, existingWakeInFlight);
+                    return ToolOk(already);
+                }
+                else if (batch.State == CollabBatchState.Open)
+                {
+                    return ToolError($"Batch '{batchId}' is still open; seal it before resuming.");
+                }
+                else if (batch.State != CollabBatchState.Sealed)
+                {
+                    return ToolError($"Batch '{batchId}' is {batch.State.ToKey()}; only a sealed manual batch or a paused batch can be resumed.");
+                }
+            }
+
+            if (resumedPause && !_ledger.Flush())
+            {
+                lock (_ledger.Gate) { _ledger.SetBatchState(batch, CollabBatchState.Paused); }
+                return ToolError($"Could not save the resume of batch '{batchId}'; it is still paused.");
+            }
+        }
+
+        var settlement = await TrySettleBatchAsync(
+            batch,
+            durableReportEventId: null,
+            ct: ct,
+            force: batch.JoinPolicy == CollabBatchJoinPolicy.Manual,
+            forcedReason: "manual_resume",
+            wakeNote: note).ConfigureAwait(false);
+        if (settlement.SaveFailed)
+        {
+            var retryTool = batch.JoinPolicy == CollabBatchJoinPolicy.Manual ? "batch_resume" : "batch_seal";
+            return ToolError(
+                $"The settlement of batch '{batchId}' could not be saved; no wake was sent. Retry {retryTool} after storage recovers.");
+        }
+        var nonOwningOverlap = settlement.Triggered && !settlement.WakeAttemptedByThisCall;
+        var receipt = CaptureBatchWakeReceipt(batch);
+        var wakeState = receipt.WakeDeliveryState;
+        var wakeInFlight = wakeState is null && receipt.WakeAttemptInFlight;
+        var payload = BatchResumePayload(
+            batch.BatchId,
+            receipt,
+            settlement.Evaluation,
+            deduplicated: nonOwningOverlap,
+            delivered: nonOwningOverlap ? wakeState == "delivered" : settlement.Delivered);
+        payload["delivery"] = !settlement.Triggered ? "still_running"
+            : nonOwningOverlap ? wakeState ?? (wakeInFlight ? "in_flight" : "unknown")
+            : settlement.Delivered ? "delivered"
+            : settlement.Deferred ? "queued_for_idle"
+            : batch.WakePolicy == CollabBatchWakePolicy.IdleOnly ? "failed"
+            : "skipped";
+        if (nonOwningOverlap)
+        {
+            payload["note"] = BatchSettledWakeNote(wakeState, wakeInFlight);
+        }
+        else if (settlement.Deferred)
+        {
+            payload["note"] = "The single aggregate wake is queued and will be sent when the owner's terminal is idle.";
+        }
+        return ToolOk(payload);
+    }
+
+    private static string BatchSettledWakeNote(string? wakeState, bool wakeInFlight) => wakeState switch
+    {
+        "delivered" => "This batch already settled and its one wake was delivered; no new wake was sent.",
+        "failed" => "This batch already settled but its one wake was not accepted; it was not resent. Read the member threads or use await_events.",
+        "queued_for_idle" => "This batch already settled and its one wake was recorded as queued for the owner's idle turn; no new wake was sent.",
+        "skipped" => "This batch already settled without a wake by policy; no new wake was sent.",
+        "ambiguous" => "This batch already settled, but its one wake outcome is unconfirmed; it was not resent. Read the member threads or use await_events.",
+        _ => wakeInFlight
+            ? "The single aggregate wake is still in flight under another overlapping batch operation; no new wake was sent."
+            : "This batch already settled; its wake outcome is unknown and it was not resent.",
+    };
+
+    private static JsonObject BatchResumePayload(
+        string batchId,
+        BatchWakeReceipt receipt,
+        BatchEvaluation evaluation,
+        bool deduplicated,
+        bool delivered)
+    {
+        return new JsonObject
+        {
+            ["batch_id"] = batchId,
+            ["state"] = receipt.Triggered ? "settled" : receipt.State.ToKey(),
+            ["expected_count"] = evaluation.Expected,
+            ["settled_count"] = evaluation.Settled,
+            ["failed_count"] = evaluation.Failed,
+            ["running_count"] = evaluation.Running,
+            ["queued_count"] = evaluation.Queued,
+            ["triggered"] = receipt.Triggered,
+            ["wake_delivery"] = receipt.Triggered ? receipt.WakeDeliveryId : null,
+            ["wake_delivery_state"] = receipt.WakeDeliveryState,
+            ["wake_delivered"] = delivered,
+            ["deduplicated"] = deduplicated,
+        };
+    }
+
     private static JsonObject BatchSealPayload(CollabBatchRecord batch, BatchEvaluation evaluation, bool deduplicated)
     {
         var payload = new JsonObject
@@ -4296,6 +4431,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             ["queued_count"] = evaluation.Queued,
             ["triggered"] = batch.Triggered,
             ["wake_delivery"] = batch.WakeDeliveryId,
+            ["wake_delivery_state"] = batch.WakeDeliveryState,
             ["deduplicated"] = deduplicated,
         };
         if (deduplicated)
@@ -4304,6 +4440,13 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         }
         return payload;
     }
+
+    private sealed record BatchWakeReceipt(
+        CollabBatchState State,
+        bool Triggered,
+        string? WakeDeliveryId,
+        string? WakeDeliveryState,
+        bool WakeAttemptInFlight);
 
     private sealed record BatchSettlementResult(
         bool Triggered,
@@ -4325,6 +4468,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
     private readonly object _deferredBatchWakeGate = new();
     private readonly Dictionary<string, DeferredBatchWake> _deferredBatchWakes = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _batchWakeAttemptsInFlight = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Evaluates a batch and, when its policy is met for the first time, persists the one-shot latch and sends the single
@@ -4336,38 +4480,61 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     private async Task<BatchSettlementResult> TrySettleBatchAsync(
         CollabBatchRecord batch,
         string? durableReportEventId,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool force = false,
+        string? forcedReason = null,
+        string? wakeNote = null)
     {
-        BatchEvaluation evaluation;
+        BatchEvaluation evaluation = null!;
         string? wakeDeliveryId = null;
         string? reportEventStateBeforeDispatch = null;
         var reportEventMarkedDispatching = false;
+        var missingDurableReportEvent = false;
+        var alreadyTriggered = false;
+        string? existingWakeDeliveryId = null;
+        var sendWake = false;
+        var wakeAttemptInFlight = false;
         using (await AcquireBatchOperationGateAsync(batch.CallerItemId, batch.BatchId, ct).ConfigureAwait(false))
         {
             lock (_ledger.Gate)
             {
                 evaluation = _ledger.EvaluateBatch(batch);
-                if (batch.Triggered || !evaluation.ShouldTrigger)
+                if (batch.Triggered || (!force && !evaluation.ShouldTrigger))
                 {
                     return new BatchSettlementResult(batch.Triggered, false, false, false, batch.WakeDeliveryId, evaluation, false);
                 }
-                if (durableReportEventId is not null && _ledger.FindEvent(durableReportEventId) is { } reportEvent)
-                {
-                    reportEventStateBeforeDispatch = reportEvent.State;
-                    reportEventMarkedDispatching = _ledger.TrySetEventState(durableReportEventId, "dispatching");
-                }
-                if (durableReportEventId is not null && !reportEventMarkedDispatching)
-                {
-                    return new BatchSettlementResult(false, false, false, true, null, evaluation with { ShouldTrigger = true }, false);
-                }
-                wakeDeliveryId = _ledger.NextId("bwake");
-                batch.WakeDeliveryId = wakeDeliveryId;
-                _ledger.MarkBatchTriggered(batch, evaluation.Reason);
             }
 
-            if (!_ledger.Flush())
-            {
-                lock (_ledger.Gate)
+            var committed = _ledger.TryCommitBatchTransition(
+                batch.BatchId,
+                stageLocked: () =>
+                {
+                    evaluation = _ledger.EvaluateBatch(batch);
+                    if (batch.Triggered || (!force && !evaluation.ShouldTrigger))
+                    {
+                        alreadyTriggered = batch.Triggered;
+                        existingWakeDeliveryId = batch.WakeDeliveryId;
+                        return false;
+                    }
+                    if (durableReportEventId is not null && _ledger.FindEvent(durableReportEventId) is { } reportEvent)
+                    {
+                        reportEventStateBeforeDispatch = reportEvent.State;
+                        reportEventMarkedDispatching = _ledger.TrySetEventState(durableReportEventId, "dispatching");
+                    }
+                    if (durableReportEventId is not null && !reportEventMarkedDispatching)
+                    {
+                        missingDurableReportEvent = true;
+                        return false;
+                    }
+                    var reason = force ? forcedReason ?? "manual_resume" : evaluation.Reason;
+                    evaluation = evaluation with { ShouldTrigger = true, Reason = reason };
+                    sendWake = batch.WakePolicy == CollabBatchWakePolicy.IdleOnly;
+                    wakeDeliveryId = sendWake ? _ledger.NextId("bwake") : null;
+                    batch.WakeDeliveryId = wakeDeliveryId;
+                    _ledger.MarkBatchTriggered(batch, reason);
+                    return true;
+                },
+                rollbackLocked: () =>
                 {
                     if (reportEventMarkedDispatching)
                     {
@@ -4379,21 +4546,99 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     batch.SettledAt = null;
                     batch.WakeDeliveryId = null;
                     _ledger.Touch(batch);
+                },
+                onCommittedLocked: () =>
+                {
+                    if (sendWake)
+                    {
+                        _batchWakeAttemptsInFlight.Add(batch.BatchId);
+                        wakeAttemptInFlight = true;
+                    }
+                },
+                out var staged);
+
+            if (!staged)
+            {
+                if (missingDurableReportEvent)
+                {
+                    return new BatchSettlementResult(false, false, false, true, null, evaluation with { ShouldTrigger = true }, false);
                 }
+                return new BatchSettlementResult(alreadyTriggered, false, false, false, existingWakeDeliveryId, evaluation, false);
+            }
+            if (!committed)
+            {
                 return new BatchSettlementResult(false, false, false, true, null, evaluation with { ShouldTrigger = true }, false);
             }
         }
 
-        RaiseChangedForItems(CollabChangeKind.Topology, batch.CallerItemId);
-        var delivery = await DeliverBatchSettlementAsync(batch, evaluation, wakeDeliveryId, ct).ConfigureAwait(false);
-        return new BatchSettlementResult(true, delivery.Delivered, delivery.Deferred, false, wakeDeliveryId, evaluation, true);
+        try
+        {
+            RaiseChangedForItems(CollabChangeKind.Topology, batch.CallerItemId);
+            if (!sendWake)
+            {
+                SetBatchWakeState(batch, "skipped");
+                return new BatchSettlementResult(true, false, false, false, null, evaluation, true);
+            }
+            var delivery = await DeliverBatchSettlementAsync(batch, evaluation, wakeDeliveryId!, ct, wakeNote).ConfigureAwait(false);
+            SetBatchWakeState(batch, delivery.Delivered ? "delivered" : delivery.Deferred ? "queued_for_idle" : "failed");
+            return new BatchSettlementResult(true, delivery.Delivered, delivery.Deferred, false, wakeDeliveryId, evaluation, true);
+        }
+        finally
+        {
+            if (wakeAttemptInFlight)
+            {
+                lock (_ledger.Gate) _batchWakeAttemptsInFlight.Remove(batch.BatchId);
+            }
+        }
+    }
+
+    private BatchWakeReceipt CaptureBatchWakeReceipt(CollabBatchRecord batch)
+    {
+        lock (_ledger.Gate)
+        {
+            return new BatchWakeReceipt(
+                batch.State,
+                batch.Triggered,
+                batch.WakeDeliveryId,
+                batch.WakeDeliveryState,
+                _batchWakeAttemptsInFlight.Contains(batch.BatchId));
+        }
+    }
+
+    private static bool IsTerminalBatchWakeState(string? state) =>
+        state is "delivered" or "failed" or "skipped" or "ambiguous";
+
+    /// <summary>Remembers what became of the one aggregate wake, so a later resume or reseal reports it truthfully.</summary>
+    private void SetBatchWakeState(CollabBatchRecord batch, string state)
+    {
+        lock (_ledger.Gate)
+        {
+            if (state == "queued_for_idle" && IsTerminalBatchWakeState(batch.WakeDeliveryState)) return;
+            batch.WakeDeliveryState = state;
+            _ledger.Touch(batch);
+        }
+        _ledger.Flush();
+    }
+
+    /// <summary>Updates the owning batch when a deferred aggregate is finally accepted, declined or requeued.</summary>
+    private void UpdateBatchWakeState(string wakeDeliveryId, string state)
+    {
+        if (string.IsNullOrWhiteSpace(wakeDeliveryId)) return;
+        CollabBatchRecord? owner;
+        lock (_ledger.Gate)
+        {
+            owner = _ledger.Batches.Values.FirstOrDefault(b =>
+                string.Equals(b.WakeDeliveryId, wakeDeliveryId, StringComparison.Ordinal));
+        }
+        if (owner is not null) SetBatchWakeState(owner, state);
     }
 
     private async Task<BatchDeliveryResult> DeliverBatchSettlementAsync(
         CollabBatchRecord batch,
         BatchEvaluation evaluation,
         string wakeDeliveryId,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? note = null)
     {
         string title;
         string joinPolicy;
@@ -4429,7 +4674,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 m.SessionId,
                 m.Status,
                 m.Tentative,
-                m.Result))]);
+                m.Result))],
+            note);
         if (TryDeferBatchWake(batch.CallerItemId, wakeDeliveryId, envelope))
         {
             return new BatchDeliveryResult(false, true);
@@ -7106,6 +7352,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             || current.Generation != wake.Generation
             || !current.IsRunning)
         {
+            UpdateBatchWakeState(wake.WakeDeliveryId, "failed");
             return;
         }
         if (_activity?.Of(wake.TargetItemId) is ItemActivity.Working or ItemActivity.Waiting)
@@ -7113,18 +7360,27 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             RequeueDeferredBatchWake(wake);
             return;
         }
-        var delivered = await DeliverEnvelopeCoreAsync(
-            wake.TargetItemId,
-            wake.Envelope,
-            threadId: null,
-            taskId: null,
-            expectReply: false,
-            callerItemId: "",
-            wakeup: null,
-            reopenCompletedTask: false,
-            ct: CancellationToken.None,
-            reservedDeliveryId: wake.WakeDeliveryId,
-            requireIdle: true).ConfigureAwait(false);
+        bool delivered;
+        try
+        {
+            delivered = await DeliverEnvelopeCoreAsync(
+                wake.TargetItemId,
+                wake.Envelope,
+                threadId: null,
+                taskId: null,
+                expectReply: false,
+                callerItemId: "",
+                wakeup: null,
+                reopenCompletedTask: false,
+                ct: CancellationToken.None,
+                reservedDeliveryId: wake.WakeDeliveryId,
+                requireIdle: true).ConfigureAwait(false);
+        }
+        catch
+        {
+            UpdateBatchWakeState(wake.WakeDeliveryId, "ambiguous");
+            return;
+        }
         if (!delivered)
         {
             var after = _terminalSessions?.Find(wake.TargetItemId);
@@ -7135,8 +7391,12 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 && _activity?.Of(wake.TargetItemId) is ItemActivity.Working or ItemActivity.Waiting)
             {
                 RequeueDeferredBatchWake(wake);
+                return;
             }
+            UpdateBatchWakeState(wake.WakeDeliveryId, "failed");
+            return;
         }
+        UpdateBatchWakeState(wake.WakeDeliveryId, "delivered");
     }
 
     private void RequeueDeferredBatchWake(DeferredBatchWake wake)

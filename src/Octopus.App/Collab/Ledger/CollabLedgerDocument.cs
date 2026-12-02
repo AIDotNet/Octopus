@@ -46,6 +46,8 @@ internal sealed class CollabBatchDocument
     [JsonPropertyName("triggered")] public bool Triggered { get; set; }
     [JsonPropertyName("triggered_reason")] public string? TriggeredReason { get; set; }
     [JsonPropertyName("wake_delivery_id")] public string? WakeDeliveryId { get; set; }
+    /// <summary><c>delivered</c>, <c>queued_for_idle</c>, <c>failed</c>, <c>skipped</c>, or <c>ambiguous</c>; omitted by older documents.</summary>
+    [JsonPropertyName("wake_delivery_state")] public string? WakeDeliveryState { get; set; }
     [JsonPropertyName("open_key")] public string? OpenKey { get; set; }
     [JsonPropertyName("seal_key")] public string? SealKey { get; set; }
     [JsonPropertyName("notified_exceptions")] public List<string> NotifiedExceptions { get; set; } = [];

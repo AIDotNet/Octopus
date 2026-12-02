@@ -9,7 +9,9 @@ public sealed class BatchOpenTool : ICollabTool
 
     public string Description =>
         "Open an opt-in batch owned by you before delegating several tasks. Tasks join it with delegate_task(batch_id=...), and "
-        + "batch_seal freezes the membership. With wake_policy 'idle_only' (the only supported policy in this build) your delegates' "
+        + "batch_seal freezes the membership. Join policies: 'all' settles when every member is terminal; 'any' settles on the first "
+        + "valid explicit report; 'milestone' settles at a configured count, ratio, member or stage; 'manual' never wakes you itself, "
+        + "and batch_resume collects it. With wake_policy 'idle_only' (the only supported policy in this build) your delegates' "
         + "explicit reports are recorded without waking you while the batch is open or below its threshold; when it settles you get "
         + "exactly one aggregate wake, queued until your current turn ends. This batch only affects its own members; legacy "
         + "delegate_task calls keep their behavior.";
@@ -23,9 +25,10 @@ public sealed class BatchOpenTool : ICollabTool
             ["join_policy"] = new JsonObject
             {
                 ["type"] = "string",
-                ["enum"] = new JsonArray("all", "any", "milestone"),
+                ["enum"] = new JsonArray("all", "any", "milestone", "manual"),
                 ["description"] = "'all': settle once every member reaches a terminal state. 'any': settle on the first explicit report. "
-                    + "'milestone': settle when any configured count, ratio, named member or stage criterion is reached.",
+                    + "'milestone': settle when any configured count, ratio, named member or stage criterion is reached. "
+                    + "'manual': stay silent until batch_resume.",
             },
             ["milestone_count"] = new JsonObject
             {
@@ -110,6 +113,47 @@ public sealed class BatchOpenTool : ICollabTool
             MilestoneStage = milestoneStage,
             IdempotencyKey = key,
         }, ct);
+    }
+}
+
+/// <summary>MCP tool <c>batch_resume</c>: collects a manual batch, or resumes one paused for human action.</summary>
+public sealed class BatchResumeTool : ICollabTool
+{
+    public string Name => "batch_resume";
+
+    public string Description =>
+        "Collect a sealed batch you own that is waiting for a human ('manual'), or resume one paused by an exceptional rule. "
+        + "A manual batch never wakes you on its own reports, failures, aborts or cancellations; this call sends its single "
+        + "aggregate wake with the results collected so far. Resuming an already settled manual batch returns the original result "
+        + "with deduplicated: true and never sends a second wake; batches that settle automatically refuse this call unless currently paused.";
+
+    public JsonObject InputSchema => new()
+    {
+        ["type"] = "object",
+        ["required"] = new JsonArray("batch_id"),
+        ["properties"] = new JsonObject
+        {
+            ["batch_id"] = new JsonObject { ["type"] = "string", ["description"] = "The batch id returned by batch_open." },
+            ["note"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["description"] = "Optional note included in the aggregate wake, for example what the human decided.",
+            },
+        },
+    };
+
+    public Task<JsonObject> CallAsync(ICollabOperations ops, string callerItemId, CollabToolArgs args, CancellationToken ct)
+    {
+        var batchId = args.PresentString("batch_id", out _, out var batchIdMalformed);
+        if (batchIdMalformed)
+        {
+            return Task.FromResult(CollabToolResult.Error("'batch_id' must be a string when present."));
+        }
+        if (!BatchToolArgs.TryOptionalString(args, "note", out var note, out var noteError))
+        {
+            return Task.FromResult(CollabToolResult.Error(noteError!));
+        }
+        return ops.BatchResumeAsync(callerItemId, batchId ?? "", note, ct);
     }
 }
 
