@@ -584,7 +584,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public AgentComposerCapabilities Composer { get; }
     public IReadOnlyList<string> QuickPrompts { get; }
 
-    public ObservableCollection<AgentTimelineItem> Timeline { get; } = [];
+    public AgentTimelineCollection Timeline { get; } = new();
     public ObservableCollection<AttachmentChipViewModel> Attachments { get; } = [];
     public ObservableCollection<SlashCommandSuggestion> FilteredCommands { get; } = [];
     public ObservableCollection<FileMentionSuggestion> FilteredFiles { get; } = [];
@@ -4910,10 +4910,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         CommitUser();
         currentAssistant?.Complete(showDuration: false);
 
-        foreach (var item in built)
-        {
-            Timeline.Add(item);
-        }
+        // One change for the whole history: the timeline view and any mirroring device catch up once.
+        Timeline.AddRange(built);
         RefreshImpactedFiles();
 
         if (_promptHistory.Count == 0)

@@ -119,6 +119,8 @@ public sealed class AcpProcessSession : IAcpSession
     private AcpSessionRuntime? _runtime;
     private AcpTerminalHandler? _terminalHandler;
     private bool _disposed;
+    // Hands a process started on the thread pool over to this session, or to nothing when it was disposed meanwhile.
+    private readonly Lock _processGate = new();
 
     public AcpProcessSession(AcpLaunchPlan plan, IAcpDialect dialect, AcpSessionCallbacks callbacks)
     {
@@ -159,55 +161,28 @@ public sealed class AcpProcessSession : IAcpSession
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        var effectiveCwd = Directory.Exists(workingDirectory) ? workingDirectory : _plan.WorkingDirectory;
-        var psi = new ProcessStartInfo
+        // Creating the process (and looking at the folder) can take tens of milliseconds: not on the caller's thread,
+        // which is usually the UI thread.
+        var (proc, onExited, effectiveCwd) = await Task.Run(() => StartProcess(workingDirectory), cancellationToken).ConfigureAwait(false);
+        var adopted = false;
+        lock (_processGate)
         {
-            FileName = _plan.Executable,
-            WorkingDirectory = effectiveCwd,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        foreach (var arg in _plan.Arguments)
-        {
-            psi.ArgumentList.Add(arg);
+            if (!_disposed)
+            {
+                _processExitedHandler = onExited;
+                _process = proc;
+                adopted = true;
+            }
         }
-        psi.Environment.Clear();
-        foreach (var (k, v) in _plan.Environment)
+        if (!adopted)
         {
-            psi.Environment[k] = v;
-        }
-        foreach (var unset in _plan.UnsetEnvironment)
-        {
-            psi.Environment.Remove(unset);
-        }
-
-        var proc = new System.Diagnostics.Process { StartInfo = psi, EnableRaisingEvents = true };
-        EventHandler onExited = (_, _) => _processExited.TrySetResult();
-        proc.Exited += onExited;
-        bool started;
-        try
-        {
-            started = proc.Start();
-        }
-        catch
-        {
+            // Disposed while it was starting: nothing else would stop it.
             try { proc.Exited -= onExited; } catch { }
+            try { proc.Kill(entireProcessTree: true); } catch { }
             proc.Dispose();
             _processExited.TrySetResult();
-            throw;
+            throw new ObjectDisposedException(GetType().FullName);
         }
-        if (!started)
-        {
-            try { proc.Exited -= onExited; } catch { }
-            proc.Dispose();
-            _processExited.TrySetResult();
-            throw new InvalidOperationException($"Failed to start ACP process '{_plan.Executable}'.");
-        }
-        _processExitedHandler = onExited;
-        _process = proc;
         if (SafeHasExited(proc))
         {
             _processExited.TrySetResult();
@@ -274,6 +249,58 @@ public sealed class AcpProcessSession : IAcpSession
         }
     }
 
+    private (System.Diagnostics.Process Process, EventHandler OnExited, string WorkingDirectory) StartProcess(string workingDirectory)
+    {
+        var effectiveCwd = Directory.Exists(workingDirectory) ? workingDirectory : _plan.WorkingDirectory;
+        var psi = new ProcessStartInfo
+        {
+            FileName = _plan.Executable,
+            WorkingDirectory = effectiveCwd,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        foreach (var arg in _plan.Arguments)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+        psi.Environment.Clear();
+        foreach (var (k, v) in _plan.Environment)
+        {
+            psi.Environment[k] = v;
+        }
+        foreach (var unset in _plan.UnsetEnvironment)
+        {
+            psi.Environment.Remove(unset);
+        }
+
+        var proc = new System.Diagnostics.Process { StartInfo = psi, EnableRaisingEvents = true };
+        EventHandler onExited = (_, _) => _processExited.TrySetResult();
+        proc.Exited += onExited;
+        bool started;
+        try
+        {
+            started = proc.Start();
+        }
+        catch
+        {
+            try { proc.Exited -= onExited; } catch { }
+            proc.Dispose();
+            _processExited.TrySetResult();
+            throw;
+        }
+        if (!started)
+        {
+            try { proc.Exited -= onExited; } catch { }
+            proc.Dispose();
+            _processExited.TrySetResult();
+            throw new InvalidOperationException($"Failed to start ACP process '{_plan.Executable}'.");
+        }
+        return (proc, onExited, effectiveCwd);
+    }
+
     public Task<AcpPromptResult> PromptAsync(
         string text,
         IReadOnlyList<AcpPromptAttachment>? attachments = null,
@@ -317,10 +344,14 @@ public sealed class AcpProcessSession : IAcpSession
 
     public async ValueTask DisposeAsync()
     {
-        if (_disposed) return;
-        _disposed = true;
+        System.Diagnostics.Process? proc;
+        lock (_processGate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            proc = _process;
+        }
         var rt = _runtime;
-        var proc = _process;
         var termHandler = _terminalHandler;
 
         if (rt is not null)

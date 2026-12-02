@@ -533,6 +533,14 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
         return null;
     }
 
+    /// <summary>
+    /// The raw diffs <see cref="GetRemoteDiffLines"/> renders its lines from, when it has to (the costly case); null
+    /// when it copies lines the call already has. The raw diffs are only ever replaced, never changed, so the same
+    /// object means the same lines for the same limit.
+    /// </summary>
+    internal object? RemoteDiffBuildSource =>
+        _hasDiff && _remoteDiffLines is not { Count: > 0 } && DiffLines.Count == 0 && _rawDiffs is { Count: > 0 } diffs ? diffs : null;
+
     partial void OnIsExpandedChanged(bool value)
     {
         if (value)

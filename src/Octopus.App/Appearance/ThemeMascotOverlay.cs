@@ -106,6 +106,14 @@ public sealed class ThemeMascotOverlay : Control
 
     private void OnEffectsChanged(object? sender, EventArgs e)
     {
+        // Also raised on every window focus change and reduced-motion switch. The same theme keeps its animation loaded
+        // and playing where it is: reloading would parse the Lottie file again on the UI thread and restart it.
+        if (ReferenceEquals(PluginThemes.CurrentEffects?.Mascot, _effect))
+        {
+            UpdateTimer();
+            InvalidateVisual();
+            return;
+        }
         // A theme/appearance switch releases the old cache, even if it names the same file.
         ReleaseAnimation();
         Reload();
