@@ -59,6 +59,10 @@ public sealed class ProjectsModule : IPluginApiModule
                     ["tabClosed"] = item.TabClosed,
                     ["agentId"] = item.AgentId,
                     ["activity"] = item.Activity,
+                    ["parentItemId"] = item.ParentItemId,
+                    ["collabIsolation"] = item.CollabIsolation,
+                    ["workspaceId"] = item.WorkspaceId,
+                    ["model"] = item.Model,
                 });
             }
         }

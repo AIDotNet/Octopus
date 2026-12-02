@@ -261,7 +261,11 @@ public sealed class AppProjectContext : IPluginProjectContext
             string.Equals(project.ActiveItemId, i.Id, StringComparison.Ordinal),
             i.TabClosed,
             i.AgentId,
-            (_activity?.Of(i.Id) ?? ItemActivity.Idle).ToString().ToLowerInvariant())).ToList();
+            (_activity?.Of(i.Id) ?? ItemActivity.Idle).ToString().ToLowerInvariant(),
+            i.ParentItemId,
+            i.CollabIsolation,
+            i.WorkspaceId,
+            i.Launch?.Model)).ToList();
         return new PluginProjectInfo(
             project.Id,
             project.Name,

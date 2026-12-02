@@ -107,6 +107,23 @@ public sealed class ProjectCardsApiTests
     }
 
     [AvaloniaFact, FreshApp]
+    public void Expanding_the_primary_sidebar_leaves_bot_mode()
+    {
+        var layout = AppHost.Get<WorkbenchLayoutService>();
+        var bots = AppHost.Get<IBotService>();
+        var shell = AppHost.Get<ShellViewModel>();
+        layout.SetSidebarMode("plugin:feeyo.project-cards.sidebar");
+
+        bots.SetBotMode(true);
+        layout.SetPrimarySidebarExpanded(false);
+        Assert.True(bots.IsBotMode);
+
+        layout.SetPrimarySidebarExpanded(true);
+        Assert.False(bots.IsBotMode);
+        Assert.True(shell.ShowProjectSidebar);
+    }
+
+    [AvaloniaFact, FreshApp]
     public void The_bot_panel_can_return_to_projects()
     {
         var bots = AppHost.Get<IBotService>();

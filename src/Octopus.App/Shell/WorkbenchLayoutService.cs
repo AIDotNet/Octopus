@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Octopus.App.Bots;
 using Octopus.App.Plugins;
 using Octopus.Core.Settings;
 using Octopus.Storage;
@@ -49,11 +50,13 @@ public sealed class WorkbenchLayoutService
 
     private readonly ISettingsStore _settings;
     private readonly PluginSidebarService? _pluginSidebar;
+    private readonly IBotService? _bots;
 
-    public WorkbenchLayoutService(ISettingsStore settings, PluginSidebarService? pluginSidebar = null)
+    public WorkbenchLayoutService(ISettingsStore settings, PluginSidebarService? pluginSidebar = null, IBotService? bots = null)
     {
         _settings = settings;
         _pluginSidebar = pluginSidebar;
+        _bots = bots;
         _pluginSidebar?.Changed += (_, _) => Changed?.Invoke(this, EventArgs.Empty);
     }
 
@@ -115,6 +118,7 @@ public sealed class WorkbenchLayoutService
     public bool ApplyPreset(string presetId)
     {
         if (string.IsNullOrWhiteSpace(presetId)) return false;
+        _bots?.SetBotMode(false);
 
         if (string.Equals(presetId, WorkbenchLayoutPresets.Classic, StringComparison.OrdinalIgnoreCase))
         {
@@ -207,6 +211,7 @@ public sealed class WorkbenchLayoutService
     /// </summary>
     public void SetPrimarySidebarExpanded(bool expanded)
     {
+        if (expanded) _bots?.SetBotMode(false);
         _settings.Update(s =>
         {
             s.Layout.ShowPrimarySidebar = expanded;
@@ -219,7 +224,9 @@ public sealed class WorkbenchLayoutService
 
     public void SetSidebarMode(string mode)
     {
-        if (string.IsNullOrWhiteSpace(mode) || string.Equals(Current.SidebarMode, mode, StringComparison.Ordinal)) return;
+        if (string.IsNullOrWhiteSpace(mode)) return;
+        _bots?.SetBotMode(false);
+        if (string.Equals(Current.SidebarMode, mode, StringComparison.Ordinal)) return;
         _settings.Update(s =>
         {
             s.Layout.SidebarMode = mode;

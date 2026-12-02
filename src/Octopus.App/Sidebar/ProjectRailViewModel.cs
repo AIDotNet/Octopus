@@ -251,7 +251,12 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
 
     /// <summary>Web-style toggle: the icon rail expands the primary sidebar; the sidebar header collapses it back.</summary>
     [RelayCommand]
-    private void TogglePrimarySidebar() => _layout?.SetPrimarySidebarExpanded(!(_layout?.ShowPrimarySidebar ?? true));
+    private void TogglePrimarySidebar()
+    {
+        var expanded = !(_layout?.ShowPrimarySidebar ?? true);
+        if (expanded) _bots?.SetBotMode(false);
+        _layout?.SetPrimarySidebarExpanded(expanded);
+    }
 
     /// <summary>Up to <see cref="MaxBotRailAvatars"/> Bot avatars shown in the rail's Bots frame; overflow is omitted.</summary>
     public ObservableCollection<BotRailAvatarTile> BotAvatars { get; } = [];

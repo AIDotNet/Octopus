@@ -8,7 +8,14 @@ public sealed record PluginProjectItemInfo(
     bool TabClosed,
     string? AgentId = null,
     /// <summary><c>idle</c>, <c>working</c>, <c>waiting</c>, <c>done</c> or <c>error</c>.</summary>
-    string Activity = "idle");
+    string Activity = "idle",
+    /// <summary>The parent agent item that spawned this subagent session; null for a root item.</summary>
+    string? ParentItemId = null,
+    /// <summary><c>shared</c>, <c>worktree</c> or <c>read_only</c> when the session was delegated with isolation.</summary>
+    string? CollabIsolation = null,
+    string? WorkspaceId = null,
+    /// <summary>Agent: the model chosen when it was launched, when the agent reports one.</summary>
+    string? Model = null);
 
 public sealed record PluginProjectInfo(
     string Id,
