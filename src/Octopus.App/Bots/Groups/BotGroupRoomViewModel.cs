@@ -855,6 +855,8 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
     private long _lastMessageSequence;
     private int _lastGroupRevision = -1;
     private int _lastThreadCount = -1;
+    // What the live member strip was last built from: rebuilding it makes every avatar again.
+    private string? _liveMembersShown;
 
     public BotGroupRoomViewModel(
         IBotGroupService groups,
@@ -1276,6 +1278,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
             MemberCountText = "";
             GroupAvatars.Clear();
             LiveMembers.Clear();
+            _liveMembersShown = null;
             RoomTabs.Clear();
             Messages.Clear();
             _turnsByOp.Clear();
@@ -1660,8 +1663,9 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
 
     private void RebuildLiveMembers(BotGroupDefinition group, string? threadId)
     {
-        LiveMembers.Clear();
         var roomMembers = group.GetRoomMembers(threadId);
+        var rows = new List<(BotDefinition Bot, string AgentName, BotGroupMemberLiveActivity? Activity)>(roomMembers.Count);
+        var shown = new System.Text.StringBuilder();
         foreach (var member in roomMembers)
         {
             var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, member.BotId, StringComparison.Ordinal));
@@ -1669,9 +1673,23 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
             {
                 continue;
             }
-            var avatar = BotGroupUiHelpers.BuildBotAvatar(bot.Id, bot.Name, bot.Color, bot.Icon, bot.Image, _icons);
             var agentName = _catalog.Find(bot.AgentId)?.Name ?? bot.AgentId;
             var activity = _groups.GetMemberLiveActivity(group.Id, threadId, bot.Id);
+            rows.Add((bot, agentName, activity));
+            BotGroupUiHelpers.AppendMemberKey(shown, bot, agentName, member.ChatId, activity);
+        }
+        // Most changes of the transcript leave every member as it was: rebuilding would make every avatar again.
+        var key = shown.ToString();
+        if (string.Equals(key, _liveMembersShown, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _liveMembersShown = key;
+
+        LiveMembers.Clear();
+        foreach (var (bot, agentName, activity) in rows)
+        {
+            var avatar = BotGroupUiHelpers.BuildBotAvatar(bot.Id, bot.Name, bot.Color, bot.Icon, bot.Image, _icons);
             LiveMembers.Add(new BotGroupLiveMemberViewModel(
                 bot.Id,
                 bot.Name,

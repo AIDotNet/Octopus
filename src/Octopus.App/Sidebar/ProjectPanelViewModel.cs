@@ -58,6 +58,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     private bool _moving;
     private bool _isActive = true;
     private bool _dirty;
+    private bool _collabRefreshQueued;
+    private bool _disposed;
     private int _gitCheckVersion;
     private string? _gitCheckedProjectId;
 
@@ -142,10 +144,20 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
 
     private string _agentProfileSignature = "";
 
+    // One delegation raises a burst of these (the caller, the target, everyone in the threads they share), and each
+    // badge refresh walks every row: the burst becomes one walk, after input and rendering.
     private void OnCollabChanged(string? itemId) => UiContext.Run(() =>
     {
         if (!_isActive) { _dirty = true; return; }
-        RefreshCollabBadges();
+        if (_collabRefreshQueued) return;
+        _collabRefreshQueued = true;
+        UiContext.PostToUi(() =>
+        {
+            _collabRefreshQueued = false;
+            if (_disposed) return;
+            if (!_isActive) { _dirty = true; return; }
+            RefreshCollabBadges();
+        }, Avalonia.Threading.DispatcherPriority.Background);
     });
     private void OnDevicesChanged(object? sender, EventArgs e) => UiContext.Run(() =>
     {
@@ -196,6 +208,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
 
     public void Dispose()
     {
+        _disposed = true;
         ArcLanguage.Changed -= OnLanguageChanged;
         _sandboxes?.BindingChanged -= OnSandboxBindingChanged;
         _collab?.Changed -= OnCollabChanged;
@@ -918,7 +931,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 && pid != row.Item.ParentItemId
                 && row.SpawnedChildren.All(c => c.Id != pid)));
         row.ActivePeerThreadCount = peerCount;
-        row.NotifyChildrenChanged();
+        row.RefreshWaitingChild();
         foreach (var child in row.SpawnedChildren)
         {
             ApplyCollabBadgeRecursive(child);

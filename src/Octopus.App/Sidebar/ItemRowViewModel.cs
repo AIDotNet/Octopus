@@ -118,8 +118,23 @@ public sealed partial class ItemRowViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(HasSpawnedChildren));
         OnPropertyChanged(nameof(SpawnedChildrenCount));
+        _shownWaitingChild = HasWaitingChild;
         OnPropertyChanged(nameof(HasWaitingChild));
         OnPropertyChanged(nameof(ShowSpawnedChildren));
+    }
+
+    private bool? _shownWaitingChild;
+
+    /// <summary>
+    /// Says <see cref="HasWaitingChild"/> changed only when it did since it was last said: a collab refresh walks every
+    /// row of the sidebar, and telling each one that all of its child properties changed re-ran every binding on them.
+    /// </summary>
+    public void RefreshWaitingChild()
+    {
+        var now = HasWaitingChild;
+        if (_shownWaitingChild == now) return;
+        _shownWaitingChild = now;
+        OnPropertyChanged(nameof(HasWaitingChild));
     }
 
     public void RefreshActiveRecursive(string? activeItemId)

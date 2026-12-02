@@ -201,6 +201,8 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
     private string? _fileFilterBotId;
     private string? _inspectBotId;
     private string? _inspectChatId;
+    // What the member list was last built from: rebuilding it makes every avatar again.
+    private string? _membersShown;
     private DateTimeOffset _lastInspectorStreamRefresh = DateTimeOffset.MinValue;
 
     public BotGroupRightPanelViewModel(
@@ -233,7 +235,9 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
             }
             if (e.Kind is BotGroupChangeKind.Messages or BotGroupChangeKind.Approvals)
             {
-                if (current is null)
+                // Another group's transcript or approvals: nothing shown here changed.
+                if (current is null
+                    || (e.GroupId is not null && !string.Equals(e.GroupId, current.Id, StringComparison.Ordinal)))
                 {
                     return;
                 }
@@ -637,6 +641,7 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
             MemberCountText = "";
             GroupAvatars.Clear();
             Members.Clear();
+            _membersShown = null;
             WorkItems.Clear();
             _allImpactedFiles.Clear();
             FileBotFilters.Clear();
@@ -729,10 +734,10 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
 
     private void RebuildMembers(BotGroupDefinition group, string? threadId)
     {
-        Members.Clear();
-        DefaultBotOptions.Clear();
         var roomMembers = group.GetRoomMembers(threadId);
         var canRemove = group.Members.Count > 1;
+        var rows = new List<(BotDefinition Bot, BotGroupMember Member, string AgentName, BotGroupMemberLiveActivity? Activity)>(roomMembers.Count);
+        var shown = new System.Text.StringBuilder().Append(canRemove).Append('\u001f');
         foreach (var member in roomMembers)
         {
             var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, member.BotId, StringComparison.Ordinal));
@@ -740,9 +745,24 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
             {
                 continue;
             }
-            var avatar = BotGroupUiHelpers.BuildBotAvatar(bot.Id, bot.Name, bot.Color, bot.Icon, bot.Image, _icons);
             var agentName = _catalog.Find(bot.AgentId)?.Name ?? bot.AgentId;
             var activity = _groups.GetMemberLiveActivity(group.Id, threadId, bot.Id);
+            rows.Add((bot, member, agentName, activity));
+            BotGroupUiHelpers.AppendMemberKey(shown, bot, agentName, member.ChatId, activity);
+        }
+        // Most changes of the transcript leave every member as it was.
+        var key = shown.ToString();
+        if (string.Equals(key, _membersShown, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _membersShown = key;
+
+        Members.Clear();
+        DefaultBotOptions.Clear();
+        foreach (var (bot, member, agentName, activity) in rows)
+        {
+            var avatar = BotGroupUiHelpers.BuildBotAvatar(bot.Id, bot.Name, bot.Color, bot.Icon, bot.Image, _icons);
             var vm = new BotGroupRightMemberViewModel(
                 bot,
                 avatar,

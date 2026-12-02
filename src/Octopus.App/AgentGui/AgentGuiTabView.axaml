@@ -527,6 +527,41 @@
         <Style Selector="Border.activityRow:pointerover">
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
         </Style>
+        <Style Selector="Button.parentCrumb">
+            <Setter Property="Height" Value="22" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="7,0" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          VerticalContentAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+                <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            </Style>
+        </Style>
+        <Style Selector="StackPanel.composerFooterMetric > TextBlock, StackPanel.composerFooterMetric > lucide|LucideIcon">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+        </Style>
+        <Style Selector="StackPanel.composerFooterMetric.streaming > TextBlock, StackPanel.composerFooterMetric.streaming > lucide|LucideIcon">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        </Style>
         <Style Selector="Button.activityChip">
             <Setter Property="Height" Value="21" />
             <Setter Property="MinHeight" Value="0" />
@@ -777,6 +812,25 @@
                 BorderThickness="0,0,0,1">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <!-- Lightweight back-to-parent breadcrumb for spawned child sessions -->
+                    <Button x:Name="CollabParentBreadcrumb"
+                            Classes="parentCrumb"
+                            IsVisible="{Binding HasCollabParent}"
+                            Command="{Binding CollabParentNode.ActivateCommand, FallbackValue={x:Null}}"
+                            AutomationProperties.Name="{Binding CollabParentNode.BackToParentTooltip, FallbackValue=''}"
+                            arc:Tooltip.Tip="{Binding CollabParentNode.BackToParentTooltip, FallbackValue=''}"
+                            VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <TextBlock Text="↑" FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding CollabParentNode.Label, FallbackValue=''}"
+                                       FontSize="11" MaxWidth="150"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <TextBlock Classes="hint" Text="/" IsVisible="{Binding HasCollabParent}" VerticalAlignment="Center" Opacity="0.55" />
                     <common:AgentIcon AgentId="{Binding AgentId}" AgentName="{Binding AgentName}" Size="15" VerticalAlignment="Center" />
                     <TextBlock Text="{Binding AgentName}" FontSize="{arc:ArcDesignTokenResource TypeSM}" FontWeight="SemiBold" VerticalAlignment="Center" />
                     <Border Padding="5,0" CornerRadius="4" Background="{arc:ArcDesignTokenResource SurfaceMuted}" VerticalAlignment="Center"
@@ -1279,57 +1333,8 @@
             </Grid>
         </Border>
 
-        <!-- Scheme C: Compact Docked Collab Topology Ribbon, Bubbled Child Approvals & Inline Negotiation Thread -->
+        <!-- Urgent Bubbled Child Approvals & Inline Negotiation Thread (Collab topology lives in the bottom Activity Tray) -->
         <StackPanel Grid.Row="1" Spacing="0">
-            <Border IsVisible="{Binding HasCollabTopology}"
-                    Padding="10,4"
-                    Background="{arc:ArcDesignTokenResource Surface}"
-                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
-                    BorderThickness="0,0,0,1">
-                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                    <TextBlock Text="{l:AppLangResource CollabRibbonTitle}"
-                               FontSize="10.5" FontWeight="SemiBold"
-                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                               VerticalAlignment="Center" />
-                    <ScrollViewer Grid.Column="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                        <ItemsControl ItemsSource="{Binding CollabRibbonNodes}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <StackPanel Orientation="Horizontal" Spacing="5" />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="gui:CollabRibbonNodeViewModel">
-                                    <Button Classes="chipChoice"
-                                            Classes.selected="{Binding IsCurrent}"
-                                            Padding="7,2"
-                                            Command="{Binding ActivateCommand}">
-                                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding PrefixGlyph}" IsVisible="{Binding HasPrefixGlyph}"
-                                                       FontSize="11" Foreground="{arc:ArcDesignTokenResource AccentStrong}"
-                                                       VerticalAlignment="Center" />
-                                            <common:AgentIcon AgentId="{Binding AgentId}" AgentName="{Binding Label}" Size="12" VerticalAlignment="Center" />
-                                            <TextBlock Text="{Binding Label}" FontSize="11.5" MaxWidth="145"
-                                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                            <Border IsVisible="{Binding HasMeta}" Padding="4,0" CornerRadius="4"
-                                                    Background="{arc:ArcDesignTokenResource SurfaceMuted}" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Meta}" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                           FontSize="9.5" Foreground="{arc:ArcDesignTokenResource TextMuted}" />
-                                            </Border>
-                                            <common:CalmActivityIndicator Mode="PulseDot" Width="10" Height="10" IsVisible="{Binding IsWorking}" VerticalAlignment="Center" />
-                                            <Ellipse Width="6" Height="6" IsVisible="{Binding IsWaiting}" VerticalAlignment="Center"
-                                                     Fill="{arc:ArcDesignTokenResource Warning}" />
-                                            <Ellipse Width="6" Height="6" IsVisible="{Binding IsDone}" VerticalAlignment="Center"
-                                                     Fill="{arc:ArcDesignTokenResource Success}" />
-                                        </StackPanel>
-                                    </Button>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </ScrollViewer>
-                </Grid>
-            </Border>
-
             <!-- Bubbled Permission Approvals from direct spawned child agents -->
             <ItemsControl ItemsSource="{Binding BubbledApprovals}" IsVisible="{Binding HasBubbledApprovals}">
                 <ItemsControl.ItemTemplate>
@@ -1668,6 +1673,9 @@
                                                     <Ellipse Width="7" Height="7" Fill="#22C55E"
                                                              IsVisible="{Binding ShowRunningBashDotOnly}"
                                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    <Ellipse Width="7" Height="7" Fill="{arc:ArcDesignTokenResource Warning}"
+                                                             IsVisible="{Binding HasWaitingActivity}"
+                                                             HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     <lucide:LucideIcon Kind="CircleAlert" Size="12" Foreground="#EF4444"
                                                                        IsVisible="{Binding HasFailedActivity}" />
                                                     <lucide:LucideIcon Kind="CircleCheck" Size="12" Foreground="#22C55E"
@@ -1728,6 +1736,73 @@
                                         BorderThickness="0,1,0,0">
                                     <arc:ScrollArea MaxHeight="310" Orientation="Vertical" FadeLength="0">
                                         <StackPanel Spacing="0">
+                                            <!-- Collaboration Sessions & Peer Negotiation Threads (Scheme B: unified into Activity Tray) -->
+                                            <StackPanel x:Name="CollabTraySection" IsVisible="{Binding HasCollabTrayItems}" Spacing="0">
+                                                <Border Padding="9,5"
+                                                        IsVisible="{Binding ShowCollabSectionHeader}"
+                                                        Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                        BorderThickness="0,0,0,1">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                        <lucide:LucideIcon Kind="GitFork" Size="11.5"
+                                                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                                           VerticalAlignment="Center" />
+                                                        <TextBlock FontSize="11" FontWeight="SemiBold"
+                                                                   Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                                   Text="{l:AppLangResource AgentGuiActivityTrayCollabSectionTitle}"
+                                                                   VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <ItemsControl ItemsSource="{Binding CollabTrayItems}">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate><StackPanel Spacing="0" /></ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="gui:CollabRibbonNodeViewModel">
+                                                            <Border Classes="activityRow" Padding="8,5">
+                                                                <Button Classes="row" Padding="0" Command="{Binding ActivateCommand}">
+                                                                    <Grid ColumnDefinitions="14,Auto,Auto,*,Auto,Auto" ColumnSpacing="6">
+                                                                        <Panel Grid.Column="0" Width="12" Height="12" VerticalAlignment="Center">
+                                                                            <common:CalmActivityIndicator Mode="PulseDot" Width="10" Height="10"
+                                                                                                          IsVisible="{Binding IsWorking}"
+                                                                                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                            <Ellipse Width="7" Height="7" Fill="{arc:ArcDesignTokenResource Warning}"
+                                                                                     IsVisible="{Binding IsWaiting}"
+                                                                                     HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                            <lucide:LucideIcon Kind="Check" Size="11" Foreground="#16A34A"
+                                                                                               IsVisible="{Binding IsDone}"
+                                                                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                            <Ellipse Width="6" Height="6" Fill="{arc:ArcDesignTokenResource TextMuted}"
+                                                                                     Opacity="0.45" IsVisible="{Binding IsIdle}"
+                                                                                     HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                        </Panel>
+                                                                        <TextBlock Grid.Column="1" Text="{Binding PrefixGlyph}" IsVisible="{Binding HasPrefixGlyph}"
+                                                                                   FontSize="11" Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                                                   VerticalAlignment="Center" />
+                                                                        <common:AgentIcon Grid.Column="2" AgentId="{Binding AgentId}" AgentName="{Binding Label}"
+                                                                                          Size="13" VerticalAlignment="Center" />
+                                                                        <TextBlock Grid.Column="3" Text="{Binding Label}"
+                                                                                   FontSize="12" FontWeight="Medium"
+                                                                                   Foreground="{arc:ArcDesignTokenResource Foreground}"
+                                                                                   MaxLines="1" TextTrimming="CharacterEllipsis"
+                                                                                   VerticalAlignment="Center" />
+                                                                        <Border Grid.Column="4" IsVisible="{Binding HasMeta}" Padding="5,1" CornerRadius="4"
+                                                                                Background="{arc:ArcDesignTokenResource SurfaceMuted}" VerticalAlignment="Center">
+                                                                            <TextBlock Text="{Binding Meta}"
+                                                                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                                                       FontSize="10" Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                                                                        </Border>
+                                                                        <TextBlock Grid.Column="5" Classes="hint" FontSize="10.5"
+                                                                                   Text="{Binding StatusLabel}"
+                                                                                   VerticalAlignment="Center" />
+                                                                    </Grid>
+                                                                </Button>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+
                                             <!-- SubAgents -->
                                             <ItemsControl ItemsSource="{Binding Subagents}" IsVisible="{Binding HasSubagents}">
                                                 <ItemsControl.ItemsPanel>
@@ -2946,6 +3021,35 @@
                                                   IsTargetFocused="{Binding #ComposerCard.IsKeyboardFocusWithin}" />
                 <appearance:ThemeMascotOverlay IsAgentWorking="{Binding IsTurnActive}" />
                 </Panel>
+
+                <!-- Scheme 3: Minimal frameless input footer caption (live telemetry when active + quiet shortcut hint) -->
+                <Grid x:Name="ComposerFooterCaption"
+                      ColumnDefinitions="*,Auto"
+                      Margin="6,5,6,0"
+                      MinHeight="16">
+                    <StackPanel Grid.Column="0"
+                                Classes="composerFooterMetric"
+                                Classes.streaming="{Binding IsComposerFooterStreaming}"
+                                IsVisible="{Binding HasComposerFooterTelemetry}"
+                                Orientation="Horizontal"
+                                Spacing="4"
+                                VerticalAlignment="Center"
+                                arc:Tooltip.Tip="{Binding ComposerFooterTelemetryTooltip}">
+                        <lucide:LucideIcon Kind="Zap" Size="10.5" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding ComposerFooterTelemetryText}"
+                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                   FontSize="10.5"
+                                   MaxLines="1"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBlock Grid.Column="1"
+                               Classes="hint"
+                               FontSize="10.5"
+                               Opacity="0.48"
+                               Text="{Binding ComposerFooterShortcutHint}"
+                               VerticalAlignment="Center" />
+                </Grid>
             </StackPanel>
         </Border>
 
