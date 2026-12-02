@@ -101,6 +101,8 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         public Queue<long> PendingManualTurns { get; } = new();
         public long EvictedManualTurns;
         public volatile bool StopRequested;
+        /// <summary>The grid last handed to the connection without it failing; null when the last attempt failed.</summary>
+        public TerminalSize? AppliedSize;
         public TaskCompletionSource ReadFinished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public void ReleaseLaunch() => Interlocked.Exchange(ref _launch, null)?.Dispose();
@@ -957,44 +959,71 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
             if (_core is null) return false;
             if (IsMirror)
             {
-                if (size == _requested) return true;
+                if (size == _requested && !NeedsConnectionResize(_link, size)) return true;
                 _requested = size;
             }
             else
             {
                 if (!ReferenceEquals(owner, _sizeOwner)) return false;
-                if (size == _size) return true;
-                _size = size;
-                _core.Resize(size);
-                _history?.AppendResize(_head, size);
-                foreach (var tap in _taps) tap.OnResize(_head, size);
-                _head++;
+                if (size == _size)
+                {
+                    // The grid is already right; the process may not be (its resize failed, or it started with an older
+                    // size): then it is told again, or it keeps drawing for a screen this one does not have.
+                    if (!NeedsConnectionResize(_link, size)) return true;
+                }
+                else
+                {
+                    _size = size;
+                    _core.Resize(size);
+                    _history?.AppendResize(_head, size);
+                    foreach (var tap in _taps) tap.OnResize(_head, size);
+                    _head++;
+                }
             }
             link = _link;
         }
-        if (link is not null) ResizeConnection(link.Connection, size);
+        if (link is not null) ResizeConnection(link, size);
         RequestFlush();
         return true;
     }
 
+    private static bool NeedsConnectionResize(Link? link, TerminalSize size) =>
+        link is not null && (link.AppliedSize is not { } applied || applied.Columns != size.Columns || applied.Rows != size.Rows);
+
     /// <summary>
     /// Tells the connection the new size without letting a failure escape: this runs inside the UI layout pass, where
     /// a throw aborts layout and rendering of the whole window, and a resize that loses the race with the process's
-    /// exit is harmless.
+    /// exit is harmless. A failure is remembered (<see cref="Link.AppliedSize"/>), so the next resize to the same grid
+    /// tries again instead of leaving the process at a size the terminal no longer has.
     /// </summary>
-    private static void ResizeConnection(ITerminalConnection connection, TerminalSize size)
+    private void ResizeConnection(Link link, TerminalSize size)
     {
+        void Applied(bool ok)
+        {
+            lock (_gate) link.AppliedSize = ok ? size : null;
+        }
         try
         {
-            var pending = connection.ResizeAsync(size.Columns, size.Rows, size.PixelWidth, size.PixelHeight);
-            if (pending.IsCompletedSuccessfully) return;
+            var pending = link.Connection.ResizeAsync(size.Columns, size.Rows, size.PixelWidth, size.PixelHeight);
+            if (pending.IsCompletedSuccessfully)
+            {
+                Applied(true);
+                return;
+            }
             pending.AsTask().ContinueWith(
-                static t => _ = t.Exception,
+                t =>
+                {
+                    _ = t.Exception;
+                    Applied(!t.IsFaulted);
+                },
                 CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
         }
-        catch (Exception) { }
+        catch (Exception)
+        {
+            Applied(false);
+        }
     }
 
     /// <summary>
@@ -1235,6 +1264,9 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
                 || (expectedEpoch is { } epoch && Volatile.Read(ref _lifecycleEpoch) != epoch);
             if (!aborted)
             {
+                // The grid may have changed while the launch was planned and the process started (a restart does not
+                // block the UI): the process is sized for the grid as it is now, not as it was when this began.
+                size = IsMirror ? _requested : _size;
                 _spec = spec;
                 _link = link;
                 _lastLinkId = linkId;
@@ -1262,7 +1294,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
             TaskScheduler.Default);
         link.WriteLoop = Task.Run(() => WriteLoopAsync(link));
         _ = Task.Run(() => PumpAsync(link));
-        ResizeConnection(connection, size);
+        ResizeConnection(link, size);
         return true;
     }
 

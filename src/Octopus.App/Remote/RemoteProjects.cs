@@ -264,7 +264,7 @@ public sealed class RemoteProjects : IDisposable
     public ITerminalConnectionFactory TerminalFactory(Project project, ProjectItem item) =>
         new HostTerminalFactory(_runtime, project.RemoteHost ?? "", item.Id);
 
-    /// <summary>Brings every project, group, icon and item of the host in line with it (after connect or change notification).</summary>
+    /// <summary>Brings every project, group, icon, path and item of the host in line with it (after connect or change notification).</summary>
     public Task SyncHostAsync(string hostId) => EnqueueHostSyncAsync(hostId);
 
     public void Dispose()

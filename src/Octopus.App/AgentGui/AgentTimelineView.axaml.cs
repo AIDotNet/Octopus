@@ -1038,26 +1038,7 @@ public partial class AgentTimelineView : UserControl
         }
 
         var caption = string.IsNullOrWhiteSpace(image.Prompt) ? image.AltText : image.Prompt;
-        EnsureOverlayLayer(anchor);
-        var viewer = ImageViewer.Show(anchor, original.Image, caption);
-        if (viewer is null)
-        {
-            original.Dispose();
-            return;
-        }
-        viewer.Closed += (_, _) => original.Dispose();
-    }
-
-    /// <summary>Avalonia 12 creates a window's overlay layer on demand; the image viewer mounts there, so make sure it exists.</summary>
-    private static void EnsureOverlayLayer(Visual anchor)
-    {
-        if (OverlayLayer.GetOverlayLayer(anchor) is not null) return;
-        var manager = anchor.FindAncestorOfType<VisualLayerManager>()
-            ?? TopLevel.GetTopLevel(anchor)?.FindDescendantOfType<VisualLayerManager>();
-        if (manager is not null && !manager.EnableOverlayLayer)
-        {
-            manager.EnableOverlayLayer = true;
-        }
+        ConversationImageViewer.Show(anchor, original, caption);
     }
 
     private void RaisePlanPreview(string title, string markdown)

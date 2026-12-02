@@ -493,6 +493,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _backends = backends;
         _projectMemory = projectMemory;
         _appPaths = appPaths;
+        if (appPaths is not null) AttachmentPreviewFiles.UseCacheDirectory(appPaths.CacheDirectory);
         _telemetry = telemetry;
         _pluginMcp = pluginMcp;
         _pluginAgents = pluginAgents;
@@ -556,6 +557,34 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         try { _budgetGuard = Octopus.App.Composition.AppHost.Services.GetService(typeof(Octopus.Core.Usage.IUsageBudgetGuard)) as Octopus.Core.Usage.IUsageBudgetGuard; } catch { }
         _budgetGuard?.Tripped += OnBudgetTripped;
+        _projects.Changed += OnProjectsChanged;
+    }
+
+    private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
+    {
+        if (_disposed || e.Kind != ProjectChangeKind.Projects || e.PreviousPath is null || !ReferenceEquals(e.Project, _project))
+        {
+            return;
+        }
+        var nextDir = AgentLaunchPaths.EffectiveWorkingDirectory(_project, _item);
+        if (string.Equals(nextDir, WorkingDirectory, StringComparison.Ordinal))
+        {
+            return;
+        }
+        var nextName = Path.GetFileName(nextDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (string.IsNullOrEmpty(nextName)) nextName = nextDir;
+        _ = RunOnUiAsync(() =>
+        {
+            if (_disposed) return;
+            WorkingDirectory = nextDir;
+            WorkingDirectoryName = nextName;
+            OnPropertyChanged(nameof(WorkingDirectory));
+            OnPropertyChanged(nameof(WorkingDirectoryName));
+            if (!string.IsNullOrWhiteSpace(nextDir))
+            {
+                _ = _workspaceFileIndex.WarmAsync(nextDir);
+            }
+        });
     }
 
     private void OnBudgetTripped(object? sender, Octopus.Core.Usage.UsageBudgetStatus status)
@@ -579,8 +608,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public AgentDefinition Definition => _definition;
     public string AgentId => _definition.Id;
     public string AgentName => _definition.Name;
-    public string WorkingDirectory { get; }
-    public string WorkingDirectoryName { get; }
+    public string WorkingDirectory { get; private set; }
+    public string WorkingDirectoryName { get; private set; }
     public AgentComposerCapabilities Composer { get; }
     public IReadOnlyList<string> QuickPrompts { get; }
 
@@ -1776,6 +1805,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
         try
         {
+            if (!AgentLaunchPaths.TryValidateWorkingDirectory(_project, _item, out _, out var cwdError))
+            {
+                throw new InvalidOperationException(cwdError ?? "Workspace directory is unavailable.");
+            }
             var agentSettings = _settings.Current.Agents;
             var profile = agentSettings.ProfileOf(_definition.Id);
             IReadOnlyDictionary<string, string>? accountEnv = null;
@@ -2807,7 +2840,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         OnStatsTurnStarted();
 
         var correlation = BuildCollabCorrelation(text, collabTurn, collabExpectReply);
-        var userTurn = new UserTurnItem(text, attached, ReusePrompt)
+        var userTurn = new UserTurnItem(text, attached, ReusePrompt, trustLocalAttachmentFiles: true)
         {
             CollabCorrelation = correlation,
         };
@@ -4810,7 +4843,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             if (currentUser is null) return;
             if (userBuf is not null)
             {
+                // The text of a message can arrive in several chunks around its pictures; the rebuilt turn keeps the pictures.
+                var pictures = currentUser.Attachments;
                 currentUser = new UserTurnItem(userBuf.ToString(), null, ReusePrompt) { MessageId = currentUser.MessageId };
+                foreach (var picture in pictures) currentUser.Attachments.Add(picture);
                 userBuf = null;
             }
             built.Add(currentUser);
@@ -4850,13 +4886,20 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     currentAssistant?.Complete(showDuration: false);
                     currentAssistant = null;
+                    if (currentUser is not null
+                        && !string.IsNullOrEmpty(userImg.MessageId) && userImg.MessageId != currentUser.MessageId)
+                    {
+                        CommitUser();
+                    }
                     currentUser ??= new UserTurnItem("", null, ReusePrompt) { MessageId = userImg.MessageId };
-                    currentUser.Attachments.Add(new AttachmentChipViewModel(new AcpPromptAttachment
+                    // Replayed pictures come from the agent: their path or URI is only a label, never opened (trustLocalFile stays false).
+                    currentUser.Attachments.Add(AttachmentChipViewModel.ForSentMessage(new AcpPromptAttachment
                     {
                         Kind = "image",
                         Path = userImg.Image.FilePath ?? userImg.Image.Uri ?? "",
                         DisplayName = userImg.Image.AltText ?? "image",
                         MimeType = userImg.Image.MimeType,
+                        Base64Data = userImg.Image.Base64Data,
                     }));
                     break;
                 }
@@ -7616,6 +7659,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         if (_disposed) return;
         FinalizeSessionStats();
+        _projects.Changed -= OnProjectsChanged;
         _budgetGuard?.Tripped -= OnBudgetTripped;
         _telemetry?.Remove(_item.Id);
         _pluginAgents?.NotifySessionEnded(_item.Id, AgentId, "disposed");

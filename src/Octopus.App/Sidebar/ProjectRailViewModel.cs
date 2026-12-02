@@ -576,7 +576,7 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
             var chip = new ProjectChipViewModel(
                 project, project.Id == current, Select, Rename, Reveal, RemoveAsync, ChangeIconAsync, _icons?.Load(project.Image),
                 choices, MoveToGroup, NewGroupAsync, BuildAgentAccountMenus(project), SetProjectAgentAccount, ConfigureSandboxAsync, SetProjectHidden,
-                MoveProjectUp, MoveProjectDown)
+                MoveProjectUp, MoveProjectDown, relocate: RelocateAsync)
             {
                 IsWorking = IsWorking(project),
                 NeedsInput = NeedsInput(project),
@@ -674,6 +674,8 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
         _projects.SetCurrent(chip.Id);
         WeakReferenceMessenger.Default.Send(new RenameProjectRequested(chip.Id));
     }
+
+    private Task RelocateAsync(ProjectChipViewModel chip) => _opener.PickAndRelocateProjectAsync(chip.Id);
 
     private void Reveal(ProjectChipViewModel chip) => _files.Reveal(chip.Path);
 
