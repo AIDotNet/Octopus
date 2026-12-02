@@ -72,7 +72,10 @@ RUN if id -u ubuntu >/dev/null 2>&1; then \
 
 COPY --from=build /out/host /opt/octopus-host
 RUN ln -sf /opt/octopus-host/octopus-host /usr/local/bin/octopus-host \
-    && chmod +x /opt/octopus-host/octopus-host /opt/octopus-host/octopus-signal
+    && chmod +x /opt/octopus-host/octopus-host /opt/octopus-host/octopus-signal \
+    && mkdir -p /var/lib/octopus \
+    && chown octo:octo /var/lib/octopus \
+    && chmod 0700 /var/lib/octopus
 
 USER octo
 WORKDIR /home/octo
@@ -80,7 +83,7 @@ WORKDIR /home/octo
 ENV HOME=/home/octo \
     LANG=en_US.UTF-8 \
     LC_ALL=en_US.UTF-8 \
-    OCTOPUS_DATA_DIR=/home/octo/.octopus \
+    OCTOPUS_DATA_DIR=/var/lib/octopus \
     PATH="/home/octo/.local/bin:/home/octo/.local/share/fnm/aliases/default/bin:${PATH}"
 
 # Install fnm + Node LTS, uv (Python), and coding agent CLIs into /opt/tools or user home.
