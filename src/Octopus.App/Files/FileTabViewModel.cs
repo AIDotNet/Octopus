@@ -19,19 +19,20 @@ public sealed class FileTabViewModel : ObservableObject, IDisposable
     private readonly IDisposable? _watch;
     private bool _disposed;
 
-    public FileTabViewModel(ProjectItem item, IFileTreeService files, ISettingsStore settings, string? projectRoot = null, IDialogService? dialogs = null)
+    public FileTabViewModel(ProjectItem item, IFileTreeService files, ISettingsStore settings, string? projectRoot = null,
+        IDialogService? dialogs = null, FileViewerContext? viewerContext = null, bool watchFile = true)
     {
         Path = item.FilePath ?? "";
         FileName = System.IO.Path.GetFileName(Path);
         var project = (AppHost.Services.GetService(typeof(IProjectService)) as IProjectService)?.FindProjectOf(item.Id);
         var root = projectRoot ?? project?.Path;
         // A copy of a file on an SSH host: the tab names the file where it is there, and the copy is read-only.
-        Location = item.RemotePath is { } remote
+        Location = viewerContext?.Location ?? (item.RemotePath is { } remote
             ? new FileLocation(Path, remote[..Math.Max(remote.LastIndexOf('/'), 1)], remote)
-            : FileLocation.Of(Path, root);
+            : FileLocation.Of(Path, root));
         Kind = Path.Length == 0 ? FileKind.Code : FileKinds.Detect(Path);
         var terminal = settings.Current.Terminal;
-        var context = new FileViewerContext(
+        var context = viewerContext ?? new FileViewerContext(
             Location,
             string.IsNullOrWhiteSpace(terminal.FontFamily) ? null : terminal.FontFamily,
             terminal.FontSize is > 6 and < 60 ? terminal.FontSize : 13,
@@ -46,7 +47,7 @@ public sealed class FileTabViewModel : ObservableObject, IDisposable
         {
             if (e.PropertyName == nameof(FileViewerModel.HasUnsavedChanges)) OnPropertyChanged(nameof(HasUnsavedChanges));
         };
-        if (Path.Length > 0)
+        if (watchFile && Path.Length > 0)
         {
             _watch = files.WatchFile(Path, () => _ui.Post(() => _ = Viewer.OnFileChangedAsync()), TimeSpan.FromMilliseconds(300));
         }

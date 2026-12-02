@@ -726,7 +726,7 @@ public sealed class DialogService(
             return summary;
         });
 
-    public Task<Octopus.App.Bots.NewBotRequest?> AskNewBotAsync(string? initialTemplateId = null) =>
+    public Task<Octopus.App.Bots.NewBotRequest?> AskNewBotAsync(string? initialTemplateId = null, string? initialHostKey = null) =>
         OnUiAsync(async () =>
         {
             if (windows.Window is null)
@@ -749,26 +749,30 @@ public sealed class DialogService(
             sshHosts.Refresh();
             foreach (var ssh in sshHosts.Current.Hosts)
             {
-                hostOptions.Add(new SelectOption("ssh:" + ssh.Alias, ssh.Alias));
+                hostOptions.Add(new SelectOption("ssh:" + ssh.Alias, $"{ssh.Alias} (SSH)"));
             }
-            var initialHost = projects?.ActiveDeviceKey ?? "local";
+            var initialHost = initialHostKey ?? projects?.ActiveDeviceKey ?? "local";
             using var model = new Octopus.App.Bots.NewBotDialogViewModel(catalog, scanner, settings, initialTemplateId, hostOptions, initialHost, remoteRuntime, pickers, icons, discovery, existingGroups: ExistingBotGroups());
             var view = new Octopus.App.Bots.NewBotDialogView(model);
+            var cancel = new TKCode.Arc.Button { Content = AppLangResources.Get(AppLangResourceKind.Cancel), Variant = ButtonVariant.Secondary, Size = ControlSize.Small };
+            var create = new TKCode.Arc.Button { Content = AppLangResources.Get(AppLangResourceKind.BotDialogCreate), Variant = ButtonVariant.Primary, Size = ControlSize.Small, IsEnabled = model.CanCreate };
             var dialog = new Dialog
             {
                 Size = ControlSize.Medium,
                 Title = AppLangResources.Get(AppLangResourceKind.BotDialogTitle),
                 Description = AppLangResources.Get(AppLangResourceKind.BotDialogDescription),
                 Content = view,
-                Actions = Dialog.BuildActions(
-                [
-                    new DialogAction(AppLangResources.Get(AppLangResourceKind.Cancel), false),
-                    new DialogAction(AppLangResources.Get(AppLangResourceKind.BotDialogCreate), true, ButtonVariant.Primary),
-                ]),
+                Actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { cancel, create } },
+            };
+            cancel.Click += (_, _) => dialog.Close(false);
+            create.Click += (_, _) => { if (model.CanCreate) dialog.Close(true); };
+            model.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(model.CanCreate)) create.IsEnabled = model.CanCreate;
             };
             dialog.Resources[DialogSurfaceTokens.Key(DialogSurfaceTokenKind.PanelWidthMD)] = 520.0;
             var result = await dialog.ShowAsync(windows.Window);
-            var request = result is true ? model.BuildRequest() : null;
+            var request = result is true && model.CanCreate ? model.BuildRequest() : null;
             model.DiscardUnusedImages(request?.Image);
             return request;
         });

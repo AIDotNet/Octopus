@@ -13,9 +13,10 @@ public sealed record FileViewerContext(
     string? MonoFontFamily,
     double FontSize,
     IDialogService Dialogs,
-    RemoteCopy? Remote = null,
+    IRemoteFileCopy? Remote = null,
     string? ProjectRoot = null,
-    ISettingsStore? Settings = null)
+    ISettingsStore? Settings = null,
+    bool IsReadOnly = false)
 {
     public string Path => Location.Path;
 }

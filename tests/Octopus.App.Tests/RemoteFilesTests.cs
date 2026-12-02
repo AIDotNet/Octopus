@@ -72,6 +72,27 @@ public class RemoteFilesTests
         // Nothing was written: not even the folder of the copy.
         Assert.False(Directory.Exists(Path.Combine(root, "cache", "remote")));
     }
+
+    [Theory]
+    [InlineData("C:\\Users\\owner\\SOUL.md", "SOUL.md")]
+    [InlineData("/srv/project/C:\\outside.txt", "outside.txt")]
+    [InlineData("/srv/project/..\\..\\escape.txt", "escape.txt")]
+    [InlineData("/srv/project/..", "file")]
+    [InlineData("/srv/project/name:stream.txt", "name_stream.txt")]
+    [InlineData("/srv/project/CON.txt", "_CON.txt")]
+    public async Task Host_paths_never_escape_the_copy_cache_or_create_Windows_device_names(string remotePath, string expectedName)
+    {
+        var (files, root) = Create(command => command.StartsWith("wc -c", StringComparison.Ordinal)
+            ? new ProcessResult(0, "5\n", "", false)
+            : new ProcessResult(0, "aGVsbG8=\n", "", false));
+        var copy = await files.CopyAsync("host", remotePath, TestContext.Current.CancellationToken);
+        Assert.Equal(expectedName, Path.GetFileName(copy));
+        var relative = Path.GetRelativePath(Path.Combine(root, "cache", "remote"), copy);
+        Assert.False(Path.IsPathRooted(relative));
+        Assert.DoesNotContain("..", relative.Split(Path.DirectorySeparatorChar));
+        Assert.Equal(2, relative.Split(Path.DirectorySeparatorChar).Length);
+        Assert.Equal("hello", File.ReadAllText(copy));
+    }
 }
 
 public class RemoteFolderTests

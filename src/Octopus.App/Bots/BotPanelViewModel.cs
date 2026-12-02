@@ -300,6 +300,7 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
     private readonly IProjectIconStore? _icons;
     private readonly IItemActivityService? _activity;
     private readonly IBotGroupService? _botGroups;
+    private readonly Remote.SharedBotsViewModel? _sharedBots;
     private readonly EventHandler<BotChangedEventArgs> _onBotsChanged;
     private readonly EventHandler<BotGroupChangedEventArgs>? _onBotGroupsChanged;
     private readonly EventHandler<string>? _onActivityChanged;
@@ -313,7 +314,8 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         IAppKeymap keymap,
         IProjectIconStore? icons = null,
         IItemActivityService? activity = null,
-        IBotGroupService? botGroups = null)
+        IBotGroupService? botGroups = null,
+        Remote.SharedBotsViewModel? sharedBots = null)
     {
         _bots = bots;
         _dialogs = dialogs;
@@ -322,6 +324,8 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         _icons = icons;
         _activity = activity;
         _botGroups = botGroups;
+        _sharedBots = sharedBots;
+        _sharedBots?.PropertyChanged += OnSharedBotsChanged;
 
         _onBotsChanged = (_, e) =>
         {
@@ -405,6 +409,15 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         Rebuild();
     });
 
+    private void OnSharedBotsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(Remote.SharedBotsViewModel.HasSelectedBot)
+            or nameof(Remote.SharedBotsViewModel.HasHosts) or nameof(Remote.SharedBotsViewModel.IsEmpty))
+        {
+            UiContext.Run(Rebuild);
+        }
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
@@ -419,10 +432,12 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
             _activity.Changed -= _onActivityChanged;
         }
         ArcLanguage.Changed -= OnLanguageChanged;
+        _sharedBots?.PropertyChanged -= OnSharedBotsChanged;
         _keymap.Changed -= _onKeymapChanged;
     }
 
     public ObservableCollection<BotGroupTreeNodeViewModel> GroupNodes { get; } = [];
+    public Remote.SharedBotsViewModel? SharedBots => _sharedBots;
     public ObservableCollection<BotListSectionViewModel> BotSections { get; } = [];
     /// <summary>Collapse state per group label, kept across rebuilds (chat/status updates rebuild the tree constantly).</summary>
     private readonly Dictionary<string, bool> _sectionExpanded = new(StringComparer.OrdinalIgnoreCase);
@@ -443,7 +458,11 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
     public bool ShowNewGroupButton => _botGroups is not null;
     public string NewBotShortcutHint => _keymap.Hint(AppCommand.NewBot);
 
-    partial void OnSearchQueryChanged(string value) => Rebuild();
+    partial void OnSearchQueryChanged(string value)
+    {
+        if (_sharedBots is not null) _sharedBots.SearchQuery = value;
+        Rebuild();
+    }
 
     [RelayCommand]
     public Task NewBotAsync() => OpenNewBotDialogAsync(null);
@@ -479,6 +498,7 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task ImportBotFromLinkAsync()
     {
+        var remoteHostId = _sharedBots?.SelectedBot?.HostId;
         var link = await _dialogs.AskNameAsync(
             AppLangResources.Get(AppLangResourceKind.BotImportFromLinkButton),
             AppLangResources.Get(AppLangResourceKind.BotImportLinkPlaceholder),
@@ -495,15 +515,20 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         }
         if (await _dialogs.ConfirmBotImportAsync(payload))
         {
-            _bots.ImportBot(payload);
+            if (remoteHostId is not null) await _sharedBots!.ImportBotOnHostAsync(remoteHostId, link);
+            else _bots.ImportBot(payload);
         }
     }
 
     public async Task OpenNewBotDialogAsync(string? templateId)
     {
+        if (_sharedBots is not null)
+        {
+            await _sharedBots.ShowNewBotDialogAsync(templateId, _sharedBots.SelectedBot?.HostId);
+            return;
+        }
         var request = await _dialogs.AskNewBotAsync(templateId);
-        if (request is null) return;
-        _bots.CreateBot(request);
+        if (request is not null) _bots.CreateBot(request);
     }
 
     private void RebuildTemplates()
@@ -534,11 +559,10 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
     {
         var allGroups = _botGroups?.Groups ?? [];
         HasGroups = allGroups.Count > 0;
-        HasAnyContent = HasBots || HasGroups;
-        IsEmpty = !HasAnyContent;
+        UpdateContentState();
 
         var query = SearchQuery.Trim();
-        var activeGroupId = _botGroups?.CurrentGroup?.Id;
+        var activeGroupId = _sharedBots?.HasSelectedBot == true ? null : _botGroups?.CurrentGroup?.Id;
         var activeThreadId = _botGroups?.CurrentThreadId;
 
         if (inPlaceIfUnchanged && _botGroups is not null && query.Length == 0 && GroupNodes.Count == allGroups.Count)
@@ -632,7 +656,7 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
                         isMainRoom: true,
                         isSelected: isCurrentGroup && string.IsNullOrWhiteSpace(activeThreadId),
                         pendingApprovalCount: allApprovals.Count(a => string.IsNullOrWhiteSpace(a.ThreadId)),
-                        open: row => _botGroups.SelectGroup(row.GroupId, row.ThreadId)),
+                        open: OpenGroupRoom),
                 };
 
                 foreach (var thread in matchingThreads)
@@ -647,7 +671,7 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
                         isMainRoom: false,
                         isSelected: isCurrentGroup && string.Equals(activeThreadId, thread.Id, StringComparison.Ordinal),
                         pendingApprovalCount: allApprovals.Count(a => string.Equals(a.ThreadId, thread.Id, StringComparison.Ordinal)),
-                        open: row => _botGroups.SelectGroup(row.GroupId, row.ThreadId),
+                        open: OpenGroupRoom,
                         delete: DeleteGroupThreadAsync));
                 }
 
@@ -676,7 +700,7 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
 
     private void UpdateBotSelectionInPlace()
     {
-        var hasActiveGroup = !string.IsNullOrWhiteSpace(_botGroups?.CurrentGroup?.Id);
+        var hasActiveGroup = _sharedBots?.HasSelectedBot == true || !string.IsNullOrWhiteSpace(_botGroups?.CurrentGroup?.Id);
         var activeBotId = hasActiveGroup ? null : _bots.CurrentBot?.Id;
         var activeChatId = hasActiveGroup ? null : _bots.CurrentChat?.Id;
         foreach (var node in BotNodes)
@@ -693,14 +717,12 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
     private void RebuildBots()
     {
         var all = _bots.Bots;
-        BotCount = all.Count;
+        BotCount = all.Count + (_sharedBots?.Bots.Count ?? 0);
         HasBots = all.Count > 0;
-        HasAnyContent = HasBots || HasGroups;
-        IsEmpty = !HasAnyContent;
+        UpdateContentState();
 
         var query = SearchQuery.Trim();
-        var activeGroupId = _botGroups?.CurrentGroup?.Id;
-        var hasActiveGroup = !string.IsNullOrWhiteSpace(activeGroupId);
+        var hasActiveGroup = _sharedBots?.HasSelectedBot == true || !string.IsNullOrWhiteSpace(_botGroups?.CurrentGroup?.Id);
         var activeBotId = hasActiveGroup ? null : _bots.CurrentBot?.Id;
         var activeChatId = hasActiveGroup ? null : _bots.CurrentChat?.Id;
 
@@ -749,7 +771,11 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
                     isSelected: bot.Id == activeBotId && chat.Id == activeChatId,
                     isWorking: chatWorking,
                     needsInput: chatNeeds,
-                    open: row => _bots.OpenChat(row.BotId, row.ChatId),
+                    open: row =>
+                    {
+                        _sharedBots?.ClearRemoteSelection();
+                        _bots.OpenChat(row.BotId, row.ChatId);
+                    },
                     rename: RenameChatAsync,
                     close: row => _bots.CloseChat(row.BotId, row.ChatId),
                     delete: row => _bots.DeleteChat(row.BotId, row.ChatId)));
@@ -830,6 +856,12 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         }
     }
 
+    private void UpdateContentState()
+    {
+        HasAnyContent = HasBots || HasGroups || _sharedBots?.HasHosts == true;
+        IsEmpty = !HasAnyContent;
+    }
+
     private static string FormatGroupPreview(BotGroupDefinition group)
     {
         if (group.Latest is { } latest && !string.IsNullOrWhiteSpace(latest.Text))
@@ -843,6 +875,7 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
 
     private void OnToggleGroup(BotGroupTreeNodeViewModel node)
     {
+        _sharedBots?.ClearRemoteSelection();
         if (_botGroups is null)
         {
             return;
@@ -857,6 +890,12 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
             return;
         }
         _botGroups.SetGroupExpanded(node.GroupId, !node.IsExpanded);
+    }
+
+    private void OpenGroupRoom(BotGroupRoomRowViewModel row)
+    {
+        _sharedBots?.ClearRemoteSelection();
+        _botGroups?.SelectGroup(row.GroupId, row.ThreadId);
     }
 
     private async Task OnCreateGroupThreadAsync(BotGroupTreeNodeViewModel node)
@@ -956,6 +995,7 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
 
     private void OnToggleBot(BotTreeNodeViewModel node)
     {
+        _sharedBots?.ClearRemoteSelection();
         if (_bots.CurrentBot?.Id != node.BotId)
         {
             _bots.SelectBot(node.BotId);
@@ -970,6 +1010,7 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
 
     private void OnOpenSettings(BotTreeNodeViewModel node)
     {
+        _sharedBots?.ClearRemoteSelection();
         _bots.SelectBot(node.BotId);
         WeakReferenceMessenger.Default.Send(new OpenBotSettingsRequested(node.BotId));
     }

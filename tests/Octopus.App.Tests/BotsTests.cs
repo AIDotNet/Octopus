@@ -600,10 +600,13 @@ public sealed class BotsTests
         Assert.Equal(["claude", "codex"], vm.AgentOptions.Select(o => o.Value?.ToString() ?? "").ToArray());
         Assert.Equal("codex", vm.SelectedAgentId);
 
-        // Switching to an SSH host includes enabled catalog agents beyond local installations.
+        // An SSH alias provides terminal access without a Bot host or an installation scan.
         vm.SelectedHostKey = "ssh:devbox";
-        Assert.True(vm.AgentOptions.Count > 2);
-        Assert.Equal("codex", vm.SelectedAgentId);
+        Assert.Empty(vm.AgentOptions);
+        Assert.Empty(vm.SelectedAgentId);
+        Assert.False(vm.CanCreate);
+        Assert.True(vm.IsSshHost);
+        Assert.Throws<InvalidOperationException>(() => AppHost.Get<IBotService>().CreateBot(vm.BuildRequest()));
 
         // Switching back to local restores strictly installed & enabled agents.
         vm.SelectedHostKey = "local";

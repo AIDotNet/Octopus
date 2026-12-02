@@ -16,11 +16,19 @@ public enum RemoteWriteOutcome
 
 public sealed record RemoteWriteResult(RemoteWriteOutcome Outcome, string? Error = null);
 
+/// <summary>A host-owned file's save operation, including its own concurrency policy.</summary>
+public interface IRemoteFileCopy
+{
+    string RemotePath { get; }
+    string? MachineId => null;
+    Task<RemoteWriteResult> WriteAsync(byte[] bytes, CancellationToken cancellationToken = default);
+}
+
 /// <summary>
 /// The host's copy of a file that is open in a tab. It remembers the content the host had when the app last agreed with
 /// it, so a save can tell whether the host has changed since: then the person decides before anything is overwritten.
 /// </summary>
-public sealed class RemoteCopy(Octopus.FileSystem.IRemoteFileTree tree, string remotePath, byte[] synced, IDialogService dialogs, string? machineId = null)
+public sealed class RemoteCopy(Octopus.FileSystem.IRemoteFileTree tree, string remotePath, byte[] synced, IDialogService dialogs, string? machineId = null) : IRemoteFileCopy
 {
     private byte[] _synced = synced;
 
