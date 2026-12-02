@@ -950,6 +950,7 @@ export const git = Object.freeze({
   get root() { return sync('git.state')?.root; },
   get branch() { return sync('git.state')?.branch; },
   status: () => request('git.status'),
+  branches: projectIds => request('git.branches', { projectIds }),
   log: options => request('git.log', options),
   diff: (path, options = {}) => request('git.diff', { path, staged: !!options.staged }),
   onDidChange: onHost('git.changed'),
