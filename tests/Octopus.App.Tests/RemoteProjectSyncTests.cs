@@ -1151,6 +1151,7 @@ public class RemoteProjectSyncTests
         var tamperedName = "tampered-bomb.png";
         File.WriteAllBytes(Path.Combine(clientIcons.Directory, tamperedName), bombPng);
         Assert.Null(clientIcons.Load(tamperedName));
+        Assert.False(clientIcons.Exists(tamperedName));
     }
 
     // ---- Related correctness fixes: malformed project/list, bounded ListItemsAsync concurrency, client-created group race/offline ----

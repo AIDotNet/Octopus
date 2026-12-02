@@ -175,8 +175,11 @@ public sealed class ProjectIconStore(IAppPaths paths) : IProjectIconStore
         }
         try
         {
-            var info = new FileInfo(Path.Combine(Directory, fileName!));
-            return info.Exists && info.Length is > 0 and <= MaxStoredBytes;
+            var path = Path.Combine(Directory, fileName!);
+            var info = new FileInfo(path);
+            // A file left by an older vulnerable build is not a valid cache hit: otherwise Load rejects it forever
+            // and sync never refetches a replacement.
+            return info.Exists && info.Length is > 0 and <= MaxStoredBytes && HasSafeStoredDimensions(path);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
