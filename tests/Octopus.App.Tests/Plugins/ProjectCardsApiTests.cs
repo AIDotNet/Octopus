@@ -11,6 +11,7 @@ using Octopus.App.Services;
 using Octopus.App.Shell;
 using Octopus.Core.Projects;
 using Octopus.Plugins.Runtime;
+using TKCode.Arc;
 using TKCode.Arc.Icons.Lucide;
 using Xunit;
 
@@ -66,6 +67,23 @@ public sealed class ProjectCardsApiTests
         Assert.Contains(root.GetLogicalDescendants().OfType<LucideIcon>(), i => i.Kind == LucideIconKind.Folder && i.IsVisible);
         Assert.Contains(root.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "2");
         window.Close();
+    }
+
+    [AvaloniaFact]
+    public void Renderer_attaches_a_plugin_context_menu()
+    {
+        var renderer = new UiRenderer(new Sink());
+        var tree = JsonNode.Parse("""
+            { "t": "Row", "p": { "menu": [
+              { "label": "Rename", "icon": "lucide:pencil", "onClick": { "$h": "menu/1" } },
+              { "label": "Move", "children": [ { "label": "HO", "checked": true } ] }
+            ] } }
+            """)!.AsObject();
+        var root = renderer.Render(tree, null);
+        var menu = Assert.IsType<MenuSurface>(TKCode.Arc.ContextMenu.GetMenu(root));
+        Assert.Equal(2, menu.Items.Count);
+        Assert.Equal("Rename", Assert.IsType<MenuEntry>(menu.Items[0]).Header);
+        Assert.Single(Assert.IsType<MenuEntry>(menu.Items[1]).Items);
     }
 
     [AvaloniaFact, FreshApp]

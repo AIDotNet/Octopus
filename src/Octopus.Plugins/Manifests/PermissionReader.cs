@@ -19,7 +19,7 @@ internal static class PermissionReader
     private static readonly string[] Known =
     [
         "fs", "git", "projects", "devices", "system", "workspace", "clipboard", "notifications", "shell", "net", "theme", "settings",
-        "secrets", "terminal", "agents", "process", "mcp", "bots",
+        "secrets", "terminal", "agents", "process", "mcp", "bots", "projectAdmin",
     ];
 
     public static PluginPermissions Read(ManifestObject? block, bool unsafeEval)
@@ -41,6 +41,7 @@ internal static class PermissionReader
             }
             Level(permissions, "git", ["read"], PermissionRisk.Medium, requests);
             Level(permissions, "projects", ["read"], PermissionRisk.Low, requests);
+            Level(permissions, "projectAdmin", ["write"], PermissionRisk.Medium, requests);
             Level(permissions, "bots", ["read", "write"], PermissionRisk.Low, requests);
             Level(permissions, "devices", ["read"], PermissionRisk.Low, requests);
             ReadSystem(permissions, requests);

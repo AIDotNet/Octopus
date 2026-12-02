@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using System.Windows.Input;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -10,6 +11,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Octopus.App.AgentGui;
+using Octopus.App.Common;
 using Octopus.App.Services;
 using TKCode.Arc;
 using TKCode.Arc.DesignTokens;
@@ -97,6 +99,12 @@ internal static class UiComponents
 
 // ============================================================================ layout
 
+/// <summary>Application clipboard format for a plugin UI drag: the payload is an opaque id.</summary>
+internal static class UiDrag
+{
+    public static readonly DataFormat<string> Format = DataFormat.CreateStringApplicationFormat("octopus.plugin-drag");
+}
+
 /// <summary>Column and Row: children in a line, spaced by <c>gap</c>; a child with <c>grow</c> takes the free space.</summary>
 internal sealed class Flex(Orientation orientation, double defaultGap = 0) : IUiComponent
 {
@@ -105,12 +113,56 @@ internal sealed class Flex(Orientation orientation, double defaultGap = 0) : IUi
     public Control Create(NodeState state, UiRenderer renderer)
     {
         var border = new Border { Child = new Grid() };
+        Point? press = null;
+        PointerPressedEventArgs? pressed = null;
+        var dragging = false;
         // A whole card is clickable when the plugin gives it an onClick / command. Child buttons handle their own
         // press first, so an inner action does not also run the card's handler.
         border.AddHandler(InputElement.PointerReleasedEvent, (_, e) =>
         {
-            if (e.InitialPressMouseButton == MouseButton.Left) renderer.Fire(state, "onClick");
+            if (!dragging && e.InitialPressMouseButton == MouseButton.Left) renderer.Fire(state, "onClick");
         }, RoutingStrategies.Bubble);
+        border.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
+        {
+            press = Str(state.Props, "dragId") is not null && e.GetCurrentPoint(border).Properties.IsLeftButtonPressed
+                ? e.GetPosition(border)
+                : null;
+            pressed = press is null ? null : e;
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
+        border.AddHandler(InputElement.PointerMovedEvent, async (_, e) =>
+        {
+            if (press is not { } start || dragging || !e.GetCurrentPoint(border).Properties.IsLeftButtonPressed) return;
+            var delta = e.GetPosition(border) - start;
+            if (Math.Abs(delta.X) < 6 && Math.Abs(delta.Y) < 6) return;
+            if (Str(state.Props, "dragId") is not { } dragId || pressed is not { } pressArgs) return;
+            press = null;
+            dragging = true;
+            try
+            {
+                var data = new DataTransfer();
+                data.Add(DataTransferItem.Create(UiDrag.Format, dragId));
+                await DragDrop.DoDragDropAsync(pressArgs, data, DragDropEffects.Move);
+            }
+            finally
+            {
+                dragging = false;
+                pressed = null;
+            }
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
+        if (UiRenderer.Handler(state.Props, "onDrop") is not null)
+        {
+            DragDrop.SetAllowDrop(border, true);
+            border.AddHandler(DragDrop.DragOverEvent, (_, e) =>
+            {
+                if (e.DataTransfer.TryGetValue(UiDrag.Format) is not null) e.DragEffects = DragDropEffects.Move;
+            });
+            border.AddHandler(DragDrop.DropEvent, (_, e) =>
+            {
+                if (e.DataTransfer.TryGetValue(UiDrag.Format) is not { } dragged) return;
+                e.DragEffects = DragDropEffects.Move;
+                renderer.Fire(state, "onDrop", JsonValue.Create(dragged));
+            });
+        }
         return border;
     }
 
@@ -137,6 +189,51 @@ internal sealed class Flex(Orientation orientation, double defaultGap = 0) : IUi
         border.Cursor = UiRenderer.Handler(p, "onClick") is not null || Str(p, "command") is not null
             ? new Cursor(StandardCursorType.Hand)
             : null;
+        if (Arr(p, "menu") is { Count: > 0 } menu)
+        {
+            var entries = menu.OfType<JsonObject>()
+                .Select(item => BuildMenuEntry(item, renderer))
+                .Where(entry => entry is not null)
+                .Cast<MenuFactory.Entry>()
+                .ToList();
+            if (entries.Count > 0) MenuFactory.Attach(border, entries);
+        }
+    }
+
+    private sealed class ActionCommand(Action action) : ICommand
+    {
+        public event EventHandler? CanExecuteChanged { add { } remove { } }
+        public bool CanExecute(object? parameter) => true;
+        public void Execute(object? parameter) => action();
+    }
+
+    private static MenuFactory.Entry? BuildMenuEntry(JsonObject item, UiRenderer renderer)
+    {
+        var label = Str(item, "label") ?? Str(item, "title");
+        if (string.IsNullOrWhiteSpace(label)) return null;
+        var handler = UiRenderer.Handler(item, "onClick");
+        var command = Str(item, "command");
+        var children = Arr(item, "children")?
+            .OfType<JsonObject>()
+            .Select(child => BuildMenuEntry(child, renderer))
+            .Where(entry => entry is not null)
+            .Cast<MenuFactory.Entry>()
+            .ToList();
+        return new MenuFactory.Entry(
+            label,
+            handler is null && command is null ? null : new ActionCommand(() =>
+            {
+                if (handler is not null) renderer.FireHandler(handler);
+                else if (command is not null) renderer.ExecuteCommand(command);
+            }),
+            IsDestructive: Bool(item, "danger") ?? false,
+            SeparatorBefore: Bool(item, "separatorBefore") ?? false)
+        {
+            Icon = UiIcons.Parse(Str(item, "icon")) is { } kind ? new LucideIcon { Kind = kind, Size = 14 } : null,
+            IsChecked = Bool(item, "checked"),
+            IsCheckBox = Bool(item, "checkbox") ?? false,
+            Children = children is { Count: > 0 } ? children : null,
+        };
     }
 
     public void SetChildren(Control control, NodeState state, IReadOnlyList<Control> children)
@@ -344,6 +441,20 @@ internal sealed class SectionComponent : IUiComponent
         var body = new StackPanel { Spacing = 6, Margin = new Thickness(0, 4, 0, 0) };
         var root = new StackPanel { Children = { header, body } };
         var parts = new Parts(body, chevron, icon, title, badge);
+        if (UiRenderer.Handler(state.Props, "onDrop") is not null)
+        {
+            DragDrop.SetAllowDrop(header, true);
+            header.AddHandler(DragDrop.DragOverEvent, (_, e) =>
+            {
+                if (e.DataTransfer.TryGetValue(UiDrag.Format) is not null) e.DragEffects = DragDropEffects.Move;
+            });
+            header.AddHandler(DragDrop.DropEvent, (_, e) =>
+            {
+                if (e.DataTransfer.TryGetValue(UiDrag.Format) is not { } dragged) return;
+                e.DragEffects = DragDropEffects.Move;
+                renderer.Fire(state, "onDrop", JsonValue.Create(dragged));
+            });
+        }
         header.Click += (_, _) =>
         {
             body.IsVisible = !body.IsVisible;

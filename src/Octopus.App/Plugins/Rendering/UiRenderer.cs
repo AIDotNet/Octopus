@@ -205,6 +205,17 @@ public sealed class UiRenderer(IUiEventSink sink, string? packageDirectory = nul
         }
     }
 
+    /// <summary>Runs a handler by its serialized id (used by plugin-provided context menus).</summary>
+    internal void FireHandler(string handlerId, params JsonNode?[] args)
+    {
+        var array = new JsonArray();
+        foreach (var a in args) array.Add(a?.DeepClone());
+        sink.Fire(handlerId, array);
+    }
+
+    /// <summary>Runs a command id from a plugin-provided menu row.</summary>
+    internal void ExecuteCommand(string commandId) => sink.ExecuteCommand(commandId, []);
+
     /// <summary>True when the host-held value should be overwritten from <c>value</c>: first render, or a new <c>rev</c>.</summary>
     internal static bool TakeValue(NodeState state)
     {

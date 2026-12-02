@@ -16,6 +16,7 @@ using Octopus.App.Services;
 using Octopus.App.Shell;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using Octopus.Platform;
 using Octopus.Plugins.Runtime;
 using Octopus.Plugins.Runtime.Modules;
 using Octopus.Sandbox;
@@ -218,6 +219,76 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
             {
                 Bots?.SelectBot(botId);
                 return Task.FromResult(PluginReply.Empty);
+            });
+        });
+        router.Request("projects.groups", (call, _) => OnUi(() =>
+        {
+            call.Plugin.Grants.Require("projects");
+            var list = new JsonArray();
+            foreach (var group in Projects.Groups)
+            {
+                list.Add((JsonNode)new JsonObject { ["id"] = group.Id, ["name"] = group.Name, ["color"] = group.Color });
+            }
+            return Task.FromResult(PluginReply.Of(list));
+        }));
+        router.Request("projects.reveal", (call, _) => OnUi(() =>
+        {
+            call.Plugin.Grants.Require("projects");
+            var project = Projects.Projects.FirstOrDefault(p => string.Equals(p.Id, call.RequiredString("projectId"), StringComparison.Ordinal))
+                ?? throw new PluginApiException("NotFound", "No such project.");
+            services.GetRequiredService<IFileOpener>().Reveal(project.Path);
+            return Task.FromResult(PluginReply.Empty);
+        }));
+        router.Request("projects.rename", (call, _) =>
+        {
+            call.Plugin.Grants.Require("projectAdmin");
+            var id = call.RequiredString("projectId");
+            var name = call.RequiredString("name").Trim();
+            if (name.Length == 0) throw PluginApiException.Invalid("The name is empty.");
+            return OnUi(() =>
+            {
+                Projects.RenameProject(id, name);
+                return Task.FromResult(PluginReply.Empty);
+            });
+        });
+        router.Request("projects.moveToGroup", (call, _) =>
+        {
+            call.Plugin.Grants.Require("projectAdmin");
+            var id = call.RequiredString("projectId");
+            var groupId = call.String("groupId");
+            return OnUi(() =>
+            {
+                Projects.MoveProjectToGroup(id, groupId);
+                return Task.FromResult(PluginReply.Empty);
+            });
+        });
+        router.Request("projects.move", (call, _) =>
+        {
+            call.Plugin.Grants.Require("projectAdmin");
+            var id = call.RequiredString("projectId");
+            var anchor = call.RequiredString("anchorProjectId");
+            var after = call.Bool("after");
+            return OnUi(() =>
+            {
+                Projects.MoveProject(id, anchor, after);
+                return Task.FromResult(PluginReply.Empty);
+            });
+        });
+        router.Request("projects.addGroup", (call, _) =>
+        {
+            call.Plugin.Grants.Require("projectAdmin");
+            var name = call.RequiredString("name").Trim();
+            if (name.Length == 0) throw PluginApiException.Invalid("The name is empty.");
+            var projectId = call.String("projectId");
+            return OnUi(() =>
+            {
+                var group = Projects.AddGroup(name, projectId is null ? null : [projectId]);
+                return Task.FromResult(PluginReply.Of(new JsonObject
+                {
+                    ["id"] = group.Id,
+                    ["name"] = group.Name,
+                    ["color"] = group.Color,
+                }));
             });
         });
 

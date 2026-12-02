@@ -275,8 +275,14 @@ export const projects = Object.freeze({
   all: () => request('projects.all'),
   groups: () => request('projects.groups'),
   items: projectId => request('projects.items', { projectId }),
+  groups: () => request('projects.groups'),
   select: projectId => request('projects.select', { projectId }),
   setHidden: (projectId, hidden) => request('projects.setHidden', { projectId, hidden: !!hidden }),
+  reveal: projectId => request('projects.reveal', { projectId }),
+  rename: (projectId, name) => request('projects.rename', { projectId, name }),
+  moveToGroup: (projectId, groupId) => request('projects.moveToGroup', { projectId, groupId }),
+  move: (projectId, anchorProjectId, after) => request('projects.move', { projectId, anchorProjectId, after: !!after }),
+  addGroup: (name, projectId) => request('projects.addGroup', { name, projectId }),
   activateItem: (itemOrProjectId, maybeItemId) => request('projects.activateItem', { itemId: maybeItemId ?? itemOrProjectId }),
 });
 

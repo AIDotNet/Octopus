@@ -167,9 +167,28 @@ public sealed class PluginSidebarSurfaceHost : UserControl, IPluginSurface, IDis
         {
             _ = OpenAsync();
         }
-        if (_open && _plugin is { } plugin)
+        else if (visible && _open && _plugin is { } plugin)
         {
-            _ = PluginWorkbench.InvokeQuietlyAsync(plugin, "view.visibility", new JsonArray(JsonValue.Create(InstanceId), JsonValue.Create(visible)));
+            // Re-showing a collapsed sidebar must bring the tree back, even if its child was released while hidden.
+            _ = RefreshAsync(plugin);
+        }
+        if (_open && _plugin is { } current)
+        {
+            _ = PluginWorkbench.InvokeQuietlyAsync(current, "view.visibility", new JsonArray(JsonValue.Create(InstanceId), JsonValue.Create(visible)));
+        }
+    }
+
+    /// <summary>Asks the plugin to render its tree again and applies it, used when a hidden sidebar is shown again.</summary>
+    private async Task RefreshAsync(PluginHost plugin)
+    {
+        try
+        {
+            var json = await plugin.InvokeAsync("view.render", new JsonArray(JsonValue.Create(InstanceId)), TimeSpan.FromSeconds(2));
+            if (json is not null && !_disposed) Update(JsonNode.Parse(json));
+        }
+        catch (Exception)
+        {
+            // The view stays with its last tree; the plugin may be restarting.
         }
     }
 
