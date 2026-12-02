@@ -146,7 +146,8 @@ public sealed class WorkspaceManager(
             actualByPath[wt.Path] = wt;
         }
 
-        // Update existing records (branch renames) and drop entries removed externally.
+        // Update existing records (branch renames). Missing workspace paths are kept and surfaced in the UI
+        // instead of being silently deleted (e.g. after relocating a project whose old worktree path is gone).
         foreach (var ws in project.Workspaces.ToList())
         {
             if (actualByPath.TryGetValue(NormalizeReal(ws.Path), out var matched) || actualByPath.TryGetValue(ws.Path, out matched))
@@ -171,11 +172,6 @@ public sealed class WorkspaceManager(
                     };
                     UiContext.PostToUi(() => projects.UpdateWorkspace(project, updated));
                 }
-            }
-            else if (!Directory.Exists(ws.Path))
-            {
-                var id = ws.Id;
-                UiContext.PostToUi(() => projects.RemoveWorkspace(project, id));
             }
         }
 

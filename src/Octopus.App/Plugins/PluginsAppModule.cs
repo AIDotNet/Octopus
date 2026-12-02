@@ -203,7 +203,8 @@ public sealed class AppProjectContext : IPluginProjectContext
 
         var all = _projects.Projects.Select(Info).ToList();
         var current = _projects.Current is { } p ? Info(p) : null;
-        var currentChanged = current?.Id != _snapshot.Current?.Id;
+        var currentChanged = current?.Id != _snapshot.Current?.Id
+            || !string.Equals(current?.Path, _snapshot.Current?.Path, StringComparison.Ordinal);
         _snapshot = new Snapshot(current, all);
         if (currentChanged) CurrentChanged?.Invoke(this, EventArgs.Empty);
         if (kind is ProjectChangeKind.Projects or ProjectChangeKind.Items or ProjectChangeKind.Active or ProjectChangeKind.Workspaces || currentChanged)

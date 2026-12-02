@@ -21,6 +21,9 @@ public interface IItemOpener
     Task<ProjectItem?> PickAndOpenFileAsync(string? workspaceId = null);
     /// <summary>Asks for a directory and adds it as a project (or switches to it).</summary>
     Task<Project?> PickAndAddProjectAsync();
+    /// <summary>Prompts for a new local folder and relocates an existing project while keeping its id and metadata.</summary>
+    Task<ProjectRelocateResult?> PickAndRelocateProjectAsync(string projectId) =>
+        Task.FromResult<ProjectRelocateResult?>(null);
     /// <summary>Starts the default agent of the settings, if it is installed.</summary>
     ProjectItem? OpenDefaultAgent(string? workspaceId = null, AgentLaunchOptions? launch = null);
     /// <summary>Opens a new terminal item executing a configured Run/Test command in the active worktree (or project root).</summary>

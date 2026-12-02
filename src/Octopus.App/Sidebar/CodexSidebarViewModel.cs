@@ -333,6 +333,16 @@ public sealed partial class CodexSidebarViewModel : ObservableObject, IDisposabl
                 Icon = LucideIconKind.Settings,
                 Command = new AsyncRelayCommand(() => RenameProjectAsync(node.Project)),
             });
+            if (ProjectLocation.IsOnThisComputer(node.Project))
+            {
+                ActiveProjectMenuActions.Add(new CodexProjectActionViewModel
+                {
+                    Id = WorkbenchLayoutService.ProjectMenuEdit,
+                    Title = AppLangResources.Get(AppLangResourceKind.RelocateProject),
+                    Icon = LucideIconKind.FolderSync,
+                    Command = new AsyncRelayCommand(() => RelocateProjectAsync(node.Project)),
+                });
+            }
         }
 
         if (_layout.IsProjectMenuItemVisible(WorkbenchLayoutService.ProjectMenuOpenFolder))
@@ -417,6 +427,12 @@ public sealed partial class CodexSidebarViewModel : ObservableObject, IDisposabl
         {
             _projects.RenameProject(project.Id, next.Trim());
         }
+    }
+
+    private Task RelocateProjectAsync(Project project)
+    {
+        CloseProjectPopoverRequested?.Invoke(this, EventArgs.Empty);
+        return _opener.PickAndRelocateProjectAsync(project.Id);
     }
 
     private async Task RemoveProjectAsync(Project project)

@@ -149,19 +149,15 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         {
             _model.ScrollToBottomRequested -= OnScrollToBottom;
             _model.FocusComposerRequested -= OnFocusComposerRequested;
+            _model.PropertyChanged -= OnModelPropertyChanged;
         }
         _model = DataContext as AgentGuiTabViewModel;
         if (_model is not null)
         {
-            var cache = MarkdownImageCacheService.TryCurrent;
-            if (cache is not null)
-            {
-                MarkdownServices.SetServices(PlanPreviewModal, cache.AgentServices);
-                cache.AllowLocalRoot(_model.WorkingDirectory);
-            }
-            MarkdownServices.SetImageBaseUri(PlanPreviewModal, _model.WorkingDirectory);
+            SyncWorkingDirectoryBase();
             _model.ScrollToBottomRequested += OnScrollToBottom;
             _model.FocusComposerRequested += OnFocusComposerRequested;
+            _model.PropertyChanged += OnModelPropertyChanged;
             if (_isAttached)
             {
                 var visible = _isHostVisible && IsVisible;
@@ -173,6 +169,26 @@ public partial class AgentGuiTabView : UserControl, ITabContent
                 }
             }
         }
+    }
+
+    private void OnModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AgentGuiTabViewModel.WorkingDirectory))
+        {
+            SyncWorkingDirectoryBase();
+        }
+    }
+
+    private void SyncWorkingDirectoryBase()
+    {
+        if (_model is null) return;
+        var cache = MarkdownImageCacheService.TryCurrent;
+        if (cache is not null)
+        {
+            MarkdownServices.SetServices(PlanPreviewModal, cache.AgentServices);
+            cache.AllowLocalRoot(_model.WorkingDirectory);
+        }
+        MarkdownServices.SetImageBaseUri(PlanPreviewModal, _model.WorkingDirectory);
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)

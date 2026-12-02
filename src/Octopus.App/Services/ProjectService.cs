@@ -256,6 +256,219 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         Raise(ProjectChangeKind.Projects, project);
     }
 
+    public ProjectRelocateResult RelocateProject(string projectId, string newPath)
+    {
+        var project = Find(projectId);
+        if (project is null)
+        {
+            return new ProjectRelocateResult(false, Error: ProjectRelocateError.ProjectNotFound);
+        }
+        if (!ProjectLocation.IsOnThisComputer(project))
+        {
+            return new ProjectRelocateResult(false, Project: project, Error: ProjectRelocateError.UnsupportedLocation);
+        }
+        if (!TryNormalizeLocalDirectoryPath(newPath, out var normalized, out var pathError))
+        {
+            return new ProjectRelocateResult(false, Project: project, PreviousPath: project.Path, Error: pathError);
+        }
+        if (File.Exists(normalized))
+        {
+            return new ProjectRelocateResult(false, Project: project, PreviousPath: project.Path, NewPath: normalized, Error: ProjectRelocateError.NotADirectory);
+        }
+        if (!Directory.Exists(normalized))
+        {
+            return new ProjectRelocateResult(false, Project: project, PreviousPath: project.Path, NewPath: normalized, Error: ProjectRelocateError.DirectoryNotFound);
+        }
+
+        var normalizedReal = SafeResolveRealPath(normalized);
+        var conflict = _document.Projects.FirstOrDefault(p =>
+            p.Id != project.Id
+            && ProjectLocation.IsOnThisComputer(p)
+            && IsSameLocalDirectory(p.Path, normalized, normalizedReal));
+        if (conflict is not null)
+        {
+            return new ProjectRelocateResult(
+                false,
+                Project: project,
+                PreviousPath: project.Path,
+                NewPath: normalized,
+                Error: ProjectRelocateError.PathAlreadyInUse,
+                ConflictingProject: conflict);
+        }
+
+        var previousPath = project.Path;
+        var pathChanged = !string.Equals(previousPath, normalized, StringComparison.Ordinal);
+        project.Path = normalized;
+
+        if (!string.IsNullOrWhiteSpace(previousPath) && !string.Equals(previousPath, normalized, StringComparison.Ordinal))
+        {
+            RemapProjectItems(project, previousPath, normalized);
+        }
+
+        Raise(ProjectChangeKind.Projects, project, save: pathChanged, previousPath: previousPath);
+        return new ProjectRelocateResult(true, Project: project, PreviousPath: previousPath, NewPath: normalized);
+    }
+
+    /// <summary>Validates and normalizes a local filesystem path for project relocation.</summary>
+    public static bool TryNormalizeLocalDirectoryPath(string? rawPath, out string normalizedPath, out ProjectRelocateError error)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath))
+        {
+            normalizedPath = "";
+            error = ProjectRelocateError.PathRequired;
+            return false;
+        }
+        var expanded = WorkspacePaths.ExpandHome(rawPath);
+        if (expanded.Length == 0
+            || expanded.Contains('\0')
+            || expanded.IndexOfAny(Path.GetInvalidPathChars()) >= 0
+            || !Path.IsPathFullyQualified(expanded))
+        {
+            normalizedPath = "";
+            error = ProjectRelocateError.InvalidPath;
+            return false;
+        }
+        if (Path.DirectorySeparatorChar == '\\' && HasInvalidWindowsColon(expanded))
+        {
+            normalizedPath = "";
+            error = ProjectRelocateError.InvalidPath;
+            return false;
+        }
+        try
+        {
+            var full = Path.GetFullPath(expanded);
+            normalizedPath = Path.TrimEndingDirectorySeparator(full);
+            if (normalizedPath.Length == 0)
+            {
+                error = ProjectRelocateError.InvalidPath;
+                return false;
+            }
+            error = ProjectRelocateError.None;
+            return true;
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
+        {
+            normalizedPath = "";
+            error = ProjectRelocateError.InvalidPath;
+            return false;
+        }
+    }
+
+    private static bool HasInvalidWindowsColon(string path)
+    {
+        // Only a drive-letter colon at index 1 (e.g. C:\...) is valid in a standard Windows filesystem path.
+        var start = path.Length >= 2 && char.IsLetter(path[0]) && path[1] == ':' ? 2 : 0;
+        return path.IndexOf(':', start) >= 0;
+    }
+
+    private bool IsSameLocalDirectory(string existingPath, string candidatePath, string? candidateRealPath)
+    {
+        if (string.IsNullOrWhiteSpace(existingPath))
+        {
+            return false;
+        }
+        var normalizedExisting = TryFullPathOrRaw(existingPath);
+        if (paths.Equals(normalizedExisting, candidatePath))
+        {
+            return true;
+        }
+        if (candidateRealPath is not null && Directory.Exists(normalizedExisting))
+        {
+            var existingReal = SafeResolveRealPath(normalizedExisting);
+            if (existingReal is not null && paths.Equals(existingReal, candidateRealPath))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static string TryFullPathOrRaw(string path)
+    {
+        try
+        {
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        }
+        catch
+        {
+            return path;
+        }
+    }
+
+    private static string? SafeResolveRealPath(string path)
+    {
+        try
+        {
+            return Path.TrimEndingDirectorySeparator(RealPath.Resolve(path));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private void RemapProjectItems(Project project, string previousPath, string newPath)
+    {
+        var normalizedPrevious = TryFullPathOrRaw(previousPath);
+        foreach (var item in project.Items)
+        {
+            if (!string.IsNullOrEmpty(item.WorkspaceId))
+            {
+                // Worktree-bound items stay linked to their ProjectWorkspace record.
+                continue;
+            }
+            if (item.Kind is ProjectItemKind.Terminal or ProjectItemKind.Agent
+                && !string.IsNullOrWhiteSpace(item.WorkingDirectory)
+                && paths.IsUnderOrEqual(normalizedPrevious, item.WorkingDirectory))
+            {
+                if (paths.Equals(normalizedPrevious, item.WorkingDirectory))
+                {
+                    item.WorkingDirectory = newPath;
+                }
+                else
+                {
+                    var remapped = RemapSubpath(normalizedPrevious, newPath, item.WorkingDirectory);
+                    if (remapped is not null && Directory.Exists(remapped))
+                    {
+                        item.WorkingDirectory = remapped;
+                    }
+                    else if (!Directory.Exists(item.WorkingDirectory))
+                    {
+                        item.WorkingDirectory = newPath;
+                    }
+                }
+            }
+            else if (item.Kind == ProjectItemKind.File
+                && item.RemotePath is null
+                && !string.IsNullOrWhiteSpace(item.FilePath)
+                && paths.IsUnderOrEqual(normalizedPrevious, item.FilePath))
+            {
+                var remapped = RemapSubpath(normalizedPrevious, newPath, item.FilePath);
+                if (remapped is not null && File.Exists(remapped))
+                {
+                    item.FilePath = remapped;
+                }
+            }
+        }
+    }
+
+    private static string? RemapSubpath(string oldRoot, string newRoot, string fullPath)
+    {
+        try
+        {
+            var relative = Path.GetRelativePath(oldRoot, TryFullPathOrRaw(fullPath));
+            if (string.IsNullOrEmpty(relative) || relative == ".")
+            {
+                return newRoot;
+            }
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(newRoot, relative)));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public void SetProjectColor(string projectId, string? color)
     {
         var project = Find(projectId);
@@ -1005,12 +1218,12 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     private static readonly bool TraceProjectSwitch =
         string.Equals(Environment.GetEnvironmentVariable("OCTOPUS_TRACE_SWITCH"), "1", StringComparison.Ordinal);
 
-    private void Raise(ProjectChangeKind kind, Project? project = null, ProjectItem? item = null, bool save = true)
+    private void Raise(ProjectChangeKind kind, Project? project = null, ProjectItem? item = null, bool save = true, string? previousPath = null)
     {
         var startTs = TraceProjectSwitch && kind == ProjectChangeKind.CurrentProject
             ? System.Diagnostics.Stopwatch.GetTimestamp()
             : 0L;
-        Changed?.Invoke(this, new ProjectChangedEventArgs(kind, project, item));
+        Changed?.Invoke(this, new ProjectChangedEventArgs(kind, project, item, previousPath));
         if (startTs != 0L)
         {
             var elapsedMs = System.Diagnostics.Stopwatch.GetElapsedTime(startTs).TotalMilliseconds;

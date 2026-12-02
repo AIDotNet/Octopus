@@ -556,6 +556,34 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         try { _budgetGuard = Octopus.App.Composition.AppHost.Services.GetService(typeof(Octopus.Core.Usage.IUsageBudgetGuard)) as Octopus.Core.Usage.IUsageBudgetGuard; } catch { }
         _budgetGuard?.Tripped += OnBudgetTripped;
+        _projects.Changed += OnProjectsChanged;
+    }
+
+    private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
+    {
+        if (_disposed || e.Kind != ProjectChangeKind.Projects || e.PreviousPath is null || !ReferenceEquals(e.Project, _project))
+        {
+            return;
+        }
+        var nextDir = AgentLaunchPaths.EffectiveWorkingDirectory(_project, _item);
+        if (string.Equals(nextDir, WorkingDirectory, StringComparison.Ordinal))
+        {
+            return;
+        }
+        var nextName = Path.GetFileName(nextDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (string.IsNullOrEmpty(nextName)) nextName = nextDir;
+        _ = RunOnUiAsync(() =>
+        {
+            if (_disposed) return;
+            WorkingDirectory = nextDir;
+            WorkingDirectoryName = nextName;
+            OnPropertyChanged(nameof(WorkingDirectory));
+            OnPropertyChanged(nameof(WorkingDirectoryName));
+            if (!string.IsNullOrWhiteSpace(nextDir))
+            {
+                _ = _workspaceFileIndex.WarmAsync(nextDir);
+            }
+        });
     }
 
     private void OnBudgetTripped(object? sender, Octopus.Core.Usage.UsageBudgetStatus status)
@@ -579,8 +607,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public AgentDefinition Definition => _definition;
     public string AgentId => _definition.Id;
     public string AgentName => _definition.Name;
-    public string WorkingDirectory { get; }
-    public string WorkingDirectoryName { get; }
+    public string WorkingDirectory { get; private set; }
+    public string WorkingDirectoryName { get; private set; }
     public AgentComposerCapabilities Composer { get; }
     public IReadOnlyList<string> QuickPrompts { get; }
 
@@ -7616,6 +7644,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         if (_disposed) return;
         FinalizeSessionStats();
+        _projects.Changed -= OnProjectsChanged;
         _budgetGuard?.Tripped -= OnBudgetTripped;
         _telemetry?.Remove(_item.Id);
         _pluginAgents?.NotifySessionEnded(_item.Id, AgentId, "disposed");

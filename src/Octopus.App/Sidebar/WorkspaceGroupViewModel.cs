@@ -47,7 +47,8 @@ public sealed partial class WorkspaceGroupViewModel : ObservableObject
         Func<WorkspaceGroupViewModel, Task>? viewSandboxLogs = null,
         SandboxInstanceState? sandboxStateOverride = null,
         IReadOnlyList<SandboxPortMapping>? sandboxPortsOverride = null,
-        Func<WorkspaceGroupViewModel, Task>? pushBranch = null)
+        Func<WorkspaceGroupViewModel, Task>? pushBranch = null,
+        bool isPathMissing = false)
     {
         Workspace = workspace;
         IsDefault = workspace is null;
@@ -55,6 +56,7 @@ public sealed partial class WorkspaceGroupViewModel : ObservableObject
         DisplayName = displayName;
         FullPath = fullPath;
         ShortPath = shortPath;
+        IsPathMissing = isPathMissing;
         TaskKey = workspace?.Task?.Key;
         TaskTitle = workspace?.Task?.Title;
         TaskUrl = workspace?.Task?.Url;
@@ -89,6 +91,9 @@ public sealed partial class WorkspaceGroupViewModel : ObservableObject
     public string DisplayName { get; }
     public string FullPath { get; }
     public string ShortPath { get; }
+    public bool IsPathMissing { get; }
+    public string MissingBadgeText => AppLangResources.Get(AppLangResourceKind.WorkspacePathMissingBadge);
+    public string MissingTip => AppLangResources.Get(AppLangResourceKind.WorkspacePathMissingTip);
     public string? TaskKey { get; }
     public string? TaskTitle { get; }
     public string? TaskUrl { get; }

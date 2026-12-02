@@ -343,6 +343,45 @@ public sealed class ItemOpener(
         return added;
     }
 
+    public async Task<ProjectRelocateResult?> PickAndRelocateProjectAsync(string projectId)
+    {
+        var project = projects.Projects.FirstOrDefault(p => p.Id == projectId);
+        if (project is null || !ProjectLocation.IsOnThisComputer(project))
+        {
+            return null;
+        }
+        var initialPath = project.Path;
+        string? error = null;
+        while (true)
+        {
+            var picked = await dialogs.AskRelocateProjectAsync(project, initialPath, error);
+            if (picked is null)
+            {
+                return null;
+            }
+            var result = projects.RelocateProject(project.Id, picked);
+            if (result.Succeeded)
+            {
+                return result;
+            }
+            initialPath = picked;
+            error = FormatRelocateError(result);
+        }
+    }
+
+    public static string FormatRelocateError(ProjectRelocateResult result) => result.Error switch
+    {
+        ProjectRelocateError.PathRequired => AppLangResources.Get(AppLangResourceKind.NewProjectFolderRequired),
+        ProjectRelocateError.InvalidPath => AppLangResources.Get(AppLangResourceKind.RelocateProjectErrorInvalidPath),
+        ProjectRelocateError.NotADirectory => AppLangResources.Get(AppLangResourceKind.RelocateProjectErrorNotDirectory),
+        ProjectRelocateError.DirectoryNotFound => AppLangResources.Get(AppLangResourceKind.NewProjectFolderMissing),
+        ProjectRelocateError.PathAlreadyInUse => AppLangResources.Format(
+            AppLangResourceKind.RelocateProjectErrorDuplicate,
+            result.ConflictingProject?.Name ?? result.ConflictingProject?.Path ?? ""),
+        ProjectRelocateError.UnsupportedLocation => AppLangResources.Get(AppLangResourceKind.RelocateProjectErrorUnsupported),
+        _ => AppLangResources.Get(AppLangResourceKind.NewProjectFolderMissing),
+    };
+
     private async Task CreateOnHostAsync(Project project, string? agentId, AgentLaunchOptions? launch)
     {
         if (remoteProjects is null) return;
