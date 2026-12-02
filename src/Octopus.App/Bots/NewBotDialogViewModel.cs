@@ -242,19 +242,6 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         if (!_disposed && SelectedHostKey == "local" && !_scanner.IsScanning) RebuildAgentOptions();
     });
 
-    private void OnRemoteHostChanged(string hostId) => UiContext.Run(() =>
-    {
-        if (!_disposed && SelectedHostKey == "remote:" + hostId) RebuildAgentOptions();
-    });
-
-    private void RefreshRemoteAgents()
-    {
-        if (!_disposed && _remoteHosts is { } hosts && SelectedHostKey.StartsWith("remote:", StringComparison.Ordinal))
-        {
-            _ = hosts.RefreshAgentsAsync(SelectedHostKey["remote:".Length..]);
-        }
-    }
-
     private void RebuildAgentOptions()
     {
         var prevAgentId = SelectedAgentId;
@@ -422,14 +409,27 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
     {
         _disposed = true;
         _scanner.Changed -= OnLocalScanChanged;
+        _modelDiscoveryCts?.Cancel();
+        _modelDiscoveryCts?.Dispose();
+        _modelDiscoveryCts = null;
         if (_remoteHosts is not null)
         {
             _remoteHosts.StateChanged -= OnRemoteHostChanged;
             _remoteHosts.AgentsChanged -= OnRemoteHostChanged;
         }
-        _modelDiscoveryCts?.Cancel();
-        _modelDiscoveryCts?.Dispose();
-        _modelDiscoveryCts = null;
+    }
+
+    private void OnRemoteHostChanged(string hostId) => UiContext.Run(() =>
+    {
+        if (!_disposed && SelectedHostKey == "remote:" + hostId) RebuildAgentOptions();
+    });
+
+    private void RefreshRemoteAgents()
+    {
+        if (!_disposed && _remoteHosts is { } hosts && SelectedHostKey.StartsWith("remote:", StringComparison.Ordinal))
+        {
+            _ = hosts.RefreshAgentsAsync(SelectedHostKey["remote:".Length..]);
+        }
     }
 
     internal static IReadOnlyList<SelectOption> BuildRemoteModelSelectOptions(AgentMessage? agent, string? currentModel = null, bool includeCustom = true)
