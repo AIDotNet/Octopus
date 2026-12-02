@@ -41,4 +41,40 @@ public sealed class ConversationImageSegmentTests
         Assert.Equal("", seg.UriMarkdown);
         Assert.Equal("out.png", seg.DisplayLabel);
     }
+
+    [Fact]
+    public void Url_image_shows_as_a_thumbnail()
+    {
+        var seg = new ConversationImageSegment("i") { AltText = "cup", Uri = "https://cdn.example/cup.png" };
+
+        Assert.True(seg.HasThumbnail);
+        Assert.Equal(seg.UriMarkdown, seg.ThumbnailMarkdown);
+    }
+
+    [Fact]
+    public void Saved_picture_shows_as_a_thumbnail_once_generation_is_done()
+    {
+        var seg = new ConversationImageSegment("i") { Prompt = "a [red] fox", FilePath = "/Users/me/gen images/fox<1>.png", Status = "generating" };
+        Assert.False(seg.HasThumbnail);
+        Assert.Equal("", seg.ThumbnailMarkdown);
+
+        seg.Status = "done";
+
+        Assert.True(seg.HasThumbnail);
+        Assert.Equal("![a (red) fox](</Users/me/gen images/fox%3C1%3E.png>)", seg.ThumbnailMarkdown);
+        // The file chip stays alongside the thumbnail.
+        Assert.True(seg.HasNoUri);
+    }
+
+    [Theory]
+    [InlineData("out.txt", "done", null)]
+    [InlineData("out.png", "error", null)]
+    [InlineData("out.png", "done", "boom")]
+    public void No_thumbnail_for_non_pictures_or_failures(string path, string status, string? error)
+    {
+        var seg = new ConversationImageSegment("i") { FilePath = path, Status = status, ErrorMessage = error };
+
+        Assert.False(seg.HasThumbnail);
+        Assert.Equal("", seg.ThumbnailMarkdown);
+    }
 }

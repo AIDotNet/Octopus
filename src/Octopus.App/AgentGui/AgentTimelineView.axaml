@@ -9,6 +9,9 @@
              x:Class="Octopus.App.AgentGui.AgentTimelineView"
              x:Name="RootControl">
     <UserControl.Styles>
+        <Style Selector="arc|ImageReveal.conversationThumbnail.viewable">
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
         <Style Selector="Border.diffLine">
             <Setter Property="Padding" Value="6,1" />
         </Style>
@@ -769,10 +772,16 @@
             </Grid>
         </DataTemplate>
 
-        <!-- Inline ACP image generation canvas rendered with TKCode.Arc ImageReveal -->
+        <!-- Inline ACP image as a thumbnail (TKCode.Arc ImageReveal); clicking it opens the full picture in a viewer -->
         <DataTemplate DataType="gui:ImageGenerationItemViewModel">
-            <StackPanel Spacing="4" MaxWidth="420" HorizontalAlignment="Left">
-                <arc:ImageReveal Source="{Binding Source}"
+            <StackPanel Spacing="4" MaxWidth="{x:Static gui:ImageGenerationItemViewModel.ThumbnailMaxWidthDip}" HorizontalAlignment="Left">
+                <arc:ImageReveal Classes="conversationThumbnail"
+                                 Classes.viewable="{Binding CanViewOriginal}"
+                                 Tapped="OnImageThumbnailTapped"
+                                 Width="{Binding DisplayWidth}"
+                                 HorizontalAlignment="Left"
+                                 arc:Tooltip.Tip="{Binding ViewOriginalTip}"
+                                 Source="{Binding Source}"
                                  Status="{Binding RevealStatus}"
                                  Progress="{Binding Progress}"
                                  AspectRatio="{Binding AspectRatio}"
@@ -781,8 +790,7 @@
                                  AllowsRetry="False"
                                  Seed="{Binding Seed}"
                                  Duration="0:0:12"
-                                 Labels="{Binding Labels}"
-                                 MaxWidth="420" />
+                                 Labels="{Binding Labels}" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                     <TextBlock Grid.Column="0"
                                IsVisible="{Binding HasPrompt}"

@@ -1131,10 +1131,14 @@
 
                                         <DataTemplate DataType="ws:ConversationImageSegment">
                                             <StackPanel Spacing="6">
+                                            <!-- Thumbnail decoded at its shown width; tapping it opens the full picture. -->
+                                            <common:MobileMarkdownView IsVisible="{Binding HasThumbnail}"
+                                                                       Markdown="{Binding ThumbnailMarkdown}"
+                                                                       MaxWidth="{x:Static ws:ConversationImageSegment.ThumbnailMaxWidth}"
+                                                                       HorizontalAlignment="Left"
+                                                                       ImageContext="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).MarkdownImageContext}"
+                                                                       LinkTargetCommand="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).OpenLinkCommand}" />
                                             <StackPanel Spacing="6" IsVisible="{Binding HasUri}">
-                                                <common:MobileMarkdownView Markdown="{Binding UriMarkdown}"
-                                                                           ImageContext="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).MarkdownImageContext}"
-                                                                           LinkTargetCommand="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).OpenLinkCommand}" />
                                                 <Button Classes="plainHit"
                                                         HorizontalAlignment="Left"
                                                         Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).OpenLinkCommand}"

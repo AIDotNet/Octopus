@@ -705,6 +705,9 @@ public class ConversationTests
         // Opening the GUI session opens ConversationPage and attaches over acp/attach.
         phone.Shell.ShowSession(gui);
         Assert.True(Phone.Until(() => phone.Shell.Top is ConversationPage));
+        // Markdown images in the conversation show as thumbnails.
+        Assert.Equal(new Size(ConversationImageSegment.ThumbnailMaxWidth, ConversationImageSegment.ThumbnailMaxHeight),
+            StreamMark.Avalonia.Extensions.MarkdownServices.GetImageMaxSize((ConversationPage)phone.Shell.Top!));
         var vm = phone.Model<ConversationViewModel>();
         Assert.True(Phone.Until(() => vm.IsLoaded && vm.Entries.Count == 3), "initial snapshot loaded: " + vm.ErrorText);
         Assert.Equal(ConversationState.Waiting, vm.State);

@@ -1474,6 +1474,7 @@
     <unit id="AgentGuiImageFailed"><segment><source>Image generation failed</source><target state="translated">图片生成失败</target></segment></unit>
     <unit id="AgentGuiImageAltDefault"><segment><source>Generated image</source><target state="translated">生成的图片</target></segment></unit>
     <unit id="AgentGuiImageOpen"><segment><source>Open image</source><target state="translated">打开图片</target></segment></unit>
+    <unit id="AgentGuiImageViewOriginal"><segment><source>Click to view full size</source><target state="translated">点击查看原图</target></segment></unit>
     <unit id="StarPromptTitle"><segment><source>Enjoying Octopus? Star us on GitHub</source><target state="translated">喜欢 Octopus 吗？点个 Star 支持开源</target></segment></unit>
     <unit id="StarPromptStar"><segment><source>Star</source><target state="translated">Star</target></segment></unit>
     <unit id="StarPromptClose"><segment><source>Close</source><target state="translated">关闭</target></segment></unit>

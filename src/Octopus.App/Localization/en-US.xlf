@@ -1473,6 +1473,7 @@
     <unit id="AgentGuiImageFailed"><segment><source>Image generation failed</source></segment></unit>
     <unit id="AgentGuiImageAltDefault"><segment><source>Generated image</source></segment></unit>
     <unit id="AgentGuiImageOpen"><segment><source>Open image</source></segment></unit>
+    <unit id="AgentGuiImageViewOriginal"><segment><source>Click to view full size</source></segment></unit>
     <unit id="StarPromptTitle"><segment><source>Enjoying Octopus? Star us on GitHub</source></segment></unit>
     <unit id="StarPromptStar"><segment><source>Star</source></segment></unit>
     <unit id="StarPromptClose"><segment><source>Close</source></segment></unit>

@@ -41,6 +41,9 @@ public partial class ConversationPage : Page, IClosablePage
     {
         _viewModel = viewModel;
         InitializeComponent();
+        // Every Markdown image in the conversation (replies and tool images) shows as a thumbnail, decoded at that size;
+        // tapping one opens StreamMark's viewer with the full picture.
+        StreamMark.Avalonia.Extensions.MarkdownServices.SetImageMaxSize(this, new Size(ConversationImageSegment.ThumbnailMaxWidth, ConversationImageSegment.ThumbnailMaxHeight));
         DataContext = viewModel;
         viewModel.SetPickers(
             () => MobileHost.PickImage(Avalonia.Controls.TopLevel.GetTopLevel(this)),

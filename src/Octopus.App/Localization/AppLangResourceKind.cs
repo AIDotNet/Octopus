@@ -1503,6 +1503,7 @@ public enum AppLangResourceKind
     AgentGuiImageFailed,
     AgentGuiImageAltDefault,
     AgentGuiImageOpen,
+    AgentGuiImageViewOriginal,
     StarPromptTitle,
     StarPromptStar,
     StarPromptClose,

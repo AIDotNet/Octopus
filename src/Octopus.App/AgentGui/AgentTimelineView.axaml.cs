@@ -10,6 +10,7 @@ using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Octopus.App.Localization;
 using Octopus.App.Plugins;
 using Octopus.App.Services;
@@ -161,6 +162,9 @@ public partial class AgentTimelineView : UserControl
         InitializeComponent();
         TimelineList.TemplateApplied += OnTimelineTemplateApplied;
         MarkdownServices.SetServices(this, MarkdownImageCacheService.TryCurrent?.AgentServices ?? AgentMarkdownLinks.Services);
+        // Markdown images in replies show as thumbnails in the same box as tool images, decoded at that size; clicking one
+        // opens StreamMark's viewer with the full picture.
+        MarkdownServices.SetImageMaxSize(this, ImageGenerationItemViewModel.ThumbnailMaxSize);
         AddHandler(TKCode.Arc.Markdown.LinkClickedEvent, OnMarkdownLinkClicked);
         InitializeSelectionBar();
     }
@@ -986,6 +990,59 @@ public partial class AgentTimelineView : UserControl
             {
                 RaisePlanPreview(AppLangResources.Get(AppLangResourceKind.AgentGuiPlanTitle), step.CopyablePlanMarkdown);
             }
+        }
+    }
+
+    private ImageGenerationItemViewModel? _openingOriginal;
+
+    /// <summary>
+    /// Clicking an inline image thumbnail decodes the full picture and shows it in StreamMark's full-screen viewer; the
+    /// full-size decode is released as soon as the viewer closes, so only thumbnails stay resident in the timeline.
+    /// </summary>
+    private async void OnImageThumbnailTapped(object? sender, TappedEventArgs e)
+    {
+        if (sender is not Control { DataContext: ImageGenerationItemViewModel { CanViewOriginal: true } image } anchor) return;
+        e.Handled = true;
+        if (_openingOriginal is not null) return;
+
+        _openingOriginal = image;
+        ConversationOriginalImage? original = null;
+        try
+        {
+            original = await image.LoadOriginalAsync();
+        }
+        finally
+        {
+            _openingOriginal = null;
+        }
+
+        if (original is null || !anchor.IsAttachedToVisualTree())
+        {
+            original?.Dispose();
+            if (original is null && image.OpenImageCommand.CanExecute(null)) image.OpenImageCommand.Execute(null);
+            return;
+        }
+
+        var caption = string.IsNullOrWhiteSpace(image.Prompt) ? image.AltText : image.Prompt;
+        EnsureOverlayLayer(anchor);
+        var viewer = ImageViewer.Show(anchor, original.Image, caption);
+        if (viewer is null)
+        {
+            original.Dispose();
+            return;
+        }
+        viewer.Closed += (_, _) => original.Dispose();
+    }
+
+    /// <summary>Avalonia 12 creates a window's overlay layer on demand; the image viewer mounts there, so make sure it exists.</summary>
+    private static void EnsureOverlayLayer(Visual anchor)
+    {
+        if (OverlayLayer.GetOverlayLayer(anchor) is not null) return;
+        var manager = anchor.FindAncestorOfType<VisualLayerManager>()
+            ?? TopLevel.GetTopLevel(anchor)?.FindDescendantOfType<VisualLayerManager>();
+        if (manager is not null && !manager.EnableOverlayLayer)
+        {
+            manager.EnableOverlayLayer = true;
         }
     }
 
