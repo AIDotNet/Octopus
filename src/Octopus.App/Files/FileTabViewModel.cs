@@ -77,6 +77,9 @@ public sealed class FileTabViewModel : ObservableObject, IDisposable
         Viewer.Relocate(Location, projectRoot);
         _watch?.Dispose();
         _watch = _files.WatchFile(Path, () => _ui.Post(() => _ = Viewer.OnFileChangedAsync()), TimeSpan.FromMilliseconds(300));
+        // The target may be a different existing file rather than the moved bytes: refresh immediately so a dirty
+        // editor sees the disk-changed prompt before a save can overwrite that target.
+        _ = Viewer.OnFileChangedAsync();
         OnPropertyChanged(nameof(Path));
         OnPropertyChanged(nameof(FileName));
         OnPropertyChanged(nameof(Location));
