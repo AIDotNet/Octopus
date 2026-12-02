@@ -395,6 +395,25 @@ public static class AcpProtocolParser
             {
                 tc.IsBackground = true;
             }
+            var outputMeta = TryObj(rawOut, "metadata");
+            tc.SubagentChildSessionId ??= TryStr(outputMeta, "sessionId")
+                ?? TryStr(outputMeta, "session_id")
+                ?? TryStr(outputMeta, "childSessionId")
+                ?? (TryStr(outputMeta, "taskId") is { Length: > 0 } taskId && taskId.StartsWith("ses_", StringComparison.Ordinal) ? taskId : null);
+        }
+
+        // OpenCode also embeds the child session in the task output text: `to continue: task(task_id="ses_…")`.
+        if (tc.SubagentChildSessionId is null)
+        {
+            var outputText = tc.Stdout ?? (tc.RawOutput is { ValueKind: JsonValueKind.Object } ro2 ? TryStr(ro2, "output") : null);
+            if (!string.IsNullOrEmpty(outputText))
+            {
+                var match = System.Text.RegularExpressions.Regex.Match(outputText, @"task\(task_id=""(ses_[A-Za-z0-9]+)""");
+                if (match.Success)
+                {
+                    tc.SubagentChildSessionId = match.Groups[1].Value;
+                }
+            }
         }
 
         ClassifyToolSemantics(tc);
@@ -489,6 +508,15 @@ public static class AcpProtocolParser
             ? value
             : null;
 
+    // Agents disagree on casing here (Claude Code "Task" vs OpenCode "task"), so the head-word gate is case-insensitive.
+    private static readonly HashSet<string> WorkflowToolHeadNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Agent", "Task", "TodoWrite", "TaskCreate", "TaskUpdate", "EnterPlanMode", "ExitPlanMode",
+        "TaskOutput", "BashOutput", "TaskStop", "KillShell", "Bash",
+        "invoke_subagent", "update_steps", "manage_subagents", "manage_task",
+        "image_generation", "image_gen", "generate_image", "create_image", "text_to_image",
+    };
+
     internal static void ClassifyToolSemantics(AcpToolCallUpdate tc)
     {
         var toolName = tc.Name;
@@ -501,10 +529,7 @@ public static class AcpProtocolParser
             }
             var sep = trimmed.IndexOfAny([':', '(', ' ']);
             var head = sep > 0 ? trimmed[..sep] : trimmed;
-            if (head is "Agent" or "Task" or "TodoWrite" or "TaskCreate" or "TaskUpdate" or "EnterPlanMode" or "ExitPlanMode"
-                or "TaskOutput" or "BashOutput" or "TaskStop" or "KillShell" or "Bash"
-                or "invoke_subagent" or "update_steps" or "manage_subagents" or "manage_task"
-                or "image_generation" or "image_gen" or "generate_image" or "create_image" or "text_to_image")
+            if (WorkflowToolHeadNames.Contains(head))
             {
                 toolName = head;
             }

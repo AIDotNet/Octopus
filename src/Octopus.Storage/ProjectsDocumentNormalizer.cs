@@ -87,11 +87,18 @@ internal static class ProjectsDocumentNormalizer
         foreach (var group in document.Groups)
         {
             group.Name ??= "";
+            group.RemoteHost = string.IsNullOrWhiteSpace(group.RemoteHost) ? null : group.RemoteHost.Trim();
+            group.RemoteId = group.RemoteHost is null || string.IsNullOrWhiteSpace(group.RemoteId) ? null : group.RemoteId.Trim();
         }
+        var groupsById = document.Groups.ToDictionary(g => g.Id, StringComparer.Ordinal);
         foreach (var project in document.Projects)
         {
-            if (project.GroupId is not null && !groupIds.Contains(project.GroupId))
+            if (project.GroupId is not null
+                && (!groupsById.TryGetValue(project.GroupId, out var group)
+                    || !string.Equals(group.RemoteHost, project.RemoteHost, StringComparison.Ordinal)))
+            {
                 project.GroupId = null;
+            }
         }
         if (document.ExpandedGroupId is not null && !groupIds.Contains(document.ExpandedGroupId))
             document.ExpandedGroupId = null;

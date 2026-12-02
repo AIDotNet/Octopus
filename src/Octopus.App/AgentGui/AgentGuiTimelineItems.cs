@@ -10,6 +10,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Acp.Protocol;
 using Octopus.App.Common;
+using Octopus.App.Common.Mentions;
 using Octopus.App.Localization;
 using Octopus.App.Plugins;
 using Octopus.App.Services;
@@ -34,7 +35,12 @@ public sealed partial class UserTurnItem : AgentTimelineItem
 {
     private readonly Action<string>? _onReuse;
 
-    public UserTurnItem(string text, IReadOnlyList<AcpPromptAttachment>? attachments = null, Action<string>? onReuse = null)
+    /// <param name="trustLocalAttachmentFiles">
+    /// True only for a prompt this user just composed on this machine, whose attached files they chose themselves; the
+    /// full-size preview of such a picture then reuses that file instead of storing another copy. Anything replayed from an
+    /// agent or a remote host must leave it false: its paths are text, never opened.
+    /// </param>
+    public UserTurnItem(string text, IReadOnlyList<AcpPromptAttachment>? attachments = null, Action<string>? onReuse = null, bool trustLocalAttachmentFiles = false)
     {
         Text = text;
         _onReuse = onReuse;
@@ -43,17 +49,8 @@ public sealed partial class UserTurnItem : AgentTimelineItem
         {
             foreach (var att in attachments)
             {
-                // Strip Base64 image payloads once sent: the timeline chip only displays icon + label.
-                var lightweight = string.IsNullOrEmpty(att.Base64Data)
-                    ? att
-                    : new AcpPromptAttachment
-                    {
-                        Kind = att.Kind,
-                        Path = att.Path,
-                        DisplayName = att.DisplayName,
-                        MimeType = att.MimeType,
-                    };
-                Attachments.Add(new AttachmentChipViewModel(lightweight));
+                // Base64 payloads are dropped once sent; the chip keeps a small thumbnail instead.
+                Attachments.Add(AttachmentChipViewModel.ForSentMessage(att, trustLocalAttachmentFiles));
             }
         }
     }
@@ -238,6 +235,7 @@ public sealed partial class UserTurnItem : AgentTimelineItem
                 if (string.IsNullOrWhiteSpace(name)) continue;
                 var ext = Path.GetExtension(name).ToLowerInvariant();
                 var kind = ext is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" ? "image" : "file";
+                // A name from the remote host is only a label: with no inline data the chip never opens it as a local path.
                 Attachments.Add(new AttachmentChipViewModel(new AcpPromptAttachment
                 {
                     Kind = kind,
@@ -251,72 +249,24 @@ public sealed partial class UserTurnItem : AgentTimelineItem
 
 }
 
-/// <summary>An attachment pill shown in the composer or inside a sent user turn.</summary>
-public sealed class AttachmentChipViewModel
+/// <summary>A quote staged above the composer: the selected text, shown as a card and sent as a Markdown quote block ahead of the prompt.</summary>
+public sealed class ComposerQuoteViewModel
 {
-    public AttachmentChipViewModel(AcpPromptAttachment attachment, Action<AttachmentChipViewModel>? onRemove = null)
+    public ComposerQuoteViewModel(string text, Action<ComposerQuoteViewModel> onRemove)
     {
-        Attachment = attachment;
-        if (onRemove is not null)
-        {
-            CanRemove = true;
-            RemoveChipCommand = new RelayCommand(() => onRemove(this));
-        }
+        Text = text;
+        Preview = QuoteText.Preview(text, 240);
+        RemoveCommand = new RelayCommand(() => onRemove(this));
     }
 
-    public AcpPromptAttachment Attachment { get; }
-    public string Label
-    {
-        get
-        {
-            var raw = string.IsNullOrWhiteSpace(Attachment.DisplayName)
-                ? Attachment.Path
-                : Attachment.DisplayName;
-            if (string.IsNullOrWhiteSpace(raw)) return "";
-            if (Attachment.Kind is "file" or "folder" or "image" && Path.IsPathRooted(raw))
-            {
-                var trimmed = Path.TrimEndingDirectorySeparator(raw);
-                var name = Path.GetFileName(trimmed);
-                return string.IsNullOrEmpty(name) ? raw : name;
-            }
-            return raw;
-        }
-    }
-    public bool HasContext => !string.IsNullOrWhiteSpace(Attachment.TextContent);
-    public string? ContextBadge => !HasContext
-        ? null
-        : string.IsNullOrWhiteSpace(Attachment.ContextBadge) ? "ctx" : Attachment.ContextBadge.Trim();
-    public string? Tooltip
-    {
-        get
-        {
-            var parts = new List<string>();
-            if (!string.IsNullOrWhiteSpace(Attachment.Path)) parts.Add(Attachment.Path);
-            if (!string.IsNullOrWhiteSpace(Attachment.ContextSource)) parts.Add(Attachment.ContextSource.Trim());
-            if (!string.IsNullOrWhiteSpace(Attachment.TextContent))
-            {
-                var preview = Attachment.TextContent.Trim();
-                if (preview.Length > 400) preview = preview[..400] + "…";
-                parts.Add(preview);
-            }
-            return parts.Count == 0 ? null : string.Join("\n\n", parts);
-        }
-    }
-    public LucideIconKind Icon => Attachment.Kind switch
-    {
-        "image" => LucideIconKind.Image,
-        "folder" => LucideIconKind.Folder,
-        "session" => LucideIconKind.MessageSquare,
-        "agent" => LucideIconKind.Bot,
-        Octopus.Core.Agents.CollabMentionKinds.DeviceAgent => LucideIconKind.Monitor,
-        _ => LucideIconKind.FileText,
-    };
-    public bool IsCollabMention => Octopus.Core.Agents.CollabMentionKinds.IsCollab(Attachment.Kind);
-    public bool CanRemove { get; }
-    public IRelayCommand? RemoveChipCommand { get; }
+    /// <summary>The selected text as copied, before the <c>&gt;</c> formatting.</summary>
+    public string Text { get; }
 
-    public static AttachmentChipViewModel Removable(AcpPromptAttachment attachment, Action<AttachmentChipViewModel> onRemove) =>
-        new(attachment, onRemove);
+    /// <summary>Collapsed, trimmed text for the card; the card clips it to two lines.</summary>
+    public string Preview { get; }
+
+    public string Tooltip => Text.Length > 800 ? Text[..800] + QuoteText.Ellipsis : Text;
+    public IRelayCommand RemoveCommand { get; }
 }
 
 /// <summary>A single unified-diff line inside an expanded edit tool detail view.</summary>

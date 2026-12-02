@@ -759,10 +759,7 @@ public sealed partial class BotGroupMessageItemViewModel : ObservableObject
     /// <summary>Expanded state bound two-way to <c>ExpandableContent.IsExpanded</c> so it survives list recycling.</summary>
     [ObservableProperty] public partial bool IsExpanded { get; set; }
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HandoffChevronIcon))]
     public partial bool IsHandoffExpanded { get; set; }
-
-    public LucideIconKind HandoffChevronIcon => IsHandoffExpanded ? LucideIconKind.ChevronDown : LucideIconKind.ChevronRight;
 
     [RelayCommand]
     private void ToggleHandoffExpanded()

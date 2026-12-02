@@ -263,7 +263,7 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public event Action<string>? FolderChanged;
 
     public async Task<IReadOnlyList<ProjectMessage>> ListProjectsAsync(CancellationToken cancellationToken = default) =>
-        (await ListProjectsWithGroupsAsync(cancellationToken).ConfigureAwait(false)).Projects;
+        (await ListProjectsWithGroupsAsync(cancellationToken).ConfigureAwait(false)).Projects ?? [];
 
     public Task<ProjectListMessage> ListProjectsWithGroupsAsync(CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.ProjectList, new Nothing(), RemoteJsonContext.Default.Nothing, RemoteJsonContext.Default.ProjectListMessage, cancellationToken);

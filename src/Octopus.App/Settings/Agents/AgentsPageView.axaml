@@ -43,18 +43,6 @@
                 <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
             </Style>
         </Style>
-        <Style Selector="lucide|LucideIcon.sectionChevron">
-            <Setter Property="RenderTransform" Value="rotate(0deg)" />
-            <Setter Property="RenderTransformOrigin" Value="50%,50%" />
-            <Setter Property="Transitions">
-                <Transitions>
-                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.18" Easing="CubicEaseOut" />
-                </Transitions>
-            </Setter>
-        </Style>
-        <Style Selector="lucide|LucideIcon.sectionChevron.expanded">
-            <Setter Property="RenderTransform" Value="rotate(90deg)" />
-        </Style>
     </UserControl.Styles>
     <UserControl.DataTemplates>
         <DataTemplate DataType="agents:CommandFieldViewModel">
@@ -630,15 +618,16 @@
                     Padding="4,6"
                     Command="{Binding ToggleNotInstalledCommand}"
                     AutomationProperties.Name="{Binding NotInstalledTitle}">
-                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <lucide:LucideIcon Classes="sectionChevron"
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBlock Grid.Column="0" Classes="group" Text="{Binding NotInstalledTitle}" VerticalAlignment="Center" />
+                    <lucide:LucideIcon Grid.Column="1"
+                                       Classes="disclosure-chevron"
                                        Classes.expanded="{Binding IsNotInstalledExpanded}"
-                                       Kind="ChevronRight"
+                                       Kind="ChevronDown"
                                        Size="14"
                                        Foreground="{arc:ArcDesignTokenResource TextSecondary}"
                                        VerticalAlignment="Center" />
-                    <TextBlock Classes="group" Text="{Binding NotInstalledTitle}" VerticalAlignment="Center" />
-                </StackPanel>
+                </Grid>
             </Button>
             <Border x:Name="NotInstalledListBorder"
                     BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
@@ -742,19 +731,21 @@
                     Padding="4,6"
                     Command="{Binding ToggleRegistryCommand}"
                     AutomationProperties.Name="{Binding RegistryTitleText}">
-                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <lucide:LucideIcon Classes="sectionChevron"
-                                       Classes.expanded="{Binding IsRegistryExpanded}"
-                                       Kind="ChevronRight"
-                                       Size="14"
-                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
-                                       VerticalAlignment="Center" />
-                    <TextBlock Classes="group" Text="{Binding RegistryTitleText}" VerticalAlignment="Center" />
-                    <arc:Badge Size="Small"
+                <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="6">
+                    <TextBlock Grid.Column="0" Classes="group" Text="{Binding RegistryTitleText}" VerticalAlignment="Center" />
+                    <arc:Badge Grid.Column="1"
+                               Size="Small"
                                Tone="Neutral"
                                Content="{Binding RegistryBrowser.CurrentTargetKey}"
                                VerticalAlignment="Center" />
-                </StackPanel>
+                    <lucide:LucideIcon Grid.Column="3"
+                                       Classes="disclosure-chevron"
+                                       Classes.expanded="{Binding IsRegistryExpanded}"
+                                       Kind="ChevronDown"
+                                       Size="14"
+                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                       VerticalAlignment="Center" />
+                </Grid>
             </Button>
 
             <Border x:Name="AcpRegistryPanel"

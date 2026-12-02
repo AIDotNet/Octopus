@@ -71,7 +71,7 @@ public sealed class RemoteLlmLoopbackProxy : IAsyncDisposable
     public TimeSpan ReconnectWaitTimeout { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>How long a grant remains rebindable after its controller disconnects.</summary>
-    public TimeSpan DisconnectGracePeriod { get; set; } = TimeSpan.FromMinutes(10);
+    public TimeSpan DisconnectGracePeriod { get; set; } = TimeSpan.FromHours(24);
 
     /// <summary>The loopback TCP port once started, or 0 before the first grant is registered.</summary>
     public int Port => Volatile.Read(ref _port);

@@ -229,6 +229,16 @@ public interface IGitService
     /// <summary>Cleans stale administrative files for deleted worktrees (<c>git worktree prune</c>).</summary>
     Task<GitCommandResult> PruneWorktreesAsync(string repositoryRoot, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Repairs bidirectional gitdir links between <paramref name="repositoryRoot"/> and its linked worktrees
+    /// (<c>git worktree repair</c>), e.g. after moving or renaming the repository folder. Never deletes user files.
+    /// </summary>
+    Task<GitCommandResult> RepairWorktreesAsync(
+        string repositoryRoot,
+        IReadOnlyList<string>? worktreePaths = null,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new GitCommandResult(false, "Worktree repair is not supported on this git backend."));
+
     /// <summary>Full 40-character hash of <c>HEAD</c> in <paramref name="repositoryRoot"/>; null when unborn or unavailable.</summary>
     Task<string?> GetHeadHashAsync(string repositoryRoot, CancellationToken cancellationToken = default);
 

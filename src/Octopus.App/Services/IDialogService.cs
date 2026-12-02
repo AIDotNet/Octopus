@@ -18,6 +18,10 @@ public interface IDialogService
     /// <summary>Asks for the folder and the name of a new project; null when the dialog was dismissed.</summary>
     Task<NewProjectChoice?> AskNewProjectAsync(NewProjectChoice? initial = null);
 
+    /// <summary>Asks for a new local folder path for an existing project; null when the dialog was dismissed.</summary>
+    Task<string?> AskRelocateProjectAsync(Octopus.Core.Projects.Project project, string? initialPath = null, string? initialError = null) =>
+        Task.FromResult<string?>(null);
+
     /// <summary>Asks for a host to add to ~/.ssh/config; null when the dialog was dismissed.</summary>
     Task<SshHostDraft?> AskNewSshHostAsync();
 

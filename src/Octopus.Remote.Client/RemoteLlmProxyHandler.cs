@@ -70,9 +70,18 @@ public sealed class RemoteLlmProxyHandler : IDisposable
     private readonly ConcurrentDictionary<(RemoteConnection Connection, uint Channel), CancellationTokenSource> _inFlight = new();
     private readonly ConcurrentDictionary<(RemoteConnection Connection, uint Channel), IncomingBodyBuffer> _incomingBodies = new();
 
-    public RemoteLlmProxyHandler(ILlmTunnelProviderResolver resolver, HttpClient? httpClient = null)
+    private readonly string? _grantStorePath;
+    private readonly object _storeGate = new();
+
+    /// <param name="grantStorePath">
+    /// Optional file the issued grants are kept in, so remote CLIs that outlive this app (or are resumed after an
+    /// upgrade restart) still find their grant once the host reconnects and rebinds. Without it grants die with the process.
+    /// </param>
+    public RemoteLlmProxyHandler(ILlmTunnelProviderResolver resolver, HttpClient? httpClient = null, string? grantStorePath = null)
     {
         _resolver = resolver;
+        _grantStorePath = grantStorePath;
+        LoadGrants();
         if (httpClient is not null)
         {
             _http = httpClient;
@@ -99,7 +108,45 @@ public sealed class RemoteLlmProxyHandler : IDisposable
         if (string.IsNullOrWhiteSpace(providerId)) throw new ArgumentException("Provider id is required.", nameof(providerId));
         var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         _grants[token] = new GrantRecord(token, hostId, providerId);
+        SaveGrants();
         return token;
+    }
+
+    private void LoadGrants()
+    {
+        if (_grantStorePath is null || !File.Exists(_grantStorePath)) return;
+        try
+        {
+            foreach (var line in File.ReadAllLines(_grantStorePath))
+            {
+                var parts = line.Split('\t');
+                if (parts.Length != 3 || parts.Any(string.IsNullOrWhiteSpace)) continue;
+                _grants[parts[0]] = new GrantRecord(parts[0], parts[1], parts[2]);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private void SaveGrants()
+    {
+        if (_grantStorePath is null) return;
+        lock (_storeGate)
+        {
+            try
+            {
+                var lines = _grants.Values.Select(g => $"{g.Token}\t{g.HostId}\t{g.ProviderId}");
+                Directory.CreateDirectory(Path.GetDirectoryName(_grantStorePath)!);
+                var temp = _grantStorePath + ".tmp";
+                File.WriteAllLines(temp, lines);
+                if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                File.Move(temp, _grantStorePath, overwrite: true);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
     }
 
     /// <summary>Returns all active grant tokens currently issued for <paramref name="hostId"/>.</summary>
@@ -141,7 +188,7 @@ public sealed class RemoteLlmProxyHandler : IDisposable
     /// <summary>Revokes a single grant locally and notifies the remote host if connected.</summary>
     public async Task RevokeGrantAsync(string grantToken, RemoteHostClient? client = null, CancellationToken cancellationToken = default)
     {
-        _grants.TryRemove(grantToken, out _);
+        if (_grants.TryRemove(grantToken, out _)) SaveGrants();
         if (client is { SupportsLlmTunnel: true })
         {
             try

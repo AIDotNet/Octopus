@@ -147,13 +147,16 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         [.. _projects.Projects.Where(ProjectLocation.IsOnThisComputer).Select(ToMessage)]);
 
     public Task<IReadOnlyList<ProjectGroupMessage>> ListProjectGroupsAsync() => OnUi<IReadOnlyList<ProjectGroupMessage>>(() =>
-        [.. _projects.Groups.Select(ToGroupMessage)]);
+        [.. _projects.Groups.Where(g => g.RemoteHost is null).Select(ToGroupMessage)]);
 
     public Task<ProjectGroupMessage> CreateProjectGroupAsync(CreateProjectGroupMessage request) => OnUi(() =>
     {
         var name = request.Name.Trim();
         if (name.Length == 0) throw new RemoteException(RemoteProtocol.InvalidParams, "Group name is required.");
-        var group = _projects.AddGroup(name, request.ProjectIds);
+        var localProjectIds = request.ProjectIds?
+            .Where(id => _projects.Projects.Any(p => p.Id == id && ProjectLocation.IsOnThisComputer(p)))
+            .ToList();
+        var group = _projects.AddGroup(name, localProjectIds);
         if (!string.IsNullOrWhiteSpace(request.Color)) _projects.SetGroupColor(group.Id, request.Color.Trim());
         if (request.MergeWorkspaces) _projects.SetGroupMergeWorkspaces(group.Id, true);
         return ToGroupMessage(group);
@@ -161,7 +164,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
 
     public Task<ProjectGroupMessage> UpdateProjectGroupAsync(UpdateProjectGroupMessage request) => OnUi(() =>
     {
-        var group = _projects.Groups.FirstOrDefault(g => g.Id == request.GroupId)
+        var group = _projects.Groups.FirstOrDefault(g => g.Id == request.GroupId && g.RemoteHost is null)
             ?? throw new RemoteException(RemoteMethods.NotFound, "The project group does not exist on the host.");
         if (!string.IsNullOrWhiteSpace(request.Name)) _projects.RenameGroup(group.Id, request.Name.Trim());
         if (request.ClearColor) _projects.SetGroupColor(group.Id, null);
@@ -172,7 +175,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
 
     public Task DeleteProjectGroupAsync(string groupId) => OnUi(() =>
     {
-        if (_projects.Groups.All(g => g.Id != groupId))
+        if (_projects.Groups.All(g => g.Id != groupId || g.RemoteHost is not null))
             throw new RemoteException(RemoteMethods.NotFound, "The project group does not exist on the host.");
         _projects.RemoveGroup(groupId);
         return true;
@@ -181,7 +184,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     public Task SetProjectGroupAsync(string projectId, string? groupId) => OnUi(() =>
     {
         FindProject(projectId);
-        if (!string.IsNullOrWhiteSpace(groupId) && _projects.Groups.All(g => g.Id != groupId))
+        if (!string.IsNullOrWhiteSpace(groupId) && _projects.Groups.All(g => g.Id != groupId || g.RemoteHost is not null))
             throw new RemoteException(RemoteMethods.NotFound, "The project group does not exist on the host.");
         _projects.MoveProjectToGroup(projectId, string.IsNullOrWhiteSpace(groupId) ? null : groupId);
         return true;
@@ -1112,9 +1115,18 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
 
     private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
     {
+        // Only local projects and local groups are exported by HostWorkspace; mirrored remote/SSH changes must not
+        // trigger spurious notifications or bidirectional sync loops.
+        if (e.RemoteHost is not null) return;
+        if (e.Project is not null && !ProjectLocation.IsOnThisComputer(e.Project)) return;
+
         switch (e.Kind)
         {
-            case ProjectChangeKind.Projects or ProjectChangeKind.Items or ProjectChangeKind.Order or ProjectChangeKind.Workspaces:
+            case ProjectChangeKind.Projects
+                or ProjectChangeKind.Groups
+                or ProjectChangeKind.Items
+                or ProjectChangeKind.Order
+                or ProjectChangeKind.Workspaces:
                 Changed?.Invoke();
                 break;
             case ProjectChangeKind.ItemTitle when e.Item is { } item && e.Project is { } project && IsSession(item):

@@ -5,6 +5,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Octopus.App.Common;
 using Octopus.App.Services;
 using Octopus.App.Workspace;
 using Octopus.Core.Common;
@@ -17,12 +18,14 @@ namespace Octopus.App.AgentGui;
 public partial class RemoteAgentGuiTabView : UserControl, ITabContent
 {
     private RemoteAgentGuiTabViewModel? _model;
+    private readonly ComposerRichPaste _richPaste;
     private bool _isAttached;
 
     public RemoteAgentGuiTabView()
     {
         InitializeComponent();
         DataTemplates.AddRange(TimelineView.DataTemplates);
+        _richPaste = new ComposerRichPaste(ComposerInput);
         ComposerInput.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnTabKeyDown, RoutingStrategies.Tunnel);
         ModelPickerPopover.PropertyChanged += OnModelPopoverPropertyChanged;
@@ -172,6 +175,14 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
     private void OnComposerKeyDown(object? sender, KeyEventArgs e)
     {
         if (_model is null) return;
+
+        // Cmd/Ctrl+Shift+V pastes the clipboard's plain text only: no rich-text links, no image.
+        if (ComposerRichPaste.IsPlainPasteGesture(e.Key, e.KeyModifiers))
+        {
+            e.Handled = true;
+            _richPaste.PastePlain();
+            return;
+        }
 
         var pasteModifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         if (e.Key == Key.V && e.KeyModifiers.HasFlag(pasteModifier) && _model.SupportsUpload)

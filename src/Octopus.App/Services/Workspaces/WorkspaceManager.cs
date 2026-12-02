@@ -59,11 +59,19 @@ public interface IWorkspaceManager
     string ProjectWorkspacesDirectory(Project project);
 
     /// <summary>
-    /// Synchronizes <see cref="Project.Workspaces"/> with <c>git worktree list --porcelain</c>: refreshes branch names
-    /// renamed externally, adopts unmanaged worktrees living under <c>~/.octopus/workspaces/&lt;project&gt;/</c>, and drops
-    /// entries whose folder was removed externally.
+    /// Synchronizes <see cref="Project.Workspaces"/> with <c>git worktree list --porcelain</c>: repairs broken linked
+    /// worktree metadata non-destructively when possible, refreshes branch names renamed externally, adopts unmanaged
+    /// worktrees living under <c>~/.octopus/workspaces/&lt;project&gt;/</c>, and preserves missing or broken entries so
+    /// the UI can surface them rather than deleting records silently.
     /// </summary>
     Task SyncAsync(Project project, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Repairs bidirectional git worktree links for <paramref name="project"/> (e.g. after relocating the repository
+    /// folder) and returns any workspaces that remain missing or broken. Never deletes user files.
+    /// </summary>
+    Task<WorktreeRepairReport> RepairWorktreesAsync(Project project, string? previousProjectPath = null, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new WorktreeRepairReport(false, false, 0, []));
 
     /// <summary>Opens the "New branch workspace" dialog for the current local git project and executes creation if confirmed.</summary>
     Task<ProjectWorkspace?> PromptAndCreateAsync(Project? project = null, CancellationToken cancellationToken = default);
@@ -141,11 +149,28 @@ public sealed class WorkspaceManager(
         return id is null ? null : catalog.Find(id)?.Name;
     }
 
+    public Task<WorktreeRepairReport> RepairWorktreesAsync(Project project, string? previousProjectPath = null, CancellationToken cancellationToken = default) =>
+        WorktreeHealth.RepairAfterRelocateAsync(git, project, previousProjectPath, paths, cancellationToken);
+
     public async Task SyncAsync(Project project, CancellationToken cancellationToken = default)
     {
         if (!ProjectLocation.IsOnThisComputer(project) || !Directory.Exists(project.Path)) return;
         var repoRoot = await git.FindRepositoryRootAsync(project.Path, cancellationToken).ConfigureAwait(false);
         if (repoRoot is null) return;
+
+        // If any tracked worktree folder exists on disk with a broken .git pointer (e.g. after moving the main repo),
+        // repair links non-destructively before listing worktrees so branch sync succeeds cleanly.
+        var brokenPaths = project.Workspaces
+            .Where(ws => WorktreeHealth.Check(ws.Path, repoRoot, paths) == WorkspacePathIssue.BrokenGitLink
+                && Directory.Exists(ws.Path)
+                && File.Exists(Path.Combine(ws.Path, ".git")))
+            .Select(ws => ws.Path)
+            .ToList();
+        if (brokenPaths.Count > 0)
+        {
+            await git.RepairWorktreesAsync(repoRoot, brokenPaths, cancellationToken).ConfigureAwait(false);
+        }
+
         var actual = await git.GetWorktreesAsync(repoRoot, cancellationToken).ConfigureAwait(false);
         if (actual.Count == 0) return;
 
@@ -157,7 +182,8 @@ public sealed class WorkspaceManager(
             actualByPath[wt.Path] = wt;
         }
 
-        // Update existing records (branch renames) and drop entries removed externally.
+        // Update existing records (branch renames). Missing workspace paths are kept and surfaced in the UI
+        // instead of being silently deleted (e.g. after relocating a project whose old worktree path is gone).
         foreach (var ws in project.Workspaces.ToList())
         {
             // A worktree of another computer is not in this repository's list and its folder is not here: it is kept
@@ -185,11 +211,6 @@ public sealed class WorkspaceManager(
                     };
                     UiContext.PostToUi(() => projects.UpdateWorkspace(project, updated));
                 }
-            }
-            else if (!Directory.Exists(ws.Path))
-            {
-                var id = ws.Id;
-                UiContext.PostToUi(() => projects.RemoveWorkspace(project, id));
             }
         }
 

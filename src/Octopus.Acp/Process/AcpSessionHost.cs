@@ -359,7 +359,7 @@ public sealed class AcpProcessSession : IAcpSession
             try { await rt.CancelAsync().ConfigureAwait(false); } catch { }
             try
             {
-                using var closeCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+                using var closeCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(600));
                 await rt.CloseSessionAsync(cancellationToken: closeCts.Token).ConfigureAwait(false);
             }
             catch { }
@@ -379,14 +379,14 @@ public sealed class AcpProcessSession : IAcpSession
             {
                 if (!proc.HasExited)
                 {
-                    using var graceCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+                    using var graceCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(400));
                     try { await proc.WaitForExitAsync(graceCts.Token).ConfigureAwait(false); }
                     catch (OperationCanceledException)
                     {
                         try { proc.Kill(entireProcessTree: true); } catch { }
                         try
                         {
-                            using var reapCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
+                            using var reapCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(800));
                             await proc.WaitForExitAsync(reapCts.Token).ConfigureAwait(false);
                         }
                         catch { }

@@ -318,6 +318,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         public long TurnEpoch;
         public string? Channel;
         public string? MessageId;
+        public string? SessionId;
         public StringBuilder? TextBuffer;
         public AcpRuntimeEvent? RuntimeEvent;
         public Action? BarrierAction;
@@ -383,6 +384,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private bool _reconnectingForModel;
     private bool _hasSyncedInitialPreferences;
     private readonly Dictionary<string, SubagentRunViewModel> _subagentsById = new(StringComparer.Ordinal);
+    /// <summary>Child session id → subagent card, for agents that run subagents in their own sessions (OpenCode). Written on the UI thread, read from event-pump threads.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SubagentRunViewModel> _subagentsByChildSession = new(StringComparer.Ordinal);
     private readonly Dictionary<string, SubagentRunViewModel> _agySubagentsByConvId = new(StringComparer.OrdinalIgnoreCase);
     private readonly Queue<AgySubagentSpawn> _agyUnmatchedSpawns = new();
     private readonly Dictionary<string, AgySubagentMessage> _agyBufferedMessages = new(StringComparer.OrdinalIgnoreCase);
@@ -498,6 +501,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _backends = backends;
         _projectMemory = projectMemory;
         _appPaths = appPaths;
+        if (appPaths is not null) AttachmentPreviewFiles.UseCacheDirectory(appPaths.CacheDirectory);
         _telemetry = telemetry;
         _pluginMcp = pluginMcp;
         _pluginAgents = pluginAgents;
@@ -566,6 +570,34 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         try { _budgetGuard = Octopus.App.Composition.AppHost.Services.GetService(typeof(Octopus.Core.Usage.IUsageBudgetGuard)) as Octopus.Core.Usage.IUsageBudgetGuard; } catch { }
         _budgetGuard?.Tripped += OnBudgetTripped;
+        _projects.Changed += OnProjectsChanged;
+    }
+
+    private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
+    {
+        if (_disposed || e.Kind != ProjectChangeKind.Projects || e.PreviousPath is null || !ReferenceEquals(e.Project, _project))
+        {
+            return;
+        }
+        var nextDir = AgentLaunchPaths.EffectiveWorkingDirectory(_project, _item);
+        if (string.Equals(nextDir, WorkingDirectory, StringComparison.Ordinal))
+        {
+            return;
+        }
+        var nextName = Path.GetFileName(nextDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (string.IsNullOrEmpty(nextName)) nextName = nextDir;
+        _ = RunOnUiAsync(() =>
+        {
+            if (_disposed) return;
+            WorkingDirectory = nextDir;
+            WorkingDirectoryName = nextName;
+            OnPropertyChanged(nameof(WorkingDirectory));
+            OnPropertyChanged(nameof(WorkingDirectoryName));
+            if (!string.IsNullOrWhiteSpace(nextDir))
+            {
+                _ = _workspaceFileIndex.WarmAsync(nextDir);
+            }
+        });
     }
 
     private void OnBudgetTripped(object? sender, Octopus.Core.Usage.UsageBudgetStatus status)
@@ -589,13 +621,15 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public AgentDefinition Definition => _definition;
     public string AgentId => _definition.Id;
     public string AgentName => _definition.Name;
-    public string WorkingDirectory { get; }
-    public string WorkingDirectoryName { get; }
+    public string WorkingDirectory { get; private set; }
+    public string WorkingDirectoryName { get; private set; }
     public AgentComposerCapabilities Composer { get; }
     public IReadOnlyList<string> QuickPrompts { get; }
 
     public AgentTimelineCollection Timeline { get; } = new();
     public ObservableCollection<AttachmentChipViewModel> Attachments { get; } = [];
+    /// <summary>Quoted text staged above the composer; goes out as quote blocks ahead of the typed prompt.</summary>
+    public ObservableCollection<ComposerQuoteViewModel> Quotes { get; } = [];
     public ObservableCollection<SlashCommandSuggestion> FilteredCommands { get; } = [];
     public ObservableCollection<FileMentionSuggestion> FilteredFiles { get; } = [];
     public ObservableCollection<QueuedPrompt> QueuedPrompts { get; } = [];
@@ -1615,7 +1649,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public bool IsBusy => State is AgentGuiState.Connecting or AgentGuiState.Working;
     public bool IsWorking => State == AgentGuiState.Working;
     public bool IsTurnActive => State is AgentGuiState.Working or AgentGuiState.Waiting;
-    public bool HasComposerInput => !string.IsNullOrWhiteSpace(InputText) || Attachments.Count > 0;
+    public bool HasComposerInput => !string.IsNullOrWhiteSpace(InputText) || Attachments.Count > 0 || Quotes.Count > 0;
     public bool CanSend => State is AgentGuiState.Ready or AgentGuiState.Waiting or AgentGuiState.Working
         && HasComposerInput;
     public bool CanSendNow => IsTurnActive && CanSend;
@@ -1626,6 +1660,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public bool HasTimeline => Timeline.Count > 0;
     public bool HasErrorBanner => !string.IsNullOrWhiteSpace(ErrorBanner);
     public bool HasAttachments => Attachments.Count > 0;
+    public bool HasQuotes => Quotes.Count > 0;
     public int QueuedCount => QueuedPrompts.Count;
     public bool HasQueuedPrompts => QueuedPrompts.Count > 0;
     public bool ShowResumeQueueButton => IsQueuePaused && HasQueuedPrompts && !IsTurnActive && State == AgentGuiState.Ready;
@@ -1869,6 +1904,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
         try
         {
+            if (!AgentLaunchPaths.TryValidateWorkingDirectory(_project, _item, out _, out var cwdError))
+            {
+                throw new InvalidOperationException(cwdError ?? "Workspace directory is unavailable.");
+            }
             var agentSettings = _settings.Current.Agents;
             var profile = agentSettings.ProfileOf(_definition.Id);
             IReadOnlyDictionary<string, string>? accountEnv = null;
@@ -1967,7 +2006,15 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 && _projects.WasRestored(_item.Id)
                 && !_settings.Current.Terminal.ResumeAgentsOnRestart;
             var requestedResumeId = skipRestoredResume ? null : (_item.AcpSessionId ?? _item.Launch?.SessionId);
-            mergedLaunchEnv = WithTranscriptConfigDir(mergedLaunchEnv, requestedResumeId, profile.Env, accountEnv, unsetEnv, defaultAccountEnv);
+            var effectiveForceUnsetEnv = defaultAccountEnv;
+            mergedLaunchEnv = WithTranscriptConfigDir(
+                mergedLaunchEnv,
+                requestedResumeId,
+                profile.Env,
+                accountEnv,
+                ref unsetEnv,
+                ref effectiveForceUnsetEnv,
+                resolvedProvider is not null);
             var plan = await _launchResolver.ResolveAsync(
                 _definition,
                 installation,
@@ -1982,7 +2029,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 initialModelId: effectiveInitialModel,
                 initialEffortId: _desiredEffortId,
                 extraArgs: resolvedExtraArgs,
-                forceUnsetEnvironment: defaultAccountEnv is null ? null : [defaultAccountEnv]).ConfigureAwait(false);
+                forceUnsetEnvironment: effectiveForceUnsetEnv is null ? null : [effectiveForceUnsetEnv]).ConfigureAwait(false);
 
             SetUi(() => StatusDetail = null);
 
@@ -2116,10 +2163,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             var desiredPermission = Composer.SelectedPermissionId ?? PermissionModes.Default;
 
             var appliedStart = false;
+            var needsLocalTranscriptHydration = false;
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
                 appliedStart = true;
+                AcpProtocolBadgeText = session.Initialized?.ProtocolVersion == 2 ? "ACP v2" : "ACP";
                 AuthMethods.Clear();
                 OnPropertyChanged(nameof(HasAuthMethods));
                 PersistAcpSessionId(started.SessionId);
@@ -2131,6 +2180,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     _acceptReplay = false;
                 }
                 FinishHistoryReplay();
+                needsLocalTranscriptHydration = !string.IsNullOrWhiteSpace(requestedResumeId)
+                    && (string.Equals(started.Kind, "load", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(started.Kind, "resume", StringComparison.OrdinalIgnoreCase))
+                    && Timeline.Count == 0
+                    && (string.Equals(AgentId, "codex", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(AgentId, "claude", StringComparison.OrdinalIgnoreCase));
                 _pluginAgents?.NotifySessionStarted(_item.Id, AgentId, AgentName, _item.DisplayTitle, WorkingDirectory);
                 Composer.UpdateFromSession(
                     session.Initialized,
@@ -2158,6 +2213,15 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 await CleanupFailedSessionAsync(session, createdHandler).ConfigureAwait(false);
                 return;
+            }
+            if (needsLocalTranscriptHydration)
+            {
+                await HydrateLocalTranscriptFallbackAsync(
+                    started.SessionId,
+                    plan.Environment,
+                    generation,
+                    attempt.Cancellation,
+                    ct).ConfigureAwait(false);
             }
             // Evidence is written once, atomically with the session it belongs to; a later profile edit does not
             // rewrite what the live child process was actually started with.
@@ -2433,9 +2497,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private (string Text, List<AcpPromptAttachment> Attachments, CollabTurnRef? CollabTurn, bool CollabExpectReply)? CaptureComposerPrompt()
     {
         var text = InputText.Trim();
-        if (text.Length == 0 && Attachments.Count == 0) return null;
+        if (text.Length == 0 && Attachments.Count == 0 && Quotes.Count == 0) return null;
 
         var attached = CurrentDraftAttachments();
+        var prompt = QuoteText.Compose(Quotes.Select(static q => q.Text), text);
         var draftCollab = _draftCollabTurn;
         var draftExpectReply = _draftCollabExpectReply;
         _draftCollabTurn = null;
@@ -2451,9 +2516,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         ClearDraftMentions();
         Attachments.Clear();
+        Quotes.Clear();
         IsCommandPopupOpen = false;
         IsFilePopupOpen = false;
         OnPropertyChanged(nameof(HasAttachments));
+        OnPropertyChanged(nameof(HasQuotes));
         NotifyComposerActionStateChanged();
 
         if (text.Length > 0 && (_promptHistory.Count == 0 || _promptHistory[^1] != text))
@@ -2461,7 +2528,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             _promptHistory.Add(text);
         }
         _historyCursor = -1;
-        return (text, attached, draftCollab, draftExpectReply);
+        return (prompt, attached, draftCollab, draftExpectReply);
     }
 
     [RelayCommand(CanExecute = nameof(CanExecuteComposerAction), AllowConcurrentExecutions = true)]
@@ -2595,7 +2662,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (idx < 0) return;
         QueuedPrompts.RemoveAt(idx);
 
-        var existingText = InputText.Trim();
+        var existingText = QuoteText.Compose(Quotes.Select(static q => q.Text), InputText.Trim());
         var existingAttachments = CurrentDraftAttachments();
         var existingDraftCollab = _draftCollabTurn;
         var existingDraftExpectReply = _draftCollabExpectReply;
@@ -2619,6 +2686,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
 
         Attachments.Clear();
+        Quotes.Clear();
+        OnPropertyChanged(nameof(HasQuotes));
         ClearDraftMentions();
         foreach (var att in item.Attachments)
         {
@@ -2900,7 +2969,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         OnStatsTurnStarted();
 
         var correlation = BuildCollabCorrelation(text, collabTurn, collabExpectReply);
-        var userTurn = new UserTurnItem(text, attached, ReusePrompt)
+        var userTurn = new UserTurnItem(text, attached, ReusePrompt, trustLocalAttachmentFiles: true)
         {
             CollabCorrelation = correlation,
         };
@@ -3304,52 +3373,277 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         OnPropertyChanged(nameof(ShowJumpToBottom));
     }
 
-    /// <summary>Persists an ACP session id in the owning store. Bot backing items live outside <see cref="IProjectService"/>.</summary>
     /// <summary>
-    /// A wrapper launcher (<c>profiles.claude.command = "rec"</c>) sets <c>CLAUDE_CONFIG_DIR</c> only for the CLI it
-    /// spawns, so the adapter replays <c>session/load</c> history from <c>~/.claude</c>, finds nothing and answers success
-    /// with an empty history. When the session's transcript is in another known configuration directory, hand the adapter
-    /// that directory (lowest priority: any explicit setting of the variable is kept).
+    /// Locates the configuration directory holding a resumed session's transcript when the default or active backend
+    /// directory does not contain it:
+    /// <list type="bullet">
+    /// <item>Claude: a wrapper launcher (<c>profiles.claude.command = "rec"</c>) sets <c>CLAUDE_CONFIG_DIR</c> only
+    /// for the CLI it spawns, so the adapter replays <c>session/load</c> history from <c>~/.claude</c>, finds nothing
+    /// and opens blank.</item>
+    /// <item>Codex: a session created under <c>~/.codex</c>, another account, or a provider home fails
+    /// <c>session/load</c> with <c>no rollout found</c> if the active default backend points <c>CODEX_HOME</c>
+    /// elsewhere.</item>
+    /// </list>
+    /// Explicit per-tab / profile environment overrides are always respected.
     /// </summary>
     private IReadOnlyDictionary<string, string>? WithTranscriptConfigDir(
         IReadOnlyDictionary<string, string>? launchEnv,
         string? resumeSessionId,
         IReadOnlyDictionary<string, string> profileEnv,
         IReadOnlyDictionary<string, string>? accountEnv,
-        IReadOnlyList<string>? unsetEnv,
-        string? defaultAccountEnv)
+        ref IReadOnlyList<string>? unsetEnv,
+        ref string? forceUnsetEnv,
+        bool isManagedProvider)
     {
-        const string variable = "CLAUDE_CONFIG_DIR";
-        if (!string.Equals(AgentId, "claude", StringComparison.OrdinalIgnoreCase)
-            || string.IsNullOrWhiteSpace(resumeSessionId)
-            || defaultAccountEnv is not null)
+        if (string.IsNullOrWhiteSpace(resumeSessionId) || forceUnsetEnv is not null)
         {
             return launchEnv;
         }
 
-        bool Has(IReadOnlyDictionary<string, string>? env) => env is not null && env.Keys.Any(k => string.Equals(k, variable, StringComparison.Ordinal));
-        if (Has(launchEnv) || Has(profileEnv) || Has(accountEnv) || (unsetEnv?.Contains(variable, StringComparer.Ordinal) ?? false))
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        bool HasExplicitBackendPin() =>
+            !string.IsNullOrWhiteSpace(_item.Launch?.AccountId)
+            || !string.IsNullOrWhiteSpace(_item.Launch?.BackendRef);
+
+        if (string.Equals(AgentId, "claude", StringComparison.OrdinalIgnoreCase))
         {
-            return launchEnv;
+            const string variable = "CLAUDE_CONFIG_DIR";
+            bool Has(IReadOnlyDictionary<string, string>? env) => env is not null && env.Keys.Any(k => comparer.Equals(k, variable));
+            string? Get(IReadOnlyDictionary<string, string>? env) =>
+                env?.FirstOrDefault(kv => comparer.Equals(kv.Key, variable)).Value;
+
+            if (Has(launchEnv) || Has(profileEnv) || HasExplicitBackendPin())
+            {
+                return launchEnv;
+            }
+
+            try
+            {
+                var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                var currentConfigDir = Get(accountEnv) ?? Environment.GetEnvironmentVariable(variable);
+                var found = ClaudeSessionLocator.FindOtherDirectory(
+                    home,
+                    currentConfigDir,
+                    WorkingDirectory,
+                    resumeSessionId,
+                    _appPaths?.DataDirectory);
+                if (found is null) return launchEnv;
+
+                var defaultClaudeDir = Path.Combine(home, ".claude");
+                var sameAsDefault = string.Equals(
+                    Path.TrimEndingDirectorySeparator(Path.GetFullPath(found)),
+                    Path.TrimEndingDirectorySeparator(Path.GetFullPath(defaultClaudeDir)),
+                    OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+
+                if (isManagedProvider)
+                {
+                    unsetEnv = null;
+                }
+
+                // Claude reads ~/.claude.json only while CLAUDE_CONFIG_DIR is unset: when redirecting back to ~/.claude
+                // from an active account or provider overlay, force-unset CLAUDE_CONFIG_DIR instead of setting it.
+                if (sameAsDefault)
+                {
+                    forceUnsetEnv = variable;
+                    return launchEnv;
+                }
+
+                var combined = launchEnv is null
+                    ? new Dictionary<string, string>(StringComparer.Ordinal)
+                    : new Dictionary<string, string>(launchEnv, StringComparer.Ordinal);
+                combined[variable] = found;
+                return combined;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return launchEnv;
+            }
         }
 
+        if (string.Equals(AgentId, "codex", StringComparison.OrdinalIgnoreCase))
+        {
+            const string variable = "CODEX_HOME";
+            bool Has(IReadOnlyDictionary<string, string>? env) => env is not null && env.Keys.Any(k => comparer.Equals(k, variable));
+            string? Get(IReadOnlyDictionary<string, string>? env) =>
+                env?.FirstOrDefault(kv => comparer.Equals(kv.Key, variable)).Value;
+
+            // Respect explicit per-tab / profile CODEX_HOME or explicit per-tab account/provider selection.
+            if (Has(launchEnv) || Has(profileEnv) || HasExplicitBackendPin())
+            {
+                return launchEnv;
+            }
+
+            try
+            {
+                var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                var currentCodexHome = Get(accountEnv) ?? Environment.GetEnvironmentVariable(variable);
+                var found = CodexSessionLocator.FindOtherDirectory(home, _appPaths?.DataDirectory, currentCodexHome, resumeSessionId);
+                if (found is null) return launchEnv;
+
+                var combined = launchEnv is null
+                    ? new Dictionary<string, string>(StringComparer.Ordinal)
+                    : new Dictionary<string, string>(launchEnv, StringComparer.Ordinal);
+                combined[variable] = found;
+                // When redirecting away from a managed provider overlay home back to the session's own CODEX_HOME,
+                // keep native OPENAI_* credentials intact instead of stripping them.
+                if (isManagedProvider)
+                {
+                    unsetEnv = null;
+                }
+                return combined;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return launchEnv;
+            }
+        }
+
+        return launchEnv;
+    }
+
+    /// <summary>
+    /// Fallback when an ACP adapter loads or resumes an existing Codex or Claude session without replaying prior turns
+    /// (for example, via <c>session/resume</c> or an empty replay): reads the local transcript off the UI thread and
+    /// populates the timeline so the tab never opens blank.
+    /// </summary>
+    private async Task HydrateLocalTranscriptFallbackAsync(
+        string sessionId,
+        IReadOnlyDictionary<string, string> environment,
+        long generation,
+        CancellationTokenSource attemptCancellation,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId)) return;
+        IReadOnlyList<SessionTurn>? turns;
         try
         {
-            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            var found = ClaudeSessionLocator.FindOtherDirectory(home, Environment.GetEnvironmentVariable(variable), WorkingDirectory, resumeSessionId);
-            if (found is null) return launchEnv;
+            turns = await Task.Run(() =>
+            {
+                var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
-            var combined = launchEnv is null
-                ? new Dictionary<string, string>(StringComparer.Ordinal)
-                : new Dictionary<string, string>(launchEnv, StringComparer.Ordinal);
-            combined[variable] = found;
-            return combined;
+                if (string.Equals(AgentId, "codex", StringComparison.OrdinalIgnoreCase))
+                {
+                    var codexHome = environment.FirstOrDefault(kv => comparer.Equals(kv.Key, "CODEX_HOME")).Value;
+                    if (string.IsNullOrWhiteSpace(codexHome))
+                    {
+                        codexHome = Path.Combine(home, ".codex");
+                    }
+                    var rolloutPath = CodexSessionLocator.FindRolloutFile(codexHome, sessionId);
+                    if (rolloutPath is null)
+                    {
+                        var other = CodexSessionLocator.FindOtherDirectory(home, _appPaths?.DataDirectory, codexHome, sessionId);
+                        if (other is not null)
+                        {
+                            rolloutPath = CodexSessionLocator.FindRolloutFile(other, sessionId);
+                        }
+                    }
+                    return rolloutPath is null ? null : CodexSessionSource.ReadTurnsFromFile(rolloutPath, ct);
+                }
+
+                if (string.Equals(AgentId, "claude", StringComparison.OrdinalIgnoreCase))
+                {
+                    var configDir = environment.FirstOrDefault(kv => comparer.Equals(kv.Key, "CLAUDE_CONFIG_DIR")).Value;
+                    var effectiveDir = string.IsNullOrWhiteSpace(configDir) ? Path.Combine(home, ".claude") : configDir;
+                    var transcriptPath = ClaudeSessionLocator.FindTranscriptFile(effectiveDir, WorkingDirectory, sessionId);
+                    if (transcriptPath is null)
+                    {
+                        var other = ClaudeSessionLocator.FindOtherDirectory(home, configDir, WorkingDirectory, sessionId, _appPaths?.DataDirectory);
+                        if (other is not null)
+                        {
+                            transcriptPath = ClaudeSessionLocator.FindTranscriptFile(other, WorkingDirectory, sessionId);
+                        }
+                    }
+                    return transcriptPath is null ? null : ClaudeSessionSource.ReadTurnsFromFile(transcriptPath, ct);
+                }
+
+                return null;
+            }, ct).ConfigureAwait(false);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return launchEnv;
+            return;
         }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return;
+        }
+
+        if (turns is null || turns.Count == 0) return;
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            if (!IsCurrentConnect(generation, attemptCancellation) || Timeline.Count > 0) return;
+
+            var built = new List<AgentTimelineItem>();
+            AssistantTurnItem? currentAssistant = null;
+            var toolSeq = 0;
+
+            AssistantTurnItem EnsureAssistant()
+            {
+                if (currentAssistant is not null) return currentAssistant;
+                currentAssistant = CreateAssistantTurnItem(isReplay: true);
+                built.Add(currentAssistant);
+                return currentAssistant;
+            }
+
+            foreach (var turn in turns)
+            {
+                switch (turn.Role)
+                {
+                    case SessionTurnRole.User:
+                        currentAssistant?.Complete(showDuration: false);
+                        currentAssistant = null;
+                        if (!string.IsNullOrWhiteSpace(turn.Text))
+                        {
+                            built.Add(new UserTurnItem(turn.Text, null, ReusePrompt));
+                        }
+                        break;
+
+                    case SessionTurnRole.Assistant:
+                        if (!string.IsNullOrWhiteSpace(turn.Text))
+                        {
+                            EnsureAssistant().AppendMessage(turn.Text, null);
+                        }
+                        break;
+
+                    case SessionTurnRole.Tool:
+                        EnsureAssistant().UpsertToolCall(new AcpToolCallUpdate
+                        {
+                            ToolCallId = $"codex-rollout-tool-{++toolSeq}",
+                            Name = turn.ToolName ?? "tool",
+                            Title = string.IsNullOrWhiteSpace(turn.Text) ? (turn.ToolName ?? "tool") : turn.Text,
+                            Status = "completed",
+                            TextOutputs = string.IsNullOrEmpty(turn.Output) ? [] : [turn.Output],
+                        });
+                        break;
+                }
+            }
+
+            currentAssistant?.Complete(showDuration: false);
+            if (built.Count == 0) return;
+
+            Timeline.AddRange(built);
+            if (_promptHistory.Count == 0)
+            {
+                foreach (var user in built.OfType<UserTurnItem>())
+                {
+                    if (!user.IsCollabMessage && !string.IsNullOrWhiteSpace(user.PromptText))
+                    {
+                        _promptHistory.Add(user.PromptText.Trim());
+                    }
+                }
+            }
+            _titledFromPrompt = true;
+            IsPinnedToBottom = true;
+            OnPropertyChanged(nameof(ShowEmptyState));
+            OnPropertyChanged(nameof(HasTimeline));
+            OnPropertyChanged(nameof(ShowJumpToBottom));
+            ScrollToBottomRequested?.Invoke(this, true);
+        });
     }
+
+    /// <summary>Persists an ACP session id in the owning store. Bot backing items live outside <see cref="IProjectService"/>.</summary>
 
     private void PersistAcpSessionId(string? sessionId)
     {
@@ -4532,6 +4826,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             ReleaseActiveCredentialLeases(onlyGeneration: sessionGeneration);
         }
 
+        if (evt is AcpReplayResetEvent)
+        {
+            ClearReplayBuffer();
+            return;
+        }
+
         // Buffer session/load history replay off the UI thread so reopening a long conversation
         // builds the timeline in a single batch instead of posting hundreds of UI mutations.
         if (evt.IsReplay)
@@ -4574,6 +4874,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             if (_eventQueue.Count > 0 && _eventQueue[^1] is { Kind: QueuedUiEventKind.TextDelta } last
                 && last.TurnEpoch == turnEpoch
                 && last.Channel == delta.Channel
+                && string.Equals(last.SessionId ?? "", delta.SessionId ?? "", StringComparison.Ordinal)
                 && (string.IsNullOrEmpty(last.MessageId)
                     || string.IsNullOrEmpty(delta.MessageId)
                     || string.Equals(last.MessageId, delta.MessageId, StringComparison.Ordinal)))
@@ -4592,6 +4893,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     TurnEpoch = turnEpoch,
                     Channel = delta.Channel,
                     MessageId = delta.MessageId,
+                    SessionId = delta.SessionId,
                     TextBuffer = new StringBuilder(delta.Text),
                 });
             }
@@ -4701,6 +5003,21 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     if (_uiActiveTurnEpoch > 0 && item.TurnEpoch != _uiActiveTurnEpoch) continue;
                 }
 
+                // Non-tool output streaming on a subagent's child session (OpenCode) is not the parent's
+                // own output: rendering it in the parent timeline misattributes the subagent's work.
+                // Tool calls survive — HandleToolCallUpdate routes them into the subagent's step list.
+                // Checked here on the UI thread so the FIFO order guarantees any child-session binding
+                // produced by earlier frames is already in place.
+                if (item.Kind is QueuedUiEventKind.TextDelta or QueuedUiEventKind.RuntimeEvent
+                    && item.RuntimeEvent is not AcpToolCallEvent)
+                {
+                    var itemSessionId = item.Kind == QueuedUiEventKind.TextDelta ? item.SessionId : item.RuntimeEvent?.SessionId;
+                    if (!string.IsNullOrEmpty(itemSessionId) && _subagentsByChildSession.ContainsKey(itemSessionId))
+                    {
+                        continue;
+                    }
+                }
+
                 switch (item.Kind)
                 {
                     case QueuedUiEventKind.TextDelta:
@@ -4776,7 +5093,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 return true;
 
             case AcpToolCallEvent tc:
-                HandleToolCallUpdate(tc.Update);
+                HandleToolCallUpdate(tc.Update, tc.SessionId);
                 _pluginAgents?.NotifyToolCalled(_item.Id, AgentId, tc.Update.Title ?? tc.Update.Kind ?? "tool", tc.Update.Kind, tc.Update.Status);
                 return true;
 
@@ -4928,7 +5245,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             if (currentUser is null) return;
             if (userBuf is not null)
             {
+                // The text of a message can arrive in several chunks around its pictures; the rebuilt turn keeps the pictures.
+                var pictures = currentUser.Attachments;
                 currentUser = new UserTurnItem(userBuf.ToString(), null, ReusePrompt) { MessageId = currentUser.MessageId };
+                foreach (var picture in pictures) currentUser.Attachments.Add(picture);
                 userBuf = null;
             }
             built.Add(currentUser);
@@ -4968,13 +5288,20 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     currentAssistant?.Complete(showDuration: false);
                     currentAssistant = null;
+                    if (currentUser is not null
+                        && !string.IsNullOrEmpty(userImg.MessageId) && userImg.MessageId != currentUser.MessageId)
+                    {
+                        CommitUser();
+                    }
                     currentUser ??= new UserTurnItem("", null, ReusePrompt) { MessageId = userImg.MessageId };
-                    currentUser.Attachments.Add(new AttachmentChipViewModel(new AcpPromptAttachment
+                    // Replayed pictures come from the agent: their path or URI is only a label, never opened (trustLocalFile stays false).
+                    currentUser.Attachments.Add(AttachmentChipViewModel.ForSentMessage(new AcpPromptAttachment
                     {
                         Kind = "image",
                         Path = userImg.Image.FilePath ?? userImg.Image.Uri ?? "",
                         DisplayName = userImg.Image.AltText ?? "image",
                         MimeType = userImg.Image.MimeType,
+                        Base64Data = userImg.Image.Base64Data,
                     }));
                     break;
                 }
@@ -5068,9 +5395,56 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         return turn;
     }
 
-    private void HandleToolCallUpdate(AcpToolCallUpdate update)
+    private bool IsChildSession(string sessionId)
+    {
+        var root = _session?.SessionId ?? _item.AcpSessionId;
+        return !string.IsNullOrWhiteSpace(root) && !string.Equals(sessionId, root, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The subagent a child session belongs to. OpenCode only names the child session in the task tool's
+    /// completion metadata — far too late for live steps — so while exactly one running subagent still
+    /// lacks a binding, an unknown child session is attributed to it. With several spawns racing the
+    /// events stay in the parent timeline rather than being attributed to the wrong subagent.
+    /// </summary>
+    private SubagentRunViewModel? ResolveChildSessionSubagent(string sessionId)
+    {
+        if (_subagentsByChildSession.TryGetValue(sessionId, out var bound))
+        {
+            return bound; // late events may trickle in after completion; they still belong to this subagent
+        }
+        SubagentRunViewModel? candidate = null;
+        foreach (var sub in Subagents)
+        {
+            if (!sub.IsRunning || _subagentsByChildSession.Values.Contains(sub)) continue;
+            if (candidate is not null) return null; // several unbound spawns racing: cannot tell them apart
+            candidate = sub;
+        }
+        if (candidate is not null)
+        {
+            _subagentsByChildSession[sessionId] = candidate;
+        }
+        return candidate;
+    }
+
+    private void HandleToolCallUpdate(AcpToolCallUpdate update, string? eventSessionId = null)
     {
         var now = DateTimeOffset.Now;
+
+        // Tool calls reported on a subagent's own child session (OpenCode) belong to that subagent's
+        // step list, not the parent timeline: the parent never executed them.
+        if (!string.IsNullOrWhiteSpace(eventSessionId) && IsChildSession(eventSessionId))
+        {
+            var host = ResolveChildSessionSubagent(eventSessionId!);
+            if (host is not null)
+            {
+                host.UpsertStep(update);
+                RecordToolCallFileImpacts(update, host.DisplayTitle, AgentId, refreshImmediately: true);
+                SyncSidebarSubagents();
+                NotifyOrchestrationProperties();
+                return;
+            }
+        }
 
         // Hydrate client-hosted ACP terminal snapshots for tool calls referencing type="terminal" blocks.
         if (update.TerminalIds.Count > 0 && _session is not null)
@@ -5094,7 +5468,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
         // 1. SubAgent launch / update (Claude Code Agent / Task tool, Antigravity invoke_subagent)
         OnStatsToolCallUpdate(update);
-        if (update.IsSubagentLaunch)
+        // Follow-up frames often lose every classifying trait (OpenCode replaces the title with the
+        // task description and drops rawInput on completion), so once a tool call id is tracked as a
+        // subagent, keep routing its updates to the card no matter how the frame classifies.
+        var isTrackedSubagent = !string.IsNullOrWhiteSpace(update.ToolCallId) && _subagentsById.ContainsKey(update.ToolCallId);
+        if (update.IsSubagentLaunch || isTrackedSubagent)
         {
             var id = string.IsNullOrWhiteSpace(update.ToolCallId) ? $"sub-{Subagents.Count + 1}" : update.ToolCallId;
             if (!_subagentsById.TryGetValue(id, out var sub))
@@ -5114,6 +5492,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 }
             }
             sub.ApplyLaunchUpdate(update, now);
+            if (!string.IsNullOrWhiteSpace(update.SubagentChildSessionId))
+            {
+                _subagentsByChildSession[update.SubagentChildSessionId!] = sub;
+            }
             if (sub.RunsAsynchronously)
             {
                 EnsureAgyTranscriptMonitor();
@@ -5439,6 +5821,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         WorkflowTasks.Clear();
         Subagents.Clear();
         _subagentsById.Clear();
+        _subagentsByChildSession.Clear();
         _agySubagentsByConvId.Clear();
         _agyUnmatchedSpawns.Clear();
         _agyBufferedMessages.Clear();
@@ -6953,18 +7336,28 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public Task ForkSessionAsync() => ForkIntoNewTabAsync(draftText: null);
 
     /// <summary>
-    /// Quote reply: puts the selected text into the composer as a <c>&gt;</c> quote at the caret and leaves the caret
-    /// under it, ready for the follow-up.
+    /// Quote reply: stages the selected text as a card above the composer (the same text is not staged twice) and
+    /// focuses the composer for the follow-up. The quote goes out as a <c>&gt;</c> block ahead of the prompt.
     /// </summary>
     [RelayCommand]
     public void QuoteSelection(string? selection)
     {
-        var quote = QuoteText.Format(selection);
-        if (quote.Length == 0) return;
-        var inserted = QuoteText.Insert(InputText, ComposerCaretIndex, quote);
-        InputText = inserted.Text;
-        ComposerCaretIndex = inserted.Caret;
+        var text = selection?.Replace("\r\n", "\n").Trim('\r', '\n');
+        if (string.IsNullOrWhiteSpace(text)) return;
+        if (!Quotes.Any(q => q.Text == text))
+        {
+            Quotes.Add(new ComposerQuoteViewModel(text, RemoveQuote));
+            OnPropertyChanged(nameof(HasQuotes));
+            NotifyComposerActionStateChanged();
+        }
         FocusComposerRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void RemoveQuote(ComposerQuoteViewModel quote)
+    {
+        if (!Quotes.Remove(quote)) return;
+        OnPropertyChanged(nameof(HasQuotes));
+        NotifyComposerActionStateChanged();
     }
 
     /// <summary>
@@ -7792,6 +8185,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         if (_disposed) return;
         FinalizeSessionStats();
+        _projects.Changed -= OnProjectsChanged;
         _budgetGuard?.Tripped -= OnBudgetTripped;
         if (_telemetry is not null)
         {

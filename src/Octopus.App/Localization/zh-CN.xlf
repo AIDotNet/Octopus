@@ -1236,6 +1236,7 @@
     <unit id="DeviceManageRemoteHosts"><segment><source>Remote hosts</source><target state="translated">远程主机</target></segment></unit>
     <unit id="DeviceManageSshHosts"><segment><source>SSH hosts</source><target state="translated">SSH 主机</target></segment></unit>
     <unit id="DeviceSwitchHeader"><segment><source>Switch device</source><target state="translated">切换设备</target></segment></unit>
+    <unit id="DeviceOrphanedSubtitle"><segment><source>Unpaired · click trash to clean up</source><target state="translated">未配对 · 可移除清理</target></segment></unit>
     <unit id="AgentGuiActivityTrayTitleMixed"><segment><source>Active Runs</source><target state="translated">运行中的任务与智能体</target></segment></unit>
     <unit id="AgentGuiActivityTrayTitleSubagents"><segment><source>SubAgents</source><target state="translated">子智能体</target></segment></unit>
     <unit id="AgentGuiActivityTrayTitleShells"><segment><source>Background Terminals</source><target state="translated">后台终端</target></segment></unit>
@@ -2037,5 +2038,25 @@
     <unit id="OnboardingSkip"><segment><source>Skip setup</source><target state="translated">跳过设置</target></segment></unit>
     <unit id="OnboardingOpen"><segment><source>Setup guide</source><target state="translated">设置向导</target></segment></unit>
     <unit id="OnboardingOpenHint"><segment><source>Not sure where to start? Open the setup guide</source><target state="translated">不知道从哪里开始？打开设置向导</target></segment></unit>
+    <unit id="RelocateProject"><segment><source>Relocate folder…</source><target state="translated">重新定位文件夹…</target></segment></unit>
+    <unit id="RelocateProjectTitle"><segment><source>Relocate "{0}"</source><target state="translated">重新定位“{0}”</target></segment></unit>
+    <unit id="RelocateProjectDescription"><segment><source>Point this project to its new folder on disk. Its sessions, icon, group, agent settings, and workspaces are kept.</source><target state="translated">将此项目重新指向磁盘上的新文件夹。原有会话、图标、分组、Agent 配置与工作区记录都会保留。</target></segment></unit>
+    <unit id="RelocateProjectCurrentFolder"><segment><source>Current folder</source><target state="translated">当前路径</target></segment></unit>
+    <unit id="RelocateProjectNewFolder"><segment><source>New folder</source><target state="translated">新文件夹路径</target></segment></unit>
+    <unit id="RelocateProjectConfirm"><segment><source>Relocate</source><target state="translated">重新定位</target></segment></unit>
+    <unit id="RelocateProjectErrorInvalidPath"><segment><source>Enter a valid absolute folder path.</source><target state="translated">请输入有效的绝对文件夹路径。</target></segment></unit>
+    <unit id="RelocateProjectErrorNotDirectory"><segment><source>That path is a file, not a folder.</source><target state="translated">该路径是一个文件，不是文件夹。</target></segment></unit>
+    <unit id="RelocateProjectErrorDuplicate"><segment><source>That folder is already used by "{0}".</source><target state="translated">该文件夹已被项目“{0}”占用。</target></segment></unit>
+    <unit id="RelocateProjectErrorUnsupported"><segment><source>Only local projects can be relocated.</source><target state="translated">仅支持重新定位本地项目。</target></segment></unit>
+    <unit id="ProjectFolderMissingTitle"><segment><source>Project folder not found</source><target state="translated">项目文件夹不存在</target></segment></unit>
+    <unit id="ProjectFolderMissingHint"><segment><source>This folder may have been moved or renamed. Relocate it to keep your sessions and settings.</source><target state="translated">原文件夹可能已被移动或重命名，重新定位即可保留原有会话与配置。</target></segment></unit>
+    <unit id="ProjectFolderMissingAction"><segment><source>Relocate…</source><target state="translated">重新定位…</target></segment></unit>
+    <unit id="WorkspacePathMissingBadge"><segment><source>Missing</source><target state="translated">路径失效</target></segment></unit>
+    <unit id="WorkspacePathMissingTip"><segment><source>This workspace folder no longer exists on disk. Its record is preserved until you remove it.</source><target state="translated">此工作区目录在磁盘上已不存在（记录已保留，未自动删除）。</target></segment></unit>
+    <unit id="WorkspaceGitLinkBrokenBadge"><segment><source>Broken link</source><target state="translated">链接失效</target></segment></unit>
+    <unit id="WorkspaceGitLinkBrokenTip"><segment><source>This git worktree's .git link is broken (for example after moving the repository). Relocate the project again or run git worktree repair.</source><target state="translated">此 Git 工作区的 .git 链接已损坏（例如主仓库移动后）。请重新定位项目或运行 git worktree repair 修复。</target></segment></unit>
+    <unit id="RelocateWorktreeWarningTitle"><segment><source>Some branch workspaces need attention</source><target state="translated">部分分支工作区需要处理</target></segment></unit>
+    <unit id="RelocateWorktreeWarningBody"><segment><source>The project was relocated, but one or more linked git worktrees could not be repaired or are missing on disk:{0}</source><target state="translated">项目已重新定位，但以下分支工作区未能自动修复或在磁盘上已不存在：{0}</target></segment></unit>
+    <unit id="RelocateWorktreeWarningClose"><segment><source>OK</source><target state="translated">知道了</target></segment></unit>
   </file>
 </xliff>
