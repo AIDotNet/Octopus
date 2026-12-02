@@ -159,6 +159,15 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
                 return Task.FromResult(PluginReply.Of(Layout!.ToPluginJson()));
             });
         });
+        router.Request("layout.setPrimarySidebarExpanded", (call, _) =>
+        {
+            var expanded = call.Bool("expanded", true);
+            return OnUi(() =>
+            {
+                Layout?.SetPrimarySidebarExpanded(expanded);
+                return Task.FromResult(PluginReply.Of(Layout?.ToPluginJson() ?? new JsonObject()));
+            });
+        });
 
         // live session telemetry & session control (TPS, cache hit rate, list, prompt, cancel)
         router.Sync("sessions.activeTelemetry", _ => Telemetry?.Active?.ToJson().ToJsonString() ?? "null");

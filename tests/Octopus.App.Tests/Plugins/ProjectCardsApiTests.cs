@@ -7,6 +7,7 @@ using Octopus.App.Activity;
 using Octopus.App.Composition;
 using Octopus.App.Plugins.Rendering;
 using Octopus.App.Services;
+using Octopus.App.Shell;
 using Octopus.Core.Projects;
 using Octopus.Plugins.Runtime;
 using TKCode.Arc.Icons.Lucide;
@@ -63,5 +64,28 @@ public sealed class ProjectCardsApiTests
         Assert.Contains(root.GetLogicalDescendants().OfType<LucideIcon>(), i => i.Kind == LucideIconKind.Folder && i.IsVisible);
         Assert.Contains(root.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "2");
         window.Close();
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Primary_sidebar_toggle_switches_between_the_icon_rail_and_the_detail_panel()
+    {
+        var layout = AppHost.Get<WorkbenchLayoutService>();
+        var shell = AppHost.Get<ShellViewModel>();
+        layout.SetSidebarMode("plugin:feeyo.project-cards.sidebar");
+
+        layout.SetPrimarySidebarExpanded(true);
+        Assert.True(layout.ShowPrimarySidebar);
+        Assert.False(layout.ShowActivityBar);
+        Assert.True(shell.ShowPrimarySidebar);
+        Assert.False(shell.ShowActivityBar);
+        var expandedWidth = shell.LeftColumnWidth.Value;
+
+        layout.SetPrimarySidebarExpanded(false);
+        Assert.False(layout.ShowPrimarySidebar);
+        Assert.True(layout.ShowActivityBar);
+        Assert.False(shell.ShowPrimarySidebar);
+        Assert.True(shell.ShowActivityBar);
+        Assert.True(shell.LeftColumnWidth.Value < expandedWidth);
+        Assert.Equal(shell.EffectiveRailWidth, shell.LeftColumnWidth.Value);
     }
 }

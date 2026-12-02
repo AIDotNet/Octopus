@@ -739,6 +739,7 @@ export const layout = Object.freeze({
   get current() { return sync('layout.current') ?? undefined; },
   onDidChange: onHost('layout.changed'),
   applyPreset: presetId => request('layout.applyPreset', { presetId }),
+  setPrimarySidebarExpanded: expanded => request('layout.setPrimarySidebarExpanded', { expanded: !!expanded }),
 });
 
 function serializeDraftAttachment(att) {
