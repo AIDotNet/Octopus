@@ -230,6 +230,12 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     /// <summary>Visual rail direction of the most recent project switch (<c>+1</c> down, <c>-1</c> up, <c>0</c> neutral).</summary>
     public int LastProjectSwitchDirection { get; private set; }
     [ObservableProperty] public partial string ProjectName { get; set; } = "";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ProjectNameTooltip))]
+    public partial bool CanRenameProject { get; private set; }
+    public string ProjectNameTooltip => CanRenameProject
+        ? AppLangResources.Get(AppLangResourceKind.RenameProject)
+        : Plugins.PluginText.Get("由远程主机管理（请在主机端重命名）", "Managed on the remote host (rename on the host computer)");
     [ObservableProperty] public partial string ProjectPath { get; private set; } = "";
     /// <summary>True when the current local project's root folder no longer exists on disk.</summary>
     [ObservableProperty] public partial bool IsProjectPathMissing { get; private set; }
@@ -329,7 +335,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             return false;
         }
         var target = _projects.Projects.FirstOrDefault(p => p.Id == projectId);
-        if (target is null || string.Equals(target.Name, normalized, StringComparison.Ordinal))
+        if (target is null || ProjectLocation.IsOnRemoteHost(target) || string.Equals(target.Name, normalized, StringComparison.Ordinal))
         {
             return false;
         }
@@ -343,7 +349,14 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             ? ""
             : string.Join(' ', value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
-    public void Receive(RenameProjectRequested message) => RenameRequested?.Invoke(this, EventArgs.Empty);
+    public void Receive(RenameProjectRequested message)
+    {
+        if (!CanRenameProject)
+        {
+            return;
+        }
+        RenameRequested?.Invoke(this, EventArgs.Empty);
+    }
 
     /// <summary>Closing the right-panel subagent view folds every expanded sidebar subagent list back to its pill.</summary>
     public void Receive(SubagentPanelClosed message)
@@ -511,6 +524,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         }
         HasProject = project is not null;
         ProjectId = project?.Id;
+        CanRenameProject = project is not null && !ProjectLocation.IsOnRemoteHost(project);
         _updatingName = true;
         ProjectName = project?.Name ?? "";
         _updatingName = false;

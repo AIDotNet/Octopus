@@ -149,6 +149,13 @@ public sealed class ProjectGroup
     /// automatically passes the group's other local project directories as additional working directories.
     /// </summary>
     public bool MergeWorkspaces { get; set; }
+    /// <summary>
+    /// The device id of another computer that runs Octopus, when this group is mirrored from that host.
+    /// Null for a local group.
+    /// </summary>
+    public string? RemoteHost { get; set; }
+    /// <summary>The id the group has on <see cref="RemoteHost"/>; null for a local group.</summary>
+    public string? RemoteId { get; set; }
 }
 
 /// <summary>The content of projects.json.</summary>

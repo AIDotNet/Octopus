@@ -81,7 +81,7 @@
                         Click="OnNameDisplayClick"
                         AutomationProperties.Name="{l:AppLangResource ProjectName}"
                         AutomationProperties.HeadingLevel="2"
-                        arc:Tooltip.Tip="{l:AppLangResource RenameProject}">
+                        arc:Tooltip.Tip="{Binding ProjectNameTooltip}">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
                         <TextBlock x:Name="NameDisplayText"
                                    VerticalAlignment="Center"
@@ -92,6 +92,7 @@
                                    TextTrimming="CharacterEllipsis" />
                         <lucide:LucideIcon x:Name="NameEditIcon" Grid.Column="1"
                                            Classes="project-name-pencil"
+                                           IsVisible="{Binding CanRenameProject}"
                                            Kind="Pencil" Size="12"
                                            Margin="0,0,2,0"
                                            VerticalAlignment="Center"

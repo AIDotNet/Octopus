@@ -415,7 +415,7 @@ public sealed class SetProjectGroupMessage
 
 public sealed class ProjectListMessage
 {
-    public List<ProjectMessage> Projects { get; set; } = [];
+    public List<ProjectMessage>? Projects { get; set; }
     /// <summary>Desktop project groups in rail order; null from older hosts that predate <see cref="RemoteMethods.CapabilityProjectGroups"/>.</summary>
     public List<ProjectGroupMessage>? Groups { get; set; }
 }

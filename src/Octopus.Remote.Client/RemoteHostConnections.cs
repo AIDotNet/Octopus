@@ -155,6 +155,15 @@ public class RemoteHostConnections : IDisposable
         lock (_gate) return _links.GetValueOrDefault(hostId)?.Client;
     }
 
+    /// <summary>Ids of hosts that currently have an active live connection.</summary>
+    public IReadOnlyList<string> ConnectedHostIds()
+    {
+        lock (_gate)
+        {
+            return [.. _links.Where(kv => kv.Value.Client is not null).Select(kv => kv.Key)];
+        }
+    }
+
     /// <summary>The agents the host offers, as of the last connection.</summary>
     public IReadOnlyList<AgentMessage> AgentsOf(string hostId)
     {
