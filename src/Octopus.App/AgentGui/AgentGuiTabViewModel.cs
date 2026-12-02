@@ -493,6 +493,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _backends = backends;
         _projectMemory = projectMemory;
         _appPaths = appPaths;
+        if (appPaths is not null) AttachmentPreviewFiles.UseCacheDirectory(appPaths.CacheDirectory);
         _telemetry = telemetry;
         _pluginMcp = pluginMcp;
         _pluginAgents = pluginAgents;
@@ -2807,7 +2808,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         OnStatsTurnStarted();
 
         var correlation = BuildCollabCorrelation(text, collabTurn, collabExpectReply);
-        var userTurn = new UserTurnItem(text, attached, ReusePrompt)
+        var userTurn = new UserTurnItem(text, attached, ReusePrompt, trustLocalAttachmentFiles: true)
         {
             CollabCorrelation = correlation,
         };
@@ -4810,7 +4811,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             if (currentUser is null) return;
             if (userBuf is not null)
             {
+                // The text of a message can arrive in several chunks around its pictures; the rebuilt turn keeps the pictures.
+                var pictures = currentUser.Attachments;
                 currentUser = new UserTurnItem(userBuf.ToString(), null, ReusePrompt) { MessageId = currentUser.MessageId };
+                foreach (var picture in pictures) currentUser.Attachments.Add(picture);
                 userBuf = null;
             }
             built.Add(currentUser);
@@ -4850,13 +4854,20 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     currentAssistant?.Complete(showDuration: false);
                     currentAssistant = null;
+                    if (currentUser is not null
+                        && !string.IsNullOrEmpty(userImg.MessageId) && userImg.MessageId != currentUser.MessageId)
+                    {
+                        CommitUser();
+                    }
                     currentUser ??= new UserTurnItem("", null, ReusePrompt) { MessageId = userImg.MessageId };
-                    currentUser.Attachments.Add(new AttachmentChipViewModel(new AcpPromptAttachment
+                    // Replayed pictures come from the agent: their path or URI is only a label, never opened (trustLocalFile stays false).
+                    currentUser.Attachments.Add(AttachmentChipViewModel.ForSentMessage(new AcpPromptAttachment
                     {
                         Kind = "image",
                         Path = userImg.Image.FilePath ?? userImg.Image.Uri ?? "",
                         DisplayName = userImg.Image.AltText ?? "image",
                         MimeType = userImg.Image.MimeType,
+                        Base64Data = userImg.Image.Base64Data,
                     }));
                     break;
                 }

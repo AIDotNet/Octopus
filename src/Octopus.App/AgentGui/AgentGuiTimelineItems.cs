@@ -34,7 +34,12 @@ public sealed partial class UserTurnItem : AgentTimelineItem
 {
     private readonly Action<string>? _onReuse;
 
-    public UserTurnItem(string text, IReadOnlyList<AcpPromptAttachment>? attachments = null, Action<string>? onReuse = null)
+    /// <param name="trustLocalAttachmentFiles">
+    /// True only for a prompt this user just composed on this machine, whose attached files they chose themselves; the
+    /// full-size preview of such a picture then reuses that file instead of storing another copy. Anything replayed from an
+    /// agent or a remote host must leave it false: its paths are text, never opened.
+    /// </param>
+    public UserTurnItem(string text, IReadOnlyList<AcpPromptAttachment>? attachments = null, Action<string>? onReuse = null, bool trustLocalAttachmentFiles = false)
     {
         Text = text;
         _onReuse = onReuse;
@@ -43,17 +48,8 @@ public sealed partial class UserTurnItem : AgentTimelineItem
         {
             foreach (var att in attachments)
             {
-                // Strip Base64 image payloads once sent: the timeline chip only displays icon + label.
-                var lightweight = string.IsNullOrEmpty(att.Base64Data)
-                    ? att
-                    : new AcpPromptAttachment
-                    {
-                        Kind = att.Kind,
-                        Path = att.Path,
-                        DisplayName = att.DisplayName,
-                        MimeType = att.MimeType,
-                    };
-                Attachments.Add(new AttachmentChipViewModel(lightweight));
+                // Base64 payloads are dropped once sent; the chip keeps a small thumbnail instead.
+                Attachments.Add(AttachmentChipViewModel.ForSentMessage(att, trustLocalAttachmentFiles));
             }
         }
     }
@@ -238,6 +234,7 @@ public sealed partial class UserTurnItem : AgentTimelineItem
                 if (string.IsNullOrWhiteSpace(name)) continue;
                 var ext = Path.GetExtension(name).ToLowerInvariant();
                 var kind = ext is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" ? "image" : "file";
+                // A name from the remote host is only a label: with no inline data the chip never opens it as a local path.
                 Attachments.Add(new AttachmentChipViewModel(new AcpPromptAttachment
                 {
                     Kind = kind,
@@ -249,73 +246,6 @@ public sealed partial class UserTurnItem : AgentTimelineItem
         }
     }
 
-}
-
-/// <summary>An attachment pill shown in the composer or inside a sent user turn.</summary>
-public sealed class AttachmentChipViewModel
-{
-    public AttachmentChipViewModel(AcpPromptAttachment attachment, Action<AttachmentChipViewModel>? onRemove = null)
-    {
-        Attachment = attachment;
-        if (onRemove is not null)
-        {
-            CanRemove = true;
-            RemoveChipCommand = new RelayCommand(() => onRemove(this));
-        }
-    }
-
-    public AcpPromptAttachment Attachment { get; }
-    public string Label
-    {
-        get
-        {
-            var raw = string.IsNullOrWhiteSpace(Attachment.DisplayName)
-                ? Attachment.Path
-                : Attachment.DisplayName;
-            if (string.IsNullOrWhiteSpace(raw)) return "";
-            if (Attachment.Kind is "file" or "folder" or "image" && Path.IsPathRooted(raw))
-            {
-                var trimmed = Path.TrimEndingDirectorySeparator(raw);
-                var name = Path.GetFileName(trimmed);
-                return string.IsNullOrEmpty(name) ? raw : name;
-            }
-            return raw;
-        }
-    }
-    public bool HasContext => !string.IsNullOrWhiteSpace(Attachment.TextContent);
-    public string? ContextBadge => !HasContext
-        ? null
-        : string.IsNullOrWhiteSpace(Attachment.ContextBadge) ? "ctx" : Attachment.ContextBadge.Trim();
-    public string? Tooltip
-    {
-        get
-        {
-            var parts = new List<string>();
-            if (!string.IsNullOrWhiteSpace(Attachment.Path)) parts.Add(Attachment.Path);
-            if (!string.IsNullOrWhiteSpace(Attachment.ContextSource)) parts.Add(Attachment.ContextSource.Trim());
-            if (!string.IsNullOrWhiteSpace(Attachment.TextContent))
-            {
-                var preview = Attachment.TextContent.Trim();
-                if (preview.Length > 400) preview = preview[..400] + "…";
-                parts.Add(preview);
-            }
-            return parts.Count == 0 ? null : string.Join("\n\n", parts);
-        }
-    }
-    public LucideIconKind Icon => Attachment.Kind switch
-    {
-        "image" => LucideIconKind.Image,
-        "folder" => LucideIconKind.Folder,
-        "session" => LucideIconKind.MessageSquare,
-        "agent" => LucideIconKind.Bot,
-        _ => LucideIconKind.FileText,
-    };
-    public bool IsCollabMention => Attachment.Kind is "session" or "agent";
-    public bool CanRemove { get; }
-    public IRelayCommand? RemoveChipCommand { get; }
-
-    public static AttachmentChipViewModel Removable(AcpPromptAttachment attachment, Action<AttachmentChipViewModel> onRemove) =>
-        new(attachment, onRemove);
 }
 
 /// <summary>A single unified-diff line inside an expanded edit tool detail view.</summary>
