@@ -407,6 +407,8 @@ internal sealed class HostConnection : IAsyncDisposable
 
     private void RegisterBotGroups(RemoteJsonContext json)
     {
+        _connection.Handle(RemoteMethods.BotGroupCandidates, json.Nothing, json.BotGroupCandidateListMessage,
+            async (_, ct) => new BotGroupCandidateListMessage { Members = [.. await _workspace.ListBotGroupCandidatesAsync(ct).ConfigureAwait(false)] });
         _connection.Handle(RemoteMethods.BotGroupList, json.Nothing, json.BotGroupListMessage,
             async (_, _) => new BotGroupListMessage { Groups = [.. await _workspace.ListBotGroupsAsync().ConfigureAwait(false)] });
         _connection.Handle(RemoteMethods.BotGroupCreate, json.CreateBotGroupMessage, json.BotGroupMessageDto,

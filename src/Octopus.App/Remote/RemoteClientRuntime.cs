@@ -15,6 +15,7 @@ public sealed class RemoteIdentityProvider(IAppPaths paths, ISecretStore secrets
     private DeviceIdentity? _identity;
 
     /// <summary>Where the paired devices and hosts are kept.</summary>
+    internal string? LoadedDeviceId => _identity?.Id;
     public string Folder => Path.Combine(paths.DataDirectory, "remote");
 
     public async Task<DeviceIdentity> GetAsync()
@@ -75,6 +76,9 @@ public sealed class RemoteIdentityProvider(IAppPaths paths, ISecretStore secrets
 /// </summary>
 public sealed class RemoteClientRuntime : RemoteHostConnections
 {
+    private readonly RemoteIdentityProvider _localIdentity;
+    internal string? LocalDeviceId => _localIdentity.LoadedDeviceId;
+
     public RemoteClientRuntime(
         RemoteIdentityProvider identity,
         ISettingsStore settings,
@@ -88,6 +92,7 @@ public sealed class RemoteClientRuntime : RemoteHostConnections
             RemoteHostRuntime.Hello,
             relay)
     {
+        _localIdentity = identity;
         if (providers is not null)
         {
             LlmProxy = new RemoteLlmProxyHandler(new LocalProviderTunnelResolver(providers, cowork));

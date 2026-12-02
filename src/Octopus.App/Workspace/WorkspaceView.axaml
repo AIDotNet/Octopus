@@ -28,7 +28,7 @@
                 </Panel>
             </Panel>
             <Panel Grid.Row="1" IsVisible="{Binding IsGroupRoomActive}">
-                <grp:BotGroupRoomView DataContext="{Binding GroupRoom}" />
+                <grp:BotGroupRoomView DataContext="{Binding ActiveGroupRoom}" />
             </Panel>
             <Panel Grid.Row="1" IsVisible="{Binding ShowNoProjectEmpty}">
                 <vm:NoProjectView DataContext="{Binding EmptyState}" />

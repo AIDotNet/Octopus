@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Templates;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -22,6 +23,206 @@ namespace Octopus.App.Tests;
 
 public sealed class SharedBotAggregationTests
 {
+    [AvaloniaFact]
+    public void Long_group_preview_keeps_member_avatar_and_group_name_inside_the_sidebar()
+    {
+        var host = new SharedBotHostViewModel("host", "Host") { IsConnected = true };
+        host.Bots.Add(new SharedBotRowViewModel("host", new BotMessage { Id = "bot", Name = "Member", Icon = "Rocket", Color = "#22c55e" }));
+        var selected = 0;
+        string? openedThread = null;
+        using var group = new SharedBotGroupRowViewModel(host, new BotGroupMessageDto
+        {
+            Id = "group",
+            Name = "Research team",
+            LatestText = string.Join(" ", Enumerable.Repeat("A long unbroken preview of the latest group conversation", 25)),
+            Members = [new BotGroupMemberDto { BotId = "bot", BotName = "Member" }],
+            Threads = [new BotGroupThreadDto { Id = "topic", Title = "A long topic name that must stay inside the sidebar width" }],
+        }, _ => selected++, (_, thread) => openedThread = thread, _ => Task.CompletedTask)
+        { IsExpanded = true, HostOnline = true };
+        host.Groups.Add(group);
+        host.ApplyGroupFilter();
+        var panel = new BotPanelView();
+        var view = new ItemsControl
+        {
+            ItemsSource = host.VisibleGroups,
+            ItemTemplate = (IDataTemplate)panel.Resources["BotSidebarGroupTemplate"]!,
+        };
+        var window = new Window { Width = 240, Height = 300, Content = view };
+        window.Show();
+        try
+        {
+            Frames.Pump();
+            var row = view.GetVisualDescendants().OfType<Button>().Single(b => ReferenceEquals(b.Command, group.SelectCommand));
+            var avatar = row.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "GroupAvatar");
+            var title = row.GetVisualDescendants().OfType<TextBlock>().Single(b => b.Name == "GroupName");
+            Assert.Equal("Research team", title.Text);
+            AssertContained(avatar, row);
+            AssertContained(title, row);
+            AssertContained(avatar, view);
+            AssertContained(title, view);
+            Click(window, row);
+            Assert.Equal(1, selected);
+            var thread = view.GetVisualDescendants().OfType<Button>()
+                .Single(b => b.DataContext is Octopus.App.Bots.Groups.BotGroupRoomRowViewModel room && room.ThreadId == "topic" && ReferenceEquals(b.Command, room.OpenCommand));
+            AssertContained(thread, view);
+            Click(window, thread);
+            Assert.Equal("topic", openedThread);
+        }
+        finally { window.Close(); }
+    }
+
+    [AvaloniaFact]
+    public async Task Real_group_rows_open_host_rooms_and_route_same_group_and_thread_ids_without_creating_local_groups()
+    {
+        var bots = AppHost.Get<IBotService>();
+        var local = bots.CreateBot(new NewBotRequest("Local bot", "claude", "#3b82d6", "blank", "Local instructions"));
+        var localChatIds = local.Chats.Select(c => c.Id).ToArray();
+        var localGroups = AppHost.Get<Octopus.App.Bots.Groups.IBotGroupService>();
+        var localGroupCount = localGroups.Groups.Count;
+        var shell = AppHost.Get<ShellViewModel>();
+        shell.IsRightPanelOpen = true;
+        var shared = AppHost.Get<SharedBotsViewModel>();
+        var runtime = AppHost.Get<RemoteClientRuntime>();
+        var identity = await AppHost.Get<RemoteIdentityProvider>().GetAsync();
+        await using var studio = new BotComputer("Studio", identity, supportsGroups: true);
+        await using var laptop = new BotComputer("Laptop", identity, supportsGroups: true);
+        await using var older = new BotComputer("Older", identity);
+        runtime.Dial = (address, ct) => address.Host switch
+        {
+            "192.0.2.1" => studio.Dial(),
+            "192.0.2.2" => laptop.Dial(),
+            "192.0.2.3" => older.Dial(),
+            _ => throw new InvalidOperationException("Unexpected connection: " + address),
+        };
+        var window = new MainWindow { Width = 1400, Height = 1000 };
+        window.Show();
+        try
+        {
+            runtime.Hosts.Add(studio.Identity.PublicKey, new DeviceDescription("Studio", DeviceKind.Desktop), ["ws://192.0.2.1:47600/"]);
+            runtime.Hosts.Add(laptop.Identity.PublicKey, new DeviceDescription("Laptop", DeviceKind.Desktop), ["ws://192.0.2.2:47600/"]);
+            runtime.Hosts.Add(older.Identity.PublicKey, new DeviceDescription("Older", DeviceKind.Desktop), ["ws://192.0.2.3:47600/"]);
+            await Complete(Task.WhenAll(runtime.ConnectAsync(studio.Identity.Id), runtime.ConnectAsync(laptop.Identity.Id), runtime.ConnectAsync(older.Identity.Id)));
+            await Until(() => shared.Hosts.Sum(h => h.Groups.Count) == 2 && shared.Bots.Count == 5, "True remote groups must load alongside individual Bots.");
+            Assert.Empty(shared.Hosts.Single(h => h.HostId == older.Identity.Id).Groups);
+            Assert.Equal(0, older.Workspace.GroupListCalls);
+            var nativePanel = window.GetVisualDescendants().OfType<BotPanelView>().Single();
+            var nativeGroups = nativePanel.GetVisualDescendants().OfType<ItemsControl>()
+                .Single(v => ReferenceEquals(v.ItemsSource, AppHost.Get<BotPanelViewModel>().SidebarGroups));
+            Assert.Same(nativePanel.Resources["BotSidebarGroupTemplate"], nativeGroups.ItemTemplate);
+            Assert.Equal(2, nativeGroups.ItemCount);
+            Assert.DoesNotContain(nativePanel.GetVisualDescendants().OfType<ItemsControl>(),
+                v => shared.Hosts.Any(h => ReferenceEquals(v.ItemsSource, h.VisibleGroups)));
+            var groupButtons = window.GetVisualDescendants().OfType<Button>()
+                .Where(b => b.DataContext is SharedBotGroupRowViewModel row && ReferenceEquals(b.Command, row.SelectCommand)).ToArray();
+            Assert.Equal(2, groupButtons.Length);
+            var studioButton = groupButtons.Single(b => ((SharedBotGroupRowViewModel)b.DataContext!).HostId == studio.Identity.Id);
+            studioButton.BringIntoView();
+            Click(window, studioButton);
+            await Until(() => shared.GroupRoom.Entries.Count == 1, "Clicking a group must read the real group room.");
+            Assert.Null(shared.SelectedBot);
+            Assert.True(shared.HasSelectedGroup);
+            Assert.True(shell.IsSharedBotMode);
+            Assert.Equal("Studio main room", Assert.Single(shared.GroupRoom.Entries).Text);
+            Assert.Equal("Studio Bot reply", Assert.Single(shared.GroupRoom.Entries[0].Turns).Body);
+            Assert.False(shared.Conversation.HasConversation);
+            var nativeRoom = Assert.IsType<Octopus.App.Bots.Groups.BotGroupRoomViewModel>(shared.NativeGroupRoom);
+            var nativeRight = Assert.IsType<Octopus.App.Bots.Groups.BotGroupRightPanelViewModel>(shared.NativeGroupRightPanel);
+            Assert.Equal("Studio main room", Assert.Single(nativeRoom.Messages).Text);
+            Assert.Equal(2, nativeRight.Members.Count);
+            Assert.All(nativeRoom.LiveMembers, member => Assert.True(member.IsIdle));
+            Assert.Single(window.GetVisualDescendants().OfType<Octopus.App.Bots.Groups.BotGroupRoomView>(),
+                v => ReferenceEquals(v.DataContext, nativeRoom) && v.IsEffectivelyVisible);
+            Assert.Single(window.GetVisualDescendants().OfType<Octopus.App.Bots.Groups.BotGroupRightPanelView>(),
+                v => ReferenceEquals(v.DataContext, nativeRight) && v.IsEffectivelyVisible);
+            Assert.Single(nativeRoom.Messages[0].Turns).InspectCommand.Execute(null);
+            Assert.True(nativeRight.IsInspectingMember);
+            Assert.True(nativeRight.HasNoInspectorSteps);
+            Assert.True(nativeRight.CanOpenFullInspectorSession);
+            nativeRight.OpenFullInspectorSessionCommand.Execute(null);
+            Assert.Equal(BotComputer.HiddenChatId, shared.SelectedChat?.Id);
+            Assert.Contains(shared.SelectedBot!.Chats, c => c.Id == BotComputer.HiddenChatId);
+            await Until(() => shared.Conversation.IsConnected, "The full inspector must open a host member session absent from the ordinary chat list.");
+            Assert.Equal("Studio history", Assert.Single(shared.Conversation.Entries).Body);
+
+            var laptopRow = shared.Hosts.Single(h => h.HostId == laptop.Identity.Id).Groups.Single();
+            laptopRow.SelectCommand.Execute(null);
+            await Until(() => shared.GroupRoom.Entries.FirstOrDefault()?.Text == "Laptop main room", "The same group ID on another host must select that host's room.");
+            var laptopHost = shared.Hosts.Single(h => h.HostId == laptop.Identity.Id);
+            Assert.True(laptopRow.HasMultiAvatar);
+            Assert.Equal(2, laptopRow.Avatars.Count);
+            Assert.Same(laptopHost.Bots.Single(b => b.Id == BotComputer.BotId).AvatarBrush, laptopRow.Avatars[0].AvatarBrush);
+            Assert.True(laptopRow.Avatars[0].HasAvatarIcon);
+            laptopHost.SearchQuery = "Topic";
+            Assert.Single(laptopHost.VisibleGroups);
+            Assert.Empty(laptopHost.VisibleBots);
+            Frames.Pump();
+            var threadButton = nativeGroups.GetVisualDescendants().OfType<Button>()
+                .Single(b => b.DataContext is Octopus.App.Bots.Groups.BotGroupRoomRowViewModel room
+                    && laptopRow.Rooms.Contains(room) && room.ThreadId == BotComputer.GroupThreadId && ReferenceEquals(b.Command, room.OpenCommand));
+            threadButton.BringIntoView();
+            Click(window, threadButton);
+            await Until(() => shared.GroupRoom.Entries.FirstOrDefault()?.Text == "Laptop topic", "A sidebar thread must select its host group thread.");
+            Assert.Equal("Laptop topic", Assert.Single(shared.GroupRoom.Entries).Text);
+            var helper = Assert.Single(shared.NativeGroupRoom!.LiveMembers, m => m.BotId == "helper-bot-id");
+            Assert.True(helper.IsRunning);
+            Assert.True(helper.HasPendingApproval);
+            Assert.Null(helper.LiveToolText);
+            Assert.True(Assert.Single(shared.NativeGroupRoom.LiveMembers, m => m.BotId == BotComputer.BotId).IsIdle);
+            laptopHost.SearchQuery = "";
+            shared.NativeGroupRoom!.ComposerText = "Run in Laptop group";
+            Assert.True(shared.NativeGroupRoom.CanSend);
+            await Complete(shared.NativeGroupRoom.SendCommand.ExecuteAsync(null));
+            var sent = Assert.Single(laptop.Workspace.GroupSends);
+            Assert.Equal((BotComputer.GroupId, BotComputer.GroupThreadId, 7), (sent.GroupId, sent.ThreadId, sent.Revision));
+            Assert.Equal("Run in Laptop group", sent.Text);
+            Assert.False(string.IsNullOrWhiteSpace(sent.MessageId));
+            Assert.Empty(studio.Workspace.GroupSends);
+            Assert.Empty(laptop.Workspace.Prompts);
+            Assert.Empty(studio.Workspace.GroupUpdates);
+            Assert.Empty(laptop.Workspace.GroupUpdates);
+            shared.NativeGroupRightPanel!.SelectedMaxHopsKey = "12";
+            await Until(() => !laptop.Workspace.GroupUpdates.IsEmpty, "The original group settings panel must update the selected remote host.");
+            Assert.Equal(12, Assert.Single(laptop.Workspace.GroupUpdates).MaxHops);
+            Assert.Empty(studio.Workspace.GroupUpdates);
+            await Complete(shared.NativeGroupRoom.CreateThreadCommand.ExecuteAsync(null));
+            await Until(() => shared.GroupRoom.ThreadId == "new-thread-id", "The original room command must select the newly created remote thread.");
+            Assert.Equal("new-thread-id", shared.GroupRoom.ThreadId);
+            Assert.Equal(1, laptop.Workspace.CreatedGroupThreads);
+            Assert.Equal(0, studio.Workspace.CreatedGroupThreads);
+            var dialogs = AppHost.Get<FakeDialogService>();
+            dialogs.NewBotGroupResult = new Octopus.App.Bots.Groups.BotGroupDialogResult("Created remotely",
+                [BotComputer.BotId, "helper-bot-id"], new Octopus.Core.Bots.BotGroupReplyMode { Kind = Octopus.Core.Bots.BotGroupReplyModeKind.All }, 6, WorkingDirectory: null);
+            await Complete(AppHost.Get<BotPanelViewModel>().NewGroupAsync());
+            Assert.Single(laptop.Workspace.GroupCreates);
+            Assert.Empty(studio.Workspace.GroupCreates);
+            Assert.All(dialogs.LastBotGroupCandidates!, b => Assert.Equal(DeviceKeys.Remote(laptop.Identity.Id), b.HostDeviceKey));
+            Assert.Equal("created-group-id", shared.SelectedGroup?.Id);
+            var link = BotShareCodec.Encode(new Octopus.Core.Bots.BotSharePayload { Version = 1, Name = "Imported remotely", AgentId = "claude" });
+            dialogs.NameAnswer = link;
+            await Complete(AppHost.Get<BotPanelViewModel>().ImportBotFromLinkAsync());
+            Assert.Equal(link, Assert.Single(laptop.Workspace.Imports).ShareLink);
+            Assert.Empty(studio.Workspace.Imports);
+            Assert.Equal(laptop.Identity.Id, shared.SelectedBot?.HostId);
+            Assert.Equal("imported-bot-id", shared.SelectedBot?.Id);
+            Assert.Equal(localGroupCount, localGroups.Groups.Count);
+            Assert.Same(local, Assert.Single(bots.Bots));
+            Assert.Equal(localChatIds, local.Chats.Select(c => c.Id).ToArray());
+
+            AppHost.Get<BotPanelViewModel>().BotNodes.Single().ToggleCommand.Execute(null);
+            Frames.Pump();
+            Assert.False(shared.HasRemoteSelection);
+            Assert.False(shell.IsSharedBotMode);
+            Assert.Null(shared.GroupRoom.Group);
+            Assert.Equal(3, shared.Hosts.Sum(h => h.Groups.Count));
+        }
+        finally
+        {
+            shared.ClearRemoteSelection();
+            await Complete(runtime.DisconnectAllAsync());
+            window.Close();
+        }
+    }
+
     [AvaloniaFact]
     public async Task Sidebar_combines_local_and_two_connected_hosts_and_routes_colliding_bot_and_chat_ids_to_their_host()
     {
@@ -239,6 +440,16 @@ public sealed class SharedBotAggregationTests
     private static IEnumerable<Button> RemoteButtons(Window window) => window.GetVisualDescendants()
         .OfType<Button>().Where(b => b.DataContext is SharedBotRowViewModel row && ReferenceEquals(b.Command, row.SelectCommand));
 
+    private static void AssertContained(Control child, Control container)
+    {
+        Assert.True(child.IsEffectivelyVisible);
+        Assert.True(child.Bounds.Width > 0 && child.Bounds.Height > 0);
+        var point = child.TranslatePoint(default, container)!.Value;
+        Assert.True(point.X >= -0.5 && point.Y >= -0.5, "The avatar or title was shifted outside the sidebar.");
+        Assert.True(point.X + child.Bounds.Width <= container.Bounds.Width + 0.5
+            && point.Y + child.Bounds.Height <= container.Bounds.Height + 0.5, "The avatar or title was clipped by the sidebar.");
+    }
+
     private static void Click(Window window, Control control)
     {
         // Pump before looking up a row. A dispatcher pass can replace it after a device switch.
@@ -276,7 +487,7 @@ public sealed class SharedBotAggregationTests
     {
         var runtime = AppHost.Get<RemoteClientRuntime>();
         var identity = await AppHost.Get<RemoteIdentityProvider>().GetAsync();
-        await using var host = new BotComputer("Saved host", identity);
+        await using var host = new BotComputer("Saved host", identity, supportsGroups: true);
         var attempts = 0;
         runtime.Dial = (_, _) => Interlocked.Increment(ref attempts) == 1
             ? Task.FromException<IMessageTransport>(new IOException("Offline at startup"))
@@ -285,8 +496,8 @@ public sealed class SharedBotAggregationTests
         var shared = AppHost.Get<SharedBotsViewModel>();
         try
         {
-            await Until(() => shared.Bots.Count == 1 && shared.Hosts.Single().IsConnected,
-                "An offline paired host must populate Bots automatically when it comes online.");
+            await Until(() => shared.Bots.Count == 2 && shared.Hosts.Single().Groups.Count == 1,
+                "An offline paired host must populate Bots and groups automatically when it comes online.");
             Assert.Equal(2, attempts);
             Assert.True(shared.Hosts.Single().IsConnected);
             Assert.All(shared.Bots, b => Assert.True(b.HostOnline));
@@ -378,6 +589,89 @@ public sealed class SharedBotAggregationTests
         finally { await Complete(runtime.RemoveHostAsync(host.Identity.Id)); }
     }
 
+    [AvaloniaFact]
+    public async Task CrossHost_group_owner_discovers_its_own_peers_and_keeps_offline_members()
+    {
+        var local = AppHost.Get<IBotService>().CreateBot(new NewBotRequest("Owner Bot", "claude", "#3377bb", "blank", null));
+        var runtime = AppHost.Get<RemoteClientRuntime>();
+        var owner = await AppHost.Get<RemoteIdentityProvider>().GetAsync();
+        await using var member = new BotComputer("Member computer", owner);
+        using var observer = DeviceIdentity.Create();
+        var devices = new PairedPeerStore(null);
+        var observerName = new DeviceDescription("Observer", DeviceKind.Desktop);
+        devices.Add(observer.PublicKey, observerName);
+        await using var service = new RemoteHostService(owner, () => new DeviceDescription("Owner", DeviceKind.Desktop),
+            devices, AppHost.Get<HostWorkspace>(), RemoteHostRuntime.Hello);
+        runtime.Dial = (_, _) => member.Dial();
+        runtime.Hosts.Add(member.Identity.PublicKey, new DeviceDescription("Member computer", DeviceKind.Desktop), ["ws://192.0.2.10:47600/"]);
+        try
+        {
+            await Complete(runtime.ConnectAsync(member.Identity.Id));
+            Assert.False(runtime.ClientOf(member.Identity.Id)!.SupportsCrossHostBotGroups);
+            var (a, b) = InMemoryTransport.CreatePair();
+            _ = service.ServeAsync(b);
+            var connect = Octopus.Remote.Client.RemoteHostClient.ConnectAsync(a, observer, observerName,
+                PeerExpectation.Paired(owner.PublicKey), RemoteHostRuntime.Hello);
+            await Complete(connect);
+            await using var client = await connect;
+            Assert.True(client.SupportsCrossHostBotGroups);
+            var candidates = client.ListBotGroupCandidatesAsync();
+            await Complete(candidates);
+            var options = await candidates;
+            Assert.Contains(options, m => m.BotId == local.Id && m.SourceHostId is null);
+            var remote = Assert.Single(options, m => m.SourceHostId == member.Identity.Id);
+            Assert.Equal("Member computer bot", remote.BotName);
+            var create = client.CreateBotGroupAsync(new()
+            {
+                Name = "Mixed",
+                BotIds = [local.Id, remote.BotId],
+                ReplyModeKind = "bot",
+                ReplyModeBotId = remote.BotId,
+                WorkingDirectory = "owner-project",
+            });
+            await Complete(create);
+            var group = await create;
+            Assert.Equal("owner-project", group.WorkingDirectory);
+            var saved = Assert.Single(group.Members, m => m.BotId == remote.BotId);
+            Assert.Equal(member.Identity.Id, saved.SourceHostId);
+            Assert.Equal(BotComputer.BotId, saved.SourceBotId);
+            Assert.NotEqual(group.Members[0].ChatId, saved.ChatId);
+            var send = client.SendBotGroupMessageAsync(new() { GroupId = group.Id, Revision = group.Revision, MessageId = "owner-message", Text = "Test the route" });
+            await Complete(send);
+            var groupService = AppHost.Get<Octopus.App.Bots.Groups.IBotGroupService>();
+            await Until(() => groupService.ReadRoom(group.Id).Messages.SelectMany(m => m.Turns).Any(t =>
+                t.Status is Octopus.Core.Bots.BotGroupTurnStatus.Completed or Octopus.Core.Bots.BotGroupTurnStatus.Failed), "The member host must finish its turn.");
+            var read = client.ReadBotGroupRoomAsync(new BotGroupRoomReadRequestMessage { GroupId = group.Id });
+            await Complete(read);
+            var room = await read;
+            var turn = Assert.Single(room.Messages.SelectMany(m => m.Turns));
+            Assert.Equal("completed", turn.Status);
+            Assert.Equal("Reply from Member computer", turn.Reply);
+            Assert.Equal(remote.BotId, turn.BotId);
+            Assert.Equal("dedicated-peer-chat", Assert.Single(member.Workspace.Prompts).ItemId);
+            Assert.Equal("dedicated-peer-chat", Assert.Single(room.Group.Members, m => m.BotId == remote.BotId).SourceChatId);
+            await Complete(runtime.DisconnectAsync(member.Identity.Id));
+            var update = client.UpdateBotGroupAsync(new()
+            {
+                GroupId = group.Id,
+                Revision = group.Revision,
+                BotIds = [remote.BotId],
+                UpdateWorkingDirectory = true,
+            });
+            await Complete(update);
+            Assert.Null((await update).WorkingDirectory);
+            Assert.Equal(saved.ChatId, Assert.Single((await update).Members).ChatId);
+            var unknown = Octopus.Core.Bots.BotGroupMemberIdentity.Create(member.Identity.Id, "missing-bot");
+            var rejected = client.CreateBotGroupAsync(new() { Name = "Unreachable", BotIds = [local.Id, unknown] });
+            await Until(() => rejected.IsCompleted, "The owner must reject an unresolvable member.");
+            await Assert.ThrowsAsync<RemoteException>(async () => await rejected);
+        }
+        finally
+        {
+            await Complete(runtime.DisconnectAllAsync());
+        }
+    }
+
     private sealed class BotComputer : IAsyncDisposable
     {
         public const string BotId = "same-bot-id";
@@ -390,11 +684,11 @@ public sealed class SharedBotAggregationTests
         public RemoteHostService Service { get; }
         public int Dials { get; private set; }
 
-        public BotComputer(string name, DeviceIdentity controller)
+        public BotComputer(string name, DeviceIdentity controller, bool supportsGroups = false)
         {
             var devices = new PairedPeerStore(null);
             devices.Add(controller.PublicKey, new DeviceDescription("Controller", DeviceKind.Desktop));
-            Workspace = new BotWorkspace(name);
+            Workspace = new BotWorkspace(name, supportsGroups);
             Service = new RemoteHostService(Identity, () => new DeviceDescription(name, DeviceKind.Desktop), devices, Workspace, RemoteHostRuntime.Hello);
         }
 
@@ -413,7 +707,7 @@ public sealed class SharedBotAggregationTests
         }
     }
 
-    private sealed class BotWorkspace(string name) : IHostWorkspace
+    private sealed class BotWorkspace(string name, bool supportsGroups) : IHostWorkspace
     {
         private string _botName = name + " bot";
         private BotMessage? _publishedBot;
@@ -423,6 +717,9 @@ public sealed class SharedBotAggregationTests
             Changed?.Invoke();
         }
 
+        private int _maxHops = 6;
+        private readonly List<BotGroupThreadDto> _createdThreads = [];
+        private readonly List<BotGroupMessageDto> _createdGroups = [];
         private readonly List<BotMessage> _addedBots = [];
         public ConcurrentQueue<AcpPromptMessage> Prompts { get; } = new();
         public ConcurrentQueue<UpdateBotMessage> Updates { get; } = new();
@@ -435,7 +732,100 @@ public sealed class SharedBotAggregationTests
             return Task.FromResult(bot);
         }
 
+        public ConcurrentQueue<BotGroupSendMessage> GroupSends { get; } = new();
+        public ConcurrentQueue<UpdateBotGroupMessage> GroupUpdates { get; } = new();
+        public ConcurrentQueue<CreateBotGroupMessage> GroupCreates { get; } = new();
         public ConcurrentQueue<ImportBotMessage> Imports { get; } = new();
+        public bool SupportsBotGroups => supportsGroups;
+        public int GroupListCalls { get; private set; }
+        public int CreatedGroupThreads => _createdThreads.Count;
+        private BotGroupMessageDto Group() => new()
+        {
+            Id = BotComputer.GroupId,
+            Name = name + " group",
+            Revision = 7,
+            ReplyModeKind = "all",
+            MaxHops = _maxHops,
+            Members = GroupMembers(),
+            Threads = [new BotGroupThreadDto { Id = BotComputer.GroupThreadId, Title = "Topic", Members = GroupMembers() }, .. _createdThreads],
+        };
+        private List<BotGroupMemberDto> GroupMembers() =>
+        [
+            new BotGroupMemberDto { BotId = BotComputer.BotId, BotName = name + " Bot", ChatId = BotComputer.ChatId },
+            new BotGroupMemberDto { BotId = "helper-bot-id", BotName = name + " Helper", ChatId = "helper-chat-id" },
+        ];
+        public Task<BotGroupMessageDto> UpdateBotGroupAsync(UpdateBotGroupMessage request)
+        {
+            GroupUpdates.Enqueue(request);
+            if (request.MaxHops is { } max) _maxHops = max;
+            Changed?.Invoke();
+            return Task.FromResult(Group());
+        }
+        public Task<BotGroupMessageDto> CreateBotGroupAsync(CreateBotGroupMessage request)
+        {
+            GroupCreates.Enqueue(request);
+            var group = new BotGroupMessageDto { Id = "created-group-id", Name = request.Name, Members = GroupMembers(), ReplyModeKind = request.ReplyModeKind ?? "mentions" };
+            _createdGroups.Add(group);
+            Changed?.Invoke();
+            return Task.FromResult(group);
+        }
+        public Task<BotMessage> ImportBotAsync(ImportBotMessage request)
+        {
+            Imports.Enqueue(request);
+            var bot = new BotMessage { Id = "imported-bot-id", Name = "Imported remotely", AgentId = "claude", SettingsVersion = 1 };
+            _addedBots.Add(bot);
+            Changed?.Invoke();
+            return Task.FromResult(bot);
+        }
+        public Task<BotGroupThreadDto> CreateBotGroupThreadAsync(string groupId)
+        {
+            Assert.Equal(BotComputer.GroupId, groupId);
+            var thread = new BotGroupThreadDto { Id = "new-thread-id", Title = "New topic", Members = GroupMembers() };
+            _createdThreads.Add(thread);
+            Changed?.Invoke();
+            return Task.FromResult(thread);
+        }
+        public Task<IReadOnlyList<BotGroupMessageDto>> ListBotGroupsAsync()
+        {
+            GroupListCalls++;
+            return Task.FromResult<IReadOnlyList<BotGroupMessageDto>>([Group(), .. _createdGroups]);
+        }
+        public Task<BotGroupRoomSnapshotMessage> ReadBotGroupRoomAsync(BotGroupRoomReadRequestMessage request)
+        {
+            var group = request.GroupId == BotComputer.GroupId ? Group() : _createdGroups.Single(g => g.Id == request.GroupId);
+            var first = new BotGroupEntryDto
+            {
+                Id = "same-group-message-id",
+                GroupId = request.GroupId,
+                ThreadId = request.ThreadId,
+                Sequence = 1,
+                Text = name + (request.ThreadId is null ? " main room" : " topic"),
+                Turns = [new BotGroupTurnDto { BotId = BotComputer.BotId, BotName = name + " Bot", ChatId = BotComputer.HiddenChatId, Status = "completed", Reply = name + " Bot reply" }],
+            };
+            var snapshot = new BotGroupRoomSnapshotMessage { Group = group, ThreadId = request.ThreadId, Messages = [first] };
+            if (request.ThreadId == BotComputer.GroupThreadId)
+            {
+                var helper = group.Members.Single(m => m.BotId == "helper-bot-id");
+                first.Turns.Add(new BotGroupTurnDto { OperationId = "helper-turn", BotId = helper.BotId, BotName = helper.BotName, ChatId = helper.ChatId, Status = "running" });
+                snapshot.Approvals.Add(new BotGroupApprovalDto
+                {
+                    ApprovalId = "helper-approval",
+                    GroupId = request.GroupId,
+                    ThreadId = request.ThreadId,
+                    BotId = helper.BotId,
+                    BotName = helper.BotName,
+                    ChatId = helper.ChatId,
+                    Title = "Confirm the change",
+                });
+            }
+            return Task.FromResult(snapshot);
+        }
+        public Task<BotGroupEntryDto> SendBotGroupMessageAsync(BotGroupSendMessage request)
+        {
+            GroupSends.Enqueue(request);
+            Changed?.Invoke();
+            return Task.FromResult(new BotGroupEntryDto { Id = request.MessageId, GroupId = request.GroupId, ThreadId = request.ThreadId, Sequence = 2, Text = request.Text });
+        }
         public HostInfoMessage Info => new() { Name = name, Os = "windows", Home = "C:/host" };
         public event Action? Changed;
         public event Action<ItemMessage>? ItemChanged { add { } remove { } }
@@ -452,7 +842,9 @@ public sealed class SharedBotAggregationTests
             HomeChatId = BotComputer.ChatId,
             Chats = [Chat()],
         };
-        public Task<IReadOnlyList<BotMessage>> ListBotsAsync() => Task.FromResult<IReadOnlyList<BotMessage>>([Bot(), .. _addedBots]);
+        public Task<IReadOnlyList<BotMessage>> ListBotsAsync() => Task.FromResult<IReadOnlyList<BotMessage>>(supportsGroups
+            ? [Bot(), new BotMessage { Id = "helper-bot-id", Name = name + " Helper", Icon = "Wrench", Color = "#10b981" }, .. _addedBots]
+            : [Bot(), .. _addedBots]);
         public Task<BotMessage> UpdateBotAsync(UpdateBotMessage request)
         {
             Assert.Equal(BotComputer.BotId, request.BotId);

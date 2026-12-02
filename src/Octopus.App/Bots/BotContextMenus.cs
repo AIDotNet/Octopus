@@ -11,6 +11,14 @@ namespace Octopus.App.Bots;
 /// <summary>Builds Arc-styled right-click context menus for Bot rows, Bot chat rows, and Bot Group rows.</summary>
 internal static class BotContextMenus
 {
+    public static void AttachGroupMenu(Control target, SharedBotGroupRowViewModel node) => MenuFactory.Attach(target,
+    [
+        new(AppLangResources.Get(AppLangResourceKind.BotGroupMenuNewThread), node.NewThreadCommand)
+        {
+            Icon = Icon(LucideIconKind.MessageSquarePlus),
+        },
+    ]);
+
     public static void AttachBotMenu(Control target, SharedBotRowViewModel node) => MenuFactory.Attach(target,
     [
         new(AppLangResources.Get(AppLangResourceKind.BotNewChat), node.NewChatCommand)

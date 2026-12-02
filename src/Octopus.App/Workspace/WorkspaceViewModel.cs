@@ -62,6 +62,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
     public EmptyStateViewModel EmptyState { get; }
     public BotGroupRoomViewModel? GroupRoom { get; }
     public SharedBotsViewModel? SharedBots { get; }
+    public BotGroupRoomViewModel? ActiveGroupRoom => IsSharedBotMode ? SharedBots?.NativeGroupRoom : GroupRoom;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowDockLayout), nameof(ShowNoBotEmpty))]
@@ -112,7 +113,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
 
     private void OnSharedBotsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(SharedBotsViewModel.HasSelectedBot))
+        if (e.PropertyName is nameof(SharedBotsViewModel.HasRemoteSelection) or nameof(SharedBotsViewModel.NativeGroupRoom))
         {
             UiContext.Run(Refresh);
         }
@@ -209,14 +210,15 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         }
 
         IsBotMode = _bots?.IsBotMode == true;
-        IsSharedBotMode = IsBotMode && SharedBots?.HasSelectedBot == true;
+        IsSharedBotMode = IsBotMode && SharedBots?.HasRemoteSelection == true;
 
+        OnPropertyChanged(nameof(ActiveGroupRoom));
         if (IsSharedBotMode)
         {
             foreach (var controller in _controllers.Values) controller.SetActive(false);
             foreach (var controller in _botControllers.Values) controller.SetActive(false);
             HasProject = false;
-            IsGroupRoomActive = false;
+            IsGroupRoomActive = SharedBots?.HasSelectedGroup == true;
             CurrentLayout = null;
             return;
         }

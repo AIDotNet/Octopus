@@ -1,4 +1,3 @@
-using Octopus.App.Localization;
 using System.Collections.ObjectModel;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -106,6 +105,7 @@ public sealed partial class SharedBotHostViewModel : ObservableObject
     partial void OnSearchQueryChanged(string value)
     {
         ApplyBotFilter();
+        ApplyGroupFilter();
     }
     public void ApplyBotFilter()
     {
@@ -183,9 +183,13 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
     private bool _applying;
     private bool _disposed;
 
-    public SharedBotsViewModel(RemoteClientRuntime runtime, IProjectService projects, IBotService bots, IDialogService dialogs)
+    private readonly RemoteBotGroupRuntime? _groupExecution;
+    public SharedBotsViewModel(RemoteClientRuntime runtime, IProjectService projects, IBotService bots, IDialogService dialogs,
+        RemoteBotGroupRuntime? groupExecution = null)
     {
         (_runtime, _projects, _bots, _dialogs) = (runtime, projects, bots, dialogs);
+        _groupExecution = groupExecution;
+        groupExecution?.InspectorRequested += OnGroupInspectorRequested;
         Conversation = new RemoteBotConversationViewModel(runtime);
         projects.Changed += OnProjectsChanged;
         bots.Changed += OnBotModeChanged;
@@ -196,6 +200,7 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
         IsRemoteDevice = HostIdFromDeviceKey(projects.ActiveDeviceKey) is not null;
         SyncHosts();
         _ = RefreshAsync();
+        InitializeGroups();
         _runtime.FollowPairedHosts();
     }
 
@@ -242,6 +247,7 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanManageChat));
         OnPropertyChanged(nameof(CanDeleteChat));
         OnPropertyChanged(nameof(HasSelectedBot));
+        OnPropertyChanged(nameof(HasRemoteSelection));
         OnPropertyChanged(nameof(HasSelectedChat));
     }
 
@@ -254,6 +260,9 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
         if (e.Kind is BotChangeKind.CurrentBot or BotChangeKind.ActiveChat) UiContext.Run(ClearRemoteSelection);
         else if (e.Kind == BotChangeKind.Mode && _bots.IsBotMode) UiContext.Run(() => _ = RefreshAsync());
     }
+    private void OnGroupInspectorRequested(string hostId, string botId, string chatId) =>
+        UiContext.Run(() => { if (!_disposed) OpenGroupMember(hostId, botId, chatId); });
+
     private void OnHostsChanged() => UiContext.Run(() => { SyncHosts(); _ = RefreshAsync(); });
     private void OnHostWorkspaceChanged(string id) => UiContext.Run(() => _ = RefreshHostAsync(id));
     private void OnHostAgentsChanged(string id) => UiContext.Run(() =>
@@ -344,6 +353,7 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
     public void ClearRemoteSelection()
     {
         if (_disposed) return;
+        ClearGroupSelection();
         _applying = true;
         SelectedBot = null;
         _applying = false;
@@ -590,6 +600,7 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
             SetTargetHost(null);
             return;
         }
+        ClearGroupSelection();
         SetTargetHost(value.HostId);
         value.IsExpanded = true;
         foreach (var row in Bots) row.IsSelected = ReferenceEquals(row, value);
@@ -707,34 +718,6 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
         ToggleBot(host.Bots.First(b => b.Id == message.Id));
     }
 
-
-    public async Task ImportBotOnHostAsync(string hostId, string link)
-    {
-        var version = _hostVersion;
-        var selection = _selectionVersion;
-        var client = _runtime.ClientOf(hostId);
-        if (client?.SupportsBots != true)
-        {
-            await ShowRemoteCreationErrorAsync("主机未连接或尚不支持 Bot 导入。");
-            return;
-        }
-        try
-        {
-            var imported = await client.ImportBotAsync(link, _refreshLifetime.Token);
-            if (Current(version, selection) && SelectedBot?.HostId == hostId)
-            {
-                SelectCreatedBot(hostId, imported);
-            }
-            await RefreshHostAsync(hostId);
-        }
-        catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
-        {
-            if (!_disposed) await ShowRemoteCreationErrorAsync(e.Message);
-        }
-    }
-
-    private Task<bool> ShowRemoteCreationErrorAsync(string message) => _dialogs.ConfirmAsync(
-        AppLangResources.Get(AppLangResourceKind.BotImportTitle), message, AppLangResources.Get(AppLangResourceKind.UpdateClose));
 
     [RelayCommand]
     private async Task NewChatAsync()
@@ -867,7 +850,9 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
         _runtime.WorkspaceChanged -= OnHostWorkspaceChanged;
         _runtime.AgentsChanged -= OnHostAgentsChanged;
         _runtime.Hosts.Changed -= OnHostsChanged;
+        DisposeGroups();
         DisposePanelFiles();
+        _groupExecution?.InspectorRequested -= OnGroupInspectorRequested;
         Conversation.Dispose();
         foreach (var bitmap in _avatars.Values) bitmap?.Dispose();
         _avatars.Clear();

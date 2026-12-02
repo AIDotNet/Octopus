@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Windows.Input;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Octopus.App.Bots.Groups;
 using TKCode.Arc.Icons.Lucide;
 
 namespace Octopus.App.Bots;
@@ -44,6 +45,29 @@ public interface IBotSidebarChatRow : INotifyPropertyChanged
     bool ShowTime { get; }
     string TimeText { get; }
     ICommand OpenCommand { get; }
+}
+
+public interface IBotSidebarGroup : INotifyPropertyChanged
+{
+    string Name { get; }
+    string SourceName { get; }
+    DateTimeOffset SortAt { get; }
+    bool HostOnline { get; }
+    bool IsCurrent { get; }
+    bool IsExpanded { get; }
+    bool HasSingleAvatar { get; }
+    bool HasMultiAvatar { get; }
+    BotGroupAvatarTile? SingleAvatar { get; }
+    IReadOnlyList<BotGroupAvatarTile> Avatars { get; }
+    string PreviewText { get; }
+    bool HasPreview { get; }
+    bool ShowPendingBadge { get; }
+    bool ShowWorkingSpinner { get; }
+    bool ShowUnreadDot { get; }
+    string PendingBadgeText { get; }
+    IEnumerable<BotGroupRoomRowViewModel> Rooms { get; }
+    ICommand ToggleCommand { get; }
+    ICommand NewThreadCommand { get; }
 }
 
 public sealed partial class BotTreeNodeViewModel : IBotSidebarNode
