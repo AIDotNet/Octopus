@@ -647,6 +647,15 @@
                                                             Command="{Binding CancelOAuthCommand}" />
                                             </Grid>
 
+                                            <!-- One-click jump to the page where the user creates the token / API key -->
+                                            <arc:Button IsVisible="{Binding ShowQuickTokenBar}" Variant="Primary" Size="Small"
+                                                        HorizontalAlignment="Stretch" Command="{Binding OpenTokenPageCommand}">
+                                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                    <lucide:LucideIcon Kind="ExternalLink" Size="13" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{l:AppLangResource BotConnectorGetToken}" FontWeight="Medium" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </arc:Button>
+
                                             <!-- Collapsed status feedback (e.g. OAuth progress/error from quick sign-in) -->
                                             <Border IsVisible="{Binding ShowCollapsedFeedback}" Padding="8,6"
                                                     CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
@@ -762,6 +771,14 @@
                                                                    Placeholder="{l:AppLangResource BotConnectorTokenPlaceholder}"
                                                                    Text="{Binding EditBearerToken, Mode=TwoWay}" />
                                                     </StackPanel>
+
+                                                    <arc:Button IsVisible="{Binding HasTokenUrl}" Variant="Secondary" Size="Small"
+                                                                HorizontalAlignment="Left" Command="{Binding OpenTokenPageCommand}">
+                                                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                            <lucide:LucideIcon Kind="ExternalLink" Size="13" VerticalAlignment="Center" />
+                                                            <TextBlock Text="{l:AppLangResource BotConnectorGetToken}" VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                    </arc:Button>
 
                                                     <!-- Action buttons -->
                                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">

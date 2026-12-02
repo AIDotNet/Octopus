@@ -1553,6 +1553,26 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         return true;
     });
 
+    public async Task<BotMessage> ConfigureBotConnectorAsync(ConfigureBotConnectorMessage request)
+    {
+        var bots = RequireBots();
+        var app = BotCatalog.FindConnectorApp(request.AppId)
+            ?? throw new RemoteException(RemoteProtocol.InvalidParams, "Unknown connector.");
+        // A browser sign-in (OAuth) can only be completed on the host's own screen.
+        if (string.Equals(app.AuthMode, "oauth", StringComparison.OrdinalIgnoreCase))
+            throw new RemoteException(RemoteProtocol.InvalidParams, "This connector needs a sign-in on the computer.");
+        var token = request.BearerToken?.Trim();
+        if (token is { Length: > 4096 })
+            throw new RemoteException(RemoteProtocol.InvalidParams, "The token is too long.");
+        var variable = request.VariableValue?.Trim();
+        if (variable is { Length: > 2048 })
+            throw new RemoteException(RemoteProtocol.InvalidParams, "The value is too long.");
+        await OnUi(() => { FindBot(bots, request.BotId); return true; }).ConfigureAwait(false);
+        var binding = await bots.AddConnectorWithConfigAsync(request.BotId, app.Id, variable, string.IsNullOrEmpty(token) ? null : token).ConfigureAwait(false)
+            ?? throw new RemoteException(RemoteProtocol.InvalidParams, "The connector could not be set up.");
+        return await OnUi(() => ToBotMessage(FindBot(bots, request.BotId))).ConfigureAwait(false);
+    }
+
     private IBotService RequireBots() =>
         _bots ?? throw new RemoteException(RemoteProtocol.MethodNotFound, "Bots are not supported by this host.");
 

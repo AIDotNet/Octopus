@@ -9,6 +9,9 @@
              x:Class="Octopus.App.AgentGui.AgentTimelineView"
              x:Name="RootControl">
     <UserControl.Styles>
+        <Style Selector="arc|ImageReveal.conversationThumbnail.viewable">
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
         <Style Selector="Border.diffLine">
             <Setter Property="Padding" Value="6,1" />
         </Style>
@@ -769,10 +772,16 @@
             </Grid>
         </DataTemplate>
 
-        <!-- Inline ACP image generation canvas rendered with TKCode.Arc ImageReveal -->
+        <!-- Inline ACP image as a thumbnail (TKCode.Arc ImageReveal); clicking it opens the full picture in a viewer -->
         <DataTemplate DataType="gui:ImageGenerationItemViewModel">
-            <StackPanel Spacing="4" MaxWidth="420" HorizontalAlignment="Left">
-                <arc:ImageReveal Source="{Binding Source}"
+            <StackPanel Spacing="4" MaxWidth="{x:Static gui:ImageGenerationItemViewModel.ThumbnailMaxWidthDip}" HorizontalAlignment="Left">
+                <arc:ImageReveal Classes="conversationThumbnail"
+                                 Classes.viewable="{Binding CanViewOriginal}"
+                                 Tapped="OnImageThumbnailTapped"
+                                 Width="{Binding DisplayWidth}"
+                                 HorizontalAlignment="Left"
+                                 arc:Tooltip.Tip="{Binding ViewOriginalTip}"
+                                 Source="{Binding Source}"
                                  Status="{Binding RevealStatus}"
                                  Progress="{Binding Progress}"
                                  AspectRatio="{Binding AspectRatio}"
@@ -781,8 +790,7 @@
                                  AllowsRetry="False"
                                  Seed="{Binding Seed}"
                                  Duration="0:0:12"
-                                 Labels="{Binding Labels}"
-                                 MaxWidth="420" />
+                                 Labels="{Binding Labels}" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                     <TextBlock Grid.Column="0"
                                IsVisible="{Binding HasPrompt}"
@@ -1247,12 +1255,6 @@
              100+ turn visual-tree memory and close/reopen latency strictly bounded. -->
         <ItemsControl x:Name="TimelineList"
                       ItemsSource="{Binding VisibleItems, ElementName=RootControl}">
-            <ItemsControl.Styles>
-                <Style Selector="StackPanel.timelinePanel > ContentPresenter">
-                    <Setter Property="MaxWidth" Value="{Binding MaxContentWidth, ElementName=RootControl}" />
-                    <Setter Property="HorizontalAlignment" Value="Stretch" />
-                </Style>
-            </ItemsControl.Styles>
             <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
                     <StackPanel Classes="timelinePanel"
@@ -1267,7 +1269,9 @@
                                     HorizontalScrollBarVisibility="Disabled"
                                     BringIntoViewOnFocusChange="False"
                                     Padding="{Binding StreamPadding, ElementName=RootControl}">
-                        <StackPanel Spacing="8">
+                        <StackPanel Spacing="8"
+                                    MaxWidth="{Binding MaxContentWidth, ElementName=RootControl}"
+                                    HorizontalAlignment="Stretch">
                             <Border x:Name="HistoricalTurnsBar"
                                     IsVisible="{Binding ShowHistoricalTurnsBar, ElementName=RootControl}"
                                     MaxWidth="{Binding MaxContentWidth, ElementName=RootControl}"
@@ -1355,6 +1359,36 @@
                 </ControlTemplate>
             </ItemsControl.Template>
         </ItemsControl>
+
+        <!-- Selection bar: shown under a text selection in a message; quote reply / new session with the selection -->
+        <Border x:Name="SelectionBar"
+                IsVisible="False"
+                HorizontalAlignment="Left" VerticalAlignment="Top"
+                Background="{arc:ArcDesignTokenResource Surface}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="3"
+                BoxShadow="0 6 18 0 #24000000">
+            <StackPanel Orientation="Horizontal" Spacing="2">
+                <arc:Button x:Name="QuoteSelectionButton"
+                            Variant="Ghost" Size="Small" Focusable="False"
+                            Click="OnQuoteSelectionClick">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <lucide:LucideIcon Kind="TextQuote" Size="12" VerticalAlignment="Center" />
+                        <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}" Text="{l:AppLangResource AgentGuiQuoteReply}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </arc:Button>
+                <arc:Button x:Name="SideQuestSelectionButton"
+                            Variant="Ghost" Size="Small" Focusable="False"
+                            Click="OnSideQuestSelectionClick">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                        <lucide:LucideIcon Kind="GitFork" Size="12" VerticalAlignment="Center" />
+                        <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}" Text="{l:AppLangResource AgentGuiSideQuest}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </arc:Button>
+            </StackPanel>
+        </Border>
 
         <!-- Smart auto-scroll paused indicator: Jump back to latest -->
         <arc:Button x:Name="JumpToBottomButton"

@@ -1640,6 +1640,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
         var collabCfg = _settings.Current.Agents.Collab;
         var batchId = string.IsNullOrWhiteSpace(request.BatchId) ? null : request.BatchId.Trim();
+        var memberStage = string.IsNullOrWhiteSpace(request.Stage) ? null : request.Stage.Trim();
         using var batchOperationGate = batchId is null
             ? null
             : await AcquireBatchOperationGateAsync(callerItemId, batchId, ct).ConfigureAwait(false);
@@ -1778,6 +1779,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                         TaskId = taskId,
                         SessionId = existingItem.Id,
                         ThreadId = threadId,
+                        Stage = memberStage,
                     }))
                     {
                         return ToolError($"Could not add the task to batch '{batchId}'; delegate a new task.");
@@ -1996,6 +1998,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                         TaskId = dup.TaskId,
                         SessionId = dup.TargetItemId,
                         ThreadId = dup.ThreadId,
+                        Stage = memberStage,
                     });
                     alreadyInBatch = string.Equals(_ledger.FindBatchForTask(dup.TaskId)?.BatchId, batchId, StringComparison.Ordinal);
                 }
@@ -2270,6 +2273,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     TaskId = taskIdNew,
                     SessionId = childItem.Id,
                     ThreadId = threadIdNew,
+                    Stage = memberStage,
                 }))
                 {
                     return ToolError($"Could not add the task to batch '{batchId}'; delegate a new task.");
@@ -4053,6 +4057,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     private static CollabBatchJoinPolicy? ParseBatchJoinPolicy(string? raw) => raw?.Trim().ToLowerInvariant() switch
     {
         null or "" or "all" => CollabBatchJoinPolicy.All,
+        "any" => CollabBatchJoinPolicy.Any,
+        "milestone" => CollabBatchJoinPolicy.Milestone,
         _ => null,
     };
 
@@ -4076,7 +4082,30 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var joinPolicy = ParseBatchJoinPolicy(request.JoinPolicy);
         if (joinPolicy is null)
         {
-            return ToolError("join_policy must be \"all\".");
+            return ToolError("join_policy must be \"all\", \"any\" or \"milestone\"; \"manual\" is not implemented in this build.");
+        }
+        var milestoneTasks = request.MilestoneTasks.Select(t => t.Trim()).Where(t => t.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        var milestoneStage = string.IsNullOrWhiteSpace(request.MilestoneStage) ? null : request.MilestoneStage.Trim();
+        var milestoneConfigured = request.MilestoneCount is not null
+            || request.MilestoneRatio is not null
+            || milestoneTasks.Count > 0
+            || milestoneStage is not null;
+        if (joinPolicy.Value != CollabBatchJoinPolicy.Milestone && milestoneConfigured)
+        {
+            return ToolError("milestone_count, milestone_ratio, milestone_tasks and milestone_stage require join_policy \"milestone\".");
+        }
+        if (joinPolicy.Value == CollabBatchJoinPolicy.Milestone && !milestoneConfigured)
+        {
+            return ToolError("A milestone batch requires at least one criterion: milestone_count, milestone_ratio, milestone_tasks or milestone_stage.");
+        }
+        if (request.MilestoneCount is <= 0)
+        {
+            return ToolError("milestone_count must be at least 1.");
+        }
+        if (request.MilestoneRatio is { } milestoneRatio
+            && (!double.IsFinite(milestoneRatio) || milestoneRatio <= 0 || milestoneRatio > 1))
+        {
+            return ToolError("milestone_ratio must be greater than 0 and at most 1.");
         }
         var wakePolicy = ParseBatchWakePolicy(request.WakePolicy);
         if (wakePolicy is null)
@@ -4112,6 +4141,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 Title = title,
                 JoinPolicy = joinPolicy.Value,
                 WakePolicy = wakePolicy.Value,
+                MilestoneCount = request.MilestoneCount,
+                MilestoneRatio = request.MilestoneRatio,
+                MilestoneTasks = milestoneTasks,
+                MilestoneStage = milestoneStage,
                 ExceptionalRules = CollabBatchKeys.DefaultExceptionalRules(joinPolicy.Value),
                 OpenKey = key,
             };
@@ -4192,6 +4225,16 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     if (expectedCount is { } expected && expected != batch.Members.Count)
                     {
                         return ToolError($"expected_count {expected} does not match the {batch.Members.Count} members in batch '{batchId}'.");
+                    }
+                    if (batch.JoinPolicy == CollabBatchJoinPolicy.Any
+                        && !_ledger.AnyCriterionReachable(batch))
+                    {
+                        return ToolError($"No member of batch '{batchId}' has reported or can still report; delegate a task that is still running before sealing an any batch.");
+                    }
+                    if (batch.JoinPolicy == CollabBatchJoinPolicy.Milestone
+                        && !_ledger.MilestoneCriterionReachable(batch))
+                    {
+                        return ToolError($"No milestone criterion can be reached by the {batch.Members.Count} members in batch '{batchId}'; adjust milestone_count, milestone_ratio, milestone_tasks or milestone_stage before sealing.");
                     }
 
                     previousState = batch.State;
@@ -4364,9 +4407,13 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 _ledger.Tasks.TryGetValue(member.TaskId, out var task);
                 members.Add((
                     member.SessionId,
-                    (task?.Status ?? CollabTaskStatus.Cancelled).ToString().ToLowerInvariant(),
+                    task is not null
+                        ? task.Status.ToString().ToLowerInvariant()
+                        : member.Reported
+                            ? (member.ReportStatus == "blocked" ? "failed" : "completed")
+                            : "cancelled",
                     member.TentativeReported && !member.Reported,
-                    task?.ResultSummary));
+                    task?.ResultSummary ?? member.ReportText));
             }
         }
 
@@ -5221,10 +5268,21 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                             var member = memberBatch!.Members.FirstOrDefault(m => string.Equals(m.TaskId, task.TaskId, StringComparison.Ordinal));
                             if (member is not null)
                             {
-                                if (isImplicitFallback) member.TentativeReported = true;
-                                else member.Reported = true;
-                                member.ReportStatus = status;
-                                member.ReportedAt = DateTimeOffset.UtcNow;
+                                // A turn-end fallback is only tentative; it must never replace an explicit report.
+                                if (isImplicitFallback)
+                                {
+                                    member.TentativeReported = true;
+                                }
+                                else
+                                {
+                                    member.Reported = true;
+                                }
+                                if (!isImplicitFallback || !member.Reported)
+                                {
+                                    member.ReportStatus = status;
+                                    member.ReportText = recordSummary;
+                                    member.ReportedAt = DateTimeOffset.UtcNow;
+                                }
                                 _ledger.Touch(memberBatch);
                             }
                             reportBatch = memberBatch;

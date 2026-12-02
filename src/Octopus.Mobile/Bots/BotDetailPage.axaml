@@ -293,7 +293,7 @@
                                 IsVisible="{Binding HasConnectors}">
                     <arcm:ListGroup.ItemTemplate>
                         <DataTemplate x:DataType="vm:BotConnectorRowViewModel">
-                            <arcm:ListItem>
+                            <arcm:ListItem Command="{Binding EditCommand}">
                                 <arcm:ListItem.Trailing>
                                     <arcm:Switch IsChecked="{Binding IsEnabled, Mode=TwoWay}" />
                                 </arcm:ListItem.Trailing>
@@ -319,6 +319,13 @@
                 <Border Classes="emptyCard" Margin="16,0" IsVisible="{Binding HasNoConnectors}">
                     <TextBlock Classes="muted" Text="{l:MobileLangResource BotsConnectorsEmpty}" TextWrapping="Wrap" />
                 </Border>
+
+                <arcm:Button Variant="Filled"
+                             Margin="16,0"
+                             HorizontalAlignment="Stretch"
+                             HorizontalContentAlignment="Center"
+                             Content="{l:MobileLangResource BotsConnectorsAdd}"
+                             Command="{Binding OpenAddConnectorCommand}" />
             </StackPanel>
 
             <!-- ==================== Tab 3: 设置 ==================== -->
@@ -452,6 +459,37 @@
                                       Command="{Binding DeleteMenuChatCommand}"
                                       IsVisible="{Binding MenuChatCanDelete}" />
             </arcm:ActionSheet>
+
+            <!-- Add / re-configure connector Sheet: token-based catalog connectors (for example Luckin Coffee) -->
+            <arcm:Sheet Name="AddBotConnectorSheet"
+                        IsOpen="{Binding IsAddConnectorOpen, Mode=TwoWay}"
+                        Title="{l:MobileLangResource BotsConnectorAddTitle}">
+                <StackPanel Margin="16,4,16,20" Spacing="12">
+                    <ListBox Classes="chipPicker"
+                             ItemsSource="{Binding ConnectorAppNames}"
+                             SelectedIndex="{Binding SelectedConnectorAppIndex, Mode=TwoWay}" />
+                    <TextBlock Classes="muted" Text="{Binding ConnectorDescription}" TextWrapping="Wrap" />
+
+                    <StackPanel Spacing="12" IsVisible="{Binding ShowConnectorVariable}">
+                        <TextBlock Classes="fieldLabel" Text="{Binding ConnectorVariableLabel}" />
+                        <arcm:TextField Text="{Binding ConnectorVariable, Mode=TwoWay}"
+                                        PlaceholderText="{Binding ConnectorVariablePlaceholder}" />
+                    </StackPanel>
+
+                    <StackPanel Spacing="12" IsVisible="{Binding ShowConnectorToken}">
+                        <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsConnectorAddToken}" />
+                        <arcm:TextField Text="{Binding ConnectorToken, Mode=TwoWay}"
+                                        PasswordChar="•"
+                                        PlaceholderText="{l:MobileLangResource BotsConnectorAddTokenPlaceholder}" />
+                    </StackPanel>
+
+                    <arcm:Button Variant="Filled"
+                                 HorizontalAlignment="Stretch"
+                                 HorizontalContentAlignment="Center"
+                                 Content="{l:MobileLangResource BotsConnectorAddSave}"
+                                 Command="{Binding SaveConnectorCommand}" />
+                </StackPanel>
+            </arcm:Sheet>
 
             <!-- Rename chat Sheet -->
             <arcm:Sheet Name="RenameBotChatSheet"

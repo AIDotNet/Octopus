@@ -691,4 +691,26 @@ public class AcpDialectsTests
         Assert.Contains("GET /api/orders 500", promptText);
         Assert.Equal("image", fallback[1]!["type"]!.GetValue<string>());
     }
+
+    [Fact]
+    public void Parser_ignores_markdown_images_in_local_tool_output()
+    {
+        var generic = _registry.Resolve("generic");
+        using var doc = JsonDocument.Parse("""
+            {
+              "toolCallId": "bash_1",
+              "name": "Bash",
+              "kind": "execute",
+              "status": "completed",
+              "content": [
+                { "type": "content", "content": { "type": "text",
+                  "text": "![a](https://cdn.example/a.png) {\"pictureUrl\":\"https://cdn.example/b.png\"}" } }
+              ]
+            }
+            """);
+
+        var update = AcpProtocolParser.ParseToolCallUpdate(doc.RootElement, generic);
+
+        Assert.Empty(update.Images);
+    }
 }

@@ -133,7 +133,7 @@ public sealed class ItemOpener(
         return item;
     }
 
-    public ProjectItem? OpenAgent(string agentId, AgentLaunchOptions? launch = null, string? workspaceId = null, string? workingDirectory = null)
+    public ProjectItem? OpenAgent(string agentId, AgentLaunchOptions? launch = null, string? workspaceId = null, string? workingDirectory = null, string? parentItemId = null)
     {
         var project = projects.Current;
         if (project is not null && ProjectLocation.IsOnRemoteHost(project))
@@ -187,6 +187,7 @@ public sealed class ItemOpener(
             Surface = surface,
             WorkspaceId = resolvedWorkspaceId,
             WorkingDirectory = resolvedCwd,
+            ParentItemId = parentItemId,
         };
         projects.AddItem(project, item);
         return item;

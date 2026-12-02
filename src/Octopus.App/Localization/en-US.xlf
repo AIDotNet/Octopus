@@ -1176,6 +1176,7 @@
     <unit id="AgentGuiReusePrompt"><segment><source>Edit and resend</source></segment></unit>
     <unit id="AgentGuiUserTurnExpand"><segment><source>Show more</source></segment></unit>
     <unit id="AgentGuiUserTurnCollapse"><segment><source>Show less</source></segment></unit>
+    <unit id="AgentGuiPastedImageLabel"><segment><source>Image{0}</source></segment></unit>
     <unit id="AgentGuiNewSession"><segment><source>New session</source></segment></unit>
     <unit id="AgentGuiExplorationSummary"><segment><source>Explored {0} steps ({1})</source></segment></unit>
     <unit id="AgentGuiExploreRead"><segment><source>read {0}</source></segment></unit>
@@ -1472,6 +1473,7 @@
     <unit id="AgentGuiImageFailed"><segment><source>Image generation failed</source></segment></unit>
     <unit id="AgentGuiImageAltDefault"><segment><source>Generated image</source></segment></unit>
     <unit id="AgentGuiImageOpen"><segment><source>Open image</source></segment></unit>
+    <unit id="AgentGuiImageViewOriginal"><segment><source>Click to view full size</source></segment></unit>
     <unit id="StarPromptTitle"><segment><source>Enjoying Octopus? Star us on GitHub</source></segment></unit>
     <unit id="StarPromptStar"><segment><source>Star</source></segment></unit>
     <unit id="StarPromptClose"><segment><source>Close</source></segment></unit>
@@ -1486,6 +1488,8 @@
     <unit id="SettingsAcpClientTerminal"><segment><source>Client-hosted terminals (ACP terminal/*)</source></segment></unit>
     <unit id="SettingsAcpClientTerminalHint"><segment><source>Advertise terminal/* callbacks so ACP agents can spawn and monitor commands inside Octopus. Off by default.</source></segment></unit>
     <unit id="AgentGuiForkSession"><segment><source>Fork session</source></segment></unit>
+    <unit id="AgentGuiQuoteReply"><segment><source>Quote reply</source></segment></unit>
+    <unit id="AgentGuiSideQuest"><segment><source>New session with selection</source></segment></unit>
     <unit id="AgentGuiSessionHistory"><segment><source>ACP sessions</source></segment></unit>
     <unit id="AgentGuiSessionHistoryEmpty"><segment><source>No saved ACP sessions found for this workspace.</source></segment></unit>
     <unit id="AgentGuiSessionDelete"><segment><source>Delete session</source></segment></unit>
@@ -1635,6 +1639,7 @@
     <unit id="BotConnectorTransportLabel"><segment><source>Transport</source></segment></unit>
     <unit id="BotConnectorTokenLabel"><segment><source>Bearer Token (optional)</source></segment></unit>
     <unit id="BotConnectorTokenPlaceholder"><segment><source>Saved securely in OS keychain</source></segment></unit>
+    <unit id="BotConnectorGetToken"><segment><source>Get token</source></segment></unit>
     <unit id="BotConnectorTestButton"><segment><source>Test</source></segment></unit>
     <unit id="BotConnectorTesting"><segment><source>Testing...</source></segment></unit>
     <unit id="BotConnectorTestOk"><segment><source>Reachable ({0})</source></segment></unit>

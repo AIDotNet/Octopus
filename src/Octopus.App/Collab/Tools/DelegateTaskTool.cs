@@ -61,6 +61,11 @@ public sealed class DelegateTaskTool : ICollabTool
                 ["type"] = "string",
                 ["description"] = "Optional: join an open batch you own (from batch_open). Its wake policy then decides when you hear about reports.",
             },
+            ["stage"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["description"] = "Optional stage label stored on batch membership (for example 'build' or 'review'); milestone batches can match it.",
+            },
         },
     };
 
@@ -85,6 +90,10 @@ public sealed class DelegateTaskTool : ICollabTool
         {
             return Task.FromResult(CollabToolResult.Error(accountError!));
         }
+        if (!BatchToolArgs.TryOptionalString(args, "stage", out var stage, out var stageError))
+        {
+            return Task.FromResult(CollabToolResult.Error(stageError!));
+        }
         return ops.DelegateTaskAsync(callerItemId, new CollabDelegateRequest(args.Str("target") ?? "", args.Str("goal") ?? "")
         {
             Title = args.Str("title"),
@@ -98,6 +107,7 @@ public sealed class DelegateTaskTool : ICollabTool
             RemoteGuarantees = guarantees,
             Account = account,
             BatchId = batchId,
+            Stage = stage,
         }, ct);
     }
 }

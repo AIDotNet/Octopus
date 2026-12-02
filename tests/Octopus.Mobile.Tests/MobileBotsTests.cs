@@ -107,6 +107,53 @@ public sealed class MobileBotsTests
     }
 
     [AvaloniaFact]
+    public async Task BotConnectors_AddLuckinWithTokenFromThePhone_AndForgetTheTokenAfterwards()
+    {
+        using var phone = new Phone();
+        var bot = phone.Workspace.Hosts.SelectMany(h => h.Bots).Single(b => b.Id == "bot-xigua");
+        phone.Shell.ShowBot(bot, BotDetailTab.Connectors);
+        var vm = Assert.IsType<BotDetailViewModel>(phone.Top<BotDetailPage>().DataContext);
+
+        vm.OpenAddConnectorCommand.Execute(null);
+        Assert.True(vm.IsAddConnectorOpen);
+        // OAuth-only apps need a sign-in on the computer, so the phone only offers token / key / no-auth ones.
+        var luckin = Octopus.Core.Bots.BotCatalog.ConnectorApps.Where(a => a.AuthMode != "oauth" && !string.IsNullOrWhiteSpace(a.McpUrl))
+            .Select((a, i) => (a.Id, Index: i)).Single(a => a.Id == "luckin").Index;
+        vm.SelectedConnectorAppIndex = luckin;
+        Assert.True(vm.ShowConnectorToken);
+        Assert.False(vm.CanSaveConnector);
+
+        vm.ConnectorToken = "secret-token";
+        Assert.True(vm.CanSaveConnector);
+        await vm.SaveConnectorCommand.ExecuteAsync(null);
+
+        var connector = Assert.Single(bot.Connectors, c => c.AppId == "luckin");
+        Assert.True(connector.HasSecret);
+        Assert.True(connector.Enabled);
+        Assert.False(vm.IsAddConnectorOpen);
+        Assert.Equal("", vm.ConnectorToken);
+    }
+
+    [AvaloniaFact]
+    public async Task BotConnectors_TappingAConnectedRow_ReopensItsTokenSheet()
+    {
+        using var phone = new Phone();
+        var bot = phone.Workspace.Hosts.SelectMany(h => h.Bots).Single(b => b.Id == "bot-xigua");
+        await phone.Workspace.ConfigureBotConnectorAsync(bot, "luckin", null, "t1");
+        phone.Shell.ShowBot(bot, BotDetailTab.Connectors);
+        var vm = Assert.IsType<BotDetailViewModel>(phone.Top<BotDetailPage>().DataContext);
+        var row = Assert.Single(vm.Connectors, c => c.Connector.AppId == "luckin");
+
+        Assert.True(row.CanEdit);
+        row.EditCommand.Execute(null);
+
+        Assert.True(vm.IsAddConnectorOpen);
+        Assert.True(vm.ShowConnectorToken);
+        Assert.Contains("luckin", Octopus.Core.Bots.BotCatalog.ConnectorApps.Select(a => a.Id));
+        Assert.False(vm.CanSaveConnector);
+    }
+
+    [AvaloniaFact]
     public void BotSettings_ScrollsLongModelMenuAndSavesOrClearsTheSelectedModel()
     {
         using var phone = new Phone();

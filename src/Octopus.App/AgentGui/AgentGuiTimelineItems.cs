@@ -16,6 +16,7 @@ using Octopus.App.Services;
 using Octopus.Ticker;
 using StreamMark.Avalonia;
 using StreamMark.Avalonia.Images;
+using ImageDecoders = Octopus.App.Files.Images.ImageDecoders;
 using TKCode.Arc;
 using TKCode.Arc.Icons.Lucide;
 
@@ -2569,14 +2570,33 @@ public sealed partial class MarkdownBlockViewModel : ObservableObject, IDisposab
     }
 }
 
+/// <summary>The full picture behind a conversation thumbnail, alive until <see cref="Dispose"/> (the viewer closing).</summary>
+internal sealed class ConversationOriginalImage(IImage image, IDisposable owner) : IDisposable
+{
+    private IDisposable? _owner = owner;
+
+    public IImage Image { get; } = image;
+
+    public void Dispose() => Interlocked.Exchange(ref _owner, null)?.Dispose();
+}
+
 /// <summary>
 /// An inline generated image canvas rendered by <see cref="ImageReveal"/> inside an <see cref="AssistantTurnItem"/>.
 /// Supports live queued / generating / progress / preview / done / error transitions as well as direct ACP image blocks.
 /// </summary>
 public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDisposable
 {
-    /// <summary>2× Retina decode cap for the 420dp max display width (cuts native RGBA memory 60–75% on 2K/4K outputs).</summary>
-    internal const int MaxDecodeWidthPx = 840;
+    /// <summary>Widest the inline thumbnail is shown (dp); the full picture opens in a viewer on click.</summary>
+    public const double ThumbnailMaxWidthDip = 320;
+    /// <summary>Tallest the inline thumbnail is shown (dp), so portrait pictures don't take over the timeline.</summary>
+    internal const double ThumbnailMaxHeightDip = 280;
+    /// <summary>
+    /// Longest side the thumbnail is decoded at: 2× Retina of the thumbnail box. A 2K/4K output costs ~1.6 MB of RGBA
+    /// instead of 16–64 MB; the full picture is only decoded while the viewer is open.
+    /// </summary>
+    internal const int ThumbnailMaxSidePx = 640;
+    /// <summary>The thumbnail box, also applied to Markdown images in the conversation (<c>MarkdownServices.ImageMaxSize</c>).</summary>
+    internal static Size ThumbnailMaxSize => new(ThumbnailMaxWidthDip, ThumbnailMaxHeightDip);
     private const int SyncDecodeMaxBase64Chars = 96 * 1024;
     private const long SyncDecodeMaxFileBytes = 64 * 1024;
 
@@ -2617,14 +2637,44 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
     [ObservableProperty] public partial IImage? Source { get; private set; }
     [ObservableProperty] public partial ImageRevealStatus? RevealStatus { get; private set; }
     [ObservableProperty] public partial double? Progress { get; private set; }
-    [ObservableProperty] public partial double AspectRatio { get; private set; } = 1.0;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayWidth))]
+    public partial double AspectRatio { get; private set; } = 1.0;
     [ObservableProperty] public partial string? Prompt { get; private set; }
     [ObservableProperty] public partial string? AltText { get; private set; }
     [ObservableProperty] public partial string? ErrorMessage { get; private set; }
     [ObservableProperty] public partial string? FilePath { get; private set; }
+    /// <summary>The http(s) URL the image was loaded from, when the tool returned one (carried to remote mirrors).</summary>
+    public string? SourceUri { get; private set; }
 
     public bool HasPrompt => !string.IsNullOrWhiteSpace(Prompt);
     public bool HasFilePath => !string.IsNullOrWhiteSpace(FilePath);
+
+    /// <summary>Thumbnail width (dp) that keeps the picture inside the <see cref="ThumbnailMaxWidthDip"/> × <see cref="ThumbnailMaxHeightDip"/> box.</summary>
+    public double DisplayWidth => Math.Round(Math.Min(ThumbnailMaxWidthDip, ThumbnailMaxHeightDip * AspectRatio));
+
+    /// <summary>Whether clicking the thumbnail can open the full picture (it is shown and its source is still reachable).</summary>
+    public bool CanViewOriginal => !_disposed
+        && Source is not null
+        && (RevealStatus is null or ImageRevealStatus.Done)
+        && (!string.IsNullOrWhiteSpace(FilePath)
+            || !string.IsNullOrWhiteSpace(_materializedTempPath)
+            || !string.IsNullOrWhiteSpace(_cachedBase64)
+            || !string.IsNullOrWhiteSpace(SourceUri));
+
+    /// <summary>Hover hint on a thumbnail that opens the full picture; null (no tooltip) while it can't.</summary>
+    public string? ViewOriginalTip => CanViewOriginal ? AppLangResources.Get(AppLangResourceKind.AgentGuiImageViewOriginal) : null;
+
+    partial void OnSourceChanged(IImage? value) => NotifyCanViewOriginal();
+
+    partial void OnRevealStatusChanged(ImageRevealStatus? value) => NotifyCanViewOriginal();
+
+    private void NotifyCanViewOriginal()
+    {
+        OnPropertyChanged(nameof(CanViewOriginal));
+        OnPropertyChanged(nameof(ViewOriginalTip));
+    }
+
     public bool CanOpenImage => _openFile is not null
         && (RevealStatus is null or ImageRevealStatus.Done)
         && (!string.IsNullOrWhiteSpace(FilePath)
@@ -2818,6 +2868,7 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
         var remoteUri = IsRemoteImageUri(image.Uri)
             ? ImagePipeline.NormalizeUrl(image.Uri!) ?? image.Uri!.Trim()
             : null;
+        if (remoteUri is not null) SourceUri = remoteUri;
         // Compute a lightweight fingerprint so identical updates don't re-decode bitmaps unnecessarily.
         var key = !string.IsNullOrEmpty(image.Base64Data)
             ? $"b64:{image.Base64Data.Length}:{(image.Base64Data.Length > 24 ? image.Base64Data[^24..] : image.Base64Data)}"
@@ -2876,7 +2927,7 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
                     var bytes = Convert.FromBase64String(b64);
                     if (bytes.Length > 0)
                     {
-                        decoded = DecodeBoundedBitmap(bytes);
+                        decoded = ImageDecoders.DecodeThumbnail(bytes, ThumbnailMaxSidePx);
                         if (needsTempSpill)
                         {
                             spilledPath = TryWriteTempImageFile(id, seed, mime, bytes);
@@ -2885,11 +2936,7 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
                 }
                 else if (existingFile is not null)
                 {
-                    var bytes = File.ReadAllBytes(existingFile);
-                    if (bytes.Length > 0)
-                    {
-                        decoded = DecodeBoundedBitmap(bytes);
-                    }
+                    decoded = ImageDecoders.DecodeThumbnail(File.ReadAllBytes(existingFile), ThumbnailMaxSidePx);
                 }
             }
             catch
@@ -2953,7 +3000,7 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
         string? failure = null;
         try
         {
-            using var loaded = await pipeline.LoadAsync(normalizedUri, MaxDecodeWidthPx, CancellationToken.None).ConfigureAwait(false);
+            using var loaded = await pipeline.LoadAsync(normalizedUri, ThumbnailDecodeWidth(pipeline, normalizedUri), CancellationToken.None).ConfigureAwait(false);
             if (loaded.Status == ImageLoadStatus.Loaded && loaded.Lease is not null)
             {
                 lease = loaded.Lease.AddRef();
@@ -3046,6 +3093,61 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
         OnPropertyChanged(nameof(HasFilePath));
         OnPropertyChanged(nameof(FileDisplayName));
         OnPropertyChanged(nameof(CanOpenImage));
+        NotifyCanViewOriginal();
+    }
+
+    /// <summary>
+    /// Pixel width to ask the shared pipeline for so the thumbnail's longest side stays near <see cref="ThumbnailMaxSidePx"/>
+    /// (the pipeline only bounds width, so a portrait picture asks for less).
+    /// </summary>
+    private static int ThumbnailDecodeWidth(ImagePipeline pipeline, string normalizedUri) =>
+        pipeline.TryGetPixelSize(normalizedUri, out var size) && size.Width > 0 && size.Height > 0
+            ? ImageDecoders.Fit(size.Width, size.Height, ThumbnailMaxSidePx).Width
+            : ThumbnailMaxSidePx;
+
+    /// <summary>
+    /// Decodes the full picture behind the thumbnail for the viewer (off the UI thread for local sources). The caller owns
+    /// the result and must dispose it when the viewer closes, so the full-size decode never stays in memory.
+    /// </summary>
+    internal async Task<ConversationOriginalImage?> LoadOriginalAsync(CancellationToken cancellationToken = default)
+    {
+        if (!CanViewOriginal) return null;
+
+        var path = ResolveExistingFilePath(FilePath, _workingDirectory)
+            ?? (!string.IsNullOrEmpty(_materializedTempPath) && File.Exists(_materializedTempPath) ? _materializedTempPath : null);
+        var base64 = path is null ? _cachedBase64 : null;
+        if (path is not null || !string.IsNullOrEmpty(base64))
+        {
+            var bitmap = await Task.Run(() =>
+            {
+                try
+                {
+                    var bytes = path is not null ? File.ReadAllBytes(path) : Convert.FromBase64String(base64!);
+                    return ImageDecoders.DecodeOriginal(bytes);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException)
+                {
+                    return null;
+                }
+            }, cancellationToken).ConfigureAwait(true);
+            return bitmap is null ? null : new ConversationOriginalImage(bitmap, bitmap);
+        }
+
+        var pipeline = (_imageCache ?? MarkdownImageCacheService.TryCurrent)?.Images;
+        if (string.IsNullOrWhiteSpace(SourceUri) || pipeline is null) return null;
+        try
+        {
+            using var loaded = await pipeline.LoadAsync(SourceUri, decodeWidth: 0, cancellationToken).ConfigureAwait(true);
+            if (loaded.Status != ImageLoadStatus.Loaded || loaded.Lease is null) return null;
+            var lease = loaded.Lease.AddRef();
+            // The full-size decode is only for this viewer: keep it out of the shared memory cache.
+            lease.Evict();
+            return new ConversationOriginalImage(lease.Image, lease);
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or InvalidOperationException or NotSupportedException or ObjectDisposedException or ArgumentException or FormatException)
+        {
+            return null;
+        }
     }
 
     private string? TryMaterializeBase64ToTempFile()
@@ -3113,10 +3215,9 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
         {
             try
             {
-                var bytes = Convert.FromBase64String(base64Data);
-                if (bytes.Length > 0)
+                if (ImageDecoders.DecodeThumbnail(Convert.FromBase64String(base64Data), ThumbnailMaxSidePx) is { } decoded)
                 {
-                    return DecodeBoundedBitmap(bytes);
+                    return decoded;
                 }
             }
             catch
@@ -3128,11 +3229,7 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
         {
             try
             {
-                var bytes = File.ReadAllBytes(resolvedFilePath);
-                if (bytes.Length > 0)
-                {
-                    return DecodeBoundedBitmap(bytes);
-                }
+                return ImageDecoders.DecodeThumbnail(File.ReadAllBytes(resolvedFilePath), ThumbnailMaxSidePx);
             }
             catch
             {
@@ -3140,20 +3237,6 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
             }
         }
         return null;
-    }
-
-    private static Bitmap DecodeBoundedBitmap(byte[] bytes)
-    {
-        try
-        {
-            using var ms = new MemoryStream(bytes, writable: false);
-            return Bitmap.DecodeToWidth(ms, MaxDecodeWidthPx);
-        }
-        catch
-        {
-            using var fallback = new MemoryStream(bytes, writable: false);
-            return new Bitmap(fallback);
-        }
     }
 
     private static string? ResolveExistingFilePath(string? path, string? workingDirectory)

@@ -312,7 +312,8 @@
                                    WorkingDirectory="{Binding WorkingDirectory}"
                                    IsPinnedToBottom="{Binding IsPinnedToBottom, Mode=TwoWay}"
                                    ShowJumpToBottom="{Binding ShowJumpToBottom}"
-                                   JumpToBottomCommand="{Binding JumpToBottomCommand}" />
+                                   JumpToBottomCommand="{Binding JumpToBottomCommand}"
+                                   QuoteSelectionCommand="{Binding QuoteSelectionCommand}" />
 
             <!-- Empty State -->
             <StackPanel IsVisible="{Binding IsEmptyTimeline}"

@@ -366,6 +366,9 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public Task ToggleBotConnectorAsync(string botId, string connectorId, bool enabled, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.BotConnectorToggle, new ToggleBotConnectorMessage { BotId = botId, ConnectorId = connectorId, Enabled = enabled }, RemoteJsonContext.Default.ToggleBotConnectorMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
 
+    public Task<BotMessage> ConfigureBotConnectorAsync(ConfigureBotConnectorMessage request, CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.BotConnectorConfigure, request, RemoteJsonContext.Default.ConfigureBotConnectorMessage, RemoteJsonContext.Default.BotMessage, cancellationToken);
+
     // ---- Bot Groups (BotGroupMessages.cs) ----
 
     public async Task<IReadOnlyList<BotGroupMemberDto>> ListBotGroupCandidatesAsync(CancellationToken cancellationToken = default) =>

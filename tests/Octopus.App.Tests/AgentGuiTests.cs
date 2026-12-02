@@ -13,6 +13,7 @@ using Octopus.Agents;
 using Octopus.Agents.Sessions;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui;
+using Octopus.App.Common.Mentions;
 using Octopus.App.Bots;
 using Octopus.App.Collab;
 using Octopus.App.Composition;
@@ -828,6 +829,29 @@ public class AgentGuiTests
             Assert.False(vm.IsCommandPopupOpen);
 
             // Clipboard image bytes attach cleanly when supported
+            vm.InputText = "看 ";
+            vm.ComposerCaretIndex = vm.InputText.Length;
+            Assert.True(vm.AttachImageBytes([1, 2, 3, 4], "clip.png"));
+            Assert.Single(vm.Attachments);
+
+            // ...and leave a named #图N token in the prompt, which is not a collab mention
+            var imageToken = Assert.Single(vm.MentionTokens);
+            Assert.Equal(MentionText.ImageKind, imageToken.Kind);
+            Assert.StartsWith("#", imageToken.Text);
+            Assert.Equal(imageToken.Text[1..], vm.Attachments[0].Attachment.DisplayName);
+            Assert.Equal($"看 {imageToken.Text} ", vm.InputText);
+            Assert.True(vm.AttachImageBytes([5, 6, 7, 8]));
+            Assert.Equal(2, vm.MentionTokens.Count);
+            Assert.NotEqual(vm.MentionTokens[0].Text, vm.MentionTokens[1].Text);
+
+            // Removing the chip takes its token out of the prompt
+            vm.Attachments[0].RemoveChipCommand!.Execute(null);
+            Assert.DoesNotContain(imageToken.Text, vm.InputText);
+            Assert.Single(vm.MentionTokens);
+            vm.Attachments[0].RemoveChipCommand!.Execute(null);
+            Assert.Empty(vm.MentionTokens);
+            Assert.Empty(vm.Attachments);
+            vm.InputText = "";
             Assert.True(vm.AttachImageBytes([1, 2, 3, 4], "clip.png"));
             Assert.Single(vm.Attachments);
 

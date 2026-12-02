@@ -1497,6 +1497,8 @@
                                        IsPinnedToBottom="{Binding IsPinnedToBottom, Mode=TwoWay}"
                                        ShowJumpToBottom="{Binding ShowJumpToBottom}"
                                        JumpToBottomCommand="{Binding JumpToBottomCommand}"
+                                       QuoteSelectionCommand="{Binding QuoteSelectionCommand}"
+                                       SideQuestSelectionCommand="{Binding SideQuestCommand}"
                                        WorkingDirectory="{Binding WorkingDirectory}" />
             </Grid>
         </Grid>

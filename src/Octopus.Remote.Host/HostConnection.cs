@@ -396,6 +396,8 @@ internal sealed class HostConnection : IAsyncDisposable
             await _workspace.ResolveBotItemAsync(request).ConfigureAwait(false);
             return new Nothing();
         });
+        _connection.Handle(RemoteMethods.BotConnectorConfigure, json.ConfigureBotConnectorMessage, json.BotMessage,
+            (request, _) => _workspace.ConfigureBotConnectorAsync(request));
         _connection.Handle(RemoteMethods.BotConnectorToggle, json.ToggleBotConnectorMessage, json.Nothing, async (request, _) =>
         {
             await _workspace.ToggleBotConnectorAsync(request).ConfigureAwait(false);

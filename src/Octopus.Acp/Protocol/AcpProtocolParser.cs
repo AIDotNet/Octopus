@@ -1500,8 +1500,22 @@ public static class AcpProtocolParser
         }
     }
 
+    /// <summary>
+    /// Local tools (shell, file read/search/edit) echo file contents, so a <c>![x](url)</c> in their output is
+    /// source text, not a result to show. Only MCP / fetch / image tools get image cards extracted.
+    /// </summary>
+    private static bool IsLocalToolOutput(AcpToolCallUpdate tc)
+    {
+        if (tc.Kind is "read" or "edit" or "delete" or "move" or "search" or "execute" or "think") return true;
+        var n = tc.Name;
+        if (string.IsNullOrEmpty(n) || n.StartsWith("mcp__", StringComparison.OrdinalIgnoreCase)) return false;
+        return n.ToLowerInvariant() is "bash" or "read" or "grep" or "glob" or "edit" or "write" or "multiedit"
+            or "notebookedit" or "ls" or "shell" or "exec_command" or "terminal";
+    }
+
     private static void ExtractExplicitImageFields(AcpToolCallUpdate tc)
     {
+        if (IsLocalToolOutput(tc)) return;
         var state = new ExplicitImageScanState();
         if (tc.RawOutput is { } rawOut)
         {

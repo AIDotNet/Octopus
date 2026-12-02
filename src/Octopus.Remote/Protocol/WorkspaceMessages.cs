@@ -91,6 +91,7 @@ public static class RemoteMethods
     public const string BotChatDelete = "bot/chat/delete";
     public const string BotItemResolve = "bot/item/resolve";
     public const string BotConnectorToggle = "bot/connector/toggle";
+    public const string BotConnectorConfigure = "bot/connector/configure";
 
     // Bot Groups (multi-bot collaborative rooms).
     public const string BotGroupCandidates = "botGroup/candidates";
