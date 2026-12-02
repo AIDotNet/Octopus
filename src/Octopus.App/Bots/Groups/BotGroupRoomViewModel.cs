@@ -2191,7 +2191,9 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
             result.Name,
             result.BotIds,
             result.ReplyMode,
-            result.MaxHops));
+            result.MaxHops,
+            result.WorkingDirectory,
+            UpdateWorkingDirectory: true));
     }
 
     [RelayCommand]

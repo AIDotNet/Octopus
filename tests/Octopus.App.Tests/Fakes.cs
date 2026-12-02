@@ -306,6 +306,19 @@ public sealed class FakeDialogService : IDialogService
         return Task.FromResult(next);
     }
 
+    public Octopus.App.Bots.BotCategoryDialogResult? NextBotCategory { get; set; }
+    public int NewBotCategoryAsked { get; private set; }
+    public IReadOnlyList<Octopus.Core.Bots.BotDefinition>? LastBotCategoryCandidates { get; private set; }
+
+    public Task<Octopus.App.Bots.BotCategoryDialogResult?> AskNewBotCategoryAsync(IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots)
+    {
+        NewBotCategoryAsked++;
+        LastBotCategoryCandidates = bots;
+        var next = NextBotCategory;
+        NextBotCategory = null;
+        return Task.FromResult(next);
+    }
+
     public int ConnectorCatalogShown { get; private set; }
     public string? LastConnectorCatalogBotId { get; private set; }
 

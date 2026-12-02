@@ -7,6 +7,140 @@
              xmlns:grp="using:Octopus.App.Bots.Groups"
              x:Class="Octopus.App.Bots.BotPanelView"
              x:DataType="vm:BotPanelViewModel">
+    <UserControl.Resources>
+        <DataTemplate x:Key="BotNodeTemplate" x:DataType="vm:BotTreeNodeViewModel">
+            <StackPanel Spacing="1" Margin="0,1,0,3">
+                <!-- Bot parent row -->
+                <Grid Classes="bot-header" ColumnDefinitions="*,Auto">
+                    <Button Classes="row" Classes.selected="{Binding IsCurrent}" Height="32"
+                            Command="{Binding ToggleCommand}"
+                            DataContextChanged="OnBotRowDataContextChanged"
+                            AutomationProperties.Name="{Binding Name}">
+                        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="6" Margin="4,0,4,0">
+                            <!-- Expand/collapse chevron -->
+                            <Panel Width="12" VerticalAlignment="Center">
+                                <lucide:LucideIcon Kind="ChevronDown" Size="12" IsVisible="{Binding IsExpanded}"
+                                                   Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                                <lucide:LucideIcon Kind="ChevronRight" Size="12" IsVisible="{Binding !IsExpanded}"
+                                                   Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                            </Panel>
+
+                            <!-- Bot avatar (image / icon / initial) + small agent accent dot -->
+                            <Grid Grid.Column="1" Width="22" Height="22" VerticalAlignment="Center">
+                                <Border Width="22" Height="22" CornerRadius="6" Background="{Binding AvatarBrush}" ClipToBounds="True">
+                                    <Panel>
+                                        <Image IsVisible="{Binding HasAvatarImage}" Source="{Binding AvatarImage}"
+                                               Width="22" Height="22" Stretch="UniformToFill"
+                                               RenderOptions.BitmapInterpolationMode="HighQuality" />
+                                        <lucide:LucideIcon IsVisible="{Binding HasAvatarIcon}" Kind="{Binding AvatarIcon}" Size="12" Foreground="White"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        <TextBlock IsVisible="{Binding ShowInitial}" Text="{Binding Initial}" Foreground="White" FontSize="11" FontWeight="Bold"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Panel>
+                                </Border>
+                                <Border Width="8" Height="8" CornerRadius="4" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                        Margin="0,0,-1,-1" Background="{arc:ArcDesignTokenResource SurfaceMuted}" Padding="1">
+                                    <Ellipse Fill="{Binding AgentAccent}" />
+                                </Border>
+                            </Grid>
+
+                            <!-- Bot name + optional Paused badge -->
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <TextBlock Classes="body" FontWeight="SemiBold" Text="{Binding Name}"
+                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                <Border IsVisible="{Binding IsPaused}" Padding="4,0" CornerRadius="4"
+                                        Background="{arc:ArcDesignTokenResource BorderSubtle}" VerticalAlignment="Center">
+                                    <TextBlock Classes="hint" FontSize="10" Text="{l:AppLangResource BotPausedTag}" />
+                                </Border>
+                            </StackPanel>
+
+                            <!-- Collapsed attention count or working spinner -->
+                            <Border Grid.Column="3" IsVisible="{Binding ShowCollapsedNeeds}"
+                                    MinWidth="16" Height="16" Padding="4,0" CornerRadius="8" VerticalAlignment="Center"
+                                    Background="{arc:ArcDesignTokenResource Warning}">
+                                <TextBlock Text="{Binding NeedsBadgeText}" FontSize="10" FontWeight="Bold" Foreground="#1C1405"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <arc:ArcSpinner Grid.Column="4" Width="11" Height="11" VerticalAlignment="Center"
+                                            IsVisible="{Binding ShowCollapsedWorking}"
+                                            Foreground="{arc:ArcDesignTokenResource Accent}" />
+                            <Ellipse Grid.Column="5" Width="7" Height="7" VerticalAlignment="Center"
+                                     IsVisible="{Binding ShowUnreadDot}"
+                                     Fill="{arc:ArcDesignTokenResource Accent}" />
+                        </Grid>
+                    </Button>
+
+                    <!-- Quick "+" new chat button on hover -->
+                    <arc:Button Grid.Column="1" Classes="icon" Variant="Ghost" VerticalAlignment="Center"
+                                Command="{Binding NewChatCommand}"
+                                AutomationProperties.Name="{l:AppLangResource BotNewChat}"
+                                arc:Tooltip.Tip="{l:AppLangResource BotNewChat}">
+                        <lucide:LucideIcon Kind="Plus" Size="13" />
+                    </arc:Button>
+                </Grid>
+
+                <!-- Expanded child chats (indented with subtle guide rail) -->
+                <Border IsVisible="{Binding IsExpanded}" Margin="16,0,0,0" Padding="6,0,0,0"
+                        BorderThickness="1,0,0,0" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}">
+                    <StackPanel Spacing="1">
+                        <ItemsControl ItemsSource="{Binding Chats}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Spacing="1" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:BotChatRowViewModel">
+                                    <Button Classes="row" Classes.selected="{Binding IsSelected}"
+                                            Padding="6,5"
+                                            Command="{Binding OpenCommand}"
+                                            DataContextChanged="OnChatRowDataContextChanged"
+                                            AutomationProperties.Name="{Binding Title}">
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
+                                            <!-- Home / Chat icon badge -->
+                                            <Border Width="18" Height="18" CornerRadius="5" VerticalAlignment="Center"
+                                                    Background="{arc:ArcDesignTokenResource BorderSubtle}">
+                                                <lucide:LucideIcon Kind="{Binding Icon}" Size="11"
+                                                                   Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+
+                                            <!-- Chat title + optional subtitle -->
+                                            <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                                <TextBlock Classes="body" FontSize="12" Text="{Binding Title}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Classes="hint" FontSize="10.5" Text="{Binding Subtitle}"
+                                                           IsVisible="{Binding HasSubtitle}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+
+                                            <!-- Right status: needs dot / working spinner / relative time -->
+                                            <Panel Grid.Column="2" VerticalAlignment="Center" Margin="4,0,0,0">
+                                                <Ellipse Width="7" Height="7" IsVisible="{Binding NeedsYou}"
+                                                         Fill="{arc:ArcDesignTokenResource Warning}" />
+                                                <arc:ArcSpinner Width="10" Height="10" IsVisible="{Binding IsWorking}"
+                                                                Foreground="{arc:ArcDesignTokenResource Accent}" />
+                                                <TextBlock Classes="hint" FontSize="10.5" IsVisible="{Binding ShowTime}"
+                                                           Text="{Binding TimeText}" />
+                                            </Panel>
+                                        </Grid>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- Inline "+ New chat" row -->
+                        <Button Classes="row" Padding="6,4" Command="{Binding NewChatCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <lucide:LucideIcon Kind="Plus" Size="12" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
+                                <TextBlock Classes="hint" Text="{l:AppLangResource BotNewChat}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+    </UserControl.Resources>
     <UserControl.Styles>
         <Style Selector="Button.bot-template-card">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -55,7 +189,7 @@
 
         <!-- Always-at-top "+ New Bot" + "+ New Group" + Import from link -->
         <Border Grid.Row="1" Padding="10,6,10,4">
-            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="5">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="5">
                 <arc:Button x:Name="NewBotButton" Variant="Primary" Size="Small" HorizontalAlignment="Stretch"
                             Command="{Binding NewBotCommand}"
                             AutomationProperties.Name="{l:AppLangResource BotNewButton}">
@@ -74,7 +208,14 @@
                         <TextBlock Text="{l:AppLangResource BotGroupNewButton}" FontWeight="Medium" VerticalAlignment="Center" />
                     </StackPanel>
                 </arc:Button>
-                <arc:Button Grid.Column="2" Variant="Secondary" Size="Small" Padding="7,0" MinWidth="28"
+                <arc:Button x:Name="NewCategoryButton" Grid.Column="2" Variant="Secondary" Size="Small" Padding="7,0" MinWidth="28"
+                            IsVisible="{Binding ShowNewGroupButton}"
+                            Command="{Binding NewCategoryCommand}"
+                            AutomationProperties.Name="{l:AppLangResource BotCategoryNewButton}"
+                            arc:Tooltip.Tip="{l:AppLangResource BotCategoryNewButton}">
+                    <lucide:LucideIcon Kind="Tags" Size="14" VerticalAlignment="Center" />
+                </arc:Button>
+                <arc:Button Grid.Column="3" Variant="Secondary" Size="Small" Padding="7,0" MinWidth="28"
                             Command="{Binding ImportBotFromLinkCommand}"
                             AutomationProperties.Name="{l:AppLangResource BotImportFromLinkButton}"
                             arc:Tooltip.Tip="{l:AppLangResource BotImportFromLinkButton}">
@@ -300,147 +441,49 @@
                 <TextBlock Classes="caption" Margin="6,2,6,2" IsVisible="{Binding HasGroups}"
                            Text="{l:AppLangResource BotGroupSectionBots}" />
 
-                <ItemsControl ItemsSource="{Binding BotNodes}">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <StackPanel Spacing="2" />
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:BotTreeNodeViewModel">
-                        <StackPanel Spacing="1" Margin="0,1,0,3">
-                            <!-- Bot parent row -->
-                            <Grid Classes="bot-header" ColumnDefinitions="*,Auto">
-                                <Button Classes="row" Classes.selected="{Binding IsCurrent}" Height="32"
-                                        Command="{Binding ToggleCommand}"
-                                        DataContextChanged="OnBotRowDataContextChanged"
-                                        AutomationProperties.Name="{Binding Name}">
-                                    <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="6" Margin="4,0,4,0">
-                                        <!-- Expand/collapse chevron -->
+                <!-- Bot sections: ungrouped first, then one header per group label -->
+                <ItemsControl ItemsSource="{Binding BotSections}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Spacing="4" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:BotListSectionViewModel">
+                            <StackPanel Spacing="2">
+                                <!-- Collapsible group header (hidden for the ungrouped section) -->
+                                <Button Classes="row" IsVisible="{Binding ShowHeader}"
+                                        Padding="6,4" Command="{Binding ToggleCommand}"
+                                        AutomationProperties.Name="{Binding Header}">
+                                    <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="6">
                                         <Panel Width="12" VerticalAlignment="Center">
                                             <lucide:LucideIcon Kind="ChevronDown" Size="12" IsVisible="{Binding IsExpanded}"
                                                                Foreground="{arc:ArcDesignTokenResource TextMuted}" />
                                             <lucide:LucideIcon Kind="ChevronRight" Size="12" IsVisible="{Binding !IsExpanded}"
                                                                Foreground="{arc:ArcDesignTokenResource TextMuted}" />
                                         </Panel>
-
-                                        <!-- Bot avatar (image / icon / initial) + small agent accent dot -->
-                                        <Grid Grid.Column="1" Width="22" Height="22" VerticalAlignment="Center">
-                                            <Border Width="22" Height="22" CornerRadius="6" Background="{Binding AvatarBrush}" ClipToBounds="True">
-                                                <Panel>
-                                                    <Image IsVisible="{Binding HasAvatarImage}" Source="{Binding AvatarImage}"
-                                                           Width="22" Height="22" Stretch="UniformToFill"
-                                                           RenderOptions.BitmapInterpolationMode="HighQuality" />
-                                                    <lucide:LucideIcon IsVisible="{Binding HasAvatarIcon}" Kind="{Binding AvatarIcon}" Size="12" Foreground="White"
-                                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                    <TextBlock IsVisible="{Binding ShowInitial}" Text="{Binding Initial}" Foreground="White" FontSize="11" FontWeight="Bold"
-                                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                </Panel>
-                                            </Border>
-                                            <Border Width="8" Height="8" CornerRadius="4" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                                                    Margin="0,0,-1,-1" Background="{arc:ArcDesignTokenResource SurfaceMuted}" Padding="1">
-                                                <Ellipse Fill="{Binding AgentAccent}" />
-                                            </Border>
-                                        </Grid>
-
-                                        <!-- Bot name + optional Paused badge -->
-                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                            <TextBlock Classes="body" FontWeight="SemiBold" Text="{Binding Name}"
-                                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                            <Border IsVisible="{Binding IsPaused}" Padding="4,0" CornerRadius="4"
-                                                    Background="{arc:ArcDesignTokenResource BorderSubtle}" VerticalAlignment="Center">
-                                                <TextBlock Classes="hint" FontSize="10" Text="{l:AppLangResource BotPausedTag}" />
-                                            </Border>
-                                        </StackPanel>
-
-                                        <!-- Collapsed attention count or working spinner -->
-                                        <Border Grid.Column="3" IsVisible="{Binding ShowCollapsedNeeds}"
-                                                MinWidth="16" Height="16" Padding="4,0" CornerRadius="8" VerticalAlignment="Center"
-                                                Background="{arc:ArcDesignTokenResource Warning}">
-                                            <TextBlock Text="{Binding NeedsBadgeText}" FontSize="10" FontWeight="Bold" Foreground="#1C1405"
-                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                        </Border>
-                                        <arc:ArcSpinner Grid.Column="4" Width="11" Height="11" VerticalAlignment="Center"
-                                                        IsVisible="{Binding ShowCollapsedWorking}"
-                                                        Foreground="{arc:ArcDesignTokenResource Accent}" />
-                                        <Ellipse Grid.Column="5" Width="7" Height="7" VerticalAlignment="Center"
-                                                 IsVisible="{Binding ShowUnreadDot}"
-                                                 Fill="{arc:ArcDesignTokenResource Accent}" />
+                                        <lucide:LucideIcon Grid.Column="1" Kind="Folder" Size="13"
+                                                           Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                           VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="2" Classes="caption" Text="{Binding Header}"
+                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="3" Classes="hint" Text="{Binding CountText}"
+                                                   VerticalAlignment="Center" />
                                     </Grid>
                                 </Button>
 
-                                <!-- Quick "+" new chat button on hover -->
-                                <arc:Button Grid.Column="1" Classes="icon" Variant="Ghost" VerticalAlignment="Center"
-                                            Command="{Binding NewChatCommand}"
-                                            AutomationProperties.Name="{l:AppLangResource BotNewChat}"
-                                            arc:Tooltip.Tip="{l:AppLangResource BotNewChat}">
-                                    <lucide:LucideIcon Kind="Plus" Size="13" />
-                                </arc:Button>
-                            </Grid>
-
-                            <!-- Expanded child chats (indented with subtle guide rail) -->
-                            <Border IsVisible="{Binding IsExpanded}" Margin="16,0,0,0" Padding="6,0,0,0"
-                                    BorderThickness="1,0,0,0" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}">
-                                <StackPanel Spacing="1">
-                                    <ItemsControl ItemsSource="{Binding Chats}">
-                                        <ItemsControl.ItemsPanel>
-                                            <ItemsPanelTemplate>
-                                                <StackPanel Spacing="1" />
-                                            </ItemsPanelTemplate>
-                                        </ItemsControl.ItemsPanel>
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate x:DataType="vm:BotChatRowViewModel">
-                                                <Button Classes="row" Classes.selected="{Binding IsSelected}"
-                                                        Padding="6,5"
-                                                        Command="{Binding OpenCommand}"
-                                                        DataContextChanged="OnChatRowDataContextChanged"
-                                                        AutomationProperties.Name="{Binding Title}">
-                                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
-                                                        <!-- Home / Chat icon badge -->
-                                                        <Border Width="18" Height="18" CornerRadius="5" VerticalAlignment="Center"
-                                                                Background="{arc:ArcDesignTokenResource BorderSubtle}">
-                                                            <lucide:LucideIcon Kind="{Binding Icon}" Size="11"
-                                                                               Foreground="{arc:ArcDesignTokenResource TextSecondary}"
-                                                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                        </Border>
-
-                                                        <!-- Chat title + optional subtitle -->
-                                                        <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                                                            <TextBlock Classes="body" FontSize="12" Text="{Binding Title}"
-                                                                       TextTrimming="CharacterEllipsis" />
-                                                            <TextBlock Classes="hint" FontSize="10.5" Text="{Binding Subtitle}"
-                                                                       IsVisible="{Binding HasSubtitle}"
-                                                                       TextTrimming="CharacterEllipsis" />
-                                                        </StackPanel>
-
-                                                        <!-- Right status: needs dot / working spinner / relative time -->
-                                                        <Panel Grid.Column="2" VerticalAlignment="Center" Margin="4,0,0,0">
-                                                            <Ellipse Width="7" Height="7" IsVisible="{Binding NeedsYou}"
-                                                                     Fill="{arc:ArcDesignTokenResource Warning}" />
-                                                            <arc:ArcSpinner Width="10" Height="10" IsVisible="{Binding IsWorking}"
-                                                                            Foreground="{arc:ArcDesignTokenResource Accent}" />
-                                                            <TextBlock Classes="hint" FontSize="10.5" IsVisible="{Binding ShowTime}"
-                                                                       Text="{Binding TimeText}" />
-                                                        </Panel>
-                                                    </Grid>
-                                                </Button>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-
-                                    <!-- Inline "+ New chat" row -->
-                                    <Button Classes="row" Padding="6,4" Command="{Binding NewChatCommand}">
-                                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                            <lucide:LucideIcon Kind="Plus" Size="12" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
-                                            <TextBlock Classes="hint" Text="{l:AppLangResource BotNewChat}" VerticalAlignment="Center" />
-                                        </StackPanel>
-                                    </Button>
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
+                                <ItemsControl ItemsSource="{Binding Bots}" IsVisible="{Binding IsExpanded}"
+                                              ItemTemplate="{StaticResource BotNodeTemplate}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Spacing="2" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                </ItemsControl>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
             </StackPanel>
         </arc:ScrollArea>
     </Grid>

@@ -1731,6 +1731,23 @@
     <unit id="BotScheduleLastFailed"><segment><source>Last run failed: {0}</source><target state="translated">上次运行失败：{0}</target></segment></unit>
     <unit id="BotScheduleLastMissed"><segment><source>Skipped a run while Octopus was closed</source><target state="translated">Octopus 未运行时错过了一次</target></segment></unit>
     <unit id="AgentGuiDropFilesHint"><segment><source>Drop files or folders to attach</source><target state="translated">松开以添加文件或文件夹</target></segment></unit>
+    <unit id="BotCategoryNewButton"><segment><source>New bot group</source><target state="translated">新建分组</target></segment></unit>
+    <unit id="BotCategoryDialogCreateTitle"><segment><source>New bot group</source><target state="translated">新建分组</target></segment></unit>
+    <unit id="BotCategoryDialogCreateDescription"><segment><source>Put the selected bots into one group label to organize them per project and tell same-name bots apart.</source><target state="translated">把选中的 Bot 归入同一个分组，按项目组织并区分同名 Bot。</target></segment></unit>
+    <unit id="BotCategoryDialogNameLabel"><segment><source>Group name</source><target state="translated">分组名称</target></segment></unit>
+    <unit id="BotCategoryDialogNamePlaceholder"><segment><source>e.g. Project A</source><target state="translated">例如：项目A</target></segment></unit>
+    <unit id="BotCategoryDialogMembersRequired"><segment><source>Pick at least one bot and a name</source><target state="translated">至少选择一个 Bot 并填写分组名</target></segment></unit>
+    <unit id="BotCategoryDialogHint"><segment><source>Same-name bots can live in different groups; sections collapse in the Bot panel.</source><target state="translated">同名 Bot 可放在不同分组下；分组在 Bot 面板中可折叠展开。</target></segment></unit>
+    <unit id="BotCategoryDialogCreate"><segment><source>Create</source><target state="translated">创建分组</target></segment></unit>
+    <unit id="BotSettingsGroupLabel"><segment><source>Group</source><target state="translated">分组</target></segment></unit>
+    <unit id="BotSettingsGroupNoGroup"><segment><source>No group</source><target state="translated">未分组</target></segment></unit>
+    <unit id="BotSettingsWorkingDirectoryLabel"><segment><source>Working directory</source><target state="translated">工作目录</target></segment></unit>
+    <unit id="BotSettingsWorkingDirectoryPlaceholder"><segment><source>Leave empty for the bot home</source><target state="translated">留空使用 Bot 主目录</target></segment></unit>
+    <unit id="BotSettingsWorkingDirectoryChoose"><segment><source>Choose folder</source><target state="translated">选择目录</target></segment></unit>
+    <unit id="BotSettingsWorkingDirectoryClear"><segment><source>Clear directory</source><target state="translated">清除目录</target></segment></unit>
+    <unit id="BotDialogGroupLabel"><segment><source>Group</source><target state="translated">分组</target></segment></unit>
+    <unit id="BotGroupDialogWorkingDirectoryLabel"><segment><source>Working directory (optional)</source><target state="translated">工作目录（可选）</target></segment></unit>
+    <unit id="BotGroupDialogWorkingDirectoryPlaceholder"><segment><source>Leave empty for the bots' own settings</source><target state="translated">留空时使用各 Bot 设置</target></segment></unit>
     <unit id="BotGroupNewButton"><segment><source>New Group</source><target state="translated">新建群组</target></segment></unit>
     <unit id="BotGroupNoBotsTitle"><segment><source>Create a bot first</source><target state="translated">请先创建一个 Bot</target></segment></unit>
     <unit id="BotGroupNoBotsBody"><segment><source>You need at least one bot before creating a Bot Group.</source><target state="translated">创建 Bot 群组前，请先至少创建一个 Bot。</target></segment></unit>

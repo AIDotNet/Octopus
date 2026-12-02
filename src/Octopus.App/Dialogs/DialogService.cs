@@ -752,7 +752,7 @@ public sealed class DialogService(
                 hostOptions.Add(new SelectOption("ssh:" + ssh.Alias, ssh.Alias));
             }
             var initialHost = projects?.ActiveDeviceKey ?? "local";
-            using var model = new Octopus.App.Bots.NewBotDialogViewModel(catalog, scanner, settings, initialTemplateId, hostOptions, initialHost, remoteRuntime, pickers, icons, discovery);
+            using var model = new Octopus.App.Bots.NewBotDialogViewModel(catalog, scanner, settings, initialTemplateId, hostOptions, initialHost, remoteRuntime, pickers, icons, discovery, existingGroups: ExistingBotGroups());
             var view = new Octopus.App.Bots.NewBotDialogView(model);
             var dialog = new Dialog
             {
@@ -772,6 +772,17 @@ public sealed class DialogService(
             model.DiscardUnusedImages(request?.Image);
             return request;
         });
+
+    private static IReadOnlyList<string> ExistingBotGroups()
+    {
+        var bots = Composition.AppHost.Get<Octopus.App.Bots.IBotService>();
+        return [.. bots.Bots
+            .Select(b => b.Group)
+            .OfType<string>()
+            .Select(g => g.Trim())
+            .Where(g => g.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
 
     public Task ShowConnectorCatalogAsync(Octopus.Core.Bots.BotDefinition bot, Octopus.App.Bots.IBotService bots) =>
         OnUiAsync(async () =>
@@ -923,6 +934,63 @@ public sealed class DialogService(
 
     public Task<Octopus.App.Bots.Groups.BotGroupDialogResult?> AskNewBotGroupAsync(IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots) =>
         ShowBotGroupDialogAsync(existingGroup: null, bots);
+
+    public Task<Octopus.App.Bots.BotCategoryDialogResult?> AskNewBotCategoryAsync(IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots) =>
+        OnUiAsync(async () =>
+        {
+            if (windows.Window is null)
+            {
+                return null;
+            }
+            var catalog = Composition.AppHost.Get<Octopus.Agents.IAgentCatalog>();
+            var model = new Octopus.App.Bots.BotCategoryDialogViewModel(bots, catalog, icons);
+            var view = new Octopus.App.Bots.BotCategoryDialogView(model);
+
+            var cancelButton = new TKCode.Arc.Button
+            {
+                Content = AppLangResources.Get(AppLangResourceKind.Cancel),
+                Variant = ButtonVariant.Secondary,
+                Size = ControlSize.Small,
+            };
+            var confirmButton = new TKCode.Arc.Button
+            {
+                Content = AppLangResources.Get(AppLangResourceKind.BotCategoryDialogCreate),
+                Variant = ButtonVariant.Primary,
+                Size = ControlSize.Small,
+                IsEnabled = model.CanConfirm,
+            };
+            var actions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Spacing = 8,
+            };
+            actions.Children.Add(cancelButton);
+            actions.Children.Add(confirmButton);
+
+            var dialog = new Dialog
+            {
+                Size = ControlSize.Medium,
+                Title = AppLangResources.Get(AppLangResourceKind.BotCategoryDialogCreateTitle),
+                Description = AppLangResources.Get(AppLangResourceKind.BotCategoryDialogCreateDescription),
+                Content = view,
+                Actions = actions,
+            };
+            dialog.Resources[DialogSurfaceTokens.Key(DialogSurfaceTokenKind.PanelWidthMD)] = 500.0;
+
+            model.ValidationChanged += (_, _) => Dispatcher.UIThread.Post(() => confirmButton.IsEnabled = model.CanConfirm);
+            cancelButton.Click += (_, _) => dialog.Close(false);
+            confirmButton.Click += (_, _) =>
+            {
+                if (model.CanConfirm)
+                {
+                    dialog.Close(true);
+                }
+            };
+
+            var result = await dialog.ShowAsync(windows.Window);
+            return result is true ? model.BuildResult() : null;
+        });
 
     public Task<Octopus.App.Bots.Groups.BotGroupDialogResult?> AskEditBotGroupAsync(
         Octopus.Core.Bots.BotGroupDefinition group,
