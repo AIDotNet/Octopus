@@ -61,6 +61,7 @@ public sealed class ProjectCardsApiTests
 
         var avatar = root.GetLogicalDescendants().OfType<Border>().First(b => b.Width == 32);
         Assert.Equal(Color.Parse("#123456"), Assert.IsType<SolidColorBrush>(avatar.Background).Color);
+        Assert.Contains(root.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "HO");
         Assert.Contains(root.GetLogicalDescendants().OfType<LucideIcon>(), i => i.Kind == LucideIconKind.Folder && i.IsVisible);
         Assert.Contains(root.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "2");
         window.Close();

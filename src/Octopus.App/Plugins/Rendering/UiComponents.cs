@@ -760,8 +760,8 @@ internal sealed class AvatarComponent : IUiComponent
         {
             var text = new TextBlock
             {
-                Text = InitialOf(name),
-                FontSize = Math.Round(size * 0.42),
+                Text = InitialsOf(name),
+                FontSize = Math.Round(size * 0.36),
                 FontWeight = FontWeight.Bold,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -776,8 +776,17 @@ internal sealed class AvatarComponent : IUiComponent
         }
     }
 
-    private static string InitialOf(string name) =>
-        string.IsNullOrWhiteSpace(name) ? "?" : char.ConvertFromUtf32(char.ConvertToUtf32(name.Trim(), 0)).ToUpperInvariant();
+    private static string InitialsOf(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "?";
+        var elements = StringInfo.GetTextElementEnumerator(name.Trim());
+        var initials = new System.Text.StringBuilder(4);
+        for (var count = 0; count < 2 && elements.MoveNext(); count++)
+        {
+            initials.Append(elements.GetTextElement());
+        }
+        return initials.ToString().ToUpperInvariant();
+    }
 }
 
 internal sealed class BadgeComponent : IUiComponent
