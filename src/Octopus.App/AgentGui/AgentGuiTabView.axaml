@@ -556,10 +556,16 @@
                 <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
             </Style>
         </Style>
-        <Style Selector="StackPanel.composerFooterMetric > TextBlock, StackPanel.composerFooterMetric > lucide|LucideIcon">
+        <Style Selector="StackPanel.composerFooterMetric > TextBlock">
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
         </Style>
-        <Style Selector="StackPanel.composerFooterMetric.streaming > TextBlock, StackPanel.composerFooterMetric.streaming > lucide|LucideIcon">
+        <Style Selector="StackPanel.composerFooterMetric > lucide|LucideIcon">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+        </Style>
+        <Style Selector="StackPanel.composerFooterMetric.streaming > TextBlock">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        </Style>
+        <Style Selector="StackPanel.composerFooterMetric.streaming > lucide|LucideIcon">
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
         </Style>
         <Style Selector="Button.activityChip">

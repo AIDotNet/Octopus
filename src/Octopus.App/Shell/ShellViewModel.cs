@@ -341,7 +341,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         OnPropertyChanged(nameof(ShowBrandInCapsule));
         OnPropertyChanged(nameof(IsAccountCapsuleInteractive));
     }
-    public bool ShowStatusBar => _layout?.ShowStatusBar ?? true;
+    public bool ShowStatusBar => _layout?.ShowStatusBar ?? false;
     public bool ShowStatusProjectContext => _layout?.IsStatusBarItemVisible(WorkbenchLayoutService.StatusItemProject) ?? true;
     public bool ShowStatusModeText => _layout?.IsStatusBarItemVisible(WorkbenchLayoutService.StatusItemReady) ?? true;
     public bool ShowStatusSettingsButton => _layout?.IsStatusBarItemVisible(WorkbenchLayoutService.StatusItemSettings) ?? true;
