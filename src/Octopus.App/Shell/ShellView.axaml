@@ -19,6 +19,7 @@
              xmlns:cowork="using:Octopus.App.CoWorkPrompt"
              xmlns:onboarding="using:Octopus.App.Onboarding"
              xmlns:updates="using:Octopus.App.Updates"
+             xmlns:common="using:Octopus.App.Common"
              xmlns:vm="using:Octopus.App.Shell"
              x:Class="Octopus.App.Shell.ShellView"
              x:DataType="vm:ShellViewModel">
@@ -131,11 +132,20 @@
                     <Panel Grid.Column="1" IsVisible="{Binding ShowPluginSidebarLayout}">
                         <ContentControl x:Name="PluginSidebarLayoutHost" />
                     </Panel>
+                    <!-- Built on first use (DeferredContent): most sessions never open the bots or the marketplace. -->
                     <Panel Grid.Column="1" IsVisible="{Binding ShowBotSidebar}">
-                        <bots:BotPanelView x:Name="BotPanel" DataContext="{Binding BotPanel}" />
+                        <common:DeferredContent IsRealized="{Binding ShowBotSidebar}">
+                            <DataTemplate x:DataType="vm:ShellViewModel">
+                                <bots:BotPanelView x:Name="BotPanel" DataContext="{Binding BotPanel}" />
+                            </DataTemplate>
+                        </common:DeferredContent>
                     </Panel>
                     <Panel Grid.Column="1" IsVisible="{Binding IsPluginMarketplaceMode}">
-                        <marketplace:PluginMarketplaceSidebarView DataContext="{Binding PluginMarketplace}" />
+                        <common:DeferredContent IsRealized="{Binding IsPluginMarketplaceMode}">
+                            <DataTemplate x:DataType="vm:ShellViewModel">
+                                <marketplace:PluginMarketplaceSidebarView DataContext="{Binding PluginMarketplace}" />
+                            </DataTemplate>
+                        </common:DeferredContent>
                     </Panel>
                 </Grid>
             </Grid>
@@ -162,11 +172,19 @@
                             <workspace:WorkspaceView x:Name="WorkspaceHost" DataContext="{Binding Workspace}" />
                         </Panel>
                         <Panel IsVisible="{Binding IsPluginMarketplaceMode}">
-                            <marketplace:PluginMarketplaceWorkspaceView x:Name="PluginMarketplaceHost" DataContext="{Binding PluginMarketplace}" />
+                            <common:DeferredContent x:Name="PluginMarketplaceHostSlot" IsRealized="{Binding IsPluginMarketplaceMode}">
+                                <DataTemplate x:DataType="vm:ShellViewModel">
+                                    <marketplace:PluginMarketplaceWorkspaceView x:Name="PluginMarketplaceHost" DataContext="{Binding PluginMarketplace}" />
+                                </DataTemplate>
+                            </common:DeferredContent>
                         </Panel>
-                        <!-- First-run setup guide: over the workspace only, so the sidebar stays usable. -->
+                        <!-- First-run setup guide: over the workspace only, so the sidebar stays usable. Built only when it opens. -->
                         <Panel IsVisible="{Binding Onboarding.IsOpen, FallbackValue=False}">
-                            <onboarding:OnboardingView DataContext="{Binding Onboarding}" />
+                            <common:DeferredContent IsRealized="{Binding Onboarding.IsOpen, FallbackValue=False}">
+                                <DataTemplate x:DataType="vm:ShellViewModel">
+                                    <onboarding:OnboardingView DataContext="{Binding Onboarding}" />
+                                </DataTemplate>
+                            </common:DeferredContent>
                         </Panel>
                         <appearance:ThemeGlassRimOverlay CornerRadius="{DynamicResource OctopusThemeIslandRadiusValue}" IntensityScale="0.65" />
                     </Panel>
@@ -292,10 +310,18 @@
                         <explorer:ExplorerPanelView x:Name="RightPanel" />
                     </Panel>
                     <Panel IsVisible="{Binding ShowSingleBotRightPanel}">
-                        <bots:BotRightPanelView x:Name="BotRightPanel" DataContext="{Binding BotRightPanel}" />
+                        <common:DeferredContent x:Name="BotRightPanelSlot" IsRealized="{Binding ShowSingleBotRightPanel}">
+                            <DataTemplate x:DataType="vm:ShellViewModel">
+                                <bots:BotRightPanelView x:Name="BotRightPanel" DataContext="{Binding BotRightPanel}" />
+                            </DataTemplate>
+                        </common:DeferredContent>
                     </Panel>
                     <Panel IsVisible="{Binding ShowGroupRightPanel}">
-                        <botGroups:BotGroupRightPanelView x:Name="BotGroupRightPanel" DataContext="{Binding BotGroupRightPanel}" />
+                        <common:DeferredContent x:Name="BotGroupRightPanelSlot" IsRealized="{Binding ShowGroupRightPanel}">
+                            <DataTemplate x:DataType="vm:ShellViewModel">
+                                <botGroups:BotGroupRightPanelView x:Name="BotGroupRightPanel" DataContext="{Binding BotGroupRightPanel}" />
+                            </DataTemplate>
+                        </common:DeferredContent>
                     </Panel>
                 </Grid>
                 <appearance:ThemeGlassRimOverlay CornerRadius="{DynamicResource OctopusThemeIslandRadiusValue}" IntensityScale="0.8" />
@@ -358,32 +384,49 @@
             <chrome:CaptionButtonsView IsVisible="{Binding ShowsCaptionButtons}" Margin="6,0,0,0" />
         </StackPanel>
 
+        <!-- The popover menus are built the first time they open (ShellView.axaml.cs realizes them before ShowAt). -->
         <arc:Popover x:Name="LauncherPopover" Placement="Bottom" Alignment="Start">
-            <launcher:LauncherMenu x:Name="LauncherMenuView" DataContext="{Binding Launcher}" />
+            <common:DeferredContent x:Name="LauncherMenuSlot" IsRealized="{Binding #LauncherPopover.IsOpen}">
+                <DataTemplate x:DataType="vm:ShellViewModel">
+                    <launcher:LauncherMenu x:Name="LauncherMenuView" DataContext="{Binding Launcher}" />
+                </DataTemplate>
+            </common:DeferredContent>
         </arc:Popover>
 
         <arc:Popover x:Name="RunConfigsPopover" Placement="Bottom" Alignment="End">
-            <runconfigs:RunConfigsView x:Name="RunConfigsPopoverView" DataContext="{Binding RunConfigs}" />
+            <common:DeferredContent x:Name="RunConfigsSlot" IsRealized="{Binding #RunConfigsPopover.IsOpen}">
+                <DataTemplate x:DataType="vm:ShellViewModel">
+                    <runconfigs:RunConfigsView x:Name="RunConfigsPopoverView" DataContext="{Binding RunConfigs}" />
+                </DataTemplate>
+            </common:DeferredContent>
         </arc:Popover>
 
         <!-- One merged identity menu: who (account + relay), where (device list), then account actions. Opened from the rail's
              device badge, the panel's device pill, or the top-left capsule when the activity bar is hidden. -->
         <arc:Popover x:Name="DevicePopover" Placement="Right" Alignment="Start">
-            <StackPanel Width="300" Spacing="8">
-                <account:AccountMenuHeaderView x:Name="AccountMenuHeader" DataContext="{Binding Account}" />
-                <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
-                <sidebar:DeviceSwitcherView x:Name="DeviceSwitcherMenuView" DataContext="{Binding DeviceSwitcher}" />
-                <StackPanel Spacing="8" IsVisible="{Binding Account.IsSignedIn}">
-                    <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
-                    <account:AccountMenuActionsView x:Name="AccountMenuActions" DataContext="{Binding Account}" />
-                </StackPanel>
-            </StackPanel>
+            <common:DeferredContent x:Name="DeviceMenuSlot" IsRealized="{Binding #DevicePopover.IsOpen}">
+                <DataTemplate x:DataType="vm:ShellViewModel">
+                    <StackPanel Width="300" Spacing="8">
+                        <account:AccountMenuHeaderView x:Name="AccountMenuHeader" DataContext="{Binding Account}" />
+                        <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
+                        <sidebar:DeviceSwitcherView x:Name="DeviceSwitcherMenuView" DataContext="{Binding DeviceSwitcher}" />
+                        <StackPanel Spacing="8" IsVisible="{Binding Account.IsSignedIn}">
+                            <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
+                            <account:AccountMenuActionsView x:Name="AccountMenuActions" DataContext="{Binding Account}" />
+                        </StackPanel>
+                    </StackPanel>
+                </DataTemplate>
+            </common:DeferredContent>
         </arc:Popover>
 
-        <!-- Centered account sign-in dialog (Scheme B). -->
-        <account:AccountSignInOverlay x:Name="AccountSignInModal"
-                                      DataContext="{Binding Account}"
-                                      IsVisible="{Binding IsSignInDialogOpen}" />
+        <!-- Centered account sign-in dialog (Scheme B), built the first time it opens. -->
+        <common:DeferredContent IsRealized="{Binding Account.IsSignInDialogOpen}">
+            <DataTemplate x:DataType="vm:ShellViewModel">
+                <account:AccountSignInOverlay x:Name="AccountSignInModal"
+                                              DataContext="{Binding Account}"
+                                              IsVisible="{Binding IsSignInDialogOpen}" />
+            </DataTemplate>
+        </common:DeferredContent>
 
         <!-- Non-intrusive GitHub Star floating pill at the bottom right (Scheme C); yields to UpdateCard and Settings. -->
         <star:StarPromptView x:Name="StarPrompt" DataContext="{Binding StarPrompt}"
