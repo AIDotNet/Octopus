@@ -841,7 +841,11 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public void OpenSettings(string? section = null) => _navigator.OpenSettings(section);
 
     [RelayCommand]
-    private void ToggleSidebar() => IsSidebarCollapsed = !IsSidebarCollapsed;
+    private void ToggleSidebar()
+    {
+        if (IsSidebarCollapsed) _bots?.SetBotMode(false);
+        IsSidebarCollapsed = !IsSidebarCollapsed;
+    }
 
     [RelayCommand]
     private void OpenSettingsPage() => OpenSettings();
