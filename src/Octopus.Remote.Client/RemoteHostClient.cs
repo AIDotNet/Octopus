@@ -303,8 +303,17 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public Task<WorkspaceMessage> CreateWorkspaceAsync(CreateWorkspaceMessage request, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.WorkspaceCreate, request, RemoteJsonContext.Default.CreateWorkspaceMessage, RemoteJsonContext.Default.WorkspaceMessage, cancellationToken);
 
-    public async Task<IReadOnlyList<AgentMessage>> ListAgentsAsync(CancellationToken cancellationToken = default) =>
-        (await CallAsync(RemoteMethods.AgentCatalog, new Nothing(), RemoteJsonContext.Default.Nothing, RemoteJsonContext.Default.AgentListMessage, cancellationToken).ConfigureAwait(false)).Agents;
+    public Task<IReadOnlyList<AgentMessage>> ListAgentsAsync(CancellationToken cancellationToken = default) =>
+        ListAgentsAsync(rescan: false, cancellationToken);
+
+    /// <summary>Lists the agents installed and enabled on the host; when <paramref name="rescan"/> is true, asks the host to re-scan before replying.</summary>
+    public async Task<IReadOnlyList<AgentMessage>> ListAgentsAsync(bool rescan, CancellationToken cancellationToken = default) =>
+        (await CallAsync(
+            RemoteMethods.AgentCatalog,
+            new AgentCatalogRequestMessage { Rescan = rescan },
+            RemoteJsonContext.Default.AgentCatalogRequestMessage,
+            RemoteJsonContext.Default.AgentListMessage,
+            cancellationToken).ConfigureAwait(false)).Agents;
 
     // ---- Bots (BotMessages.cs) ----
 

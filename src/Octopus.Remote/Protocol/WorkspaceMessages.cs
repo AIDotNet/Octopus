@@ -522,6 +522,13 @@ public sealed class RenameItemMessage
     public string? Title { get; set; }
 }
 
+/// <summary>Parameters for <see cref="RemoteMethods.AgentCatalog"/>; empty JSON (<c>{}</c>) defaults <see cref="Rescan"/> to false.</summary>
+public sealed class AgentCatalogRequestMessage
+{
+    /// <summary>When true, asks the host to re-scan installed agents (including refreshing its login environment) before returning the list.</summary>
+    public bool Rescan { get; set; }
+}
+
 /// <summary>An agent that is installed and enabled on the host, with what can be chosen when starting it.</summary>
 public sealed class AgentMessage
 {

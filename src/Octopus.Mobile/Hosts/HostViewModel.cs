@@ -1275,6 +1275,45 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
         Prompt = "";
         ErrorText = null;
         IsOpen = Projects.Count > 0;
+        if (IsOpen) _ = RefreshHostAgentsOnOpenAsync();
+    }
+
+    private async Task RefreshHostAgentsOnOpenAsync()
+    {
+        if (!_host.IsOnline) return;
+        var beforeIds = _host.Agents.Select(a => (a.Id, a.SupportsAcp, a.DefaultGui)).ToList();
+        await _workspace.RefreshAgentsAsync(_host, rescan: true);
+        if (!IsOpen) return;
+        var afterIds = _host.Agents.Select(a => (a.Id, a.SupportsAcp, a.DefaultGui)).ToList();
+        if (beforeIds.SequenceEqual(afterIds)) return;
+
+        var selectedAgentId = Agent?.Id;
+        var terminalWasSelected = SelectedKind >= beforeIds.Count;
+        SelectedKind = -1;
+        Kinds.Clear();
+        foreach (var agent in _host.Agents) Kinds.Add(agent.Name);
+        Kinds.Add(MobileLangResources.Get(MobileLangResourceKind.Terminal));
+        if (terminalWasSelected)
+        {
+            SelectedKind = _host.Agents.Count;
+        }
+        else if (selectedAgentId is not null)
+        {
+            var found = -1;
+            for (var i = 0; i < _host.Agents.Count; i++)
+            {
+                if (string.Equals(_host.Agents[i].Id, selectedAgentId, StringComparison.Ordinal))
+                {
+                    found = i;
+                    break;
+                }
+            }
+            SelectedKind = found >= 0 ? found : 0;
+        }
+        else
+        {
+            SelectedKind = 0;
+        }
     }
 
     public void Dispose()

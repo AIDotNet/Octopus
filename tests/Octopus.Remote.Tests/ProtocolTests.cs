@@ -841,6 +841,22 @@ public class ProtocolTests
         Assert.Equal(maxPayload, receivedMax);
     }
 
+    [Fact]
+    public void Agent_catalog_request_is_wire_compatible_with_empty_nothing_both_ways()
+    {
+        // Older host decoding a newer client's {"rescan":true} as Nothing succeeds cleanly.
+        var encodedRequest = JsonSerializer.SerializeToUtf8Bytes(
+            new AgentCatalogRequestMessage { Rescan = true },
+            RemoteJsonContext.Default.AgentCatalogRequestMessage);
+        Assert.NotNull(JsonSerializer.Deserialize(encodedRequest, RemoteJsonContext.Default.Nothing));
+
+        // Newer host decoding an older client's {} (Nothing) gets Rescan == false.
+        var encodedNothing = JsonSerializer.SerializeToUtf8Bytes(new Nothing(), RemoteJsonContext.Default.Nothing);
+        var decoded = JsonSerializer.Deserialize(encodedNothing, RemoteJsonContext.Default.AgentCatalogRequestMessage);
+        Assert.NotNull(decoded);
+        Assert.False(decoded!.Rescan);
+    }
+
     private sealed class CustomProvider(string scheme, IMessageTransport transport) : ITransportProvider
     {
         public string Scheme { get; } = scheme;

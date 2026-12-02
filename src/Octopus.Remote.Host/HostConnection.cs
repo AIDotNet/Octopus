@@ -126,8 +126,8 @@ internal sealed class HostConnection : IAsyncDisposable
             (request, _) => _workspace.GetWorkspaceOptionsAsync(request.ProjectId));
         _connection.Handle(RemoteMethods.WorkspaceCreate, json.CreateWorkspaceMessage, json.WorkspaceMessage,
             (request, _) => _workspace.CreateWorkspaceAsync(request));
-        _connection.Handle(RemoteMethods.AgentCatalog, json.Nothing, json.AgentListMessage,
-            async (_, _) => new AgentListMessage { Agents = [.. await _workspace.ListAgentsAsync().ConfigureAwait(false)] });
+        _connection.Handle(RemoteMethods.AgentCatalog, json.AgentCatalogRequestMessage, json.AgentListMessage,
+            async (request, ct) => new AgentListMessage { Agents = [.. await _workspace.ListAgentsAsync(request.Rescan, ct).ConfigureAwait(false)] });
         _connection.Handle(RemoteMethods.SessionAttach, json.AttachMessage, json.AttachedMessage, (request, _) => AttachAsync(request));
         _connection.Handle(RemoteMethods.SessionDetach, json.ChannelMessage, json.Nothing, (request, _) =>
         {

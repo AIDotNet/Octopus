@@ -38,6 +38,8 @@ public interface IHostWorkspace
     Task<WorkspaceMessage> CreateWorkspaceAsync(CreateWorkspaceMessage request) =>
         throw new RemoteException(RemoteProtocol.MethodNotFound, "Branch workspaces are not supported by this host.");
     Task<IReadOnlyList<AgentMessage>> ListAgentsAsync();
+    /// <summary>Lists installed and enabled agents; when <paramref name="rescan"/> is true, re-scans installed agents on the host first.</summary>
+    Task<IReadOnlyList<AgentMessage>> ListAgentsAsync(bool rescan, CancellationToken cancellationToken = default) => ListAgentsAsync();
 
     /// <summary>
     /// Shows an item's terminal to a device: starts its program when it does not run yet (in a terminal of the given

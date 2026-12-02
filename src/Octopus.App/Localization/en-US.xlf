@@ -334,6 +334,7 @@
     <unit id="NoAgentsInSshProject"><segment><source>Agents don't run in a project on an SSH host yet. Run them in a terminal there instead.</source></segment></unit>
     <unit id="DefaultBadge"><segment><source>Default</source></segment></unit>
     <unit id="ShowLaunchOptions"><segment><source>Show launch options</source></segment></unit>
+    <unit id="LauncherRescanAgents"><segment><source>Rescan agents</source></segment></unit>
     <unit id="AgentSettingsMenu"><segment><source>Agent settings…</source></segment></unit>
     <unit id="SearchModels"><segment><source>Search models</source></segment></unit>
     <unit id="FastMode"><segment><source>Fast mode</source></segment></unit>

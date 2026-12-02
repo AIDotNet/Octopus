@@ -70,6 +70,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     private readonly PluginManager? _pluginManager;
     private readonly IAutoStartService? _autoStart;
     private readonly HostConversations _conversations;
+    private readonly Lock _agentsSignatureGate = new();
+    private string _lastExposedAgentsSignature;
 
     public HostWorkspace(IProjectService projects, IItemLaunchService launcher, ITerminalConnectionFactory factory, TerminalSessionRegistry sessions,
         ITabContentRegistry tabs, IItemActivityService activity, IAgentCatalog catalog, IAgentScanner scanner, ISettingsStore settings, IShellResolver shells,
@@ -116,10 +118,14 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         _settings = settings;
         _shells = shells;
         _conversations = new HostConversations(tabs);
+        _lastExposedAgentsSignature = ComputeExposedAgentsSignature();
         projects.Changed += OnProjectsChanged;
         activity.Changed += OnActivityChanged;
         bots?.Changed += OnBotsChanged;
         botGroups?.Changed += OnBotGroupsChanged;
+        scanner.Changed += OnAgentsStateChanged;
+        catalog.Changed += OnAgentsStateChanged;
+        settings.Changed += OnAgentsStateChanged;
     }
 
     public event Action? Changed;
@@ -228,7 +234,22 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         return [.. project.Items.Where(IsSession).Select(item => ToMessage(project, item))];
     });
 
-    public Task<ItemMessage> CreateItemAsync(CreateItemMessage request) => OnUi(() =>
+    public async Task<ItemMessage> CreateItemAsync(CreateItemMessage request)
+    {
+        if (request.Kind == ItemKinds.Agent
+            && !string.IsNullOrWhiteSpace(request.AgentId)
+            && _catalog.Find(request.AgentId) is { } requestedDefinition
+            && _scanner.Find(requestedDefinition.Id) is null)
+        {
+            // Self-heal when an agent was manually installed on the host after startup scan.
+            try { await _scanner.ScanAsync().ConfigureAwait(false); }
+            catch (Exception) { }
+        }
+
+        return await OnUi(() => CreateItemOnUi(request)).ConfigureAwait(false);
+    }
+
+    private ItemMessage CreateItemOnUi(CreateItemMessage request)
     {
         var project = FindProject(request.ProjectId);
         ProjectWorkspace? workspace = null;
@@ -322,7 +343,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         // Behind whatever the person at this computer is looking at.
         _projects.AddItem(project, item, activate: false);
         return ToMessage(project, item);
-    });
+    }
 
     public async Task RemoveItemAsync(string itemId)
     {
@@ -490,32 +511,41 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         HeadBranch = item.HeadBranch,
     };
 
-    public Task<IReadOnlyList<AgentMessage>> ListAgentsAsync() => OnUi<IReadOnlyList<AgentMessage>>(() =>
+    public Task<IReadOnlyList<AgentMessage>> ListAgentsAsync() => ListAgentsAsync(rescan: false);
+
+    public async Task<IReadOnlyList<AgentMessage>> ListAgentsAsync(bool rescan, CancellationToken cancellationToken = default)
     {
-        var agents = _settings.Current.Agents;
-        var list = new List<AgentMessage>();
-        foreach (var installation in _scanner.Current.Installations)
+        if (rescan)
         {
-            if (_catalog.Find(installation.AgentId) is not { } definition || !agents.ProfileOf(definition.Id).Enabled) continue;
-            var capabilities = definition.Capabilities;
-            list.Add(new AgentMessage
-            {
-                Id = definition.Id,
-                Name = definition.Name,
-                Models = [.. (capabilities.Model?.Options ?? []).Select(option => new AgentChoiceMessage { Id = option.Id, Label = option.DisplayLabel })],
-                AllowCustomModel = capabilities.Model?.AllowCustom ?? false,
-                EffortLabel = capabilities.Effort is null ? null : capabilities.Effort.Label ?? "Effort",
-                Efforts = [.. (capabilities.Effort?.Options ?? []).Select(option => new AgentChoiceMessage { Id = option.Id, Label = option.DisplayLabel })],
-                TakesPrompt = capabilities.Prompt is not null,
-                IsDefault = definition.Id == agents.DefaultAgentId,
-                SupportsAcp = definition.SupportsAcp,
-                DefaultSurface = definition.SupportsAcp && AgentSurfaceResolver.Resolve(definition, agents) == AgentSurface.Gui
-                    ? ItemSurfaces.Gui
-                    : ItemSurfaces.Terminal,
-            });
+            await _scanner.ScanAsync(cancellationToken).ConfigureAwait(false);
         }
-        return list;
-    });
+        return await OnUi<IReadOnlyList<AgentMessage>>(() =>
+        {
+            var agents = _settings.Current.Agents;
+            var list = new List<AgentMessage>();
+            foreach (var installation in _scanner.Current.Installations)
+            {
+                if (_catalog.Find(installation.AgentId) is not { } definition || !agents.ProfileOf(definition.Id).Enabled) continue;
+                var capabilities = definition.Capabilities;
+                list.Add(new AgentMessage
+                {
+                    Id = definition.Id,
+                    Name = definition.Name,
+                    Models = [.. (capabilities.Model?.Options ?? []).Select(option => new AgentChoiceMessage { Id = option.Id, Label = option.DisplayLabel })],
+                    AllowCustomModel = capabilities.Model?.AllowCustom ?? false,
+                    EffortLabel = capabilities.Effort is null ? null : capabilities.Effort.Label ?? "Effort",
+                    Efforts = [.. (capabilities.Effort?.Options ?? []).Select(option => new AgentChoiceMessage { Id = option.Id, Label = option.DisplayLabel })],
+                    TakesPrompt = capabilities.Prompt is not null,
+                    IsDefault = definition.Id == agents.DefaultAgentId,
+                    SupportsAcp = definition.SupportsAcp,
+                    DefaultSurface = definition.SupportsAcp && AgentSurfaceResolver.Resolve(definition, agents) == AgentSurface.Gui
+                        ? ItemSurfaces.Gui
+                        : ItemSurfaces.Terminal,
+                });
+            }
+            return list;
+        }).ConfigureAwait(false);
+    }
 
     public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink) =>
         AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom: null);
@@ -897,7 +927,46 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         _activity.Changed -= OnActivityChanged;
         _bots?.Changed -= OnBotsChanged;
         _botGroups?.Changed -= OnBotGroupsChanged;
+        _scanner.Changed -= OnAgentsStateChanged;
+        _catalog.Changed -= OnAgentsStateChanged;
+        _settings.Changed -= OnAgentsStateChanged;
         _conversations.Dispose();
+    }
+
+    private void OnAgentsStateChanged(object? sender, EventArgs e)
+    {
+        if (_scanner.IsScanning) return;
+        var signature = ComputeExposedAgentsSignature();
+        var changed = false;
+        lock (_agentsSignatureGate)
+        {
+            if (!string.Equals(_lastExposedAgentsSignature, signature, StringComparison.Ordinal))
+            {
+                _lastExposedAgentsSignature = signature;
+                changed = true;
+            }
+        }
+        if (changed) Changed?.Invoke();
+    }
+
+    private string ComputeExposedAgentsSignature()
+    {
+        var agents = _settings.Current.Agents;
+        var sb = new System.Text.StringBuilder();
+        foreach (var installation in _scanner.Current.Installations)
+        {
+            if (_catalog.Find(installation.AgentId) is not { } definition || !agents.ProfileOf(definition.Id).Enabled) continue;
+            var isDefault = definition.Id == agents.DefaultAgentId;
+            var surface = definition.SupportsAcp && AgentSurfaceResolver.Resolve(definition, agents) == AgentSurface.Gui
+                ? ItemSurfaces.Gui
+                : ItemSurfaces.Terminal;
+            sb.Append(definition.Id).Append('|')
+                .Append(definition.Name).Append('|')
+                .Append(isDefault ? '1' : '0').Append('|')
+                .Append(definition.SupportsAcp ? '1' : '0').Append('|')
+                .Append(surface).Append('\n');
+        }
+        return sb.ToString();
     }
 
     private void OnBotsChanged(object? sender, BotChangedEventArgs e) => Changed?.Invoke();
@@ -1143,6 +1212,16 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
 
     public async Task<BotDefaultModelsMessage> ListBotDefaultModelsAsync(BotDefaultModelsRequest request, CancellationToken cancellationToken)
     {
+        var requestedAgentId = request.AgentId.Trim();
+        if (requestedAgentId.Length > 0
+            && _catalog.Find(requestedAgentId) is { } requestedDef
+            && _settings.Current.Agents.ProfileOf(requestedDef.Id).Enabled
+            && _scanner.Find(requestedDef.Id) is null)
+        {
+            try { await _scanner.ScanAsync(cancellationToken).ConfigureAwait(false); }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested) { }
+        }
+
         var snapshot = await OnUi(() =>
         {
             var bot = FindBot(RequireBots(), request.BotId);

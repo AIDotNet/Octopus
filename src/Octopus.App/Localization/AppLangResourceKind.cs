@@ -364,6 +364,7 @@ public enum AppLangResourceKind
     NoAgentsInSshProject,
     DefaultBadge,
     ShowLaunchOptions,
+    LauncherRescanAgents,
     AgentSettingsMenu,
     SearchModels,
     FastMode,

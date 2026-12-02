@@ -140,6 +140,7 @@ public sealed class HelloMessage
 [JsonSerializable(typeof(CreateItemMessage))]
 [JsonSerializable(typeof(ItemRefMessage))]
 [JsonSerializable(typeof(RenameItemMessage))]
+[JsonSerializable(typeof(AgentCatalogRequestMessage))]
 [JsonSerializable(typeof(AgentListMessage))]
 [JsonSerializable(typeof(AttachMessage))]
 [JsonSerializable(typeof(AttachedMessage))]
