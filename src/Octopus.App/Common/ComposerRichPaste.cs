@@ -1,0 +1,125 @@
+using System.Text;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+
+namespace Octopus.App.Common;
+
+/// <summary>
+/// Makes a composer <see cref="TextBox"/> keep the links of rich text pasted into it: when the clipboard carries HTML with
+/// links, the paste inserts Markdown (<c>[text](url)</c>) instead of the flattened plain text. Everything else is left to the
+/// text box's own paste, so a plain-text clipboard, an image, or a platform that offers no HTML behaves exactly as before.
+/// <see cref="PastePlain"/> is the escape hatch (Ctrl/Cmd+Shift+V).
+/// </summary>
+public sealed class ComposerRichPaste
+{
+    private static readonly TimeSpan ClipboardTimeout = TimeSpan.FromSeconds(2);
+
+    private readonly TextBox _box;
+    private bool _nativeNext;
+
+    public ComposerRichPaste(TextBox box)
+    {
+        _box = box;
+        box.AddHandler(TextBox.PastingFromClipboardEvent, OnPastingFromClipboard);
+    }
+
+    /// <summary>Whether a key press is the "paste as plain text" shortcut: Ctrl+Shift+V, or Cmd+Shift+V on macOS.</summary>
+    public static bool IsPlainPasteGesture(Key key, KeyModifiers modifiers)
+    {
+        var paste = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        return key == Key.V && modifiers.HasFlag(paste) && modifiers.HasFlag(KeyModifiers.Shift);
+    }
+
+    /// <summary>Pastes the clipboard's plain text, ignoring any HTML on it.</summary>
+    public void PastePlain() => PasteNative();
+
+    private void PasteNative()
+    {
+        _nativeNext = true;
+        try
+        {
+            _box.Paste();
+        }
+        finally
+        {
+            _nativeNext = false;
+        }
+    }
+
+    private void OnPastingFromClipboard(object? sender, RoutedEventArgs e)
+    {
+        if (_nativeNext)
+        {
+            // Our own plain paste (or the fall-back below) coming back through the text box.
+            _nativeNext = false;
+            return;
+        }
+        if (e is not PastingFromClipboardEventArgs { Clipboard: { } clipboard }) return;
+        e.Handled = true;
+        _ = PasteAsync(clipboard);
+    }
+
+    private async Task PasteAsync(IClipboard clipboard)
+    {
+        string? markdown = null;
+        try
+        {
+            markdown = await TryReadMarkdownAsync(clipboard).WaitAsync(ClipboardTimeout);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            // A clipboard that cannot be read as HTML is pasted as plain text below.
+        }
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            if (markdown is null)
+            {
+                PasteNative();
+                return;
+            }
+            // Typed-text path of the text box: replaces the selection, honours undo, and keeps the caret after the insert.
+            _box.RaiseEvent(new TextInputEventArgs { RoutedEvent = InputElement.TextInputEvent, Text = markdown });
+        });
+    }
+
+    /// <summary>
+    /// The Markdown for the HTML on <paramref name="clipboard"/>, or null when the paste should stay plain: no HTML, an image on
+    /// the clipboard (image paste keeps its own handling), or HTML without a link worth preserving.
+    /// </summary>
+    internal static async Task<string?> TryReadMarkdownAsync(IClipboard clipboard)
+    {
+        using var data = await clipboard.TryGetDataAsync();
+        if (data is null || data.Formats.Contains(DataFormat.Bitmap)) return null;
+        var format = data.Formats.FirstOrDefault(IsHtmlFormat);
+        if (format is null) return null;
+
+        foreach (var item in data.Items)
+        {
+            if (!item.Formats.Contains(format)) continue;
+            var html = DecodeClipboardValue(await item.TryGetRawAsync(format));
+            if (!string.IsNullOrEmpty(html)) return HtmlClipboardMarkdown.Convert(html);
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// HTML goes by a different name on every platform (<c>text/html</c> on Linux and the web, <c>public.html</c> on macOS,
+    /// <c>HTML Format</c> on Windows), so a format counts when its identifier says "html".
+    /// </summary>
+    internal static bool IsHtmlFormat(DataFormat format) =>
+        format.Kind == DataFormatKind.Platform && format.Identifier.Contains("html", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A clipboard value as text: strings as they are; bytes as UTF-16 when they start with a byte-order mark, else UTF-8.</summary>
+    internal static string? DecodeClipboardValue(object? raw) => raw switch
+    {
+        string text => text,
+        byte[] { Length: > 1 } bytes when bytes[0] == 0xFF && bytes[1] == 0xFE => Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2),
+        byte[] { Length: > 1 } bytes when bytes[0] == 0xFE && bytes[1] == 0xFF => Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2),
+        byte[] bytes => Encoding.UTF8.GetString(bytes).TrimEnd('\0'),
+        _ => null,
+    };
+}

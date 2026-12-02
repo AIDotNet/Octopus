@@ -4851,12 +4851,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     currentAssistant?.Complete(showDuration: false);
                     currentAssistant = null;
                     currentUser ??= new UserTurnItem("", null, ReusePrompt) { MessageId = userImg.MessageId };
-                    currentUser.Attachments.Add(new AttachmentChipViewModel(new AcpPromptAttachment
+                    currentUser.Attachments.Add(AttachmentChipViewModel.ForSentMessage(new AcpPromptAttachment
                     {
                         Kind = "image",
                         Path = userImg.Image.FilePath ?? userImg.Image.Uri ?? "",
                         DisplayName = userImg.Image.AltText ?? "image",
                         MimeType = userImg.Image.MimeType,
+                        Base64Data = userImg.Image.Base64Data,
                     }));
                     break;
                 }
