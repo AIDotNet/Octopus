@@ -168,19 +168,24 @@ public sealed class MobileBotsTests
         Assert.True(Phone.Until(() => row.Bounds.Width > 0));
         TapWhenReady(phone, row);
         Assert.True(Phone.Until(() => vm.IsDefaultAgentPickerOpen));
-        var picker = page.FindControl<ComboBox>("DefaultModelOptions")!;
-        Assert.False(picker.IsDropDownOpen);
-        TapWhenReady(phone, picker, touch: true);
-        Assert.True(Phone.Until(() => picker.IsDropDownOpen && picker.ContainerFromIndex(0) is Control { Bounds.Height: > 0 }));
+        var modelButton = page.FindControl<Control>("DefaultModelButton")!;
+        var menu = page.FindControl<Avalonia.Controls.Primitives.Popup>("DefaultModelMenu")!;
+        var picker = page.FindControl<ListBox>("DefaultModelOptions")!;
+        Assert.False(menu.IsOpen);
+        var triggerText = Assert.Single(modelButton.GetVisualDescendants().OfType<TextBlock>());
+        Assert.Equal(vm.DefaultModelNames[vm.SelectedDefaultModelIndex], triggerText.Text);
+        TapWhenReady(phone, modelButton, touch: true);
+        Assert.True(Phone.Until(() => menu.IsOpen && picker.ContainerFromIndex(0) is Control { Bounds.Height: > 0 }),
+            $"Model popup open={menu.IsOpen}, width={menu.Width}, options={picker.ItemCount}, list bounds={picker.Bounds}.");
         var scroller = picker.ContainerFromIndex(0)!.GetVisualAncestors().OfType<ScrollViewer>().First();
         Assert.True(scroller.Extent.Height > scroller.Viewport.Height);
-        Assert.True(scroller.Bounds.Height <= picker.MaxDropDownHeight);
+        Assert.True(scroller.Bounds.Height <= menu.MaxHeight);
         var save = page.FindControl<Control>("SaveDefaultAgentButton")!;
         var last = models.Length; // Index 0 follows the host default.
         Assert.False(IsVisibleInPicker(last));
         SwipeTo(last, towardsEnd: true);
         TapWhenReady(phone, picker.ContainerFromIndex(last)!, touch: true);
-        Assert.True(Phone.Until(() => !picker.IsDropDownOpen && vm.SelectedDefaultModelIndex == last));
+        Assert.True(Phone.Until(() => !menu.IsOpen && vm.SelectedDefaultModelIndex == last));
         Assert.Null(bot.DefaultModelId);
         TapWhenReady(phone, save);
         Assert.True(Phone.Until(() => bot.DefaultModelId is not null));
@@ -191,8 +196,13 @@ public sealed class MobileBotsTests
         TapWhenReady(phone, row);
         Assert.True(Phone.Until(() => vm.IsDefaultAgentPickerOpen));
         Assert.True(Phone.Until(() => vm.SelectedDefaultModelIndex == last));
-        TapWhenReady(phone, picker, touch: true);
-        Assert.True(Phone.Until(() => picker.IsDropDownOpen));
+        TapWhenReady(phone, modelButton, touch: true);
+        Assert.True(Phone.Until(() => menu.IsOpen));
+        Assert.True(phone.Shell.HandleBackRequest());
+        Assert.False(menu.IsOpen);
+        Assert.True(vm.IsDefaultAgentPickerOpen);
+        TapWhenReady(phone, modelButton, touch: true);
+        Assert.True(Phone.Until(() => menu.IsOpen && picker.ContainerFromIndex(last) is Control { Bounds.Height: > 0 }));
         scroller = picker.ContainerFromIndex(last)!.GetVisualAncestors().OfType<ScrollViewer>().First();
         SwipeTo(0, towardsEnd: false);
         TapWhenReady(phone, picker.ContainerFromIndex(0)!, touch: true);
