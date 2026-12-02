@@ -113,13 +113,37 @@ public sealed class ComposerRichPaste
     internal static bool IsHtmlFormat(DataFormat format) =>
         format.Kind == DataFormatKind.Platform && format.Identifier.Contains("html", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>A clipboard value as text: strings as they are; bytes as UTF-16 when they start with a byte-order mark, else UTF-8.</summary>
-    internal static string? DecodeClipboardValue(object? raw) => raw switch
+    private static readonly UTF8Encoding StrictUtf8 = new(false, throwOnInvalidBytes: true);
+
+    /// <summary>
+    /// A clipboard value as text: strings as they are; bytes as UTF-16 when they start with a byte-order mark, else UTF-8. Bytes that
+    /// are not valid UTF-8 (some older Windows programs put CF_HTML on the clipboard in the ANSI code page) are read with
+    /// <paramref name="ansi"/> (default: the Windows ANSI code page) instead of turning every accented or CJK letter into U+FFFD.
+    /// </summary>
+    internal static string? DecodeClipboardValue(object? raw, Func<byte[], string?>? ansi = null)
     {
-        string text => text,
-        byte[] { Length: > 1 } bytes when bytes[0] == 0xFF && bytes[1] == 0xFE => Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2),
-        byte[] { Length: > 1 } bytes when bytes[0] == 0xFE && bytes[1] == 0xFF => Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2),
-        byte[] bytes => Encoding.UTF8.GetString(bytes).TrimEnd('\0'),
-        _ => null,
-    };
+        switch (raw)
+        {
+            case string text:
+                return text;
+            case byte[] { Length: > 1 } bytes when bytes[0] == 0xFF && bytes[1] == 0xFE:
+                return Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2);
+            case byte[] { Length: > 1 } bytes when bytes[0] == 0xFE && bytes[1] == 0xFF:
+                return Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2);
+            case byte[] bytes:
+                var end = bytes.Length;
+                while (end > 0 && bytes[end - 1] == 0) end--;
+                try
+                {
+                    return StrictUtf8.GetString(bytes, 0, end);
+                }
+                catch (DecoderFallbackException)
+                {
+                    var trimmed = bytes[..end];
+                    return (ansi is null ? WindowsAnsi.TryDecode(trimmed) : ansi(trimmed)) ?? Encoding.UTF8.GetString(trimmed);
+                }
+            default:
+                return null;
+        }
+    }
 }

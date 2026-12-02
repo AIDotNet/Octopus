@@ -118,8 +118,22 @@ public sealed class ComposerRichPasteTests
         Assert.Equal("héllo", ComposerRichPaste.DecodeClipboardValue(System.Text.Encoding.UTF8.GetBytes("héllo\0")));
         Assert.Equal("héllo", ComposerRichPaste.DecodeClipboardValue(Utf16(System.Text.Encoding.Unicode, "héllo")));
         Assert.Equal("héllo", ComposerRichPaste.DecodeClipboardValue(Utf16(System.Text.Encoding.BigEndianUnicode, "héllo")));
+        Assert.Equal("a 页面", ComposerRichPaste.DecodeClipboardValue(System.Text.Encoding.UTF8.GetBytes("a 页面")));
         Assert.Null(ComposerRichPaste.DecodeClipboardValue(42));
         Assert.Null(ComposerRichPaste.DecodeClipboardValue(null));
+    }
+
+    [Fact]
+    public void Clipboard_bytes_that_are_not_utf8_are_read_in_the_ansi_code_page_not_as_replacement_characters()
+    {
+        // Some older Windows programs write CF_HTML in the system ANSI code page; 0xE9 on its own is not valid UTF-8.
+        byte[] latin1 = [.. System.Text.Encoding.ASCII.GetBytes("caf"), 0xE9];
+        Assert.Equal("café", ComposerRichPaste.DecodeClipboardValue(latin1, bytes => System.Text.Encoding.Latin1.GetString(bytes)));
+
+        // With no ANSI decoder available the text is still returned (lossy), never thrown.
+        Assert.Equal("caf\uFFFD", ComposerRichPaste.DecodeClipboardValue(latin1, _ => null));
+        // Valid UTF-8 never goes through the ANSI decoder.
+        Assert.Equal("café", ComposerRichPaste.DecodeClipboardValue(System.Text.Encoding.UTF8.GetBytes("café"), _ => throw new InvalidOperationException()));
     }
 
     [Theory]
