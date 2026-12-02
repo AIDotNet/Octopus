@@ -23,7 +23,7 @@ public sealed class ComposerRichPasteTests
             box.SelectionStart = 1;
             box.SelectionEnd = 2; // the space between A and B is replaced
             box.Paste();
-            await WaitForTextAsync(box, "AB", unchanged: false);
+            await WaitForTextAsync(box, "A B", unchanged: false);
 
             Assert.Equal("ARead [the guide](https://example.com/guide) firstB", box.Text);
             Assert.Equal("ARead [the guide](https://example.com/guide) first".Length, box.CaretIndex);
