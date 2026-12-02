@@ -1,0 +1,67 @@
+using System.Text.Json.Nodes;
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Avalonia.LogicalTree;
+using Avalonia.Media;
+using Octopus.App.Activity;
+using Octopus.App.Composition;
+using Octopus.App.Plugins.Rendering;
+using Octopus.App.Services;
+using Octopus.Core.Projects;
+using Octopus.Plugins.Runtime;
+using TKCode.Arc.Icons.Lucide;
+using Xunit;
+
+namespace Octopus.App.Tests.Plugins;
+
+/// <summary>The project metadata and UI primitives the Project Cards plugin uses for a mobile-style list.</summary>
+public sealed class ProjectCardsApiTests
+{
+    private sealed class Sink : IUiEventSink
+    {
+        public void Fire(string handlerId, JsonArray args) { }
+        public void ExecuteCommand(string commandId, JsonArray args) { }
+        public Task<string?> PickPathAsync(bool folder, string? title) => Task.FromResult<string?>(null);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Projects_snapshot_carries_the_native_group_and_item_activity()
+    {
+        var projects = AppHost.Get<IProjectService>();
+        var backend = projects.AddProject(Directory.CreateTempSubdirectory("cards-api-backend-").FullName, "ho_backend");
+        var webui = projects.AddProject(Directory.CreateTempSubdirectory("cards-api-webui-").FullName, "ho_webui");
+        var group = projects.AddGroup("HO", [backend.Id, webui.Id]);
+        projects.SetGroupColor(group.Id, "#123456");
+        var agent = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Claude" };
+        projects.AddItem(backend, agent);
+        AppHost.Get<IItemActivityService>().ReportStatus(agent.Id, ItemActivity.Working);
+
+        var info = AppHost.Get<IPluginProjectContext>().All.Single(p => p.Name == "ho_backend");
+        Assert.Equal(group.Id, info.GroupId);
+        Assert.Equal("HO", info.GroupName);
+        Assert.Equal("#123456", info.GroupColor);
+        Assert.Equal("working", info.Items!.Single(i => i.Id == agent.Id).Activity);
+    }
+
+    [AvaloniaFact]
+    public void Renderer_draws_a_hex_colored_avatar_and_a_section_icon_and_badge()
+    {
+        var renderer = new UiRenderer(new Sink());
+        var tree = JsonNode.Parse("""
+            { "t": "Column", "p": {}, "c": [
+              { "t": "Avatar", "p": { "name": "ho_backend", "color": "#123456", "size": "md" } },
+              { "t": "Section", "p": { "title": "HO", "icon": "lucide:folder", "color": "#123456", "badge": "2" } }
+            ] }
+            """)!.AsObject();
+        var root = renderer.Render(tree, null);
+        var window = new Window { Content = root };
+        window.Show();
+        Frames.Pump();
+
+        var avatar = root.GetLogicalDescendants().OfType<Border>().First(b => b.Width == 32);
+        Assert.Equal(Color.Parse("#123456"), Assert.IsType<SolidColorBrush>(avatar.Background).Color);
+        Assert.Contains(root.GetLogicalDescendants().OfType<LucideIcon>(), i => i.Kind == LucideIconKind.Folder && i.IsVisible);
+        Assert.Contains(root.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "2");
+        window.Close();
+    }
+}

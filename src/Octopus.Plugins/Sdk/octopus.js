@@ -466,6 +466,7 @@ export const ui = Object.freeze({
   markdown: (source, props) => node('Markdown', { ...props, source: String(source) }),
   code: (source, props) => node('Code', { ...props, source: String(source) }),
   icon: (ref, props) => node('Icon', { ...props, icon: ref }),
+  avatar: leaf('Avatar'),
   image: (src, props) => node('Image', { ...props, src }),
   badge: (text, props) => node('Badge', { ...props, text: String(text) }),
   progress: leaf('Progress'), spinner: leaf('Spinner'), skeleton: leaf('Skeleton'),

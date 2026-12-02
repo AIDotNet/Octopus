@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -45,6 +46,7 @@ internal static class UiComponents
         ["Markdown"] = new MarkdownComponent(),
         ["Code"] = new CodeComponent(),
         ["Icon"] = new IconComponent(),
+        ["Avatar"] = new AvatarComponent(),
         ["Badge"] = new BadgeComponent(),
         ["Kbd"] = new KbdComponent(),
         ["Progress"] = new ProgressComponent(),
@@ -99,25 +101,41 @@ internal sealed class Flex(Orientation orientation, double defaultGap = 0) : IUi
 {
     public bool HasChildren => true;
 
-    public Control Create(NodeState state, UiRenderer renderer) => new Border { Child = new Grid() };
+    public Control Create(NodeState state, UiRenderer renderer)
+    {
+        var border = new Border { Child = new Grid() };
+        // A whole card is clickable when the plugin gives it an onClick / command. Child buttons handle their own
+        // press first, so an inner action does not also run the card's handler.
+        border.AddHandler(InputElement.PointerReleasedEvent, (_, e) =>
+        {
+            if (e.InitialPressMouseButton == MouseButton.Left) renderer.Fire(state, "onClick");
+        }, RoutingStrategies.Bubble);
+        return border;
+    }
 
     public void Update(Control control, NodeState state, UiRenderer renderer)
     {
         var border = (Border)control;
         var p = state.Props;
         border.Padding = UiLayout.Spacing(p["padding"]);
-        if (UiLayout.SurfaceToken(Str(p, "background")) is { } surface) UiRenderer.BindToken(state, border, Border.BackgroundProperty, surface);
-        else border.Background = null;
-        if (UiLayout.BorderToken(Str(p, "border")) is { } line)
+        var background = Str(p, "background");
+        UiRenderer.BindBrush(state, border, Border.BackgroundProperty, background, UiLayout.SurfaceToken(background));
+        var line = Str(p, "border");
+        if (line is not null)
         {
             border.BorderThickness = new Thickness(1);
-            border.CornerRadius = new CornerRadius(6);
-            UiRenderer.BindToken(state, border, Border.BorderBrushProperty, line);
+            border.CornerRadius = new CornerRadius(Num(p, "radius") is { } r ? Math.Clamp(r, 0, 24) : 6);
+            UiRenderer.BindBrush(state, border, Border.BorderBrushProperty, line, UiLayout.BorderToken(line));
         }
         else
         {
             border.BorderThickness = default;
+            border.CornerRadius = Num(p, "radius") is { } r ? new CornerRadius(Math.Clamp(r, 0, 24)) : default;
+            UiRenderer.BindBrush(state, border, Border.BorderBrushProperty, null, null);
         }
+        border.Cursor = UiRenderer.Handler(p, "onClick") is not null || Str(p, "command") is not null
+            ? new Cursor(StandardCursorType.Hand)
+            : null;
     }
 
     public void SetChildren(Control control, NodeState state, IReadOnlyList<Control> children)
@@ -272,13 +290,25 @@ internal sealed class ScrollComponent : IUiComponent
 internal sealed class CardComponent : IUiComponent
 {
     public bool HasChildren => true;
-    public Control Create(NodeState state, UiRenderer renderer) => new Card { Content = new StackPanel { Spacing = 8 } };
+
+    public Control Create(NodeState state, UiRenderer renderer)
+    {
+        var card = new Card { Content = new StackPanel { Spacing = 8 } };
+        card.AddHandler(InputElement.PointerReleasedEvent, (_, e) =>
+        {
+            if (e.InitialPressMouseButton == MouseButton.Left) renderer.Fire(state, "onClick");
+        }, RoutingStrategies.Bubble);
+        return card;
+    }
 
     public void Update(Control control, NodeState state, UiRenderer renderer)
     {
         var card = (Card)control;
         card.Title = Str(state.Props, "title");
         card.Description = Str(state.Props, "description");
+        card.Cursor = UiRenderer.Handler(state.Props, "onClick") is not null || Str(state.Props, "command") is not null
+            ? new Cursor(StandardCursorType.Hand)
+            : null;
     }
 
     public void SetChildren(Control control, NodeState state, IReadOnlyList<Control> children) =>
@@ -290,28 +320,64 @@ internal sealed class SectionComponent : IUiComponent
 {
     public bool HasChildren => true;
 
+    private sealed record Parts(StackPanel Body, TextBlock Chevron, LucideIcon Icon, TextBlock Title, TextBlock Badge);
+
     public Control Create(NodeState state, UiRenderer renderer)
     {
-        var header = new TKCode.Arc.Button { Variant = ButtonVariant.Ghost, Size = ControlSize.Small, HorizontalAlignment = HorizontalAlignment.Left };
+        var chevron = new TextBlock { Text = "▸", VerticalAlignment = VerticalAlignment.Center };
+        var icon = new LucideIcon { Size = 14, IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
+        var title = new TextBlock { FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        var badge = new TextBlock { IsVisible = false, VerticalAlignment = VerticalAlignment.Center, FontSize = 11 };
+        var header = new TKCode.Arc.Button
+        {
+            Variant = ButtonVariant.Ghost,
+            Size = ControlSize.Small,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Children = { chevron, icon, title, badge },
+            },
+        };
         var body = new StackPanel { Spacing = 6, Margin = new Thickness(0, 4, 0, 0) };
         var root = new StackPanel { Children = { header, body } };
+        var parts = new Parts(body, chevron, icon, title, badge);
         header.Click += (_, _) =>
         {
             body.IsVisible = !body.IsVisible;
-            header.Content = (body.IsVisible ? "▾ " : "▸ ") + (Str(state.Props, "title") ?? "");
+            chevron.Text = body.IsVisible ? "▾" : "▸";
+            renderer.Fire(state, "onToggle", JsonValue.Create(body.IsVisible));
         };
-        state.Extra = body;
+        state.Extra = parts;
         return root;
     }
 
     public void Update(Control control, NodeState state, UiRenderer renderer)
     {
-        var body = (StackPanel)state.Extra!;
-        if (UiRenderer.TakeValue(state)) body.IsVisible = Bool(state.Props, "expanded") ?? true;
-        ((TKCode.Arc.Button)((StackPanel)control).Children[0]).Content = (body.IsVisible ? "▾ " : "▸ ") + (Str(state.Props, "title") ?? "");
+        var parts = (Parts)state.Extra!;
+        var p = state.Props;
+        if (UiRenderer.TakeValue(state)) parts.Body.IsVisible = Bool(p, "expanded") ?? true;
+        parts.Chevron.Text = parts.Body.IsVisible ? "▾" : "▸";
+        UiRenderer.BindToken(state, parts.Chevron, TextBlock.ForegroundProperty, ArcDesignTokenKind.TextMuted);
+        parts.Title.Text = Str(p, "title") ?? "";
+        UiRenderer.BindToken(state, parts.Badge, TextBlock.ForegroundProperty, ArcDesignTokenKind.TextMuted);
+
+        var iconRef = Str(p, "icon");
+        var iconKind = UiIcons.Parse(iconRef);
+        parts.Icon.IsVisible = iconKind is not null;
+        if (iconKind is { } kind) parts.Icon.Kind = kind;
+        var colorText = Str(p, "color");
+        UiRenderer.BindBrush(state, parts.Icon, LucideIcon.ForegroundProperty, colorText,
+            UiLayout.ColorToken(colorText) ?? ArcDesignTokenKind.TextSecondary);
+
+        var badge = Str(p, "badge");
+        parts.Badge.Text = badge ?? "";
+        parts.Badge.IsVisible = !string.IsNullOrEmpty(badge);
     }
 
-    public void SetChildren(Control control, NodeState state, IReadOnlyList<Control> children) => Flex.Replace(((StackPanel)state.Extra!).Children, children);
+    public void SetChildren(Control control, NodeState state, IReadOnlyList<Control> children) =>
+        Flex.Replace(((Parts)state.Extra!).Body.Children, children);
 }
 
 /// <summary>Tabs over one content node: the strip selects, the plugin renders what belongs to the selection.</summary>
@@ -463,8 +529,9 @@ internal sealed class TextComponent : IUiComponent
         });
         if (variant == "mono") UiRenderer.BindToken(state, text, TextBlock.FontFamilyProperty, ArcDesignTokenKind.MonoFontFamily);
         else text.ClearValue(TextBlock.FontFamilyProperty);
-        var color = UiLayout.ColorToken(Str(p, "color")) ?? (variant == "caption" ? ArcDesignTokenKind.TextSecondary : ArcDesignTokenKind.Foreground);
-        UiRenderer.BindToken(state, text, TextBlock.ForegroundProperty, color);
+        var colorText = Str(p, "color");
+        var color = UiLayout.ColorToken(colorText) ?? (variant == "caption" ? ArcDesignTokenKind.TextSecondary : ArcDesignTokenKind.Foreground);
+        UiRenderer.BindBrush(state, text, TextBlock.ForegroundProperty, colorText, color);
     }
 }
 
@@ -643,9 +710,69 @@ internal sealed class IconComponent : IUiComponent
         var icon = host.Child as LucideIcon ?? new LucideIcon();
         icon.Kind = UiIcons.Parse(reference) ?? LucideIconKind.CircleHelp;
         icon.Size = size;
-        if (UiLayout.ColorToken(Str(state.Props, "color")) is { } color) UiRenderer.BindToken(state, icon, LucideIcon.ForegroundProperty, color);
+        var colorText = Str(state.Props, "color");
+        UiRenderer.BindBrush(state, icon, LucideIcon.ForegroundProperty, colorText, UiLayout.ColorToken(colorText));
         host.Child = icon;
     }
+}
+
+/// <summary>A rounded project badge: the project's initial, or its Lucide icon, on the project's own color.</summary>
+internal sealed class AvatarComponent : IUiComponent
+{
+    public Control Create(NodeState state, UiRenderer renderer) =>
+        new Border { Child = new Panel(), ClipToBounds = true };
+
+    public void Update(Control control, NodeState state, UiRenderer renderer)
+    {
+        var border = (Border)control;
+        var p = state.Props;
+        var size = Str(p, "size") switch { "sm" => 24d, "lg" => 40d, _ => 32d };
+        border.Width = size;
+        border.Height = size;
+        border.CornerRadius = new CornerRadius(size >= 36 ? 10 : size >= 28 ? 8 : 6);
+        var colorText = Str(p, "color");
+        UiRenderer.BindBrush(state, border, Border.BackgroundProperty, colorText,
+            colorText is null ? ArcDesignTokenKind.SurfaceMuted : UiLayout.ColorToken(colorText) ?? ArcDesignTokenKind.Accent);
+
+        var panel = (Panel)border.Child!;
+        var name = Str(p, "name") ?? "";
+        var foreground = colorText is null ? null : "#FFFFFF";
+        var foregroundToken = colorText is null ? (ArcDesignTokenKind?)ArcDesignTokenKind.Foreground : null;
+        Control child;
+        if (UiIcons.Parse(Str(p, "icon")) is { } kind)
+        {
+            var icon = new LucideIcon
+            {
+                Kind = kind,
+                Size = Math.Round(size * 0.48),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            UiRenderer.BindBrush(state, icon, LucideIcon.ForegroundProperty, foreground, foregroundToken);
+            child = icon;
+        }
+        else
+        {
+            var text = new TextBlock
+            {
+                Text = InitialOf(name),
+                FontSize = Math.Round(size * 0.42),
+                FontWeight = FontWeight.Bold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            UiRenderer.BindBrush(state, text, TextBlock.ForegroundProperty, foreground, foregroundToken);
+            child = text;
+        }
+        if (!ReferenceEquals(panel.Children.FirstOrDefault(), child))
+        {
+            panel.Children.Clear();
+            panel.Children.Add(child);
+        }
+    }
+
+    private static string InitialOf(string name) =>
+        string.IsNullOrWhiteSpace(name) ? "?" : char.ConvertFromUtf32(char.ConvertToUtf32(name.Trim(), 0)).ToUpperInvariant();
 }
 
 internal sealed class BadgeComponent : IUiComponent

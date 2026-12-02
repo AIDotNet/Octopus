@@ -1,6 +1,7 @@
 using System.Reflection;
 using Avalonia.Threading;
 using Microsoft.Extensions.DependencyInjection;
+using Octopus.App.Activity;
 using Octopus.App.Common;
 using Octopus.App.Services;
 using Octopus.App.Sidebar;
@@ -141,11 +142,13 @@ internal static class PluginsAppModule
 public sealed class AppProjectContext : IPluginProjectContext
 {
     private readonly IProjectService _projects;
+    private readonly IItemActivityService? _activity;
     private volatile Snapshot _snapshot = new(null, [], []);
 
-    public AppProjectContext(IProjectService projects)
+    public AppProjectContext(IProjectService projects, IItemActivityService? activity = null)
     {
         _projects = projects;
+        _activity = activity;
         projects.Changed += (_, e) =>
         {
             if (e.Kind is ProjectChangeKind.Projects or ProjectChangeKind.Groups or ProjectChangeKind.CurrentProject or ProjectChangeKind.Items or ProjectChangeKind.Active or ProjectChangeKind.Workspaces)
@@ -153,6 +156,8 @@ public sealed class AppProjectContext : IPluginProjectContext
                 Refresh(e.Kind);
             }
         };
+        // Working / waiting / done are part of every card: refresh the snapshot when an item changes state.
+        activity?.Changed += (_, _) => Refresh(ProjectChangeKind.Items);
         Refresh(ProjectChangeKind.Projects);
     }
 
@@ -240,19 +245,23 @@ public sealed class AppProjectContext : IPluginProjectContext
         return PixelIcons.Parse(icon) is { } pixel ? PixelIcons.Reference(pixel) : null;
     }
 
-    private static PluginProjectInfo Info(Project project)
+    private PluginProjectInfo Info(Project project)
     {
         var key = DeviceKeys.Of(project);
         var kind = project.RemoteHost is { Length: > 0 } ? "remote"
             : project.SshHost is { Length: > 0 } ? "ssh"
             : "local";
+        var group = project.GroupId is { Length: > 0 } groupId
+            ? _projects.Groups.FirstOrDefault(g => string.Equals(g.Id, groupId, StringComparison.Ordinal))
+            : null;
         var items = project.Items.Select(i => new PluginProjectItemInfo(
             i.Id,
             i.Kind.ToString().ToLowerInvariant(),
             i.DisplayTitle,
             string.Equals(project.ActiveItemId, i.Id, StringComparison.Ordinal),
             i.TabClosed,
-            i.AgentId)).ToList();
+            i.AgentId,
+            (_activity?.Of(i.Id) ?? ItemActivity.Idle).ToString().ToLowerInvariant())).ToList();
         return new PluginProjectInfo(
             project.Id,
             project.Name,
@@ -264,7 +273,10 @@ public sealed class AppProjectContext : IPluginProjectContext
             project.RemoteHost,
             project.IsHidden,
             items,
-            WorkspacePaths: [.. project.Workspaces.Select(w => w.Path)])
+            WorkspacePaths: [.. project.Workspaces.Select(w => w.Path)],
+            GroupId: project.GroupId,
+            GroupName: group?.Name,
+            GroupColor: group?.Color)
         {
             Icon = IconReference(project.Icon),
         };

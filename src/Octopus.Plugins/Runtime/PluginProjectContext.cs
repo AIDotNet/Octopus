@@ -6,7 +6,9 @@ public sealed record PluginProjectItemInfo(
     string Title,
     bool IsActive,
     bool TabClosed,
-    string? AgentId = null);
+    string? AgentId = null,
+    /// <summary><c>idle</c>, <c>working</c>, <c>waiting</c>, <c>done</c> or <c>error</c>.</summary>
+    string Activity = "idle");
 
 public sealed record PluginProjectInfo(
     string Id,
@@ -20,7 +22,12 @@ public sealed record PluginProjectInfo(
     bool IsHidden = false,
     IReadOnlyList<PluginProjectItemInfo>? Items = null,
     /// <summary>Directories of the project's branch workspaces; a session running in one belongs to the project.</summary>
-    IReadOnlyList<string>? WorkspacePaths = null)
+    IReadOnlyList<string>? WorkspacePaths = null,
+    /// <summary>The <see cref="Octopus.Core.Projects.ProjectGroup"/> the project sits in; null when it has none.</summary>
+    string? GroupId = null,
+    string? GroupName = null,
+    /// <summary>The group's color as stored (for example <c>#4f8cff</c>), when it has one.</summary>
+    string? GroupColor = null)
 {
     /// <summary>A built-in icon reference, if configured, for the permission-gated project list.</summary>
     public string? Icon { get; init; }

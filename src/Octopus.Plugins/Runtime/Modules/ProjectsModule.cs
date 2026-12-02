@@ -58,6 +58,7 @@ public sealed class ProjectsModule : IPluginApiModule
                     ["isActive"] = item.IsActive,
                     ["tabClosed"] = item.TabClosed,
                     ["agentId"] = item.AgentId,
+                    ["activity"] = item.Activity,
                 });
             }
         }
@@ -72,6 +73,10 @@ public sealed class ProjectsModule : IPluginApiModule
             ["sshHost"] = project.SshHost,
             ["remoteHost"] = project.RemoteHost,
             ["isHidden"] = project.IsHidden,
+            ["icon"] = project.Icon,
+            ["groupId"] = project.GroupId,
+            ["groupName"] = project.GroupName,
+            ["groupColor"] = project.GroupColor,
             ["itemCount"] = items.Count,
             ["items"] = items,
             ["workspaces"] = new JsonArray((project.WorkspacePaths ?? []).Select(p => (JsonNode)JsonValue.Create(p)).ToArray()),
