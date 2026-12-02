@@ -281,4 +281,32 @@ public sealed class RemoteProjectAccess(Services.RemoteFiles ssh, RemoteClientRu
 
     /// <summary>What names the machine in the copies' cache folder: the ssh alias, or the host's device id.</summary>
     public static string? MachineOf(Project? project) => project?.RemoteHost ?? project?.SshHost;
+
+    /// <summary>
+    /// The machine a file of the project lives on, by its path: a branch workspace of a local project on another
+    /// computer (design/27) claims the files under its folder there; otherwise the project's own machine.
+    /// </summary>
+    public static string? MachineOf(Project? project, string remotePath) =>
+        DeviceWorkspaceOf(project, remotePath)?.Device?.HostId ?? MachineOf(project);
+
+    /// <summary>The tree a file of the project is read from and written to (see <see cref="MachineOf(Project?, string)"/>).</summary>
+    public IRemoteFileTree? TreeOf(Project? project, string remotePath) =>
+        DeviceWorkspaceOf(project, remotePath)?.Device is { } device ? TreeOfHost(device.HostId) : TreeOf(project);
+
+    private static ProjectWorkspace? DeviceWorkspaceOf(Project? project, string remotePath)
+    {
+        if (project is null || !ProjectLocation.IsOnThisComputer(project) || string.IsNullOrEmpty(remotePath)) return null;
+        foreach (var workspace in project.Workspaces)
+        {
+            if (!workspace.IsOnOtherDevice() || string.IsNullOrEmpty(workspace.Path)) continue;
+            var root = workspace.Path.TrimEnd('/', '\\');
+            if (remotePath.Length > root.Length
+                && remotePath.StartsWith(root, StringComparison.Ordinal)
+                && remotePath[root.Length] is '/' or '\\')
+            {
+                return workspace;
+            }
+        }
+        return null;
+    }
 }

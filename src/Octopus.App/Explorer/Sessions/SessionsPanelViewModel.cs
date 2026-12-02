@@ -373,7 +373,7 @@ public sealed partial class SessionsPanelViewModel : ObservableObject
 
         foreach (var ws in project.Workspaces)
         {
-            if (string.IsNullOrWhiteSpace(ws.Path) || scopes.Any(s => SamePath(s.Path, ws.Path))) continue;
+            if (ws.IsOnOtherDevice() || string.IsNullOrWhiteSpace(ws.Path) || scopes.Any(s => SamePath(s.Path, ws.Path))) continue;
             scopes.Add(new SessionWorkspaceScope(ws.Id, ws.Path, ws.DisplayName, IsDefault: false));
         }
 

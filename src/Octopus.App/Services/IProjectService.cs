@@ -70,6 +70,13 @@ public interface IProjectService
     /// <summary>Removes a workspace record from the project (does not touch disk).</summary>
     void RemoveWorkspace(Project project, string workspaceId);
     /// <summary>Persists whether a workspace group is collapsed in the sidebar tree.</summary>
+    /// <summary>Marks a workspace of another computer as gone there (or back).</summary>
+    void SetWorkspaceDeviceMissing(Project project, string workspaceId, bool missing);
+    /// <summary>The project of that host that holds this project's repository (design/27), or null.</summary>
+    DeviceRepoBinding? FindDeviceRepo(Project project, string hostId);
+    /// <summary>Records (or replaces) the repository of this project on a host.</summary>
+    void SetDeviceRepo(Project project, DeviceRepoBinding binding);
+    void RemoveDeviceRepo(Project project, string hostId);
     void SetWorkspaceCollapsed(Project project, string workspaceId, bool collapsed);
     /// <summary>Pins or unpins a workspace (pinned workspaces are always protected from automatic cleanup).</summary>
     void SetWorkspacePinned(Project project, string workspaceId, bool pinned);

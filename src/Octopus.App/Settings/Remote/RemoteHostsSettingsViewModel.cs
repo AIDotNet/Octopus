@@ -32,8 +32,11 @@ public sealed partial class RemoteHostsSettingsViewModel : ObservableObject, IDi
     private readonly IProjectService _projects;
     private CancellationTokenSource? _pairing;
 
-    public RemoteHostsSettingsViewModel(RemoteClientRuntime runtime, IProjectService projects)
+    private readonly Octopus.App.Remote.DeviceWorkspaces? _deviceWorkspaces;
+
+    public RemoteHostsSettingsViewModel(RemoteClientRuntime runtime, IProjectService projects, Octopus.App.Remote.DeviceWorkspaces? deviceWorkspaces = null)
     {
+        _deviceWorkspaces = deviceWorkspaces;
         _runtime = runtime;
         _projects = projects;
         runtime.StateChanged += OnChanged;
@@ -94,6 +97,7 @@ public sealed partial class RemoteHostsSettingsViewModel : ObservableObject, IDi
     {
         if (row is null) return;
         await _runtime.RemoveHostAsync(row.Id);
+        if (_deviceWorkspaces is not null) await _deviceWorkspaces.ForgetHostAsync(row.Id);
         Refresh();
     }
 

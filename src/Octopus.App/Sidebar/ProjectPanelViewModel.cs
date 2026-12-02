@@ -678,11 +678,13 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             {
                 continue;
             }
+            var onDevice = ws.IsOnOtherDevice();
+            var sandboxes = onDevice ? null : _sandboxes;
             target.Add(new WorkspaceGroupViewModel(
                 workspace: ws,
                 displayName: ws.DisplayName,
                 fullPath: ws.Path,
-                shortPath: WorkspacePaths.FormatHomePath(ws.Path, home),
+                shortPath: onDevice ? $"{ws.Device!.HostName}: {ws.Path}" : WorkspacePaths.FormatHomePath(ws.Path, home),
                 isExpanded: !ws.IsCollapsed,
                 items: groupItems,
                 onCollapsedChanged: (g, collapsed) =>
@@ -701,22 +703,25 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 {
                     if (g.Workspace is not null) _projects.SetWorkspacePinned(project, g.Workspace.Id, pinned);
                 },
-                hasSandbox: _sandboxes?.IsSandboxed(project, ws) == true || ws.Sandbox is not null,
-                startSandbox: _sandboxes is not null
-                    ? g => g.Workspace is not null ? _sandboxes.EnsureRunningAsync(project, g.Workspace) : Task.CompletedTask
+                hasSandbox: sandboxes?.IsSandboxed(project, ws) == true || ws.Sandbox is not null,
+                startSandbox: sandboxes is not null
+                    ? g => g.Workspace is not null ? sandboxes.EnsureRunningAsync(project, g.Workspace) : Task.CompletedTask
                     : null,
-                stopSandbox: _sandboxes is not null
-                    ? g => g.Workspace is not null ? _sandboxes.StopAsync(project, g.Workspace) : Task.CompletedTask
+                stopSandbox: sandboxes is not null
+                    ? g => g.Workspace is not null ? sandboxes.StopAsync(project, g.Workspace) : Task.CompletedTask
                     : null,
-                resetSandbox: _sandboxes is not null
-                    ? g => g.Workspace is not null ? _sandboxes.ResetAsync(project, g.Workspace) : Task.CompletedTask
+                resetSandbox: sandboxes is not null
+                    ? g => g.Workspace is not null ? sandboxes.ResetAsync(project, g.Workspace) : Task.CompletedTask
                     : null,
                 openUrl: url => _fileOpener?.OpenUrl(url),
-                viewSandboxLogs: _sandboxes is not null
+                viewSandboxLogs: sandboxes is not null
                     ? g => ShowSandboxLogsAsync(project, g.Workspace)
                     : null,
-                pushBranch: _git is not null
+                pushBranch: _git is not null && !onDevice
                     ? g => PushSandboxBranchAsync(project, g.Workspace)
+                    : null,
+                fetchBack: onDevice && _workspaces is not null
+                    ? g => g.Workspace is not null ? _workspaces.FetchBackFromDeviceAsync(project, g.Workspace) : Task.CompletedTask
                     : null));
         }
     }

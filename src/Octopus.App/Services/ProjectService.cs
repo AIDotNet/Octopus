@@ -526,8 +526,28 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
 
     public ProjectWorkspace AddWorkspace(Project project, ProjectWorkspace workspace)
     {
+        if (workspace.Device is { } device)
+        {
+            // A worktree of another computer: its path is that computer's (kept as it reported it) and it is the
+            // same workspace when it is the same workspace there.
+            var known = ExecutionTargets.FindDeviceWorkspace(project, device.HostId, device.RemoteWorkspaceId);
+            if (known is not null)
+            {
+                var changedDevice = false;
+                if (!string.IsNullOrWhiteSpace(workspace.Branch) && known.Branch != workspace.Branch) { known.Branch = workspace.Branch; changedDevice = true; }
+                if (!string.IsNullOrWhiteSpace(workspace.Path) && known.Path != workspace.Path) { known.Path = workspace.Path; changedDevice = true; }
+                if (workspace.Task is not null) { known.Task = workspace.Task; changedDevice = true; }
+                if (known.Device!.Missing) { known.Device.Missing = false; changedDevice = true; }
+                if (changedDevice) Raise(ProjectChangeKind.Workspaces, project);
+                return known;
+            }
+            if (string.IsNullOrWhiteSpace(workspace.Name)) workspace.Name = workspace.Branch;
+            project.Workspaces.Add(workspace);
+            Raise(ProjectChangeKind.Workspaces, project);
+            return workspace;
+        }
         var full = Path.GetFullPath(workspace.Path);
-        var existing = project.Workspaces.FirstOrDefault(w => paths.Equals(w.Path, full));
+        var existing = project.Workspaces.FirstOrDefault(w => !w.IsOnOtherDevice() && paths.Equals(w.Path, full));
         if (existing is not null)
         {
             var changed = false;
@@ -566,6 +586,29 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         {
             item.WorkspaceId = null;
         }
+        Raise(ProjectChangeKind.Workspaces, project);
+    }
+
+    public void SetWorkspaceDeviceMissing(Project project, string workspaceId, bool missing)
+    {
+        if (FindWorkspace(project, workspaceId)?.Device is not { } device || device.Missing == missing) return;
+        device.Missing = missing;
+        Raise(ProjectChangeKind.Workspaces, project);
+    }
+
+    public DeviceRepoBinding? FindDeviceRepo(Project project, string hostId) =>
+        project.DeviceRepos.FirstOrDefault(b => string.Equals(b.HostId, hostId, StringComparison.Ordinal));
+
+    public void SetDeviceRepo(Project project, DeviceRepoBinding binding)
+    {
+        project.DeviceRepos.RemoveAll(b => string.Equals(b.HostId, binding.HostId, StringComparison.Ordinal));
+        project.DeviceRepos.Add(binding);
+        Raise(ProjectChangeKind.Workspaces, project);
+    }
+
+    public void RemoveDeviceRepo(Project project, string hostId)
+    {
+        if (project.DeviceRepos.RemoveAll(b => string.Equals(b.HostId, hostId, StringComparison.Ordinal)) == 0) return;
         Raise(ProjectChangeKind.Workspaces, project);
     }
 
@@ -777,7 +820,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         if (!string.IsNullOrWhiteSpace(project.Path)) yield return project.Path;
         foreach (var workspace in project.Workspaces)
         {
-            if (!string.IsNullOrWhiteSpace(workspace.Path)) yield return workspace.Path;
+            if (!workspace.IsOnOtherDevice() && !string.IsNullOrWhiteSpace(workspace.Path)) yield return workspace.Path;
         }
     }
 

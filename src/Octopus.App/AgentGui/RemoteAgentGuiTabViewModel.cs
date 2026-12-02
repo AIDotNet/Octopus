@@ -69,14 +69,17 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         RemoteClientRuntime runtime,
         IItemOpener? opener = null,
         IPickerService? pickers = null,
-        bool isCloudHost = false)
+        bool isCloudHost = false,
+        string? hostId = null)
     {
         _project = project;
         _item = item;
         _runtime = runtime;
         _opener = opener;
         _pickers = pickers;
-        _hostId = project.RemoteHost ?? "";
+        // The host the conversation runs on: the project's, or (a workspace of a local project on another computer,
+        // design/27) the workspace's.
+        _hostId = hostId ?? project.RemoteHost ?? "";
         _isCloudHost = isCloudHost;
 
         AgentId = item.AgentId ?? "";

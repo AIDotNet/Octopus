@@ -2622,7 +2622,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         ClearDraftMentions();
         foreach (var att in item.Attachments)
         {
-            if (att.Kind is "session" or "agent" && !string.IsNullOrEmpty(att.DisplayName))
+            if (Octopus.Core.Agents.CollabMentionKinds.IsCollab(att.Kind) && !string.IsNullOrEmpty(att.DisplayName))
             {
                 // Mentions travel as attachments once captured; bring them back as inline tokens.
                 _draftMentions.Add(new MentionToken(att.Kind, att.Path, att.DisplayName, att.MimeType));
@@ -2934,12 +2934,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             var promptToSend = text;
             var acpAttachments = attached;
-            var collabMentions = attached.Where(a => a.Kind is "session" or "agent").ToList();
+            var collabMentions = attached.Where(a => Octopus.Core.Agents.CollabMentionKinds.IsCollab(a.Kind)).ToList();
             if (collabMentions.Count > 0 && _collab is not null)
             {
                 var refs = collabMentions.Select(a => new CollabMentionReference(a.Kind, a.Path, a.DisplayName, a.MimeType)).ToList();
                 promptToSend = text + _collab.FormatMentionContextBlock(_item.Id, refs);
-                acpAttachments = attached.Where(a => a.Kind is not ("session" or "agent")).ToList();
+                acpAttachments = attached.Where(a => !Octopus.Core.Agents.CollabMentionKinds.IsCollab(a.Kind)).ToList();
             }
             var pluginMentions = acpAttachments.Where(a => a.Kind == "plugin").ToList();
             if (pluginMentions.Count > 0 && _pluginAgents is not null)
@@ -4402,6 +4402,31 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 if (!matches) continue;
                 result.Add(new FileMentionSuggestion("agent", ag.AgentId, ag.Name, ag.AgentId, ag.DefaultSurface));
                 if (++agentCount >= 5) break;
+            }
+
+            // 3. Agents of other computers whose switch is on (design/27 §7.2): run there in a new branch workspace.
+            var deviceCount = 0;
+            foreach (var device in _collab.ListDevices())
+            {
+                if (!device.Online) continue;
+                var deviceMatches = string.IsNullOrEmpty(q) || device.Name.Contains(q, StringComparison.OrdinalIgnoreCase);
+                foreach (var ag in device.Agents.OrderByDescending(a => a.IsDefault))
+                {
+                    if (!deviceMatches
+                        && !ag.AgentId.Contains(q, StringComparison.OrdinalIgnoreCase)
+                        && !ag.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    result.Add(new FileMentionSuggestion(
+                        Octopus.Core.Agents.CollabMentionKinds.DeviceAgent,
+                        Octopus.Core.Agents.CollabMentionKinds.DeviceAgentTarget(device.DeviceId, ag.AgentId),
+                        $"{device.Name}/{ag.Name}",
+                        ag.AgentId,
+                        Octopus.App.Plugins.PluginText.Get($"在 {device.Name} 上新建分支执行", $"Runs on {device.Name} in a new branch")));
+                    if (++deviceCount >= 6) break;
+                }
+                if (deviceCount >= 6) break;
             }
         }
         return result;

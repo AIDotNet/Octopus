@@ -8,6 +8,7 @@ using Octopus.App.Activity;
 using Octopus.App.Composition;
 using Octopus.App.Remote;
 using Octopus.App.Services;
+using Octopus.App.Services.Workspaces;
 using Octopus.App.Workspace;
 using Octopus.Core.Projects;
 using Octopus.Core.Terminals;
@@ -98,11 +99,12 @@ public class RemoteEndToEndTests
         public IProjectService Projects { get; } = AppHost.Get<IProjectService>();
         public TerminalSessionRegistry Sessions { get; } = AppHost.Get<TerminalSessionRegistry>();
 
-        public HostSide(string terminalBuild = "build-1", HelloMessage? hello = null)
+        public HostSide(string terminalBuild = "build-1", HelloMessage? hello = null, bool workspaces = false)
         {
             Workspace = new HostWorkspace(Projects, AppHost.Get<IItemLaunchService>(), Programs, Sessions, AppHost.Get<ITabContentRegistry>(),
                 AppHost.Get<IItemActivityService>(), AppHost.Get<IAgentCatalog>(), AppHost.Get<IAgentScanner>(), AppHost.Get<ISettingsStore>(), AppHost.Get<IShellResolver>(),
-                AppHost.Get<Octopus.FileSystem.IFileTreeService>(), AppHost.Get<Octopus.Git.IGitService>(), AppHost.Get<Octopus.App.Common.PathComparer>(), bots: AppHost.Get<Octopus.App.Bots.IBotService>());
+                AppHost.Get<Octopus.FileSystem.IFileTreeService>(), AppHost.Get<Octopus.Git.IGitService>(), AppHost.Get<Octopus.App.Common.PathComparer>(), bots: AppHost.Get<Octopus.App.Bots.IBotService>(),
+                workspaces: workspaces ? AppHost.Get<IWorkspaceManager>() : null);
             Service = new RemoteHostService(Identity, () => new DeviceDescription("Studio", DeviceKind.Desktop), Devices, Workspace, hello ?? Hello(terminalBuild));
         }
 
@@ -873,5 +875,144 @@ public class RemoteEndToEndTests
         Assert.Equal(printed - gap, attached.Position);
         await Until(() => Interlocked.Read(ref replayed) == gap, "the gap is replayed");
         Assert.Equal(0, Volatile.Read(ref resyncs));
+    }
+
+    [AvaloniaFact]
+    public async Task A_device_sends_the_commits_a_host_lacks_as_a_bundle_and_the_host_keeps_its_own_branches()
+    {
+        var git = new Octopus.Platform.Unix.UnixExecutableLocator().FindAll("git", Environment.GetEnvironmentVariable("PATH")).FirstOrDefault();
+        if (git is null) return;
+        string Git(string dir, params string[] args)
+        {
+            var result = new Octopus.Platform.ProcessRunner().RunAsync(git, ["-C", dir, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+                "-c", "user.name=T", "-c", "user.email=t@example.com", .. args]).GetAwaiter().GetResult();
+            Assert.True(result.Succeeded, result.StandardError);
+            return result.StandardOutput.Trim();
+        }
+
+        await using var host = new HostSide(hello: RemoteHostRuntime.Hello);
+        using var device = DeviceIdentity.Create();
+        host.Devices.Add(device.PublicKey, Laptop);
+        var project = AddHostProject("octopus-bundle-host-");
+        Git(project.Path, "init", "-q", "-b", "main");
+        File.WriteAllText(Path.Combine(project.Path, "a.txt"), "a");
+        Git(project.Path, "add", ".");
+        Git(project.Path, "commit", "-q", "-m", "a");
+        var shared = Git(project.Path, "rev-parse", "HEAD");
+
+        // This computer: a clone of the host's repository with one commit more.
+        var local = Path.Combine(Directory.CreateTempSubdirectory("octopus-bundle-local-").FullName, "repo");
+        Git(Path.GetDirectoryName(local)!, "clone", "-q", project.Path, local);
+        File.WriteAllText(Path.Combine(local, "b.txt"), "b");
+        Git(local, "add", ".");
+        Git(local, "commit", "-q", "-m", "b");
+        var fresh = Git(local, "rev-parse", "HEAD");
+
+        var (a, b) = InMemoryTransport.CreatePair();
+        _ = host.Service.ServeAsync(b);
+        await using var client = await Wait(RemoteHostClient.ConnectAsync(a, device, Laptop, PeerExpectation.Paired(host.Identity.PublicKey), RemoteHostRuntime.Hello));
+        Assert.True(client.SupportsWorkspacesV2);
+
+        var tips = await Wait(client.GetRepositoryRefsAsync(project.Id));
+        Assert.Contains(tips, t => t.Name == "refs/heads/main" && t.Sha == shared);
+
+        Git(local, "update-ref", "refs/octopus/outgoing/x", fresh);
+        var bundle = Path.Combine(Path.GetDirectoryName(local)!, "x.bundle");
+        Git(local, "bundle", "create", "-q", bundle, "refs/octopus/outgoing/x", "^" + shared);
+        var reported = new List<double>();
+        var upload = await Wait(client.UploadBundleAsync(bundle, new Progress<double>(reported.Add)));
+        var imported = await Wait(client.ImportBundleAsync(new RepoImportBundleMessage { ProjectId = project.Id, UploadId = upload }));
+        Assert.Equal(project.Id, imported.Project?.Id);
+        Assert.Equal("commit", Git(project.Path, "cat-file", "-t", fresh));
+        Assert.Equal(shared, Git(project.Path, "rev-parse", "main"));
+
+        // An upload is used once; a clone of a local folder is refused.
+        Assert.Equal(RemoteMethods.NotFound, (await Assert.ThrowsAsync<RemoteException>(() =>
+            Wait(client.ImportBundleAsync(new RepoImportBundleMessage { ProjectId = project.Id, UploadId = upload })))).Code);
+        Assert.Equal(RemoteMethods.NotAllowed, (await Assert.ThrowsAsync<RemoteException>(() =>
+            Wait(client.CloneRepositoryAsync(new RepoCloneMessage { Url = "file://" + local })))).Code);
+    }
+
+    [AvaloniaFact]
+    public async Task A_device_workspace_exports_its_new_commits_and_uncommitted_work_as_a_bundle()
+    {
+        var git = new Octopus.Platform.Unix.UnixExecutableLocator().FindAll("git", Environment.GetEnvironmentVariable("PATH")).FirstOrDefault();
+        if (git is null) return;
+        string Git(string dir, params string[] args)
+        {
+            var result = new Octopus.Platform.ProcessRunner().RunAsync(git, ["-C", dir, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+                "-c", "user.name=T", "-c", "user.email=t@example.com", .. args]).GetAwaiter().GetResult();
+            Assert.True(result.Succeeded, result.StandardError);
+            return result.StandardOutput.Trim();
+        }
+
+        await using var host = new HostSide(hello: RemoteHostRuntime.Hello, workspaces: true);
+        using var device = DeviceIdentity.Create();
+        host.Devices.Add(device.PublicKey, Laptop);
+        var project = AddHostProject("octopus-export-host-");
+        Git(project.Path, "init", "-q", "-b", "main");
+        Git(project.Path, "config", "user.name", "T");
+        Git(project.Path, "config", "user.email", "t@example.com");
+        Git(project.Path, "config", "commit.gpgsign", "false");
+        File.WriteAllText(Path.Combine(project.Path, "a.txt"), "a");
+        Git(project.Path, "add", ".");
+        Git(project.Path, "commit", "-q", "-m", "a");
+        var shared = Git(project.Path, "rev-parse", "HEAD");
+        var local = Path.Combine(Directory.CreateTempSubdirectory("octopus-export-local-").FullName, "repo");
+        Git(Path.GetDirectoryName(local)!, "clone", "-q", project.Path, local);
+
+        var (a, b) = InMemoryTransport.CreatePair();
+        _ = host.Service.ServeAsync(b);
+        await using var client = await Wait(RemoteHostClient.ConnectAsync(a, device, Laptop, PeerExpectation.Paired(host.Identity.PublicKey), RemoteHostRuntime.Hello));
+        var workspace = await Wait(client.CreateWorkspaceAsync(new CreateWorkspaceMessage
+        {
+            ProjectId = project.Id,
+            CreateBranch = true,
+            BranchName = "feat-x",
+            BaseCommit = shared,
+            IsDelegated = true,
+        }), 30000);
+
+        // The agent there committed one change and left another uncommitted.
+        File.WriteAllText(Path.Combine(workspace.Path, "b.txt"), "b");
+        Git(workspace.Path, "add", ".");
+        Git(workspace.Path, "commit", "-q", "-m", "b");
+        File.WriteAllText(Path.Combine(workspace.Path, "c.txt"), "c");
+
+        var export = await Wait(client.ExportWorkspaceAsync(new WorkspaceExportRequestMessage
+        {
+            ProjectId = project.Id,
+            WorkspaceId = workspace.Id,
+            CommitDirty = true,
+            CommitMessage = "WIP",
+            Known = [shared],
+        }), 30000);
+        Assert.True(export.Committed);
+        Assert.Equal(0, export.ChangedFiles);
+        Assert.Equal("feat-x", export.Branch);
+        Assert.NotNull(export.UploadId);
+        Assert.Contains("2 files changed", export.DiffStat ?? "", StringComparison.Ordinal);
+
+        var bundle = Path.Combine(Path.GetDirectoryName(local)!, "back.bundle");
+        await using (var file = File.Create(bundle))
+        {
+            await Wait(client.DownloadBundleAsync(export.UploadId!, file));
+        }
+        var gitService = AppHost.Get<Octopus.Git.IGitService>();
+        Assert.True((await Wait(gitService.FetchBundleRefAsync(local, bundle, "HEAD", "refs/heads/octopus/device/mini/feat-x"))).Succeeded);
+        Assert.Equal(export.HeadSha, Git(local, "rev-parse", "octopus/device/mini/feat-x"));
+        Assert.Equal("c", Git(local, "show", "octopus/device/mini/feat-x:c.txt"));
+
+        // Read once; with every commit known there is nothing to send.
+        Assert.Equal(RemoteMethods.NotFound, (await Assert.ThrowsAsync<RemoteException>(() =>
+            Wait(client.DownloadBundleAsync(export.UploadId!, Stream.Null)))).Code);
+        var again = await Wait(client.ExportWorkspaceAsync(new WorkspaceExportRequestMessage
+        {
+            ProjectId = project.Id,
+            WorkspaceId = workspace.Id,
+            Known = [export.HeadSha],
+        }), 30000);
+        Assert.Null(again.UploadId);
+        Assert.Equal(export.HeadSha, again.HeadSha);
     }
 }
