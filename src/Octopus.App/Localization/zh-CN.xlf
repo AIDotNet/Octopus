@@ -334,6 +334,7 @@
     <unit id="NoAgentsInSshProject"><segment><source>Agents don't run in a project on an SSH host yet. Run them in a terminal there instead.</source><target state="translated">智能体暂时不能在 SSH 主机上的项目里运行，请在那里的终端中运行。</target></segment></unit>
     <unit id="DefaultBadge"><segment><source>Default</source><target state="translated">默认</target></segment></unit>
     <unit id="ShowLaunchOptions"><segment><source>Show launch options</source><target state="translated">显示启动选项</target></segment></unit>
+    <unit id="LauncherRescanAgents"><segment><source>Rescan agents</source><target state="translated">重新扫描智能体</target></segment></unit>
     <unit id="AgentSettingsMenu"><segment><source>Agent settings…</source><target state="translated">智能体设置…</target></segment></unit>
     <unit id="SearchModels"><segment><source>Search models</source><target state="translated">搜索模型</target></segment></unit>
     <unit id="FastMode"><segment><source>Fast mode</source><target state="translated">快速模式</target></segment></unit>

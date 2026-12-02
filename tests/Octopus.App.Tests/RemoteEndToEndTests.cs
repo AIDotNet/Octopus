@@ -10,6 +10,7 @@ using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.App.Services.Workspaces;
 using Octopus.App.Workspace;
+using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Core.Terminals;
 using Octopus.Platform;
@@ -99,10 +100,10 @@ public class RemoteEndToEndTests
         public IProjectService Projects { get; } = AppHost.Get<IProjectService>();
         public TerminalSessionRegistry Sessions { get; } = AppHost.Get<TerminalSessionRegistry>();
 
-        public HostSide(string terminalBuild = "build-1", HelloMessage? hello = null, bool workspaces = false)
+        public HostSide(string terminalBuild = "build-1", HelloMessage? hello = null, IAgentScanner? scanner = null, bool workspaces = false)
         {
             Workspace = new HostWorkspace(Projects, AppHost.Get<IItemLaunchService>(), Programs, Sessions, AppHost.Get<ITabContentRegistry>(),
-                AppHost.Get<IItemActivityService>(), AppHost.Get<IAgentCatalog>(), AppHost.Get<IAgentScanner>(), AppHost.Get<ISettingsStore>(), AppHost.Get<IShellResolver>(),
+                AppHost.Get<IItemActivityService>(), AppHost.Get<IAgentCatalog>(), scanner ?? AppHost.Get<IAgentScanner>(), AppHost.Get<ISettingsStore>(), AppHost.Get<IShellResolver>(),
                 AppHost.Get<Octopus.FileSystem.IFileTreeService>(), AppHost.Get<Octopus.Git.IGitService>(), AppHost.Get<Octopus.App.Common.PathComparer>(), bots: AppHost.Get<Octopus.App.Bots.IBotService>(),
                 workspaces: workspaces ? AppHost.Get<IWorkspaceManager>() : null);
             Service = new RemoteHostService(Identity, () => new DeviceDescription("Studio", DeviceKind.Desktop), Devices, Workspace, hello ?? Hello(terminalBuild));
@@ -1014,5 +1015,184 @@ public class RemoteEndToEndTests
         }), 30000);
         Assert.Null(again.UploadId);
         Assert.Equal(export.HeadSha, again.HeadSha);
+    }
+
+    [AvaloniaFact]
+    public async Task Remote_agent_rescan_and_host_push_discover_newly_installed_agents_end_to_end()
+    {
+        var scanner = new MutableAgentScanner(["claude"]);
+        await using var host = new HostSide(hello: RemoteHostRuntime.Hello, scanner: scanner);
+        using var device = DeviceIdentity.Create();
+        host.Devices.Add(device.PublicKey, Laptop);
+        var project = AddHostProject();
+
+        using var connections = new RemoteHostConnections(
+            () => Task.FromResult(device),
+            () =>
+            {
+                var store = new PairedPeerStore(null);
+                store.Add(host.Identity.PublicKey, new DeviceDescription("Studio", DeviceKind.Desktop), ["ws://studio.test"]);
+                return store;
+            },
+            () => Laptop,
+            RemoteHostRuntime.Hello)
+        {
+            Dial = (_, _) =>
+            {
+                var (a, b) = InMemoryTransport.CreatePair();
+                _ = host.Service.ServeAsync(b);
+                return Task.FromResult<IMessageTransport>(a);
+            },
+        };
+
+        var hostId = host.Identity.Id;
+        var client = await Wait(connections.ConnectAsync(hostId));
+        await Until(() => connections.AgentsOf(hostId).Select(a => a.Id).SequenceEqual(["claude"]), "initial host agents load");
+
+        // 1. User manually installs gemini on the remote/cloud host; client requests rescan via RefreshAgentsAsync.
+        scanner.AvailableOnDisk = ["claude", "gemini"];
+        var rescanned = await Wait(connections.RefreshAgentsAsync(hostId, rescan: true));
+        Assert.Equal(["claude", "gemini"], rescanned.Select(a => a.Id));
+        Assert.Equal(["claude", "gemini"], connections.AgentsOf(hostId).Select(a => a.Id));
+        Assert.Equal(1, scanner.ScanCalls);
+
+        // 2. User installs codex and rescans directly on the host; HostWorkspace notifies the client automatically.
+        scanner.AvailableOnDisk = ["claude", "gemini", "codex"];
+        await Wait(scanner.ScanAsync());
+        await Until(() => connections.AgentsOf(hostId).Any(a => a.Id == "codex"), "host push updates client agents");
+        Assert.Equal(["claude", "gemini", "codex"], connections.AgentsOf(hostId).Select(a => a.Id));
+
+        // 3. User installs opencode without rescanning yet; CreateItemAsync self-heals via a host-side rescan.
+        scanner.AvailableOnDisk = ["claude", "gemini", "codex", "opencode"];
+        var created = await Wait(client.CreateItemAsync(new CreateItemMessage
+        {
+            ProjectId = project.Id,
+            Kind = ItemKinds.Agent,
+            AgentId = "opencode",
+            Surface = ItemSurfaces.Terminal,
+        }));
+        Assert.Equal("opencode", created.AgentId);
+        await Until(() => connections.AgentsOf(hostId).Any(a => a.Id == "opencode"), "self-healed scan propagates to client");
+    }
+
+    [AvaloniaFact]
+    public async Task Launcher_automatically_rescans_and_updates_remote_host_agents_live()
+    {
+        var scanner = new MutableAgentScanner(["claude"]);
+        await using var host = new HostSide(hello: RemoteHostRuntime.Hello, scanner: scanner);
+        var hostId = host.Identity.Id;
+
+        var tempDir = Path.Combine(Path.GetTempPath(), "octopus-launcher-rescan-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var identityProvider = new RemoteIdentityProvider(new TestPaths(tempDir), new NoSecretStore());
+            var clientIdentity = await Wait(identityProvider.GetAsync());
+            host.Devices.Add(clientIdentity.PublicKey, Laptop);
+
+            using var runtime = new RemoteClientRuntime(identityProvider, AppHost.Get<ISettingsStore>())
+            {
+                Dial = (_, _) =>
+                {
+                    var (a, b) = InMemoryTransport.CreatePair();
+                    _ = host.Service.ServeAsync(b);
+                    return Task.FromResult<IMessageTransport>(a);
+                },
+            };
+            runtime.Hosts.Add(host.Identity.PublicKey, new DeviceDescription("Studio", DeviceKind.Desktop), ["ws://studio.test"]);
+            await Wait(runtime.ConnectAsync(hostId));
+            await Until(() => runtime.AgentsOf(hostId).Select(a => a.Id).SequenceEqual(["claude"]), "initial agents arrive");
+
+            var projects = AppHost.Get<IProjectService>();
+            var remoteProject = projects.AddRemoteProject(hostId, "remote-p1", "/home/octo/workspace", "workspace");
+            projects.SetCurrent(remoteProject.Id);
+
+            var launcher = new Octopus.App.Launcher.LauncherViewModel(
+                AppHost.Get<IAgentScanner>(),
+                AppHost.Get<IAgentCatalog>(),
+                AppHost.Get<ISettingsStore>(),
+                AppHost.Get<IAgentCommandCompiler>(),
+                AppHost.Get<IModelDiscovery>(),
+                AppHost.Get<IItemOpener>(),
+                AppHost.Get<Octopus.App.Shell.ISettingsNavigator>(),
+                AppHost.Get<Octopus.App.Shell.Keymap.IAppKeymap>(),
+                projects,
+                remoteRuntime: runtime);
+
+            await Until(() => launcher.Agents.Select(a => a.Id).SequenceEqual(["claude"]), "launcher shows initial remote agent");
+
+            // User manually installs gemini on the remote/cloud host, then opens the "+" launcher menu (Refresh).
+            scanner.AvailableOnDisk = ["claude", "gemini"];
+            launcher.Refresh();
+            await Until(() => launcher.Agents.Select(a => a.Id).Contains("gemini"), "launcher auto-rescans remote host on Refresh");
+
+            // User installs codex immediately afterwards (within the 5s auto-rescan cooldown) and clicks "Rescan agents".
+            scanner.AvailableOnDisk = ["claude", "gemini", "codex"];
+            await Wait(launcher.RescanAgentsCommand.ExecuteAsync(null));
+            await Until(() => launcher.Agents.Select(a => a.Id).Contains("codex"), "manual RescanAgents bypasses cooldown and finds codex");
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    private sealed class TestPaths(string root) : IAppPaths
+    {
+        public string DataDirectory => Path.Combine(root, "data");
+        public string CacheDirectory => Path.Combine(root, "cache");
+    }
+
+    private sealed class MutableAgentScanner : IAgentScanner
+    {
+        private readonly Lock _gate = new();
+        private AgentScanResult _current;
+        private int _scanning;
+
+        public MutableAgentScanner(string[] initiallyScanned)
+        {
+            AvailableOnDisk = [.. initiallyScanned];
+            _current = BuildResult(initiallyScanned);
+        }
+
+        public string[] AvailableOnDisk { get; set; }
+        public int ScanCalls { get; private set; }
+        public AgentScanResult Current { get { lock (_gate) return _current; } }
+        public bool IsScanning => Volatile.Read(ref _scanning) > 0;
+        public event EventHandler? Changed;
+
+        public AgentInstallation? Find(string agentId) =>
+            Current.Installations.FirstOrDefault(i => string.Equals(i.AgentId, agentId, StringComparison.OrdinalIgnoreCase));
+
+        public Task LoadCacheAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task<AgentScanResult> ScanAsync(CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref _scanning);
+            Changed?.Invoke(this, EventArgs.Empty);
+            try
+            {
+                ScanCalls++;
+                var result = BuildResult(AvailableOnDisk);
+                lock (_gate) _current = result;
+                return Task.FromResult(result);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _scanning);
+                Changed?.Invoke(this, EventArgs.Empty);
+            }
+        }
+
+        private static AgentScanResult BuildResult(IEnumerable<string> ids) => new()
+        {
+            ScannedAt = DateTimeOffset.UtcNow,
+            Installations = ids.Select(id => new Octopus.Core.Agents.AgentInstallation
+            {
+                AgentId = id,
+                Path = $"/usr/local/bin/{id}",
+                Version = "1.0.0",
+            }).ToList(),
+        };
     }
 }

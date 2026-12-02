@@ -1106,20 +1106,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             Ui(() =>
             {
                 if (load != Volatile.Read(ref state.Loads) || _states.GetValueOrDefault(hostId) != state) return;
-                var mappedAgents = agents.Select(agent => new AgentOption(
-                    agent.Id,
-                    agent.Name,
-                    InitialOf(agent.Name),
-                    ColorOf(agent.Id),
-                    [.. agent.Models.Select(model => model.Label)],
-                    [.. agent.Efforts.Select(effort => effort.Label)],
-                    agent.SupportsAcp,
-                    agent.DefaultSurface == ItemSurfaces.Gui)).ToList();
-                if (!mappedAgents.Select(a => (a.Id, a.SupportsAcp, a.DefaultGui)).SequenceEqual(state.Host.Agents.Select(a => (a.Id, a.SupportsAcp, a.DefaultGui))))
-                {
-                    state.Agents = agents.ToDictionary(agent => agent.Id, StringComparer.Ordinal);
-                    state.Host.Agents = mappedAgents;
-                }
+                ApplyAgents(state, agents);
                 ApplyProjectGroups(state.Host, projectGroups);
                 Apply(state, client, projects, items);
                 ApplyBots(state.Host, bots);
@@ -1128,6 +1115,44 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         }
         catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
         {
+        }
+    }
+
+    public async Task RefreshAgentsAsync(RemoteHost host, bool rescan = true, CancellationToken cancellationToken = default)
+    {
+        if (!_states.TryGetValue(host.Id, out var state)) return;
+        if (_connections.ClientOf(host.Id) is null) return;
+        try
+        {
+            var agents = await _connections.RefreshAgentsAsync(host.Id, rescan, minInterval: null, cancellationToken).ConfigureAwait(false);
+            Ui(() =>
+            {
+                if (_states.GetValueOrDefault(host.Id) == state)
+                {
+                    ApplyAgents(state, agents);
+                }
+            });
+        }
+        catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private static void ApplyAgents(HostState state, IReadOnlyList<AgentMessage> agents)
+    {
+        var mappedAgents = agents.Select(agent => new AgentOption(
+            agent.Id,
+            agent.Name,
+            InitialOf(agent.Name),
+            ColorOf(agent.Id),
+            [.. agent.Models.Select(model => model.Label)],
+            [.. agent.Efforts.Select(effort => effort.Label)],
+            agent.SupportsAcp,
+            agent.DefaultSurface == ItemSurfaces.Gui)).ToList();
+        if (!mappedAgents.Select(a => (a.Id, a.SupportsAcp, a.DefaultGui)).SequenceEqual(state.Host.Agents.Select(a => (a.Id, a.SupportsAcp, a.DefaultGui))))
+        {
+            state.Agents = agents.ToDictionary(agent => agent.Id, StringComparer.Ordinal);
+            state.Host.Agents = mappedAgents;
         }
     }
 
