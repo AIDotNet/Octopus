@@ -929,7 +929,9 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
             result.Name,
             result.BotIds,
             result.ReplyMode,
-            result.MaxHops));
+            result.MaxHops,
+            result.WorkingDirectory,
+            UpdateWorkingDirectory: true));
     }
 
     [RelayCommand]

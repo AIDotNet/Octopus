@@ -43,7 +43,11 @@ public sealed partial class BotCategoryDialogViewModel : ObservableObject
     [ObservableProperty] public partial bool CanConfirm { get; private set; }
     [ObservableProperty] public partial bool HasValidationError { get; private set; }
 
-    partial void OnNameChanged(string value) => SyncMemberDerivedState();
+    partial void OnNameChanged(string value)
+    {
+        SyncMemberDerivedState();
+        ValidationChanged?.Invoke(this, EventArgs.Empty);
+    }
 
     public BotCategoryDialogResult? BuildResult()
     {

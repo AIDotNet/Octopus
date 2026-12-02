@@ -165,6 +165,7 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
 
         _store.Update(d => d.Groups.Insert(0, group));
         var created = FindGroup(groupId)!;
+        PropagateWorkingDirectoryToAllMembers(created);
         _bots.SelectGroup(created.Id);
         Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Groups, created.Id));
         Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Selection, created.Id));
@@ -238,6 +239,10 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
             });
 
             var updated = FindGroup(request.GroupId)!;
+            if (request.UpdateWorkingDirectory)
+            {
+                PropagateWorkingDirectoryToAllMembers(updated);
+            }
             if (request.UpdatePermissionMode)
             {
                 PropagatePermissionModeToAllMembers(updated, resetToDefaultWhenNull: true);
@@ -1786,6 +1791,29 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         }
     }
 
+    private void PropagateWorkingDirectoryToAllMembers(BotGroupDefinition group)
+    {
+        var allMembers = new List<BotGroupMember>(group.Members);
+        foreach (var thread in group.Threads)
+        {
+            allMembers.AddRange(thread.Members);
+        }
+
+        foreach (var member in allMembers)
+        {
+            var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, member.BotId, StringComparison.Ordinal));
+            if (bot is null)
+            {
+                continue;
+            }
+            var item = _bots.GetGroupMemberBackingItem(bot.Id, member.ChatId);
+            if (item is not null)
+            {
+                ApplyWorkingDirectory(group, bot, item);
+            }
+        }
+    }
+
     private void PropagatePermissionModeToAllMembers(BotGroupDefinition group, bool resetToDefaultWhenNull)
     {
         var allMembers = new List<BotGroupMember>(group.Members);
@@ -1833,16 +1861,13 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
     private static string? NormalizeWorkingDirectory(string? path) =>
         string.IsNullOrWhiteSpace(path) ? null : path.Trim();
 
-    private static void ApplyWorkingDirectory(BotGroupDefinition? group, BotDefinition bot, ProjectItem item)
+    private void ApplyWorkingDirectory(BotGroupDefinition? group, BotDefinition bot, ProjectItem item)
     {
-        if (!string.IsNullOrWhiteSpace(bot.WorkingDirectory))
-        {
-            item.WorkingDirectory = bot.WorkingDirectory.Trim();
-        }
-        else if (!string.IsNullOrWhiteSpace(group?.WorkingDirectory))
-        {
-            item.WorkingDirectory = group.WorkingDirectory.Trim();
-        }
+        item.WorkingDirectory = !string.IsNullOrWhiteSpace(bot.WorkingDirectory)
+            ? bot.WorkingDirectory.Trim()
+            : !string.IsNullOrWhiteSpace(group?.WorkingDirectory)
+                ? group.WorkingDirectory.Trim()
+                : _bots.GetHomePath(bot);
     }
 
     private static void ApplyEffectivePermissionToTab(
@@ -2525,12 +2550,44 @@ public sealed class BotGroupService : IBotGroupService, IDisposable
         }
     }
 
+    private void ApplyWorkingDirectoryForBot(BotDefinition bot)
+    {
+        foreach (var group in _store.Current.Groups)
+        {
+            foreach (var member in group.Members)
+            {
+                if (!string.Equals(member.BotId, bot.Id, StringComparison.Ordinal)) continue;
+                if (_bots.GetGroupMemberBackingItem(bot.Id, member.ChatId) is { } item)
+                {
+                    ApplyWorkingDirectory(group, bot, item);
+                }
+            }
+            foreach (var thread in group.Threads)
+            {
+                foreach (var member in thread.Members)
+                {
+                    if (!string.Equals(member.BotId, bot.Id, StringComparison.Ordinal)) continue;
+                    if (_bots.GetGroupMemberBackingItem(bot.Id, member.ChatId) is { } item)
+                    {
+                        ApplyWorkingDirectory(group, bot, item);
+                    }
+                }
+            }
+        }
+    }
+
     private void OnBotsChanged(object? sender, BotChangedEventArgs e)
     {
         if (e.Kind != BotChangeKind.Bots || e.Bot is null) return;
+        // If the bot still exists, re-resolve its member session directories: a bot-level override wins over the group's.
+        if (_bots.Bots.FirstOrDefault(b => b.Id == e.Bot.Id) is { } existingBot)
+        {
+            ApplyWorkingDirectoryForBot(existingBot);
+            return;
+        }
+
         // If a bot was deleted, cascade-remove it from every group (preserving former chat ids for history).
         var removedId = e.Bot.Id;
-        if (_bots.Bots.Any(b => b.Id == removedId)) return;
 
         var changedGroups = new List<string>();
         var removedChatIds = new List<string>();

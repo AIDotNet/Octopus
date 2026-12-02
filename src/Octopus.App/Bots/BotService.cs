@@ -374,6 +374,8 @@ public sealed class BotService : IBotService
             var previousAgent = target.AgentId;
             var previousModel = target.Model;
             mutate(target);
+            target.WorkingDirectory = NormalizeWorkingDirectory(target.WorkingDirectory);
+            target.Group = NormalizeGroup(target.Group);
             var agentChanged = !string.Equals(previousAgent, target.AgentId, StringComparison.OrdinalIgnoreCase);
             if (agentChanged && !modelExplicit && string.Equals(previousModel, target.Model, StringComparison.Ordinal))
                 target.Model = null;

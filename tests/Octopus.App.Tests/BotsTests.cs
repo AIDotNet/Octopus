@@ -1319,4 +1319,19 @@ public sealed class BotsTests
         Assert.Contains(panel.BotNodes, n => n.BotId == a.Id);
     }
 
+    [Fact]
+    public void BotCategoryDialog_NameChangeRaisesValidationAndEnablesConfirm()
+    {
+        var bot = new BotDefinition { Name = "独立", AgentId = "claude" };
+        var model = new BotCategoryDialogViewModel([bot]);
+        var raised = 0;
+        model.ValidationChanged += (_, _) => raised++;
+
+        Assert.False(model.CanConfirm);
+        model.Name = "项目A";
+
+        Assert.Equal(1, raised);
+        Assert.True(model.CanConfirm);
+    }
+
 }
