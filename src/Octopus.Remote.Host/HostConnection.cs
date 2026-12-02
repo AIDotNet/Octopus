@@ -68,10 +68,11 @@ internal sealed class HostConnection : IAsyncDisposable
         {
             var projects = await _workspace.ListProjectsAsync().ConfigureAwait(false);
             var groups = await _workspace.ListProjectGroupsAsync().ConfigureAwait(false);
+            var advertisesGroups = _hello.Capabilities.Contains(RemoteMethods.CapabilityProjectGroups);
             return new ProjectListMessage
             {
                 Projects = [.. projects],
-                Groups = groups.Count > 0 ? [.. groups] : null,
+                Groups = advertisesGroups || groups.Count > 0 ? [.. groups] : null,
             };
         });
         _connection.Handle(RemoteMethods.ProjectCreate, json.CreateProjectMessage, json.ProjectMessage, (request, _) => _workspace.CreateProjectAsync(request));

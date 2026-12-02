@@ -555,8 +555,14 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
         _agentMenuSignature = AgentMenuSignature();
         var current = IsBotMode || IsPluginMarketplaceMode ? null : _projects.Current?.Id;
         var activeDeviceKey = _projects.ActiveDeviceKey;
-        var choices = _projects.Groups.Select(g => new GroupChoice(g.Id, g.Name)).ToList();
-        var members = _projects.Groups.ToDictionary(g => g.Id, _ => new List<ProjectChipViewModel>());
+        var (activeKind, activeTarget) = DeviceKeys.Parse(activeDeviceKey);
+        var scopedGroups = _projects.Groups
+            .Where(g => activeKind == ProjectLocationKind.Remote
+                ? string.Equals(g.RemoteHost, activeTarget, StringComparison.Ordinal)
+                : g.RemoteHost is null)
+            .ToList();
+        var choices = scopedGroups.Select(g => new GroupChoice(g.Id, g.Name)).ToList();
+        var members = scopedGroups.ToDictionary(g => g.Id, _ => new List<ProjectChipViewModel>());
         var ungrouped = new List<ProjectChipViewModel>();
         Chips.Clear();
         Entries.Clear();
@@ -614,9 +620,11 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
         }
         var expanded = _projects.ExpandedGroupId;
         var visibleGroups = new List<ProjectGroupViewModel>();
-        foreach (var group in _projects.Groups)
+        foreach (var group in scopedGroups)
         {
-            if (members[group.Id].Count == 0 && _projects.Projects.Any(p => p.GroupId == group.Id))
+            if (activeKind != ProjectLocationKind.Remote
+                && members[group.Id].Count == 0
+                && _projects.Projects.Any(p => p.GroupId == group.Id))
             {
                 continue;
             }

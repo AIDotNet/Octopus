@@ -30,12 +30,14 @@ public sealed partial class RemoteHostsSettingsViewModel : ObservableObject, IDi
 {
     private readonly RemoteClientRuntime _runtime;
     private readonly IProjectService _projects;
+    private readonly RemoteProjects? _remoteProjects;
     private CancellationTokenSource? _pairing;
 
-    public RemoteHostsSettingsViewModel(RemoteClientRuntime runtime, IProjectService projects)
+    public RemoteHostsSettingsViewModel(RemoteClientRuntime runtime, IProjectService projects, RemoteProjects? remoteProjects = null)
     {
         _runtime = runtime;
         _projects = projects;
+        _remoteProjects = remoteProjects;
         runtime.StateChanged += OnChanged;
         runtime.Hosts.Changed += OnHostsChanged;
         projects.Changed += OnProjectsChanged;
@@ -115,12 +117,17 @@ public sealed partial class RemoteHostsSettingsViewModel : ObservableObject, IDi
         Notify();
         try
         {
-            await _runtime.PairAsync(Target, digits => Dispatcher.UIThread.Post(() =>
+            var peer = await _runtime.PairAsync(Target, digits => Dispatcher.UIThread.Post(() =>
             {
                 Sas = digits.Length == 6 ? digits[..3] + " " + digits[3..] : digits;
                 Notify();
             }), _pairing.Token);
             Target = "";
+            if (_remoteProjects is not null)
+            {
+                try { await _remoteProjects.SyncHostAsync(peer.Id); }
+                catch (Exception e) when (e is IOException or Octopus.Remote.Protocol.RemoteException or OperationCanceledException or ObjectDisposedException) { }
+            }
         }
         catch (FormatException)
         {

@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Avalonia.Media.Imaging;
 using Octopus.Platform;
 using SkiaSharp;
@@ -17,8 +19,17 @@ public interface IProjectIconStore
     /// <summary>The thumbnail as a bitmap (cached); null when the file is missing or unreadable.</summary>
     Bitmap? Load(string? fileName);
 
-    /// <summary>Reads the raw PNG bytes of a stored thumbnail (for syncing to paired mobile devices); null when missing or unreadable.</summary>
+    /// <summary>Reads the raw PNG bytes of a stored thumbnail (for syncing to paired devices); null when missing or unreadable.</summary>
     byte[]? ReadBytes(string? fileName) => null;
+
+    /// <summary>Returns true when a stored thumbnail file exists and is non-empty on disk.</summary>
+    bool Exists(string? fileName) => false;
+
+    /// <summary>Validates and atomically stores raw thumbnail image bytes under <paramref name="fileName"/>.</summary>
+    bool SaveBytes(string fileName, byte[] bytes) => false;
+
+    /// <summary>Deletes cached remote thumbnails matching <paramref name="fileNamePrefix"/> that are not in <paramref name="keepFileNames"/>.</summary>
+    void PruneByPrefix(string fileNamePrefix, IReadOnlySet<string> keepFileNames) { }
 
     /// <summary>Deletes a thumbnail Octopus made. Names that are not plain file names are ignored.</summary>
     void Delete(string? fileName);
@@ -32,9 +43,27 @@ public sealed class ProjectIconStore(IAppPaths paths) : IProjectIconStore
     /// <summary>Larger source files are not decoded.</summary>
     public const long MaxSourceBytes = 50L * 1024 * 1024;
 
+    /// <summary>Maximum byte size of a stored or remotely synced thumbnail file (matches <c>RemoteMethods.ProjectIconMaxBytes</c>).</summary>
+    public const int MaxStoredBytes = 512 * 1024;
+
+    private readonly Lock _gate = new();
     private readonly Dictionary<string, Bitmap?> _cache = new(StringComparer.Ordinal);
 
     public string Directory => Path.Combine(paths.DataDirectory, "project-icons");
+
+    /// <summary>Deterministic, collision-free plain file name for caching a remote host's project thumbnail locally.</summary>
+    public static string RemoteFileName(string hostId, string remoteImageKey)
+    {
+        var hostHash = HashPrefix(hostId, 12);
+        var imageHash = HashPrefix(remoteImageKey, 16);
+        return $"remote-{hostHash}-{imageHash}.png";
+    }
+
+    /// <summary>File name prefix shared by all locally cached thumbnails belonging to <paramref name="hostId"/>.</summary>
+    public static string RemoteHostPrefix(string hostId) => $"remote-{HashPrefix(hostId, 12)}-";
+
+    private static string HashPrefix(string value, int hexChars) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..hexChars];
 
     public Task<string?> ImportAsync(string projectId, string sourcePath) => Task.Run(() =>
     {
@@ -73,9 +102,12 @@ public sealed class ProjectIconStore(IAppPaths paths) : IProjectIconStore
         {
             return null;
         }
-        if (_cache.TryGetValue(fileName!, out var cached))
+        lock (_gate)
         {
-            return cached;
+            if (_cache.TryGetValue(fileName!, out var cached))
+            {
+                return cached;
+            }
         }
         Bitmap? bitmap = null;
         try
@@ -92,8 +124,16 @@ public sealed class ProjectIconStore(IAppPaths paths) : IProjectIconStore
         {
             bitmap = null;
         }
-        _cache[fileName!] = bitmap;
-        return bitmap;
+        lock (_gate)
+        {
+            if (_cache.TryGetValue(fileName!, out var existing))
+            {
+                if (!ReferenceEquals(existing, bitmap)) bitmap?.Dispose();
+                return existing;
+            }
+            _cache[fileName!] = bitmap;
+            return bitmap;
+        }
     }
 
     public byte[]? ReadBytes(string? fileName)
@@ -106,7 +146,7 @@ public sealed class ProjectIconStore(IAppPaths paths) : IProjectIconStore
         {
             var path = Path.Combine(Directory, fileName!);
             var info = new FileInfo(path);
-            if (!info.Exists || info.Length == 0 || info.Length > 512 * 1024)
+            if (!info.Exists || info.Length == 0 || info.Length > MaxStoredBytes)
             {
                 return null;
             }
@@ -118,15 +158,101 @@ public sealed class ProjectIconStore(IAppPaths paths) : IProjectIconStore
         }
     }
 
+    public bool Exists(string? fileName)
+    {
+        if (!IsOwnName(fileName))
+        {
+            return false;
+        }
+        try
+        {
+            var info = new FileInfo(Path.Combine(Directory, fileName!));
+            return info.Exists && info.Length is > 0 and <= MaxStoredBytes;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    public bool SaveBytes(string fileName, byte[] bytes)
+    {
+        if (!IsOwnName(fileName) || bytes is not { Length: > 0 and <= MaxStoredBytes })
+        {
+            return false;
+        }
+        try
+        {
+            using (var stream = new MemoryStream(bytes, writable: false))
+            using (var codec = SKCodec.Create(stream))
+            {
+                if (codec is null || codec.Info.Width <= 0 || codec.Info.Height <= 0)
+                {
+                    return false;
+                }
+            }
+            System.IO.Directory.CreateDirectory(Directory);
+            var path = Path.Combine(Directory, fileName);
+            var tmp = $"{path}.{Guid.NewGuid():N}.tmp";
+            File.WriteAllBytes(tmp, bytes);
+            File.Move(tmp, path, overwrite: true);
+            lock (_gate)
+            {
+                if (_cache.Remove(fileName, out var old))
+                {
+                    old?.Dispose();
+                }
+            }
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    public void PruneByPrefix(string fileNamePrefix, IReadOnlySet<string> keepFileNames)
+    {
+        if (string.IsNullOrWhiteSpace(fileNamePrefix)
+            || !fileNamePrefix.StartsWith("remote-", StringComparison.Ordinal)
+            || fileNamePrefix.Contains("..", StringComparison.Ordinal)
+            || fileNamePrefix.Contains('/', StringComparison.Ordinal)
+            || fileNamePrefix.Contains('\\', StringComparison.Ordinal))
+        {
+            return;
+        }
+        try
+        {
+            if (!System.IO.Directory.Exists(Directory))
+            {
+                return;
+            }
+            foreach (var file in System.IO.Directory.GetFiles(Directory, fileNamePrefix + "*"))
+            {
+                var name = Path.GetFileName(file);
+                if (IsOwnName(name) && !keepFileNames.Contains(name))
+                {
+                    Delete(name);
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
     public void Delete(string? fileName)
     {
         if (!IsOwnName(fileName))
         {
             return;
         }
-        if (_cache.Remove(fileName!, out var bitmap))
+        lock (_gate)
         {
-            bitmap?.Dispose();
+            if (_cache.Remove(fileName!, out var bitmap))
+            {
+                bitmap?.Dispose();
+            }
         }
         try
         {

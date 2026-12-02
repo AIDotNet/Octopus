@@ -2,6 +2,32 @@ using Octopus.Core.Projects;
 
 namespace Octopus.App.Services;
 
+/// <summary>Authoritative snapshot of a project on a paired remote Octopus host.</summary>
+public sealed record RemoteProjectSnapshot(
+    string RemoteId,
+    string Path,
+    string Name,
+    string? Color,
+    string? Icon,
+    string? RemoteImage,
+    string? CachedImage,
+    string? RemoteGroupId,
+    IReadOnlyList<ProjectWorkspace>? Workspaces = null);
+
+/// <summary>Authoritative snapshot of a project group on a paired remote Octopus host.</summary>
+public sealed record RemoteProjectGroupSnapshot(
+    string RemoteId,
+    string Name,
+    string? Color,
+    bool MergeWorkspaces);
+
+/// <summary>Result of reconciling a remote host's projects and groups into the local project store.</summary>
+public sealed record RemoteHostSyncResult(
+    int AddedProjects,
+    int UpdatedProjects,
+    int RemovedProjects,
+    IReadOnlyDictionary<string, Project> ProjectsByRemoteId);
+
 /// <summary>The in-memory projects of the app: every change goes through here and is saved after a short pause.</summary>
 public interface IProjectService
 {
@@ -33,6 +59,17 @@ public interface IProjectService
     /// its folder there, <paramref name="remoteId"/> its id there. Returns the existing project when it is already one.
     /// </summary>
     Project AddRemoteProject(string hostId, string remoteId, string path, string name);
+    /// <summary>
+    /// Reconciles the mirrored projects and (when <paramref name="groups"/> is non-null) project groups for
+    /// <paramref name="hostId"/> against the authoritative host snapshot without touching local, SSH, or other hosts'
+    /// projects or groups, and without stealing focus from another active device.
+    /// </summary>
+    RemoteHostSyncResult SyncRemoteHost(
+        string hostId,
+        IReadOnlyList<RemoteProjectSnapshot> projects,
+        IReadOnlyList<RemoteProjectGroupSnapshot>? groups = null);
+    /// <summary>Updates the cached local thumbnail file name for a mirrored remote project.</summary>
+    void SetRemoteProjectImage(string projectId, string? image);
     void RemoveProject(string projectId);
     void RenameProject(string projectId, string name);
     void SetProjectColor(string projectId, string? color);
