@@ -202,6 +202,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         var currentChanged = false;
 
         Dictionary<string, string>? remoteToLocalGroupId = null;
+        HashSet<string>? pendingLocalGroupIds = null;
         if (groups is not null)
         {
             var existingGroups = _document.Groups
@@ -253,6 +254,17 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
                     reconciledGroups.Add(created);
                     remoteToLocalGroupId[rg.RemoteId] = created.Id;
                     groupsChanged = true;
+                }
+            }
+
+            // Preserve client-created remote groups that have not yet been assigned a host RemoteId (e.g. created while
+            // offline or during a transient failure) rather than silently discarding them on sync.
+            foreach (var pendingGroup in existingGroups)
+            {
+                if (string.IsNullOrWhiteSpace(pendingGroup.RemoteId))
+                {
+                    reconciledGroups.Add(pendingGroup);
+                    (pendingLocalGroupIds ??= new HashSet<string>(StringComparer.Ordinal)).Add(pendingGroup.Id);
                 }
             }
 
@@ -351,11 +363,18 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
                     existing.Image = rp.CachedImage;
                     changed = true;
                 }
-                if (remoteToLocalGroupId is not null && !string.Equals(existing.GroupId, targetGroupId, StringComparison.Ordinal))
+                if (remoteToLocalGroupId is not null)
                 {
-                    existing.GroupId = targetGroupId;
-                    groupsChanged = true;
-                    changed = true;
+                    var keepPendingGroup = targetGroupId is null
+                        && existing.GroupId is not null
+                        && pendingLocalGroupIds is not null
+                        && pendingLocalGroupIds.Contains(existing.GroupId);
+                    if (!keepPendingGroup && !string.Equals(existing.GroupId, targetGroupId, StringComparison.Ordinal))
+                    {
+                        existing.GroupId = targetGroupId;
+                        groupsChanged = true;
+                        changed = true;
+                    }
                 }
                 if (SyncProjectWorkspaces(existing, rp.Workspaces))
                 {
@@ -398,6 +417,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         }
 
         var keptProjectSet = new HashSet<Project>(reconciledProjects, ReferenceEqualityComparer.Instance);
+        var removedProjects = new List<Project>();
         var activeRemoved = false;
         foreach (var oldProject in existingProjects)
         {
@@ -406,6 +426,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
                 continue;
             }
             removed++;
+            removedProjects.Add(oldProject);
             projectsChanged = true;
             if (oldProject.GroupId is not null)
             {
@@ -455,7 +476,16 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             }
         }
 
-        if (projectsChanged)
+        if (removedProjects.Count > 0)
+        {
+            // Emit each removed project individually so session/collab cleanup consumers see every gone project even
+            // when no dock controller was ever opened for it.
+            for (var i = 0; i < removedProjects.Count; i++)
+            {
+                Raise(ProjectChangeKind.Projects, removedProjects[i], save: i == removedProjects.Count - 1, remoteHost: hostId);
+            }
+        }
+        else if (projectsChanged)
         {
             Raise(ProjectChangeKind.Projects, remoteHost: hostId);
         }
@@ -568,7 +598,8 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     public void RemoveProject(string projectId)
     {
         var project = Find(projectId);
-        if (project is null)
+        // Mirrored remote projects are host-authoritative: only host sync removes them (use Hide locally instead).
+        if (project is null || ProjectLocation.IsOnRemoteHost(project))
         {
             return;
         }
@@ -619,7 +650,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     public void RenameProject(string projectId, string name)
     {
         var project = Find(projectId);
-        if (project is null || string.IsNullOrWhiteSpace(name) || project.Name == name.Trim())
+        if (project is null || ProjectLocation.IsOnRemoteHost(project) || string.IsNullOrWhiteSpace(name) || project.Name == name.Trim())
         {
             return;
         }
@@ -630,7 +661,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     public void SetProjectColor(string projectId, string? color)
     {
         var project = Find(projectId);
-        if (project is null)
+        if (project is null || ProjectLocation.IsOnRemoteHost(project))
         {
             return;
         }
@@ -641,7 +672,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     public void SetProjectAppearance(string projectId, string? color, string? icon, string? image)
     {
         var project = Find(projectId);
-        if (project is null)
+        if (project is null || ProjectLocation.IsOnRemoteHost(project))
         {
             return;
         }
@@ -1092,6 +1123,11 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         {
             return;
         }
+        // Order of mirrored remote projects is authoritative on the host; group changes go through MoveProjectToGroup.
+        if (ProjectLocation.IsOnRemoteHost(project) || ProjectLocation.IsOnRemoteHost(anchor))
+        {
+            return;
+        }
         if (!string.Equals(project.RemoteHost, anchor.RemoteHost, StringComparison.Ordinal))
         {
             return;
@@ -1113,6 +1149,11 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         var group = FindGroup(groupId);
         var anchor = FindGroup(anchorGroupId);
         if (group is null || anchor is null || ReferenceEquals(group, anchor))
+        {
+            return;
+        }
+        // Order of mirrored remote groups is authoritative on the host.
+        if (group.RemoteHost is not null || anchor.RemoteHost is not null)
         {
             return;
         }
