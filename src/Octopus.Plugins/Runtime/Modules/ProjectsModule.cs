@@ -77,7 +77,6 @@ public sealed class ProjectsModule : IPluginApiModule
             ["sshHost"] = project.SshHost,
             ["remoteHost"] = project.RemoteHost,
             ["isHidden"] = project.IsHidden,
-            ["icon"] = project.Icon,
             ["groupId"] = project.GroupId,
             ["groupName"] = project.GroupName,
             ["groupColor"] = project.GroupColor,

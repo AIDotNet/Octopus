@@ -221,16 +221,6 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
                 return Task.FromResult(PluginReply.Empty);
             });
         });
-        router.Request("projects.groups", (call, _) => OnUi(() =>
-        {
-            call.Plugin.Grants.Require("projects");
-            var list = new JsonArray();
-            foreach (var group in Projects.Groups)
-            {
-                list.Add((JsonNode)new JsonObject { ["id"] = group.Id, ["name"] = group.Name, ["color"] = group.Color });
-            }
-            return Task.FromResult(PluginReply.Of(list));
-        }));
         router.Request("projects.reveal", (call, _) => OnUi(() =>
         {
             call.Plugin.Grants.Require("projects");
