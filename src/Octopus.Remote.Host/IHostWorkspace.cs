@@ -189,10 +189,10 @@ public interface IHostWorkspace
 
     /// <summary>Projects or their items were added, removed or reordered.</summary>
     event Action? Changed;
-    /// <summary>One item's title or activity changed.</summary>
-    event Action<ItemMessage>? ItemChanged;
     /// <summary>The available agents or their model choices changed; independent of chat activity.</summary>
     event Action? AgentCatalogChanged { add { } remove { } }
+    /// <summary>One item's title or activity changed.</summary>
+    event Action<ItemMessage>? ItemChanged;
 }
 
 /// <summary>One device's view of one GUI conversation. Disposing it ends the reports.</summary>

@@ -259,12 +259,12 @@ public sealed class RemoteHostClient : IAsyncDisposable
 
     /// <summary>Projects or their items changed on the host. Raised on the receiving thread.</summary>
     public event Action? WorkspaceChanged;
-    /// <summary>One item's title or activity changed. Raised on the receiving thread.</summary>
-    public event Action<ItemMessage>? ItemChanged;
-    /// <summary>Something changed under a folder this device asked to watch; the argument is that folder. Raised on the receiving thread.</summary>
     /// <summary>The host's available agents or discovered models changed.</summary>
     public event Action? AgentCatalogChanged;
     public bool SupportsAgentModelDiscovery => _sharedCapabilities.Contains(RemoteMethods.CapabilityAgentModelDiscovery);
+    /// <summary>One item's title or activity changed. Raised on the receiving thread.</summary>
+    public event Action<ItemMessage>? ItemChanged;
+    /// <summary>Something changed under a folder this device asked to watch; the argument is that folder. Raised on the receiving thread.</summary>
     public event Action<string>? FolderChanged;
 
     public async Task<IReadOnlyList<ProjectMessage>> ListProjectsAsync(CancellationToken cancellationToken = default) =>
@@ -323,12 +323,12 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public async Task<IReadOnlyList<BotMessage>> ListBotsAsync(CancellationToken cancellationToken = default) =>
         (await CallAsync(RemoteMethods.BotList, new Nothing(), RemoteJsonContext.Default.Nothing, RemoteJsonContext.Default.BotListMessage, cancellationToken).ConfigureAwait(false)).Bots;
 
-    public Task<BotMessage> CreateBotAsync(CreateBotMessage request, CancellationToken cancellationToken = default) =>
-        CallAsync(RemoteMethods.BotCreate, request, RemoteJsonContext.Default.CreateBotMessage, RemoteJsonContext.Default.BotMessage, cancellationToken);
-
     public Task<ProjectIconMessage> GetBotAvatarAsync(string botId, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.BotAvatar, new BotRefMessage { BotId = botId }, RemoteJsonContext.Default.BotRefMessage,
             RemoteJsonContext.Default.ProjectIconMessage, cancellationToken);
+
+    public Task<BotMessage> CreateBotAsync(CreateBotMessage request, CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.BotCreate, request, RemoteJsonContext.Default.CreateBotMessage, RemoteJsonContext.Default.BotMessage, cancellationToken);
 
     public Task<BotMessage> ImportBotAsync(string shareLink, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.BotImport, new ImportBotMessage { ShareLink = shareLink }, RemoteJsonContext.Default.ImportBotMessage, RemoteJsonContext.Default.BotMessage, cancellationToken);
@@ -398,12 +398,6 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public Task RespondBotGroupApprovalAsync(BotGroupApprovalRespondMessage request, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.BotGroupApprovalRespond, request, RemoteJsonContext.Default.BotGroupApprovalRespondMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
 
-    // ---- GUI conversations (AcpMessages.cs) ----
-
-    /// <summary>An attached GUI conversation changed. Raised on the receiving thread.</summary>
-    public event Action<AcpUpdateMessage>? AcpUpdated;
-
-    /// <summary>Starts receiving <see cref="AcpUpdated"/> for a GUI conversation; returns how it is now.</summary>
     /// <summary>True when SOUL/MEMORY saves can reject edits based on stale contents.</summary>
     public bool SupportsConditionalBotFileWrite => HostHello.Capabilities.Contains(RemoteMethods.CapabilityConditionalBotFileWrite);
 
@@ -427,20 +421,26 @@ public sealed class RemoteHostClient : IAsyncDisposable
         }, RemoteJsonContext.Default.WriteBotFileMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
     }
 
+    // ---- GUI conversations (AcpMessages.cs) ----
+
+    /// <summary>An attached GUI conversation changed. Raised on the receiving thread.</summary>
+    public event Action<AcpUpdateMessage>? AcpUpdated;
+
+    /// <summary>Starts receiving <see cref="AcpUpdated"/> for a GUI conversation; returns how it is now.</summary>
     public Task<AcpSnapshotMessage> AttachConversationAsync(string itemId, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.AcpAttach, new AcpRefMessage { ItemId = itemId }, RemoteJsonContext.Default.AcpRefMessage, RemoteJsonContext.Default.AcpSnapshotMessage, cancellationToken);
-
-    public Task DetachConversationAsync(string itemId, CancellationToken cancellationToken = default) =>
-        CallAsync(RemoteMethods.AcpDetach, new AcpRefMessage { ItemId = itemId }, RemoteJsonContext.Default.AcpRefMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
-
-    public Task SendPromptAsync(string itemId, string text, IReadOnlyList<string>? attachments = null, CancellationToken cancellationToken = default) =>
-        SendPromptAsync(itemId, text, attachments, mentions: null, immediate: false, cancellationToken);
 
     /// <summary>Reads entries before a cursor without replacing the live conversation subscription.</summary>
     public Task<AcpHistoryMessage> ReadConversationHistoryAsync(string itemId, string? beforeId, int limit = AcpLimits.SnapshotEntries,
         CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.AcpHistory, new AcpHistoryRequestMessage { ItemId = itemId, BeforeId = beforeId, Limit = limit },
             RemoteJsonContext.Default.AcpHistoryRequestMessage, RemoteJsonContext.Default.AcpHistoryMessage, cancellationToken);
+
+    public Task DetachConversationAsync(string itemId, CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.AcpDetach, new AcpRefMessage { ItemId = itemId }, RemoteJsonContext.Default.AcpRefMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
+
+    public Task SendPromptAsync(string itemId, string text, IReadOnlyList<string>? attachments = null, CancellationToken cancellationToken = default) =>
+        SendPromptAsync(itemId, text, attachments, mentions: null, immediate: false, cancellationToken);
 
     /// <summary>Sends a prompt with inline @mentions (<see cref="RemoteMethods.CapabilityAcpMentions"/>).</summary>
     public Task SendPromptAsync(string itemId, string text, IReadOnlyList<string>? attachments, IReadOnlyList<AcpMentionMessage>? mentions,

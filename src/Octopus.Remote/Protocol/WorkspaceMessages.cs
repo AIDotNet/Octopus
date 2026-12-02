@@ -109,8 +109,8 @@ public static class RemoteMethods
     public const string FsChanged = "fs/changed";
     // A GUI conversation (AcpMessages.cs).
     public const string AcpAttach = "acp/attach";
-    public const string AcpDetach = "acp/detach";
     public const string AcpHistory = "acp/history";
+    public const string AcpDetach = "acp/detach";
     public const string AcpPrompt = "acp/prompt";
     public const string AcpCancel = "acp/cancel";
     public const string AcpRespond = "acp/respond";
@@ -159,8 +159,8 @@ public static class RemoteMethods
     public const string CapabilityBrowse = "fs.browse";
     /// <summary>The host shows its GUI conversations (<see cref="AcpAttach"/> and the rest of <c>acp/*</c>).</summary>
     public const string CapabilityAcpGui = "acp.gui";
-    /// <summary>Both sides speak ACP 2.0 chronological block streams (<c>AcpEntryMessage.Blocks</c>) and incremental <c>AcpUpdateMessage.BlockDeltas</c>.</summary>
     public const string CapabilityAcpHistory = "acp.history";
+    /// <summary>Both sides speak ACP 2.0 chronological block streams (<c>AcpEntryMessage.Blocks</c>) and incremental <c>AcpUpdateMessage.BlockDeltas</c>.</summary>
     public const string CapabilityAcpV2 = "acp.v2";
     /// <summary>The host answers <see cref="AcpMentionTargets"/> and reads <c>AcpPromptMessage.Mentions</c>.</summary>
     public const string CapabilityAcpMentions = "acp.mentions";
@@ -207,11 +207,11 @@ public static class RemoteMethods
     public const string CapabilityProjectGroups = "project.groups";
     /// <summary>The host exposes Bots, Bot multi-chat session management, work items, and connectors (<c>bot/*</c>).</summary>
     public const string CapabilityBots = "bots";
-    /// <summary>The host exposes multi-bot Group Rooms (<c>botGroup/*</c>).</summary>
     public const string CapabilityBotCreateModel = "bot.create-model";
     public const string CapabilityAgentModelDiscovery = "agent.model-discovery";
     public const string CapabilityBotAvatars = "bot.avatars";
     public const string CapabilityConditionalBotFileWrite = "bot.file.write-conditional";
+    /// <summary>The host exposes multi-bot Group Rooms (<c>botGroup/*</c>).</summary>
     public const string CapabilityBotGroups = "bot.groups";
     /// <summary>Both sides support encrypted reverse LLM API proxy tunneling (<c>llm/proxy/*</c>).</summary>
     public const string CapabilityLlmTunnel = "llm.tunnel";
@@ -246,9 +246,9 @@ public static class RemoteMethods
 
     public const int NotFound = -33010;
     public const int NotAllowed = -33002;
+    public const int Conflict = -33009;
     public const int StartFailed = -33020;
 }
-    public const int Conflict = -33009;
 
 /// <summary>What a terminal's record frame says (after its 8 bytes of position).</summary>
 public static class RecordKinds
@@ -538,10 +538,10 @@ public sealed class AgentMessage
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public List<AgentChoiceMessage> Models { get; set; } = [];
-    public bool AllowCustomModel { get; set; }
-    /// <summary>What the host calls the effort setting of this agent ("Effort", "Reasoning effort"); null when it has none.</summary>
     /// <summary>The host's configured model override; null follows the agent's own default.</summary>
     public string? DefaultModel { get; set; }
+    public bool AllowCustomModel { get; set; }
+    /// <summary>What the host calls the effort setting of this agent ("Effort", "Reasoning effort"); null when it has none.</summary>
     public string? EffortLabel { get; set; }
     public List<AgentChoiceMessage> Efforts { get; set; } = [];
     public bool TakesPrompt { get; set; }

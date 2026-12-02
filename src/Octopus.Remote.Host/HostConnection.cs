@@ -1066,8 +1066,6 @@ internal sealed class HostConnection : IAsyncDisposable
         }
     }
 
-    private void OnItemChanged(ItemMessage item) => _ = NotifyAsync(RemoteMethods.ItemChanged, item, RemoteJsonContext.Default.ItemMessage);
-
     private void OnAgentCatalogChanged()
     {
         if (_theirs is { } theirs && RemoteHello.Shared(_hello, theirs).Contains(RemoteMethods.CapabilityAgentModelDiscovery))
@@ -1075,6 +1073,8 @@ internal sealed class HostConnection : IAsyncDisposable
             _ = NotifyAsync(RemoteMethods.AgentCatalogChanged, new Nothing(), RemoteJsonContext.Default.Nothing);
         }
     }
+
+    private void OnItemChanged(ItemMessage item) => _ = NotifyAsync(RemoteMethods.ItemChanged, item, RemoteJsonContext.Default.ItemMessage);
 
     private async Task NotifyAsync<T>(string method, T value, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type)
     {
