@@ -26,6 +26,7 @@
     },
     "prompt": { "mode": "positional" },
     "model": {
+      "args": ["--model", "{value}"],
       "allowCustom": false,
       "discover": { "kind": "acp" }
     },
