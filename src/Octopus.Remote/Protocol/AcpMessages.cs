@@ -25,6 +25,22 @@ public sealed class AcpRefMessage
     public string ItemId { get; set; } = "";
 }
 
+/// <summary>Reads entries before a stable timeline id; null starts at the newest entry.</summary>
+public sealed class AcpHistoryRequestMessage
+{
+    public string ItemId { get; set; } = "";
+    public string? BeforeId { get; set; }
+    public int Limit { get; set; } = AcpLimits.SnapshotEntries;
+}
+
+/// <summary>One older page, oldest first. The cursor remains valid as newer turns arrive.</summary>
+public sealed class AcpHistoryMessage
+{
+    public string ItemId { get; set; } = "";
+    public List<AcpEntryMessage> Entries { get; set; } = [];
+    public bool HasEarlier { get; set; }
+}
+
 /// <summary>
 /// Stops a GUI conversation's active turn. When collaboration identity fields are omitted (or null), acts as an
 /// unconditional Stop (wire-compatible with <see cref="AcpRefMessage"/>); when set on a host with

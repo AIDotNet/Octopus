@@ -656,4 +656,37 @@ public class RemoteConversationTests
         var emoji = HostConversations.Tail("ab\U0001F600cd", 4)!;
         Assert.False(char.IsLowSurrogate(emoji[1]));
     }
+
+    [AvaloniaFact]
+    public async Task History_pages_retrieve_every_entry_while_new_turns_arrive()
+    {
+        await using var host = new HostSide();
+        using var device = DeviceIdentity.Create();
+        host.Devices.Add(device.PublicKey, Phone);
+        var project = host.Projects.AddProject(Directory.CreateTempSubdirectory("octopus-acp-history-").FullName);
+        var item = AddGuiAgent(host, project);
+        try
+        {
+            await using var client = await Connect(host, device);
+            var model = ModelOf(host, project, item);
+            for (var i = 0; i < 95; i++) model.Timeline.Add(new UserTurnItem($"message-{i}"));
+            var snapshot = await Wait(client.AttachConversationAsync(item.Id));
+            Assert.Equal(40, snapshot.Entries.Count);
+            Assert.True(snapshot.HasEarlier);
+            model.Timeline.Add(new UserTurnItem("newest"));
+            var firstPage = await Wait(client.ReadConversationHistoryAsync(item.Id, snapshot.Entries[0].Id));
+            Assert.Equal(40, firstPage.Entries.Count);
+            Assert.True(firstPage.HasEarlier);
+            var secondPage = await Wait(client.ReadConversationHistoryAsync(item.Id, firstPage.Entries[0].Id));
+            Assert.Equal(15, secondPage.Entries.Count);
+            Assert.False(secondPage.HasEarlier);
+            Assert.Equal(Enumerable.Range(0, 95).Select(i => $"message-{i}"),
+                secondPage.Entries.Concat(firstPage.Entries).Concat(snapshot.Entries).Select(e => e.Text));
+            Assert.Equal(RemoteProtocol.InvalidParams,
+                (await Assert.ThrowsAsync<RemoteException>(() => Wait(client.ReadConversationHistoryAsync(item.Id, null, 500)))).Code);
+            Assert.Equal(RemoteMethods.NotFound,
+                (await Assert.ThrowsAsync<RemoteException>(() => Wait(client.ReadConversationHistoryAsync(item.Id, "expired")))).Code);
+        }
+        finally { await host.Tabs.ReleaseAsync(item.Id); }
+    }
 }
