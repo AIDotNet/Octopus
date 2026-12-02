@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
@@ -712,6 +713,9 @@ internal sealed class IconComponent : IUiComponent
         icon.Size = size;
         var colorText = Str(state.Props, "color");
         UiRenderer.BindBrush(state, icon, LucideIcon.ForegroundProperty, colorText, UiLayout.ColorToken(colorText));
+        var tooltip = Str(state.Props, "tooltip");
+        ToolTip.SetTip(host, tooltip);
+        AutomationProperties.SetName(host, tooltip ?? "");
         host.Child = icon;
     }
 }
@@ -736,6 +740,7 @@ internal sealed class AvatarComponent : IUiComponent
 
         var panel = (Panel)border.Child!;
         var name = Str(p, "name") ?? "";
+        AutomationProperties.SetName(border, name);
         var foreground = colorText is null ? null : "#FFFFFF";
         var foregroundToken = colorText is null ? (ArcDesignTokenKind?)ArcDesignTokenKind.Foreground : null;
         Control child;
