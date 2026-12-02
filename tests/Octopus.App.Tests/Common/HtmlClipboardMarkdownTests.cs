@@ -165,11 +165,185 @@ public sealed class HtmlClipboardMarkdownTests
     }
 
     [Fact]
-    public void Huge_and_deeply_nested_input_does_not_blow_the_stack()
+    public void Huge_and_deeply_nested_input_does_not_blow_the_stack_and_stays_plain()
     {
         var deep = string.Concat(Enumerable.Repeat("<div><ul><li><a href=\"https://e.test\">", 20_000)) + "x";
-        var md = HtmlClipboardMarkdown.Convert(deep);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Null(HtmlClipboardMarkdown.Convert(deep)); // too deep for a list: paste the plain text instead
+        Assert.InRange(watch.ElapsedMilliseconds, 0, 2000);
+    }
+
+    [Fact]
+    public void Deeply_nested_lists_are_rejected_before_their_indentation_can_explode()
+    {
+        // Reviewer probe: ~8k characters of nested lists used to expand to ~1M characters of indentation.
+        var probe = string.Concat(Enumerable.Repeat("<ul><li>", 1000)) + "<a href=\"https://e.test\">deep link</a>";
+        Assert.True(probe.Length < 9_000);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Null(HtmlClipboardMarkdown.Convert(probe));
+        Assert.InRange(watch.ElapsedMilliseconds, 0, 2000);
+
+        // The deepest list that is still converted costs a few dozen spaces per line, not thousands.
+        var atLimit = string.Concat(Enumerable.Repeat("<ul><li>", HtmlClipboardMarkdown.MaxListDepth)) + "<a href=\"https://e.test\">deep link</a>";
+        var md = HtmlClipboardMarkdown.Convert(atLimit);
         Assert.NotNull(md);
+        Assert.InRange(md.Length, 0, 2000);
+        Assert.Contains("[deep link](https://e.test)", md);
+
+        var overLimit = string.Concat(Enumerable.Repeat("<ul><li>", HtmlClipboardMarkdown.MaxListDepth + 1)) + "<a href=\"https://e.test\">deep link</a>";
+        Assert.Null(HtmlClipboardMarkdown.Convert(overLimit));
+    }
+
+    [Fact]
+    public void Ordinary_nested_lists_keep_their_indentation()
+    {
+        var md = HtmlClipboardMarkdown.Convert("<ul><li>a<ul><li><a href=\"https://e.test\">b</a></li></ul></li></ul>");
+        Assert.Equal("- a\n  - [b](https://e.test)", md);
+    }
+
+    [Fact]
+    public void Output_larger_than_the_cap_falls_back_to_plain_text()
+    {
+        var block = "<p><a href=\"https://e.test\">" + new string('x', 100) + "</a></p>";
+        var repeats = HtmlClipboardMarkdown.MaxOutputChars / 100 + 100;
+        var html = string.Concat(Enumerable.Repeat(block, repeats));
+        Assert.True(html.Length <= HtmlClipboardMarkdown.MaxHtmlChars, "the input itself is within the input cap");
+        Assert.Null(HtmlClipboardMarkdown.Convert(html));
+
+        // Half of it is fine.
+        Assert.NotNull(HtmlClipboardMarkdown.Convert(string.Concat(Enumerable.Repeat(block, repeats / 4))));
+    }
+
+    [Fact]
+    public void Deeply_nested_code_and_many_line_breaks_stay_linear()
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var code = "<a href=\"https://e.test\">l</a>" + string.Concat(Enumerable.Repeat("<code>", 100_000)) + new string('x', 400_000);
+        Assert.Null(HtmlClipboardMarkdown.Convert(code));
+
+        var breaks = "<a href=\"https://e.test\">l</a>" + string.Concat(Enumerable.Repeat("<br><br><p>", 80_000));
+        Assert.True(breaks.Length < HtmlClipboardMarkdown.MaxHtmlChars);
+        HtmlClipboardMarkdown.Convert(breaks);
+        Assert.InRange(watch.ElapsedMilliseconds, 0, 5000);
+    }
+
+    [Fact]
+    public void Conversion_can_be_cancelled()
+    {
+        var html = string.Concat(Enumerable.Repeat("<a href=\"https://e.test\">x</a> ", 20_000));
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        Assert.Throws<OperationCanceledException>(() => HtmlClipboardMarkdown.ConvertCancellable(html, cts.Token));
+    }
+
+    // ---- CF_HTML: only the copied fragment is converted ----
+
+    private const string Outside = "<a href=\"https://outside.test/before\">before</a>";
+    private const string OutsideAfter = "<a href=\"https://outside.test/after\">after</a>";
+
+    [Fact]
+    public void Cf_html_offsets_select_the_fragment_when_the_markers_are_missing()
+    {
+        var cf = CfHtml(prefix: "<html><body>" + Outside + "<div>", fragment: "Go <a href=\"https://example.com\">here</a>", suffix: "</div>" + OutsideAfter + "</body></html>");
+        Assert.Equal("Go [here](https://example.com)", HtmlClipboardMarkdown.Convert(System.Text.Encoding.UTF8.GetString(cf)));
+        Assert.Equal("Go [here](https://example.com)", ComposerRichPaste.ConvertClipboardValue(cf));
+    }
+
+    [Fact]
+    public void Cf_html_offsets_count_bytes_not_characters()
+    {
+        // CJK text before the fragment makes every byte offset larger than its character index.
+        var cf = CfHtml(prefix: "<html><body><p>中文前缀 " + Outside + "</p><div>", fragment: "试试 <a href=\"https://example.com\">这里</a> 吧", suffix: "</div><p>后缀 " + OutsideAfter + "</p></body></html>");
+        Assert.Equal("试试 [这里](https://example.com) 吧", ComposerRichPaste.ConvertClipboardValue(cf));
+        Assert.Equal("试试 [这里](https://example.com) 吧", HtmlClipboardMarkdown.Convert(System.Text.Encoding.UTF8.GetString(cf)));
+    }
+
+    [Fact]
+    public void Cf_html_in_the_ansi_code_page_is_cut_on_the_original_bytes()
+    {
+        var latin1 = System.Text.Encoding.Latin1;
+        var cf = CfHtml(latin1, prefix: "<html><body><p>caf\u00E9 " + Outside + "</p><div>", fragment: "r\u00E9sum\u00E9 <a href=\"https://example.com\">ici</a>", suffix: "</div></body></html>");
+        Assert.Throws<System.Text.DecoderFallbackException>(() => new System.Text.UTF8Encoding(false, true).GetString(cf));
+
+        Assert.Equal("r\u00E9sum\u00E9 [ici](https://example.com)", ComposerRichPaste.ConvertClipboardValue(cf, bytes => latin1.GetString(bytes)));
+    }
+
+    [Fact]
+    public void Cf_html_whose_selection_cannot_be_determined_is_not_pasted_as_a_whole_page()
+    {
+        var good = CfHtml(prefix: "<html><body>" + Outside + "<div>", fragment: "x <a href=\"https://example.com\">y</a>", suffix: "</div></body></html>");
+        var text = System.Text.Encoding.UTF8.GetString(good);
+
+        // Offsets past the end, reversed, zero, missing, or not at a tag boundary — and no markers to fall back on.
+        foreach (var header in new[]
+        {
+            "StartFragment:0000009999\r\nEndFragment:0000009999\r\n",
+            "StartFragment:0000000200\r\nEndFragment:0000000100\r\n",
+            "StartFragment:0000000000\r\nEndFragment:0000000000\r\n",
+            "StartHTML:0000000000\r\n",
+            "StartFragment:abc\r\nEndFragment:def\r\n",
+        })
+        {
+            var bad = System.Text.Encoding.UTF8.GetBytes("Version:0.9\r\n" + header + text[text.IndexOf("<html>", StringComparison.Ordinal)..]);
+            Assert.Null(ComposerRichPaste.ConvertClipboardValue(bad));
+            Assert.Null(HtmlClipboardMarkdown.Convert(System.Text.Encoding.UTF8.GetString(bad)));
+        }
+
+        // Offsets that land in the middle of a multibyte character are refused too.
+        var cjk = CfHtml(prefix: "<html><body>中" + Outside + "<div>", fragment: "文 <a href=\"https://example.com\">z</a>", suffix: "</div></body></html>");
+        var shifted = ShiftOffsets(cjk, startBy: 1);
+        Assert.Null(ComposerRichPaste.ConvertClipboardValue(shifted));
+    }
+
+    [Fact]
+    public void Cf_html_markers_still_win_when_the_offsets_are_unusable()
+    {
+        var html = "<html><body>" + Outside + "<!--StartFragment-->Go <a href=\"https://example.com\">here</a><!--EndFragment-->" + OutsideAfter + "</body></html>";
+        var cf = System.Text.Encoding.UTF8.GetBytes("Version:0.9\r\nStartFragment:0000000001\r\nEndFragment:0000000002\r\n" + html);
+        Assert.Equal("Go [here](https://example.com)", ComposerRichPaste.ConvertClipboardValue(cf));
+    }
+
+    [Fact]
+    public void Non_cf_html_is_still_converted_whole_and_cut_at_markers_when_there_are_any()
+    {
+        Assert.Equal("[x](https://e.test)", ComposerRichPaste.ConvertClipboardValue("<a href=\"https://e.test\">x</a>"));
+        Assert.Equal("[x](https://e.test)", ComposerRichPaste.ConvertClipboardValue(System.Text.Encoding.UTF8.GetBytes("<a href=\"https://e.test\">x</a>")));
+        Assert.Equal("[x](https://e.test)", ComposerRichPaste.ConvertClipboardValue(
+            "<html>" + Outside + "<!--StartFragment--><a href=\"https://e.test\">x</a><!--EndFragment-->" + OutsideAfter));
+    }
+
+    [Fact]
+    public void Oversized_clipboard_bytes_are_not_decoded()
+    {
+        Assert.Null(ComposerRichPaste.ConvertClipboardValue(new byte[HtmlClipboardMarkdown.MaxHtmlChars * 4 + 1]));
+    }
+
+    /// <summary>A CF_HTML payload whose header offsets are exact byte positions of <paramref name="fragment"/> (no fragment markers).</summary>
+    private static byte[] CfHtml(string prefix, string fragment, string suffix) => CfHtml(System.Text.Encoding.UTF8, prefix, fragment, suffix);
+
+    private static byte[] CfHtml(System.Text.Encoding encoding, string prefix, string fragment, string suffix)
+    {
+        string Header(int start, int end) =>
+            $"Version:0.9\r\nStartHTML:{0:D10}\r\nEndHTML:{0:D10}\r\nStartFragment:{start:D10}\r\nEndFragment:{end:D10}\r\n";
+        var headerLength = Header(0, 0).Length; // fixed width
+        var prefixBytes = encoding.GetBytes(prefix);
+        var fragmentBytes = encoding.GetBytes(fragment);
+        var start = headerLength + prefixBytes.Length;
+        return
+        [
+            .. System.Text.Encoding.ASCII.GetBytes(Header(start, start + fragmentBytes.Length)),
+            .. prefixBytes,
+            .. fragmentBytes,
+            .. encoding.GetBytes(suffix),
+        ];
+    }
+
+    private static byte[] ShiftOffsets(byte[] cfHtml, int startBy)
+    {
+        var text = System.Text.Encoding.Latin1.GetString(cfHtml);
+        var at = text.IndexOf("StartFragment:", StringComparison.Ordinal) + "StartFragment:".Length;
+        var value = int.Parse(text.AsSpan(at, 10)) + startBy;
+        return [.. cfHtml[..at], .. System.Text.Encoding.ASCII.GetBytes(value.ToString("D10")), .. cfHtml[(at + 10)..]];
     }
 
     [Theory]

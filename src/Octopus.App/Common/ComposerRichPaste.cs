@@ -67,11 +67,13 @@ public sealed class ComposerRichPaste
         string? markdown = null;
         try
         {
-            markdown = await TryReadMarkdownAsync(clipboard).WaitAsync(ClipboardTimeout);
+            // The timeout covers the clipboard read and the conversion alike; the token also stops a conversion that is still running.
+            using var timeout = new CancellationTokenSource(ClipboardTimeout);
+            markdown = await TryReadMarkdownAsync(clipboard, timeout.Token).WaitAsync(ClipboardTimeout);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
-            // A clipboard that cannot be read as HTML is pasted as plain text below.
+            // A clipboard that cannot be read as HTML in time is pasted as plain text below.
         }
 
         await Dispatcher.UIThread.InvokeAsync(() =>
@@ -88,9 +90,10 @@ public sealed class ComposerRichPaste
 
     /// <summary>
     /// The Markdown for the HTML on <paramref name="clipboard"/>, or null when the paste should stay plain: no HTML, an image on
-    /// the clipboard (image paste keeps its own handling), or HTML without a link worth preserving.
+    /// the clipboard (image paste keeps its own handling), HTML without a link worth preserving, or HTML too large or deeply
+    /// nested to convert. Only the clipboard reads run on the calling (UI) thread; decoding and conversion run on the pool.
     /// </summary>
-    internal static async Task<string?> TryReadMarkdownAsync(IClipboard clipboard)
+    internal static async Task<string?> TryReadMarkdownAsync(IClipboard clipboard, CancellationToken cancellationToken = default)
     {
         using var data = await clipboard.TryGetDataAsync();
         if (data is null || data.Formats.Contains(DataFormat.Bitmap)) return null;
@@ -100,10 +103,38 @@ public sealed class ComposerRichPaste
         foreach (var item in data.Items)
         {
             if (!item.Formats.Contains(format)) continue;
-            var html = DecodeClipboardValue(await item.TryGetRawAsync(format));
-            if (!string.IsNullOrEmpty(html)) return HtmlClipboardMarkdown.Convert(html);
+            var raw = await item.TryGetRawAsync(format);
+            var markdown = await Task.Run(() => ConvertClipboardValueCancellable(raw, null, cancellationToken), cancellationToken);
+            if (markdown is not null) return markdown;
         }
         return null;
+    }
+
+    /// <summary>
+    /// Markdown for one raw clipboard HTML value (CPU-bound: call it off the UI thread). A CF_HTML payload is cut to the copied
+    /// fragment on its original bytes first; anything whose selection cannot be determined safely, and any payload too big to be
+    /// worth decoding, yields null so the plain text is pasted.
+    /// </summary>
+    internal static string? ConvertClipboardValue(object? raw, Func<byte[], string?>? ansi = null) =>
+        ConvertClipboardValueCancellable(raw, ansi, CancellationToken.None);
+
+    /// <inheritdoc cref="ConvertClipboardValue"/>
+    internal static string? ConvertClipboardValueCancellable(object? raw, Func<byte[], string?>? ansi, CancellationToken cancellationToken)
+    {
+        string? html;
+        switch (raw)
+        {
+            case byte[] bytes when bytes.Length > HtmlClipboardMarkdown.MaxHtmlChars * 4:
+                return null;
+            case byte[] bytes when HtmlClipboardMarkdown.IsCfHtml(bytes):
+                html = HtmlClipboardMarkdown.ExtractCfHtmlFragment(bytes, ansi);
+                break;
+            default:
+                html = DecodeClipboardValue(raw, ansi);
+                break;
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        return string.IsNullOrEmpty(html) ? null : HtmlClipboardMarkdown.ConvertCancellable(html, cancellationToken);
     }
 
     /// <summary>

@@ -102,25 +102,156 @@ public sealed class AttachmentThumbnailTests
     }
 
     [AvaloniaFact]
-    public async Task Image_file_without_inline_data_gets_its_thumbnail_from_disk()
+    public async Task Image_path_without_inline_data_is_never_read_from_disk()
     {
-        var dir = Path.Combine(Path.GetTempPath(), "octopus-chip-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
-        try
-        {
-            var path = Path.Combine(dir, "photo.png");
-            File.WriteAllBytes(path, TestImages.Png(800, 400));
-            var chip = new AttachmentChipViewModel(new AcpPromptAttachment { Kind = "image", Path = path, DisplayName = "photo.png" });
-            await WaitAsync(chip);
+        using var dir = new TempDir();
+        var path = Path.Combine(dir.Path, "photo.png");
+        File.WriteAllBytes(path, TestImages.Png(800, 400));
+        var withPath = new AcpPromptAttachment { Kind = "image", Path = path, DisplayName = "photo.png" };
 
-            Assert.Equal(new PixelSize(AttachmentChipViewModel.ThumbnailMaxSidePx, 64), chip.Thumbnail!.PixelSize);
-            using var original = await chip.LoadOriginalAsync();
-            Assert.Equal(new PixelSize(800, 400), Assert.IsType<Bitmap>(original!.Image).PixelSize);
-        }
-        finally
+        // A rooted path is not trust: it may have come from a remote host or an agent, so every route leaves a plain pill.
+        var composer = AttachmentChipViewModel.Removable(withPath, _ => { });
+        var plain = new AttachmentChipViewModel(withPath);
+        var sent = AttachmentChipViewModel.ForSentMessage(withPath);
+        var sentTrusted = AttachmentChipViewModel.ForSentMessage(withPath, trustLocalFile: true);
+        foreach (var chip in new[] { composer, plain, sent, sentTrusted })
         {
-            Directory.Delete(dir, recursive: true);
+            await WaitAsync(chip);
+            Assert.True(chip.ShowPlainChip);
+            Assert.False(chip.HasThumbnail);
+            Assert.False(chip.CanPreview);
+            Assert.False(chip.HoldsOriginalSource);
         }
+        Assert.False(AttachmentChipViewModel.CanHaveThumbnail(withPath));
+    }
+
+    [AvaloniaTheory]
+    [InlineData(@"\\attacker.example\share\evil.png")]
+    [InlineData("//attacker.example/share/evil.png")]
+    [InlineData(@"\\?\C:\Windows\win.png")]
+    [InlineData("file:///etc/passwd.png")]
+    public async Task Network_and_device_paths_never_make_a_thumbnail_or_a_read(string path)
+    {
+        var attachment = new AcpPromptAttachment { Kind = "image", Path = path, DisplayName = path, Base64Data = "" };
+        var chip = AttachmentChipViewModel.ForSentMessage(attachment, trustLocalFile: true);
+        await WaitAsync(chip);
+        Assert.True(chip.ShowPlainChip);
+        Assert.False(chip.HoldsOriginalSource);
+    }
+
+    [AvaloniaFact]
+    public async Task Remote_attachment_names_are_labels_not_local_paths()
+    {
+        using var dir = new TempDir();
+        var local = Path.Combine(dir.Path, "secret.png");
+        File.WriteAllBytes(local, TestImages.Png(300, 300));
+
+        var turn = new UserTurnItem("see attached", null);
+        turn.SyncFromRemote("see attached", [local, "//attacker.example/share/x.png", "notes.md"]);
+
+        Assert.Equal(3, turn.Attachments.Count);
+        foreach (var chip in turn.Attachments)
+        {
+            await WaitAsync(chip);
+            Assert.False(chip.HasThumbnail);
+            Assert.True(chip.ShowPlainChip);
+            Assert.False(chip.HoldsOriginalSource);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Remote_composer_thumbnail_comes_from_the_uploaded_bytes_not_from_the_remote_path()
+    {
+        using var dir = new TempDir();
+        var local = Path.Combine(dir.Path, "decoy.png");
+        File.WriteAllBytes(local, TestImages.Png(500, 500));
+        var attachment = new AcpPromptAttachment { Kind = "image", Path = local, DisplayName = "图1" };
+
+        var chip = AttachmentChipViewModel.RemovableImage(attachment, TestImages.Png(200, 100), _ => { });
+        await WaitAsync(chip);
+
+        Assert.Equal(new PixelSize(AttachmentChipViewModel.ThumbnailMaxSidePx, AttachmentChipViewModel.ThumbnailMaxSidePx / 2), chip.Thumbnail!.PixelSize);
+        using var original = await chip.LoadOriginalAsync();
+        Assert.Equal(new PixelSize(200, 100), Assert.IsType<Bitmap>(original!.Image).PixelSize);
+    }
+
+    [AvaloniaFact]
+    public async Task Replayed_agent_picture_ignores_its_path_and_opens_from_the_private_cache()
+    {
+        using var dir = new TempDir();
+        var decoy = Path.Combine(dir.Path, "decoy.png");
+        File.WriteAllBytes(decoy, TestImages.Png(500, 500));
+        var sentBytes = TestImages.Png(417, 233);
+        var chip = AttachmentChipViewModel.ForSentMessage(new AcpPromptAttachment
+        {
+            Kind = "image",
+            Path = decoy,
+            DisplayName = "x.png",
+            MimeType = "image/png",
+            Base64Data = Convert.ToBase64String(sentBytes),
+        });
+        await WaitAsync(chip);
+
+        Assert.True(chip.HasThumbnail);
+        using var original = await chip.LoadOriginalAsync();
+        Assert.Equal(new PixelSize(417, 233), Assert.IsType<Bitmap>(original!.Image).PixelSize);
+        Assert.True(File.Exists(ParkedPath(sentBytes)), "an untrusted path is not a preview source: the picture is parked");
+    }
+
+    [AvaloniaFact]
+    public async Task Picture_the_user_attached_reuses_its_file_instead_of_writing_a_copy()
+    {
+        using var dir = new TempDir();
+        var bytes = TestImages.Png(389, 211);
+        var path = Path.Combine(dir.Path, "mine.png");
+        File.WriteAllBytes(path, bytes);
+        var parked = ParkedPath(bytes);
+        File.Delete(parked);
+
+        var chip = AttachmentChipViewModel.ForSentMessage(new AcpPromptAttachment
+        {
+            Kind = "image",
+            Path = path,
+            DisplayName = "mine.png",
+            MimeType = "image/png",
+            Base64Data = Convert.ToBase64String(bytes),
+        }, trustLocalFile: true);
+        await WaitAsync(chip);
+
+        Assert.False(File.Exists(parked), "a trusted local file already is the preview source: nothing is written");
+        using var original = await chip.LoadOriginalAsync();
+        Assert.Equal(new PixelSize(389, 211), Assert.IsType<Bitmap>(original!.Image).PixelSize);
+
+        // A file that no longer is the sent picture is not used for the preview: a copy is parked instead.
+        File.WriteAllBytes(path, TestImages.Png(50, 50));
+        var changed = AttachmentChipViewModel.ForSentMessage(new AcpPromptAttachment
+        {
+            Kind = "image",
+            Path = path,
+            DisplayName = "mine.png",
+            MimeType = "image/png",
+            Base64Data = Convert.ToBase64String(bytes),
+        }, trustLocalFile: true);
+        await WaitAsync(changed);
+        Assert.True(File.Exists(parked));
+    }
+
+    [AvaloniaFact]
+    public async Task Failed_decodes_release_the_sent_picture_data_on_every_path()
+    {
+        var garbage = AttachmentChipViewModel.ForSentMessage(new AcpPromptAttachment { Kind = "image", DisplayName = "bad", Base64Data = Convert.ToBase64String([1, 2, 3, 4, 5]) });
+        var notBase64 = AttachmentChipViewModel.ForSentMessage(new AcpPromptAttachment { Kind = "image", DisplayName = "bad", Base64Data = "!!! not base64 !!!" });
+        var good = AttachmentChipViewModel.ForSentMessage(Image(80, 80));
+        foreach (var chip in new[] { garbage, notBase64, good }) await WaitAsync(chip);
+
+        Assert.All(new[] { garbage, notBase64 }, chip =>
+        {
+            Assert.Null(chip.Attachment.Base64Data);
+            Assert.False(chip.HoldsOriginalSource, "a failed decode must not leave the Base64 reachable from the chip");
+            Assert.False(chip.CanPreview);
+            Assert.True(chip.ShowPlainChip);
+        });
+        Assert.True(good.HoldsOriginalSource);
     }
 
     [AvaloniaFact]
@@ -216,6 +347,15 @@ public sealed class AttachmentThumbnailTests
         {
             window.Close();
         }
+    }
+
+    private static string ParkedPath(byte[] bytes) =>
+        Path.Combine(AttachmentPreviewFiles.DirectoryPath!, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)) + ".png");
+
+    private sealed class TempDir : IDisposable
+    {
+        public string Path { get; } = Directory.CreateTempSubdirectory("octopus-chip-").FullName;
+        public void Dispose() => Directory.Delete(Path, recursive: true);
     }
 
     /// <summary>Waits for the background decode and lets the UI thread apply its result.</summary>

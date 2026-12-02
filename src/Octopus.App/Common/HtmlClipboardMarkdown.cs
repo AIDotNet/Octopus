@@ -18,6 +18,15 @@ public static class HtmlClipboardMarkdown
     /// <summary>Clipboard HTML larger than this is not converted (the plain text on the clipboard is pasted instead).</summary>
     public const int MaxHtmlChars = 1_000_000;
 
+    /// <summary>A conversion whose Markdown would be longer than this is abandoned (the plain text is pasted instead).</summary>
+    public const int MaxOutputChars = 400_000;
+
+    /// <summary>Lists nested deeper than this make the conversion give up: every item is indented by its depth, so depth costs output quadratically.</summary>
+    public const int MaxListDepth = 16;
+
+    /// <summary>Inline <c>&lt;code&gt;</c> spans nested deeper than this make the conversion give up (each close re-reads its body).</summary>
+    public const int MaxCodeDepth = 16;
+
     private const int MaxUrlChars = 4096;
     private const string StartFragment = "<!--StartFragment-->";
     private const string EndFragment = "<!--EndFragment-->";
@@ -47,33 +56,100 @@ public static class HtmlClipboardMarkdown
     /// The Markdown for <paramref name="html"/>, or null when there is nothing worth converting: no link whose text differs from
     /// its URL, too much HTML, or none at all. A null result means "paste the plain text as usual".
     /// </summary>
-    public static string? Convert(string? html)
+    public static string? Convert(string? html) => ConvertCancellable(html, CancellationToken.None);
+
+    /// <summary>
+    /// <see cref="Convert(string?)"/> that stops (throwing <see cref="OperationCanceledException"/>) when
+    /// <paramref name="cancellationToken"/> is cancelled, so a conversion that outlives its paste does not keep a pool thread busy.
+    /// </summary>
+    internal static string? ConvertCancellable(string? html, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(html) || html.Length > MaxHtmlChars) return null;
         var fragment = ExtractFragment(html);
         if (fragment.IndexOf("<a", StringComparison.OrdinalIgnoreCase) < 0) return null;
 
-        var converter = new Converter(fragment);
-        var markdown = converter.Run();
+        var converter = new Converter(fragment, cancellationToken);
+        string markdown;
+        try
+        {
+            markdown = converter.Run();
+        }
+        catch (ConversionLimitException)
+        {
+            // Too deep or too long to paste as Markdown: the caller falls back to the plain text.
+            return null;
+        }
         return converter.WrappedLinks == 0 || markdown.Length == 0 ? null : markdown;
     }
 
-    /// <summary>The part of a clipboard HTML payload that was actually selected: between the fragment markers, past a CF_HTML header.</summary>
+    /// <summary>
+    /// The part of a clipboard HTML payload that was actually selected. A CF_HTML payload (Windows' "HTML Format", which starts with
+    /// a <c>Version:</c> header) is cut at the fragment markers, else at the header's
+    /// <c>StartFragment</c>/<c>EndFragment</c> byte offsets when they are sane; when neither identifies the selection safely the result is empty, because converting the whole
+    /// page could paste text the user never copied. Other HTML is returned whole, minus anything outside the fragment markers.
+    /// </summary>
     public static string ExtractFragment(string html)
     {
+        if (IsCfHtml(html))
+        {
+            return ExtractCfHtmlFragment(Encoding.UTF8.GetBytes(html), null) ?? "";
+        }
+        return ExtractMarkedFragment(html) ?? html;
+    }
+
+    private static bool IsCfHtml(string html) => html.StartsWith("Version:", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The text between the fragment markers, or null when the markers are not there.</summary>
+    private static string? ExtractMarkedFragment(string html)
+    {
         var start = html.IndexOf(StartFragment, StringComparison.OrdinalIgnoreCase);
-        if (start >= 0)
+        if (start < 0) return null;
+        start += StartFragment.Length;
+        var end = html.IndexOf(EndFragment, start, StringComparison.OrdinalIgnoreCase);
+        return end >= 0 ? html[start..end] : html[start..];
+    }
+
+    /// <summary>Whether a raw clipboard value is CF_HTML (an ASCII <c>Version:</c> header in front of the HTML).</summary>
+    internal static bool IsCfHtml(ReadOnlySpan<byte> bytes) =>
+        bytes.Length > 8 && bytes[..8].SequenceEqual("Version:"u8);
+
+    /// <summary>
+    /// The HTML fragment of CF_HTML <paramref name="bytes"/> as text, or null when the selection cannot be determined safely.
+    /// The fragment markers (<c>&lt;!--StartFragment--&gt;</c>) are used when present — every mainstream producer writes them. Without
+    /// markers the header's <c>StartFragment</c>/<c>EndFragment</c> offsets are applied. They count bytes of the original payload,
+    /// so they are applied to the bytes before anything is decoded (a multibyte character or an ANSI code page would shift them in
+    /// text), and trusted only when they stay inside the payload, past the header, start right after a <c>&gt;</c> and end where a
+    /// tag begins (or at the end) — which also keeps them off the middle of a multibyte character. The fragment is decoded as
+    /// UTF-8, or with <paramref name="ansi"/> when the bytes are not valid UTF-8 (older Windows programs).
+    /// </summary>
+    internal static string? ExtractCfHtmlFragment(byte[] bytes, Func<byte[], string?>? ansi)
+    {
+        var text = ComposerRichPaste.DecodeClipboardValue(bytes, ansi);
+        if (text is null) return null;
+        if (ExtractMarkedFragment(text) is { } marked) return marked;
+
+        var headerEnd = Array.IndexOf(bytes, (byte)'<');
+        var header = Encoding.ASCII.GetString(bytes, 0, headerEnd < 0 ? Math.Min(bytes.Length, 1024) : Math.Min(headerEnd, 1024));
+        if (ReadHeaderOffset(header, "StartFragment:") is { } start
+            && ReadHeaderOffset(header, "EndFragment:") is { } end
+            && start > 0 && start < end && end <= bytes.Length
+            && headerEnd >= 0 && start >= headerEnd
+            && bytes[start - 1] == (byte)'>'
+            && (end == bytes.Length || bytes[end] == (byte)'<'))
         {
-            start += StartFragment.Length;
-            var end = html.IndexOf(EndFragment, start, StringComparison.OrdinalIgnoreCase);
-            return end >= 0 ? html[start..end] : html[start..];
+            return ComposerRichPaste.DecodeClipboardValue(bytes[start..end], ansi);
         }
-        if (html.StartsWith("Version:", StringComparison.OrdinalIgnoreCase))
-        {
-            var firstTag = html.IndexOf('<');
-            return firstTag >= 0 ? html[firstTag..] : "";
-        }
-        return html;
+        return null;
+    }
+
+    private static int? ReadHeaderOffset(string header, string key)
+    {
+        var at = header.IndexOf(key, StringComparison.OrdinalIgnoreCase);
+        if (at < 0) return null;
+        at += key.Length;
+        var end = at;
+        while (end < header.Length && char.IsAsciiDigit(header[end])) end++;
+        return end > at && int.TryParse(header.AsSpan(at, end - at), out var value) ? value : null;
     }
 
     /// <summary>
@@ -134,7 +210,10 @@ public static class HtmlClipboardMarkdown
             || string.Equals(Normalize(text), Normalize(url), StringComparison.OrdinalIgnoreCase);
     }
 
-    private sealed class Converter(string html)
+    /// <summary>Thrown inside the converter when the input is nested too deeply or would produce too much output.</summary>
+    private sealed class ConversionLimitException : Exception;
+
+    private sealed class Converter(string html, CancellationToken cancellationToken)
     {
         private readonly StringBuilder _out = new();
         private readonly Stack<ListContext> _lists = new();
@@ -147,13 +226,19 @@ public static class HtmlClipboardMarkdown
 
         public int WrappedLinks { get; private set; }
 
-        private bool InLink => _anchors.Any(static a => a is not null);
+        private int _openLinks;
+
+        // Only one link frame is ever real at a time (links inside a link are plain text), so a counter answers "inside a link?" in O(1).
+        private bool InLink => _openLinks > 0;
 
         public string Run()
         {
             var length = html.Length;
+            var steps = 0;
             while (_pos < length)
             {
+                if (_out.Length > MaxOutputChars) throw new ConversionLimitException();
+                if ((++steps & 0xFF) == 0) cancellationToken.ThrowIfCancellationRequested();
                 if (html[_pos] != '<')
                 {
                     var next = html.IndexOf('<', _pos);
@@ -292,6 +377,7 @@ public static class HtmlClipboardMarkdown
                     OpenCode();
                     return;
                 case "ul" or "ol":
+                    if (_lists.Count >= MaxListDepth) throw new ConversionLimitException();
                     Block(_lists.Count == 0 ? 2 : 1);
                     _lists.Push(new ListContext(name == "ol"));
                     return;
@@ -389,6 +475,7 @@ public static class HtmlClipboardMarkdown
                 return;
             }
             FlushSpace();
+            _openLinks++;
             _anchors.Push(new LinkFrame(url, _out.Length));
         }
 
@@ -396,6 +483,7 @@ public static class HtmlClipboardMarkdown
         {
             if (_anchors.Count == 0) return;
             if (_anchors.Pop() is not { } frame) return;
+            _openLinks--;
 
             var start = Math.Min(frame.Start, _out.Length);
             var raw = _out.ToString(start, _out.Length - start);
@@ -423,6 +511,7 @@ public static class HtmlClipboardMarkdown
         private void OpenCode()
         {
             if (_preDepth > 0) return;
+            if (_codeStarts.Count >= MaxCodeDepth) throw new ConversionLimitException();
             FlushSpace();
             _out.Append('`');
             _codeStarts.Push(_out.Length);
@@ -562,7 +651,7 @@ public static class HtmlClipboardMarkdown
             }
             TrimTrailingSpaces();
             var trailing = 0;
-            for (var i = _out.Length - 1; i >= 0 && _out[i] == '\n'; i--) trailing++;
+            for (var i = _out.Length - 1; i >= 0 && trailing < breaks && _out[i] == '\n'; i--) trailing++;
             for (; trailing < breaks; trailing++) _out.Append('\n');
         }
 

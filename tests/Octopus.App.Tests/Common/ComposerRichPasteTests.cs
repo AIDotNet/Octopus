@@ -102,6 +102,53 @@ public sealed class ComposerRichPasteTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task Pathologically_nested_html_pastes_the_plain_text_and_keeps_the_ui_responsive()
+    {
+        var (window, box, _) = Create("");
+        try
+        {
+            var deep = string.Concat(Enumerable.Repeat("<ul><li>", 4000)) + "<a href=\"https://e.test\">deep</a>";
+            await SetClipboardAsync(window, "deep", deep);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            box.Paste();
+            await WaitForTextAsync(box, "deep");
+
+            Assert.Equal("deep", box.Text);
+            Assert.InRange(watch.ElapsedMilliseconds, 0, 3000);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Cf_html_bytes_without_markers_paste_only_the_copied_fragment()
+    {
+        var (window, box, _) = Create("");
+        try
+        {
+            var prefix = "<html><body><a href=\"https://outside.test\">outside</a><div>";
+            var fragment = "Go <a href=\"https://example.com\">here</a>";
+            const string suffix = "</div></body></html>";
+            var headerLength = "Version:0.9\r\nStartHTML:0000000000\r\nEndHTML:0000000000\r\nStartFragment:0000000000\r\nEndFragment:0000000000\r\n".Length;
+            var start = headerLength + prefix.Length;
+            var cf = System.Text.Encoding.UTF8.GetBytes(
+                $"Version:0.9\r\nStartHTML:0000000000\r\nEndHTML:0000000000\r\nStartFragment:{start:D10}\r\nEndFragment:{start + fragment.Length:D10}\r\n{prefix}{fragment}{suffix}");
+
+            Assert.Equal("Go [here](https://example.com)", ComposerRichPaste.ConvertClipboardValue(cf));
+            await SetClipboardAsync(window, "Go here", System.Text.Encoding.UTF8.GetString(cf));
+            box.Paste();
+            await WaitForTextAsync(box, "", unchanged: false);
+            Assert.Equal("Go [here](https://example.com)", box.Text);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData("text/html", true)]
     [InlineData("public.html", true)]

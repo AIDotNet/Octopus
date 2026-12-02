@@ -34,7 +34,12 @@ public sealed partial class UserTurnItem : AgentTimelineItem
 {
     private readonly Action<string>? _onReuse;
 
-    public UserTurnItem(string text, IReadOnlyList<AcpPromptAttachment>? attachments = null, Action<string>? onReuse = null)
+    /// <param name="trustLocalAttachmentFiles">
+    /// True only for a prompt this user just composed on this machine, whose attached files they chose themselves; the
+    /// full-size preview of such a picture then reuses that file instead of storing another copy. Anything replayed from an
+    /// agent or a remote host must leave it false: its paths are text, never opened.
+    /// </param>
+    public UserTurnItem(string text, IReadOnlyList<AcpPromptAttachment>? attachments = null, Action<string>? onReuse = null, bool trustLocalAttachmentFiles = false)
     {
         Text = text;
         _onReuse = onReuse;
@@ -44,7 +49,7 @@ public sealed partial class UserTurnItem : AgentTimelineItem
             foreach (var att in attachments)
             {
                 // Base64 payloads are dropped once sent; the chip keeps a small thumbnail instead.
-                Attachments.Add(AttachmentChipViewModel.ForSentMessage(att));
+                Attachments.Add(AttachmentChipViewModel.ForSentMessage(att, trustLocalAttachmentFiles));
             }
         }
     }
@@ -229,6 +234,7 @@ public sealed partial class UserTurnItem : AgentTimelineItem
                 if (string.IsNullOrWhiteSpace(name)) continue;
                 var ext = Path.GetExtension(name).ToLowerInvariant();
                 var kind = ext is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" ? "image" : "file";
+                // A name from the remote host is only a label: with no inline data the chip never opens it as a local path.
                 Attachments.Add(new AttachmentChipViewModel(new AcpPromptAttachment
                 {
                     Kind = kind,
