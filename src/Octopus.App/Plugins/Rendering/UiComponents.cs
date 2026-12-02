@@ -695,7 +695,7 @@ internal sealed class IconComponent : IUiComponent
     {
         var host = (Border)control;
         var reference = Str(state.Props, "icon");
-        var size = Str(state.Props, "size") switch { "sm" => 14, "lg" => 22, _ => 16 };
+        var size = Str(state.Props, "size") switch { "xs" => 11, "sm" => 14, "lg" => 22, _ => 16 };
         if (UiIcons.TryLoadPackageBitmap(renderer.PackageDirectory, reference) is { } bitmap)
         {
             host.Child = new Image

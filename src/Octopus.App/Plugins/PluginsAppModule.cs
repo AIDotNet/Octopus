@@ -427,6 +427,7 @@ internal static class PermissionText
             "fs.external" => PluginText.Get($"读取 {details.FirstOrDefault()}", $"Read {details.FirstOrDefault()}"),
             "git" => PluginText.Get("读取 Git 状态与历史", "Read Git status and history"),
             "projects" => PluginText.Get("查看项目和标签列表", "See projects and tabs"),
+            "bots" => PluginText.Get("查看和切换 Bot", "See and switch Bots"),
             "devices" => PluginText.Get("查看本机、远程与 SSH 设备列表", "See local, remote and SSH devices"),
             "system.metrics" => PluginText.Get("读取设备的 CPU、内存、磁盘、网络与进程状态", "Read CPU, memory, disk, network and process telemetry"),
             "system.process.signal" => PluginText.Get("向设备上的进程发送终止或中断信号", "Send termination or interrupt signals to running processes"),

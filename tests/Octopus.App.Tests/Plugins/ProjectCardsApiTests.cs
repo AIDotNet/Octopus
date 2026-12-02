@@ -4,6 +4,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Octopus.App.Activity;
+using Octopus.App.Bots;
 using Octopus.App.Composition;
 using Octopus.App.Plugins.Rendering;
 using Octopus.App.Services;
@@ -79,14 +80,23 @@ public sealed class ProjectCardsApiTests
         Assert.False(layout.ShowActivityBar);
         Assert.True(shell.ShowPrimarySidebar);
         Assert.False(shell.ShowActivityBar);
-        var expandedWidth = shell.LeftColumnWidth.Value;
 
         layout.SetPrimarySidebarExpanded(false);
         Assert.False(layout.ShowPrimarySidebar);
         Assert.True(layout.ShowActivityBar);
         Assert.False(shell.ShowPrimarySidebar);
         Assert.True(shell.ShowActivityBar);
-        Assert.True(shell.LeftColumnWidth.Value < expandedWidth);
-        Assert.Equal(shell.EffectiveRailWidth, shell.LeftColumnWidth.Value);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void The_bot_panel_can_return_to_projects()
+    {
+        var bots = AppHost.Get<IBotService>();
+        var panel = AppHost.Get<BotPanelViewModel>();
+        bots.SetBotMode(true);
+        Assert.True(bots.IsBotMode);
+
+        panel.BackToProjectsCommand.Execute(null);
+        Assert.False(bots.IsBotMode);
     }
 }

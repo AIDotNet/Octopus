@@ -192,11 +192,16 @@ public sealed class PluginSidebarSurfaceHost : UserControl, IPluginSurface, IDis
                 ShowUnavailable(PluginText.Get("提供此侧边栏扩展的插件未启用。", "The plugin providing this sidebar extension is not enabled."), _providerId);
                 return;
             }
-            var plugin = await _workbench.Manager.EnsureActiveAsync(ownerHost.Id);
+            var plugin = await _workbench.Manager.EnsureActiveAsync(ownerHost.Id).ConfigureAwait(true);
             if (plugin is null)
             {
                 ShowError(PluginText.Get($"插件 {PluginWorkbench.NameOf(ownerHost)} 没有运行。", $"The plugin {PluginWorkbench.NameOf(ownerHost)} is not running."), ownerHost.LastError);
                 return;
+            }
+            // Provider registration travels as a notification after activate(); allow a short turn for it to land.
+            for (var attempt = 0; attempt < 20 && !plugin.Providers.Contains((_providerKind, _providerId)); attempt++)
+            {
+                await Task.Delay(10).ConfigureAwait(true);
             }
             if (!plugin.Providers.Contains((_providerKind, _providerId)))
             {

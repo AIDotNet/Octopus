@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Octopus.Acp.Protocol;
 using Octopus.Agents;
 using Octopus.App.Activity;
+using Octopus.App.Bots;
 using Octopus.App.Plugins.Rendering;
 using Octopus.App.Services;
 using Octopus.App.Shell;
@@ -49,6 +50,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
     private PluginMcpServer? PluginMcp => services.GetService<PluginMcpServer>();
     private PluginAgentBridge? PluginAgents => services.GetService<PluginAgentBridge>();
     private WorkbenchLayoutService? Layout => services.GetService<WorkbenchLayoutService>();
+    private IBotService? Bots => services.GetService<IBotService>();
     private ISessionTelemetryService? Telemetry => services.GetService<ISessionTelemetryService>();
 
     private TopLevel Window => services.GetRequiredService<IWindowAccessor>().Window
@@ -166,6 +168,56 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
             {
                 Layout?.SetPrimarySidebarExpanded(expanded);
                 return Task.FromResult(PluginReply.Of(Layout?.ToPluginJson() ?? new JsonObject()));
+            });
+        });
+        router.Sync("bots.state", call =>
+        {
+            if (!call.Plugin.Grants.Has("bots")) return "{}";
+            var bots = Bots;
+            return new JsonObject
+            {
+                ["mode"] = bots?.IsBotMode ?? false,
+                ["attention"] = bots?.TotalNeedsAttentionCount() ?? 0,
+                ["working"] = bots?.HasWorkingBots() ?? false,
+            }.ToJsonString();
+        });
+        router.Request("bots.list", (call, _) => OnUi(() =>
+        {
+            call.Plugin.Grants.Require("bots");
+            var list = new JsonArray();
+            foreach (var bot in Bots?.Bots ?? [])
+            {
+                list.Add((JsonNode)new JsonObject
+                {
+                    ["id"] = bot.Id,
+                    ["name"] = bot.Name,
+                    ["color"] = bot.Color,
+                    ["icon"] = bot.Icon,
+                    ["paused"] = bot.IsPaused,
+                    ["unread"] = bot.IsUnread,
+                    ["current"] = string.Equals(Bots?.CurrentBot?.Id, bot.Id, StringComparison.Ordinal),
+                });
+            }
+            return Task.FromResult(PluginReply.Of(list));
+        }));
+        router.Request("bots.setMode", (call, _) =>
+        {
+            call.Plugin.Grants.Require("bots");
+            var enabled = call.Bool("enabled", true);
+            return OnUi(() =>
+            {
+                Bots?.SetBotMode(enabled);
+                return Task.FromResult(PluginReply.Empty);
+            });
+        });
+        router.Request("bots.select", (call, _) =>
+        {
+            call.Plugin.Grants.Require("bots");
+            var botId = call.RequiredString("botId");
+            return OnUi(() =>
+            {
+                Bots?.SelectBot(botId);
+                return Task.FromResult(PluginReply.Empty);
             });
         });
 

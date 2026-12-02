@@ -287,6 +287,13 @@ export const devices = Object.freeze({
   onDidChangeList: onHost('devices.list'),
 });
 
+export const bots = Object.freeze({
+  get state() { return sync('bots.state') ?? { mode: false, attention: 0, working: false }; },
+  list: () => request('bots.list'),
+  setMode: enabled => request('bots.setMode', { enabled: !!enabled }),
+  select: botId => request('bots.select', { botId }),
+});
+
 export const system = Object.freeze({
   snapshot: (options = {}) => cancellable('system.snapshot', {
     device: options.device,
