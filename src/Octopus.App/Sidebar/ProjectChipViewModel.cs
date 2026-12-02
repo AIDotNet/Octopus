@@ -40,7 +40,8 @@ public sealed partial class ProjectChipViewModel(
     Action<ProjectChipViewModel>? moveUp = null,
     Action<ProjectChipViewModel>? moveDown = null,
     bool canMoveUp = false,
-    bool canMoveDown = false) : ObservableObject
+    bool canMoveDown = false,
+    Func<ProjectChipViewModel, Task>? relocate = null) : ObservableObject
 {
     public string Id { get; } = project.Id;
     public string Name { get; } = project.Name;
@@ -150,6 +151,8 @@ public sealed partial class ProjectChipViewModel(
 
     [RelayCommand] private void Select() => select(this);
     [RelayCommand] private void Rename() => rename(this);
+    [RelayCommand(CanExecute = nameof(CanRelocate))] private Task RelocateAsync() => relocate?.Invoke(this) ?? Task.CompletedTask;
+    public bool CanRelocate => !IsRemote && relocate is not null;
     [RelayCommand(CanExecute = nameof(CanReveal))] private void Reveal() => reveal(this);
     [RelayCommand] private Task RemoveAsync() => remove(this);
     [RelayCommand] private Task ChangeIconAsync() => changeIcon?.Invoke(this) ?? Task.CompletedTask;

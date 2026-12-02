@@ -256,7 +256,43 @@ public sealed class RemoteProjects : IDisposable
 
     /// <summary>Brings every project of the host in line with it (after it connected, or said something changed).</summary>
     public Task SyncHostAsync(string hostId) =>
-        LastSync = Task.WhenAll(_projects.Projects.Where(p => p.RemoteHost == hostId).ToList().Select(SyncAsync));
+        LastSync = SyncHostCoreAsync(hostId);
+
+    private async Task SyncHostCoreAsync(string hostId)
+    {
+        var mirrored = _projects.Projects.Where(p => p.RemoteHost == hostId).ToList();
+        if (mirrored.Count == 0) return;
+
+        if (_runtime.ClientOf(hostId) is { } client)
+        {
+            try
+            {
+                var remoteProjects = await client.ListProjectsAsync();
+                if (remoteProjects.Count > 0)
+                {
+                    var byId = remoteProjects.ToDictionary(p => p.Id, StringComparer.Ordinal);
+                    await OnUi(() =>
+                    {
+                        foreach (var local in mirrored)
+                        {
+                            if (local.RemoteId is { } rid && byId.TryGetValue(rid, out var remote)
+                                && !string.IsNullOrWhiteSpace(remote.Path)
+                                && !string.Equals(local.Path, remote.Path, StringComparison.Ordinal))
+                            {
+                                _projects.UpdateRemoteProjectPath(local.Id, remote.Path);
+                            }
+                        }
+                    });
+                }
+            }
+            catch (Exception e) when (e is IOException or RemoteException)
+            {
+                // Still attempt item sync below if project listing fails transiently.
+            }
+        }
+
+        await Task.WhenAll(mirrored.Select(SyncAsync));
+    }
 
     public void Dispose()
     {

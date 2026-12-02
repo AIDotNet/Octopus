@@ -208,6 +208,10 @@ public partial class ProjectChipView : UserControl
         {
             entries.Add(new(AppLangResources.Get(AppLangResourceKind.RenameProject), chip.RenameCommand, Glyph: ArcIcons.Pencil));
             entries.Add(new(AppLangResources.Get(AppLangResourceKind.ChangeProjectIcon), chip.ChangeIconCommand, Glyph: ArcIcons.Image));
+            if (chip.CanRelocate)
+            {
+                entries.Add(new(AppLangResources.Get(AppLangResourceKind.RelocateProject), chip.RelocateCommand, Glyph: Lucide.Geometry(LucideIconKind.FolderSync)));
+            }
         }
         if (Allowed(WorkbenchLayoutService.ProjectMenuGroup))
         {

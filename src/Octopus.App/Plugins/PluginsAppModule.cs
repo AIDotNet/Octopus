@@ -63,6 +63,13 @@ internal static class PluginsAppModule
             var projects = sp.GetService<IProjectService>();
             var guard = new UsageBudgetGuard(settings.Current.UsageBudget, projectKeyResolver: projects is null ? null : projects.ProjectKeyOf);
             settings.Changed += (_, _) => guard.UpdateSettings(settings.Current.UsageBudget);
+            projects?.Changed += (_, e) =>
+            {
+                if (e.Kind == ProjectChangeKind.Projects && e.PreviousPath is not null)
+                {
+                    guard.ReevaluateProjectKeys();
+                }
+            };
             return guard;
         });
         services.AddSingleton<ModelPriceCatalog>(sp => new ModelPriceCatalog(sp.GetRequiredService<PluginPaths>()));
@@ -216,7 +223,8 @@ public sealed class AppProjectContext : IPluginProjectContext
                 group.Id, group.Name, group.Color, group.MergeWorkspaces, [.. members[group.Id]])).ToList();
         }
         var current = _projects.Current is { } p ? Info(p) : null;
-        var currentChanged = current?.Id != _snapshot.Current?.Id;
+        var currentChanged = current?.Id != _snapshot.Current?.Id
+            || !string.Equals(current?.Path, _snapshot.Current?.Path, StringComparison.Ordinal);
         _snapshot = new Snapshot(current, all, groups);
         if (currentChanged) CurrentChanged?.Invoke(this, EventArgs.Empty);
         if (kind is ProjectChangeKind.Projects or ProjectChangeKind.Groups or ProjectChangeKind.Items or ProjectChangeKind.Active or ProjectChangeKind.Workspaces || currentChanged)

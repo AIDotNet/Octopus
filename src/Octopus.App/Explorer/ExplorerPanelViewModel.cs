@@ -568,6 +568,16 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
 
     private void OnProjectServiceChanged(object? sender, ProjectChangedEventArgs e)
     {
+        if (e.Kind == ProjectChangeKind.Projects && e.PreviousPath is not null)
+        {
+            var previousPath = e.PreviousPath;
+            var nextPath = e.Project?.Path;
+            _ui.Post(() =>
+            {
+                InvalidateLocalPathCache(previousPath);
+                if (nextPath is not null) InvalidateLocalPathCache(nextPath);
+            });
+        }
         if (e.Kind is ProjectChangeKind.Device or ProjectChangeKind.CurrentProject)
         {
             var nextDeviceKey = DeviceKeys.Normalize(_projectService?.ActiveDeviceKey);
@@ -577,6 +587,25 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
                 _ui.Post(() => RefreshPluginPanels(forceNotify: false));
             }
         }
+    }
+
+    /// <summary>Evicts cached file-tree, git and real-path entries for a directory (e.g. after relocating a project).</summary>
+    public void InvalidateLocalPathCache(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        string normalized;
+        try { normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)); }
+        catch { normalized = path.TrimEnd('/', '\\'); }
+
+        if (_fileTreeCache.Remove(normalized, out var treeNode))
+        {
+            _fileTreeCacheOrder.Remove(treeNode);
+        }
+        if (_gitCache.Remove(normalized, out var gitNode))
+        {
+            _gitCacheOrder.Remove(gitNode);
+        }
+        _realPathCache.TryRemove(normalized, out _);
     }
 
     private void OnPluginPanelsChanged(object? sender, EventArgs e) => _ui.Post(() => RefreshPluginPanels(forceNotify: true));

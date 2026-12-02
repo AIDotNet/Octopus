@@ -410,6 +410,106 @@ public sealed class DialogService(
         }
     }
 
+    public async Task<string?> AskRelocateProjectAsync(Project project, string? initialPath = null, string? initialError = null)
+    {
+        if (windows.Window is null)
+        {
+            return null;
+        }
+        var localProjects = projects ?? Composition.AppHost.Get<IProjectService>();
+        var comparer = pathComparer ?? Composition.AppHost.Get<PathComparer>();
+        var localMachineName = AppLangResources.Get(AppLangResourceKind.NewProjectLocalMachine);
+
+        IFolderBrowser CreateBrowser() => new LocalFolderBrowser(
+            localMachineName,
+            () => [.. localProjects.Projects
+                .Where(p => p.Id != project.Id && ProjectLocation.IsOnThisComputer(p))
+                .Select(p => new FolderBrowseProject(p.Name, p.Path))],
+            comparer);
+
+        var form = new RelocateProjectView(project.Path, pickers, initialPath ?? project.Path, CreateBrowser);
+        form.ShowError(initialError);
+
+        var formActions = Dialog.BuildActions(
+        [
+            new DialogAction(AppLangResources.Get(AppLangResourceKind.Cancel), false),
+            new DialogAction(AppLangResources.Get(AppLangResourceKind.RelocateProjectConfirm), true, ButtonVariant.Primary),
+        ]);
+
+        var browseCancel = new TKCode.Arc.Button
+        {
+            Content = AppLangResources.Get(AppLangResourceKind.Cancel),
+            Variant = ButtonVariant.Secondary,
+            Size = ControlSize.Small,
+        };
+        browseCancel.Click += (_, _) => form.CancelBrowse();
+
+        var browseSelect = new TKCode.Arc.Button
+        {
+            Content = AppLangResources.Get(AppLangResourceKind.FolderBrowserSelect),
+            Variant = ButtonVariant.Primary,
+            Size = ControlSize.Small,
+            IsEnabled = false,
+        };
+        browseSelect.Click += (_, _) => form.ConfirmBrowse();
+
+        var browseActions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 8,
+        };
+        browseActions.Children.Add(browseCancel);
+        browseActions.Children.Add(browseSelect);
+
+        var title = AppLangResources.Format(AppLangResourceKind.RelocateProjectTitle, project.Name);
+        var description = AppLangResources.Get(AppLangResourceKind.RelocateProjectDescription);
+
+        var dialog = new Dialog
+        {
+            Size = ControlSize.Medium,
+            Title = title,
+            Description = description,
+            Content = form,
+            Actions = formActions,
+        };
+
+        void SyncDialogChrome()
+        {
+            if (form.IsBrowsing)
+            {
+                dialog.Size = ControlSize.Large;
+                dialog.Title = form.BrowseDialogTitle;
+                dialog.Description = "";
+                dialog.Actions = browseActions;
+                dialog.CloseOnEscape = false;
+                browseSelect.IsEnabled = form.CanConfirmBrowse;
+            }
+            else
+            {
+                dialog.Size = ControlSize.Medium;
+                dialog.Title = title;
+                dialog.Description = description;
+                dialog.Actions = formActions;
+                dialog.CloseOnEscape = true;
+            }
+        }
+
+        dialog.AddHandler(InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.Escape && form.IsBrowsing)
+            {
+                e.Handled = form.HandleEscape();
+            }
+        }, RoutingStrategies.Tunnel);
+
+        form.BrowseModeChanged += SyncDialogChrome;
+        form.BrowseSelectionChanged += () => browseSelect.IsEnabled = form.CanConfirmBrowse;
+
+        var result = await dialog.ShowAsync(windows.Window);
+        return result is true ? form.FolderPath : null;
+    }
+
     public async Task<ProjectAppearanceChoice?> AskProjectAppearanceAsync(Octopus.Core.Projects.Project project)
     {
         if (windows.Window is null)

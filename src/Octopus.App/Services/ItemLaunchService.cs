@@ -95,7 +95,10 @@ public sealed class ItemLaunchService(
         // The host plans and runs it (with its own agents, settings and hooks); this side only shows its terminal.
         if (ProjectLocation.IsOnRemoteHost(project)) return new TerminalLaunch(RemoteSession);
         var current = settings.Current;
-        var cwd = EffectiveWorkingDirectory(project, item);
+        if (!AgentLaunchPaths.TryValidateWorkingDirectory(project, item, out var cwd, out var cwdError))
+        {
+            throw new InvalidOperationException(cwdError ?? "Workspace directory is unavailable.");
+        }
         var workspace = !string.IsNullOrEmpty(item.WorkspaceId)
             ? project.Workspaces.FirstOrDefault(w => w.Id == item.WorkspaceId)
             : null;

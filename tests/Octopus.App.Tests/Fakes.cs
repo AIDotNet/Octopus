@@ -158,6 +158,8 @@ public sealed class FakeDialogService : IDialogService
     public int CloseWindowPromptAsked { get; private set; }
     public NewProjectChoice? NewProject { get; set; }
     public NewProjectChoice? LastNewProjectInitial { get; private set; }
+    public Queue<string?> RelocateAnswers { get; } = new();
+    public List<(string? InitialPath, string? InitialError)> RelocatePrompts { get; } = [];
 
     public Task<CloseWindowPromptResult> AskCloseWindowActionAsync()
     {
@@ -169,6 +171,12 @@ public sealed class FakeDialogService : IDialogService
     {
         LastNewProjectInitial = initial;
         return Task.FromResult(NewProject);
+    }
+
+    public Task<string?> AskRelocateProjectAsync(Octopus.Core.Projects.Project project, string? initialPath = null, string? initialError = null)
+    {
+        RelocatePrompts.Add((initialPath, initialError));
+        return Task.FromResult(RelocateAnswers.Count > 0 ? RelocateAnswers.Dequeue() : null);
     }
 
     /// <summary>The answer of the project icon dialog; null: dismissed.</summary>

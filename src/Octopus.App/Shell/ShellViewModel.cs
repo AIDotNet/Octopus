@@ -205,7 +205,10 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         }
         if (e.Kind is ProjectChangeKind.Projects or ProjectChangeKind.CurrentProject or ProjectChangeKind.Active or ProjectChangeKind.Items or ProjectChangeKind.ItemTitle or ProjectChangeKind.Workspaces or ProjectChangeKind.Device)
         {
-            ReadProject();
+            var relocatedCurrent = e.Kind == ProjectChangeKind.Projects
+                && e.PreviousPath is not null
+                && ReferenceEquals(e.Project, _projects.Current);
+            ReadProject(forceContextNotify: relocatedCurrent);
         }
     }
 
@@ -675,7 +678,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         SubagentOpenRequested?.Invoke(this, request);
     }
 
-    private void ReadProject()
+    private void ReadProject(bool forceContextNotify = false)
     {
         var project = _projects.Current;
         var effectivePath = project?.Path;
@@ -713,7 +716,8 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         OnPropertyChanged(nameof(ShowRunConfigsButton));
         RefreshCollapsedLead();
 
-        if (!string.Equals(prevRootPath, CurrentProjectRootPath, StringComparison.Ordinal)
+        if (forceContextNotify
+            || !string.Equals(prevRootPath, CurrentProjectRootPath, StringComparison.Ordinal)
             || !string.Equals(prevBranch, CurrentWorkspaceBranch, StringComparison.Ordinal)
             || !string.Equals(prevPath, CurrentProjectPath, StringComparison.Ordinal)
             || !string.Equals(prevRemoteHost, CurrentProjectRemoteHost, StringComparison.Ordinal)
