@@ -1255,12 +1255,6 @@
              100+ turn visual-tree memory and close/reopen latency strictly bounded. -->
         <ItemsControl x:Name="TimelineList"
                       ItemsSource="{Binding VisibleItems, ElementName=RootControl}">
-            <ItemsControl.Styles>
-                <Style Selector="StackPanel.timelinePanel > ContentPresenter">
-                    <Setter Property="MaxWidth" Value="{Binding MaxContentWidth, ElementName=RootControl}" />
-                    <Setter Property="HorizontalAlignment" Value="Stretch" />
-                </Style>
-            </ItemsControl.Styles>
             <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
                     <StackPanel Classes="timelinePanel"
@@ -1275,7 +1269,9 @@
                                     HorizontalScrollBarVisibility="Disabled"
                                     BringIntoViewOnFocusChange="False"
                                     Padding="{Binding StreamPadding, ElementName=RootControl}">
-                        <StackPanel Spacing="8">
+                        <StackPanel Spacing="8"
+                                    MaxWidth="{Binding MaxContentWidth, ElementName=RootControl}"
+                                    HorizontalAlignment="Stretch">
                             <Border x:Name="HistoricalTurnsBar"
                                     IsVisible="{Binding ShowHistoricalTurnsBar, ElementName=RootControl}"
                                     MaxWidth="{Binding MaxContentWidth, ElementName=RootControl}"
