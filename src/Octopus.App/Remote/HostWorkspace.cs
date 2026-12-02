@@ -71,7 +71,12 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     private readonly IAutoStartService? _autoStart;
     private readonly HostConversations _conversations;
     private readonly Lock _agentsSignatureGate = new();
+    private readonly CancellationTokenSource _agentScanLoopStop = new();
     private string _lastExposedAgentsSignature;
+
+    // An agent installed after startup (or one an installer drops onto a PATH the login shell only exports later)
+    // shows up within one interval; clients learn of it through the Changed notification pipeline.
+    private static readonly TimeSpan AgentRescanInterval = TimeSpan.FromMinutes(5);
 
     public HostWorkspace(IProjectService projects, IItemLaunchService launcher, ITerminalConnectionFactory factory, TerminalSessionRegistry sessions,
         ITabContentRegistry tabs, IItemActivityService activity, IAgentCatalog catalog, IAgentScanner scanner, ISettingsStore settings, IShellResolver shells,
@@ -126,6 +131,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         scanner.Changed += OnAgentsStateChanged;
         catalog.Changed += OnAgentsStateChanged;
         settings.Changed += OnAgentsStateChanged;
+        _ = AgentRescanLoopAsync();
     }
 
     public event Action? Changed;
@@ -1132,6 +1138,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
 
     public void Dispose()
     {
+        _agentScanLoopStop.Cancel();
         _projects.Changed -= OnProjectsChanged;
         _activity.Changed -= OnActivityChanged;
         _bots?.Changed -= OnBotsChanged;
@@ -1140,6 +1147,21 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         _catalog.Changed -= OnAgentsStateChanged;
         _settings.Changed -= OnAgentsStateChanged;
         _conversations.Dispose();
+    }
+
+    private async Task AgentRescanLoopAsync()
+    {
+        using var timer = new PeriodicTimer(AgentRescanInterval);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_agentScanLoopStop.Token).ConfigureAwait(false))
+            {
+                if (_scanner.IsScanning) continue;
+                try { await _scanner.ScanAsync(_agentScanLoopStop.Token).ConfigureAwait(false); }
+                catch (Exception) when (!_agentScanLoopStop.IsCancellationRequested) { }
+            }
+        }
+        catch (OperationCanceledException) { }
     }
 
     private void OnAgentsStateChanged(object? sender, EventArgs e)
