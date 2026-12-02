@@ -700,6 +700,35 @@ public sealed class PluginViewTests
         }
     }
 
+    [AvaloniaFact]
+    public void Search_KeepsFocusAndTypedText_WhenOnlyItsValueChanges()
+    {
+        var renderer = new UiRenderer(new RecordingSink());
+        JsonObject Search(string value) => Node($$"""
+            { "t": "Search", "k": "search", "p": {
+              "value": "{{value}}", "placeholder": "Search", "onChange": { "$h": "r/1:onChange" } } }
+            """);
+        var first = renderer.Render(Search(""), null);
+        var window = new Window { Width = 320, Height = 80, Content = first };
+        window.Show();
+        Frames.Pump();
+
+        var field = Assert.IsType<TKCode.Arc.SearchField>(first);
+        field.Focus();
+        Frames.Pump();
+        field.Text = "ma";
+        Assert.True(field.IsFocused);
+
+        // The plugin sends the query back on every render. Without a new rev the host must leave the text alone:
+        // re-applying it selected the whole word and dropped focus after each keystroke.
+        var second = renderer.Render(Search("ma"), first);
+        Frames.Pump();
+        Assert.Same(field, second);
+        Assert.True(field.IsFocused);
+        Assert.Equal("ma", field.Text);
+        window.Close();
+    }
+
     private sealed class StubMarketHandler(string json) : System.Net.Http.HttpMessageHandler
     {
         protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request, CancellationToken cancellationToken) =>

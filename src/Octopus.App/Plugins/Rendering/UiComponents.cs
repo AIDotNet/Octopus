@@ -2346,12 +2346,18 @@ internal sealed class TextFieldComponent<T> : IUiComponent where T : FieldTextBo
     {
         var field = (T)control;
         var p = state.Props;
-        field.Label = Str(p, "label");
-        field.IsLabelVisible = Str(p, "label") is not null;
-        field.Placeholder = Str(p, "placeholder");
-        field.Description = Str(p, "description");
-        field.ErrorMessage = Str(p, "error");
-        field.IsInvalid = Str(p, "error") is not null;
+        var label = Str(p, "label");
+        if (field.Label != label) field.Label = label;
+        var labelVisible = label is not null;
+        if (field.IsLabelVisible != labelVisible) field.IsLabelVisible = labelVisible;
+        var placeholder = Str(p, "placeholder");
+        if (field.Placeholder != placeholder) field.Placeholder = placeholder;
+        var description = Str(p, "description");
+        if (field.Description != description) field.Description = description;
+        var error = Str(p, "error");
+        if (field.ErrorMessage != error) field.ErrorMessage = error;
+        var invalid = error is not null;
+        if (field.IsInvalid != invalid) field.IsInvalid = invalid;
         if (field is Textarea textarea)
         {
             textarea.AcceptsReturn = true;
@@ -2360,9 +2366,15 @@ internal sealed class TextFieldComponent<T> : IUiComponent where T : FieldTextBo
         }
         if (UiRenderer.TakeValue(state))
         {
-            state.Extra = "applying";
-            try { field.Text = Str(p, "value") ?? ""; }
-            finally { state.Extra = null; }
+            // Writing the text back when it already matches selects the whole field in Arc's search box, which made
+            // typing replace the query after every plugin re-render. Only write when the value really differs.
+            var value = Str(p, "value") ?? "";
+            if (!string.Equals(field.Text, value, StringComparison.Ordinal))
+            {
+                state.Extra = "applying";
+                try { field.Text = value; }
+                finally { state.Extra = null; }
+            }
         }
         if (Bool(p, "autoFocus") == true && !field.IsFocused) Dispatcher.UIThread.Post(() => field.Focus());
     }
