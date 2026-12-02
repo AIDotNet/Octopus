@@ -198,7 +198,15 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     /// <summary>Raised when <see cref="Composer"/> effort/model choices change so the view refreshes slider marks.</summary>
     public event Action? ComposerOptionsSynced;
 
-    partial void OnModelSearchQueryChanged(string value) => RebuildFilteredModels();
+    partial void OnIsComposerSettingsOpenChanged(bool value)
+    {
+        if (value) RebuildFilteredModels();
+    }
+
+    partial void OnModelSearchQueryChanged(string value)
+    {
+        if (IsComposerSettingsOpen) RebuildFilteredModels();
+    }
 
     partial void OnEffortSliderIndexChanged(double value)
     {
@@ -1091,7 +1099,8 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     {
         ModelSearchQuery = "";
         SyncComposerSheetState();
-        IsComposerSettingsOpen = true;
+        if (!IsComposerSettingsOpen) IsComposerSettingsOpen = true;
+        else RebuildFilteredModels();
     }
 
     [RelayCommand]
@@ -1207,6 +1216,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         WatchTasks();
         OnPropertyChanged(nameof(Conversation));
         NotifyState();
+        SyncComposerSheetState();
         NotifyTaskState();
         NotifyQueueState();
         ScrollToBottomRequested?.Invoke();
@@ -1398,7 +1408,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
             _syncingComposerSheet = false;
         }
 
-        RebuildFilteredModels();
+        if (IsComposerSettingsOpen) RebuildFilteredModels();
         OnPropertyChanged(nameof(ShowComposerTopRow));
         OnPropertyChanged(nameof(SelectedModelIconKey));
         OnPropertyChanged(nameof(CompactModelLabel));
@@ -1497,7 +1507,6 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(ShowCollapsedQueuePreview));
         OnPropertyChanged(nameof(QueuedText));
         if (!HasQueued && IsQueueExpanded) IsQueueExpanded = false;
-        SyncComposerSheetState();
         OnPropertyChanged(nameof(CanAttach));
         OnPropertyChanged(nameof(CanOpenPlusMenu));
         OnPropertyChanged(nameof(IsPlusButtonEnabled));

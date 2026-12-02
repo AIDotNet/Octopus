@@ -272,6 +272,8 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         var paired = _connections.Hosts.Peers;
         await UiAsync(() =>
         {
+            var prevCloudEnabled = _cloudEnabled;
+            var prevCloudMachine = _cloudMachine;
             if (cloudResult is not null)
             {
                 _cloudEnabled = cloudResult.Enabled;
@@ -283,7 +285,10 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
                 _cloudMachine = null;
             }
             Merge(paired, devices, _cloudMachine);
-            CloudChanged?.Invoke();
+            if (_cloudEnabled != prevCloudEnabled || !Equals(_cloudMachine, prevCloudMachine))
+            {
+                CloudChanged?.Invoke();
+            }
         }).ConfigureAwait(false);
 
         EnsureCloudPolling(_cloudMachine);
@@ -935,9 +940,10 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         Hosts.Clear();
         _states.Clear();
         OtherDevices.Clear();
+        var hadCloud = _cloudEnabled || _cloudMachine is not null;
         _cloudEnabled = false;
         _cloudMachine = null;
-        CloudChanged?.Invoke();
+        if (hadCloud) CloudChanged?.Invoke();
     }
 
     // How the row says the computer is reached: a live connection counts; before pairing, what the service says.

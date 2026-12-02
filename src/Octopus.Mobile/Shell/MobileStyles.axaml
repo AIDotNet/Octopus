@@ -290,7 +290,7 @@
                                                   IsVisible="{Binding Leading, RelativeSource={RelativeSource TemplatedParent}, Converter={x:Static ObjectConverters.IsNotNull}}" />
                             </StackPanel>
                             <arc:ArcContentSwap Name="PART_Title"
-                                                Mode="BlurSwap"
+                                                Mode="Crossfade"
                                                 Content="{TemplateBinding Title}"
                                                 HorizontalContentAlignment="Center"
                                                 VerticalAlignment="Center"
@@ -315,7 +315,7 @@
                                 ClipToBounds="True"
                                 IsHitTestVisible="False">
                             <arc:ArcContentSwap Name="PART_LargeTitle"
-                                                Mode="BlurSwap"
+                                                Mode="Crossfade"
                                                 Content="{TemplateBinding Title}"
                                                 Margin="8,0"
                                                 HorizontalContentAlignment="Left"

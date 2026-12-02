@@ -651,6 +651,8 @@
 
     <arcm:Page.Overlay>
         <Panel>
+            <Panel Name="ActiveOverlayHost" />
+            <Panel Name="OverlayStagingHost" IsVisible="False">
             <!-- "+": a session in a project, a new project, or a new Desktop project group. -->
             <arcm:ActionSheet Name="AddMenu"
                               IsOpen="{Binding IsAddMenuOpen, Mode=TwoWay}"
@@ -661,8 +663,6 @@
                     <arcm:ActionSheetItem Name="AddProjectGroupAction" Content="{l:MobileLangResource ProjectGroupNewShort}" Command="{Binding OpenNewProjectGroupCommand}" IsVisible="{Binding CanManageProjectGroups}" />
                 </arcm:ActionSheet.Actions>
             </arcm:ActionSheet>
-
-            <common:SessionActionOverlays Name="SessionOverlays" DataContext="{Binding Actions}" />
 
             <!-- New: project, optional branch workspace (existing or new), what to run, and agent options. -->
             <arcm:Sheet Name="NewSheet"
@@ -1146,6 +1146,8 @@
                     </StackPanel>
                 </ScrollViewer>
             </arcm:Sheet>
+            </Panel>
+            <common:SessionActionOverlays Name="SessionOverlays" DataContext="{Binding Actions}" />
         </Panel>
     </arcm:Page.Overlay>
 </arcm:Page>

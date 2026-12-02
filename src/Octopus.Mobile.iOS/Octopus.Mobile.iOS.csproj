@@ -23,7 +23,8 @@
     <!-- On a device, iOS allows no JIT: the release build is NativeAOT, as every head of the phone app is (§9.2, item 6). -->
     <PropertyGroup Condition="'$(Configuration)' == 'Release'">
         <PublishAot>true</PublishAot>
-        <OptimizationPreference>Size</OptimizationPreference>
+        <!-- Optimize for runtime throughput rather than code size so Avalonia layout, Skia interop, and Markdown hot paths stay smooth at 120 Hz. -->
+        <OptimizationPreference>Speed</OptimizationPreference>
         <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
         <StripSymbols>true</StripSymbols>
         <HybridGlobalization>true</HybridGlobalization>

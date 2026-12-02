@@ -439,7 +439,7 @@
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
                             CornerRadius="{TemplateBinding CornerRadius}"
-                            BoxShadow="0 6 18 0 #26000000">
+                            BoxShadow="0 2 8 0 #20000000">
                         <ContentPresenter Content="{TemplateBinding Content}"
                                           HorizontalAlignment="Center"
                                           VerticalAlignment="Center" />
@@ -907,11 +907,12 @@
     </arcm:Page.Header>
 
     <!--
-        The floating Liquid Glass composer sits over the timeline inside the page content (not Page.Footer) so
+        The floating frosted capsule composer sits over the timeline inside the page content (not Page.Footer) so
         AvoidKeyboard shrinks the entire viewport and keeps the composer directly above the keyboard while messages
-        scroll cleanly behind the frosted glass surface.
+        scroll cleanly behind it. GlassBackdrop.Mode="Brush" (no Source) renders the translucent glazed GlassCard
+        without per-frame GPU backdrop readback/blur stalls while scrolling or streaming.
     -->
-    <Panel arc:GlassBackdrop.Mode="Native">
+    <Panel arc:GlassBackdrop.Mode="Brush">
         <!-- Timeline: pinned to the bottom until the person scrolls up; bottom margin tracks the floating bottom dock height. -->
         <ScrollViewer Name="TimelineScroll"
                       VerticalScrollBarVisibility="Auto"
@@ -1858,7 +1859,7 @@
         <arc:GlassCard Name="ComposerBar"
                        Classes="composerGlass"
                        MaxTilt="0"
-                       SheenIntensity="0.22">
+                       SheenIntensity="0">
             <StackPanel Spacing="6">
                 <!-- Quoted message text waiting to go out with the next prompt: one card per quote, above the input. -->
                 <ItemsControl Name="QuoteStrip"
@@ -2079,6 +2080,8 @@
 
     <arcm:Page.Overlay>
         <Panel>
+            <Panel Name="ActiveOverlayHost" />
+            <Panel Name="OverlayStagingHost" IsVisible="False">
             <!-- Hold to talk: the live text above the finger, "cancel" / "send" to drag onto, what releasing does.
                  Not hit-testable: the bar keeps the pointer captured while the finger moves over all of this. -->
             <Grid Name="VoiceOverlay"
@@ -2361,6 +2364,7 @@
             </arcm:Sheet>
 
             <arcm:ActionSheet Name="OptionSheet" CancelText="{l:MobileLangResource Cancel}" />
+            </Panel>
             <common:SessionWorkspaceOverlay Name="WorkspaceOverlay" DataContext="{Binding WorkspaceMenu}" />
             <arcm:Toast Name="CopyToast" />
         </Panel>
