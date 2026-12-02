@@ -1096,7 +1096,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             await Task.WhenAll(agentsTask, projectListTask, botsTask, botGroupsTask).ConfigureAwait(false);
             var agents = await agentsTask.ConfigureAwait(false);
             var projectList = await projectListTask.ConfigureAwait(false);
-            var projects = projectList.Projects;
+            if (projectList.Projects is not { } projects) return;
             var projectGroups = projectList.Groups ?? [];
             var bots = await botsTask.ConfigureAwait(false);
             var botGroups = await botGroupsTask.ConfigureAwait(false);

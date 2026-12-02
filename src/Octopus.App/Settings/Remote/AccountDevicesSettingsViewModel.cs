@@ -721,7 +721,12 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
     {
         try
         {
-            await _client.AccessWithPasswordAsync(row.Id, password);
+            var peer = await _client.AccessWithPasswordAsync(row.Id, password);
+            if (_remoteProjects is not null)
+            {
+                try { await _remoteProjects.SyncHostAsync(peer.Id); }
+                catch (Exception e) when (e is IOException or Octopus.Remote.Protocol.RemoteException or OperationCanceledException or ObjectDisposedException) { }
+            }
             Reloaded = LoadDevicesAsync();
             return null;
         }

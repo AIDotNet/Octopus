@@ -677,15 +677,18 @@
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="gui:AttachmentChipViewModel">
-                                        <Border Margin="0,0,4,2" Padding="5,1" CornerRadius="5"
-                                                Background="{arc:ArcDesignTokenResource Surface}"
-                                                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1"
-                                                arc:Tooltip.Tip="{Binding Tooltip}">
-                                            <StackPanel Orientation="Horizontal" Spacing="4">
-                                                <lucide:LucideIcon Kind="{Binding Icon}" Size="11" VerticalAlignment="Center" />
-                                                <TextBlock Classes="hint" Text="{Binding Label}" VerticalAlignment="Center" />
-                                            </StackPanel>
-                                        </Border>
+                                        <Panel>
+                                            <gui:AttachmentThumbnailCard />
+                                            <Border IsVisible="{Binding ShowPlainChip}" Margin="0,0,4,2" Padding="5,1" CornerRadius="5"
+                                                    Background="{arc:ArcDesignTokenResource Surface}"
+                                                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1"
+                                                    arc:Tooltip.Tip="{Binding Tooltip}">
+                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                    <lucide:LucideIcon Kind="{Binding Icon}" Size="11" VerticalAlignment="Center" />
+                                                    <TextBlock Classes="hint" Text="{Binding Label}" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Border>
+                                        </Panel>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>

@@ -13,38 +13,75 @@ using Octopus.Terminal;
 namespace Octopus.App.Remote;
 
 /// <summary>
-/// The projects of this app that live on another computer running Octopus (design/12-远程操作.md §7.2). The project
-/// itself (its place on the rail, color, layout) is kept here; its terminals and agents are that computer's, and the
-/// list kept here is brought in line with it whenever the host is connected or says something changed. What the person
-/// does here (a new terminal, closing a tab, a new name) is done on the host.
+/// The projects and project groups of this app that live on another computer running Octopus (design/12-远程操作.md §7.2).
+/// Their metadata, group membership, appearance (color, icon, thumbnail) and sessions are reconciled from the host on
+/// initial connection/pairing, reconnect, and every workspace change notification. What the person does here (a new
+/// terminal, closing a tab, renaming an item, moving a project between groups) is forwarded to the host.
 /// </summary>
 public sealed class RemoteProjects : IDisposable
 {
+    internal const int MaxConcurrentItemFetches = 4;
+    private const int MaxConcurrentIconFetches = 4;
+    private static readonly TimeSpan InvalidIconInitialBackoff = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan InvalidIconMaxBackoff = TimeSpan.FromHours(1);
+    private static readonly TimeSpan TransientIconInitialBackoff = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan TransientIconMaxBackoff = TimeSpan.FromMinutes(5);
+
     private readonly IProjectService _projects;
     private readonly RemoteClientRuntime _runtime;
     private readonly IItemActivityService _activity;
     private readonly IModelProviderService? _providers;
     private readonly IAgentCatalog? _catalog;
+    private readonly IProjectIconStore? _icons;
+    private readonly CancellationTokenSource _disposeCts = new();
+    private readonly CancellationToken _disposeToken;
     // The names the person gave, as last sent or received: only a change of one is sent to the host.
     private readonly Dictionary<string, string?> _customTitles = new(StringComparer.Ordinal);
+    private readonly Lock _syncGate = new();
+    private readonly Dictionary<string, HostSyncState> _hostStates = new(StringComparer.Ordinal);
     private bool _applying;
+    private bool _disposed;
+
+    private sealed record IconFailureState(int Failures, DateTimeOffset NextRetryUtc, bool IsInvalidPayload);
+
+    private sealed class HostSyncState
+    {
+        public RemoteHostClient? LastConnectedClient;
+        public long Generation;
+        public bool IsRunning;
+        public TaskCompletionSource<int>? PendingNext;
+        public Dictionary<string, IconFailureState> FailedIcons { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, Task> PendingGroupCreates { get; } = new(StringComparer.Ordinal);
+    }
 
     public RemoteProjects(
         IProjectService projects,
         RemoteClientRuntime runtime,
         IItemActivityService activity,
         IModelProviderService? providers = null,
-        IAgentCatalog? catalog = null)
+        IAgentCatalog? catalog = null,
+        IProjectIconStore? icons = null)
     {
         _projects = projects;
         _runtime = runtime;
         _activity = activity;
         _providers = providers;
         _catalog = catalog;
+        _icons = icons;
+        _disposeToken = _disposeCts.Token;
         projects.Changed += OnProjectsChanged;
         runtime.StateChanged += OnHostStateChanged;
         runtime.WorkspaceChanged += OnHostWorkspaceChanged;
         runtime.ItemChanged += OnHostItemChanged;
+
+        // If any paired hosts connected before RemoteProjects was instantiated, sync them immediately.
+        foreach (var hostId in runtime.ConnectedHostIds())
+        {
+            if (runtime.ClientOf(hostId) is { } client)
+            {
+                OnHostConnected(hostId, client);
+            }
+        }
     }
 
     /// <summary>Set by <see cref="CloudAutoStartService"/> to identify Octopus Cloud host IDs without circular DI.</summary>
@@ -56,7 +93,7 @@ public sealed class RemoteProjects : IDisposable
     /// <summary>True when <paramref name="hostId"/> belongs to the user's Octopus Cloud computer.</summary>
     internal bool IsCloudHost(string hostId) => IsCloudHostCheck?.Invoke(hostId) == true;
 
-    /// <summary>The last sync of each project, for tests to wait on.</summary>
+    /// <summary>The last sync of each host or project, for tests to wait on.</summary>
     internal Task LastSync { get; private set; } = Task.CompletedTask;
 
     /// <summary>
@@ -70,17 +107,18 @@ public sealed class RemoteProjects : IDisposable
             : await _runtime.ConnectCloudAsync(hostId);
         var created = await client.CreateProjectAsync(path, string.IsNullOrWhiteSpace(name) ? null : name, createFolder: true);
         var project = _projects.AddRemoteProject(hostId, created.Id, created.Path, string.IsNullOrWhiteSpace(name) ? created.Name : name!.Trim());
-        await SyncAsync(project);
-        return project;
+        await SyncHostAsync(hostId);
+        return _projects.Projects.FirstOrDefault(p => p.RemoteHost == hostId && p.RemoteId == created.Id) ?? project;
     }
 
     /// <summary>
-    /// Pulls existing projects from a connected remote/cloud host (such as a newly provisioned Cloud machine's
-    /// default <c>~/workspace</c> project) when this desktop does not yet list any projects for that host.
+    /// Connects to a remote/cloud host if needed and reconciles its projects, groups, appearance metadata and sessions.
+    /// Returns the number of newly added remote projects.
     /// </summary>
     public async Task<int> ImportHostProjectsAsync(string hostId, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(hostId)) return 0;
+        cancellationToken.ThrowIfCancellationRequested();
         var client = _runtime.ClientOf(hostId);
         if (client is null)
         {
@@ -90,44 +128,16 @@ public sealed class RemoteProjects : IDisposable
                     ? await _runtime.ConnectAsync(hostId).WaitAsync(cancellationToken).ConfigureAwait(false)
                     : await _runtime.ConnectCloudAsync(hostId, cancellationToken).ConfigureAwait(false);
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
             {
                 return 0;
             }
         }
-
-        IReadOnlyList<ProjectMessage> remoteList;
-        try
-        {
-            remoteList = await client.ListProjectsAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
-        {
-            return 0;
-        }
-
-        if (remoteList.Count == 0) return 0;
-
-        var added = new List<Project>();
-        await OnUi(() =>
-        {
-            var existingIds = _projects.Projects
-                .Where(p => string.Equals(p.RemoteHost, hostId, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(p.RemoteId))
-                .Select(p => p.RemoteId!)
-                .ToHashSet(StringComparer.Ordinal);
-            foreach (var remote in remoteList)
-            {
-                if (existingIds.Contains(remote.Id)) continue;
-                var proj = _projects.AddRemoteProject(hostId, remote.Id, remote.Path, remote.Name);
-                added.Add(proj);
-            }
-        }).ConfigureAwait(false);
-
-        if (added.Count > 0)
-        {
-            await Task.WhenAll(added.Select(SyncAsync)).ConfigureAwait(false);
-        }
-        return added.Count;
+        return await EnqueueHostSyncAsync(hostId).WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Starts a terminal or agent in a project on its host; it becomes the tab in front here.</summary>
@@ -254,16 +264,486 @@ public sealed class RemoteProjects : IDisposable
     public ITerminalConnectionFactory TerminalFactory(Project project, ProjectItem item) =>
         new HostTerminalFactory(_runtime, project.RemoteHost ?? "", item.Id);
 
-    /// <summary>Brings every project of the host in line with it (after it connected, or said something changed).</summary>
-    public Task SyncHostAsync(string hostId) =>
-        LastSync = Task.WhenAll(_projects.Projects.Where(p => p.RemoteHost == hostId).ToList().Select(SyncAsync));
+    /// <summary>Brings every project, group, icon, path and item of the host in line with it (after connect or change notification).</summary>
+    public Task SyncHostAsync(string hostId) => EnqueueHostSyncAsync(hostId);
 
     public void Dispose()
     {
+        List<TaskCompletionSource<int>> waiters;
+        lock (_syncGate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            waiters = [];
+            foreach (var state in _hostStates.Values)
+            {
+                state.Generation++;
+                state.LastConnectedClient = null;
+                state.IsRunning = false;
+                state.FailedIcons.Clear();
+                state.PendingGroupCreates.Clear();
+                if (state.PendingNext is { } next)
+                {
+                    waiters.Add(next);
+                    state.PendingNext = null;
+                }
+            }
+            _hostStates.Clear();
+        }
+        try { _disposeCts.Cancel(); } catch (ObjectDisposedException) { }
+        _disposeCts.Dispose();
+        foreach (var waiter in waiters) waiter.TrySetResult(0);
         _projects.Changed -= OnProjectsChanged;
         _runtime.StateChanged -= OnHostStateChanged;
         _runtime.WorkspaceChanged -= OnHostWorkspaceChanged;
         _runtime.ItemChanged -= OnHostItemChanged;
+    }
+
+    private Task<int> EnqueueHostSyncAsync(string hostId)
+    {
+        if (string.IsNullOrWhiteSpace(hostId)) return Task.FromResult(0);
+        Task<int> task;
+        HostSyncState? startState = null;
+        TaskCompletionSource<int>? startWaiter = null;
+        lock (_syncGate)
+        {
+            if (_disposed) return Task.FromResult(0);
+            if (!_hostStates.TryGetValue(hostId, out var state))
+            {
+                _hostStates[hostId] = state = new HostSyncState();
+            }
+            if (!state.IsRunning)
+            {
+                state.IsRunning = true;
+                startState = state;
+                startWaiter = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+                task = startWaiter.Task;
+            }
+            else
+            {
+                state.PendingNext ??= new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+                task = state.PendingNext.Task;
+            }
+        }
+        LastSync = task;
+        if (startState is not null && startWaiter is not null)
+        {
+            _ = RunHostSyncLoopAsync(hostId, startState, startWaiter);
+        }
+        return task;
+    }
+
+    private async Task RunHostSyncLoopAsync(string hostId, HostSyncState state, TaskCompletionSource<int>? initialWaiter)
+    {
+        var currentWaiter = initialWaiter;
+        var exitedCleanly = false;
+        try
+        {
+            while (true)
+            {
+                int added;
+                try
+                {
+                    added = await SyncHostOnceAsync(hostId, state).ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
+                {
+                    added = 0;
+                }
+
+                currentWaiter?.TrySetResult(added);
+                currentWaiter = null;
+
+                lock (_syncGate)
+                {
+                    if (!_disposed && state.PendingNext is { } next)
+                    {
+                        currentWaiter = next;
+                        state.PendingNext = null;
+                        continue;
+                    }
+                    state.IsRunning = false;
+                    exitedCleanly = true;
+                    return;
+                }
+            }
+        }
+        finally
+        {
+            if (!exitedCleanly)
+            {
+                TaskCompletionSource<int>? orphan;
+                lock (_syncGate)
+                {
+                    state.IsRunning = false;
+                    orphan = state.PendingNext;
+                    state.PendingNext = null;
+                }
+                currentWaiter?.TrySetResult(0);
+                orphan?.TrySetResult(0);
+            }
+        }
+    }
+
+    private bool IsCurrent(string hostId, HostSyncState state, RemoteHostClient client, long generation)
+    {
+        lock (_syncGate)
+        {
+            if (_disposed || state.Generation != generation) return false;
+        }
+        return ReferenceEquals(_runtime.ClientOf(hostId), client);
+    }
+
+    private async Task<int> SyncHostOnceAsync(string hostId, HostSyncState state)
+    {
+        if (_runtime.ClientOf(hostId) is not { } client) return 0;
+        long generation;
+        lock (_syncGate)
+        {
+            if (_disposed) return 0;
+            generation = ++state.Generation;
+        }
+
+        // Wait for any in-flight client-initiated group creation and flush offline-created groups before reading the
+        // host snapshot, so a workspace/changed notification cannot race ahead of binding RemoteId and duplicate/drop it.
+        await FlushPendingGroupsAsync(hostId, state, client, generation).ConfigureAwait(false);
+        if (!IsCurrent(hostId, state, client, generation)) return 0;
+
+        ProjectListMessage? projectList;
+        try
+        {
+            projectList = await client.ListProjectsWithGroupsAsync(_disposeToken).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
+        {
+            return 0;
+        }
+
+        if (!IsCurrent(hostId, state, client, generation)) return 0;
+        // Treat malformed responses with null Projects as a failed sync rather than wiping local mirrors.
+        if (projectList?.Projects is not { } rawRemoteProjects)
+        {
+            return 0;
+        }
+
+        var remoteProjects = rawRemoteProjects.Where(p => p is not null && !string.IsNullOrWhiteSpace(p.Id)).ToList();
+        using var itemThrottle = new SemaphoreSlim(MaxConcurrentItemFetches, MaxConcurrentItemFetches);
+        var itemPairs = await Task.WhenAll(remoteProjects.Select(async rp =>
+        {
+            try
+            {
+                await itemThrottle.WaitAsync(_disposeToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return (ProjectId: rp.Id, Items: (IReadOnlyList<ItemMessage>?)null);
+            }
+            try
+            {
+                if (_disposed || !IsCurrent(hostId, state, client, generation))
+                {
+                    return (ProjectId: rp.Id, Items: (IReadOnlyList<ItemMessage>?)null);
+                }
+                var items = await client.ListItemsAsync(rp.Id, _disposeToken).ConfigureAwait(false);
+                return (ProjectId: rp.Id, Items: (IReadOnlyList<ItemMessage>?)items);
+            }
+            catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
+            {
+                return (ProjectId: rp.Id, Items: (IReadOnlyList<ItemMessage>?)null);
+            }
+            finally
+            {
+                itemThrottle.Release();
+            }
+        })).ConfigureAwait(false);
+
+        if (!IsCurrent(hostId, state, client, generation)) return 0;
+
+        var hasGroups = client.SupportsProjectGroups || projectList.Groups is not null;
+        IReadOnlyList<RemoteProjectGroupSnapshot>? groupSnapshots = hasGroups
+            ? (projectList.Groups ?? [])
+                .Where(g => g is not null && !string.IsNullOrWhiteSpace(g.Id))
+                .Select(g => new RemoteProjectGroupSnapshot(g.Id, g.Name, g.Color, g.MergeWorkspaces))
+                .ToList()
+            : null;
+
+        var projectSnapshots = new List<RemoteProjectSnapshot>(remoteProjects.Count);
+        var missingIcons = new List<(string RemoteProjectId, string RemoteImageKey, string LocalFileName)>();
+        var activeLocalImages = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var rp in remoteProjects)
+        {
+            string? cachedLocalImage = null;
+            if (!string.IsNullOrWhiteSpace(rp.Image))
+            {
+                var expectedLocal = ProjectIconStore.RemoteFileName(hostId, rp.Image);
+                activeLocalImages.Add(expectedLocal);
+                if (_icons is not null && _icons.Exists(expectedLocal))
+                {
+                    cachedLocalImage = expectedLocal;
+                }
+                else if (_icons is not null && client.SupportsProjectIcons && !IsIconFetchBackedOff(state, expectedLocal))
+                {
+                    missingIcons.Add((rp.Id, rp.Image, expectedLocal));
+                }
+            }
+            projectSnapshots.Add(new RemoteProjectSnapshot(
+                rp.Id,
+                rp.Path,
+                rp.Name,
+                rp.Color,
+                rp.Icon,
+                rp.Image,
+                cachedLocalImage,
+                rp.GroupId,
+                MapWorkspaces(rp.Workspaces)));
+        }
+
+        var syncResult = new RemoteHostSyncResult(0, 0, 0, new Dictionary<string, Project>(StringComparer.Ordinal));
+        await OnUi(() =>
+        {
+            if (_disposed || !IsCurrent(hostId, state, client, generation)) return;
+            _applying = true;
+            try
+            {
+                syncResult = _projects.SyncRemoteHost(hostId, projectSnapshots, groupSnapshots);
+                foreach (var (remoteProjectId, items) in itemPairs)
+                {
+                    if (items is null || !syncResult.ProjectsByRemoteId.TryGetValue(remoteProjectId, out var project))
+                    {
+                        continue;
+                    }
+                    ApplyProjectItems(project, items);
+                }
+                foreach (var staleId in _customTitles.Keys.Where(id => _projects.FindItem(id) is null).ToList())
+                {
+                    _customTitles.Remove(staleId);
+                }
+            }
+            finally
+            {
+                _applying = false;
+            }
+        }).ConfigureAwait(false);
+
+        if (missingIcons.Count > 0 && _icons is not null && IsCurrent(hostId, state, client, generation))
+        {
+            var fetchedLock = new Lock();
+            using var throttle = new SemaphoreSlim(MaxConcurrentIconFetches, MaxConcurrentIconFetches);
+            await Task.WhenAll(missingIcons.Select(async icon =>
+            {
+                try
+                {
+                    await throttle.WaitAsync(_disposeToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                try
+                {
+                    if (_disposed || !IsCurrent(hostId, state, client, generation)) return;
+                    var localFile = await FetchAndCacheIconAsync(hostId, state, client, icon.RemoteProjectId, icon.RemoteImageKey, icon.LocalFileName).ConfigureAwait(false);
+                    if (localFile is null) return;
+                    lock (fetchedLock) activeLocalImages.Add(localFile);
+                    await OnUi(() =>
+                    {
+                        if (_disposed || !IsCurrent(hostId, state, client, generation)) return;
+                        if (syncResult.ProjectsByRemoteId.TryGetValue(icon.RemoteProjectId, out var project)
+                            && _projects.Projects.Contains(project))
+                        {
+                            _applying = true;
+                            try
+                            {
+                                _projects.SetRemoteProjectImage(project.Id, localFile);
+                            }
+                            finally
+                            {
+                                _applying = false;
+                            }
+                        }
+                    }).ConfigureAwait(false);
+                }
+                finally
+                {
+                    throttle.Release();
+                }
+            })).ConfigureAwait(false);
+        }
+
+        if (_icons is not null && IsCurrent(hostId, state, client, generation))
+        {
+            await OnUi(() =>
+            {
+                foreach (var p in _projects.Projects)
+                {
+                    if (string.Equals(p.RemoteHost, hostId, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(p.Image))
+                    {
+                        activeLocalImages.Add(p.Image);
+                    }
+                }
+            }).ConfigureAwait(false);
+            _icons.PruneByPrefix(ProjectIconStore.RemoteHostPrefix(hostId), activeLocalImages);
+            PruneFailedIconCache(state, activeLocalImages);
+        }
+
+        return syncResult.AddedProjects;
+    }
+
+    private async Task<string?> FetchAndCacheIconAsync(
+        string hostId,
+        HostSyncState state,
+        RemoteHostClient client,
+        string remoteProjectId,
+        string expectedRemoteImage,
+        string expectedLocalFile)
+    {
+        if (_icons is null) return null;
+        if (_icons.Exists(expectedLocalFile))
+        {
+            ClearIconFailure(state, expectedLocalFile);
+            return expectedLocalFile;
+        }
+        try
+        {
+            var response = await client.GetProjectIconAsync(remoteProjectId, _disposeToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(response.Image) || string.IsNullOrWhiteSpace(response.Data))
+            {
+                RecordIconFailure(state, expectedLocalFile, null, isInvalidPayload: true);
+                return null;
+            }
+            const int maxBase64Chars = ((RemoteMethods.ProjectIconMaxBytes + 2) / 3) * 4 + 16;
+            if (response.Data.Length > maxBase64Chars)
+            {
+                RecordIconFailure(state, expectedLocalFile, null, isInvalidPayload: true);
+                return null;
+            }
+            byte[] bytes;
+            try
+            {
+                bytes = Convert.FromBase64String(response.Data);
+            }
+            catch (FormatException)
+            {
+                RecordIconFailure(state, expectedLocalFile, null, isInvalidPayload: true);
+                return null;
+            }
+            if (bytes.Length is <= 0 or > RemoteMethods.ProjectIconMaxBytes)
+            {
+                RecordIconFailure(state, expectedLocalFile, null, isInvalidPayload: true);
+                return null;
+            }
+            var actualLocalFile = string.Equals(response.Image, expectedRemoteImage, StringComparison.Ordinal)
+                ? expectedLocalFile
+                : ProjectIconStore.RemoteFileName(hostId, response.Image);
+            if (_icons.SaveBytes(actualLocalFile, bytes))
+            {
+                ClearIconFailure(state, expectedLocalFile);
+                if (!string.Equals(actualLocalFile, expectedLocalFile, StringComparison.Ordinal))
+                {
+                    ClearIconFailure(state, actualLocalFile);
+                }
+                return actualLocalFile;
+            }
+            RecordIconFailure(state, expectedLocalFile, actualLocalFile, isInvalidPayload: true);
+            return null;
+        }
+        catch (Exception e) when (e is IOException or RemoteException)
+        {
+            RecordIconFailure(state, expectedLocalFile, null, isInvalidPayload: false);
+            return null;
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
+        {
+            return null;
+        }
+    }
+
+    private bool IsIconFetchBackedOff(HostSyncState state, string localFileName)
+    {
+        lock (_syncGate)
+        {
+            if (!state.FailedIcons.TryGetValue(localFileName, out var failure))
+            {
+                return false;
+            }
+            return DateTimeOffset.UtcNow < failure.NextRetryUtc;
+        }
+    }
+
+    private void RecordIconFailure(HostSyncState state, string expectedLocalFile, string? actualLocalFile, bool isInvalidPayload)
+    {
+        var now = DateTimeOffset.UtcNow;
+        lock (_syncGate)
+        {
+            if (_disposed) return;
+            RecordSingleIconFailureLocked(state, expectedLocalFile, isInvalidPayload, now);
+            if (!string.IsNullOrWhiteSpace(actualLocalFile)
+                && !string.Equals(actualLocalFile, expectedLocalFile, StringComparison.Ordinal))
+            {
+                RecordSingleIconFailureLocked(state, actualLocalFile, isInvalidPayload, now);
+            }
+        }
+    }
+
+    private static void RecordSingleIconFailureLocked(HostSyncState state, string fileName, bool isInvalidPayload, DateTimeOffset now)
+    {
+        var failures = state.FailedIcons.TryGetValue(fileName, out var existing) ? existing.Failures + 1 : 1;
+        var baseDelay = isInvalidPayload ? InvalidIconInitialBackoff : TransientIconInitialBackoff;
+        var maxDelay = isInvalidPayload ? InvalidIconMaxBackoff : TransientIconMaxBackoff;
+        var multiplier = 1L << Math.Min(failures - 1, 6);
+        var delayTicks = Math.Min(maxDelay.Ticks, baseDelay.Ticks * multiplier);
+        state.FailedIcons[fileName] = new IconFailureState(failures, now.AddTicks(delayTicks), isInvalidPayload);
+    }
+
+    private void ClearIconFailure(HostSyncState state, string fileName)
+    {
+        lock (_syncGate)
+        {
+            state.FailedIcons.Remove(fileName);
+        }
+    }
+
+    private void PruneFailedIconCache(HostSyncState state, IReadOnlySet<string> activeLocalImages)
+    {
+        lock (_syncGate)
+        {
+            if (state.FailedIcons.Count == 0) return;
+            foreach (var key in state.FailedIcons.Keys.Where(k => !activeLocalImages.Contains(k)).ToList())
+            {
+                state.FailedIcons.Remove(key);
+            }
+        }
+    }
+
+    private static IReadOnlyList<ProjectWorkspace>? MapWorkspaces(List<WorkspaceMessage>? workspaces)
+    {
+        if (workspaces is not { Count: > 0 }) return null;
+        return
+        [
+            .. workspaces.Select(ws => new ProjectWorkspace
+            {
+                Id = ws.Id,
+                Name = ws.Name,
+                Branch = ws.Branch,
+                Path = ws.Path,
+                Task = string.IsNullOrWhiteSpace(ws.TaskKind) && string.IsNullOrWhiteSpace(ws.TaskTitle) && string.IsNullOrWhiteSpace(ws.TaskUrl)
+                    ? null
+                    : new WorkspaceTaskLink
+                    {
+                        Kind = ws.TaskKind switch
+                        {
+                            "issue" => WorkspaceTaskKind.GitHubIssue,
+                            "pr" => WorkspaceTaskKind.GitHubPr,
+                            "url" => WorkspaceTaskKind.Url,
+                            _ => WorkspaceTaskKind.Note,
+                        },
+                        Key = ws.TaskKey ?? "",
+                        Title = ws.TaskTitle ?? "",
+                        Url = ws.TaskUrl,
+                    },
+            }),
+        ];
     }
 
     // The host's list is the truth: what it no longer has goes, what it has and is missing here comes, names follow.
@@ -279,39 +759,45 @@ public sealed class RemoteProjects : IDisposable
             _applying = true;
             try
             {
-                var known = items.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
-                foreach (var gone in project.Items.Where(i => IsSession(i) && !known.Contains(i.Id)).ToList())
-                {
-                    _projects.RemoveItem(gone.Id);
-                    _customTitles.Remove(gone.Id);
-                }
-                foreach (var message in items)
-                {
-                    if (_projects.FindItem(message.Id) is null)
-                    {
-                        var parsedSurface = ParseSurface(message.Surface);
-                        _projects.AddItem(project, new ProjectItem
-                        {
-                            Id = message.Id,
-                            Kind = message.Kind == ItemKinds.Agent ? ProjectItemKind.Agent : ProjectItemKind.Terminal,
-                            Title = message.Title,
-                            AgentId = message.AgentId,
-                            Surface = parsedSurface,
-                            Launch = message.Kind == ItemKinds.Agent ? new AgentLaunchOptions { Model = message.Model, Effort = message.Effort, Surface = parsedSurface } : null,
-                            ParentItemId = message.ParentItemId,
-                            CollabOriginDevice = message.OriginDevice,
-                            CollabOriginSession = message.OriginSession,
-                        }, activate: project.ActiveItemId is null);
-                        _customTitles[message.Id] = null;
-                    }
-                    Apply(message);
-                }
+                ApplyProjectItems(project, items);
             }
             finally
             {
                 _applying = false;
             }
         });
+    }
+
+    private void ApplyProjectItems(Project project, IReadOnlyList<ItemMessage> items)
+    {
+        var known = items.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var gone in project.Items.Where(i => IsSession(i) && !known.Contains(i.Id)).ToList())
+        {
+            _projects.RemoveItem(gone.Id);
+            _customTitles.Remove(gone.Id);
+        }
+        foreach (var message in items)
+        {
+            if (_projects.FindItem(message.Id) is null)
+            {
+                var parsedSurface = ParseSurface(message.Surface);
+                _projects.AddItem(project, new ProjectItem
+                {
+                    Id = message.Id,
+                    Kind = message.Kind == ItemKinds.Agent ? ProjectItemKind.Agent : ProjectItemKind.Terminal,
+                    Title = message.Title,
+                    AgentId = message.AgentId,
+                    WorkspaceId = message.WorkspaceId,
+                    Surface = parsedSurface,
+                    Launch = message.Kind == ItemKinds.Agent ? new AgentLaunchOptions { Model = message.Model, Effort = message.Effort, Surface = parsedSurface } : null,
+                    ParentItemId = message.ParentItemId,
+                    CollabOriginDevice = message.OriginDevice,
+                    CollabOriginSession = message.OriginSession,
+                }, activate: project.ActiveItemId is null);
+                _customTitles[message.Id] = null;
+            }
+            Apply(message);
+        }
     }
 
     // One item as the host has it now: its name, and what it is doing.
@@ -345,7 +831,40 @@ public sealed class RemoteProjects : IDisposable
 
     private void OnHostStateChanged(string hostId)
     {
-        if (_runtime.StateOf(hostId) == RemoteHostState.Connected) _ = SyncHostAsync(hostId);
+        if (_runtime.ClientOf(hostId) is { } client && _runtime.StateOf(hostId) == RemoteHostState.Connected)
+        {
+            OnHostConnected(hostId, client);
+            return;
+        }
+        lock (_syncGate)
+        {
+            if (_hostStates.TryGetValue(hostId, out var state))
+            {
+                state.LastConnectedClient = null;
+                state.Generation++;
+            }
+        }
+    }
+
+    private void OnHostConnected(string hostId, RemoteHostClient client)
+    {
+        lock (_syncGate)
+        {
+            if (_disposed) return;
+            if (!_hostStates.TryGetValue(hostId, out var state))
+            {
+                _hostStates[hostId] = state = new HostSyncState();
+            }
+            // Ignore secondary StateChanged notifications (such as agent catalog load) for the same live connection.
+            if (ReferenceEquals(state.LastConnectedClient, client)) return;
+            state.LastConnectedClient = client;
+            // Reconnecting clears transient icon fetch failures while preserving invalid-payload negative cache entries.
+            foreach (var key in state.FailedIcons.Where(kv => !kv.Value.IsInvalidPayload).Select(kv => kv.Key).ToList())
+            {
+                state.FailedIcons.Remove(key);
+            }
+        }
+        _ = SyncHostAsync(hostId);
     }
 
     private void OnHostWorkspaceChanged(string hostId) => _ = SyncHostAsync(hostId);
@@ -357,9 +876,14 @@ public sealed class RemoteProjects : IDisposable
         finally { _applying = false; }
     });
 
-    // What the person did here to a project on a host is done there.
+    // What the person did here to a project or group on a host is done there.
     private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
     {
+        if (e.Kind == ProjectChangeKind.Groups && !_applying && e.Project is null && e.Group is { RemoteHost: { } groupHostId } group)
+        {
+            ForwardGroupMutation(groupHostId, group);
+            return;
+        }
         if (e.Project is not { RemoteHost: { } hostId } project) return;
         switch (e.Kind)
         {
@@ -377,6 +901,181 @@ public sealed class RemoteProjects : IDisposable
                 _customTitles[renamed.Id] = custom;
                 _ = OnHostAsync(hostId, client => client.RenameItemAsync(renamed.Id, custom));
                 break;
+            case ProjectChangeKind.Groups when !_applying && project.RemoteId is { } remoteProjectId:
+                var targetGroup = project.GroupId is null
+                    ? null
+                    : _projects.Groups.FirstOrDefault(g => g.Id == project.GroupId && string.Equals(g.RemoteHost, hostId, StringComparison.Ordinal));
+                if (project.GroupId is null || targetGroup?.RemoteId is not null)
+                {
+                    var targetRemoteGroupId = targetGroup?.RemoteId;
+                    _ = OnHostAsync(hostId, client => client.SupportsProjectGroups
+                        ? client.SetProjectGroupAsync(remoteProjectId, targetRemoteGroupId)
+                        : Task.CompletedTask);
+                }
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Forwards client-initiated mutations of a remote host's project groups to the host.
+    /// Newly created local groups (<c>RemoteId == null</c>) are serialized against host sync and flushed automatically
+    /// on reconnect if created while offline; edits/deletes/moves to already-synced remote groups are not queued offline
+    /// (host state remains authoritative upon reconnect).
+    /// </summary>
+    private void ForwardGroupMutation(string hostId, ProjectGroup group)
+    {
+        var exists = _projects.Groups.Contains(group);
+        if (!exists)
+        {
+            if (group.RemoteId is { } removedRemoteId)
+            {
+                _ = OnHostAsync(hostId, client => client.SupportsProjectGroups
+                    ? client.DeleteProjectGroupAsync(removedRemoteId)
+                    : Task.CompletedTask);
+            }
+            return;
+        }
+        if (group.RemoteId is { } remoteId)
+        {
+            var update = new UpdateProjectGroupMessage
+            {
+                GroupId = remoteId,
+                Name = group.Name,
+                Color = group.Color,
+                ClearColor = group.Color is null,
+                MergeWorkspaces = group.MergeWorkspaces,
+            };
+            _ = OnHostAsync(hostId, client => client.SupportsProjectGroups
+                ? client.UpdateProjectGroupAsync(update)
+                : Task.CompletedTask);
+            return;
+        }
+
+        // Newly created remote group on this device: if connected, create on host, bind its RemoteId, then resync.
+        // If offline, leave RemoteId null so SyncRemoteHost preserves it and FlushPendingGroupsAsync pushes it on reconnect.
+        if (_runtime.ClientOf(hostId) is { SupportsProjectGroups: true } connectedClient)
+        {
+            _ = EnsurePendingGroupCreatedAsync(hostId, group, connectedClient, triggerSyncAfter: true);
+        }
+    }
+
+    private async Task FlushPendingGroupsAsync(string hostId, HostSyncState state, RemoteHostClient client, long generation)
+    {
+        List<Task> inFlight;
+        lock (_syncGate)
+        {
+            inFlight = [.. state.PendingGroupCreates.Values];
+        }
+        if (inFlight.Count > 0)
+        {
+            try { await Task.WhenAll(inFlight).ConfigureAwait(false); } catch { }
+        }
+        if (!client.SupportsProjectGroups || !IsCurrent(hostId, state, client, generation))
+        {
+            return;
+        }
+
+        List<ProjectGroup> pendingGroups = [];
+        await OnUi(() =>
+        {
+            pendingGroups = _projects.Groups
+                .Where(g => string.Equals(g.RemoteHost, hostId, StringComparison.Ordinal) && string.IsNullOrWhiteSpace(g.RemoteId))
+                .ToList();
+        }).ConfigureAwait(false);
+
+        foreach (var pendingGroup in pendingGroups)
+        {
+            if (!IsCurrent(hostId, state, client, generation)) return;
+            await EnsurePendingGroupCreatedAsync(hostId, pendingGroup, client, triggerSyncAfter: false).ConfigureAwait(false);
+        }
+    }
+
+    private Task EnsurePendingGroupCreatedAsync(string hostId, ProjectGroup group, RemoteHostClient client, bool triggerSyncAfter)
+    {
+        HostSyncState state;
+        TaskCompletionSource tcs;
+        lock (_syncGate)
+        {
+            if (_disposed) return Task.CompletedTask;
+            if (!_hostStates.TryGetValue(hostId, out state!))
+            {
+                _hostStates[hostId] = state = new HostSyncState();
+            }
+            if (state.PendingGroupCreates.TryGetValue(group.Id, out var existing))
+            {
+                return existing;
+            }
+            tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            state.PendingGroupCreates[group.Id] = tcs.Task;
+        }
+        _ = RunCreatePendingGroupAsync(hostId, group, client, state, tcs, triggerSyncAfter);
+        return tcs.Task;
+    }
+
+    private async Task RunCreatePendingGroupAsync(
+        string hostId,
+        ProjectGroup group,
+        RemoteHostClient client,
+        HostSyncState state,
+        TaskCompletionSource tcs,
+        bool triggerSyncAfter)
+    {
+        var createdOnHost = false;
+        try
+        {
+            if (_disposed || !client.SupportsProjectGroups) return;
+            CreateProjectGroupMessage? create = null;
+            await OnUi(() =>
+            {
+                if (!_projects.Groups.Contains(group) || !string.IsNullOrWhiteSpace(group.RemoteId))
+                {
+                    return;
+                }
+                var memberRemoteIds = _projects.Projects
+                    .Where(p => string.Equals(p.RemoteHost, hostId, StringComparison.Ordinal)
+                        && string.Equals(p.GroupId, group.Id, StringComparison.Ordinal)
+                        && !string.IsNullOrWhiteSpace(p.RemoteId))
+                    .Select(p => p.RemoteId!)
+                    .ToList();
+                create = new CreateProjectGroupMessage
+                {
+                    Name = group.Name,
+                    Color = group.Color,
+                    MergeWorkspaces = group.MergeWorkspaces,
+                    ProjectIds = memberRemoteIds.Count > 0 ? memberRemoteIds : null,
+                };
+            }).ConfigureAwait(false);
+
+            if (create is null || _disposed) return;
+
+            var created = await client.CreateProjectGroupAsync(create, _disposeToken).ConfigureAwait(false);
+            await OnUi(() =>
+            {
+                if (_projects.Groups.Contains(group) && string.IsNullOrWhiteSpace(group.RemoteId))
+                {
+                    group.RemoteId = created.Id;
+                }
+            }).ConfigureAwait(false);
+            createdOnHost = true;
+        }
+        catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            lock (_syncGate)
+            {
+                if (state.PendingGroupCreates.TryGetValue(group.Id, out var current) && ReferenceEquals(current, tcs.Task))
+                {
+                    state.PendingGroupCreates.Remove(group.Id);
+                }
+            }
+            tcs.TrySetResult();
+        }
+
+        if (createdOnHost && triggerSyncAfter && !_disposed)
+        {
+            await SyncHostAsync(hostId).ConfigureAwait(false);
         }
     }
 
@@ -393,8 +1092,15 @@ public sealed class RemoteProjects : IDisposable
 
     private async Task OnHostAsync(string hostId, Func<RemoteHostClient, Task> action)
     {
-        try { await action(await _runtime.ConnectAsync(hostId)); }
-        catch (Exception e) when (e is IOException or RemoteException or ObjectDisposedException) { }
+        try
+        {
+            var client = _runtime.ClientOf(hostId)
+                ?? (_runtime.Hosts.Find(hostId) is not null
+                    ? await _runtime.ConnectAsync(hostId).ConfigureAwait(false)
+                    : await _runtime.ConnectCloudAsync(hostId, _disposeToken).ConfigureAwait(false));
+            await action(client).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException) { }
     }
 
     private static bool IsSession(ProjectItem item) => item.Kind is ProjectItemKind.Terminal or ProjectItemKind.Agent;

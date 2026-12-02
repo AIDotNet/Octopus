@@ -1772,6 +1772,76 @@ public class AgentGuiTests
     }
 
     [AvaloniaFact]
+    public async Task Replayed_user_message_keeps_its_pictures_when_text_arrives_around_them_and_never_reads_agent_paths()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-acp-replay-img-").FullName;
+        var decoy = Path.Combine(tempDir, "decoy.png");
+        File.WriteAllBytes(decoy, Octopus.App.Tests.Files.TestImages.Png(300, 300));
+        var inline = Convert.ToBase64String(Octopus.App.Tests.Files.TestImages.Png(160, 90));
+        var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+        var settings = AppHost.Get<ISettingsStore>();
+        settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(tempDir, "acp-gui-replay-images");
+        var opener = AppHost.Get<IItemOpener>();
+        var registry = AppHost.Get<ITabContentRegistry>();
+
+        fakeFactory.ConfigureNext = session =>
+        {
+            session.StartHandler = (s, _) =>
+            {
+                // text -> image -> text of one message id: the pictures must survive the text being rebuilt.
+                s.Emit(new AcpUserMessageEvent("Look at ", "u1") { IsReplay = true });
+                s.Emit(new AcpUserImageEvent(new AcpImageContent { Base64Data = inline, MimeType = "image/png", AltText = "shot" }, "u1") { IsReplay = true });
+                s.Emit(new AcpUserMessageEvent("this please", "u1") { IsReplay = true });
+                s.Emit(new AcpTextDeltaEvent("assistant", "Looking.", "m1") { IsReplay = true });
+                // image -> text, and a picture that only names a local path (never read) plus one for the next message.
+                s.Emit(new AcpUserImageEvent(new AcpImageContent { Base64Data = inline, MimeType = "image/png", AltText = "a" }, "u2") { IsReplay = true });
+                s.Emit(new AcpUserMessageEvent("second", "u2") { IsReplay = true });
+                s.Emit(new AcpUserImageEvent(new AcpImageContent { FilePath = decoy, AltText = "path only" }, "u2") { IsReplay = true });
+                s.Emit(new AcpUserImageEvent(new AcpImageContent { Base64Data = inline, MimeType = "image/png", AltText = "next" }, "u3") { IsReplay = true });
+                s.Emit(new AcpTextDeltaEvent("assistant", "Done.", "m2") { IsReplay = true });
+            };
+        };
+
+        var item = opener.OpenAgent("opencode")!;
+        var view = Assert.IsType<AgentGuiTabView>(registry.GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 920, Height = 640, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+            var users = vm.Timeline.OfType<UserTurnItem>().ToList();
+            Assert.Equal(3, users.Count);
+            Assert.Equal("Look at this please", users[0].Text);
+            Assert.Equal(["shot"], users[0].Attachments.Select(a => a.Attachment.DisplayName));
+            Assert.Equal("second", users[1].Text);
+            Assert.Equal(["a", "path only"], users[1].Attachments.Select(a => a.Attachment.DisplayName));
+            Assert.Equal("", users[2].Text);
+            Assert.Equal(["next"], users[2].Attachments.Select(a => a.Attachment.DisplayName));
+
+            foreach (var chip in users.SelectMany(u => u.Attachments)) await chip.ThumbnailTask;
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.True(users[0].Attachments[0].HasThumbnail);
+            Assert.True(users[1].Attachments[0].HasThumbnail);
+            var pathOnly = users[1].Attachments[1];
+            Assert.False(pathOnly.HasThumbnail, "an agent-supplied path is a label: the file behind it is never read");
+            Assert.False(pathOnly.CanPreview);
+            Assert.All(users.SelectMany(u => u.Attachments), chip => Assert.Null(chip.Attachment.Base64Data));
+        }
+        finally
+        {
+            fakeFactory.ConfigureNext = null;
+            window.Close();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Queue_tray_supports_send_now_edit_reorder_remove_and_pause_on_manual_stop()
     {
         var tempDir = Directory.CreateTempSubdirectory("octopus-acp-queue-").FullName;

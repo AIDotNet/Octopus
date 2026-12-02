@@ -796,9 +796,16 @@ public sealed partial class DeviceSwitcherViewModel : ObservableObject, IDisposa
             }
             return;
         }
-        if (device is { IsRemote: true, IsOffline: true, IsOrphaned: false, TargetId: { } hostId } && _remoteProjects is not null)
+        if (device is { IsRemote: true, IsOrphaned: false, TargetId: { } hostId } && _remoteProjects is not null)
         {
-            _ = _remoteProjects.ConnectQuietlyAsync(hostId);
+            if (device.IsOffline)
+            {
+                _ = _remoteProjects.ConnectQuietlyAsync(hostId);
+            }
+            else if (device.ProjectCount == 0)
+            {
+                _ = _remoteProjects.SyncHostAsync(hostId);
+            }
         }
     }
 
