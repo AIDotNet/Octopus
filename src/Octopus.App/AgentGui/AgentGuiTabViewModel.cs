@@ -72,7 +72,8 @@ public sealed partial class QueuedPrompt : ObservableObject
         bool collabExpectReply = false,
         bool isTransferredSteering = false,
         string? collabCallerLabel = null,
-        string? collabCallerDevice = null)
+        string? collabCallerDevice = null,
+        string? contextPreamble = null)
     {
         Text = text;
         Attachments = attachments;
@@ -82,6 +83,7 @@ public sealed partial class QueuedPrompt : ObservableObject
         CollabExpectReply = collabExpectReply;
         CollabCallerLabel = collabCallerLabel;
         CollabCallerDevice = collabCallerDevice;
+        ContextPreamble = contextPreamble;
         IsTransferredSteering = isTransferredSteering;
         _onSendNow = onSendNow;
         _onEdit = onEdit;
@@ -101,6 +103,8 @@ public sealed partial class QueuedPrompt : ObservableObject
     public string? CollabCallerLabel { get; }
     /// <summary>Authenticated device name that delivered this prompt, captured when it arrived.</summary>
     public string? CollabCallerDevice { get; }
+    /// <summary>Hidden prior-conversation context prepended when sending an edited turn on a fresh backend session (#215).</summary>
+    public string? ContextPreamble { get; }
     public bool HasCollabIdentity =>
         !string.IsNullOrWhiteSpace(CollabThreadId)
         || !string.IsNullOrWhiteSpace(CollabTaskId)
@@ -417,6 +421,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private int _historyCursor = -1;
     private string _historyDraft = "";
     private bool _applyingHistory;
+    private UserTurnItem? _editingUserTurn;
+    private string? _draftBeforeEdit;
+    private string? _latestSessionCursorId;
     private bool _initialPromptSent;
     private bool _titledFromPrompt;
     private bool _hasConnectedOnce;
@@ -2500,7 +2507,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         bool collabExpectReply = false,
         bool isTransferredSteering = false,
         string? collabCallerLabel = null,
-        string? collabCallerDevice = null) =>
+        string? collabCallerDevice = null,
+        string? contextPreamble = null) =>
         new(
             text,
             attachments,
@@ -2515,7 +2523,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             collabExpectReply: collabExpectReply,
             isTransferredSteering: isTransferredSteering,
             collabCallerLabel: collabCallerLabel,
-            collabCallerDevice: collabCallerDevice);
+            collabCallerDevice: collabCallerDevice,
+            contextPreamble: contextPreamble);
 
     private void EnqueuePrompt(
         string text,
@@ -2586,7 +2595,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     [RelayCommand(CanExecute = nameof(CanSend), AllowConcurrentExecutions = true)]
     public async Task SendPromptAsync()
     {
+        var editTarget = _editingUserTurn;
         if (CaptureComposerPrompt() is not { } captured) return;
+        if (editTarget is not null)
+        {
+            ClearEditingTurnState(restoreDraft: false);
+        }
 
         // Direct relay mode: send straight to every @-mentioned existing session (one shared thread) without burning a
         // turn here.
@@ -2616,6 +2630,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     RefreshCollabTopology();
                 }
             });
+            return;
+        }
+
+        if (editTarget is not null && Timeline.IndexOf(editTarget) >= 0)
+        {
+            await SendEditedTurnAsync(editTarget, captured.Text, captured.Attachments, captured.CollabTurn, captured.CollabExpectReply);
             return;
         }
 
@@ -2654,7 +2674,17 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public async Task SendPromptNowAsync()
     {
         if (_session is null) return;
+        var editTarget = _editingUserTurn;
         if (CaptureComposerPrompt() is not { } captured) return;
+        if (editTarget is not null)
+        {
+            ClearEditingTurnState(restoreDraft: false);
+            if (Timeline.IndexOf(editTarget) >= 0)
+            {
+                await SendEditedTurnAsync(editTarget, captured.Text, captured.Attachments, captured.CollabTurn, captured.CollabExpectReply);
+                return;
+            }
+        }
 
         var prompt = CreateQueuedPrompt(
             captured.Text,
@@ -2949,7 +2979,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
 
             _manualStopRequested = false;
-            await ExecutePromptAsync(activeSession, next.Text, next.Attachments, effectiveTurn, effectiveExpectReply);
+            await ExecutePromptAsync(activeSession, next.Text, next.Attachments, effectiveTurn, effectiveExpectReply, next.ContextPreamble);
             next = null;
 
             // 1. An urgent "Send Now" prompt always dispatches immediately after the cancelled turn settles.
@@ -3067,7 +3097,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         string text,
         IReadOnlyList<AcpPromptAttachment> attached,
         CollabTurnRef? collabTurn = null,
-        bool collabExpectReply = false)
+        bool collabExpectReply = false,
+        string? contextPreamble = null)
     {
         if (collabTurn is { HasIdentity: true }
             && string.IsNullOrWhiteSpace(collabTurn.CallerLabel)
@@ -3095,9 +3126,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         OnStatsTurnStarted();
 
         var correlation = BuildCollabCorrelation(text, collabTurn, collabExpectReply);
-        var userTurn = new UserTurnItem(text, attached, ReusePrompt, trustLocalAttachmentFiles: true)
+        var userTurn = new UserTurnItem(text, attached, onEdit: BeginEditUserTurn, trustLocalAttachmentFiles: true)
         {
             CollabCorrelation = correlation,
+            BeforeTurnCursorId = _latestSessionCursorId,
         };
         var assistantTurn = CreateAssistantTurnItem();
         assistantTurn.CollabCorrelation = correlation;
@@ -3128,6 +3160,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         try
         {
             var promptToSend = text;
+            if (!string.IsNullOrWhiteSpace(contextPreamble))
+            {
+                promptToSend = contextPreamble + "\n\n" + promptToSend;
+            }
             var acpAttachments = attached;
             var collabMentions = attached.Where(a => Octopus.Core.Agents.CollabMentionKinds.IsCollab(a.Kind)).ToList();
             if (collabMentions.Count > 0 && _collab is not null)
@@ -3491,6 +3527,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private void ClearTimeline()
     {
         if (IsTurnActive) return;
+        ClearEditingTurnState(restoreDraft: false);
         DisposeAndClearTimeline();
         ClearLocalFileImpacts();
         IsPinnedToBottom = true;
@@ -3722,7 +3759,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         currentAssistant = null;
                         if (!string.IsNullOrWhiteSpace(turn.Text))
                         {
-                            built.Add(new UserTurnItem(turn.Text, null, ReusePrompt));
+                            built.Add(new UserTurnItem(turn.Text, null, onEdit: BeginEditUserTurn));
                         }
                         break;
 
@@ -3785,6 +3822,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public async Task NewSessionAsync()
     {
         if (IsTurnActive || _isTurnActive) await CancelTurnAsync();
+        ClearEditingTurnState(restoreDraft: false);
+        _latestSessionCursorId = null;
         ResetStatsForNewSession();
         PersistAcpSessionId(null);
         _item.AcpSessionId = null;
@@ -3815,15 +3854,282 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         await ConnectAsync();
     }
 
+    /// <summary>True while a sent user turn is loaded in the composer to be replaced on send (#215).</summary>
+    public bool IsEditingTurn => _editingUserTurn is not null;
+
+    /// <summary>Compact single-line preview of the original user message currently being edited (#215).</summary>
+    public string EditingTurnPreview
+    {
+        get
+        {
+            if (_editingUserTurn is not { } turn) return "";
+            var singleLine = string.Join(' ', turn.PromptText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            return singleLine.Length <= 80 ? singleLine : singleLine[..79] + "…";
+        }
+    }
+
     public void ReusePrompt(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return;
+        ClearEditingTurnState(restoreDraft: false);
         if (_draftCollabTurn is not null)
         {
             AbandonDraftCollabTurn("The edited collaboration prompt was replaced.");
         }
         InputText = text;
         FocusComposerRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Enters edit-and-resend mode for <paramref name="turn"/> (#215): loads its prompt into the composer so sending
+    /// removes <paramref name="turn"/> and all subsequent turns from both the timeline and the agent's context.
+    /// </summary>
+    public void BeginEditUserTurn(UserTurnItem turn)
+    {
+        if (turn is null || turn.IsCollabMessage || string.IsNullOrWhiteSpace(turn.PromptText)) return;
+        if (_draftCollabTurn is not null)
+        {
+            AbandonDraftCollabTurn("The edited collaboration prompt was replaced.");
+        }
+        if (_editingUserTurn is null)
+        {
+            _draftBeforeEdit = InputText;
+        }
+        else if (!ReferenceEquals(_editingUserTurn, turn))
+        {
+            _editingUserTurn.IsBeingEdited = false;
+        }
+        _editingUserTurn = turn;
+        turn.IsBeingEdited = true;
+        InputText = turn.PromptText;
+        OnPropertyChanged(nameof(IsEditingTurn));
+        OnPropertyChanged(nameof(EditingTurnPreview));
+        FocusComposerRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Exits edit-and-resend mode without modifying the timeline, restoring any prior composer draft.</summary>
+    [RelayCommand]
+    public void CancelEditTurn() => ClearEditingTurnState(restoreDraft: true);
+
+    private void ClearEditingTurnState(bool restoreDraft)
+    {
+        var previous = _editingUserTurn;
+        var savedDraft = _draftBeforeEdit;
+        _editingUserTurn = null;
+        _draftBeforeEdit = null;
+        if (previous is not null)
+        {
+            previous.IsBeingEdited = false;
+            OnPropertyChanged(nameof(IsEditingTurn));
+            OnPropertyChanged(nameof(EditingTurnPreview));
+        }
+        if (restoreDraft && previous is not null)
+        {
+            InputText = savedDraft ?? "";
+            FocusComposerRequested?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private async Task SendEditedTurnAsync(
+        UserTurnItem editTarget,
+        string text,
+        IReadOnlyList<AcpPromptAttachment> attachments,
+        CollabTurnRef? collabTurn,
+        bool collabExpectReply)
+    {
+        // Stop any in-flight turn from the discarded branch before rewinding timeline and backend session.
+        if (_isTurnActive || IsTurnActive)
+        {
+            await RequestCancelActiveTurnAsync(isManualStop: true);
+            if (_pumpTask is { } runningPump)
+            {
+                await runningPump;
+            }
+        }
+        if (_disposed) return;
+
+        // Discard queued follow-ups that belonged to the branch being replaced.
+        for (var i = QueuedPrompts.Count - 1; i >= 0; i--)
+        {
+            RemoveQueuedPrompt(QueuedPrompts[i]);
+        }
+        _urgentPrompt = null;
+        _manualStopRequested = false;
+
+        var editIndex = Timeline.IndexOf(editTarget);
+        if (editIndex < 0)
+        {
+            var fallbackPrompt = CreateQueuedPrompt(
+                text,
+                attachments,
+                collabTurn?.ThreadId,
+                collabTurn?.TaskId,
+                collabTurn?.DeliveryId,
+                collabExpectReply);
+            if (_session is null)
+            {
+                QueuedPrompts.Add(fallbackPrompt);
+                RefreshQueueState();
+                return;
+            }
+            await StartPumpAsync(fallbackPrompt);
+            return;
+        }
+
+        var priorCursorId = editTarget.BeforeTurnCursorId;
+        var priorContextPreamble = BuildEditedContextPreamble(Timeline, editIndex);
+        var hasPriorTurns = !string.IsNullOrEmpty(priorContextPreamble);
+
+        // Remove the edited original message and everything after it (its reply, tool calls, subsequent turns).
+        for (var i = Timeline.Count - 1; i >= editIndex; i--)
+        {
+            var removed = Timeline[i];
+            if (ReferenceEquals(_activeTurn, removed))
+            {
+                _activeTurn = null;
+                _uiActiveTurnEpoch = 0;
+            }
+            if (removed is AssistantTurnItem assistantTurn)
+            {
+                assistantTurn.Dispose();
+            }
+            Timeline.RemoveAt(i);
+        }
+
+        if (editIndex == 0)
+        {
+            _titledFromPrompt = false;
+        }
+
+        _initialPromptSent = true;
+        _desiredModelId = Composer.SelectedModelId ?? _desiredModelId;
+        _hasSyncedInitialPreferences = false;
+        ContextUsed = 0;
+        ContextSize = 0;
+        ContextCostAmount = null;
+        ContextCostCurrency = null;
+        IsPinnedToBottom = true;
+        OnPropertyChanged(nameof(ShowEmptyState));
+        OnPropertyChanged(nameof(HasTimeline));
+        OnPropertyChanged(nameof(ShowJumpToBottom));
+        OnPropertyChanged(nameof(HasContextUsage));
+        OnPropertyChanged(nameof(ContextUsageText));
+        OnPropertyChanged(nameof(ContextUsagePercent));
+        OnPropertyChanged(nameof(ContextUsageTooltip));
+        NotifyUsagePresentationProperties();
+
+        // Synchronize the backend ACP session so the agent never retains the discarded message or its reply:
+        // 1. If prior turns exist and the agent supports native cursor fork, fork at the exact pre-turn cursor.
+        // 2. Otherwise start a clean session (session/new); when prior turns exist, carry them in a hidden
+        //    <octopus-edited-context> preamble on the edited turn so the agent sees only the kept prefix + edit.
+        string? contextPreamble = null;
+        string? forkedSessionId = null;
+        if (hasPriorTurns
+            && !string.IsNullOrWhiteSpace(priorCursorId)
+            && _session is { Initialized.AgentCapabilities.SessionCapabilities.SupportsFork: true } currentSession)
+        {
+            try
+            {
+                var forked = await currentSession.ForkSessionAsync(WorkingDirectory, cursorId: priorCursorId);
+                if (!string.IsNullOrWhiteSpace(forked.SessionId))
+                {
+                    forkedSessionId = forked.SessionId;
+                }
+            }
+            catch
+            {
+                // Fall back to starting a clean session with preserved prior-turn context.
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(forkedSessionId))
+        {
+            PersistAcpSessionId(forkedSessionId);
+            _item.AcpSessionId = forkedSessionId;
+            _item.Launch?.SessionId = null;
+            _latestSessionCursorId = priorCursorId;
+        }
+        else
+        {
+            PersistAcpSessionId(null);
+            _item.AcpSessionId = null;
+            _item.Launch?.SessionId = null;
+            _latestSessionCursorId = null;
+            contextPreamble = hasPriorTurns ? priorContextPreamble : null;
+        }
+
+        await ConnectAsync();
+        if (_disposed) return;
+
+        var editedPrompt = CreateQueuedPrompt(
+            text,
+            attachments,
+            collabTurn?.ThreadId,
+            collabTurn?.TaskId,
+            collabTurn?.DeliveryId,
+            collabExpectReply,
+            contextPreamble: contextPreamble);
+
+        if (_session is null || State is AgentGuiState.Disconnected or AgentGuiState.Error)
+        {
+            QueuedPrompts.Add(editedPrompt);
+            RefreshQueueState();
+            return;
+        }
+
+        await StartPumpAsync(editedPrompt);
+    }
+
+    private const int MaxEditedContextChars = 24_000;
+
+    internal static string? BuildEditedContextPreamble(IReadOnlyList<AgentTimelineItem> timeline, int exclusiveEndIndex)
+    {
+        if (exclusiveEndIndex <= 0 || timeline.Count == 0) return null;
+        var limit = Math.Min(exclusiveEndIndex, timeline.Count);
+        var entries = new List<string>(limit);
+
+        for (var i = 0; i < limit; i++)
+        {
+            switch (timeline[i])
+            {
+                case UserTurnItem user when !user.IsCollabSignal && !string.IsNullOrWhiteSpace(user.PromptText):
+                    entries.Add($"[User]\n{user.PromptText.Trim()}");
+                    break;
+                case AssistantTurnItem assistant when !string.IsNullOrWhiteSpace(assistant.MarkdownText):
+                    entries.Add($"[Assistant]\n{assistant.MarkdownText.Trim()}");
+                    break;
+            }
+        }
+
+        if (entries.Count == 0) return null;
+
+        // Keep the most recent turns within MaxEditedContextChars so huge conversations stay bounded.
+        var kept = new List<string>(entries.Count);
+        var remaining = MaxEditedContextChars;
+        for (var i = entries.Count - 1; i >= 0; i--)
+        {
+            var entry = entries[i];
+            if (entry.Length > remaining)
+            {
+                if (kept.Count == 0 && remaining > 200)
+                {
+                    kept.Add("…\n" + entry[^(remaining - 2)..]);
+                }
+                break;
+            }
+            kept.Add(entry);
+            remaining -= entry.Length + 2;
+        }
+        kept.Reverse();
+
+        var sb = new StringBuilder();
+        sb.AppendLine(UserTurnItem.EditedContextOpen);
+        sb.AppendLine("The user edited a previous message and restarted from this point. Prior conversation before the edited message:");
+        sb.AppendLine();
+        sb.AppendJoin("\n\n", kept);
+        sb.AppendLine();
+        sb.Append(UserTurnItem.EditedContextClose);
+        return sb.ToString();
     }
 
     [RelayCommand]
@@ -3837,6 +4143,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private async Task UseQuickPromptAsync(string? prompt)
     {
         if (string.IsNullOrWhiteSpace(prompt)) return;
+        ClearEditingTurnState(restoreDraft: false);
         if (_draftCollabTurn is not null)
         {
             AbandonDraftCollabTurn("The edited collaboration prompt was replaced.");
@@ -5245,6 +5552,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 EnsureActiveTurn().SetCompactionNotice(comp.Update.Summary);
                 return true;
 
+            case AcpCursorUpdatedEvent cursor:
+                if (!string.IsNullOrWhiteSpace(cursor.Cursor.CursorId))
+                {
+                    _latestSessionCursorId = cursor.Cursor.CursorId;
+                }
+                return false;
+
             case AcpElicitationCompletedEvent done:
                 if (_urlElicitations.Remove(done.ElicitationId, out var activeUrlCard))
                 {
@@ -5377,7 +5691,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 // The text of a message can arrive in several chunks around its pictures; the rebuilt turn keeps the pictures.
                 var pictures = currentUser.Attachments;
-                currentUser = new UserTurnItem(userBuf.ToString(), null, ReusePrompt) { MessageId = currentUser.MessageId };
+                var beforeCursor = currentUser.BeforeTurnCursorId;
+                currentUser = new UserTurnItem(userBuf.ToString(), null, onEdit: BeginEditUserTurn)
+                {
+                    MessageId = currentUser.MessageId,
+                    BeforeTurnCursorId = beforeCursor,
+                };
                 foreach (var picture in pictures) currentUser.Attachments.Add(picture);
                 userBuf = null;
             }
@@ -5410,7 +5729,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     else
                     {
                         CommitUser();
-                        currentUser = new UserTurnItem(user.Text, null, ReusePrompt) { MessageId = user.MessageId };
+                        currentUser = new UserTurnItem(user.Text, null, onEdit: BeginEditUserTurn)
+                        {
+                            MessageId = user.MessageId,
+                            BeforeTurnCursorId = _latestSessionCursorId,
+                        };
                     }
                     break;
 
@@ -5423,7 +5746,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     {
                         CommitUser();
                     }
-                    currentUser ??= new UserTurnItem("", null, ReusePrompt) { MessageId = userImg.MessageId };
+                    currentUser ??= new UserTurnItem("", null, onEdit: BeginEditUserTurn)
+                    {
+                        MessageId = userImg.MessageId,
+                        BeforeTurnCursorId = _latestSessionCursorId,
+                    };
                     // Replayed pictures come from the agent: their path or URI is only a label, never opened (trustLocalFile stays false).
                     currentUser.Attachments.Add(AttachmentChipViewModel.ForSentMessage(new AcpPromptAttachment
                     {
@@ -5478,6 +5805,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
                 case AcpCompactionEvent comp:
                     EnsureReplayAssistant().SetCompactionNotice(comp.Update.Summary);
+                    break;
+
+                case AcpCursorUpdatedEvent cursor:
+                    if (!string.IsNullOrWhiteSpace(cursor.Cursor.CursorId))
+                    {
+                        _latestSessionCursorId = cursor.Cursor.CursorId;
+                    }
                     break;
             }
         }
@@ -7750,6 +8084,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (string.IsNullOrWhiteSpace(sessionId)) return;
         IsSessionHistoryOpen = false;
         if (IsTurnActive || _isTurnActive) await CancelTurnAsync();
+        ClearEditingTurnState(restoreDraft: false);
+        _latestSessionCursorId = null;
         ResetStatsForNewSession();
         PersistAcpSessionId(sessionId);
         _item.AcpSessionId = sessionId;
@@ -8403,6 +8739,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         UiContext.Run(() =>
         {
+            ClearEditingTurnState(restoreDraft: false);
             DisposeAndClearTimeline(backgroundSpillCleanup: false);
             QueuedPrompts.Clear();
             Attachments.Clear();

@@ -2393,6 +2393,32 @@
                         Classes="composerCard"
                         Padding="{DynamicResource OctopusAgentGuiComposerPadding}">
                     <StackPanel Spacing="6">
+                        <!-- Active edit-and-resend indicator: sending replaces the original message and everything after it (#215) -->
+                        <Border IsVisible="{Binding IsEditingTurn}"
+                                Padding="8,5,4,5" CornerRadius="6"
+                                Background="{arc:ArcDesignTokenResource AccentSubtle}"
+                                BorderBrush="{arc:ArcDesignTokenResource Accent}" BorderThickness="1">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                                <lucide:LucideIcon Grid.Column="0" Kind="Pencil" Size="12" VerticalAlignment="Center"
+                                                   Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                                <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                    <TextBlock Classes="hint" FontWeight="SemiBold"
+                                               Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                               Text="{l:AppLangResource AgentGuiEditingMessage}"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Classes="hint"
+                                               Text="{Binding EditingTurnPreview}"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <Button Grid.Column="2" Classes="row" Width="18" Height="18" VerticalAlignment="Center"
+                                        Command="{Binding CancelEditTurnCommand}"
+                                        AutomationProperties.Name="{l:AppLangResource AgentGuiCancelEditMessage}"
+                                        arc:Tooltip.Tip="{l:AppLangResource AgentGuiCancelEditMessage}">
+                                    <lucide:LucideIcon Kind="X" Size="10" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Button>
+                            </Grid>
+                        </Border>
+
                         <!-- Quoted text staged for the next prompt: one card per quote, above the input -->
                         <ItemsControl ItemsSource="{Binding Quotes}" IsVisible="{Binding HasQuotes}">
                             <ItemsControl.ItemsPanel>
