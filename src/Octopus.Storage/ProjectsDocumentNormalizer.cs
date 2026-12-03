@@ -15,6 +15,7 @@ internal static class ProjectsDocumentNormalizer
         {
             project.Items ??= [];
             project.Items.RemoveAll(i => i is null || !itemIds.Add(i.Id ?? ""));
+            ProjectItemOrder.NormalizeMetadata(project);
             if (project.ActiveItemId is not null && project.Items.All(i => i.Id != project.ActiveItemId))
                 project.ActiveItemId = null;
             project.Workspaces ??= [];

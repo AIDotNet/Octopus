@@ -361,6 +361,13 @@
     <unit id="Rename"><segment><source>Rename</source></segment></unit>
     <unit id="Restart"><segment><source>Restart</source></segment></unit>
     <unit id="MoveToRightGroup"><segment><source>Move to new group on the right</source></segment></unit>
+    <unit id="PinItem"><segment><source>Pin to top</source></segment></unit>
+    <unit id="UnpinItem"><segment><source>Unpin</source></segment></unit>
+    <unit id="MoveItemToTop"><segment><source>Move to top</source></segment></unit>
+    <unit id="MoveItemToBottom"><segment><source>Move to bottom</source></segment></unit>
+    <unit id="ResetAutoOrder"><segment><source>Reset to auto sort</source></segment></unit>
+    <unit id="DragToReorder"><segment><source>Drag to reorder</source></segment></unit>
+    <unit id="ItemPinnedTip"><segment><source>Pinned</source></segment></unit>
     <unit id="CloseItem"><segment><source>Close</source></segment></unit>
     <unit id="CloseRunningTitle"><segment><source>Close this tab?</source></segment></unit>
     <unit id="CloseRunningBody"><segment><source>A program is still running in it. Closing the tab ends it.</source></segment></unit>

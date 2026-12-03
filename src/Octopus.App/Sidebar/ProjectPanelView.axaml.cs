@@ -22,6 +22,18 @@ public partial class ProjectPanelView : UserControl
     private bool _isEditingName;
     private string? _editingProjectId;
 
+    // Application format (not in-process): required on macOS Avalonia so AppKit pasteboard receives a valid type.
+    private static readonly DataFormat<string> ItemFormat = DataFormat.CreateStringApplicationFormat("octopus.sidebar-item");
+    private const double DragThreshold = 6;
+
+    private PointerPressedEventArgs? _press;
+    private Point _pressPoint;
+    private string? _pressedItemId;
+    private ItemRowView? _pressedRowView;
+    private bool _dragging;
+    private ItemRowView? _markView;
+    private DropMark _mark;
+
     public ProjectPanelView()
     {
         InitializeComponent();
@@ -31,6 +43,15 @@ public partial class ProjectPanelView : UserControl
         NameInput.AddHandler(KeyDownEvent, OnNameInputKeyDown, RoutingStrategies.Tunnel);
         NameInput.PropertyChanged += OnNameInputPropertyChanged;
         NameInput.LostFocus += OnNameInputLostFocus;
+
+        // Top-level session rows are buttons that consume presses themselves: intercept in Tunnel phase for drag start.
+        AddHandler(PointerPressedEvent, OnItemPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerMovedEvent, OnItemPointerMoved, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerReleasedEvent, (_, _) => ClearPendingPress(), RoutingStrategies.Tunnel, handledEventsToo: true);
+        DragDrop.SetAllowDrop(this, true);
+        AddHandler(DragDrop.DragOverEvent, OnItemDragOver);
+        AddHandler(DragDrop.DragLeaveEvent, (_, _) => Mark(null, DropMark.None));
+        AddHandler(DragDrop.DropEvent, OnItemDrop);
     }
 
     /// <summary>True while the project name inline editor is open.</summary>
@@ -249,17 +270,6 @@ public partial class ProjectPanelView : UserControl
             return;
         }
         item.SetValue(CompactWiredProperty, true);
-        Control? currentHandle = null;
-        void Show()
-        {
-            if (currentHandle is { } h) h.Opacity = item.IsPointerOver || h.IsKeyboardFocusWithin ? 1 : 0;
-        }
-        void OnHandleFocus(object? s, RoutedEventArgs _) => Show();
-
-        item.PropertyChanged += (_, change) =>
-        {
-            if (change.Property == IsPointerOverProperty) Show();
-        };
         item.DetachedFromVisualTree += (_, _) =>
         {
             item.GetValue(RowBackgroundSubProperty)?.Dispose();
@@ -269,18 +279,11 @@ public partial class ProjectPanelView : UserControl
         {
             item.GetValue(RowBackgroundSubProperty)?.Dispose();
             item.SetValue(RowBackgroundSubProperty, null);
-            if (currentHandle is not null)
-            {
-                currentHandle.GotFocus -= OnHandleFocus;
-                currentHandle.LostFocus -= OnHandleFocus;
-                currentHandle = null;
-            }
             if (e.NameScope.Find<Border>("PART_Row") is not { } row
                 || e.NameScope.Find<Control>("PART_Handle") is not { } handle)
             {
                 return;
             }
-            currentHandle = handle;
             // The panel's own color: invisible at rest, and it covers the rows a lifted row passes over.
             if (item.IsAttachedToVisualTree())
             {
@@ -297,19 +300,15 @@ public partial class ProjectPanelView : UserControl
             var presenter = e.NameScope.Find<ContentPresenter>("PART_ContentPresenter");
             foreach (var part in (handle.Parent as Panel)?.Children ?? [])
             {
-                // What is left beside the grip and the content is the position number.
-                if (!ReferenceEquals(part, handle) && !ReferenceEquals(part, presenter))
+                // Hide Arc's own handle & position badge: ItemRowView renders the top-level grip on the main row itself
+                // so it never floats vertically beside expanded child agents.
+                if (!ReferenceEquals(part, presenter))
                 {
                     part.IsVisible = false;
                 }
             }
-            Grid.SetColumn(handle, 2);
-            handle.Width = 18;
-            handle.Height = 24;
-            handle.Margin = new Thickness(0, 0, 2, 0);
-            handle.GotFocus += OnHandleFocus;
-            handle.LostFocus += OnHandleFocus;
-            Show();
+            handle.IsVisible = false;
+            handle.IsHitTestVisible = false;
         };
     }
 
@@ -321,4 +320,200 @@ public partial class ProjectPanelView : UserControl
 
     private void OnItemsReordered(object? sender, ReorderableListReorderedEventArgs e) =>
         _model?.CommitMove(e.OldIndex, e.NewIndex);
+
+    private void ClearPendingPress()
+    {
+        _press = null;
+        _pressedItemId = null;
+        _pressedRowView = null;
+    }
+
+    private void OnItemPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        ClearPendingPress();
+        if (_dragging || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || e.Source is not Visual source)
+        {
+            return;
+        }
+        var rowView = FindTopLevelRowView(source);
+        if (rowView is not { DataContext: ItemRowViewModel { CanReorder: true } vm } || rowView.ShouldIgnoreDragStart(source))
+        {
+            return;
+        }
+        _press = e;
+        _pressPoint = e.GetPosition(this);
+        _pressedItemId = vm.Id;
+        _pressedRowView = rowView;
+    }
+
+    private async void OnItemPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_press is not { } press || _pressedItemId is not { } itemId || _dragging)
+        {
+            return;
+        }
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            ClearPendingPress();
+            return;
+        }
+        var delta = e.GetPosition(this) - _pressPoint;
+        if (Math.Abs(delta.X) < DragThreshold && Math.Abs(delta.Y) < DragThreshold)
+        {
+            return;
+        }
+        var rowView = _pressedRowView;
+        ClearPendingPress();
+        _dragging = true;
+        rowView?.SetDragging(true);
+        try
+        {
+            var data = new DataTransfer();
+            data.Add(DataTransferItem.Create(ItemFormat, itemId));
+            await DragDrop.DoDragDropAsync(press, data, DragDropEffects.Move);
+        }
+        finally
+        {
+            rowView?.SetDragging(false);
+            _dragging = false;
+            Mark(null, DropMark.None);
+        }
+    }
+
+    private void OnItemDragOver(object? sender, DragEventArgs e)
+    {
+        var plan = PlanOf(e);
+        e.DragEffects = plan is null ? DragDropEffects.None : DragDropEffects.Move;
+        Mark(plan?.View, plan?.Mark ?? DropMark.None);
+    }
+
+    private void OnItemDrop(object? sender, DragEventArgs e)
+    {
+        Mark(null, DropMark.None);
+        if (PlanOf(e) is not { } plan || _model is not { } model)
+        {
+            e.DragEffects = DragDropEffects.None;
+            return;
+        }
+        e.DragEffects = DragDropEffects.Move;
+        plan.Apply(model);
+    }
+
+    private ItemDropPlan? PlanOf(DragEventArgs e)
+    {
+        if (_model is null || e.DataTransfer.TryGetValue(ItemFormat) is not { } draggedId)
+        {
+            return null;
+        }
+        var draggedVm = _model.Items.FirstOrDefault(r => string.Equals(r.Id, draggedId, StringComparison.Ordinal));
+        if (draggedVm is not { CanReorder: true })
+        {
+            return null;
+        }
+
+        var source = e.Source as Visual;
+        var targetView = FindTopLevelRowView(source);
+        if (targetView is { DataContext: ItemRowViewModel targetVm })
+        {
+            if (string.Equals(targetVm.Id, draggedId, StringComparison.Ordinal))
+            {
+                return null;
+            }
+            if (!string.Equals(draggedVm.Item.WorkspaceId, targetVm.Item.WorkspaceId, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            if (draggedVm.IsPinned == targetVm.IsPinned)
+            {
+                var after = e.GetPosition(targetView).Y > targetView.Bounds.Height / 2.0;
+                return new ItemDropPlan(targetView, after ? DropMark.After : DropMark.Before,
+                    m => m.MoveItemRelative(draggedId, targetVm.Id, after));
+            }
+
+            // Clamp drags across the pinned/unpinned boundary so the visual DropMark always matches the landing spot.
+            var sameTierViews = GetVisibleTopLevelRowViews(draggedVm.Item.WorkspaceId, draggedVm.IsPinned);
+            if (!draggedVm.IsPinned && targetVm.IsPinned)
+            {
+                var firstUnpinned = sameTierViews.FirstOrDefault();
+                if (firstUnpinned?.DataContext is ItemRowViewModel firstVm && !string.Equals(firstVm.Id, draggedId, StringComparison.Ordinal))
+                {
+                    return new ItemDropPlan(firstUnpinned, DropMark.Before,
+                        m => m.MoveItemRelative(draggedId, firstVm.Id, after: false));
+                }
+                return null;
+            }
+            else
+            {
+                var lastPinned = sameTierViews.LastOrDefault();
+                if (lastPinned?.DataContext is ItemRowViewModel lastVm && !string.Equals(lastVm.Id, draggedId, StringComparison.Ordinal))
+                {
+                    return new ItemDropPlan(lastPinned, DropMark.After,
+                        m => m.MoveItemRelative(draggedId, lastVm.Id, after: true));
+                }
+                return null;
+            }
+        }
+
+        // Dropping on empty space below items in the same list/workspace places the item at the end of its tier.
+        if (source?.FindAncestorOfType<WorkspaceGroupView>(includeSelf: true)?.DataContext is WorkspaceGroupViewModel wsGroup)
+        {
+            var expectedWsId = wsGroup.IsDefault ? null : wsGroup.WorkspaceId;
+            if (!string.Equals(draggedVm.Item.WorkspaceId, expectedWsId, StringComparison.Ordinal))
+            {
+                return null;
+            }
+        }
+
+        var tierViews = GetVisibleTopLevelRowViews(draggedVm.Item.WorkspaceId, draggedVm.IsPinned);
+        var tail = tierViews.LastOrDefault();
+        if (tail?.DataContext is ItemRowViewModel tailVm && !string.Equals(tailVm.Id, draggedId, StringComparison.Ordinal))
+        {
+            return new ItemDropPlan(tail, DropMark.After, m => m.MoveItemRelative(draggedId, tailVm.Id, after: true));
+        }
+        return null;
+    }
+
+    private ItemRowView? FindTopLevelRowView(Visual? source)
+    {
+        ItemRowView? topLevel = null;
+        for (var v = source; v is not null && !ReferenceEquals(v, this); v = v.GetVisualParent())
+        {
+            if (v is ItemRowView { DataContext: ItemRowViewModel { IsTopLevel: true } } row)
+            {
+                topLevel = row;
+            }
+        }
+        return topLevel;
+    }
+
+    private List<ItemRowView> GetVisibleTopLevelRowViews(string? workspaceId, bool isPinned)
+    {
+        var result = new List<ItemRowView>();
+        foreach (var row in this.GetVisualDescendants().OfType<ItemRowView>())
+        {
+            if (row.IsEffectivelyVisible
+                && row.DataContext is ItemRowViewModel { IsTopLevel: true } vm
+                && string.Equals(vm.Item.WorkspaceId, workspaceId, StringComparison.Ordinal)
+                && vm.IsPinned == isPinned)
+            {
+                result.Add(row);
+            }
+        }
+        return result;
+    }
+
+    private void Mark(ItemRowView? view, DropMark mark)
+    {
+        if (ReferenceEquals(view, _markView) && mark == _mark)
+        {
+            return;
+        }
+        _markView?.ShowDropMark(DropMark.None);
+        _markView = view;
+        _mark = mark;
+        _markView?.ShowDropMark(mark);
+    }
+
+    private sealed record ItemDropPlan(ItemRowView? View, DropMark Mark, Action<ProjectPanelViewModel> Apply);
 }

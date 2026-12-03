@@ -610,7 +610,10 @@ public sealed class RemoteProjects : IDisposable
                 rp.Image,
                 cachedLocalImage,
                 rp.GroupId,
-                MapWorkspaces(rp.Workspaces)));
+                MapWorkspaces(rp.Workspaces),
+                ParseSortMode(rp.ItemSortMode),
+                rp.PinnedItemIds,
+                rp.ManualItemOrder));
         }
 
         var syncResult = new RemoteHostSyncResult(0, 0, 0, new Dictionary<string, Project>(StringComparer.Ordinal));
@@ -906,7 +909,15 @@ public sealed class RemoteProjects : IDisposable
             }
             Apply(message);
         }
+        _projects.ReconcileRemoteItemOrder(project, items.Select(i => i.Id).ToList());
     }
+
+    private static ProjectItemSortMode? ParseSortMode(string? value) => value switch
+    {
+        "manual" => ProjectItemSortMode.Manual,
+        "auto" => ProjectItemSortMode.Auto,
+        _ => null,
+    };
 
     // One item as the host has it now: its name, and what it is doing.
     private void Apply(ItemMessage message)
@@ -920,6 +931,7 @@ public sealed class RemoteProjects : IDisposable
             item.CollabOriginSession = message.OriginSession;
         }
         if (ParseSurface(message.Surface) is { } surface) item.Surface = surface;
+        if (message.LastActivityAt is { } lastActivity) item.LastActivityAt = lastActivity;
         if (item.Title != message.Title && string.IsNullOrEmpty(item.CustomTitle)) _projects.SetItemTitle(item.Id, message.Title);
         _activity.ReportRemote(item.Id, message.Activity switch
         {

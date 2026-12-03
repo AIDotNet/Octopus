@@ -605,7 +605,9 @@ public sealed partial class CodexSidebarViewModel : ObservableObject, IDisposabl
                 || project.Path.Contains(query, StringComparison.OrdinalIgnoreCase);
 
             var sessions = new List<CodexSessionItemViewModel>();
-            foreach (var item in project.Items)
+            var orderedItems = ProjectItemOrder.OrderSessionItems(project)
+                .Concat(project.Items.Where(i => !ProjectItemOrder.IsSession(i)));
+            foreach (var item in orderedItems)
             {
                 if (!matchedProject && !item.DisplayTitle.Contains(query, StringComparison.OrdinalIgnoreCase))
                 {

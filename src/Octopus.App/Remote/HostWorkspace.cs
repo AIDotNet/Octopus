@@ -248,7 +248,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     public Task<IReadOnlyList<ItemMessage>> ListItemsAsync(string projectId) => OnUi<IReadOnlyList<ItemMessage>>(() =>
     {
         var project = FindProject(projectId);
-        return [.. project.Items.Where(IsSession).Select(item => ToMessage(project, item))];
+        return [.. ProjectItemOrder.OrderSessionItems(project).Select(item => ToMessage(project, item))];
     });
 
     public async Task<ItemMessage> CreateItemAsync(CreateItemMessage request)
@@ -2338,6 +2338,9 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             Workspaces = project.Workspaces.Count > 0 ? [.. project.Workspaces.Where(w => !w.IsOnOtherDevice()).Select(ToWorkspaceMessage)] : null,
             OriginUrl = isGit ? Octopus.Git.RepoIdentity.ReadOriginUrl(project.Path) : null,
             RepoKey = isGit ? Octopus.Git.RepoIdentity.KeyOf(project.Path) : null,
+            ItemSortMode = project.ItemSortMode == ProjectItemSortMode.Manual ? "manual" : "auto",
+            PinnedItemIds = project.PinnedItemIds.Count > 0 ? [.. project.PinnedItemIds] : null,
+            ManualItemOrder = project.ItemSortMode == ProjectItemSortMode.Manual && project.ManualItemOrder.Count > 0 ? [.. project.ManualItemOrder] : null,
         };
     }
 
@@ -2436,6 +2439,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         ParentItemId = item.ParentItemId is { } parent && project.Items.Any(i => i.Id == parent) ? parent : null,
         OriginDevice = item.CollabOriginDevice,
         OriginSession = item.CollabOriginSession,
+        IsPinned = ProjectItemOrder.IsPinned(project, item.Id),
+        LastActivityAt = item.LastActivityAt,
     };
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
