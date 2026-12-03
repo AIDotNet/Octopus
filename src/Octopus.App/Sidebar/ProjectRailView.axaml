@@ -286,7 +286,8 @@
                             <Button x:Name="OverflowHandleButton"
                                     Classes="rail-overflow-handle"
                                     Command="{Binding ToggleOverflowCommand}"
-                                    AutomationProperties.Name="{Binding OverflowTooltip}">
+                                    AutomationProperties.Name="{Binding OverflowTooltip}"
+                                    arc:Tooltip.Tip="{Binding OverflowTooltip}">
                                 <lucide:LucideIcon Kind="Ellipsis" Size="16" />
                             </Button>
                             <!-- Attention dot when a hidden project waits on input or updates are available -->

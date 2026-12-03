@@ -699,21 +699,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public partial CollabThreadPanelViewModel? ActiveCollabThread { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasComposerFooterTelemetry))]
-    public partial string ComposerFooterTelemetryText { get; private set; } = "";
-
-    [ObservableProperty]
-    public partial bool IsComposerFooterStreaming { get; private set; }
-
-    [ObservableProperty]
-    public partial string ComposerFooterTelemetryTooltip { get; private set; } = "";
-
-    public bool HasComposerFooterTelemetry => !string.IsNullOrWhiteSpace(ComposerFooterTelemetryText);
-    public string ComposerFooterShortcutHint => OperatingSystem.IsMacOS()
-        ? AppLangResources.Get(AppLangResourceKind.AgentGuiComposerFooterShortcutsMac)
-        : AppLangResources.Get(AppLangResourceKind.AgentGuiComposerFooterShortcutsOther);
-
-    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RouteModeLabel))]
     public partial bool IsDirectRelayMode { get; set; }
 
@@ -5975,51 +5960,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (!string.Equals(prev.ActivityTrayTitle, next.ActivityTrayTitle, StringComparison.Ordinal)) OnPropertyChanged(nameof(ActivityTrayTitle));
         if (!string.Equals(prev.ActivityTraySummary, next.ActivityTraySummary, StringComparison.Ordinal)) OnPropertyChanged(nameof(ActivityTraySummary));
         if (!string.Equals(prev.WorkflowTasksSummaryText, next.WorkflowTasksSummaryText, StringComparison.Ordinal)) OnPropertyChanged(nameof(WorkflowTasksSummaryText));
-    }
-
-    private void OnSessionTelemetryChanged(object? sender, SessionTelemetrySnapshot? snapshot)
-    {
-        if (_disposed) return;
-        // Telemetry fires at 4 Hz for whichever tab is streaming; ignore snapshots belonging to other tabs.
-        if (snapshot is not null && !string.Equals(snapshot.ItemId, _item.Id, StringComparison.Ordinal)) return;
-        SetUi(RefreshComposerFooterTelemetry);
-    }
-
-    private void RefreshComposerFooterTelemetry()
-    {
-        if (_disposed || _telemetry is null) return;
-        var snap = _telemetry.Get(_item.Id);
-        if (snap is null)
-        {
-            ComposerFooterTelemetryText = "";
-            IsComposerFooterStreaming = false;
-            ComposerFooterTelemetryTooltip = "";
-            return;
-        }
-
-        var parts = new List<string>(2);
-        if (double.IsFinite(snap.CurrentTps) && snap.CurrentTps > 0)
-        {
-            var num = snap.CurrentTps >= 100
-                ? snap.CurrentTps.ToString("0", System.Globalization.CultureInfo.InvariantCulture)
-                : snap.CurrentTps.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
-            parts.Add($"{(snap.IsTpsEstimated ? "~" : "")}{num} tok/s");
-        }
-        else if (snap.IsStreaming)
-        {
-            parts.Add(AppLangResources.Get(AppLangResourceKind.AgentGuiComposerFooterStreaming));
-        }
-
-        if (snap.CacheHitRate is { } cacheRate && double.IsFinite(cacheRate))
-        {
-            var pct = $"{Math.Round(cacheRate * 100.0):0}%";
-            parts.Add(AppLangResources.Format(AppLangResourceKind.AgentGuiComposerFooterCache, pct));
-        }
-
-        var text = parts.Count > 0 ? string.Join(" · ", parts) : "";
-        ComposerFooterTelemetryText = text;
-        IsComposerFooterStreaming = snap.IsStreaming;
-        ComposerFooterTelemetryTooltip = text;
     }
 
     private void OpenImpactedFile(string fullPath)

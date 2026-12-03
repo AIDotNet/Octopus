@@ -47,9 +47,9 @@
                     <Border IsVisible="{Binding HasPeerThreads}" VerticalAlignment="Center"
                             Background="{arc:ArcDesignTokenResource AccentSubtle}"
                             CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
-                            Padding="4,0">
-                        <TextBlock Text="⇄" FontSize="10" FontWeight="SemiBold"
-                                   Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
+                            Padding="4,1">
+                        <lucide:LucideIcon Kind="ArrowLeftRight" Size="10"
+                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
                     </Border>
                     <!-- Isolation micro-badge on spawned child rows (wt = worktree, ro = read-only). -->
                     <Border IsVisible="{Binding HasIsolationBadge}" VerticalAlignment="Center"

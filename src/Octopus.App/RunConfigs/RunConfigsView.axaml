@@ -58,18 +58,20 @@
                 Background="{arc:ArcDesignTokenResource SurfaceMuted}"
                 BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
             <StackPanel Spacing="6">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <lucide:LucideIcon Kind="GitBranch" Size="12" VerticalAlignment="Center"
-                                       IsVisible="{Binding IsActiveWorktree}"
-                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
-                    <lucide:LucideIcon Kind="Folder" Size="12" VerticalAlignment="Center"
-                                       IsVisible="{Binding !IsActiveWorktree}"
-                                       Foreground="{arc:ArcDesignTokenResource TextMuted}" />
-                    <TextBlock Classes="caption" FontWeight="SemiBold"
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                    <Panel Grid.Column="0" VerticalAlignment="Center">
+                        <lucide:LucideIcon Kind="GitBranch" Size="12" VerticalAlignment="Center"
+                                           IsVisible="{Binding IsActiveWorktree}"
+                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                        <lucide:LucideIcon Kind="Folder" Size="12" VerticalAlignment="Center"
+                                           IsVisible="{Binding !IsActiveWorktree}"
+                                           Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                    </Panel>
+                    <TextBlock Grid.Column="1" Classes="caption" FontWeight="SemiBold"
                                Foreground="{arc:ArcDesignTokenResource Foreground}"
                                Text="{Binding TargetWorkspaceTitle}"
                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                </StackPanel>
+                </Grid>
                 <TextBlock FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
                            FontSize="{arc:ArcDesignTokenResource TypeXS}"
                            Foreground="{arc:ArcDesignTokenResource TextMuted}"
@@ -143,17 +145,17 @@
                             <DataTemplate x:DataType="vm:RunConfigRowViewModel">
                                 <Border Classes="rc-card">
                                     <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="3">
-                                        <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                            <TextBlock FontSize="{arc:ArcDesignTokenResource TypeSM}" FontWeight="SemiBold"
+                                        <Grid Grid.Row="0" Grid.Column="0" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                            <TextBlock Grid.Column="0" FontSize="{arc:ArcDesignTokenResource TypeSM}" FontWeight="SemiBold"
                                                        Foreground="{arc:ArcDesignTokenResource Foreground}"
                                                        Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                                            <Border IsVisible="{Binding HasEnvBadge}" Padding="5,1"
+                                            <Border Grid.Column="1" IsVisible="{Binding HasEnvBadge}" Padding="5,1"
                                                     CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
                                                     Background="{arc:ArcDesignTokenResource Surface}">
                                                 <TextBlock FontSize="10" Foreground="{arc:ArcDesignTokenResource TextSecondary}"
                                                            Text="{Binding EnvBadgeText}" />
                                             </Border>
-                                            <Border IsVisible="{Binding HasSecretBadge}" Padding="5,1"
+                                            <Border Grid.Column="2" IsVisible="{Binding HasSecretBadge}" Padding="5,1"
                                                     CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
                                                     Background="{arc:ArcDesignTokenResource AccentSubtle}">
                                                 <StackPanel Orientation="Horizontal" Spacing="3">
@@ -163,7 +165,7 @@
                                                                Text="{Binding SecretBadgeText}" />
                                                 </StackPanel>
                                             </Border>
-                                        </StackPanel>
+                                        </Grid>
 
                                         <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
                                             <arc:Button Classes="icon" Variant="Primary" Size="Small" Width="26" Height="26"
@@ -193,7 +195,7 @@
                                                    Text="{Binding Command}" TextTrimming="CharacterEllipsis"
                                                    arc:Tooltip.Tip="{Binding Command}" />
 
-                                        <StackPanel Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="4">
+                                        <Panel Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2">
                                             <TextBlock FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
                                                        FontSize="10.5"
                                                        IsVisible="{Binding !HasCwdError}"
@@ -206,7 +208,7 @@
                                                        Foreground="{arc:ArcDesignTokenResource Danger}"
                                                        Text="{Binding EffectiveCwdLabel}"
                                                        TextWrapping="Wrap" />
-                                        </StackPanel>
+                                        </Panel>
                                     </Grid>
                                 </Border>
                             </DataTemplate>
@@ -290,6 +292,7 @@
                                                  Placeholder="{Binding ValuePlaceholder}" />
                                         <arc:Button Grid.Column="2" Classes="icon" Variant="Ghost" Size="Small" Width="26" Height="26"
                                                     Command="{Binding ToggleSecretCommand}"
+                                                    AutomationProperties.Name="{Binding SecretTip}"
                                                     arc:Tooltip.Tip="{Binding SecretTip}">
                                             <Panel>
                                                 <lucide:LucideIcon Kind="Lock" Size="12" IsVisible="{Binding IsSecret}"
@@ -300,6 +303,7 @@
                                         </arc:Button>
                                         <arc:Button Grid.Column="3" Classes="icon" Variant="Ghost" Size="Small" Width="26" Height="26"
                                                     Command="{Binding RemoveCommand}"
+                                                    AutomationProperties.Name="{Binding RemoveTip}"
                                                     arc:Tooltip.Tip="{Binding RemoveTip}">
                                             <lucide:LucideIcon Kind="X" Size="12" />
                                         </arc:Button>

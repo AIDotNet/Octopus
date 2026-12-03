@@ -132,7 +132,7 @@
                         Classes="searchable-select-trigger"
                         Classes.open="{Binding IsOpen}"
                         AutomationProperties.Name="{Binding TriggerAutomationName}"
-                        ToolTip.Tip="{Binding TriggerTooltip}">
+                        arc:Tooltip.Tip="{Binding TriggerTooltip}">
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
                         <common:ModelIconView Grid.Column="0"
                                               IconKey="{Binding SelectedIconKey}"
@@ -257,7 +257,7 @@
                                                 Padding="8,5"
                                                 Command="{Binding PickCommand}"
                                                 AutomationProperties.Name="{Binding Label}"
-                                                ToolTip.Tip="{Binding TooltipText}">
+                                                arc:Tooltip.Tip="{Binding TooltipText}">
                                             <Grid ColumnDefinitions="Auto,*,Auto,Auto,16" ColumnSpacing="7">
                                                 <common:ModelIconView Grid.Column="0"
                                                                       IconKey="{Binding IconKey}"

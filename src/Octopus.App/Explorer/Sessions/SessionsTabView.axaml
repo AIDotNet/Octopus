@@ -296,8 +296,8 @@
                                                                 <lucide:LucideIcon Kind="Download" Size="12" />
                                                             </arc:Button>
                                                         </StackPanel>
-                                                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="5" Margin="0,2,0,0">
-                                                            <Border Classes="ses-ws-wt" IsVisible="{Binding ShowWorkspaceBadge}">
+                                                        <Grid Grid.Row="1" ColumnDefinitions="Auto,*" ColumnSpacing="5" Margin="0,2,0,0">
+                                                            <Border Grid.Column="0" Classes="ses-ws-wt" IsVisible="{Binding ShowWorkspaceBadge}">
                                                                 <Panel>
                                                                     <StackPanel Orientation="Horizontal" Spacing="3" IsVisible="{Binding IsWorktree}">
                                                                         <lucide:LucideIcon Kind="GitBranch" Size="10" VerticalAlignment="Center"
@@ -313,8 +313,8 @@
                                                                                Text="{Binding WorkspaceLabel}" />
                                                                 </Panel>
                                                             </Border>
-                                                            <TextBlock Classes="ex-hint" VerticalAlignment="Center" Text="{Binding MetaText}" TextTrimming="CharacterEllipsis" />
-                                                        </StackPanel>
+                                                            <TextBlock Grid.Column="1" Classes="ex-hint" VerticalAlignment="Center" Text="{Binding MetaText}" TextTrimming="CharacterEllipsis" />
+                                                        </Grid>
                                                         <TextBlock Grid.Row="2"
                                                                    Classes="ex-hint mono"
                                                                    IsVisible="{Binding HasStatsSummary}"

@@ -204,18 +204,20 @@
                                         <Button Classes="settings-search-result"
                                                 Command="{Binding SelectCommand}">
                                             <StackPanel Spacing="3">
-                                                <StackPanel Orientation="Horizontal" Spacing="5">
-                                                    <lucide:LucideIcon Kind="{Binding SectionIcon}"
+                                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5">
+                                                    <lucide:LucideIcon Grid.Column="0"
+                                                                       Kind="{Binding SectionIcon}"
                                                                        Size="12"
                                                                        Foreground="{arc:ArcDesignTokenResource AccentStrong}"
                                                                        VerticalAlignment="Center" />
-                                                    <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                    <TextBlock Grid.Column="1"
+                                                               FontSize="{arc:ArcDesignTokenResource TypeXS}"
                                                                FontWeight="Medium"
                                                                Foreground="{arc:ArcDesignTokenResource AccentStrong}"
                                                                Text="{Binding SectionTitle}"
                                                                TextTrimming="CharacterEllipsis"
                                                                VerticalAlignment="Center" />
-                                                </StackPanel>
+                                                </Grid>
                                                 <TextBlock Classes="name"
                                                            Text="{Binding Title}"
                                                            TextWrapping="Wrap" />

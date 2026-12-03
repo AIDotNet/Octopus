@@ -438,4 +438,17 @@
     <Style Selector="arc|ArcGlyph.disclosure-chevron.expanded">
         <Setter Property="RenderTransform" Value="rotate(180deg)" />
     </Style>
+    <!-- Bottom-docked tray chevron (ChevronDown: 180deg/up collapsed -> 0deg/down expanded). -->
+    <Style Selector="arc|ArcGlyph.disclosure-chevron-up">
+        <Setter Property="RenderTransform" Value="rotate(180deg)" />
+        <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+        <Setter Property="Transitions">
+            <Transitions>
+                <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.16" Easing="CubicEaseOut" />
+            </Transitions>
+        </Setter>
+    </Style>
+    <Style Selector="arc|ArcGlyph.disclosure-chevron-up.expanded">
+        <Setter Property="RenderTransform" Value="rotate(0deg)" />
+    </Style>
 </Styles>

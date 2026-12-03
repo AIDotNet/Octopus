@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:l="using:Octopus.App.Localization"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:s="using:Octopus.App.Plugins.Settings"
              xmlns:m="using:Octopus.App.Plugins.Marketplace"
@@ -126,7 +127,9 @@
                                Title="{Binding Plugins.Message}"
                                IsVisible="{Binding Plugins.HasMessage}">
                         <arc:Button Variant="Ghost" Size="Small" HorizontalAlignment="Right"
-                                    Command="{Binding Plugins.DismissMessageCommand}">
+                                    Command="{Binding Plugins.DismissMessageCommand}"
+                                    AutomationProperties.Name="{l:AppLangResource CommonDismiss}"
+                                    arc:Tooltip.Tip="{l:AppLangResource CommonDismiss}">
                             <lucide:LucideIcon Kind="X" Size="14" />
                         </arc:Button>
                     </arc:Alert>
@@ -449,12 +452,12 @@
                                                     </Panel>
                                                 </Border>
                                                 <StackPanel Grid.Column="1" Spacing="2">
-                                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                                        <TextBlock FontSize="13" FontWeight="SemiBold"
+                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" HorizontalAlignment="Left">
+                                                        <TextBlock Grid.Column="0" FontSize="13" FontWeight="SemiBold"
                                                                    Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                                                        <TextBlock FontSize="11" Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                        <TextBlock Grid.Column="1" FontSize="11" Foreground="{arc:ArcDesignTokenResource TextMuted}"
                                                                    Text="{Binding VersionLabel}" VerticalAlignment="Center" />
-                                                    </StackPanel>
+                                                    </Grid>
                                                     <TextBlock Classes="hint" Text="{Binding Description}"
                                                                TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
                                                     <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">

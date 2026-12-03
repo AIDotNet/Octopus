@@ -73,9 +73,9 @@
                                         <TextBlock FontWeight="SemiBold" FontSize="11" Text="{Binding Header}" VerticalAlignment="Center" />
                                         <TextBlock Grid.Column="1" FontSize="11" Foreground="{arc:ArcDesignTokenResource TextSecondary}"
                                                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
-                                            <Run Text="Ours: " />
+                                            <Run Text="{l:AppLangResource GitConflictOursPrefix}" />
                                             <Run Text="{Binding OursPreview}" />
-                                            <Run Text="  |  Theirs: " />
+                                            <Run Text="{l:AppLangResource GitConflictTheirsPrefix}" />
                                             <Run Text="{Binding TheirsPreview}" />
                                         </TextBlock>
                                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
@@ -163,9 +163,13 @@
                                             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
                                                 <TextBlock FontSize="11" FontWeight="SemiBold" Text="{Binding Author}" />
                                                 <arc:Badge Grid.Column="1" Size="Small" Tone="Info" Content="{Binding Location}" />
-                                                <arc:Button Grid.Column="2" Size="Small" Variant="Ghost" IsVisible="{Binding IsPending}"
+                                                <arc:Button Grid.Column="2" Classes="icon" Size="Small" Variant="Ghost" IsVisible="{Binding IsPending}"
                                                             Command="{Binding $parent[UserControl].((vm:DiffTabViewModel)DataContext).RemovePendingReviewCommentCommand}"
-                                                            CommandParameter="{Binding}" Content="✕" />
+                                                            CommandParameter="{Binding}"
+                                                            AutomationProperties.Name="{l:AppLangResource AccountRemove}"
+                                                            arc:Tooltip.Tip="{l:AppLangResource AccountRemove}">
+                                                    <lucide:LucideIcon Kind="X" Size="12" />
+                                                </arc:Button>
                                             </Grid>
                                             <TextBlock FontSize="12" TextWrapping="Wrap" Text="{Binding Body}" />
                                         </StackPanel>

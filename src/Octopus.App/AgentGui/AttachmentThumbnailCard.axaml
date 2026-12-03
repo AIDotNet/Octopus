@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:l="using:Octopus.App.Localization"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:gui="using:Octopus.App.AgentGui"
              x:Class="Octopus.App.AgentGui.AttachmentThumbnailCard"
@@ -35,7 +36,9 @@
                     Background="#99000000"
                     CornerRadius="8"
                     IsVisible="{Binding CanRemove}"
-                    Command="{Binding RemoveChipCommand}">
+                    Command="{Binding RemoveChipCommand}"
+                    AutomationProperties.Name="{l:AppLangResource AccountRemove}"
+                    arc:Tooltip.Tip="{l:AppLangResource AccountRemove}">
                 <lucide:LucideIcon Kind="X" Size="10" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Button>
         </Panel>

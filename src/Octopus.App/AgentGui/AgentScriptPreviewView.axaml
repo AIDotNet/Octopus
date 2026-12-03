@@ -41,7 +41,9 @@
                                                    FontWeight="SemiBold" FontSize="12.5" MaxLines="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                         <TextBlock Grid.Column="2" Classes="hint" Text="{Binding LineCountText}" VerticalAlignment="Center" />
                                         <arc:CopyButton Grid.Column="3" IsIconOnly="True" Value="{Binding FullScript}" />
-                                        <arc:Button Grid.Column="4" Classes="icon" Variant="Ghost" Command="{Binding CloseCommand}">
+                                        <arc:Button Grid.Column="4" Classes="icon" Variant="Ghost" Command="{Binding CloseCommand}"
+                                                    AutomationProperties.Name="{l:AppLangResource CloseItem}"
+                                                    arc:Tooltip.Tip="{l:AppLangResource CloseItem}">
                                             <lucide:LucideIcon Kind="X" Size="13" />
                                         </arc:Button>
                                     </Grid>

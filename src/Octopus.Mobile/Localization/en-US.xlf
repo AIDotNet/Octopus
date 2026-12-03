@@ -910,5 +910,6 @@
     <unit id="ConversationPlusMenu"><segment><source>More</source></segment></unit>
     <unit id="ConversationExpandComposer"><segment><source>Expand input</source></segment></unit>
     <unit id="ConversationCollapseComposer"><segment><source>Collapse input</source></segment></unit>
+    <unit id="ToggleExpand"><segment><source>Expand or collapse</source></segment></unit>
   </file>
 </xliff>

@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:l="using:Octopus.App.Localization"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:mcp="using:Octopus.Core.Mcp"
              xmlns:vm="using:Octopus.App.Settings.Mcp"
@@ -159,8 +160,11 @@
                                         <arc:Button Size="Small" Variant="Secondary" Content="{Binding TestButtonLabel}" Command="{Binding TestCommand}" />
                                         <arc:Button Size="Small" Variant="Ghost" Content="{Binding EditButtonLabel}" Command="{Binding EditCommand}" />
                                         <arc:Button Size="Small" Variant="Ghost" Content="{Binding DeleteButtonLabel}" Command="{Binding DeleteCommand}" />
-                                        <arc:Button Classes="icon" Variant="Ghost" Command="{Binding ToggleExpandCommand}">
-                                            <lucide:LucideIcon Kind="ChevronDown" Size="14" />
+                                        <arc:Button Classes="icon" Variant="Ghost" Command="{Binding ToggleExpandCommand}"
+                                                    AutomationProperties.Name="{l:AppLangResource SettingsToggleDetails}"
+                                                    arc:Tooltip.Tip="{l:AppLangResource SettingsToggleDetails}">
+                                            <lucide:LucideIcon Classes="disclosure-chevron" Classes.expanded="{Binding IsExpanded}"
+                                                               Kind="ChevronDown" Size="14" />
                                         </arc:Button>
                                         <arc:Switch IsChecked="{Binding Enabled, Mode=TwoWay}" />
                                     </StackPanel>
@@ -190,11 +194,11 @@
                                                 <arc:Button Grid.Column="1" Size="Small" Variant="Primary"
                                                             Content="{Binding RunToolLabel}" Command="{Binding CallSelectedToolCommand}" />
                                             </Grid>
-                                            <arc:Textarea Label="Arguments (JSON)" Text="{Binding ToolArgsJson, Mode=TwoWay}" MinHeight="52" />
+                                            <arc:Textarea Label="{l:AppLangResource McpArgumentsJsonLabel}" Text="{Binding ToolArgsJson, Mode=TwoWay}" MinHeight="52" />
                                             <StackPanel Spacing="4" IsVisible="{Binding HasDebugOutput}">
-                                                <TextBlock Classes="group" Text="Request" />
+                                                <TextBlock Classes="group" Text="{l:AppLangResource McpDebugRequest}" />
                                                 <SelectableTextBlock Classes="mono" Text="{Binding DebugRequestJson}" TextWrapping="Wrap" />
-                                                <TextBlock Classes="group" Text="Response" />
+                                                <TextBlock Classes="group" Text="{l:AppLangResource McpDebugResponse}" />
                                                 <SelectableTextBlock Classes="mono" Text="{Binding DebugResponseJson}" TextWrapping="Wrap" />
                                             </StackPanel>
                                         </StackPanel>

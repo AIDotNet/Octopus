@@ -38,7 +38,8 @@
                     <arc:Button x:Name="CloseDialogButton" Grid.Column="2" Classes="icon" Variant="Ghost" Size="Small"
                                 VerticalAlignment="Top" Margin="0,-4,-4,0"
                                 Command="{Binding CloseSignInDialogCommand}"
-                                AutomationProperties.Name="{l:AppLangResource UpdateClose}">
+                                AutomationProperties.Name="{l:AppLangResource UpdateClose}"
+                                arc:Tooltip.Tip="{l:AppLangResource UpdateClose}">
                         <lucide:LucideIcon Kind="X" Size="14" />
                     </arc:Button>
                 </Grid>

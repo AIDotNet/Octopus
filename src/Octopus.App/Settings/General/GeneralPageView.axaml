@@ -69,7 +69,8 @@
                                 Variant="Ghost"
                                 Command="{Binding RefreshCacheUsageCommand}"
                                 IsEnabled="{Binding !IsLoadingCacheUsage}"
-                                AutomationProperties.Name="{l:AppLangResource SettingsCacheRefresh}">
+                                AutomationProperties.Name="{l:AppLangResource SettingsCacheRefresh}"
+                                arc:Tooltip.Tip="{l:AppLangResource SettingsCacheRefresh}">
                         <lucide:LucideIcon Kind="RefreshCw" Size="14" />
                     </arc:Button>
                     <arc:Button x:Name="ClearCacheButton"
@@ -92,9 +93,9 @@
             </arc:SettingsRow>
         </arc:SettingsGroup>
 
-        <arc:SettingsGroup Appearance="Plain" Header="Backup &amp; Restore">
-            <arc:SettingsRow Header="Configuration backup"
-                             settings:SettingHelp.Tip="Exports projects, agents, providers, bots, sandboxes, plugins, and preferences without API keys, tokens, private keys, or session histories.">
+        <arc:SettingsGroup Appearance="Plain" Header="{l:AppLangResource SettingsBackupGroupHeader}">
+            <arc:SettingsRow Header="{l:AppLangResource SettingsBackupRowHeader}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsBackupRowTip}">
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <arc:Button x:Name="ExportBackupButton"
                                 Size="Small"
@@ -103,7 +104,7 @@
                                 Command="{Binding ExportBackupCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <lucide:LucideIcon Kind="Download" Size="14" />
-                            <TextBlock Text="Export Backup" VerticalAlignment="Center" />
+                            <TextBlock Text="{l:AppLangResource SettingsBackupExport}" VerticalAlignment="Center" />
                         </StackPanel>
                     </arc:Button>
                     <arc:Button x:Name="ImportBackupButton"
@@ -113,7 +114,7 @@
                                 Command="{Binding SelectBackupForImportCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <lucide:LucideIcon Kind="Upload" Size="14" />
-                            <TextBlock Text="Import Backup" VerticalAlignment="Center" />
+                            <TextBlock Text="{l:AppLangResource SettingsBackupImport}" VerticalAlignment="Center" />
                         </StackPanel>
                     </arc:Button>
                 </StackPanel>
@@ -143,8 +144,8 @@
                     <StackPanel Spacing="2">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <lucide:LucideIcon Kind="PackageCheck" Size="15" VerticalAlignment="Center" Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
-                            <TextBlock Classes="name" Text="Backup Preview" VerticalAlignment="Center" />
-                            <arc:Badge Size="Small" Tone="Success" Content="SHA-256 Verified" VerticalAlignment="Center" />
+                            <TextBlock Classes="name" Text="{l:AppLangResource SettingsBackupPreviewTitle}" VerticalAlignment="Center" />
+                            <arc:Badge Size="Small" Tone="Success" Content="{l:AppLangResource SettingsBackupSha256Verified}" VerticalAlignment="Center" />
                         </StackPanel>
                         <TextBlock x:Name="BackupPreviewPathText"
                                    Classes="mono"
@@ -156,7 +157,7 @@
                                 Size="Small"
                                 Variant="Ghost"
                                 Command="{Binding CancelImportCommand}"
-                                Content="Cancel" />
+                                Content="{l:AppLangResource Cancel}" />
                 </Grid>
 
                 <TextBlock x:Name="BackupPreviewMetaText"
@@ -168,21 +169,21 @@
 
                 <arc:Alert Tone="Info"
                            IsVisible="{Binding HasPendingLocalPaths}"
-                           Title="Machine-local paths detected"
+                           Title="{l:AppLangResource SettingsBackupLocalPathsTitle}"
                            Content="{Binding PendingLocalPathsText}" />
 
                 <arc:Alert Tone="Info"
                            IsVisible="{Binding HasPendingDeviceIds}"
-                           Title="Remote / SSH device IDs"
+                           Title="{l:AppLangResource SettingsBackupDeviceIdsTitle}"
                            Content="{Binding PendingDeviceIdsText}" />
 
                 <arc:Alert Tone="Warning"
                            IsVisible="{Binding HasPendingReauth}"
-                           Title="Re-authorization required after restore"
+                           Title="{l:AppLangResource SettingsBackupReauthTitle}"
                            Content="{Binding PendingReauthSummaryText}" />
 
                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-                    <TextBlock Classes="name" Text="Restore mode" VerticalAlignment="Center" />
+                    <TextBlock Classes="name" Text="{l:AppLangResource SettingsBackupRestoreMode}" VerticalAlignment="Center" />
                     <arc:Select x:Name="RestoreModeSelect"
                                 Grid.Column="1"
                                 Size="Small"
@@ -196,12 +197,12 @@
                                 Variant="Primary"
                                 IsEnabled="{Binding CanManageBackup}"
                                 Command="{Binding ConfirmRestoreCommand}"
-                                Content="Restore Configuration" />
+                                Content="{l:AppLangResource SettingsBackupRestoreConfirm}" />
                 </Grid>
 
                 <arc:Alert Tone="Warning"
                            IsVisible="{Binding IsOverwriteRestoreMode}"
-                           Content="Overwrite mode replaces your current projects, providers, accounts, bots, sandboxes, plugins, custom agents, and settings with the backup contents." />
+                           Content="{l:AppLangResource SettingsBackupOverwriteWarning}" />
             </StackPanel>
         </Border>
 
@@ -218,7 +219,7 @@
                     <StackPanel Spacing="2">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <lucide:LucideIcon Kind="ShieldAlert" Size="15" VerticalAlignment="Center" Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
-                            <TextBlock Classes="name" Text="Post-Restore Re-Authorization Checklist" VerticalAlignment="Center" />
+                            <TextBlock Classes="name" Text="{l:AppLangResource SettingsBackupChecklistTitle}" VerticalAlignment="Center" />
                         </StackPanel>
                         <TextBlock x:Name="PostRestoreSummaryText"
                                    Classes="hint"
@@ -229,7 +230,7 @@
                                 Size="Small"
                                 Variant="Ghost"
                                 Command="{Binding DismissPostRestoreChecklistCommand}"
-                                Content="Dismiss" />
+                                Content="{l:AppLangResource CommonDismiss}" />
                 </Grid>
 
                 <ItemsControl x:Name="PostRestoreChecklistItems" ItemsSource="{Binding PostRestoreChecklist}">

@@ -82,6 +82,7 @@
                                         IsVisible="{Binding $parent[search:SearchResultsView].((search:FileSearchViewModel)DataContext).ShowReplace}"
                                         Command="{Binding $parent[search:SearchResultsView].((search:FileSearchViewModel)DataContext).ReplaceInFileCommand}"
                                         CommandParameter="{Binding}"
+                                        AutomationProperties.Name="{Binding $parent[search:SearchResultsView].((search:FileSearchViewModel)DataContext).ReplaceFileTooltip}"
                                         arc:Tooltip.Tip="{Binding $parent[search:SearchResultsView].((search:FileSearchViewModel)DataContext).ReplaceFileTooltip}">
                                 <lucide:LucideIcon Kind="Replace" Size="12" />
                             </arc:Button>

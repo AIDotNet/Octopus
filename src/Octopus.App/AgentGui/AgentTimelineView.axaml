@@ -290,10 +290,10 @@
                   Margin="0,1">
                 <Panel Grid.Column="0" Width="12" Height="12" VerticalAlignment="Center">
                     <arc:ArcSpinner Width="10" Height="10" IsVisible="{Binding IsRunning}" VerticalAlignment="Center" />
-                    <TextBlock Text="✓" FontSize="10.5" Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                               IsVisible="{Binding IsCompleted}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    <TextBlock Text="✕" FontSize="10.5" Foreground="#DC2626"
-                               IsVisible="{Binding IsFailed}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <lucide:LucideIcon Kind="Check" Size="10.5" Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                       IsVisible="{Binding IsCompleted}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <lucide:LucideIcon Kind="X" Size="10.5" Foreground="{arc:ArcDesignTokenResource Danger}"
+                                       IsVisible="{Binding IsFailed}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Panel>
                 <TextBlock Grid.Column="1"
                            Classes="tickerVerb"
@@ -427,7 +427,7 @@
                                              FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
                                              FontSize="11.5"
                                              TextWrapping="Wrap"
-                                             Foreground="#DC2626" />
+                                             Foreground="{arc:ArcDesignTokenResource Danger}" />
                         <SelectableTextBlock IsVisible="{Binding HasOutputText}"
                                              Text="{Binding OutputText}"
                                              FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
@@ -472,11 +472,11 @@
                             <TextBlock IsVisible="{Binding HasAddedStats}"
                                        Text="{Binding AddedStatsText}"
                                        FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                       FontSize="11" Foreground="#16A34A" />
+                                       FontSize="11" Foreground="{arc:ArcDesignTokenResource Success}" />
                             <TextBlock IsVisible="{Binding HasRemovedStats}"
                                        Text="{Binding RemovedStatsText}"
                                        FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                       FontSize="11" Foreground="#DC2626" />
+                                       FontSize="11" Foreground="{arc:ArcDesignTokenResource Danger}" />
                         </StackPanel>
                         <TextBlock Grid.Column="3"
                                    IsVisible="{Binding HasMeta}"
@@ -584,7 +584,7 @@
                         <TextBlock Grid.Column="0" Text="{Binding Title}" FontWeight="SemiBold"
                                    FontSize="{arc:ArcDesignTokenResource TypeSM}" VerticalAlignment="Center" />
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <TextBlock FontSize="11.5" Foreground="#16A34A"
+                            <TextBlock FontSize="11.5" Foreground="{arc:ArcDesignTokenResource Success}"
                                        Text="{Binding ResolvedSummary}" IsVisible="{Binding IsResolved}" VerticalAlignment="Center" />
                             <Button Classes="textLink accent"
                                     IsVisible="{Binding HasPlanMarkdown}"
@@ -841,7 +841,7 @@
                                    Text="{Binding HeaderFailedText}"
                                    FontSize="12"
                                    FontWeight="Medium"
-                                   Foreground="#DC2626"
+                                   Foreground="{arc:ArcDesignTokenResource Danger}"
                                    VerticalAlignment="Center" />
                         <TextBlock Grid.Column="3"
                                    IsVisible="{Binding ShowWaitingBadge}"
@@ -973,13 +973,13 @@
 
                 <!-- Lightweight pure-text error notice -->
                 <Border IsVisible="{Binding HasError}"
-                        BorderBrush="#DC2626"
+                        BorderBrush="{arc:ArcDesignTokenResource Danger}"
                         BorderThickness="2,0,0,0"
                         Padding="10,2,0,2">
                     <SelectableTextBlock Text="{Binding ErrorText}"
                                          FontSize="12.5"
                                          TextWrapping="Wrap"
-                                         Foreground="#DC2626" />
+                                         Foreground="{arc:ArcDesignTokenResource Danger}" />
                 </Border>
             </StackPanel>
         </DataTemplate>
@@ -1042,7 +1042,7 @@
                 <StackPanel Spacing="0">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                         <TextBlock Grid.Column="0" Text="{Binding Title}" FontWeight="SemiBold" FontSize="{arc:ArcDesignTokenResource TypeSM}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1" FontSize="11.5" Foreground="#16A34A"
+                        <TextBlock Grid.Column="1" FontSize="11.5" Foreground="{arc:ArcDesignTokenResource Success}"
                                    Text="{Binding ResolvedSummary}" IsVisible="{Binding IsResolved}" VerticalAlignment="Center" />
                     </Grid>
                     <common:SmoothCollapse IsExpanded="{Binding !IsResolved}" LazyData="{Binding}">
@@ -1143,7 +1143,7 @@
                         <TextBlock IsVisible="{Binding IsSuccessStatus}"
                                    Text="{Binding StatusLabel}"
                                    FontSize="11"
-                                   Foreground="#16A34A" />
+                                   Foreground="{arc:ArcDesignTokenResource Success}" />
                         <TextBlock IsVisible="{Binding HasPartialFailure}"
                                    Text="{Binding StatusLabel}"
                                    FontSize="11"
@@ -1155,7 +1155,7 @@
                         <TextBlock IsVisible="{Binding HasError}"
                                    Text="{Binding StatusLabel}"
                                    FontSize="11"
-                                   Foreground="#DC2626" />
+                                   Foreground="{arc:ArcDesignTokenResource Danger}" />
                     </Panel>
                     <lucide:LucideIcon Grid.Column="5"
                                        Kind="ChevronDown"
@@ -1209,7 +1209,7 @@
                 <StackPanel Spacing="0">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                         <TextBlock Grid.Column="0" Text="{Binding Title}" FontWeight="SemiBold" FontSize="{arc:ArcDesignTokenResource TypeSM}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1" FontSize="11.5" Foreground="#16A34A"
+                        <TextBlock Grid.Column="1" FontSize="11.5" Foreground="{arc:ArcDesignTokenResource Success}"
                                    Text="{Binding ResolvedSummary}" IsVisible="{Binding IsResolved}" VerticalAlignment="Center" />
                     </Grid>
                     <common:SmoothCollapse IsExpanded="{Binding !IsResolved}" LazyData="{Binding}">
@@ -1294,7 +1294,9 @@
                                                     Classes="icon"
                                                     Variant="Ghost"
                                                     Size="Small"
-                                                    Click="OnToggleSearchClick">
+                                                    Click="OnToggleSearchClick"
+                                                    AutomationProperties.Name="{l:AppLangResource AgentTimelineSearchToggle}"
+                                                    arc:Tooltip.Tip="{l:AppLangResource AgentTimelineSearchToggle}">
                                             <lucide:LucideIcon Kind="Search" Size="12" />
                                         </arc:Button>
                                         <arc:Button Grid.Column="3"
@@ -1329,7 +1331,9 @@
                                         <arc:Button Grid.Column="2"
                                                     Variant="Secondary"
                                                     Size="Small"
-                                                    Click="OnNextSearchMatchClick">
+                                                    Click="OnNextSearchMatchClick"
+                                                    AutomationProperties.Name="{l:AppLangResource TerminalSearchNext}"
+                                                    arc:Tooltip.Tip="{l:AppLangResource TerminalSearchNext}">
                                             <lucide:LucideIcon Kind="ChevronDown" Size="12" />
                                         </arc:Button>
                                     </Grid>

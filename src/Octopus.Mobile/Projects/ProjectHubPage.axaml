@@ -38,12 +38,12 @@
                                          InitialFontSize="16"
                                          VerticalAlignment="Center" />
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <TextBlock Text="{Binding Title}" FontSize="{arc:ArcDesignTokenResource TypeLG}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                        <Border Classes="branchTag" IsVisible="{Binding HasDefaultBranch}">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" HorizontalAlignment="Left">
+                        <TextBlock Grid.Column="0" Text="{Binding Title}" FontSize="{arc:ArcDesignTokenResource TypeLG}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <Border Grid.Column="1" Classes="branchTag" IsVisible="{Binding HasDefaultBranch}">
                             <TextBlock Text="{Binding DefaultBranch}" />
                         </Border>
-                    </StackPanel>
+                    </Grid>
                     <TextBlock Classes="projectCardPath" Text="{Binding Subtitle}" />
                 </StackPanel>
                 <Button Grid.Column="2" Classes="chipBtn active" VerticalAlignment="Center" Command="{Binding QuickNewTerminalCommand}">

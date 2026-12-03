@@ -134,7 +134,8 @@
                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Button>
                             <Button Classes="projectChevronBtn"
-                                    Command="{Binding ToggleExpandedCommand}">
+                                    Command="{Binding ToggleExpandedCommand}"
+                                    AutomationProperties.Name="{l:MobileLangResource ToggleExpand}">
                                 <arc:ArcGlyph Classes="disclosure-chevron"
                                               Classes.expanded="{Binding IsExpanded}"
                                               Data="{x:Static arc:ArcIcons.ChevronDown}" Size="15"
@@ -517,16 +518,16 @@
                                                             </Border>
                                                         </Panel>
                                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                                <TextBlock Classes="projectCardTitle" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                                <TextBlock Classes="muted monoCount" Text="{Binding CountText}" VerticalAlignment="Center" />
-                                                                <Border Classes="groupMergeTag" Background="{Binding OpenFolderBg}" IsVisible="{Binding IsMerged}">
+                                                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" HorizontalAlignment="Left">
+                                                                <TextBlock Grid.Column="0" Classes="projectCardTitle" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                                <TextBlock Grid.Column="1" Classes="muted monoCount" Text="{Binding CountText}" VerticalAlignment="Center" />
+                                                                <Border Grid.Column="2" Classes="groupMergeTag" Background="{Binding OpenFolderBg}" IsVisible="{Binding IsMerged}">
                                                                     <StackPanel Orientation="Horizontal" Spacing="3">
                                                                         <arc:ArcGlyph Data="{StaticResource LinkGlyph}" Size="10" Foreground="{Binding TintBrush}" VerticalAlignment="Center" />
                                                                         <TextBlock Text="{l:MobileLangResource ProjectGroupMergeBadge}" Foreground="{Binding TintBrush}" />
                                                                     </StackPanel>
                                                                 </Border>
-                                                            </StackPanel>
+                                                            </Grid>
                                                             <TextBlock Classes="projectCardPath" Text="{Binding MemberPreviewText}" />
                                                         </StackPanel>
                                                     </Grid>
@@ -550,7 +551,8 @@
                                                         <arc:ArcGlyph Data="{StaticResource MoreGlyph}" Size="15"
                                                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
                                                     </Button>
-                                                    <Button Classes="projectChevronBtn" Command="{Binding ToggleExpandedCommand}">
+                                                    <Button Classes="projectChevronBtn" Command="{Binding ToggleExpandedCommand}"
+                                                            AutomationProperties.Name="{l:MobileLangResource ToggleExpand}">
                                                         <arc:ArcGlyph Classes="disclosure-chevron"
                                                                       Classes.expanded="{Binding IsExpanded}"
                                                                       Data="{x:Static arc:ArcIcons.ChevronDown}" Size="15"
@@ -960,7 +962,8 @@
                                     <Button Classes="groupSwatchBtn"
                                             Classes.selected="{Binding IsSelected}"
                                             Background="{Binding Brush}"
-                                            Command="{Binding SelectCommand}">
+                                            Command="{Binding SelectCommand}"
+                                            AutomationProperties.Name="{Binding Hex}">
                                         <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Check}" Size="13"
                                                       Foreground="White"
                                                       IsVisible="{Binding IsSelected}" />
@@ -1089,7 +1092,8 @@
                                     <Button Classes="groupSwatchBtn"
                                             Classes.selected="{Binding IsSelected}"
                                             Background="{Binding Brush}"
-                                            Command="{Binding SelectCommand}">
+                                            Command="{Binding SelectCommand}"
+                                            AutomationProperties.Name="{Binding Hex}">
                                         <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Check}" Size="13"
                                                       Foreground="White"
                                                       IsVisible="{Binding IsSelected}" />

@@ -323,11 +323,11 @@
                 BorderThickness="0,1,0,0"
                 Padding="10,4">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <lucide:LucideIcon Kind="ShieldAlert" Size="14" Foreground="{arc:ArcDesignTokenResource Danger}" VerticalAlignment="Center" />
-                    <TextBlock FontSize="12" FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource Danger}"
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" VerticalAlignment="Center">
+                    <lucide:LucideIcon Grid.Column="0" Kind="ShieldAlert" Size="14" Foreground="{arc:ArcDesignTokenResource Danger}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" FontSize="12" FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource Danger}"
                                Text="{Binding BudgetBannerText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                </StackPanel>
+                </Grid>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <arc:Button Size="Small" Variant="Secondary" Content="{Binding BudgetBypassOnceLabel}" Command="{Binding BypassBudgetOnceCommand}" />
                     <arc:Button Size="Small" Variant="Secondary" Content="{Binding BudgetBypass30MinLabel}" Command="{Binding BypassBudget30MinCommand}" />

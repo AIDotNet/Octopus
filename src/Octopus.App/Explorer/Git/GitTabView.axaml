@@ -191,6 +191,7 @@
                         <arc:Button Grid.Column="1" Variant="Ghost" Size="Small"
                                     IsLoading="{Binding IsLoadingPr}"
                                     Command="{Binding RefreshPrStatusCommand}"
+                                    AutomationProperties.Name="{Binding RefreshPrLabel}"
                                     arc:Tooltip.Tip="{Binding RefreshPrLabel}">
                             <lucide:LucideIcon Kind="RefreshCw" Size="12" />
                         </arc:Button>
@@ -207,7 +208,9 @@
                                        Text="{Binding PrHeaderTitle}" />
                             <arc:Button Grid.Column="1" Variant="Ghost" Size="Small"
                                         IsLoading="{Binding IsLoadingPr}"
-                                        Command="{Binding RefreshPrStatusCommand}">
+                                        Command="{Binding RefreshPrStatusCommand}"
+                                        AutomationProperties.Name="{Binding RefreshPrLabel}"
+                                        arc:Tooltip.Tip="{Binding RefreshPrLabel}">
                                 <lucide:LucideIcon Kind="RefreshCw" Size="12" />
                             </arc:Button>
                         </Grid>
@@ -337,13 +340,13 @@
                                                         Click="OnResolveUseOursClick"
                                                         AutomationProperties.Name="{Binding UseOursTooltip}"
                                                         arc:Tooltip.Tip="{Binding UseOursTooltip}">
-                                                    <TextBlock FontSize="10" Text="Ours" />
+                                                    <TextBlock FontSize="10" Text="{l:AppLangResource GitConflictOursShort}" />
                                                 </Button>
                                                 <Button Classes="git-action git-action-text"
                                                         Click="OnResolveUseTheirsClick"
                                                         AutomationProperties.Name="{Binding UseTheirsTooltip}"
                                                         arc:Tooltip.Tip="{Binding UseTheirsTooltip}">
-                                                    <TextBlock FontSize="10" Text="Theirs" />
+                                                    <TextBlock FontSize="10" Text="{l:AppLangResource GitConflictTheirsShort}" />
                                                 </Button>
                                                 <Button Classes="git-action"
                                                         Click="OnOpenMergeViewClick"

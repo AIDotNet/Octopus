@@ -76,17 +76,17 @@
 
                                         <StackPanel Grid.Column="1" Spacing="4">
                                             <!-- Line 1: project name, branch name, linked task -->
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <Border CornerRadius="4" Padding="5,1" VerticalAlignment="Center"
+                                            <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="6" HorizontalAlignment="Left">
+                                                <Border Grid.Column="0" CornerRadius="4" Padding="5,1" VerticalAlignment="Center"
                                                         Background="{arc:ArcDesignTokenResource SurfaceMuted}"
                                                         BorderThickness="1" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}">
                                                     <TextBlock Classes="hint" FontWeight="Medium" Text="{Binding ProjectName}" />
                                                 </Border>
-                                                <lucide:LucideIcon Kind="GitBranch" Size="13" VerticalAlignment="Center"
+                                                <lucide:LucideIcon Grid.Column="1" Kind="GitBranch" Size="13" VerticalAlignment="Center"
                                                                    Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
-                                                <TextBlock Classes="body" FontWeight="SemiBold" VerticalAlignment="Center"
+                                                <TextBlock Grid.Column="2" Classes="body" FontWeight="SemiBold" VerticalAlignment="Center"
                                                            Text="{Binding BranchName}" TextTrimming="CharacterEllipsis" />
-                                                <Border IsVisible="{Binding HasTask}" CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
+                                                <Border Grid.Column="3" IsVisible="{Binding HasTask}" CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
                                                         Padding="6,1" VerticalAlignment="Center"
                                                         Background="{arc:ArcDesignTokenResource AccentSubtle}">
                                                     <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}"
@@ -94,7 +94,7 @@
                                                                Foreground="{arc:ArcDesignTokenResource AccentStrong}"
                                                                Text="{Binding TaskKey}" />
                                                 </Border>
-                                            </StackPanel>
+                                            </Grid>
 
                                             <!-- Line 2: matched cleanup reasons and protection badges -->
                                             <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="4">

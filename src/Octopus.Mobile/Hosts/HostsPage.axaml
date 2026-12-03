@@ -693,12 +693,12 @@
 
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                                    <TextBlock Classes="projectCardTitle" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                                                    <Border Classes="branchTag" IsVisible="{Binding HasOverflow}">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" HorizontalAlignment="Left">
+                                                    <TextBlock Grid.Column="0" Classes="projectCardTitle" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                    <Border Grid.Column="1" Classes="branchTag" IsVisible="{Binding HasOverflow}">
                                                         <TextBlock Text="{Binding OverflowText}" />
                                                     </Border>
-                                                </StackPanel>
+                                                </Grid>
                                                 <TextBlock Grid.Column="1"
                                                            Classes="muted"
                                                            Text="{Binding LatestTimeText}"
@@ -790,7 +790,8 @@
                                                           Foreground="{arc:ArcDesignTokenResource Accent}"
                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         </Button>
-                                        <Button Classes="projectChevronBtn" Command="{Binding ToggleExpandedCommand}">
+                                        <Button Classes="projectChevronBtn" Command="{Binding ToggleExpandedCommand}"
+                                                AutomationProperties.Name="{l:MobileLangResource ToggleExpand}">
                                             <arc:ArcGlyph Classes="disclosure-chevron"
                                                           Classes.expanded="{Binding IsExpanded}"
                                                           Data="{x:Static arc:ArcIcons.ChevronDown}" Size="15"

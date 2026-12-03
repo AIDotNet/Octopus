@@ -1,5 +1,7 @@
 using System.Text;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Octopus.Acp.Protocol;
 using Octopus.App.Activity;
@@ -316,10 +318,95 @@ public class WorkbenchLayoutAndTelemetryTests
             "claude-sonnet-4",
             new AcpUsage { InputTokens = 2_000, OutputTokens = 500, CachedReadTokens = 18_000, TotalTokens = 20_500 },
             elapsedSeconds: 5.0);
+        telemetry.RecordContextUsage(item.Id, used: 45_000, size: 200_000, costAmount: 0.042, costCurrency: "USD");
         Frames.Pump();
         Assert.True(vm.HasComposerFooterTelemetry);
         Assert.False(vm.IsComposerFooterStreaming);
         Assert.Contains("100 tok/s", vm.ComposerFooterTelemetryText);
         Assert.Contains("90%", vm.ComposerFooterTelemetryText);
+
+        // Detailed telemetry panel model and multi-line tooltip include full breakdown.
+        var details = vm.ComposerFooterTelemetryDetails;
+        Assert.NotNull(details);
+        Assert.Equal("Claude Code · claude-sonnet-4", details.HeaderSubtitle);
+        Assert.Equal("100 tok/s", details.CurrentTpsText);
+        Assert.Equal("90%", details.CacheHitRateText);
+        Assert.True(details.IsHighCacheHit);
+        Assert.Equal("20.5k", details.TotalTokensText);
+        Assert.Equal("2.00k / 2.00k", details.InputTokensText);
+        Assert.Equal("18.0k / 18.0k", details.CacheReadTokensText);
+        Assert.Equal("500 / 500", details.OutputTokensText);
+        Assert.Equal("5.00s", details.LastTurnDurationText);
+        Assert.True(details.HasContextWindow);
+        Assert.Equal("45.0k / 200.0k", details.ContextUsageText);
+        Assert.Equal("23%", details.ContextUsagePercentText);
+        Assert.True(details.HasCost);
+        Assert.Equal("$0.0420", details.CostText);
+        Assert.Contains("Claude Code · claude-sonnet-4", vm.ComposerFooterTelemetryTooltip);
+        Assert.Contains("20.5k", vm.ComposerFooterTelemetryTooltip);
+        Assert.Contains("$0.0420", vm.ComposerFooterTelemetryTooltip);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task ComposerFooterTelemetry_Opens_HoverCard_On_PointerHover()
+    {
+        var projects = AppHost.Get<IProjectService>();
+        var project = AddProject("FooterTelemetryHover");
+        var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Main", Surface = AgentSurface.Gui };
+        projects.AddItem(project, item);
+
+        var tabRegistry = AppHost.Get<Octopus.App.Workspace.ITabContentRegistry>();
+        var control = tabRegistry.GetOrCreate(project, item);
+        var telemetry = AppHost.Get<ISessionTelemetryService>();
+
+        var window = new Window { Width = 1100, Height = 720, Content = control };
+        window.Show();
+        try
+        {
+            telemetry.RecordTurnStart(item.Id, "claude", "Claude Code", "claude-sonnet-4");
+            telemetry.RecordTurnComplete(
+                item.Id,
+                "claude",
+                "Claude Code",
+                "claude-sonnet-4",
+                new AcpUsage
+                {
+                    InputTokens = 1_500,
+                    OutputTokens = 400,
+                    CachedReadTokens = 13_500,
+                    ThoughtTokens = 120,
+                    TotalTokens = 15_520,
+                },
+                elapsedSeconds: 4.0);
+            telemetry.RecordContextUsage(item.Id, used: 30_000, size: 200_000, costAmount: 0.025, costCurrency: "USD");
+            window.UpdateLayout();
+            Frames.Pump();
+
+            var trigger = control.FindControl<Border>("ComposerFooterTelemetryTrigger");
+            var hoverCard = control.FindControl<TKCode.Arc.HoverCard>("ComposerFooterTelemetryHoverCard");
+            Assert.NotNull(trigger);
+            Assert.NotNull(hoverCard);
+            Assert.True(hoverCard.IsVisible);
+            Assert.False(hoverCard.IsOpen);
+
+            var center = trigger.TranslatePoint(new Point(trigger.Bounds.Width / 2, trigger.Bounds.Height / 2), window);
+            Assert.NotNull(center);
+            window.MouseMove(center.Value - new Vector(1, 0));
+            window.MouseMove(center.Value);
+            Assert.True(trigger.IsPointerOver, "The pointer did not reach the composer footer telemetry trigger.");
+
+            var deadline = DateTime.UtcNow.AddMilliseconds(1500);
+            while (!hoverCard.IsOpen && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(20);
+                Frames.Pump();
+            }
+
+            Assert.True(hoverCard.IsOpen, "Composer footer telemetry hover card did not open.");
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 }

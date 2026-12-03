@@ -940,4 +940,5 @@ public enum MobileLangResourceKind
     ConversationPlusMenu,
     ConversationExpandComposer,
     ConversationCollapseComposer,
+    ToggleExpand,
 }

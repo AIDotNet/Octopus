@@ -556,17 +556,57 @@
                 <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
             </Style>
         </Style>
-        <Style Selector="StackPanel.composerFooterMetric > TextBlock">
+        <Style Selector="Border.composerFooterMetric">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Padding" Value="4,1" />
+            <Setter Property="Margin" Value="-4,-1,0,-1" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Border.composerFooterMetric:pointerover">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+        </Style>
+        <Style Selector="Border.composerFooterMetric TextBlock">
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
         </Style>
-        <Style Selector="StackPanel.composerFooterMetric > lucide|LucideIcon">
+        <Style Selector="Border.composerFooterMetric lucide|LucideIcon">
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
         </Style>
-        <Style Selector="StackPanel.composerFooterMetric.streaming > TextBlock">
+        <Style Selector="Border.composerFooterMetric:pointerover TextBlock">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+        </Style>
+        <Style Selector="Border.composerFooterMetric.streaming TextBlock">
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
         </Style>
-        <Style Selector="StackPanel.composerFooterMetric.streaming > lucide|LucideIcon">
+        <Style Selector="Border.composerFooterMetric.streaming lucide|LucideIcon">
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        </Style>
+        <Style Selector="Border.telemetryStatusBadge">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            <Setter Property="CornerRadius" Value="999" />
+            <Setter Property="Padding" Value="6,1" />
+        </Style>
+        <Style Selector="Border.telemetryStatusBadge > TextBlock">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+        </Style>
+        <Style Selector="Border.telemetryStatusBadge.streaming">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+        </Style>
+        <Style Selector="Border.telemetryStatusBadge.streaming > TextBlock">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        </Style>
+        <Style Selector="TextBlock.telemetryValue">
+            <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.telemetryValue.accent">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        </Style>
+        <Style Selector="TextBlock.telemetryValue.success">
+            <Setter Property="Foreground" Value="#16A34A" />
         </Style>
         <Style Selector="Button.activityChip">
             <Setter Property="Height" Value="21" />
@@ -838,12 +878,12 @@
                                     <TextBlock IsVisible="{Binding HasImpactedAdded}"
                                                Text="{Binding ImpactedAddedText}"
                                                FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                               FontSize="10.5" Foreground="#16A34A"
+                                               FontSize="10.5" Foreground="{arc:ArcDesignTokenResource Success}"
                                                VerticalAlignment="Center" />
                                     <TextBlock IsVisible="{Binding HasImpactedRemoved}"
                                                Text="{Binding ImpactedRemovedText}"
                                                FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                               FontSize="10.5" Foreground="#DC2626"
+                                               FontSize="10.5" Foreground="{arc:ArcDesignTokenResource Danger}"
                                                VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
@@ -916,11 +956,11 @@
                                                             <TextBlock IsVisible="{Binding HasAdded}"
                                                                        Text="{Binding AddedText}"
                                                                        FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                                       FontSize="10.5" Foreground="#16A34A" />
+                                                                       FontSize="10.5" Foreground="{arc:ArcDesignTokenResource Success}" />
                                                             <TextBlock IsVisible="{Binding HasRemoved}"
                                                                        Text="{Binding RemovedText}"
                                                                        FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                                       FontSize="10.5" Foreground="#DC2626" />
+                                                                       FontSize="10.5" Foreground="{arc:ArcDesignTokenResource Danger}" />
                                                         </StackPanel>
                                                     </Grid>
                                                 </Button>
@@ -1141,7 +1181,9 @@
                                 <StackPanel MinWidth="320" MaxWidth="440" Spacing="4">
                             <Grid ColumnDefinitions="*,Auto" Margin="6,2,4,2">
                                 <TextBlock Classes="hint" Text="{l:AppLangResource AgentGuiSessionHistory}" VerticalAlignment="Center" />
-                                <arc:Button Grid.Column="1" Classes="icon" Variant="Ghost" Command="{Binding RefreshSessionHistoryCommand}">
+                                <arc:Button Grid.Column="1" Classes="icon" Variant="Ghost" Command="{Binding RefreshSessionHistoryCommand}"
+                                            AutomationProperties.Name="{l:AppLangResource ExplorerRefresh}"
+                                            arc:Tooltip.Tip="{l:AppLangResource ExplorerRefresh}">
                                     <lucide:LucideIcon Kind="RefreshCw" Size="11" />
                                 </arc:Button>
                             </Grid>
@@ -1358,16 +1400,18 @@
                                 BorderThickness="0,0,0,1">
                             <StackPanel Spacing="6">
                                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                        <TextBlock Text="⇄" FontSize="12" Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
-                                        <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                        <Border Padding="5,0" CornerRadius="999" Background="{arc:ArcDesignTokenResource SurfaceMuted}" VerticalAlignment="Center">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <lucide:LucideIcon Grid.Column="0" Kind="ArrowLeftRight" Size="12" Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                        <Border Grid.Column="2" Padding="5,0" CornerRadius="999" Background="{arc:ArcDesignTokenResource SurfaceMuted}" VerticalAlignment="Center">
                                             <TextBlock Text="{Binding HopsText}" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" FontSize="10" Foreground="{arc:ArcDesignTokenResource TextMuted}" />
                                         </Border>
-                                    </StackPanel>
+                                    </Grid>
                                     <arc:Button Grid.Column="1" Variant="Secondary" Size="Small" IsVisible="{Binding IsBudgetPaused}"
                                                 Content="{l:AppLangResource CollabThreadExtendBudget}" Command="{Binding ExtendBudgetCommand}" />
-                                    <arc:Button Grid.Column="2" Classes="icon" Variant="Ghost" Command="{Binding CloseCommand}">
+                                    <arc:Button Grid.Column="2" Classes="icon" Variant="Ghost" Command="{Binding CloseCommand}"
+                                                AutomationProperties.Name="{l:AppLangResource CloseItem}"
+                                                arc:Tooltip.Tip="{l:AppLangResource CloseItem}">
                                         <lucide:LucideIcon Kind="X" Size="12" />
                                     </arc:Button>
                                 </Grid>
@@ -1530,20 +1574,20 @@
                                                 arc:Tooltip.Tip="{Binding SingleBackgroundShell.DisplayCommand, FallbackValue=''}">
                                             <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
                                                 <Panel Grid.Column="0" Width="10" Height="10" VerticalAlignment="Center">
-                                                    <Ellipse Width="7" Height="7" Fill="#16A34A"
+                                                    <Ellipse Width="7" Height="7" Fill="{arc:ArcDesignTokenResource Success}"
                                                              IsVisible="{Binding SingleBackgroundShell.IsRunning, FallbackValue=False}"
                                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                    <Ellipse Width="7" Height="7" Fill="#DC2626"
+                                                    <Ellipse Width="7" Height="7" Fill="{arc:ArcDesignTokenResource Danger}"
                                                              IsVisible="{Binding SingleBackgroundShell.IsFailed, FallbackValue=False}"
                                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     <Ellipse Width="7" Height="7" Fill="{arc:ArcDesignTokenResource TextMuted}"
                                                              IsVisible="{Binding SingleBackgroundShell.IsCompleted, FallbackValue=False}"
                                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Panel>
-                                                <Border Grid.Column="1" Padding="5,1" CornerRadius="4" Background="#1A14B8A6" VerticalAlignment="Center">
+                                                <Border Grid.Column="1" Padding="5,1" CornerRadius="4" Background="{arc:ArcDesignTokenResource AccentSubtle}" VerticalAlignment="Center">
                                                     <TextBlock Text="{l:AppLangResource AgentGuiBgBashBadge}"
                                                                FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                               FontSize="10" FontWeight="SemiBold" Foreground="#0D9488" />
+                                                               FontSize="10" FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
                                                 </Border>
                                                 <TextBlock Grid.Column="2"
                                                            Text="{Binding SingleBackgroundShell.CompactCommand, FallbackValue=''}"
@@ -1565,11 +1609,11 @@
                                                 <Border Grid.Column="4"
                                                         IsVisible="{Binding SingleBackgroundShell.HasUnread, FallbackValue=False}"
                                                         Padding="5,0" CornerRadius="4"
-                                                        Background="#1F16A34A"
+                                                        Background="{arc:ArcDesignTokenResource SuccessSubtle}"
                                                         VerticalAlignment="Center">
                                                     <TextBlock Text="{Binding SingleBackgroundShell.UnreadBadgeText, FallbackValue=''}"
                                                                FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                               FontSize="10" FontWeight="SemiBold" Foreground="#16A34A" />
+                                                               FontSize="10" FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource Success}" />
                                                 </Border>
                                                 <TextBlock Grid.Column="5" Classes="hint"
                                                            FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
@@ -1613,15 +1657,15 @@
                                                     <arc:ArcSpinner Width="11" Height="11"
                                                                     Foreground="{arc:ArcDesignTokenResource AccentStrong}"
                                                                     IsVisible="{Binding ShowSpinnerInActivityHeader}" />
-                                                    <Ellipse Width="7" Height="7" Fill="#22C55E"
+                                                    <Ellipse Width="7" Height="7" Fill="{arc:ArcDesignTokenResource Success}"
                                                              IsVisible="{Binding ShowRunningBashDotOnly}"
                                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     <Ellipse Width="7" Height="7" Fill="{arc:ArcDesignTokenResource Warning}"
                                                              IsVisible="{Binding HasWaitingActivity}"
                                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                    <lucide:LucideIcon Kind="CircleAlert" Size="12" Foreground="#EF4444"
+                                                    <lucide:LucideIcon Kind="CircleAlert" Size="12" Foreground="{arc:ArcDesignTokenResource Danger}"
                                                                        IsVisible="{Binding HasFailedActivity}" />
-                                                    <lucide:LucideIcon Kind="CircleCheck" Size="12" Foreground="#22C55E"
+                                                    <lucide:LucideIcon Kind="CircleCheck" Size="12" Foreground="{arc:ArcDesignTokenResource Success}"
                                                                        IsVisible="{Binding HasCompletedActivity}" />
                                                 </Panel>
                                                 <TextBlock Grid.Column="1"
@@ -1712,7 +1756,7 @@
                                                                             <Ellipse Width="7" Height="7" Fill="{arc:ArcDesignTokenResource Warning}"
                                                                                      IsVisible="{Binding IsWaiting}"
                                                                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                                            <lucide:LucideIcon Kind="Check" Size="11" Foreground="#16A34A"
+                                                                            <lucide:LucideIcon Kind="Check" Size="11" Foreground="{arc:ArcDesignTokenResource Success}"
                                                                                                IsVisible="{Binding IsDone}"
                                                                                                HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                                             <Ellipse Width="6" Height="6" Fill="{arc:ArcDesignTokenResource TextMuted}"
@@ -1759,8 +1803,8 @@
                                                                     <Grid ColumnDefinitions="14,Auto,*,Auto" ColumnSpacing="7">
                                                                         <Panel Grid.Column="0" Width="12" Height="12" VerticalAlignment="Center">
                                                                             <arc:ArcSpinner Width="10" Height="10" IsVisible="{Binding IsRunning}" />
-                                                                            <lucide:LucideIcon Kind="Check" Size="11" Foreground="#16A34A" IsVisible="{Binding IsDone}" />
-                                                                            <lucide:LucideIcon Kind="X" Size="11" Foreground="#DC2626" IsVisible="{Binding IsFailed}" />
+                                                                            <lucide:LucideIcon Kind="Check" Size="11" Foreground="{arc:ArcDesignTokenResource Success}" IsVisible="{Binding IsDone}" />
+                                                                            <lucide:LucideIcon Kind="X" Size="11" Foreground="{arc:ArcDesignTokenResource Danger}" IsVisible="{Binding IsFailed}" />
                                                                             <lucide:LucideIcon Kind="Minus" Size="11" Foreground="{arc:ArcDesignTokenResource TextMuted}" IsVisible="{Binding IsInterrupted}" />
                                                                         </Panel>
                                                                         <Border Grid.Column="1" Padding="5,1" CornerRadius="4"
@@ -1819,18 +1863,18 @@
                                                                             arc:Tooltip.Tip="{Binding DisplayCommand}">
                                                                         <Grid ColumnDefinitions="12,Auto,*,Auto" ColumnSpacing="7">
                                                                             <Panel Grid.Column="0" Width="10" Height="10" VerticalAlignment="Center">
-                                                                                <Ellipse Width="7" Height="7" Fill="#16A34A" IsVisible="{Binding IsRunning}"
+                                                                                <Ellipse Width="7" Height="7" Fill="{arc:ArcDesignTokenResource Success}" IsVisible="{Binding IsRunning}"
                                                                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                                                <Ellipse Width="7" Height="7" Fill="#DC2626" IsVisible="{Binding IsFailed}"
+                                                                                <Ellipse Width="7" Height="7" Fill="{arc:ArcDesignTokenResource Danger}" IsVisible="{Binding IsFailed}"
                                                                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                                                 <Ellipse Width="7" Height="7" Fill="{arc:ArcDesignTokenResource TextMuted}" IsVisible="{Binding IsCompleted}"
                                                                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                                             </Panel>
                                                                             <Border Grid.Column="1" Padding="5,1" CornerRadius="4"
-                                                                                    Background="#1A14B8A6" VerticalAlignment="Center">
-                                                                                <TextBlock Text="Bash"
+                                                                                    Background="{arc:ArcDesignTokenResource AccentSubtle}" VerticalAlignment="Center">
+                                                                                <TextBlock Text="{l:AppLangResource AgentGuiBgBashBadge}"
                                                                                            FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                                                           FontSize="10" FontWeight="SemiBold" Foreground="#0D9488" />
+                                                                                           FontSize="10" FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
                                                                             </Border>
                                                                             <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center">
                                                                                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="5">
@@ -1851,11 +1895,11 @@
                                                                                     </Border>
                                                                                     <Border Grid.Column="2" IsVisible="{Binding HasUnread}"
                                                                                             Padding="4,0" CornerRadius="4"
-                                                                                            Background="#1F16A34A"
+                                                                                            Background="{arc:ArcDesignTokenResource SuccessSubtle}"
                                                                                             VerticalAlignment="Center">
                                                                                         <TextBlock Text="{Binding UnreadBadgeText}"
                                                                                                    FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                                                                   FontSize="10" FontWeight="SemiBold" Foreground="#16A34A" />
+                                                                                                   FontSize="10" FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource Success}" />
                                                                                     </Border>
                                                                                 </Grid>
                                                                                 <TextBlock Classes="hint"
@@ -1997,10 +2041,10 @@
                                                                                             Foreground="{arc:ArcDesignTokenResource AccentStrong}"
                                                                                             IsVisible="{Binding IsInProgress}" />
                                                                             <lucide:LucideIcon Kind="CircleCheck" Size="13"
-                                                                                               Foreground="#22C55E"
+                                                                                               Foreground="{arc:ArcDesignTokenResource Success}"
                                                                                                IsVisible="{Binding IsCompleted}" />
                                                                             <lucide:LucideIcon Kind="CircleAlert" Size="13"
-                                                                                               Foreground="#EF4444"
+                                                                                               Foreground="{arc:ArcDesignTokenResource Danger}"
                                                                                                IsVisible="{Binding IsFailed}" />
                                                                             <lucide:LucideIcon Kind="Circle" Size="12"
                                                                                                Foreground="{arc:ArcDesignTokenResource TextMuted}"
@@ -2037,7 +2081,7 @@
                                                                                     IsVisible="{Binding HasOwner}" Command="{Binding FocusOwnerCommand}">
                                                                                 <TextBlock FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" FontSize="10" Text="{Binding Owner}" />
                                                                             </Button>
-                                                                            <Border IsVisible="{Binding HasBlockedBy}" Padding="5,0" CornerRadius="4" Background="#22E4B445">
+                                                                            <Border IsVisible="{Binding HasBlockedBy}" Padding="5,0" CornerRadius="4" Background="{arc:ArcDesignTokenResource WarningSubtle}">
                                                                                 <TextBlock FontSize="10" Foreground="{arc:ArcDesignTokenResource Warning}" Text="{Binding BlockedByText}" />
                                                                             </Border>
                                                                         </StackPanel>
@@ -2371,7 +2415,9 @@
                                                        MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
                                                        VerticalAlignment="Center" />
                                             <Button Grid.Column="3" Classes="row" Width="18" Height="18" VerticalAlignment="Top"
-                                                    Command="{Binding RemoveCommand}">
+                                                    Command="{Binding RemoveCommand}"
+                                                    AutomationProperties.Name="{l:AppLangResource AccountRemove}"
+                                                    arc:Tooltip.Tip="{l:AppLangResource AccountRemove}">
                                                 <lucide:LucideIcon Kind="X" Size="10" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             </Button>
                                         </Grid>
@@ -2404,7 +2450,9 @@
                                                         VerticalAlignment="Center">
                                                     <TextBlock Classes="hint" FontSize="10" Text="{Binding ContextBadge}" VerticalAlignment="Center" />
                                                 </Border>
-                                                <Button Classes="row" Width="14" Height="14" Command="{Binding RemoveChipCommand}">
+                                                <Button Classes="row" Width="14" Height="14" Command="{Binding RemoveChipCommand}"
+                                                        AutomationProperties.Name="{l:AppLangResource AccountRemove}"
+                                                        arc:Tooltip.Tip="{l:AppLangResource AccountRemove}">
                                                     <lucide:LucideIcon Kind="X" Size="10" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Button>
                                             </StackPanel>
@@ -2633,7 +2681,7 @@
                                                                         Margin="0,0,4,3"
                                                                         Command="{Binding SelectCommand}">
                                                                     <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                                        <lucide:LucideIcon Kind="Star" Size="10" Foreground="#F59E0B" VerticalAlignment="Center" />
+                                                                        <lucide:LucideIcon Kind="Star" Size="10" Foreground="{arc:ArcDesignTokenResource Warning}" VerticalAlignment="Center" />
                                                                         <TextBlock Text="{Binding Label}" FontSize="11" FontWeight="Medium" MaxWidth="130" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                                                     </StackPanel>
                                                                 </Button>
@@ -2725,7 +2773,9 @@
                                                                                 IsVisible="{Binding CanPin}"
                                                                                 VerticalAlignment="Center"
                                                                                 Margin="0,0,2,0"
-                                                                                Command="{Binding TogglePinCommand}">
+                                                                                Command="{Binding TogglePinCommand}"
+                                                                                AutomationProperties.Name="{l:AppLangResource CommonTogglePin}"
+                                                                                arc:Tooltip.Tip="{l:AppLangResource CommonTogglePin}">
                                                                             <lucide:LucideIcon Kind="Star" Size="11" />
                                                                         </Button>
                                                                     </Grid>
@@ -3023,27 +3073,251 @@
                 <appearance:ThemeMascotOverlay IsAgentWorking="{Binding IsTurnActive}" />
                 </Panel>
 
-                <!-- Scheme 3: Minimal frameless input footer caption (live telemetry when active + quiet shortcut hint) -->
+                <!-- Scheme 3: Minimal frameless input footer caption (live telemetry with rich hover card + quiet shortcut hint) -->
                 <Grid x:Name="ComposerFooterCaption"
                       ColumnDefinitions="*,Auto"
                       Margin="6,5,6,0"
                       MinHeight="16">
-                    <StackPanel Grid.Column="0"
-                                Classes="composerFooterMetric"
-                                Classes.streaming="{Binding IsComposerFooterStreaming}"
-                                IsVisible="{Binding HasComposerFooterTelemetry}"
-                                Orientation="Horizontal"
-                                Spacing="4"
-                                VerticalAlignment="Center"
-                                arc:Tooltip.Tip="{Binding ComposerFooterTelemetryTooltip}">
-                        <lucide:LucideIcon Kind="Zap" Size="10.5" VerticalAlignment="Center" />
-                        <TextBlock Text="{Binding ComposerFooterTelemetryText}"
-                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                   FontSize="10.5"
-                                   MaxLines="1"
-                                   TextTrimming="CharacterEllipsis"
-                                   VerticalAlignment="Center" />
-                    </StackPanel>
+                    <arc:HoverCard x:Name="ComposerFooterTelemetryHoverCard"
+                                   Grid.Column="0"
+                                   HorizontalAlignment="Left"
+                                   VerticalAlignment="Center"
+                                   Placement="Top" Alignment="Start" Offset="6"
+                                   OpenDelay="0:0:0.15"
+                                   CardWidth="340"
+                                   CardPadding="6"
+                                   IsVisible="{Binding HasComposerFooterTelemetry}">
+                        <arc:HoverCard.Trigger>
+                            <Border x:Name="ComposerFooterTelemetryTrigger"
+                                    Classes="composerFooterMetric"
+                                    Classes.streaming="{Binding IsComposerFooterStreaming}"
+                                    AutomationProperties.Name="{Binding ComposerFooterTelemetryText}"
+                                    AutomationProperties.HelpText="{Binding ComposerFooterTelemetryTooltip}">
+                                <Grid ColumnDefinitions="Auto,*"
+                                      ColumnSpacing="4"
+                                      VerticalAlignment="Center">
+                                    <lucide:LucideIcon Grid.Column="0" Kind="Zap" Size="10.5" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding ComposerFooterTelemetryText}"
+                                               FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                               FontSize="10.5"
+                                               MaxLines="1"
+                                               TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" />
+                                </Grid>
+                            </Border>
+                        </arc:HoverCard.Trigger>
+                        <common:DeferredContent IsRealized="{Binding #ComposerFooterTelemetryHoverCard.IsOpen}">
+                            <DataTemplate x:DataType="gui:AgentGuiTabViewModel">
+                                <StackPanel DataContext="{Binding ComposerFooterTelemetryDetails}"
+                                            x:DataType="gui:ComposerFooterTelemetryDetails"
+                                            MinWidth="296" MaxWidth="328" Spacing="7" Margin="2">
+                                    <StackPanel Spacing="2" Margin="6,2,6,0">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                <lucide:LucideIcon Kind="Zap" Size="12"
+                                                                   Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                                   VerticalAlignment="Center" />
+                                                <TextBlock Text="{l:AppLangResource AgentGuiTelemetryTitle}"
+                                                           FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{arc:ArcDesignTokenResource Foreground}"
+                                                           VerticalAlignment="Center" />
+                                            </StackPanel>
+                                            <Border Grid.Column="1"
+                                                    Classes="telemetryStatusBadge"
+                                                    Classes.streaming="{Binding IsStreaming}"
+                                                    IsVisible="{Binding HasStatusBadge}"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding StatusBadgeText}"
+                                                           FontSize="10"
+                                                           FontWeight="Medium"
+                                                           VerticalAlignment="Center" />
+                                            </Border>
+                                        </Grid>
+                                        <TextBlock IsVisible="{Binding HasHeaderSubtitle}"
+                                                   Text="{Binding HeaderSubtitle}"
+                                                   Classes="hint"
+                                                   FontSize="10.5"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+
+                                    <Border IsVisible="{Binding HasSpeedOrCacheSection}"
+                                            Padding="8" Margin="4,0"
+                                            CornerRadius="7"
+                                            Background="{arc:ArcDesignTokenResource SurfaceMuted}">
+                                        <StackPanel Spacing="5">
+                                            <TextBlock Text="{l:AppLangResource AgentGuiTelemetrySpeedSection}"
+                                                       FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                       FontWeight="Medium"
+                                                       Foreground="{arc:ArcDesignTokenResource Foreground}" />
+
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                                <TextBlock Classes="hint"
+                                                           Text="{l:AppLangResource AgentGuiTelemetryCurrentTps}"
+                                                           VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1"
+                                                           Classes="telemetryValue"
+                                                           Classes.accent="{Binding IsStreaming}"
+                                                           Text="{Binding CurrentTpsText}" />
+                                            </Grid>
+
+                                            <Grid IsVisible="{Binding HasAverageTps}" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                                <TextBlock Classes="hint"
+                                                           Text="{l:AppLangResource AgentGuiTelemetryAverageTps}"
+                                                           VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1"
+                                                           Classes="telemetryValue"
+                                                           Text="{Binding AverageTpsText}" />
+                                            </Grid>
+
+                                            <StackPanel IsVisible="{Binding HasCacheHitRate}" Spacing="4">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                                    <TextBlock Classes="hint"
+                                                               Text="{l:AppLangResource AgentGuiTelemetryCacheHit}"
+                                                               VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Classes="telemetryValue"
+                                                               Classes.success="{Binding IsHighCacheHit}"
+                                                               Text="{Binding CacheHitRateText}" />
+                                                </Grid>
+                                                <ProgressBar Minimum="0" Maximum="100"
+                                                             Value="{Binding CacheHitRatePercent}"
+                                                             Height="4"
+                                                             VerticalAlignment="Center" />
+                                            </StackPanel>
+
+                                            <Grid IsVisible="{Binding HasSessionCacheHitRate}" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                                <TextBlock Classes="hint"
+                                                           Text="{l:AppLangResource AgentGuiTelemetrySessionCacheHit}"
+                                                           VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1"
+                                                           Classes="telemetryValue"
+                                                           Text="{Binding SessionCacheHitRateText}" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border IsVisible="{Binding HasTokenSection}"
+                                            Padding="8" Margin="4,0"
+                                            CornerRadius="7"
+                                            Background="{arc:ArcDesignTokenResource SurfaceMuted}">
+                                        <StackPanel Spacing="5">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                                <TextBlock Text="{l:AppLangResource AgentGuiTelemetryTokensSection}"
+                                                           FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                           FontWeight="Medium"
+                                                           Foreground="{arc:ArcDesignTokenResource Foreground}"
+                                                           VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1"
+                                                           IsVisible="{Binding HasTotalTokens}"
+                                                           Classes="telemetryValue"
+                                                           Text="{Binding TotalTokensText}" />
+                                            </Grid>
+
+                                            <StackPanel IsVisible="{Binding HasTokenRows}" Spacing="4">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                                    <TextBlock Classes="hint"
+                                                               Text="{l:AppLangResource AgentGuiTelemetryInput}"
+                                                               VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Classes="telemetryValue"
+                                                               Text="{Binding InputTokensText}" />
+                                                </Grid>
+
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                                    <TextBlock Classes="hint"
+                                                               Text="{l:AppLangResource AgentGuiTelemetryCacheRead}"
+                                                               VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Classes="telemetryValue"
+                                                               Classes.success="{Binding HasCacheReadTokens}"
+                                                               Text="{Binding CacheReadTokensText}" />
+                                                </Grid>
+
+                                                <Grid IsVisible="{Binding HasCacheWriteTokens}" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                                    <TextBlock Classes="hint"
+                                                               Text="{l:AppLangResource AgentGuiTelemetryCacheWrite}"
+                                                               VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Classes="telemetryValue"
+                                                               Text="{Binding CacheWriteTokensText}" />
+                                                </Grid>
+
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                                    <TextBlock Classes="hint"
+                                                               Text="{l:AppLangResource AgentGuiTelemetryOutput}"
+                                                               VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Classes="telemetryValue"
+                                                               Text="{Binding OutputTokensText}" />
+                                                </Grid>
+
+                                                <Grid IsVisible="{Binding HasThoughtTokens}" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                                    <TextBlock Classes="hint"
+                                                               Text="{l:AppLangResource AgentGuiTelemetryThought}"
+                                                               VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Classes="telemetryValue"
+                                                               Text="{Binding ThoughtTokensText}" />
+                                                </Grid>
+                                            </StackPanel>
+
+                                            <Grid IsVisible="{Binding HasLastTurnDuration}" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                                <TextBlock Classes="hint"
+                                                           Text="{l:AppLangResource AgentGuiTelemetryLastDuration}"
+                                                           VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1"
+                                                           Classes="telemetryValue"
+                                                           Text="{Binding LastTurnDurationText}" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <Border IsVisible="{Binding HasContextOrCostSection}"
+                                            Padding="8" Margin="4,0,4,2"
+                                            CornerRadius="7"
+                                            Background="{arc:ArcDesignTokenResource SurfaceMuted}">
+                                        <StackPanel Spacing="6">
+                                            <StackPanel IsVisible="{Binding HasContextWindow}" Spacing="4">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                                    <TextBlock Text="{l:AppLangResource AgentGuiTelemetryContextWindow}"
+                                                               FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                               FontWeight="Medium"
+                                                               Foreground="{arc:ArcDesignTokenResource Foreground}"
+                                                               VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Classes="telemetryValue"
+                                                               Text="{Binding ContextUsageText}" />
+                                                </Grid>
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                    <ProgressBar Minimum="0" Maximum="100"
+                                                                 Value="{Binding ContextUsagePercent}"
+                                                                 Height="4"
+                                                                 VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="1"
+                                                               Text="{Binding ContextUsagePercentText}"
+                                                               FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                               FontSize="10"
+                                                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                               VerticalAlignment="Center" />
+                                                </Grid>
+                                            </StackPanel>
+
+                                            <Grid IsVisible="{Binding HasCost}" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                                <TextBlock Classes="hint"
+                                                           Text="{l:AppLangResource AgentGuiTelemetrySessionCost}"
+                                                           VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1"
+                                                           Classes="telemetryValue"
+                                                           Text="{Binding CostText}" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </DataTemplate>
+                        </common:DeferredContent>
+                    </arc:HoverCard>
                     <TextBlock Grid.Column="1"
                                Classes="hint"
                                FontSize="10.5"
@@ -3124,7 +3398,7 @@
                 IsHitTestVisible="False"
                 Margin="10"
                 CornerRadius="12"
-                Background="#184C6EF5"
+                Background="{arc:ArcDesignTokenResource AccentSubtle}"
                 BorderBrush="{arc:ArcDesignTokenResource AccentStrong}"
                 BorderThickness="2">
             <Border HorizontalAlignment="Center"

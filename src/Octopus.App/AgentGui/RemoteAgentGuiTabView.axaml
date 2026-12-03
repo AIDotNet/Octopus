@@ -292,11 +292,11 @@
         <Border Grid.Row="1"
                 IsVisible="{Binding HasError}"
                 Padding="12,8"
-                Background="#18EF4444"
-                BorderBrush="#44EF4444"
+                Background="{arc:ArcDesignTokenResource DangerSubtle}"
+                BorderBrush="{arc:ArcDesignTokenResource Danger}"
                 BorderThickness="0,0,0,1">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                <lucide:LucideIcon Grid.Column="0" Kind="CircleAlert" Size="14" Foreground="#F87171" VerticalAlignment="Center" />
+                <lucide:LucideIcon Grid.Column="0" Kind="CircleAlert" Size="14" Foreground="{arc:ArcDesignTokenResource Danger}" VerticalAlignment="Center" />
                 <TextBlock Grid.Column="1" Text="{Binding ErrorBanner}" FontSize="{arc:ArcDesignTokenResource TypeXS}"
                            Foreground="{arc:ArcDesignTokenResource Foreground}" TextWrapping="Wrap" VerticalAlignment="Center" />
                 <arc:Button Grid.Column="2" Size="Small" Variant="Secondary" Command="{Binding ReloadCommand}">
@@ -439,7 +439,9 @@
                                                            MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
                                                            VerticalAlignment="Center" />
                                                 <Button Grid.Column="3" Classes="row" Width="18" Height="18" VerticalAlignment="Top"
-                                                        Command="{Binding RemoveCommand}">
+                                                        Command="{Binding RemoveCommand}"
+                                                        AutomationProperties.Name="{l:AppLangResource AccountRemove}"
+                                                        arc:Tooltip.Tip="{l:AppLangResource AccountRemove}">
                                                     <lucide:LucideIcon Kind="X" Size="10" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Button>
                                             </Grid>
@@ -466,7 +468,9 @@
                                                 <StackPanel Orientation="Horizontal" Spacing="4">
                                                     <lucide:LucideIcon Kind="{Binding Icon}" Size="11" VerticalAlignment="Center" />
                                                     <TextBlock Classes="hint" Text="{Binding Label}" VerticalAlignment="Center" />
-                                                    <Button Classes="row" Width="14" Height="14" Command="{Binding RemoveChipCommand}">
+                                                    <Button Classes="row" Width="14" Height="14" Command="{Binding RemoveChipCommand}"
+                                                            AutomationProperties.Name="{l:AppLangResource AccountRemove}"
+                                                            arc:Tooltip.Tip="{l:AppLangResource AccountRemove}">
                                                         <lucide:LucideIcon Kind="X" Size="10" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     </Button>
                                                 </StackPanel>
@@ -762,7 +766,9 @@
                                         <TextBlock Grid.Column="1" Text="{Binding Title}" FontWeight="SemiBold" FontSize="12.5" MaxLines="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                         <TextBlock Grid.Column="2" Classes="hint" Text="{Binding LineCountText}" VerticalAlignment="Center" />
                                         <arc:CopyButton Grid.Column="3" IsIconOnly="True" Value="{Binding FullScript}" />
-                                        <arc:Button Grid.Column="4" Classes="icon" Variant="Ghost" Command="{Binding CloseCommand}">
+                                        <arc:Button Grid.Column="4" Classes="icon" Variant="Ghost" Command="{Binding CloseCommand}"
+                                                    AutomationProperties.Name="{l:AppLangResource CloseItem}"
+                                                    arc:Tooltip.Tip="{l:AppLangResource CloseItem}">
                                             <lucide:LucideIcon Kind="X" Size="13" />
                                         </arc:Button>
                                     </Grid>
@@ -834,7 +840,7 @@
                 IsHitTestVisible="False"
                 Margin="10"
                 CornerRadius="12"
-                Background="#184C6EF5"
+                Background="{arc:ArcDesignTokenResource AccentSubtle}"
                 BorderBrush="{arc:ArcDesignTokenResource AccentStrong}"
                 BorderThickness="2">
             <Border HorizontalAlignment="Center" VerticalAlignment="Center" Padding="14,8" CornerRadius="8"

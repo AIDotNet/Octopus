@@ -1258,6 +1258,24 @@
     <unit id="AgentGuiComposerFooterStreaming"><segment><source>Streaming…</source><target state="translated">生成中…</target></segment></unit>
     <unit id="AgentGuiComposerFooterShortcutsMac"><segment><source>⌘P Quick Jump · ⌘, Settings</source><target state="translated">⌘P 快速跳转 · ⌘, 设置</target></segment></unit>
     <unit id="AgentGuiComposerFooterShortcutsOther"><segment><source>Ctrl+P Quick Jump · Ctrl+, Settings</source><target state="translated">Ctrl+P 快速跳转 · Ctrl+, 设置</target></segment></unit>
+    <unit id="AgentGuiTelemetryTitle"><segment><source>Session telemetry</source><target state="translated">会话性能遥测</target></segment></unit>
+    <unit id="AgentGuiTelemetryStatusStreaming"><segment><source>Streaming</source><target state="translated">生成中</target></segment></unit>
+    <unit id="AgentGuiTelemetryStatusTurns"><segment><source>{0} turns</source><target state="translated">{0} 轮</target></segment></unit>
+    <unit id="AgentGuiTelemetryStatusTurnSingular"><segment><source>1 turn</source><target state="translated">1 轮</target></segment></unit>
+    <unit id="AgentGuiTelemetrySpeedSection"><segment><source>Speed &amp; Cache</source><target state="translated">速度与缓存</target></segment></unit>
+    <unit id="AgentGuiTelemetryCurrentTps"><segment><source>Current / Last TPS</source><target state="translated">当前 / 上轮速度</target></segment></unit>
+    <unit id="AgentGuiTelemetryAverageTps"><segment><source>Session average TPS</source><target state="translated">会话平均速度</target></segment></unit>
+    <unit id="AgentGuiTelemetryCacheHit"><segment><source>Last turn cache hit</source><target state="translated">本轮缓存命中率</target></segment></unit>
+    <unit id="AgentGuiTelemetrySessionCacheHit"><segment><source>Session avg cache hit</source><target state="translated">会话累计缓存命中率</target></segment></unit>
+    <unit id="AgentGuiTelemetryTokensSection"><segment><source>Tokens (Total / Last)</source><target state="translated">Token 明细（累计 / 上轮）</target></segment></unit>
+    <unit id="AgentGuiTelemetryInput"><segment><source>Input</source><target state="translated">输入</target></segment></unit>
+    <unit id="AgentGuiTelemetryCacheRead"><segment><source>Cache read</source><target state="translated">缓存读取</target></segment></unit>
+    <unit id="AgentGuiTelemetryCacheWrite"><segment><source>Cache write</source><target state="translated">缓存写入</target></segment></unit>
+    <unit id="AgentGuiTelemetryOutput"><segment><source>Output</source><target state="translated">输出</target></segment></unit>
+    <unit id="AgentGuiTelemetryThought"><segment><source>Thought</source><target state="translated">思考</target></segment></unit>
+    <unit id="AgentGuiTelemetryLastDuration"><segment><source>Last turn duration</source><target state="translated">上轮耗时</target></segment></unit>
+    <unit id="AgentGuiTelemetryContextWindow"><segment><source>Context window</source><target state="translated">上下文窗口</target></segment></unit>
+    <unit id="AgentGuiTelemetrySessionCost"><segment><source>Session cost</source><target state="translated">会话费用</target></segment></unit>
     <unit id="AgentGuiPhaseResearch"><segment><source>Research</source><target state="translated">调研</target></segment></unit>
     <unit id="AgentGuiPhasePlan"><segment><source>Planned</source><target state="translated">计划已定</target></segment></unit>
     <unit id="AgentGuiPhasePlanGate"><segment><source>Plan Review</source><target state="translated">待审计划</target></segment></unit>
@@ -2060,5 +2078,37 @@
     <unit id="RelocateWorktreeWarningTitle"><segment><source>Some branch workspaces need attention</source><target state="translated">部分分支工作区需要处理</target></segment></unit>
     <unit id="RelocateWorktreeWarningBody"><segment><source>The project was relocated, but one or more linked git worktrees could not be repaired or are missing on disk:{0}</source><target state="translated">项目已重新定位，但以下分支工作区未能自动修复或在磁盘上已不存在：{0}</target></segment></unit>
     <unit id="RelocateWorktreeWarningClose"><segment><source>OK</source><target state="translated">知道了</target></segment></unit>
+    <unit id="CommonDismiss"><segment><source>Dismiss</source><target state="translated">关闭</target></segment></unit>
+    <unit id="CommonScrollToBottom"><segment><source>Scroll to bottom</source><target state="translated">滚动到底部</target></segment></unit>
+    <unit id="CommonTogglePin"><segment><source>Pin or unpin</source><target state="translated">置顶 / 取消置顶</target></segment></unit>
+    <unit id="CommonConfirm"><segment><source>Confirm</source><target state="translated">确认</target></segment></unit>
+    <unit id="AgentTimelineSearchToggle"><segment><source>Find in conversation</source><target state="translated">在对话中查找</target></segment></unit>
+    <unit id="WorktreeOpenDiff"><segment><source>Open diff</source><target state="translated">打开差异</target></segment></unit>
+    <unit id="GitConflictOursShort"><segment><source>Ours</source><target state="translated">我方</target></segment></unit>
+    <unit id="GitConflictTheirsShort"><segment><source>Theirs</source><target state="translated">对方</target></segment></unit>
+    <unit id="GitConflictOursPrefix"><segment><source>Ours: </source><target state="translated">我方：</target></segment></unit>
+    <unit id="GitConflictTheirsPrefix"><segment><source>  |  Theirs: </source><target state="translated">  |  对方：</target></segment></unit>
+    <unit id="McpArgumentsJsonLabel"><segment><source>Arguments (JSON)</source><target state="translated">参数 (JSON)</target></segment></unit>
+    <unit id="McpDebugRequest"><segment><source>Request</source><target state="translated">请求</target></segment></unit>
+    <unit id="McpDebugResponse"><segment><source>Response</source><target state="translated">响应</target></segment></unit>
+    <unit id="ProvidersSyncModels"><segment><source>Sync Models</source><target state="translated">同步模型</target></segment></unit>
+    <unit id="ProvidersTeamLabel"><segment><source>Team:</source><target state="translated">团队：</target></segment></unit>
+    <unit id="ProvidersTunnelTag"><segment><source>Tunnel</source><target state="translated">隧道</target></segment></unit>
+    <unit id="ProvidersAnthropicAuthVariable"><segment><source>Anthropic Auth Variable</source><target state="translated">Anthropic 认证环境变量</target></segment></unit>
+    <unit id="BudgetUnlimitedPlaceholder"><segment><source>Unlimited</source><target state="translated">不限</target></segment></unit>
+    <unit id="SettingsBackupGroupHeader"><segment><source>Backup &amp; Restore</source><target state="translated">备份与恢复</target></segment></unit>
+    <unit id="SettingsBackupRowHeader"><segment><source>Configuration backup</source><target state="translated">配置备份</target></segment></unit>
+    <unit id="SettingsBackupRowTip"><segment><source>Exports projects, agents, providers, bots, sandboxes, plugins, and preferences without API keys, tokens, private keys, or session histories.</source><target state="translated">导出项目、智能体、提供商、Bot、沙盒、插件和偏好设置，不包含 API Key、Token、私钥或会话历史。</target></segment></unit>
+    <unit id="SettingsBackupExport"><segment><source>Export Backup</source><target state="translated">导出备份</target></segment></unit>
+    <unit id="SettingsBackupImport"><segment><source>Import Backup</source><target state="translated">导入备份</target></segment></unit>
+    <unit id="SettingsBackupPreviewTitle"><segment><source>Backup Preview</source><target state="translated">备份预览</target></segment></unit>
+    <unit id="SettingsBackupSha256Verified"><segment><source>SHA-256 Verified</source><target state="translated">SHA-256 已校验</target></segment></unit>
+    <unit id="SettingsBackupLocalPathsTitle"><segment><source>Machine-local paths detected</source><target state="translated">检测到本机路径</target></segment></unit>
+    <unit id="SettingsBackupDeviceIdsTitle"><segment><source>Remote / SSH device IDs</source><target state="translated">远程 / SSH 设备 ID</target></segment></unit>
+    <unit id="SettingsBackupReauthTitle"><segment><source>Re-authorization required after restore</source><target state="translated">恢复后需要重新授权</target></segment></unit>
+    <unit id="SettingsBackupRestoreMode"><segment><source>Restore mode</source><target state="translated">恢复模式</target></segment></unit>
+    <unit id="SettingsBackupRestoreConfirm"><segment><source>Restore Configuration</source><target state="translated">恢复配置</target></segment></unit>
+    <unit id="SettingsBackupOverwriteWarning"><segment><source>Overwrite mode replaces your current projects, providers, accounts, bots, sandboxes, plugins, custom agents, and settings with the backup contents.</source><target state="translated">覆盖模式会用备份内容替换你当前的项目、提供商、账号、Bot、沙盒、插件、自定义智能体和设置。</target></segment></unit>
+    <unit id="SettingsBackupChecklistTitle"><segment><source>Post-Restore Re-Authorization Checklist</source><target state="translated">恢复后重新授权清单</target></segment></unit>
   </file>
 </xliff>

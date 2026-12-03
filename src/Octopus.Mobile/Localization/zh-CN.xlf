@@ -910,5 +910,6 @@
     <unit id="ConversationPlusMenu"><segment><source>More</source><target state="translated">更多</target></segment></unit>
     <unit id="ConversationExpandComposer"><segment><source>Expand input</source><target state="translated">全屏输入</target></segment></unit>
     <unit id="ConversationCollapseComposer"><segment><source>Collapse input</source><target state="translated">收起输入</target></segment></unit>
+    <unit id="ToggleExpand"><segment><source>Expand or collapse</source><target state="translated">展开或收起</target></segment></unit>
   </file>
 </xliff>

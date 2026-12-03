@@ -16,7 +16,8 @@
                     <TextBlock Classes="headerMeta" Text="{Binding MetaText}" IsVisible="{Binding HasContent}" />
                     <arc:Badge Tone="Warning" Size="Small" Content="{l:AppLangResource MdUnsaved}" IsVisible="{Binding ShowUnsaved}" />
                     <arc:Button x:Name="SaveButton" Classes="icon header" IsVisible="{Binding ShowSave}" Command="{Binding SaveDocumentCommand}"
-                                AutomationProperties.Name="{l:AppLangResource MdSave}">
+                                AutomationProperties.Name="{l:AppLangResource MdSave}"
+                                arc:Tooltip.Tip="{l:AppLangResource MdSave}">
                         <lucide:LucideIcon Kind="Save" Size="14" />
                     </arc:Button>
                     <!-- Rendered (the editor, or the read-only preview of a file the editor cannot keep intact), the preview beside the editor (diagrams drawn), or the source. -->

@@ -17,9 +17,6 @@
     <arcm:Page.Resources>
         <StreamGeometry x:Key="MoreGlyph">M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z M19 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z M5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z</StreamGeometry>
         <StreamGeometry x:Key="ClipGlyph">M21 11l-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7</StreamGeometry>
-        <StreamGeometry x:Key="ChevronDownGlyph">M6 9l6 6 6-6</StreamGeometry>
-        <StreamGeometry x:Key="ChevronUpGlyph">M18 15l-6-6-6 6</StreamGeometry>
-        <StreamGeometry x:Key="ChevronRightGlyph">M9 6l6 6-6 6</StreamGeometry>
         <StreamGeometry x:Key="CircleCheckGlyph">M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M9 12l2 2 4-4</StreamGeometry>
         <StreamGeometry x:Key="CircleAlertGlyph">M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 8v4 M12 16h.01</StreamGeometry>
         <StreamGeometry x:Key="CircleGlyph">M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z</StreamGeometry>
@@ -719,10 +716,10 @@
                   Margin="0,1">
                 <Panel Grid.Column="0" Width="12" Height="12" VerticalAlignment="Center">
                     <arc:ArcSpinner Width="10" Height="10" IsVisible="{Binding IsRunning}" VerticalAlignment="Center" />
-                    <TextBlock Text="✓" FontSize="11" Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                               IsVisible="{Binding IsCompleted}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    <TextBlock Text="✕" FontSize="11" Foreground="{arc:ArcDesignTokenResource Danger}"
-                               IsVisible="{Binding IsFailed}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Check}" Size="11" Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                  IsVisible="{Binding IsCompleted}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.X}" Size="11" Foreground="{arc:ArcDesignTokenResource Danger}"
+                                  IsVisible="{Binding IsFailed}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Panel>
                 <TextBlock Grid.Column="1"
                            Classes="tickerVerb"
@@ -860,7 +857,7 @@
                                                                TextTrimming="CharacterEllipsis"
                                                                MaxWidth="240"
                                                                VerticalAlignment="Center" />
-                                                    <arc:ArcGlyph Data="{StaticResource ChevronRightGlyph}" Size="10"
+                                                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ChevronRight}" Size="10"
                                                                   Foreground="{arc:ArcDesignTokenResource TextMuted}"
                                                                   VerticalAlignment="Center" />
                                                 </StackPanel>
@@ -1098,7 +1095,7 @@
                                                         <arc:ArcGlyph Grid.Column="4"
                                                                       Classes="disclosure-chevron"
                                                                       Classes.expanded="{Binding IsExpanded}"
-                                                                      Data="{StaticResource ChevronDownGlyph}"
+                                                                      Data="{x:Static arc:ArcIcons.ChevronDown}"
                                                                       Size="11"
                                                                       IsVisible="{Binding CanExpand}"
                                                                       Foreground="{arc:ArcDesignTokenResource TextMuted}"
@@ -1159,15 +1156,16 @@
                                                     Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).OpenFileCommand}"
                                                     CommandParameter="{Binding FilePath}">
                                                 <Border Classes="attachChip">
-                                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                                        <arc:ArcSpinner Width="11" Height="11" IsVisible="{Binding IsWorking}" VerticalAlignment="Center" />
-                                                        <TextBlock Text="{Binding DisplayLabel}"
+                                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                                                        <arc:ArcSpinner Grid.Column="0" Width="11" Height="11" IsVisible="{Binding IsWorking}" VerticalAlignment="Center" />
+                                                        <TextBlock Grid.Column="1"
+                                                                   Text="{Binding DisplayLabel}"
                                                                    FontSize="12"
                                                                    Foreground="{arc:ArcDesignTokenResource Accent}"
                                                                    MaxLines="1"
                                                                    TextTrimming="CharacterEllipsis"
                                                                    VerticalAlignment="Center" />
-                                                    </StackPanel>
+                                                    </Grid>
                                                 </Border>
                                             </Button>
                                             </StackPanel>
@@ -1225,7 +1223,7 @@
                                             <arc:ArcGlyph Grid.Column="4"
                                                           Classes="disclosure-chevron"
                                                           Classes.expanded="{Binding IsWorkExpanded}"
-                                                          Data="{StaticResource ChevronDownGlyph}"
+                                                          Data="{x:Static arc:ArcIcons.ChevronDown}"
                                                           Size="11"
                                                           IsVisible="{Binding CanExpandWork}"
                                                           Foreground="{arc:ArcDesignTokenResource TextMuted}"
@@ -1451,7 +1449,7 @@
                     Margin="0,0,4,2"
                     IsVisible="False"
                     AutomationProperties.Name="Scroll to bottom">
-                <arc:ArcGlyph Data="{StaticResource ChevronDownGlyph}"
+                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ChevronDown}"
                               Size="16"
                               Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
             </Button>
@@ -1494,14 +1492,13 @@
                                 Classes.done="{Binding IsAllTasksCompleted}">
                             <TextBlock Name="TaskListRatio" Text="{Binding TaskRatioText}" />
                         </Border>
-                        <Panel Grid.Column="3" Width="14" Height="14" VerticalAlignment="Center">
-                            <arc:ArcGlyph Data="{StaticResource ChevronUpGlyph}" Size="12"
-                                          Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                          IsVisible="{Binding !IsTaskListExpanded}" />
-                            <arc:ArcGlyph Data="{StaticResource ChevronDownGlyph}" Size="12"
-                                          Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                          IsVisible="{Binding IsTaskListExpanded}" />
-                        </Panel>
+                        <arc:ArcGlyph Grid.Column="3"
+                                      Classes="disclosure-chevron-up"
+                                      Classes.expanded="{Binding IsTaskListExpanded}"
+                                      Data="{x:Static arc:ArcIcons.ChevronDown}"
+                                      Size="12"
+                                      Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                      VerticalAlignment="Center" />
                     </Grid>
                 </Button>
 
@@ -1636,14 +1633,13 @@
                                        MaxLines="1"
                                        TextTrimming="CharacterEllipsis"
                                        VerticalAlignment="Center" />
-                            <Panel Grid.Column="3" Width="14" Height="14" VerticalAlignment="Center">
-                                <arc:ArcGlyph Data="{StaticResource ChevronUpGlyph}" Size="12"
-                                              Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                              IsVisible="{Binding !IsQueueExpanded}" />
-                                <arc:ArcGlyph Data="{StaticResource ChevronDownGlyph}" Size="12"
-                                              Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                              IsVisible="{Binding IsQueueExpanded}" />
-                            </Panel>
+                            <arc:ArcGlyph Grid.Column="3"
+                                          Classes="disclosure-chevron-up"
+                                          Classes.expanded="{Binding IsQueueExpanded}"
+                                          Data="{x:Static arc:ArcIcons.ChevronDown}"
+                                          Size="12"
+                                          Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                          VerticalAlignment="Center" />
                         </Grid>
                     </Button>
                     <Button Name="ClearQueueButton"
@@ -1835,9 +1831,10 @@
                         Command="{Binding Voice.OpenSettingsCommand}" />
                 <Button Grid.Column="2"
                         Classes="inlineLinkBtn"
-                        Content="✕"
                         Command="{Binding Voice.DismissProblemCommand}"
-                        AutomationProperties.Name="{l:MobileLangResource Cancel}" />
+                        AutomationProperties.Name="{l:MobileLangResource Cancel}">
+                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.X}" Size="12" VerticalAlignment="Center" />
+                </Button>
             </Grid>
         </Border>
 
@@ -2011,10 +2008,11 @@
                                            FontSize="11.5"
                                            FontWeight="SemiBold"
                                            Foreground="{arc:ArcDesignTokenResource Accent}" />
-                                <TextBlock Text="×"
-                                           FontSize="11.5"
-                                           Foreground="{arc:ArcDesignTokenResource Accent}"
-                                           Opacity="0.7" />
+                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.X}"
+                                              Size="10"
+                                              Foreground="{arc:ArcDesignTokenResource Accent}"
+                                              Opacity="0.7"
+                                              VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <!-- Compact Model + Effort composite trigger. -->

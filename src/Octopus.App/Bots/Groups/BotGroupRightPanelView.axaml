@@ -154,10 +154,10 @@
                                         <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
                                             <TextBlock Classes="body" FontWeight="SemiBold" Text="{Binding Name}"
                                                        TextTrimming="CharacterEllipsis" />
-                                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                <Ellipse Width="6" Height="6" Fill="{Binding AgentAccent}" VerticalAlignment="Center" />
-                                                <TextBlock Classes="hint" FontSize="11" Text="{Binding AgentName}" TextTrimming="CharacterEllipsis" />
-                                            </StackPanel>
+                                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="4" VerticalAlignment="Center">
+                                                <Ellipse Grid.Column="0" Width="6" Height="6" Fill="{Binding AgentAccent}" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1" Classes="hint" FontSize="11" Text="{Binding AgentName}" TextTrimming="CharacterEllipsis" />
+                                            </Grid>
                                             <TextBlock Classes="hint" FontSize="11" Text="{Binding HostName}" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
 
@@ -298,12 +298,12 @@
                                             <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
                                                 <TextBlock Classes="body" FontSize="12" FontWeight="Medium"
                                                            Text="{Binding FileName}" TextTrimming="CharacterEllipsis" />
-                                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                                    <Ellipse Width="5.5" Height="5.5" Fill="{Binding BotBrush}" VerticalAlignment="Center" />
-                                                    <TextBlock Classes="hint" FontSize="10.5" Text="{Binding BotName}" VerticalAlignment="Center" />
-                                                    <TextBlock Classes="hint" FontSize="10.5" IsVisible="{Binding HasDirectoryHint}"
+                                                <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="5" VerticalAlignment="Center">
+                                                    <Ellipse Grid.Column="0" Width="5.5" Height="5.5" Fill="{Binding BotBrush}" VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="1" Classes="hint" FontSize="10.5" Text="{Binding BotName}" VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="2" Classes="hint" FontSize="10.5" IsVisible="{Binding HasDirectoryHint}"
                                                                Text="{Binding DirectoryHint}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                </StackPanel>
+                                                </Grid>
                                             </StackPanel>
                                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3" IsVisible="{Binding HasLineStats}" VerticalAlignment="Center">
                                                 <TextBlock FontSize="10.5" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
@@ -458,12 +458,14 @@
                                         </StackPanel>
                                         <arc:Button Grid.Column="2" Classes="ex-icon" Variant="Ghost" VerticalAlignment="Center"
                                                     Command="{Binding JumpToBotCommand}"
+                                                    AutomationProperties.Name="{l:AppLangResource BotGroupRightJumpToBot}"
                                                     arc:Tooltip.Tip="{l:AppLangResource BotGroupRightJumpToBot}">
                                             <lucide:LucideIcon Kind="ArrowUpRight" Size="14" />
                                         </arc:Button>
                                         <arc:Button Grid.Column="3" Classes="ex-icon" Variant="Ghost" VerticalAlignment="Center"
                                                     IsVisible="{Binding CanRemove}"
                                                     Command="{Binding RemoveCommand}"
+                                                    AutomationProperties.Name="{l:AppLangResource BotGroupRightRemoveMember}"
                                                     arc:Tooltip.Tip="{l:AppLangResource BotGroupRightRemoveMember}">
                                             <lucide:LucideIcon Kind="X" Size="13" />
                                         </arc:Button>
@@ -504,6 +506,7 @@
                 <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="7">
                     <arc:Button Classes="ex-icon" Variant="Ghost" VerticalAlignment="Center"
                                 Command="{Binding CloseInspectorCommand}"
+                                AutomationProperties.Name="{Binding InspectorBackTooltip}"
                                 arc:Tooltip.Tip="{Binding InspectorBackTooltip}">
                         <lucide:LucideIcon Kind="ChevronLeft" Size="15" />
                     </arc:Button>
@@ -525,13 +528,16 @@
                     </StackPanel>
 
                     <arc:Button Grid.Column="3" Classes="ex-icon" Variant="Ghost" VerticalAlignment="Center"
-                                Command="{Binding RefreshInspectorCommand}">
+                                Command="{Binding RefreshInspectorCommand}"
+                                AutomationProperties.Name="{l:AppLangResource ExplorerRefresh}"
+                                arc:Tooltip.Tip="{l:AppLangResource ExplorerRefresh}">
                         <lucide:LucideIcon Kind="RefreshCw" Size="13" />
                     </arc:Button>
 
                     <arc:Button Grid.Column="4" Classes="ex-icon" Variant="Ghost" VerticalAlignment="Center"
                                 IsVisible="{Binding CanOpenFullInspectorSession}"
                                 Command="{Binding OpenFullInspectorSessionCommand}"
+                                AutomationProperties.Name="{Binding InspectorOpenFullLabel}"
                                 arc:Tooltip.Tip="{Binding InspectorOpenFullLabel}">
                         <lucide:LucideIcon Kind="ExternalLink" Size="13" />
                     </arc:Button>

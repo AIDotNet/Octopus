@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:l="using:Octopus.App.Localization"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:settings="using:Octopus.App.Settings"
              xmlns:s="using:Octopus.App.Plugins.Settings"
@@ -68,7 +69,9 @@
         </Grid>
 
         <arc:Alert Tone="{Binding MessageTone}" Title="{Binding Message}" IsVisible="{Binding HasMessage}">
-            <arc:Button Variant="Ghost" Size="Small" HorizontalAlignment="Right" Command="{Binding DismissMessageCommand}">
+            <arc:Button Variant="Ghost" Size="Small" HorizontalAlignment="Right" Command="{Binding DismissMessageCommand}"
+                        AutomationProperties.Name="{l:AppLangResource CommonDismiss}"
+                        arc:Tooltip.Tip="{l:AppLangResource CommonDismiss}">
                 <lucide:LucideIcon Kind="X" Size="14" />
             </arc:Button>
         </arc:Alert>
@@ -320,27 +323,27 @@
                                     </Border>
 
                                     <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
-                                        <StackPanel Orientation="Horizontal" Spacing="4">
-                                            <lucide:LucideIcon Kind="Sparkles" Size="11"
+                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="4">
+                                            <lucide:LucideIcon Grid.Column="0" Kind="Sparkles" Size="11"
                                                                Foreground="{arc:ArcDesignTokenResource AccentStrong}"
                                                                VerticalAlignment="Center" />
-                                            <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                            <TextBlock Grid.Column="1" FontSize="{arc:ArcDesignTokenResource TypeXS}"
                                                        FontWeight="SemiBold"
                                                        Foreground="{arc:ArcDesignTokenResource AccentStrong}"
                                                        Text="{Binding FeaturedKicker}"
                                                        TextTrimming="CharacterEllipsis" />
-                                        </StackPanel>
-                                        <StackPanel Orientation="Horizontal" Spacing="5">
-                                            <TextBlock Classes="name"
+                                        </Grid>
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="5" HorizontalAlignment="Left">
+                                            <TextBlock Grid.Column="0" Classes="name"
                                                        FontWeight="SemiBold"
                                                        Text="{Binding Name}"
                                                        TextTrimming="CharacterEllipsis"
                                                        VerticalAlignment="Center" />
-                                            <lucide:LucideIcon Kind="BadgeCheck" Size="13"
+                                            <lucide:LucideIcon Grid.Column="1" Kind="BadgeCheck" Size="13"
                                                                Foreground="{arc:ArcDesignTokenResource Accent}"
                                                                VerticalAlignment="Center"
                                                                IsVisible="{Binding PublisherVerified}" />
-                                        </StackPanel>
+                                        </Grid>
                                         <TextBlock Classes="hint"
                                                    Text="{Binding Description}"
                                                    TextWrapping="Wrap"
@@ -429,15 +432,15 @@
                                                TextTrimming="CharacterEllipsis" />
 
                                     <!-- Publisher + verified tick + category -->
-                                    <StackPanel Grid.Row="2" Margin="0,2,0,0" Orientation="Horizontal" Spacing="4">
-                                        <TextBlock Classes="hint" Text="{Binding PublisherSlug}" VerticalAlignment="Center" />
-                                        <lucide:LucideIcon Kind="BadgeCheck" Size="12"
+                                    <Grid Grid.Row="2" Margin="0,2,0,0" ColumnDefinitions="Auto,Auto,Auto,*" ColumnSpacing="4">
+                                        <TextBlock Grid.Column="0" Classes="hint" Text="{Binding PublisherSlug}" VerticalAlignment="Center" />
+                                        <lucide:LucideIcon Grid.Column="1" Kind="BadgeCheck" Size="12"
                                                            Foreground="{arc:ArcDesignTokenResource Accent}"
                                                            VerticalAlignment="Center"
                                                            IsVisible="{Binding PublisherVerified}" />
-                                        <TextBlock Classes="hint" Text="·" VerticalAlignment="Center" />
-                                        <TextBlock Classes="hint" Text="{Binding CategoryLabel}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                    </StackPanel>
+                                        <TextBlock Grid.Column="2" Classes="hint" Text="·" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="3" Classes="hint" Text="{Binding CategoryLabel}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                    </Grid>
 
                                     <!-- 2-line description -->
                                     <TextBlock Grid.Row="3"
