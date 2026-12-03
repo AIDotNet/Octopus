@@ -7917,14 +7917,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
         }
 
+        var sessionConfigOptions = session.ConfigOptions;
         if (!string.IsNullOrWhiteSpace(_desiredEffortId)
-            && Composer.ShowEffortSelector
-            && Composer.EffortConfigId is { } effortCfgId
-            && !string.Equals(Composer.SelectedEffortId, _desiredEffortId, StringComparison.OrdinalIgnoreCase))
+            && sessionConfigOptions.FirstOrDefault(AgentComposerCapabilities.IsEffortOption) is { } effortOption
+            && !string.Equals(effortOption.CurrentValue, _desiredEffortId, StringComparison.OrdinalIgnoreCase))
         {
             try
             {
-                await session.SetConfigOptionAsync(effortCfgId, _desiredEffortId, ct).ConfigureAwait(false);
+                await session.SetConfigOptionAsync(effortOption.Id, _desiredEffortId, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {

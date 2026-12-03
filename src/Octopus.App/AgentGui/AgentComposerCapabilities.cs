@@ -1019,14 +1019,30 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                 RebuildEffectiveSessionModels();
             }
 
-            if (effortOpt is { Options.Count: > 0 })
+            if (effortOpt is not null)
             {
                 _hasLiveEffort = true;
                 _effortConfigId = effortOpt.Id;
-                EffortOptions = [.. effortOpt.Options.Select(o => new SelectOption(o.Value, o.Name))];
-                SelectedEffortId = effortOpt.CurrentValue ?? effortOpt.Options[0].Value;
-                ShowEffortSelector = true;
-                RebuildEffortChoices(effortOpt.Options.Select(o => (o.Value, o.Name, o.Description)));
+                if (effortOpt.Options.Count > 0)
+                {
+                    EffortOptions = [.. effortOpt.Options.Select(o => new SelectOption(o.Value, o.Name))];
+                    SelectedEffortId = effortOpt.CurrentValue ?? effortOpt.Options[0].Value;
+                    ShowEffortSelector = true;
+                    RebuildEffortChoices(effortOpt.Options.Select(o => (o.Value, o.Name, o.Description)));
+                }
+                else
+                {
+                    EffortOptions = [];
+                    EffortChoices.Clear();
+                    if (_effortStepLabels.Count > 0)
+                    {
+                        _effortStepLabels = [];
+                        OnPropertyChanged(nameof(EffortStepLabels));
+                    }
+                    SelectedEffortId = effortOpt.CurrentValue;
+                    ShowEffortSelector = false;
+                    NotifyEffortPresentationChanged();
+                }
             }
             else if (initialized is not null)
             {
@@ -1138,7 +1154,7 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         finally { _syncing = false; }
     }
 
-    private static bool IsEffortOption(AcpSessionConfigOption opt) =>
+    internal static bool IsEffortOption(AcpSessionConfigOption opt) =>
         string.Equals(opt.Category, "thought_level", StringComparison.OrdinalIgnoreCase)
         || string.Equals(opt.Category, "reasoning_effort", StringComparison.OrdinalIgnoreCase)
         || string.Equals(opt.Category, "effort", StringComparison.OrdinalIgnoreCase)
