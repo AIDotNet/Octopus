@@ -70,6 +70,9 @@ public sealed partial class BotChatRowViewModel : ObservableObject
         Icon = chat.Kind switch
         {
             BotChatKind.Home => LucideIconKind.House,
+            BotChatKind.Channel => Channels.BotChannelCardViewModel.ResolveIcon(
+                null,
+                bot.Channels.FirstOrDefault(c => string.Equals(c.Id, chat.ChannelBindingId, StringComparison.Ordinal))?.ProviderId),
             BotChatKind.Automation => LucideIconKind.Clock,
             BotChatKind.Connector => LucideIconKind.Plug,
             _ => LucideIconKind.MessageSquare,
@@ -167,7 +170,8 @@ public sealed partial class BotTreeNodeViewModel : ObservableObject
         Action<BotTreeNodeViewModel> togglePause,
         Func<BotTreeNodeViewModel, Task> rename,
         Func<BotTreeNodeViewModel, Task> delete,
-        Bitmap? avatarImage = null)
+        Bitmap? avatarImage = null,
+        bool hasChannelError = false)
     {
         BotId = bot.Id;
         Name = bot.Name;
@@ -181,6 +185,7 @@ public sealed partial class BotTreeNodeViewModel : ObservableObject
         AvatarIcon = NewBotDialogViewModel.ParseIcon(bot.Icon, LucideIconKind.Bot);
         AgentAccent = NewBotDialogViewModel.AgentAccent(bot.AgentId);
         IsPaused = bot.IsPaused;
+        HasChannelError = hasChannelError;
         IsUnread = bot.IsUnread;
         IsCurrent = isCurrent;
         IsExpanded = isExpanded;
@@ -211,6 +216,7 @@ public sealed partial class BotTreeNodeViewModel : ObservableObject
     public LucideIconKind AvatarIcon { get; }
     public IBrush AgentAccent { get; }
     public bool IsPaused { get; }
+    public bool HasChannelError { get; }
     public bool IsUnread { get; }
     public ObservableCollection<BotChatRowViewModel> Chats { get; } = [];
 
@@ -301,10 +307,12 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
     private readonly IItemActivityService? _activity;
     private readonly IBotGroupService? _botGroups;
     private readonly Remote.SharedBotsViewModel? _sharedBots;
+    private readonly Channels.BotChannelRuntime? _channelRuntime;
     private readonly HashSet<Remote.SharedBotHostViewModel> _groupHosts = [];
     private readonly EventHandler<BotChangedEventArgs> _onBotsChanged;
     private readonly EventHandler<BotGroupChangedEventArgs>? _onBotGroupsChanged;
     private readonly EventHandler<string>? _onActivityChanged;
+    private readonly Action<Channels.ChannelRuntimeStatus>? _onChannelStatusChanged;
     private readonly EventHandler _onKeymapChanged;
     private bool _disposed;
 
@@ -316,7 +324,8 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         IProjectIconStore? icons = null,
         IItemActivityService? activity = null,
         IBotGroupService? botGroups = null,
-        Remote.SharedBotsViewModel? sharedBots = null)
+        Remote.SharedBotsViewModel? sharedBots = null,
+        Channels.BotChannelRuntime? channelRuntime = null)
     {
         _bots = bots;
         _dialogs = dialogs;
@@ -326,6 +335,7 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         _activity = activity;
         _botGroups = botGroups;
         _sharedBots = sharedBots;
+        _channelRuntime = channelRuntime;
         _sharedBots?.PropertyChanged += OnSharedBotsChanged;
         _sharedBots?.Hosts.CollectionChanged += OnGroupHostsChanged;
         SyncGroupHosts();
@@ -376,6 +386,15 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
                 RebuildBots();
             });
             _activity.Changed += _onActivityChanged;
+        }
+
+        if (_channelRuntime is not null)
+        {
+            _onChannelStatusChanged = _ => UiContext.Run(() =>
+            {
+                if (!_disposed) RebuildBots();
+            });
+            _channelRuntime.StatusChanged += _onChannelStatusChanged;
         }
 
         ArcLanguage.Changed += OnLanguageChanged;
@@ -434,6 +453,10 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         {
             _activity.Changed -= _onActivityChanged;
         }
+        if (_channelRuntime is not null && _onChannelStatusChanged is not null)
+        {
+            _channelRuntime.StatusChanged -= _onChannelStatusChanged;
+        }
         ArcLanguage.Changed -= OnLanguageChanged;
         _sharedBots?.PropertyChanged -= OnSharedBotsChanged;
         _sharedBots?.Hosts.CollectionChanged -= OnGroupHostsChanged;
@@ -463,6 +486,7 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool HasGroups { get; private set; }
     [ObservableProperty] public partial bool HasAnyContent { get; private set; }
     [ObservableProperty] public partial bool IsEmpty { get; private set; }
+    [ObservableProperty] public partial bool HasAnyChannelError { get; private set; }
 
     public bool ShowNewGroupButton => _botGroups is not null;
     public string NewBotShortcutHint => _keymap.Hint(AppCommand.NewBot);
@@ -810,13 +834,19 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         var activeChatId = hasActiveGroup ? null : _bots.CurrentChat?.Id;
 
         BotSections.Clear();
+        HasAnyChannelError = _channelRuntime?.HasAnyBotChannelError() == true;
         var nodes = new List<BotTreeNodeViewModel>(all.Count);
         foreach (var bot in all)
         {
             var botMatches = query.Length == 0 || bot.Name.Contains(query, StringComparison.OrdinalIgnoreCase);
             var orderedChats = bot.Chats
                 .Where(c => c.Kind != BotChatKind.GroupMember)
-                .OrderBy(c => c.Kind == BotChatKind.Home ? 0 : 1)
+                .OrderBy(c => c.Kind switch
+                {
+                    BotChatKind.Home => 0,
+                    BotChatKind.Channel => 1,
+                    _ => 2,
+                })
                 .ThenByDescending(c => c.IsOpen)
                 .ThenByDescending(c => c.LastActivityAt)
                 .Where(c => botMatches
@@ -830,7 +860,8 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
             }
 
             var chatVms = new List<BotChatRowViewModel>(orderedChats.Count);
-            var needs = bot.Items.Count(i => i.Status == BotWorkItemStatus.NeedsYou);
+            var needs = bot.Items.Count(i => i.Status == BotWorkItemStatus.NeedsYou)
+                + bot.Channels.Sum(c => c.Access.PendingRequests.Count);
             var working = bot.Items.Any(i => i.Status == BotWorkItemStatus.Working);
 
             foreach (var chat in orderedChats)
@@ -882,7 +913,8 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
                 togglePause: node => _bots.SetBotPaused(node.BotId, !node.IsPaused),
                 rename: RenameBotAsync,
                 delete: DeleteBotAsync,
-                avatarImage: _icons?.Load(bot.Image)));
+                avatarImage: _icons?.Load(bot.Image),
+                hasChannelError: _channelRuntime?.HasAnyChannelError(bot.Id) == true));
         }
 
         // Ungrouped bots stay on top (matching the flat list when no bot has a group);

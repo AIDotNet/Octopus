@@ -6,6 +6,7 @@ namespace Octopus.App.Bots.Remote;
 public sealed partial class SharedBotRowViewModel : IBotSidebarNode
 {
     public bool IsCurrent => IsSelected;
+    public bool HasChannelError => false;
     public string HostStatus => HostOnline ? "主机在线" : "主机离线";
     public bool ShowCollapsedNeeds => !IsExpanded && Chats.Any(c => c.NeedsYou);
     public bool ShowCollapsedWorking => !IsExpanded && !ShowCollapsedNeeds && Chats.Any(c => c.IsWorking);

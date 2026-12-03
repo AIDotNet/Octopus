@@ -669,6 +669,15 @@
                             CornerRadius="9"
                             Padding="10,6">
                         <StackPanel Spacing="4">
+                            <StackPanel IsVisible="{Binding IsChannelMessage}" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <lucide:LucideIcon Kind="Radio" Size="11" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
+                                <TextBlock Classes="hint" FontSize="10.5" Text="{Binding ChannelSourceHeader}" VerticalAlignment="Center" />
+                                <Border IsVisible="{Binding IsChannelGuest}" Padding="4,0" CornerRadius="4"
+                                        Background="{arc:ArcDesignTokenResource WarningSubtle}" VerticalAlignment="Center">
+                                    <TextBlock Text="{l:AppLangResource BotChannelGuestBadge}" FontSize="9.5" FontWeight="SemiBold"
+                                               Foreground="{arc:ArcDesignTokenResource Warning}" />
+                                </Border>
+                            </StackPanel>
                             <ItemsControl ItemsSource="{Binding Attachments}" IsVisible="{Binding HasAttachments}">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
@@ -1007,6 +1016,10 @@
                                    Text="{Binding WarningMessage}"
                                    FontSize="{arc:ArcDesignTokenResource TypeXS}" TextWrapping="Wrap"
                                    Foreground="{arc:ArcDesignTokenResource Warning}" />
+                        <StackPanel IsVisible="{Binding HasForwardedChannelNotice}" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <lucide:LucideIcon Kind="Radio" Size="11" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
+                            <TextBlock Classes="hint" FontSize="11" Text="{Binding ForwardedChannelNotice}" VerticalAlignment="Center" />
+                        </StackPanel>
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <ItemsControl ItemsSource="{Binding Actions}">
                                 <ItemsControl.ItemsPanel>

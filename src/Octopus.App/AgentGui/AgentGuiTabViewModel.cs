@@ -457,6 +457,117 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private readonly PluginMcpServer? _pluginMcp;
     private readonly PluginAgentBridge? _pluginAgents;
     private readonly Octopus.Storage.ISessionStatsStore? _sessionStats;
+    private readonly Octopus.App.Bots.Channels.BotChannelRuntime? _channelRuntime;
+    private string? _channelBotId;
+    private string? _channelBindingId;
+    private bool _syncingChannelSetting;
+    private string? _failedOutboundBindingId;
+    private string? _failedOutboundOpId;
+    private string? _failedOutboundPlatformName;
+    private readonly EventHandler<BotChangedEventArgs>? _onBotsChannelChanged;
+
+    [ObservableProperty] public partial bool IsChannelSession { get; private set; }
+    [ObservableProperty] public partial string ChannelBannerText { get; private set; } = "";
+    [ObservableProperty] public partial bool SyncDesktopReplies { get; set; }
+    [ObservableProperty] public partial string? ChannelReceiptText { get; private set; }
+    [ObservableProperty] public partial bool HasChannelReceipt { get; private set; }
+    [ObservableProperty] public partial bool IsChannelReceiptFailed { get; private set; }
+
+    partial void OnSyncDesktopRepliesChanged(bool value)
+    {
+        if (_syncingChannelSetting || _bots is null || string.IsNullOrWhiteSpace(_channelBotId) || string.IsNullOrWhiteSpace(_channelBindingId))
+        {
+            return;
+        }
+        var bindingId = _channelBindingId;
+        _bots.MutateChannels(_channelBotId, list =>
+        {
+            var binding = list.FirstOrDefault(c => string.Equals(c.Id, bindingId, StringComparison.Ordinal));
+            if (binding is null) return false;
+            binding.Delivery.SyncDesktopReplies = value;
+            return true;
+        });
+    }
+
+    [RelayCommand]
+    private async Task RetryChannelDeliveryAsync()
+    {
+        if (_channelRuntime is null || string.IsNullOrWhiteSpace(_failedOutboundBindingId) || string.IsNullOrWhiteSpace(_failedOutboundOpId))
+        {
+            return;
+        }
+        var ok = await _channelRuntime.RetryFailedOutboundAsync(_failedOutboundBindingId, _failedOutboundOpId);
+        if (ok)
+        {
+            IsChannelReceiptFailed = false;
+            ChannelReceiptText = AppLangResources.Format(AppLangResourceKind.BotChannelReceiptSubmitted, _failedOutboundPlatformName ?? "Channel");
+        }
+    }
+
+    private void RefreshChannelSessionState()
+    {
+        if (_bots is null) return;
+        foreach (var bot in _bots.Bots)
+        {
+            var chat = bot.Chats.FirstOrDefault(c => string.Equals(c.Id, _item.Id, StringComparison.Ordinal));
+            if (chat is null) continue;
+            if (chat.Kind != Octopus.Core.Bots.BotChatKind.Channel || string.IsNullOrWhiteSpace(chat.ChannelBindingId))
+            {
+                IsChannelSession = false;
+                return;
+            }
+            var binding = bot.Channels.FirstOrDefault(c => string.Equals(c.Id, chat.ChannelBindingId, StringComparison.Ordinal));
+            _channelBotId = bot.Id;
+            _channelBindingId = chat.ChannelBindingId;
+            var channelLabel = binding?.DisplayName;
+            if (string.IsNullOrWhiteSpace(channelLabel)) channelLabel = binding?.ProviderId ?? "Channel";
+            ChannelBannerText = AppLangResources.Format(AppLangResourceKind.BotChannelChatBanner, channelLabel);
+            _syncingChannelSetting = true;
+            try
+            {
+                SyncDesktopReplies = binding?.Delivery.SyncDesktopReplies ?? false;
+            }
+            finally
+            {
+                _syncingChannelSetting = false;
+            }
+            IsChannelSession = true;
+            return;
+        }
+    }
+
+    private void OnChannelReceiptUpdated(Octopus.App.Bots.Channels.ChannelOutboundReceipt receipt)
+    {
+        if (!string.Equals(receipt.ChatId, _item.Id, StringComparison.Ordinal)) return;
+        SetUi(() =>
+        {
+            HasChannelReceipt = true;
+            if (receipt.Failed)
+            {
+                IsChannelReceiptFailed = true;
+                _failedOutboundBindingId = receipt.BindingId;
+                _failedOutboundOpId = receipt.OperationId;
+                _failedOutboundPlatformName = receipt.PlatformName;
+                ChannelReceiptText = AppLangResources.Format(AppLangResourceKind.BotChannelReceiptFailedRetry, receipt.PlatformName);
+            }
+            else if (receipt.Delivered)
+            {
+                IsChannelReceiptFailed = false;
+                _failedOutboundBindingId = null;
+                _failedOutboundOpId = null;
+                _failedOutboundPlatformName = null;
+                ChannelReceiptText = AppLangResources.Format(AppLangResourceKind.BotChannelReceiptDelivered, receipt.PlatformName);
+            }
+            else
+            {
+                IsChannelReceiptFailed = false;
+                _failedOutboundBindingId = null;
+                _failedOutboundOpId = null;
+                _failedOutboundPlatformName = null;
+                ChannelReceiptText = AppLangResources.Format(AppLangResourceKind.BotChannelReceiptSubmitted, receipt.PlatformName);
+            }
+        });
+    }
 
     public AgentGuiTabViewModel(
         Project project,
@@ -487,7 +598,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         ISessionTelemetryService? telemetry = null,
         PluginMcpServer? pluginMcp = null,
         PluginAgentBridge? pluginAgents = null,
-        Octopus.Storage.ISessionStatsStore? sessionStats = null)
+        Octopus.Storage.ISessionStatsStore? sessionStats = null,
+        Octopus.App.Bots.Channels.BotChannelRuntime? channelRuntime = null)
     {
         _project = project;
         _item = item;
@@ -511,6 +623,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _pluginMcp = pluginMcp;
         _pluginAgents = pluginAgents;
         _sessionStats = sessionStats;
+        _channelRuntime = channelRuntime;
         _workspaceCommands = workspaceCommands;
         _subagents = subagents;
         _modelDiscovery = modelDiscovery;
@@ -576,6 +689,27 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         try { _budgetGuard = Octopus.App.Composition.AppHost.Services.GetService(typeof(Octopus.Core.Usage.IUsageBudgetGuard)) as Octopus.Core.Usage.IUsageBudgetGuard; } catch { }
         _budgetGuard?.Tripped += OnBudgetTripped;
         _projects.Changed += OnProjectsChanged;
+        if (_channelRuntime is not null)
+        {
+            _channelRuntime.TurnBridge.ReceiptUpdated += OnChannelReceiptUpdated;
+            var latestReceipt = _channelRuntime.TurnBridge.GetReceiptsForChat(_item.Id).FirstOrDefault();
+            if (latestReceipt is not null)
+            {
+                OnChannelReceiptUpdated(latestReceipt);
+            }
+        }
+        if (_bots is not null)
+        {
+            RefreshChannelSessionState();
+            _onBotsChannelChanged = (_, e) =>
+            {
+                if (e.Kind is BotChangeKind.Channels or BotChangeKind.Bots)
+                {
+                    SetUi(RefreshChannelSessionState);
+                }
+            };
+            _bots.Changed += _onBotsChannelChanged;
+        }
     }
 
     private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
@@ -7150,6 +7284,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 request.Options,
                 opt => SetUi(() => ResolvePermission(opt))));
 
+            if (_channelRuntime?.ApprovalBridge.GetForwardedPlatformName(approvalId) is { } forwardedPlatform)
+            {
+                card.ForwardedChannelNotice = AppLangResources.Format(AppLangResourceKind.BotChannelApprovalForwarded, forwardedPlatform);
+            }
+
             // Bubble spawned child permission requests up to the parent session so the user can approve in-place.
             // A reused standalone session has no structural parent; an open batch owner is its approval parent instead.
             var approvalParentItemId = _item.ParentItemId;
@@ -8284,6 +8423,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         FinalizeSessionStats();
         _projects.Changed -= OnProjectsChanged;
         _budgetGuard?.Tripped -= OnBudgetTripped;
+        _channelRuntime?.TurnBridge.ReceiptUpdated -= OnChannelReceiptUpdated;
+        if (_bots is not null && _onBotsChannelChanged is not null)
+        {
+            _bots.Changed -= _onBotsChannelChanged;
+        }
         if (_telemetry is not null)
         {
             _telemetry.Changed -= OnSessionTelemetryChanged;

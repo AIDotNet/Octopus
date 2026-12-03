@@ -4,6 +4,14 @@ namespace Octopus.Core.Bots.Channels;
 
 public sealed record ChannelPromptAttachment(string RelativePath, string Kind);
 
+public sealed record ParsedChannelEnvelope(
+    string Platform,
+    string Conversation,
+    string SenderName,
+    bool IsOwner,
+    string MessageId,
+    string Body);
+
 /// <summary>
 /// Formats inbound external channel messages into the canonical prompt envelope:
 /// <code>
@@ -53,6 +61,75 @@ public static class ChannelPromptEnvelope
         }
 
         return sb.ToString();
+    }
+
+    private const string HeaderPrefix = "[Octopus channel message · ";
+
+    /// <summary>Parses a canonical channel prompt envelope produced by <see cref="Build"/>.</summary>
+    public static ParsedChannelEnvelope? TryParse(string? text)
+    {
+        if (string.IsNullOrEmpty(text) || !text.StartsWith(HeaderPrefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var lineEnd = text.IndexOf('\n');
+        var headerLine = lineEnd >= 0 ? text[..lineEnd] : text;
+        headerLine = headerLine.TrimEnd('\r');
+        if (!headerLine.EndsWith(']'))
+        {
+            return null;
+        }
+
+        var inner = headerLine[HeaderPrefix.Length..^1];
+        var parts = inner.Split(" · ", StringSplitOptions.None);
+        if (parts.Length < 4)
+        {
+            return null;
+        }
+
+        var platform = parts[0].Trim();
+        var conversation = parts[1].Trim();
+        var fromPart = parts[2].Trim();
+        var msgPart = parts[3].Trim();
+
+        if (!fromPart.StartsWith("from ", StringComparison.Ordinal) || !msgPart.StartsWith("msg ", StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var fromRest = fromPart["from ".Length..].Trim();
+        bool isOwner;
+        string senderName;
+        if (fromRest.EndsWith(" (owner)", StringComparison.Ordinal))
+        {
+            isOwner = true;
+            senderName = fromRest[..^" (owner)".Length].Trim();
+        }
+        else if (fromRest.EndsWith(" (guest, not owner)", StringComparison.Ordinal))
+        {
+            isOwner = false;
+            senderName = fromRest[..^" (guest, not owner)".Length].Trim();
+        }
+        else
+        {
+            return null;
+        }
+
+        var messageId = msgPart["msg ".Length..].Trim();
+        var body = lineEnd >= 0 && lineEnd + 1 < text.Length ? text[(lineEnd + 1)..] : "";
+        // Strip trailing "[attachments: ...]" line from display body since attachment chips render separately.
+        var attIdx = body.LastIndexOf("\n[attachments: ", StringComparison.Ordinal);
+        if (attIdx >= 0 && body.TrimEnd().EndsWith(']'))
+        {
+            body = body[..attIdx];
+        }
+        else if (body.StartsWith("[attachments: ", StringComparison.Ordinal) && body.TrimEnd().EndsWith(']'))
+        {
+            body = "";
+        }
+
+        return new ParsedChannelEnvelope(platform, conversation, senderName, isOwner, messageId, body.TrimEnd('\r', '\n'));
     }
 
     private static string SanitizeMeta(string? value, string fallback)

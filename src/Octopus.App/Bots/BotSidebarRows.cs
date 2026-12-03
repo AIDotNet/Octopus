@@ -23,6 +23,9 @@ public interface IBotSidebarNode : INotifyPropertyChanged
     bool IsCurrent { get; }
     bool IsExpanded { get; }
     bool IsPaused { get; }
+    bool HasChannelError { get; }
+    bool ShowHostOnlineDot => HostOnline && !HasChannelError;
+    bool ShowHostOfflineDot => !HostOnline && !HasChannelError;
     bool ShowCollapsedNeeds { get; }
     bool ShowCollapsedWorking { get; }
     bool ShowUnreadDot { get; }

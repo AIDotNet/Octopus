@@ -121,6 +121,15 @@ public interface IDialogService
     /// <summary>Shows the "Add to &lt;BotName&gt;" connector catalog dialog.</summary>
     Task ShowConnectorCatalogAsync(Octopus.Core.Bots.BotDefinition bot, Octopus.App.Bots.IBotService bots);
 
+    /// <summary>Shows the 3-step messaging channel onboarding wizard (+ post-setup pairing screen).</summary>
+    Task ShowChannelSetupAsync(
+        Octopus.Core.Bots.BotDefinition bot,
+        Octopus.App.Bots.IBotService bots,
+        Octopus.App.Bots.Channels.BotChannelRuntime runtime,
+        string? preselectedProviderId = null,
+        Action<string>? openUrl = null,
+        Action? openMarketplace = null) => Task.CompletedTask;
+
     /// <summary>Shows the Bot Avatar Picker dialog (icon carousel, palette, or custom image upload).</summary>
     Task<Octopus.App.Bots.BotAvatarChoice?> AskBotAvatarAsync(Octopus.Core.Bots.BotDefinition bot);
 
