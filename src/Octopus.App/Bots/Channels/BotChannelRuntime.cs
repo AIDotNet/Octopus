@@ -43,6 +43,8 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
     private readonly Func<ITabContentRegistry?> _tabs;
     private readonly TimeProvider _time;
     private readonly IChannelVoiceTranscriber? _voiceTranscriber;
+    private readonly Func<Groups.IBotGroupService?>? _groups;
+    private readonly ChannelBridgeServer _bridgeServer;
 
     private readonly ChannelPairingManager _pairing = new();
     private readonly ConcurrentDictionary<string, ChannelRuntimeStatus> _statuses = new(StringComparer.Ordinal);
@@ -114,7 +116,8 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         MediaModule media,
         Func<ITabContentRegistry?> tabs,
         TimeProvider? time = null,
-        IChannelVoiceTranscriber? voiceTranscriber = null)
+        IChannelVoiceTranscriber? voiceTranscriber = null,
+        Func<Groups.IBotGroupService?>? groups = null)
     {
         _bots = bots;
         _store = store;
@@ -126,6 +129,11 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         _tabs = tabs;
         _time = time ?? TimeProvider.System;
         _voiceTranscriber = voiceTranscriber;
+        _groups = groups;
+        _bridgeServer = new ChannelBridgeServer(
+            HandleBridgeInboundAsync,
+            HandleBridgeStatus,
+            HandleBridgeLog);
 
         _channelsModule.Bridge = this;
 
@@ -197,6 +205,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
 
     private string? ResolvePluginId(string bindingId)
     {
+        _bridgeServer.RevokeToken(bindingId);
         if (_connections.TryGetValue(bindingId, out var conn)) return conn.PluginId;
         var (_, binding) = FindBotAndBinding(bindingId);
         return FindProvider(binding?.ProviderId)?.PluginId;
@@ -445,6 +454,111 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         return await TurnBridge.DeliverPendingOutboundAsync(bot, binding, caps, pending, cancellationToken: ct).ConfigureAwait(false);
     }
 
+    /// <summary>Localhost-only WebSocket bridge server for external Node/Python/Go channel processes (P3).</summary>
+    public ChannelBridgeServer BridgeServer => _bridgeServer;
+
+    /// <summary>Starts the loopback bridge server (if needed) and issues a high-entropy token for <paramref name="bindingId"/>.</summary>
+    public (string EndpointUrl, string Token) IssueBridgeToken(string bindingId) => _bridgeServer.IssueToken(bindingId);
+
+    /// <summary>
+    /// Handles an incoming forwarded webhook request for <paramref name="bindingId"/> (P3).
+    /// Disabled by default (<see cref="BotChannelBinding.WebhookEnabled"/> must be explicitly opted in).
+    /// </summary>
+    public async Task<(int StatusCode, string Body)> HandleWebhookAsync(
+        string bindingId,
+        string method,
+        IReadOnlyDictionary<string, string>? headers,
+        string body,
+        CancellationToken ct = default)
+    {
+        const int maxWebhookBytes = 2 * 1024 * 1024;
+        var (_, binding) = FindBotAndBinding(bindingId);
+        if (binding is null || !binding.Enabled)
+        {
+            return (404, "{\"error\":\"Channel binding not found or disabled.\"}");
+        }
+        if (!binding.WebhookEnabled)
+        {
+            return (403, "{\"error\":\"Webhook ingress is disabled for this channel.\"}");
+        }
+        if (Encoding.UTF8.GetByteCount(body ?? "") > maxWebhookBytes)
+        {
+            return (413, "{\"error\":\"Webhook payload exceeds 2 MB limit.\"}");
+        }
+        if (!_connections.TryGetValue(bindingId, out var conn) || conn.Host.State != PluginHostState.Running)
+        {
+            return (503, "{\"error\":\"Channel plugin is not running.\"}");
+        }
+
+        var hdrObj = new JsonObject();
+        if (headers is not null)
+        {
+            foreach (var (k, v) in headers)
+            {
+                if (!string.IsNullOrWhiteSpace(k)) hdrObj[k.ToLowerInvariant()] = v;
+            }
+        }
+        var payload = new JsonObject
+        {
+            ["connId"] = bindingId,
+            ["bindingId"] = bindingId,
+            ["method"] = method.ToUpperInvariant(),
+            ["headers"] = hdrObj,
+            ["body"] = body ?? "",
+        };
+
+        try
+        {
+            var json = await conn.Host.InvokeAsync(
+                $"channel.webhook:{conn.ChannelId}",
+                [payload],
+                TimeSpan.FromSeconds(15),
+                ct).ConfigureAwait(false);
+            var obj = string.IsNullOrWhiteSpace(json) ? null : JsonNode.Parse(json) as JsonObject;
+            var status = obj?["status"]?.GetValue<int>() ?? 200;
+            var respBody = obj?["body"]?.GetValue<string>() ?? "{\"ok\":true}";
+            return (status, respBody);
+        }
+        catch (PluginInvokeException ex) when (ex.Code == "NotFound")
+        {
+            return (501, "{\"error\":\"This channel plugin does not implement webhook handling.\"}");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            AppendAudit(bindingId, "webhook_error", ChannelSecretRedactor.Redact(ex.Message), null, null, isError: true);
+            return (500, "{\"error\":\"Webhook handler failed.\"}");
+        }
+    }
+
+    private async Task<JsonObject> HandleBridgeInboundAsync(string bindingId, JsonObject eventPayload, CancellationToken ct)
+    {
+        var (bot, binding) = FindBotAndBinding(bindingId);
+        if (bot is null || binding is null)
+        {
+            return new JsonObject { ["ok"] = false, ["reason"] = "unknown_binding" };
+        }
+        var res = await ProcessInboundEventCoreAsync(bot, binding, eventPayload, ct).ConfigureAwait(false);
+        return res as JsonObject ?? new JsonObject { ["ok"] = true };
+    }
+
+    private void HandleBridgeStatus(string bindingId, string state, string? detail)
+    {
+        var (bot, binding) = FindBotAndBinding(bindingId);
+        if (bot is null || binding is null) return;
+        var normalized = state.Trim().ToLowerInvariant();
+        var isErr = normalized is ChannelConnectionStates.Error or ChannelConnectionStates.NeedsLogin or ChannelConnectionStates.Conflict;
+        UpdateStatus(bot.Id, binding.Id, normalized, isErr ? null : detail, isErr ? detail : null);
+        AppendAudit(binding.Id, "bridge_status", $"{normalized}{(string.IsNullOrWhiteSpace(detail) ? "" : ": " + detail)}", null, null, isErr);
+    }
+
+    private void HandleBridgeLog(string bindingId, string level, string message)
+    {
+        var (_, binding) = FindBotAndBinding(bindingId);
+        if (binding is null) return;
+        var isErr = level.Equals("error", StringComparison.OrdinalIgnoreCase);
+        AppendAudit(bindingId, "bridge_log", ChannelSecretRedactor.Redact(message), null, null, isErr);
+    }
+
     // ---------------------------------------------------------------- IChannelPluginBridge (plugin -> host)
 
     public async Task<JsonNode?> OnReceiveAsync(PluginHost plugin, string connId, JsonObject eventPayload, CancellationToken cancellationToken)
@@ -458,6 +572,12 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         {
             return new JsonObject { ["ok"] = false, ["reason"] = "unauthorized_plugin" };
         }
+
+        return await ProcessInboundEventCoreAsync(bot, binding, eventPayload, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<JsonNode?> ProcessInboundEventCoreAsync(BotDefinition bot, BotChannelBinding binding, JsonObject eventPayload, CancellationToken cancellationToken)
+    {
 
         var kind = (eventPayload["kind"]?.GetValue<string>() ?? "message").Trim().ToLowerInvariant();
         var convKey = eventPayload["conversationKey"]?.GetValue<string>() ?? eventPayload["chatId"]?.GetValue<string>() ?? "";
@@ -716,7 +836,19 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         await pipeline.SerialGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            // Step 5: Session mapping
+            // Step 5 (P3): When TargetGroupId is configured, route inbound channel messages into that Bot Group room
+            // so @member mentions wake the corresponding member bots and group replies flow back to the channel.
+            if (!string.IsNullOrWhiteSpace(binding.TargetGroupId) && _groups?.Invoke() is { } groupService)
+            {
+                var group = groupService.FindGroup(binding.TargetGroupId!);
+                if (group is not null)
+                {
+                    await RouteInboundBatchToGroupAsync(binding, groupService, group, batch, last).ConfigureAwait(false);
+                    return;
+                }
+            }
+
+            // Step 5 (default): Single-Bot session mapping
             var isGroup = last.ConversationType is "group" or "thread";
             var chatId = await ResolveOrCreateChatIdAsync(bot, binding, last.ConversationKey, last.ConversationType, last.ConversationTitle, last.IsOwner).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(chatId)) return;
@@ -1237,6 +1369,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         if (string.IsNullOrWhiteSpace(bindingId)) return;
         CancelPendingRestart(bindingId);
         _restartAttempts.TryRemove(bindingId, out _);
+        _bridgeServer.RevokeToken(bindingId);
         if (_connections.TryGetValue(bindingId, out var conn))
         {
             await StopConnectionInternalAsync(conn).ConfigureAwait(false);
@@ -1437,6 +1570,13 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
 
     public async Task<ChannelSendResult> SendRawCommandAsync(string bindingId, JsonObject command, CancellationToken cancellationToken)
     {
+        if (_bridgeServer.IsConnected(bindingId))
+        {
+            command["connId"] = bindingId;
+            command["bindingId"] = bindingId;
+            return await _bridgeServer.SendCommandAsync(bindingId, command, cancellationToken).ConfigureAwait(false);
+        }
+
         if (!_connections.TryGetValue(bindingId, out var conn) || conn.Host.State != PluginHostState.Running)
         {
             return new ChannelSendResult(false, Error: "Channel is not connected.");
@@ -1470,6 +1610,97 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             return new ChannelSendResult(false, Error: ex.Message);
+        }
+    }
+
+    private async Task RouteInboundBatchToGroupAsync(
+        BotChannelBinding binding,
+        Groups.IBotGroupService groupService,
+        BotGroupDefinition group,
+        List<InboundEnvelopeItem> batch,
+        InboundEnvelopeItem last)
+    {
+        var combinedText = string.Join("\n\n", batch.Select(b => b.Text).Where(t => !string.IsNullOrWhiteSpace(t)));
+        if (string.IsNullOrWhiteSpace(combinedText)) return;
+
+        var forwardedOps = new HashSet<string>(StringComparer.Ordinal);
+        var settled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? rootMsgId = null;
+
+        async Task ForwardCompletedTurnsAsync()
+        {
+            if (string.IsNullOrWhiteSpace(rootMsgId)) return;
+            var page = groupService.ReadRoom(group.Id, threadId: null, beforeSequence: null, limit: 40);
+            var related = page.Messages
+                .Where(m => string.Equals(m.Id, rootMsgId, StringComparison.Ordinal)
+                         || string.Equals(m.EffectiveRootRequestId, rootMsgId, StringComparison.Ordinal))
+                .ToList();
+            if (related.Count == 0) return;
+
+            var anyActive = false;
+            var caps = ResolveCapabilities(binding.Id);
+            foreach (var msg in related)
+            {
+                foreach (var turn in msg.Turns)
+                {
+                    if (turn.Status is BotGroupTurnStatus.Queued or BotGroupTurnStatus.Running)
+                    {
+                        anyActive = true;
+                        continue;
+                    }
+                    bool shouldSend;
+                    lock (forwardedOps)
+                    {
+                        shouldSend = forwardedOps.Add(turn.OperationId);
+                    }
+                    if (!shouldSend || string.IsNullOrWhiteSpace(turn.Reply)) continue;
+                    var formatted = $"**{turn.BotName}**：\n{turn.Reply}";
+                    var redacted = ChannelSecretRedactor.Redact(formatted);
+                    var converted = ChannelMarkdownConverter.Convert(redacted, caps.Text.Format);
+                    foreach (var chunk in ChannelMessageChunker.Chunk(converted, caps.Text.MaxLength, caps.Text.Format))
+                    {
+                        await SendRawCommandAsync(binding.Id, new JsonObject
+                        {
+                            ["op"] = "send",
+                            ["conversationKey"] = last.ConversationKey,
+                            ["replyTo"] = last.MessageId,
+                            ["text"] = chunk,
+                            ["opId"] = $"grp_{turn.OperationId}"[..Math.Min(16, 4 + turn.OperationId.Length)],
+                        }, CancellationToken.None).ConfigureAwait(false);
+                    }
+                }
+            }
+
+            if (!anyActive && related.Any(m => m.Turns.Count > 0))
+            {
+                settled.TrySetResult();
+            }
+        }
+
+        void OnGroupChanged(object? sender, Groups.BotGroupChangedEventArgs e)
+        {
+            if (e.Kind == Groups.BotGroupChangeKind.Messages
+                && string.Equals(e.GroupId, group.Id, StringComparison.Ordinal))
+            {
+                _ = ForwardCompletedTurnsAsync();
+            }
+        }
+
+        groupService.Changed += OnGroupChanged;
+        try
+        {
+            var posted = await groupService.SendMessageAsync(group.Id, group.Revision, combinedText).ConfigureAwait(false);
+            rootMsgId = posted.Id;
+            await ForwardCompletedTurnsAsync().ConfigureAwait(false);
+            try
+            {
+                await settled.Task.WaitAsync(TimeSpan.FromMinutes(10)).ConfigureAwait(false);
+            }
+            catch (TimeoutException) { }
+        }
+        finally
+        {
+            groupService.Changed -= OnGroupChanged;
         }
     }
 
@@ -1808,6 +2039,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         {
             await StopConnectionInternalAsync(conn).ConfigureAwait(false);
         }
+        await _bridgeServer.DisposeAsync().ConfigureAwait(false);
         ApprovalBridge.Dispose();
         TurnBridge.Dispose();
         if (ReferenceEquals(_channelsModule.Bridge, this))

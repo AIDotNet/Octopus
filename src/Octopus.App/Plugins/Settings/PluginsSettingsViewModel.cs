@@ -220,6 +220,7 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
         var categories = new (string Value, string Label)[]
         {
             ("all", PluginText.Get("全部分类", "All")),
+            ("channels", PluginText.Get("频道", "Channels")),
             ("agent", PluginText.Get("智能体", "Agents")),
             ("utility", PluginText.Get("工具", "Utilities")),
             ("editor", PluginText.Get("查看器 / 编辑器", "Editors & Views")),

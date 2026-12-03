@@ -1274,6 +1274,14 @@ export const channels = Object.freeze({
     if (typeof impl.render === 'function') {
       disposables.push(handle(`channel.render:${id}`, req => impl.render(req ?? {})));
     }
+    if (typeof impl.webhook === 'function') {
+      disposables.push(handle(`channel.webhook:${id}`, req => {
+        const cfg = req ?? {};
+        const connId = String(cfg.connId ?? cfg.bindingId ?? id);
+        const entry = activeChannelConns.get(connId);
+        return impl.webhook(cfg, entry?.conn);
+      }));
+    }
     const reg = provider('channel')(id, impl);
     return disposable(() => {
       for (const d of disposables) d.dispose();

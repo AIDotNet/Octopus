@@ -154,6 +154,10 @@ public sealed class BotChannelBinding
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     /// <summary>Optional cached capabilities refined by the plugin after login.</summary>
     public ChannelCapabilities? RefinedCapabilities { get; set; }
+    /// <summary>Optional Bot Group id: when set, inbound channel messages route into that group room (supporting @member routing) instead of a single Bot chat.</summary>
+    public string? TargetGroupId { get; set; }
+    /// <summary>Opt-in webhook ingress toggle (default false per zero-knowledge relay policy).</summary>
+    public bool WebhookEnabled { get; set; }
 }
 
 /// <summary>An identified external user on a messaging platform.</summary>

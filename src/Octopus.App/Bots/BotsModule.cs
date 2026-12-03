@@ -38,7 +38,8 @@ internal static class BotsModule
             sp.GetRequiredService<Octopus.Plugins.Catalog.IPluginCatalog>(),
             sp.GetRequiredService<Octopus.Plugins.Runtime.Modules.ChannelsModule>(),
             sp.GetRequiredService<Octopus.Plugins.Runtime.Modules.MediaModule>(),
-            () => sp.GetService<Octopus.App.Workspace.ITabContentRegistry>()));
+            () => sp.GetService<Octopus.App.Workspace.ITabContentRegistry>(),
+            groups: () => sp.GetService<Groups.IBotGroupService>()));
         services.AddSingleton(sp => new BotScheduleMcpServer(
             sp.GetRequiredService<IBotService>(),
             sp.GetRequiredService<BotScheduler>(),

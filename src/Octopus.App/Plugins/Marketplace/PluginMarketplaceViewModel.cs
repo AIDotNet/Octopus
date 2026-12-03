@@ -124,6 +124,18 @@ public sealed partial class PluginMarketplaceViewModel : ObservableObject, IDisp
 
     public void Toggle() => SetActive(!IsActive);
 
+    public void OpenCategory(string category)
+    {
+        if (!string.IsNullOrWhiteSpace(category))
+        {
+            FilterMode = "marketplace";
+            SelectedMarketPlugin = null;
+            SelectedInstalledPlugin = null;
+            Plugins.MarketCategory = category;
+        }
+        SetActive(true);
+    }
+
     partial void OnFilterModeChanged(string value)
     {
         OnPropertyChanged(nameof(FilterAllVariant));

@@ -2105,6 +2105,12 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     {
         try
         {
+            if (Composition.AppHost.Services.GetService(typeof(Plugins.Marketplace.PluginMarketplaceViewModel))
+                is Plugins.Marketplace.PluginMarketplaceViewModel market)
+            {
+                market.OpenCategory("channels");
+                return;
+            }
             Composition.AppHost.Get<Shell.ISettingsNavigator>().OpenSettings("plugins");
         }
         catch { }

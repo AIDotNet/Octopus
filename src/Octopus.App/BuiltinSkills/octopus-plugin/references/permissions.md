@@ -29,6 +29,8 @@ Every capability must be declared in `plugin.json` under `"permissions"` and gra
 | `"agents": { "launchHooks": true }` | `agents.launchHooks` | **High** | Augment agent launches with dynamic env vars, instructions, or MCP servers (dangerous env vars like `PATH`, `LD_PRELOAD`, `DYLD_*`, `OCTOPUS_*` tokens are always blocked by the host). |
 | `"agents": { "sessions": ["control"] }` | `agents.sessions.control` | **High** | Send prompts to or cancel running agent sessions. |
 | `"agents": { "approval": true }` | `agents.approval` | **High** | Inspect or block agent tool approval requests via guardrail hooks. |
+| `"channels": true` | `channels` | **High** | Connect a Bot to an external IM platform (`channels.register`, `media.download`/`upload`/`inspect`/`readChunk`, long-poll timeouts up to 90s). |
+| `"net": { "sockets": ["wss.example.com"] }` | `net.sockets` | **Medium** | Open `wss://` WebSocket connections to allowlisted hosts (private/loopback IPs blocked by default, max 2 sockets per plugin). |
 | `"fs": { "project": { "access": "readwrite" } }` / `external` / `agentData` | `fs.*` | **High** | Write project files or access paths outside the project. |
 | `"secrets": true` | `secrets` | **High** | Store and read plugin-scoped secrets in the OS keychain. |
 | `"process": { "run": [...] }` | `process.run` | **High** | Run allowlisted external executables. |

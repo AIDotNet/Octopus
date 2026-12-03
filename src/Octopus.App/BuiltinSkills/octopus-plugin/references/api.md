@@ -309,6 +309,19 @@ A file-backed theme can add a Lottie animation beside local and remote agent com
 | `workingSpeed` | `1.6` | Multiplier while the agent is working, clamped to 0–4; changes blend over 300 ms. |
 | `opacity` | `1.0` | Clamped to 0–1. |
 
+---
+
+## 6. Messaging Channels (`contributes.channels`, `channels`, `socket`, `media`, `crypto`)
+
+Messaging channel plugins connect Octopus Bots to external IM platforms (Telegram, Feishu, DingTalk, WeCom, WeChat ClawBot, Slack, Discord, QQ, or custom adapters). The plugin is a thin protocol adapter; access control, pairing, approvals, streaming throttling, markdown dialect conversion, chunking, secret redaction, and persistence are handled by the host `BotChannelRuntime`.
+
+- **Manifest**: declare `"activation": ["onChannel:<id>"]`, `"permissions": { "channels": true, "net": { "hosts": [...], "sockets": [...] } }`, and `"contributes": { "channels": [{ id, title, icon, auth, settings, capabilities }] }`.
+- **Registration**: `channels.register(id, { verify?, login?: { start, poll }, start(conn), stop?(conn), send(req, conn), webhook?(req, conn) })`.
+- **Inbound**: `conn.receive({ kind: 'message' | 'callback' | 'stop', messageId, conversationKey, conversationType, senderId, senderName, text, mentioned, attachments })`, `conn.status('connecting' | 'online' | 'needs_login' | 'conflict' | 'error', detail)`, `conn.log(level, msg)`, `conn.state.get/set(key)`.
+- **Outbound (`send(req, conn)`)**: handles `op: 'send' | 'edit' | 'stream' (phase: 'begin' | 'update' | 'end', text, delta) | 'draft' | 'typing' | 'react' | 'sendFile' | 'commands'`.
+- **WebSockets & Media**: `await socket(url)` (allowlisted `wss://`, text + binary frames); `media.download(src, { connId, maxBytes, decrypt })`, `media.upload(fileRef, { url, method, form, fileField, rawBody, encrypt })`, `media.inspect(fileRef)`, `media.readChunk(fileRef, { offset, length })` (outbound host files only, ≤ 512 KB); `crypto.hmacSha256 / sha256 / sha1 / aesCbcDecrypt / aesEcbDecrypt / randomBytes`.
+- **External Language Bridge**: for non-JS SDKs (Node/Python/Go), use the built-in `octopus.channel-bridge` channel and connect your local process to `ws://127.0.0.1:<port>/channels/bridge` with the per-channel bearer token.
+
 The resolved real path, including file and directory symlinks, must remain inside the plugin package. Absolute paths, package escapes, missing files and files over 1 MiB warn and disable only the mascot. Package-local `../assets/…` paths from a `themes/` directory are allowed. JSON-only runtime registrations/overrides have no theme directory, so their mascot is ignored with a warning.
 
 Native Skottie renders vectors without loading external images or fonts. Image-bearing animations can load, but their images are omitted. The overlay does not receive pointer input. Hidden, detached, zero-opacity or static mascots stop their frame timer; inactive windows use about 15 fps instead of 30 fps. OS Reduce Motion holds frame 0 and stops the timer. Switching theme releases the old animation; in-flight draw operations retain their own reference until the compositor finishes.
