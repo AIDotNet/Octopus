@@ -46,12 +46,12 @@ git fetch origin --tags
 git status --short                       # 工作区要干净；有未提交改动就问用户要不要先提交
 git rev-parse HEAD origin/main           # 要发的提交必须已经在 origin/main 上
 gh run list --workflow ci.yml --branch main --limit 3   # 这个提交的 CI 要是绿的
-gh secret list                           # 必须齐：UPDATE_SIGNING_KEY、APPLE_* 五件、WINDOWS_CERTIFICATE/PASSWORD、ANDROID_* 三件
+gh secret list                           # 必须齐：UPDATE_SIGNING_KEY、APPLE_* 五件、ANDROID_* 三件（WINDOWS_* 可选）
 python3 -I .agents/skills/publish-release/scripts/release_version.py check <版本>
 ```
 
 - 正式标签和预览标签都会发布给用户，签名是 fail-closed：缺任何一个必需 Secret 都不能发。这里的检查只看 Secret 名称，绝不打印或读取值。
-- 必需 Secret：`UPDATE_SIGNING_KEY`；macOS 的 `APPLE_CERTIFICATE`、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_ID`、`APPLE_TEAM_ID`、`APPLE_APP_SPECIFIC_PASSWORD`；Windows 的 `WINDOWS_CERTIFICATE`、`WINDOWS_CERTIFICATE_PASSWORD`；Android 的 `ANDROID_KEYSTORE`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`。`OCTOPUS_RELEASE_TOKEN` 只控制 Octopus Server 镜像，仍可缺省但要在发布说明里说明。
+- 必需 Secret：`UPDATE_SIGNING_KEY`；macOS 的 `APPLE_CERTIFICATE`、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_ID`、`APPLE_TEAM_ID`、`APPLE_APP_SPECIFIC_PASSWORD`；Android 的 `ANDROID_KEYSTORE`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`。Windows 的 `WINDOWS_CERTIFICATE`、`WINDOWS_CERTIFICATE_PASSWORD` 可选（未配置时按旧逻辑发布未签名包）；`OCTOPUS_RELEASE_TOKEN` 只控制 Octopus Server 镜像，仍可缺省但要在发布说明里说明。
 - Android 密钥用 `tools/make-android-keystore.sh` 生成，只生成一次、永久保管（丢了所有手机都得卸载重装）。Windows 证书应是 base64 `.pfx`；macOS 证书仍是 base64 `.p12`。
 - 标签默认打在 `origin/main` 的最新提交上。用户要发别的提交时，那个提交也必须在 `origin/main` 上。
 

@@ -25,7 +25,13 @@ class ReleaseSigningPolicyTests(unittest.TestCase):
         self.assertEqual(0, POLICY.check_credentials("v1.2.3-preview.1", "tag", self.env()))
 
     def test_credentials_fail_closed_and_print_only_names(self):
-        self.assertEqual(1, POLICY.check_credentials("v1.2.3", "tag", self.env(omit=("WINDOWS_CERTIFICATE", "UPDATE_SIGNING_KEY"))))
+        self.assertEqual(1, POLICY.check_credentials("v1.2.3", "tag", self.env(omit=("APPLE_CERTIFICATE", "UPDATE_SIGNING_KEY"))))
+
+    def test_windows_credentials_are_optional(self):
+        env = self.env()
+        env.pop("WINDOWS_CERTIFICATE", None)
+        env.pop("WINDOWS_CERTIFICATE_PASSWORD", None)
+        self.assertEqual(0, POLICY.check_credentials("v1.2.3", "tag", env))
 
     def test_non_tag_dry_run_keeps_unsigned_packages_usable(self):
         self.assertEqual(0, POLICY.check_credentials("0.0.0-dev", "branch", {}))

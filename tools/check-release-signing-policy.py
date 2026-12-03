@@ -22,8 +22,6 @@ REQUIRED_CREDENTIALS = {
     "APPLE_ID": "Apple notarization account",
     "APPLE_TEAM_ID": "Apple notarization team",
     "APPLE_APP_SPECIFIC_PASSWORD": "Apple notarization app-specific password",
-    "WINDOWS_CERTIFICATE": "Windows Authenticode certificate (base64 .pfx)",
-    "WINDOWS_CERTIFICATE_PASSWORD": "Windows Authenticode certificate password",
     "UPDATE_SIGNING_KEY": "update.json signing private key",
     "ANDROID_KEYSTORE": "Android release keystore",
     "ANDROID_KEYSTORE_PASSWORD": "Android release keystore password",

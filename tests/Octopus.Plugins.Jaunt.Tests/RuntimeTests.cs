@@ -69,8 +69,26 @@ public sealed class RuntimeTests : IAsyncDisposable
                 const cancelled = setTimeout(() => fired.push('never'), 30);
                 clearTimeout(cancelled);
                 let ticks = 0;
-                const interval = setInterval(() => { if (++ticks === 3) { clearInterval(interval); fired.push('interval'); } }, 20);
-                setTimeout(() => { fired.push('once'); setTimeout(() => resolve(fired), 120); }, 40);
+                let onceDone = false;
+                let intervalDone = false;
+                const maybeFinish = () => {
+                  if (onceDone && intervalDone) {
+                    setTimeout(() => resolve(fired), 60);
+                  }
+                };
+                const interval = setInterval(() => {
+                  if (++ticks === 3) {
+                    clearInterval(interval);
+                    fired.push('interval');
+                    intervalDone = true;
+                    maybeFinish();
+                  }
+                }, 20);
+                setTimeout(() => {
+                  fired.push('once');
+                  onceDone = true;
+                  maybeFinish();
+                }, 40);
               }));
             }
             """, Commands);

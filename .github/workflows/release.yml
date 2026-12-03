@@ -191,6 +191,10 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
+    env:
+      # Optional Windows Authenticode certificate; when omitted, Windows packages publish unsigned as before.
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -210,20 +214,16 @@ jobs:
           find build/win-x64 -type f \( -name '*.pdb' -o -name '*.xml' -o -name '*.dbg' -o -name '*.lib' -o -name '*.exp' -o -name '*.a' \) -delete
 
       - name: Prepare Authenticode certificate
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' && env.WINDOWS_CERTIFICATE != '' && env.WINDOWS_CERTIFICATE_PASSWORD != ''
         shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
         run: |
           $pfx = Join-Path $env:RUNNER_TEMP 'octopus-authenticode.pfx'
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
           "AUTHENTICODE_PFX=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Sign and verify Windows binaries
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' && env.WINDOWS_CERTIFICATE != '' && env.WINDOWS_CERTIFICATE_PASSWORD != ''
         shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           & ./tools/sign-windows.ps1 -SourceDir build/win-x64 -CertificatePath $env:AUTHENTICODE_PFX
 
@@ -257,10 +257,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "iscc failed with $LASTEXITCODE" }
 
       - name: Sign and verify the installer
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' && env.WINDOWS_CERTIFICATE != '' && env.WINDOWS_CERTIFICATE_PASSWORD != ''
         shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           $v = $env:VERSION.TrimStart('v')
           & ./tools/sign-windows.ps1 -Installer "dist/Octopus-$v-win-x64-setup.exe" -CertificatePath $env:AUTHENTICODE_PFX
