@@ -208,6 +208,8 @@ public sealed class BotSchedule
     public DateTimeOffset? RunAt { get; set; }
     /// <summary>Chat that receives the prompt; the Home chat when null or gone.</summary>
     public string? ChatId { get; set; }
+    /// <summary>Optional messaging channel conversation key/title to push the final run result to when proactive delivery is allowed.</summary>
+    public string? DeliverToChannel { get; set; }
     public bool Enabled { get; set; } = true;
     /// <summary><c>agent</c>, <c>user</c>, or <c>octopus</c> (built-in automations).</summary>
     public string CreatedBy { get; set; } = "agent";

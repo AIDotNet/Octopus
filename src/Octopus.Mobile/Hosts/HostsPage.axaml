@@ -815,10 +815,13 @@
                                                                 <TextBlock Text="{Binding AgentInitial}" />
                                                             </Border>
                                                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" HorizontalAlignment="Left">
+                                                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" HorizontalAlignment="Left">
                                                                     <TextBlock Grid.Column="0" Classes="sessionTitle" Text="{Binding Title}" VerticalAlignment="Center" />
                                                                     <Border Grid.Column="1" Classes="guiTag" IsVisible="{Binding IsHome}">
                                                                         <TextBlock Text="{l:MobileLangResource BotsHomeChatTag}" />
+                                                                    </Border>
+                                                                    <Border Grid.Column="2" Classes="guiTag" IsVisible="{Binding IsChannel}">
+                                                                        <TextBlock Text="{l:MobileLangResource BotsChannelChatTag}" />
                                                                     </Border>
                                                                 </Grid>
                                                                 <TextBlock Classes="secondary" Text="{Binding Subtitle}" />

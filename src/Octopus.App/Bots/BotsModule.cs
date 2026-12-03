@@ -28,7 +28,8 @@ internal static class BotsModule
             sp.GetRequiredService<Groups.IBotGroupRemoteRuntime>()));
         services.AddSingleton(sp => new BotScheduler(
             sp.GetRequiredService<IBotService>(),
-            () => sp.GetService<Octopus.App.Workspace.ITabContentRegistry>()));
+            () => sp.GetService<Octopus.App.Workspace.ITabContentRegistry>(),
+            channelRuntime: () => sp.GetService<Channels.BotChannelRuntime>()));
         services.AddSingleton(sp => new Channels.BotChannelRuntime(
             sp.GetRequiredService<IBotService>(),
             sp.GetRequiredService<Octopus.Storage.IBotChannelStore>(),

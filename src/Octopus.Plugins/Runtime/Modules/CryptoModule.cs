@@ -125,6 +125,20 @@ public sealed class CryptoModule : IPluginApiModule
 #pragma warning restore CA5358
     }
 
+    internal static byte[] AesEcbEncryptBytes(byte[] key, byte[] plaintext)
+    {
+        if (key.Length is not (16 or 24 or 32))
+            throw PluginApiException.Invalid("AES key must be 16, 24, or 32 bytes.");
+
+        using var aes = Aes.Create();
+        aes.Key = key;
+        aes.Mode = CipherMode.ECB;
+        aes.Padding = PaddingMode.PKCS7;
+#pragma warning disable CA5358 // Required by external IM media encryption protocols (e.g. WeChat ClawBot)
+        return aes.EncryptEcb(plaintext, PaddingMode.PKCS7);
+#pragma warning restore CA5358
+    }
+
     private static byte[] StripPkcs7Padding(byte[] padded, int blockSize)
     {
         if (padded.Length == 0) return padded;

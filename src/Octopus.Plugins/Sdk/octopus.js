@@ -1069,6 +1069,16 @@ export const media = Object.freeze({
     fileField: options.fileField ?? 'file',
     fileName: options.fileName,
     contentType: options.contentType,
+    rawBody: options.rawBody ?? false,
+    encrypt: options.encrypt,
+  }, options.signal),
+  inspect: (fileRef, options = {}) => cancellable('media.inspect', {
+    fileRef: typeof fileRef === 'string' ? fileRef : fileRef?.ref,
+  }, options.signal),
+  readChunk: (fileRef, options = {}) => cancellable('media.readChunk', {
+    fileRef: typeof fileRef === 'string' ? fileRef : fileRef?.ref,
+    offset: options.offset ?? 0,
+    length: options.length ?? (512 * 1024),
   }, options.signal),
 });
 

@@ -25,7 +25,7 @@ public sealed class MediaModule : IPluginApiModule, IDisposable
 
     private static readonly HttpRequestOptionsKey<IReadOnlyList<string>> HostsOptionKey = new("octopus.media.hosts");
 
-    private sealed record RegisteredMediaRef(string PluginId, string FullPath, string RelativePath, string? MimeType);
+    private sealed record RegisteredMediaRef(string PluginId, string FullPath, string RelativePath, string? MimeType, bool IsOutboundHostFile);
 
     public MediaModule(ChannelsModule channels, Func<string, CancellationToken, Task<IPAddress[]>>? resolveHost = null)
     {
@@ -48,6 +48,8 @@ public sealed class MediaModule : IPluginApiModule, IDisposable
     {
         router.Request("media.download", DownloadAsync);
         router.Request("media.upload", UploadAsync);
+        router.Request("media.inspect", InspectAsync);
+        router.Request("media.readChunk", ReadChunkAsync);
     }
 
     public void Reset(PluginHost plugin)
@@ -65,7 +67,7 @@ public sealed class MediaModule : IPluginApiModule, IDisposable
     public string RegisterHostFile(string pluginId, string fullPath, string? mimeType = null)
     {
         var id = "mref_" + Guid.NewGuid().ToString("N")[..12];
-        _refs[id] = new RegisteredMediaRef(pluginId, Path.GetFullPath(fullPath), Path.GetFileName(fullPath), mimeType);
+        _refs[id] = new RegisteredMediaRef(pluginId, Path.GetFullPath(fullPath), Path.GetFileName(fullPath), mimeType, IsOutboundHostFile: true);
         return id;
     }
 
@@ -197,7 +199,7 @@ public sealed class MediaModule : IPluginApiModule, IDisposable
             }
 
             var refId = "mref_" + Guid.NewGuid().ToString("N")[..12];
-            _refs[refId] = new RegisteredMediaRef(call.Plugin.Id, fullPath, relativePath, mimeType);
+            _refs[refId] = new RegisteredMediaRef(call.Plugin.Id, fullPath, relativePath, mimeType, IsOutboundHostFile: false);
             return PluginReply.Of(new JsonObject
             {
                 ["ref"] = refId,
@@ -224,6 +226,8 @@ public sealed class MediaModule : IPluginApiModule, IDisposable
         var contentTypeOverride = call.String("contentType");
         var headers = call["headers"] as JsonObject;
         var form = call["form"] as JsonObject;
+        var rawBody = call.Bool("rawBody");
+        var encrypt = call["encrypt"] as JsonObject;
 
         string? fullPath = null;
         string? knownMime = null;
@@ -248,27 +252,65 @@ public sealed class MediaModule : IPluginApiModule, IDisposable
             throw new PluginApiException("Io", $"{url.Host} resolves only to internal addresses.");
         }
 
-        using var multipart = new MultipartFormDataContent();
-        if (form is not null)
+        HttpContent requestContent;
+        FileStream? fileStream = null;
+        if (rawBody || encrypt is not null)
         {
-            foreach (var (k, v) in form)
+            var effectiveMime = contentTypeOverride ?? knownMime ?? "application/octet-stream";
+            if (encrypt is not null)
             {
-                if (v is null) continue;
-                var val = v is JsonValue jv && jv.TryGetValue<string>(out var s) ? s : v.ToJsonString();
-                multipart.Add(new StringContent(val), k);
+                var info = new FileInfo(fullPath);
+                if (info.Length > HardMaxBytes)
+                {
+                    throw new PluginApiException("TooLarge", $"Media exceeds {HardMaxBytes} byte limit.");
+                }
+                var plainBytes = await File.ReadAllBytesAsync(fullPath, cancellationToken).ConfigureAwait(false);
+                var cipherBytes = EncryptBytes(plainBytes, encrypt);
+                var byteContent = new ByteArrayContent(cipherBytes);
+                if (MediaTypeHeaderValue.TryParse(effectiveMime, out var mediaType))
+                {
+                    byteContent.Headers.ContentType = mediaType;
+                }
+                requestContent = byteContent;
+            }
+            else
+            {
+                fileStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+                var streamContent = new StreamContent(fileStream);
+                if (MediaTypeHeaderValue.TryParse(effectiveMime, out var mediaType))
+                {
+                    streamContent.Headers.ContentType = mediaType;
+                }
+                requestContent = streamContent;
             }
         }
-
-        await using var fileStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
-        var streamContent = new StreamContent(fileStream);
-        var effectiveMime = contentTypeOverride ?? knownMime ?? "application/octet-stream";
-        if (MediaTypeHeaderValue.TryParse(effectiveMime, out var mediaType))
+        else
         {
-            streamContent.Headers.ContentType = mediaType;
-        }
-        multipart.Add(streamContent, fileField, fileNameOverride ?? Path.GetFileName(fullPath));
+            var multipart = new MultipartFormDataContent();
+            if (form is not null)
+            {
+                foreach (var (k, v) in form)
+                {
+                    if (v is null) continue;
+                    var val = v is JsonValue jv && jv.TryGetValue<string>(out var s) ? s : v.ToJsonString();
+                    multipart.Add(new StringContent(val), k);
+                }
+            }
 
-        using var request = new HttpRequestMessage(new HttpMethod(methodName), url) { Content = multipart };
+            fileStream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+            var streamContent = new StreamContent(fileStream);
+            var effectiveMime = contentTypeOverride ?? knownMime ?? "application/octet-stream";
+            if (MediaTypeHeaderValue.TryParse(effectiveMime, out var mediaType))
+            {
+                streamContent.Headers.ContentType = mediaType;
+            }
+            multipart.Add(streamContent, fileField, fileNameOverride ?? Path.GetFileName(fullPath));
+            requestContent = multipart;
+        }
+
+        using var ownedContent = requestContent;
+        await using var ownedStream = fileStream;
+        using var request = new HttpRequestMessage(new HttpMethod(methodName), url) { Content = requestContent };
         request.Options.Set(HostsOptionKey, hosts);
         if (headers is not null)
         {
@@ -313,6 +355,114 @@ public sealed class MediaModule : IPluginApiModule, IDisposable
                 ["body"] = respBody,
             });
         }
+    }
+
+    private async Task<PluginReply> InspectAsync(PluginCall call, CancellationToken cancellationToken)
+    {
+        call.Plugin.Grants.Require("channels");
+        var fileRef = call.RequiredString("fileRef");
+        var (fullPath, knownMime, _) = ResolveAccessibleFile(call.Plugin, fileRef);
+
+        var info = new FileInfo(fullPath);
+        using var md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
+        using var sha256 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        await using var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+        var buf = new byte[81920];
+        int read;
+        while ((read = await fs.ReadAsync(buf, cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            md5.AppendData(buf, 0, read);
+            sha256.AppendData(buf, 0, read);
+        }
+
+        return PluginReply.Of(new JsonObject
+        {
+            ["ref"] = fileRef,
+            ["bytes"] = info.Length,
+            ["md5"] = Convert.ToHexStringLower(md5.GetHashAndReset()),
+            ["sha256"] = Convert.ToHexStringLower(sha256.GetHashAndReset()),
+            ["mimeType"] = knownMime ?? "application/octet-stream",
+            ["fileName"] = Path.GetFileName(fullPath),
+        });
+    }
+
+    private async Task<PluginReply> ReadChunkAsync(PluginCall call, CancellationToken cancellationToken)
+    {
+        call.Plugin.Grants.Require("channels");
+        var fileRef = call.RequiredString("fileRef");
+        var (fullPath, _, isOutbound) = ResolveAccessibleFile(call.Plugin, fileRef);
+        if (!isOutbound)
+        {
+            throw new PluginApiException("PermissionDenied", "media.readChunk is only allowed for host-authorized outbound files.");
+        }
+
+        const int maxChunkBytes = 512 * 1024;
+        var offset = Math.Max(0L, call.Long("offset") ?? 0L);
+        var length = (int)Math.Clamp(call.Long("length") ?? maxChunkBytes, 1L, maxChunkBytes);
+
+        await using var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+        var totalBytes = fs.Length;
+        if (offset >= totalBytes)
+        {
+            return PluginReply.Of(new JsonObject
+            {
+                ["base64"] = "",
+                ["bytesRead"] = 0,
+                ["offset"] = offset,
+                ["totalBytes"] = totalBytes,
+                ["eof"] = true,
+            });
+        }
+
+        fs.Seek(offset, SeekOrigin.Begin);
+        var toRead = (int)Math.Min(length, totalBytes - offset);
+        var buffer = new byte[toRead];
+        var filled = 0;
+        while (filled < toRead)
+        {
+            var n = await fs.ReadAsync(buffer.AsMemory(filled, toRead - filled), cancellationToken).ConfigureAwait(false);
+            if (n == 0) break;
+            filled += n;
+        }
+
+        return PluginReply.Of(new JsonObject
+        {
+            ["base64"] = Convert.ToBase64String(buffer, 0, filled),
+            ["bytesRead"] = filled,
+            ["offset"] = offset,
+            ["totalBytes"] = totalBytes,
+            ["eof"] = offset + filled >= totalBytes,
+        });
+    }
+
+    private (string FullPath, string? MimeType, bool IsOutbound) ResolveAccessibleFile(PluginHost plugin, string fileRef)
+    {
+        if (_refs.TryGetValue(fileRef, out var entry) && string.Equals(entry.PluginId, plugin.Id, StringComparison.Ordinal))
+        {
+            if (File.Exists(entry.FullPath))
+            {
+                return (entry.FullPath, entry.MimeType, entry.IsOutboundHostFile);
+            }
+        }
+        else if (_channels.Bridge?.ResolveAuthorizedFile(plugin, fileRef) is { } bridgePath && File.Exists(bridgePath))
+        {
+            return (bridgePath, null, true);
+        }
+        throw new PluginApiException("NotFound", $"FileRef \"{fileRef}\" was not found or is not accessible.");
+    }
+
+    private static byte[] EncryptBytes(byte[] data, JsonObject encrypt)
+    {
+        var algo = (encrypt["algorithm"]?.GetValue<string>() ?? "aes-128-ecb").Trim().ToLowerInvariant();
+        var keyB64 = encrypt["keyBase64"]?.GetValue<string>()
+            ?? throw PluginApiException.Invalid("encrypt.keyBase64 is required.");
+        var key = Convert.FromBase64String(keyB64);
+
+        return algo switch
+        {
+            "aes-ecb" or "aes-128-ecb" or "aes-256-ecb" => CryptoModule.AesEcbEncryptBytes(key, data),
+            _ => throw PluginApiException.Invalid($"Unsupported encrypt algorithm \"{algo}\"."),
+        };
     }
 
     private (string InboxRoot, string ChannelSlug) ResolveTargetDirectory(PluginHost plugin, string connId)

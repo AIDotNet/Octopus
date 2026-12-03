@@ -67,11 +67,12 @@ public sealed partial class RemoteBotChat : ObservableObject
 
     public RemoteBot Bot { get; }
     public string Id { get; }
-    /// <summary><c>home</c>, <c>chat</c>, <c>automation</c>, or <c>connector</c>.</summary>
+    /// <summary><c>home</c>, <c>chat</c>, <c>automation</c>, <c>connector</c>, or <c>channel</c>.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsHome))]
+    [NotifyPropertyChangedFor(nameof(IsHome), nameof(IsChannel))]
     public partial string Kind { get; set; }
     public bool IsHome => string.Equals(Kind, "home", StringComparison.OrdinalIgnoreCase);
+    public bool IsChannel => string.Equals(Kind, "channel", StringComparison.OrdinalIgnoreCase);
 
     [ObservableProperty] public partial string Title { get; set; }
     [ObservableProperty] public partial string? AgentId { get; set; }

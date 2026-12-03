@@ -63,6 +63,8 @@ public sealed partial class ChannelSetupDialogViewModel : ObservableObject, IDis
     private readonly Action<string>? _openUrl;
     private readonly Action? _openMarketplace;
     private CancellationTokenSource? _qrCts;
+    private Dictionary<string, string>? _qrCredentials;
+    private ChannelIdentity? _qrOwner;
     private string? _createdBindingId;
 
     public ChannelSetupDialogViewModel(
@@ -280,7 +282,8 @@ public sealed partial class ChannelSetupDialogViewModel : ObservableObject, IDis
         if (SelectedProvider is null) return false;
         if (IsQrAuth)
         {
-            if (string.IsNullOrWhiteSpace(_qrToken) && !IsVerified)
+            var hasQrCreds = !string.IsNullOrWhiteSpace(_qrToken) || (_qrCredentials is { Count: > 0 });
+            if (!hasQrCreds && !IsVerified)
             {
                 HasError = true;
                 StatusMessage = "Please complete QR code login before continuing.";
@@ -334,15 +337,38 @@ public sealed partial class ChannelSetupDialogViewModel : ObservableObject, IDis
                 secretsToSave[field.Key] = field.Value.Trim();
             }
         }
-        if (!string.IsNullOrWhiteSpace(_qrToken))
+        if (_qrCredentials is { Count: > 0 })
+        {
+            foreach (var (k, v) in _qrCredentials)
+            {
+                if (!string.IsNullOrWhiteSpace(v)) secretsToSave[k] = v;
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(_qrToken))
         {
             secretsToSave["token"] = _qrToken!;
+        }
+        if (_qrOwner is not null && !string.IsNullOrWhiteSpace(_qrOwner.Id))
+        {
+            binding.Access.Owners.Add(_qrOwner);
         }
 
         await _runtime.SaveCredentialsAsync(binding.Id, secretsToSave);
         _createdBindingId = binding.Id;
         _bots.MutateChannels(_bot.Id, list => { list.Add(binding); return true; });
         _ = _runtime.RestartChannelAsync(binding.Id);
+
+        // QR login platforms (e.g. WeChat ClawBot) bind the scanner as owner directly; no manual pairing code needed.
+        if (_qrOwner is not null && !string.IsNullOrWhiteSpace(_qrOwner.Id))
+        {
+            PairingCode = "";
+            PairingDeepLink = "";
+            PairingQrMatrix = null;
+            IsPaired = true;
+            OnPropertyChanged(nameof(HasPairingDeepLink));
+            Step = 4;
+            return;
+        }
 
         // Move to post-setup pairing step
         var req = _runtime.CreateHostPairingCode(_bot.Id, binding.Id);
@@ -373,13 +399,23 @@ public sealed partial class ChannelSetupDialogViewModel : ObservableObject, IDis
         _qrCts?.Cancel();
         _qrCts = new CancellationTokenSource();
         var ct = _qrCts.Token;
+        _qrToken = null;
+        _qrCredentials = null;
+        _qrOwner = null;
         QrStateText = AppLangResources.Get(AppLangResourceKind.BotChannelWizardQrWaiting);
         try
         {
             var start = await _runtime.StartQrLoginAsync(SelectedProvider.ProviderId, ct);
-            var qrUrl = start["qrUrl"]?.GetValue<string>() ?? start["qrcode"]?.GetValue<string>();
+            var qrUrl = start["qr"]?.GetValue<string>()
+                ?? start["qrUrl"]?.GetValue<string>()
+                ?? start["qrcode"]?.GetValue<string>();
             var sessionId = start["sessionId"]?.GetValue<string>() ?? "";
             var ttl = start["expiresInSec"]?.GetValue<int>() ?? 180;
+            if (start["expiresAt"]?.GetValue<string>() is { Length: > 0 } expIso
+                && DateTimeOffset.TryParse(expIso, out var expAt))
+            {
+                ttl = Math.Max(10, (int)Math.Ceiling((expAt - DateTimeOffset.UtcNow).TotalSeconds));
+            }
             if (!string.IsNullOrWhiteSpace(qrUrl))
             {
                 QrMatrix = QrCodeEncoder.Encode(qrUrl!);
@@ -396,12 +432,53 @@ public sealed partial class ChannelSetupDialogViewModel : ObservableObject, IDis
                 {
                     QrStateText = AppLangResources.Get(AppLangResourceKind.BotChannelWizardQrScanned);
                 }
-                else if (st == "connected")
+                else if (st is "connected" or "confirmed")
                 {
                     QrStateText = AppLangResources.Get(AppLangResourceKind.BotChannelWizardQrConnected);
-                    _qrToken = poll["token"]?.GetValue<string>();
-                    VerifiedAccountId = poll["accountId"]?.GetValue<string>();
+                    _qrToken = poll["token"]?.GetValue<string>() ?? poll["botToken"]?.GetValue<string>();
+                    if (poll["credentials"] is JsonObject credsObj)
+                    {
+                        _qrCredentials = new Dictionary<string, string>(StringComparer.Ordinal);
+                        foreach (var (k, v) in credsObj)
+                        {
+                            if (v is JsonValue jv && jv.TryGetValue<string>(out var val) && !string.IsNullOrWhiteSpace(val))
+                            {
+                                _qrCredentials[k] = val;
+                            }
+                        }
+                    }
+                    if (poll["account"] is JsonObject accObj)
+                    {
+                        VerifiedAccountId = accObj["handle"]?.GetValue<string>() ?? accObj["id"]?.GetValue<string>();
+                        if (accObj["name"]?.GetValue<string>() is { Length: > 0 } accName)
+                        {
+                            DisplayName = accName;
+                        }
+                    }
+                    else
+                    {
+                        VerifiedAccountId = poll["accountId"]?.GetValue<string>();
+                    }
+                    if (poll["owner"] is JsonObject ownerObj
+                        && ownerObj["id"]?.GetValue<string>() is { Length: > 0 } ownerId)
+                    {
+                        _qrOwner = new ChannelIdentity
+                        {
+                            Id = ownerId,
+                            Name = ownerObj["name"]?.GetValue<string>() ?? ownerId,
+                        };
+                    }
                     IsVerified = true;
+                    HasError = false;
+                    StatusMessage = QrStateText;
+                    break;
+                }
+                else if (st is "expired" or "failed")
+                {
+                    HasError = true;
+                    StatusMessage = poll["message"]?.GetValue<string>()
+                        ?? (st == "expired" ? "QR code expired. Select the platform again to refresh." : "QR login failed.");
+                    QrStateText = StatusMessage;
                     break;
                 }
             }

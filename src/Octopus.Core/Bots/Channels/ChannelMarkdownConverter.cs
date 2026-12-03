@@ -6,8 +6,9 @@ namespace Octopus.Core.Bots.Channels;
 
 /// <summary>
 /// Converts agent Markdown into platform-specific text dialects:
-/// <c>plain</c>, <c>markdown</c>, <c>telegram-html</c>, and <c>lark-md</c>.
-/// Tables are converted to key-value lists or fenced code blocks; headings are downgraded to bold.
+/// <c>plain</c>, <c>markdown</c>, <c>telegram-html</c>, <c>lark-md</c>, <c>dingtalk-md</c>,
+/// <c>wecom-md</c>, and <c>slack-mrkdwn</c>.
+/// Tables are converted to key-value lists or fenced code blocks; headings are downgraded as needed.
 /// </summary>
 public static partial class ChannelMarkdownConverter
 {
@@ -51,6 +52,9 @@ public static partial class ChannelMarkdownConverter
             ChannelTextFormats.Plain => ConvertToPlain(normalized),
             ChannelTextFormats.TelegramHtml => ConvertToTelegramHtml(normalized),
             ChannelTextFormats.LarkMd => ConvertToLarkMd(normalized),
+            ChannelTextFormats.DingTalkMd => ConvertToDingTalkMd(normalized),
+            ChannelTextFormats.WeComMd => ConvertToWeComMd(normalized),
+            ChannelTextFormats.SlackMrkdwn => ConvertToSlackMrkdwn(normalized),
             _ => ConvertToNormalizedMarkdown(normalized),
         };
     }
@@ -102,6 +106,182 @@ public static partial class ChannelMarkdownConverter
         // but headings and GFM tables are safer downgraded to bold and key-value lists.
         return ConvertToNormalizedMarkdown(input);
     }
+
+    private static string ConvertToDingTalkMd(string input)
+    {
+        // DingTalk AI Card & markdown messages support **bold**, *italic*, `code`, fenced code, [text](url), > quote, lists;
+        // GFM tables are downgraded to key-value lists, headings to bold, and ~~strike~~ is stripped (inconsistently rendered).
+        var lines = input.Split('\n');
+        var sb = new StringBuilder(input.Length);
+        var inCode = false;
+
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            if (!inCode && CodeFenceOpenRegex().IsMatch(line))
+            {
+                inCode = true;
+                AppendLine(sb, line);
+                continue;
+            }
+            if (inCode)
+            {
+                if (CodeFenceCloseRegex().IsMatch(line)) inCode = false;
+                AppendLine(sb, line);
+                continue;
+            }
+
+            if (TryConsumeTable(lines, ref i, out var headers, out var rows))
+            {
+                AppendLine(sb, FormatTableAsKeyValueList(headers, rows, boldKeys: true));
+                continue;
+            }
+
+            var heading = HeadingRegex().Match(line);
+            if (heading.Success)
+            {
+                AppendLine(sb, $"**{StrikeRegex().Replace(heading.Groups[3].Value.Trim(), "$1")}**");
+                continue;
+            }
+
+            AppendLine(sb, StrikeRegex().Replace(line, "$1"));
+        }
+
+        return sb.ToString();
+    }
+
+    private static string ConvertToWeComMd(string input)
+    {
+        // WeCom intelligent bot stream markdown supports #, ##, ###, **bold**, *italic*, `code`, fenced code, [text](url), > quote;
+        // h4-h6 and GFM tables are downgraded cleanly so cards stay readable within 20480-byte UTF-8 streams.
+        var lines = input.Split('\n');
+        var sb = new StringBuilder(input.Length);
+        var inCode = false;
+
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            if (!inCode && CodeFenceOpenRegex().IsMatch(line))
+            {
+                inCode = true;
+                AppendLine(sb, line);
+                continue;
+            }
+            if (inCode)
+            {
+                if (CodeFenceCloseRegex().IsMatch(line)) inCode = false;
+                AppendLine(sb, line);
+                continue;
+            }
+
+            if (TryConsumeTable(lines, ref i, out var headers, out var rows))
+            {
+                AppendLine(sb, FormatTableAsKeyValueList(headers, rows, boldKeys: true));
+                continue;
+            }
+
+            var heading = HeadingRegex().Match(line);
+            if (heading.Success)
+            {
+                var level = heading.Groups[2].Value.Length;
+                var text = heading.Groups[3].Value.Trim();
+                AppendLine(sb, level <= 3 ? $"{new string('#', level)} {text}" : $"**{text}**");
+                continue;
+            }
+
+            AppendLine(sb, line);
+        }
+
+        return sb.ToString();
+    }
+
+    private static string ConvertToSlackMrkdwn(string input)
+    {
+        // Slack mrkdwn: *bold*, _italic_, ~strike~, `code`, ```code``` (no lang), <url|label>, > quote.
+        var lines = input.Split('\n');
+        var sb = new StringBuilder(input.Length + 32);
+        var inCode = false;
+
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            if (!inCode && CodeFenceOpenRegex().IsMatch(line))
+            {
+                inCode = true;
+                AppendLine(sb, "```");
+                continue;
+            }
+            if (inCode)
+            {
+                if (CodeFenceCloseRegex().IsMatch(line)) inCode = false;
+                AppendLine(sb, line);
+                continue;
+            }
+
+            if (TryConsumeTable(lines, ref i, out var headers, out var rows))
+            {
+                AppendLine(sb, FormatTableAsKeyValueList(headers, rows, boldKeys: false));
+                continue;
+            }
+
+            var heading = HeadingRegex().Match(line);
+            if (heading.Success)
+            {
+                AppendLine(sb, $"*{ConvertInlineSlackMrkdwn(heading.Groups[3].Value.Trim())}*");
+                continue;
+            }
+
+            AppendLine(sb, ConvertInlineSlackMrkdwn(line));
+        }
+
+        return sb.ToString();
+    }
+
+    private static string ConvertInlineSlackMrkdwn(string line)
+    {
+        if (string.IsNullOrEmpty(line)) return string.Empty;
+
+        var placeholders = new List<string>();
+        var s = InlineCodeRegex().Replace(line, m =>
+        {
+            var idx = placeholders.Count;
+            placeholders.Add($"`{EscapeSlackMrkdwn(m.Groups[1].Value)}`");
+            return $"\u0000SLK{idx}\u0000";
+        });
+
+        s = MarkdownLinkRegex().Replace(s, m =>
+        {
+            var idx = placeholders.Count;
+            var label = EscapeSlackMrkdwn(m.Groups[1].Value);
+            var url = EscapeSlackMrkdwn(m.Groups[2].Value);
+            placeholders.Add($"<{url}|{label}>");
+            return $"\u0000SLK{idx}\u0000";
+        });
+
+        s = EscapeSlackMrkdwn(s);
+        // Protect bold markers before italic star replacement so *bold* doesn't turn into _bold_.
+        s = BoldRegex().Replace(s, m =>
+        {
+            var idx = placeholders.Count;
+            var inner = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+            placeholders.Add($"*{inner}*");
+            return $"\u0000SLK{idx}\u0000";
+        });
+        s = StrikeRegex().Replace(s, "~$1~");
+        s = ItalicStarRegex().Replace(s, "_$1_");
+
+        for (var i = placeholders.Count - 1; i >= 0; i--)
+        {
+            s = s.Replace($"\u0000SLK{i}\u0000", placeholders[i], StringComparison.Ordinal);
+        }
+
+        return s;
+    }
+
+    private static string EscapeSlackMrkdwn(string text) =>
+        text.Replace("&", "&amp;", StringComparison.Ordinal)
+            .Replace("<", "&lt;", StringComparison.Ordinal)
+            .Replace(">", "&gt;", StringComparison.Ordinal);
 
     private static string ConvertToPlain(string input)
     {

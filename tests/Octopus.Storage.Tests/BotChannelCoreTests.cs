@@ -273,4 +273,43 @@ public sealed class BotChannelCoreTests
         var other = ChannelCommandParser.Parse("/status@other_bot", botHandle: "@my_ops_bot");
         Assert.Equal(ChannelCommandKind.None, other.Kind);
     }
+
+    [Fact]
+    public void MarkdownConverter_SupportsDingTalkWeComAndSlackDialects()
+    {
+        var md = """
+            ## Build Report
+            #### Sub-detail
+            See **deploy** *fast* ~~old~~ [`cli`](https://example.com/a&b)
+
+            | Key | Value |
+            | --- | --- |
+            | Status | OK |
+
+            ```csharp
+            var x = 1 < 2;
+            ```
+            """;
+
+        var dt = ChannelMarkdownConverter.Convert(md, ChannelTextFormats.DingTalkMd);
+        Assert.Contains("**Build Report**", dt);
+        Assert.Contains("**Sub-detail**", dt);
+        Assert.DoesNotContain("~~old~~", dt);
+        Assert.Contains("old", dt);
+        Assert.Contains("- **Status**：OK", dt);
+
+        var wecom = ChannelMarkdownConverter.Convert(md, ChannelTextFormats.WeComMd);
+        Assert.Contains("## Build Report", wecom);
+        Assert.Contains("**Sub-detail**", wecom);
+        Assert.Contains("- **Status**：OK", wecom);
+
+        var slack = ChannelMarkdownConverter.Convert(md, ChannelTextFormats.SlackMrkdwn);
+        Assert.Contains("*Build Report*", slack);
+        Assert.Contains("*deploy*", slack);
+        Assert.Contains("_fast_", slack);
+        Assert.Contains("~old~", slack);
+        Assert.Contains("<https://example.com/a&amp;b|`cli`>", slack);
+        Assert.DoesNotContain("```csharp", slack);
+        Assert.Contains("```\nvar x = 1 < 2;\n```", slack);
+    }
 }

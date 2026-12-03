@@ -119,6 +119,8 @@ public sealed partial class BotChannelCardViewModel : ObservableObject
         {
             if (providerId.Contains("telegram", StringComparison.OrdinalIgnoreCase)) return LucideIconKind.Send;
             if (providerId.Contains("feishu", StringComparison.OrdinalIgnoreCase) || providerId.Contains("lark", StringComparison.OrdinalIgnoreCase)) return LucideIconKind.Feather;
+            if (providerId.Contains("dingtalk", StringComparison.OrdinalIgnoreCase)) return LucideIconKind.MessageSquareDot;
+            if (providerId.Contains("wecom", StringComparison.OrdinalIgnoreCase)) return LucideIconKind.Building2;
             if (providerId.Contains("weixin", StringComparison.OrdinalIgnoreCase) || providerId.Contains("wechat", StringComparison.OrdinalIgnoreCase)) return LucideIconKind.MessageCircle;
         }
         return LucideIconKind.Radio;

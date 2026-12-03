@@ -42,6 +42,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
     private readonly MediaModule _media;
     private readonly Func<ITabContentRegistry?> _tabs;
     private readonly TimeProvider _time;
+    private readonly IChannelVoiceTranscriber? _voiceTranscriber;
 
     private readonly ChannelPairingManager _pairing = new();
     private readonly ConcurrentDictionary<string, ChannelRuntimeStatus> _statuses = new(StringComparer.Ordinal);
@@ -101,7 +102,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         List<InboundAttachment> Attachments,
         DateTimeOffset Timestamp);
 
-    private sealed record InboundAttachment(string? FileRef, string? RelativePath, string? FullPath, string Kind);
+    private sealed record InboundAttachment(string? FileRef, string? RelativePath, string? FullPath, string Kind, string? Transcript = null);
 
     public BotChannelRuntime(
         IBotService bots,
@@ -112,7 +113,8 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         ChannelsModule channelsModule,
         MediaModule media,
         Func<ITabContentRegistry?> tabs,
-        TimeProvider? time = null)
+        TimeProvider? time = null,
+        IChannelVoiceTranscriber? voiceTranscriber = null)
     {
         _bots = bots;
         _store = store;
@@ -123,6 +125,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         _media = media;
         _tabs = tabs;
         _time = time ?? TimeProvider.System;
+        _voiceTranscriber = voiceTranscriber;
 
         _channelsModule.Bridge = this;
 
@@ -719,9 +722,10 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
             if (string.IsNullOrWhiteSpace(chatId)) return;
             pipeline.ActiveChatId = chatId;
 
-            // Step 6: Resolve attachments (only MediaModule-verified FileRefs may supply local paths; reject .. / absolute paths)
+            // Step 6: Resolve attachments & voice transcripts (only MediaModule-verified FileRefs may supply local paths)
             var envelopeAttachments = new List<ChannelPromptAttachment>();
             var fullPaths = new List<string>();
+            var voiceTranscripts = new List<string>();
             var inboxRoot = Path.GetFullPath(Path.Combine(_bots.GetHomePath(bot), "inbox"));
             foreach (var msg in batch)
             {
@@ -729,13 +733,15 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
                 {
                     string? full = null;
                     string? rel = null;
+                    string? mimeType = null;
                     if (!string.IsNullOrWhiteSpace(att.FileRef)
-                        && _media.TryResolveDownloadedFile(att.FileRef, out var resolvedFull, out var resolvedRel, out _))
+                        && _media.TryResolveDownloadedFile(att.FileRef, out var resolvedFull, out var resolvedRel, out var resolvedMime))
                     {
                         if (IsUnderDirectory(resolvedFull, inboxRoot) && File.Exists(resolvedFull))
                         {
                             full = resolvedFull;
                             rel = SanitizeSafeRelativePath(resolvedRel);
+                            mimeType = resolvedMime;
                         }
                     }
                     else if (!string.IsNullOrWhiteSpace(att.RelativePath))
@@ -754,11 +760,36 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
                     {
                         envelopeAttachments.Add(new ChannelPromptAttachment(rel, att.Kind));
                     }
+                    if (string.Equals(att.Kind, "audio", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var transcript = att.Transcript?.Trim();
+                        if (string.IsNullOrWhiteSpace(transcript) && _voiceTranscriber is not null && !string.IsNullOrWhiteSpace(full))
+                        {
+                            try
+                            {
+                                transcript = (await _voiceTranscriber.TranscribeAsync(full, mimeType, CancellationToken.None).ConfigureAwait(false))?.Trim();
+                            }
+                            catch { }
+                        }
+                        if (!string.IsNullOrWhiteSpace(transcript))
+                        {
+                            voiceTranscripts.Add(transcript);
+                        }
+                    }
                 }
             }
 
             // Step 7: Build prompt envelope
-            var combinedText = string.Join("\n\n", batch.Select(b => b.Text).Where(t => !string.IsNullOrWhiteSpace(t)));
+            var bodyParts = new List<string>();
+            foreach (var t in voiceTranscripts)
+            {
+                bodyParts.Add($"[语音转写] {t}");
+            }
+            foreach (var b in batch)
+            {
+                if (!string.IsNullOrWhiteSpace(b.Text)) bodyParts.Add(b.Text);
+            }
+            var combinedText = string.Join("\n\n", bodyParts);
             var provider = FindProvider(binding.ProviderId);
             var platformName = provider?.Title ?? binding.DisplayName;
             var envelope = ChannelPromptEnvelope.Build(
@@ -1165,24 +1196,26 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         return JsonNode.Parse(json)?.AsObject() ?? new JsonObject { ["ok"] = false };
     }
 
-    public async Task<JsonObject> StartQrLoginAsync(string providerId, CancellationToken ct = default)
+    public async Task<JsonObject> StartQrLoginAsync(string providerId, CancellationToken ct = default, JsonObject? options = null)
     {
         var provider = FindProvider(providerId)
             ?? throw new InvalidOperationException($"Provider \"{providerId}\" not found.");
         await _plugins.FireAsync($"onChannel:{provider.ChannelId}").ConfigureAwait(false);
         var host = _plugins.Find(provider.PluginId)
             ?? throw new InvalidOperationException($"Plugin \"{provider.PluginId}\" is not running.");
-        var json = await host.InvokeAsync($"channel.login.start:{provider.ChannelId}", [new JsonObject()], TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
+        var json = await host.InvokeAsync($"channel.login.start:{provider.ChannelId}", [options ?? new JsonObject()], TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
         return JsonNode.Parse(json)?.AsObject() ?? new JsonObject();
     }
 
-    public async Task<JsonObject> PollQrLoginAsync(string providerId, string sessionId, CancellationToken ct = default)
+    public async Task<JsonObject> PollQrLoginAsync(string providerId, string sessionId, CancellationToken ct = default, JsonObject? options = null)
     {
         var provider = FindProvider(providerId)
             ?? throw new InvalidOperationException($"Provider \"{providerId}\" not found.");
         var host = _plugins.Find(provider.PluginId)
             ?? throw new InvalidOperationException($"Plugin \"{provider.PluginId}\" is not running.");
-        var json = await host.InvokeAsync($"channel.login.poll:{provider.ChannelId}", [new JsonObject { ["sessionId"] = sessionId }], TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
+        var payload = options is not null ? options.DeepClone().AsObject() : new JsonObject();
+        payload["sessionId"] = sessionId;
+        var json = await host.InvokeAsync($"channel.login.poll:{provider.ChannelId}", [payload], TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
         return JsonNode.Parse(json)?.AsObject() ?? new JsonObject();
     }
 
@@ -1722,7 +1755,8 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
                 FileRef: obj["ref"]?.GetValue<string>() ?? obj["fileRef"]?.GetValue<string>(),
                 RelativePath: safeRel,
                 FullPath: null,
-                Kind: obj["kind"]?.GetValue<string>() ?? "file"));
+                Kind: obj["kind"]?.GetValue<string>() ?? "file",
+                Transcript: obj["transcript"]?.GetValue<string>()));
         }
         return list;
     }

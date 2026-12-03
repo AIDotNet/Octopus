@@ -88,6 +88,9 @@ public static class ChannelTextFormats
     public const string Markdown = "markdown";
     public const string TelegramHtml = "telegram-html";
     public const string LarkMd = "lark-md";
+    public const string DingTalkMd = "dingtalk-md";
+    public const string WeComMd = "wecom-md";
+    public const string SlackMrkdwn = "slack-mrkdwn";
     public const string Custom = "custom";
 
     public static string Normalize(string? value) =>
@@ -96,6 +99,9 @@ public static class ChannelTextFormats
             Plain => Plain,
             TelegramHtml => TelegramHtml,
             LarkMd => LarkMd,
+            DingTalkMd => DingTalkMd,
+            WeComMd => WeComMd,
+            SlackMrkdwn => SlackMrkdwn,
             Custom => Custom,
             _ => Markdown,
         };

@@ -1075,5 +1075,6 @@
     <unit id="DeleteAccountConfirmAction"><segment><source>Delete permanently</source><target state="translated">确认删除</target></segment></unit>
     <unit id="DeleteAccountDeleting"><segment><source>Deleting account…</source><target state="translated">正在删除账号…</target></segment></unit>
     <unit id="DeleteAccountFailed"><segment><source>Could not delete account: {0}</source><target state="translated">删除账号失败：{0}</target></segment></unit>
+    <unit id="BotsChannelChatTag"><segment><source>Channel</source><target state="translated">频道</target></segment></unit>
   </file>
 </xliff>

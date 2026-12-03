@@ -80,6 +80,7 @@ public sealed partial class BotChatItemViewModel : ObservableObject
         Title = chat.Title;
         Subtitle = string.IsNullOrWhiteSpace(chat.Subtitle) ? (chat.AgentId ?? chat.Bot.AgentId) : chat.Subtitle!;
         IsHome = chat.IsHome;
+        IsChannel = chat.IsChannel;
         IsOpen = chat.IsOpen;
         IsClosed = !chat.IsOpen;
         IsWaiting = chat.IsOpen && chat.Activity == SessionActivity.Waiting;
@@ -90,15 +91,54 @@ public sealed partial class BotChatItemViewModel : ObservableObject
             : IsWorking
                 ? MobileLangResources.Get(MobileLangResourceKind.StatusWorking)
                 : "";
-        AgentInitial = BotUiHelpers.AgentInitial(chat.AgentId ?? chat.Bot.AgentId);
-        AgentTint = BotUiHelpers.AgentBrush(chat.AgentId ?? chat.Bot.AgentId);
+        if (chat.IsChannel)
+        {
+            (AgentInitial, AgentTint) = ResolveChannelBadge(chat.Title);
+        }
+        else
+        {
+            AgentInitial = BotUiHelpers.AgentInitial(chat.AgentId ?? chat.Bot.AgentId);
+            AgentTint = BotUiHelpers.AgentBrush(chat.AgentId ?? chat.Bot.AgentId);
+        }
         TimeText = BotUiHelpers.FormatRelativeTime(chat.ClosedAt ?? chat.LastActivityAt);
+    }
+
+    private static (string Initial, IBrush Tint) ResolveChannelBadge(string title)
+    {
+        if (title.Contains("Telegram", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("TG", BotUiHelpers.ParseBrush("#2AABEE", "#2AABEE"));
+        }
+        if (title.Contains("飞书", StringComparison.OrdinalIgnoreCase)
+            || title.Contains("Feishu", StringComparison.OrdinalIgnoreCase)
+            || title.Contains("Lark", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("飞", BotUiHelpers.ParseBrush("#3370FF", "#3370FF"));
+        }
+        if (title.Contains("钉钉", StringComparison.OrdinalIgnoreCase)
+            || title.Contains("DingTalk", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("钉", BotUiHelpers.ParseBrush("#007FFF", "#007FFF"));
+        }
+        if (title.Contains("企业微信", StringComparison.OrdinalIgnoreCase)
+            || title.Contains("企微", StringComparison.OrdinalIgnoreCase)
+            || title.Contains("WeCom", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("企", BotUiHelpers.ParseBrush("#2B7CE9", "#2B7CE9"));
+        }
+        if (title.Contains("微信", StringComparison.OrdinalIgnoreCase)
+            || title.Contains("WeChat", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("微", BotUiHelpers.ParseBrush("#07C160", "#07C160"));
+        }
+        return ("CH", BotUiHelpers.ParseBrush("#0EA5E9", "#0EA5E9"));
     }
 
     public RemoteBotChat Chat { get; }
     public string Title { get; }
     public string Subtitle { get; }
     public bool IsHome { get; }
+    public bool IsChannel { get; }
     public bool IsOpen { get; }
     public bool IsClosed { get; }
     public bool IsWaiting { get; }
@@ -762,7 +802,11 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
     private void RebuildChats()
     {
         var all = _bot.Chats.ToList();
-        var allOpen = all.Where(c => c.IsOpen).OrderByDescending(c => c.IsHome).ThenByDescending(c => c.LastActivityAt).ToList();
+        var allOpen = all.Where(c => c.IsOpen)
+            .OrderByDescending(c => c.IsHome)
+            .ThenByDescending(c => c.IsChannel)
+            .ThenByDescending(c => c.LastActivityAt)
+            .ToList();
         var allClosed = all.Where(c => !c.IsOpen).OrderByDescending(c => c.ClosedAt ?? c.LastActivityAt).ToList();
 
         FilterAllText = MobileLangResources.Format(MobileLangResourceKind.BotsSessionsFilterAll, all.Count);

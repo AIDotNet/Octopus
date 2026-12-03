@@ -424,10 +424,12 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
                 ?? throw new ArgumentException($"run_at '{runAtText}' is not an ISO 8601 date-time such as 2026-11-27T09:00.");
         }
 
-        var schedule = _scheduler.Create(bot.Id, prompt, cron, runAt, Str(args, "title"), chatId, createdBy: "agent");
+        var deliverTo = Str(args, "deliver_to");
+        var schedule = _scheduler.Create(bot.Id, prompt, cron, runAt, Str(args, "title"), chatId, createdBy: "agent", deliverToChannel: deliverTo);
         var next = schedule.NextRunAt is { } n ? FormatLocal(n) : "unknown";
         var kind = schedule.IsRecurring ? $"recurring ({schedule.Cron})" : "one-shot";
-        return Text($"Scheduled {kind} run {schedule.Id}. Next run: {next} (local time). Octopus will send the prompt into this chat; it is saved with the bot and shown in the bot panel. Cancel with schedule_delete id={schedule.Id}.");
+        var deliverNote = string.IsNullOrWhiteSpace(schedule.DeliverToChannel) ? "" : $" Results will also be pushed to channel conversation \"{schedule.DeliverToChannel}\".";
+        return Text($"Scheduled {kind} run {schedule.Id}. Next run: {next} (local time). Octopus will send the prompt into this chat; it is saved with the bot and shown in the bot panel.{deliverNote} Cancel with schedule_delete id={schedule.Id}.");
     }
 
     private JsonObject List(string botId)
@@ -770,6 +772,7 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
                     ["cron"] = new JsonObject { ["type"] = "string", ["description"] = "Recurring: 5-field cron in local time." },
                     ["run_at"] = new JsonObject { ["type"] = "string", ["description"] = "One-shot: ISO 8601 local date-time." },
                     ["title"] = new JsonObject { ["type"] = "string", ["description"] = "Short label for the owner's panel (optional)." },
+                    ["deliver_to"] = new JsonObject { ["type"] = "string", ["description"] = "Optional channel conversation key or title (from channel_list_conversations) to push each run's final reply to." },
                 },
                 ["required"] = new JsonArray("prompt"),
             }),

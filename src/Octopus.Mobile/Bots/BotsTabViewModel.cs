@@ -39,7 +39,11 @@ public sealed partial class BotAccordionCardViewModel : ObservableObject
         Initial = bot.Name.Length > 0 ? bot.Name[..1].ToUpperInvariant() : "B";
         AvatarBrush = BotUiHelpers.ParseBrush(bot.Color, "#5B5BD6");
 
-        var openChats = bot.Chats.Where(c => c.IsOpen).OrderByDescending(c => c.IsHome).ThenByDescending(c => c.LastActivityAt).ToList();
+        var openChats = bot.Chats.Where(c => c.IsOpen)
+            .OrderByDescending(c => c.IsHome)
+            .ThenByDescending(c => c.IsChannel)
+            .ThenByDescending(c => c.LastActivityAt)
+            .ToList();
         var pendingItems = bot.Items.Where(i => i.IsNeedsYou).ToList();
         var needsCount = pendingItems.Count + openChats.Count(c => c.Activity == SessionActivity.Waiting);
         var isOffline = !bot.Host.IsOnline;

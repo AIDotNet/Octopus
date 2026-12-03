@@ -1075,5 +1075,6 @@
     <unit id="DeleteAccountConfirmAction"><segment><source>Delete permanently</source></segment></unit>
     <unit id="DeleteAccountDeleting"><segment><source>Deleting account…</source></segment></unit>
     <unit id="DeleteAccountFailed"><segment><source>Could not delete account: {0}</source></segment></unit>
+    <unit id="BotsChannelChatTag"><segment><source>Channel</source></segment></unit>
   </file>
 </xliff>

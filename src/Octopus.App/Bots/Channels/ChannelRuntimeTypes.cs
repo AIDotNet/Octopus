@@ -159,3 +159,12 @@ public delegate Task<ChannelSendResult> ChannelSendDelegate(
     string bindingId,
     JsonObject command,
     CancellationToken cancellationToken);
+
+/// <summary>
+/// Optional speech-to-text transcriber used by <see cref="BotChannelRuntime"/> when an inbound audio attachment
+/// does not carry a platform-provided transcript.
+/// </summary>
+public interface IChannelVoiceTranscriber
+{
+    Task<string?> TranscribeAsync(string audioFilePath, string? mimeType, CancellationToken cancellationToken);
+}

@@ -31,15 +31,21 @@ public sealed class BotScheduler : IDisposable
     private readonly IBotService _bots;
     private readonly Func<ITabContentRegistry?> _tabs;
     private readonly TimeProvider _time;
+    private readonly Func<Channels.BotChannelRuntime?>? _channelRuntime;
     private DispatcherTimer? _timer;
     private bool _ticking;
     private bool _syncing;
 
-    public BotScheduler(IBotService bots, Func<ITabContentRegistry?> tabs, TimeProvider? time = null)
+    public BotScheduler(
+        IBotService bots,
+        Func<ITabContentRegistry?> tabs,
+        TimeProvider? time = null,
+        Func<Channels.BotChannelRuntime?>? channelRuntime = null)
     {
         _bots = bots;
         _tabs = tabs;
         _time = time ?? TimeProvider.System;
+        _channelRuntime = channelRuntime;
         _bots.Changed += OnBotsChanged;
     }
 
@@ -156,7 +162,15 @@ public sealed class BotScheduler : IDisposable
     }
 
     /// <summary>Adds a bot-made or owner-made schedule. Throws <see cref="ArgumentException"/> with a readable reason.</summary>
-    public BotSchedule Create(string botId, string prompt, string? cron, DateTimeOffset? runAt, string? title = null, string? chatId = null, string createdBy = "agent")
+    public BotSchedule Create(
+        string botId,
+        string prompt,
+        string? cron,
+        DateTimeOffset? runAt,
+        string? title = null,
+        string? chatId = null,
+        string createdBy = "agent",
+        string? deliverToChannel = null)
     {
         if (string.IsNullOrWhiteSpace(prompt)) throw new ArgumentException("prompt is required.");
         var hasCron = !string.IsNullOrWhiteSpace(cron);
@@ -180,6 +194,7 @@ public sealed class BotScheduler : IDisposable
             Cron = hasCron ? cron!.Trim() : null,
             RunAt = runAt,
             ChatId = string.IsNullOrWhiteSpace(chatId) ? null : chatId,
+            DeliverToChannel = string.IsNullOrWhiteSpace(deliverToChannel) ? null : deliverToChannel.Trim(),
             CreatedBy = createdBy,
             CreatedAt = now,
         };
@@ -316,6 +331,36 @@ public sealed class BotScheduler : IDisposable
             {
                 return (false, "This chat runs in a terminal; scheduled runs need a chat in the Octopus conversation view.");
             }
+
+            if (!string.IsNullOrWhiteSpace(schedule.DeliverToChannel)
+                && control.DataContext is AgentGui.AgentGuiTabViewModel guiVm
+                && _channelRuntime?.Invoke() is { } runtime)
+            {
+                var opId = $"sched_{schedule.Id}_{Guid.NewGuid():N}"[..20];
+                var deliverTarget = schedule.DeliverToChannel!;
+                void OnFinished(string finishedItemId, string? finishedOpId, string? finalMarkdown, bool aborted, string? turnError)
+                {
+                    if (!string.Equals(finishedOpId, opId, StringComparison.Ordinal)) return;
+                    guiVm.TurnFinished -= OnFinished;
+                    if (!string.IsNullOrWhiteSpace(finalMarkdown))
+                    {
+                        _ = Task.Run(async () =>
+                        {
+                            var (sent, err) = await runtime.SendProactiveMessageAsync(botId, finalMarkdown, deliverTarget).ConfigureAwait(false);
+                            if (!sent && !string.IsNullOrWhiteSpace(err))
+                            {
+                                Dispatcher.UIThread.Post(() => RecordFailure(botId, schedule, $"Channel push failed: {err}"));
+                            }
+                        });
+                    }
+                }
+
+                guiVm.TurnFinished += OnFinished;
+                var accepted = await guiVm.DeliverPromptAsync(text, attachments: null, opId: opId, permissionOverride: null, CancellationToken.None).ConfigureAwait(true);
+                if (!accepted) guiVm.TurnFinished -= OnFinished;
+                return accepted ? (true, null) : (false, "The chat did not accept the prompt.");
+            }
+
             var ok = await session.DeliverCollabPromptAsync(text).ConfigureAwait(true);
             return ok ? (true, null) : (false, "The chat did not accept the prompt.");
         }

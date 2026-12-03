@@ -1109,4 +1109,5 @@ public enum MobileLangResourceKind
     DeleteAccountConfirmAction,
     DeleteAccountDeleting,
     DeleteAccountFailed,
+    BotsChannelChatTag,
 }
