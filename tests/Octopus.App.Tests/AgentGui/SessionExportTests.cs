@@ -168,7 +168,7 @@ public sealed class SessionExportTests
               "schemaVersion": 1
             }
             """;
-        Assert.Equal(expected, json);
+        Assert.Equal(expected, json, ignoreLineEndingDifferences: true);
 
         using var parsed = JsonDocument.Parse(json);
         var root = parsed.RootElement;

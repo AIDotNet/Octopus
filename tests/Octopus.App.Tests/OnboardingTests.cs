@@ -21,7 +21,7 @@ namespace Octopus.App.Tests;
 /// <summary>The first-run setup guide (issue #141): opening rules, the shortest path, skipping, failures and resuming.</summary>
 public class OnboardingTests
 {
-    private const string ProjectPath = "/tmp/octopus-onboarding-test";
+    private static readonly string ProjectPath = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "octopus-onboarding-test"));
 
     // ───────────────────────────── Fakes ─────────────────────────────
 
