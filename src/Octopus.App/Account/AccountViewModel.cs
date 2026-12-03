@@ -132,6 +132,8 @@ public sealed partial class AccountViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string RelaySwitchSubtitle { get; private set; } = "";
     [ObservableProperty] public partial string CoWorkMenuLabel { get; private set; } = "CoWork";
     [ObservableProperty] public partial string CoWorkMenuBadge { get; private set; } = "";
+    [ObservableProperty] public partial string WalletMenuLabel { get; private set; } = "Wallet";
+    [ObservableProperty] public partial string WalletMenuBadge { get; private set; } = "";
 
     public bool HasError => !string.IsNullOrEmpty(ErrorText);
     public bool ShowSignedOutCapsule => !IsSignedIn && !IsSigningIn && !SignInEnded;
@@ -369,6 +371,14 @@ public sealed partial class AccountViewModel : ObservableObject, IDisposable
         MenuCloseRequested?.Invoke(this, EventArgs.Empty);
         IsSignInDialogOpen = false;
         _navigator.OpenSettings("account-devices");
+    }
+
+    [RelayCommand]
+    private void OpenWalletSettings()
+    {
+        MenuCloseRequested?.Invoke(this, EventArgs.Empty);
+        IsSignInDialogOpen = false;
+        _navigator.OpenSettings("wallet");
     }
 
     [RelayCommand]
@@ -616,13 +626,16 @@ public sealed partial class AccountViewModel : ObservableObject, IDisposable
         CodeConfirmHintText = AppLangResources.Format(AppLangResourceKind.AccountCodeConfirmHint, $"{effectiveHost}/device");
 
         var isZh = ArcLanguage.Culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase);
+        WalletMenuLabel = isZh ? "钱包" : "Wallet";
         CoWorkMenuLabel = isZh ? "CoWork 模型额度" : "CoWork Model Quota";
         var cw = _cowork?.Status;
-        CoWorkMenuBadge = cw is { Bound: true, Status: "active", Wallet: { } w }
+        var balanceText = cw is { Bound: true, Status: "active", Wallet: { } w }
             ? $"${w.AvailableBalance:F2}"
             : cw is { Bound: true }
                 ? (isZh ? "已绑定" : "Linked")
                 : (isZh ? "未绑定" : "Link");
+        WalletMenuBadge = balanceText;
+        CoWorkMenuBadge = balanceText;
     }
 
     private string EffectiveTargetUrl() =>

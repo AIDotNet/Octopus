@@ -34,16 +34,23 @@ public closed class AgentTimelineItem : ObservableObject
 public sealed partial class UserTurnItem : AgentTimelineItem
 {
     private readonly Action<string>? _onReuse;
+    private readonly Action<UserTurnItem>? _onEdit;
 
     /// <param name="trustLocalAttachmentFiles">
     /// True only for a prompt this user just composed on this machine, whose attached files they chose themselves; the
     /// full-size preview of such a picture then reuses that file instead of storing another copy. Anything replayed from an
     /// agent or a remote host must leave it false: its paths are text, never opened.
     /// </param>
-    public UserTurnItem(string text, IReadOnlyList<AcpPromptAttachment>? attachments = null, Action<string>? onReuse = null, bool trustLocalAttachmentFiles = false)
+    public UserTurnItem(
+        string text,
+        IReadOnlyList<AcpPromptAttachment>? attachments = null,
+        Action<string>? onReuse = null,
+        bool trustLocalAttachmentFiles = false,
+        Action<UserTurnItem>? onEdit = null)
     {
         Text = text;
         _onReuse = onReuse;
+        _onEdit = onEdit;
         ParseCollabMetadata();
         if (attachments is { Count: > 0 })
         {
@@ -65,8 +72,27 @@ public sealed partial class UserTurnItem : AgentTimelineItem
 
     /// <summary>True when this turn was injected by the Octopus multi-agent collaboration bus rather than typed by the user.</summary>
     public bool IsCollabMessage { get; private set; }
+    /// <summary>True when this collaboration turn is an internal bus wakeup signal (reply, batch settlement, or coalesced signal) rendered as a compact collapsible single-line divider.</summary>
+    public bool IsCollabSignal { get; private set; }
+    /// <summary>True when this collaboration turn is an incoming delegated task or interjection strip (non-signal).</summary>
+    public bool IsCollabTaskMessage => IsCollabMessage && !IsCollabSignal;
     public bool IsRegularUserMessage => !IsCollabMessage;
     public string CollabHeader { get; private set; } = "";
+    /// <summary>Compact single-line label for internal collaboration bus signals.</summary>
+    public string CollabSignalSummary { get; private set; } = "";
+    /// <summary>Whether the user clicked a compact collaboration signal divider to inspect its raw payload.</summary>
+    [ObservableProperty]
+    public partial bool IsCollabSignalExpanded { get; set; }
+
+    [RelayCommand]
+    private void ToggleCollabSignalExpanded() => IsCollabSignalExpanded = !IsCollabSignalExpanded;
+    /// <summary>True when this turn originated from an external IM messaging channel.</summary>
+    public bool IsChannelMessage { get; private set; }
+    /// <summary>True when this channel turn was sent by a non-owner guest.</summary>
+    public bool IsChannelGuest { get; private set; }
+    /// <summary>Compact channel attribution line shown above the user bubble (e.g. "Telegram · Alice · 14:20").</summary>
+    public string ChannelSourceHeader { get; private set; } = "";
+    private string? _channelParsedTime;
     /// <summary>Structured collaboration attribution preserved for remote mirrors independently of display text truncation.</summary>
     public Octopus.Remote.Protocol.AcpCollabCorrelationMessage? CollabCorrelation { get; set; }
 
@@ -95,6 +121,13 @@ public sealed partial class UserTurnItem : AgentTimelineItem
     /// <summary>Message id from a replayed <c>user_message_chunk</c>, used to stitch chunks together.</summary>
     public string? MessageId { get; init; }
 
+    /// <summary>ACP session cursor captured immediately before this user turn was sent (for native cursor fork on edit-and-resend).</summary>
+    public string? BeforeTurnCursorId { get; set; }
+
+    /// <summary>True while this user turn is currently loaded into the composer for edit-and-resend (#215).</summary>
+    [ObservableProperty]
+    public partial bool IsBeingEdited { get; set; }
+
     /// <summary>Appends a replayed chunk of the same user message.</summary>
     public void Append(string delta)
     {
@@ -103,21 +136,36 @@ public sealed partial class UserTurnItem : AgentTimelineItem
         ParseCollabMetadata();
         OnPropertyChanged(nameof(Text));
         OnPropertyChanged(nameof(IsCollabMessage));
+        OnPropertyChanged(nameof(IsCollabSignal));
+        OnPropertyChanged(nameof(IsCollabTaskMessage));
         OnPropertyChanged(nameof(IsRegularUserMessage));
         OnPropertyChanged(nameof(CollabHeader));
+        OnPropertyChanged(nameof(CollabSignalSummary));
+        OnPropertyChanged(nameof(IsChannelMessage));
+        OnPropertyChanged(nameof(IsChannelGuest));
+        OnPropertyChanged(nameof(ChannelSourceHeader));
         OnPropertyChanged(nameof(DisplayText));
         OnPropertyChanged(nameof(VisibleText));
+        OnPropertyChanged(nameof(PromptText));
         OnPropertyChanged(nameof(CanReuse));
     }
 
     public ObservableCollection<AttachmentChipViewModel> Attachments { get; } = [];
     public bool HasAttachments => Attachments.Count > 0;
-    public bool CanReuse => !IsCollabMessage && _onReuse is not null && !string.IsNullOrWhiteSpace(PromptText);
+    public bool CanReuse => !IsCollabMessage && (_onEdit is not null || _onReuse is not null) && !string.IsNullOrWhiteSpace(PromptText);
 
     [RelayCommand]
     private void Reuse()
     {
-        if (CanReuse) _onReuse!(PromptText);
+        if (!CanReuse) return;
+        if (_onEdit is not null)
+        {
+            _onEdit(this);
+        }
+        else
+        {
+            _onReuse!(PromptText);
+        }
     }
 
     private void ParseCollabMetadata()
@@ -125,14 +173,39 @@ public sealed partial class UserTurnItem : AgentTimelineItem
         if (Octopus.Remote.Protocol.CollabEnvelope.TryParse(Text) is { } envelope)
         {
             IsCollabMessage = true;
+            IsCollabSignal = envelope.IsInternalSignal;
+            IsChannelMessage = false;
+            IsChannelGuest = false;
+            ChannelSourceHeader = "";
             CollabHeader = envelope.RawHeader;
+            CollabSignalSummary = envelope.Header.Length > 0 ? envelope.Header : envelope.RawHeader;
             _displaySource = envelope.Body.Length > 0 ? envelope.Body : envelope.RawHeader;
             _collapsedPreview = BuildCollapsedPreview(_displaySource);
             return;
         }
 
+        if (Octopus.Core.Bots.Channels.ChannelPromptEnvelope.TryParse(Text) is { } chEnv)
+        {
+            IsCollabMessage = false;
+            IsCollabSignal = false;
+            CollabHeader = "";
+            CollabSignalSummary = "";
+            IsChannelMessage = true;
+            IsChannelGuest = !chEnv.IsOwner;
+            _channelParsedTime ??= DateTimeOffset.Now.ToString("HH:mm");
+            ChannelSourceHeader = $"{chEnv.Platform} · {chEnv.SenderName} · {_channelParsedTime}";
+            _displaySource = StripMentionContextBlock(chEnv.Body);
+            _collapsedPreview = BuildCollapsedPreview(_displaySource);
+            return;
+        }
+
         IsCollabMessage = false;
+        IsCollabSignal = false;
+        IsChannelMessage = false;
+        IsChannelGuest = false;
+        ChannelSourceHeader = "";
         CollabHeader = "";
+        CollabSignalSummary = "";
         _displaySource = StripMentionContextBlock(Text);
         _collapsedPreview = BuildCollapsedPreview(_displaySource);
         if (!ReferenceEquals(_displaySource, Text)) RestoreMentionChips();
@@ -163,19 +236,29 @@ public sealed partial class UserTurnItem : AgentTimelineItem
         $"User(chars={_displaySource.Length}, attachments={Attachments.Count}, collab={IsCollabMessage}, expanded={IsExpanded})";
 
     private const string MentionBlockOpen = "<octopus-mentions>";
+    internal const string EditedContextOpen = "<octopus-edited-context>";
+    internal const string EditedContextClose = "</octopus-edited-context>";
 
     [GeneratedRegex(@"<(session|agent)(?: order=""\d+"")? id=""([^""]*)"" label=""([^""]*)""(?: agent=""([^""]*)"")?")]
     private static partial Regex MentionEntryRegex();
 
     /// <summary>
-    /// Drops the mention context block appended to a sent prompt (<c>CollabCoordinator.FormatMentionContextBlock</c>);
-    /// live turns never show it, but <c>session/load</c> replays the prompt as the agent received it. A block still
-    /// streaming in (no closing tag yet) is dropped too.
+    /// Drops internal Octopus wrapper blocks appended/prepended to a sent prompt (<c>&lt;octopus-mentions&gt;</c>
+    /// and <c>&lt;octopus-edited-context&gt;</c>); live turns never show them, but <c>session/load</c> replays the
+    /// prompt as the agent received it. A block still streaming in (no closing tag yet) is dropped too.
     /// </summary>
     private static string StripMentionContextBlock(string text)
     {
-        var at = text.LastIndexOf("\n" + MentionBlockOpen, StringComparison.Ordinal);
-        return at < 0 ? text : text[..at].TrimEnd();
+        var result = text;
+        if (result.StartsWith(EditedContextOpen, StringComparison.Ordinal))
+        {
+            var closeIdx = result.IndexOf(EditedContextClose, EditedContextOpen.Length, StringComparison.Ordinal);
+            result = closeIdx < 0
+                ? ""
+                : result[(closeIdx + EditedContextClose.Length)..].TrimStart('\r', '\n');
+        }
+        var at = result.LastIndexOf("\n" + MentionBlockOpen, StringComparison.Ordinal);
+        return at < 0 ? result : result[..at].TrimEnd();
     }
 
     /// <summary>Rebuilds session / agent chips of a replayed turn from its mention block (live turns already have them).</summary>
@@ -207,10 +290,17 @@ public sealed partial class UserTurnItem : AgentTimelineItem
             ParseCollabMetadata();
             OnPropertyChanged(nameof(Text));
             OnPropertyChanged(nameof(IsCollabMessage));
+            OnPropertyChanged(nameof(IsCollabSignal));
+            OnPropertyChanged(nameof(IsCollabTaskMessage));
             OnPropertyChanged(nameof(IsRegularUserMessage));
             OnPropertyChanged(nameof(CollabHeader));
+            OnPropertyChanged(nameof(CollabSignalSummary));
+            OnPropertyChanged(nameof(IsChannelMessage));
+            OnPropertyChanged(nameof(IsChannelGuest));
+            OnPropertyChanged(nameof(ChannelSourceHeader));
             OnPropertyChanged(nameof(DisplayText));
             OnPropertyChanged(nameof(VisibleText));
+            OnPropertyChanged(nameof(PromptText));
             OnPropertyChanged(nameof(CanReuse));
         }
 
@@ -4387,6 +4477,9 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     /// <summary>Updates this turn in place from a host <see cref="Octopus.Remote.Protocol.AcpEntryMessage"/> snapshot/delta.</summary>
     internal void SyncFromRemote(Octopus.Remote.Protocol.AcpEntryMessage message)
     {
+        StopReason = string.IsNullOrWhiteSpace(message.StopReason) ? null : message.StopReason.Trim();
+        StopKind = string.IsNullOrWhiteSpace(message.StopKind) ? null : message.StopKind.Trim();
+
         var wasStreaming = IsStreaming;
         var hadWork = HasWorkArea;
         var hadExpandable = CanExpandWork;
@@ -5481,6 +5574,9 @@ public sealed partial class PermissionCardItem : AgentTimelineItem
 
     [ObservableProperty] public partial bool IsResolved { get; set; }
     [ObservableProperty] public partial string ResolvedSummary { get; set; } = "";
+    [ObservableProperty] public partial string? ForwardedChannelNotice { get; set; }
+    public bool HasForwardedChannelNotice => !string.IsNullOrWhiteSpace(ForwardedChannelNotice);
+    partial void OnForwardedChannelNoticeChanged(string? value) => OnPropertyChanged(nameof(HasForwardedChannelNotice));
 
     private void Select(string optionId)
     {

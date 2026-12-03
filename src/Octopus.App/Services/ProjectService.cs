@@ -388,6 +388,10 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
                     workspacesChanged = true;
                     changed = true;
                 }
+                if (SyncProjectOrderMetadata(existing, rp))
+                {
+                    changed = true;
+                }
                 if (changed)
                 {
                     updated++;
@@ -411,6 +415,9 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
                         : null,
                     GroupId = remoteToLocalGroupId is not null ? targetGroupId : null,
                     Workspaces = rp.Workspaces is { Count: > 0 } ? [.. rp.Workspaces] : [],
+                    ItemSortMode = rp.ItemSortMode ?? ProjectItemSortMode.Auto,
+                    PinnedItemIds = rp.PinnedItemIds is { Count: > 0 } ? [.. rp.PinnedItemIds] : [],
+                    ManualItemOrder = rp.ManualItemOrder is { Count: > 0 } ? [.. rp.ManualItemOrder] : [],
                 };
                 reconciledProjects.Add(created);
                 byRemoteId[rp.RemoteId] = created;
@@ -1822,6 +1829,10 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     public void AddItem(Project project, ProjectItem item, bool activate = true)
     {
         project.Items.Add(item);
+        if (!ProjectLocation.IsOnRemoteHost(project))
+        {
+            ProjectItemOrder.TrackAddedItem(project, item);
+        }
         if (!activate)
         {
             Raise(ProjectChangeKind.Items, project, item);
@@ -1842,6 +1853,10 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         }
         var position = project.Items.IndexOf(item);
         project.Items.Remove(item);
+        if (!ProjectLocation.IsOnRemoteHost(project))
+        {
+            ProjectItemOrder.TrackRemovedItem(project, itemId);
+        }
         _restored.Remove(itemId);
         if (project.ActiveItemId == itemId)
         {
@@ -1884,8 +1899,16 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     {
         var project = FindProjectOf(itemId);
         var item = project?.Items.FirstOrDefault(i => i.Id == itemId);
-        if (project is null || item is null || itemId == anchorItemId || project.Items.All(i => i.Id != anchorItemId))
+        if (project is null || item is null || ProjectLocation.IsOnRemoteHost(project) || itemId == anchorItemId || project.Items.All(i => i.Id != anchorItemId))
         {
+            return;
+        }
+        if (ProjectItemOrder.IsSession(item))
+        {
+            if (ProjectItemOrder.MoveTopLevelItem(project, itemId, anchorItemId, after))
+            {
+                Raise(ProjectChangeKind.Order, project, item);
+            }
             return;
         }
         var before = project.Items.IndexOf(item);
@@ -1896,6 +1919,86 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         {
             Raise(ProjectChangeKind.Order, project, item);
         }
+    }
+
+    public void MoveItemToEdge(string itemId, bool toTop)
+    {
+        var project = FindProjectOf(itemId);
+        var item = project?.Items.FirstOrDefault(i => i.Id == itemId);
+        if (project is null || item is null || ProjectLocation.IsOnRemoteHost(project)) return;
+        if (ProjectItemOrder.MoveTopLevelItemToEdge(project, itemId, toTop))
+        {
+            Raise(ProjectChangeKind.Order, project, item);
+        }
+    }
+
+    public void SetItemPinned(string itemId, bool pinned)
+    {
+        var project = FindProjectOf(itemId);
+        var item = project?.Items.FirstOrDefault(i => i.Id == itemId);
+        if (project is null || item is null || ProjectLocation.IsOnRemoteHost(project)) return;
+        if (ProjectItemOrder.SetItemPinned(project, itemId, pinned))
+        {
+            Raise(ProjectChangeKind.Order, project, item);
+        }
+    }
+
+    public void ResetItemOrder(string projectId)
+    {
+        var project = Find(projectId);
+        if (project is null || ProjectLocation.IsOnRemoteHost(project)) return;
+        if (ProjectItemOrder.ResetToAutoOrder(project))
+        {
+            Raise(ProjectChangeKind.Order, project);
+        }
+    }
+
+    public void TouchItemActivity(string itemId, DateTimeOffset timestamp)
+    {
+        var project = FindProjectOf(itemId);
+        var item = project?.Items.FirstOrDefault(i => i.Id == itemId);
+        if (project is null || item is null || ProjectLocation.IsOnRemoteHost(project) || !ProjectItemOrder.IsSession(item)) return;
+        if (item.LastActivityAt is { } previous && timestamp <= previous) return;
+
+        var shouldSave = item.LastActivityAt is null || timestamp - item.LastActivityAt.Value >= TimeSpan.FromSeconds(30);
+        item.LastActivityAt = timestamp;
+
+        if (project.ItemSortMode == ProjectItemSortMode.Auto
+            && ProjectItemOrder.ReapplyAutoOrder(project))
+        {
+            Raise(ProjectChangeKind.Order, project, item, save: shouldSave);
+            return;
+        }
+        if (shouldSave)
+        {
+            ScheduleSave();
+        }
+    }
+
+    public void ReconcileRemoteItemOrder(Project project, IReadOnlyList<string> orderedItemIds)
+    {
+        if (orderedItemIds.Count == 0 || project.Items.Count < 2) return;
+        var rank = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < orderedItemIds.Count; i++)
+        {
+            rank.TryAdd(orderedItemIds[i], i);
+        }
+        var sessions = project.Items.Where(ProjectItemOrder.IsSession).ToList();
+        var nonSessions = project.Items.Where(i => !ProjectItemOrder.IsSession(i)).ToList();
+        var reordered = sessions
+            .Select((item, idx) => (Item: item, Rank: rank.TryGetValue(item.Id, out var r) ? r : int.MaxValue, Index: idx))
+            .OrderBy(x => x.Rank)
+            .ThenBy(x => x.Index)
+            .Select(x => x.Item)
+            .ToList();
+        reordered.AddRange(nonSessions);
+        if (reordered.Count == project.Items.Count && reordered.SequenceEqual(project.Items))
+        {
+            return;
+        }
+        project.Items.Clear();
+        project.Items.AddRange(reordered);
+        Raise(ProjectChangeKind.Order, project, save: false);
     }
 
     public void RenameItem(string itemId, string? customTitle)
@@ -2030,10 +2133,49 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
 
     private static void Normalize(Project project)
     {
+        ProjectItemOrder.NormalizeMetadata(project);
         if (project.ActiveItemId is null || project.Items.All(i => i.Id != project.ActiveItemId))
         {
             project.ActiveItemId = project.Items.FirstOrDefault()?.Id;
         }
+    }
+
+    private static bool SyncProjectOrderMetadata(Project existing, RemoteProjectSnapshot snapshot)
+    {
+        var changed = false;
+        if (snapshot.ItemSortMode is { } mode)
+        {
+            if (existing.ItemSortMode != mode)
+            {
+                existing.ItemSortMode = mode;
+                changed = true;
+            }
+            // When the host publishes ItemSortMode, null pin/manual lists mean empty (e.g. last pin removed or reset to Auto).
+            var pins = snapshot.PinnedItemIds ?? [];
+            if (!existing.PinnedItemIds.SequenceEqual(pins, StringComparer.Ordinal))
+            {
+                existing.PinnedItemIds = [.. pins];
+                changed = true;
+            }
+            var manual = mode == ProjectItemSortMode.Manual ? snapshot.ManualItemOrder ?? [] : [];
+            if (!existing.ManualItemOrder.SequenceEqual(manual, StringComparer.Ordinal))
+            {
+                existing.ManualItemOrder = [.. manual];
+                changed = true;
+            }
+            return changed;
+        }
+        if (snapshot.PinnedItemIds is { } legacyPins && !existing.PinnedItemIds.SequenceEqual(legacyPins, StringComparer.Ordinal))
+        {
+            existing.PinnedItemIds = [.. legacyPins];
+            changed = true;
+        }
+        if (snapshot.ManualItemOrder is { } legacyManual && !existing.ManualItemOrder.SequenceEqual(legacyManual, StringComparer.Ordinal))
+        {
+            existing.ManualItemOrder = [.. legacyManual];
+            changed = true;
+        }
+        return changed;
     }
 
     private static readonly bool TraceProjectSwitch =
@@ -2134,6 +2276,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         var activeItemId = project.ActiveItemId is { } active && items.Any(i => i.Id == active)
             ? active
             : items.FirstOrDefault()?.Id;
+        var savedIds = items.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
         return new Project
         {
             Id = project.Id,
@@ -2155,6 +2298,9 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             Workspaces = [.. project.Workspaces],
             Tunnels = [.. project.Tunnels],
             RunConfigurations = [.. project.RunConfigurations.Select(c => c.Clone())],
+            ItemSortMode = project.ItemSortMode,
+            PinnedItemIds = project.PinnedItemIds.Where(savedIds.Contains).ToList(),
+            ManualItemOrder = project.ManualItemOrder.Where(savedIds.Contains).ToList(),
             AgentAccounts = new Dictionary<string, string>(project.AgentAccounts, StringComparer.Ordinal),
             AgentBackends = new Dictionary<string, string>(project.AgentBackends, StringComparer.Ordinal),
             Sandbox = project.Sandbox,

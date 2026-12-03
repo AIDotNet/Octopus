@@ -942,6 +942,34 @@ public sealed class DialogService(
             await dialog.ShowAsync(windows.Window);
         });
 
+    public Task ShowChannelSetupAsync(
+        Octopus.Core.Bots.BotDefinition bot,
+        Octopus.App.Bots.IBotService bots,
+        Octopus.App.Bots.Channels.BotChannelRuntime runtime,
+        string? preselectedProviderId = null,
+        Action<string>? openUrl = null,
+        Action? openMarketplace = null) =>
+        OnUiAsync(async () =>
+        {
+            if (windows.Window is null) return;
+            using var model = new Octopus.App.Bots.Channels.ChannelSetupDialogViewModel(
+                bot, bots, runtime, preselectedProviderId, openUrl, openMarketplace);
+            var view = new Octopus.App.Bots.Channels.ChannelSetupDialogView { DataContext = model };
+            var dialog = new Dialog
+            {
+                Size = ControlSize.Large,
+                Title = AppLangResources.Get(AppLangResourceKind.BotChannelWizardTitle),
+                Description = "",
+                Content = view,
+                Actions = Dialog.BuildActions(
+                [
+                    new DialogAction(AppLangResources.Get(AppLangResourceKind.UpdateClose), true, ButtonVariant.Secondary),
+                ]),
+            };
+            model.CloseRequested += (_, _) => dialog.Close();
+            await dialog.ShowAsync(windows.Window);
+        });
+
     public Task<Octopus.App.Bots.BotAvatarChoice?> AskBotAvatarAsync(Octopus.Core.Bots.BotDefinition bot) =>
         OnUiAsync(async () =>
         {
@@ -1111,6 +1139,63 @@ public sealed class DialogService(
                 Actions = actions,
             };
             dialog.Resources[DialogSurfaceTokens.Key(DialogSurfaceTokenKind.PanelWidthMD)] = 500.0;
+
+            model.ValidationChanged += (_, _) => Dispatcher.UIThread.Post(() => confirmButton.IsEnabled = model.CanConfirm);
+            cancelButton.Click += (_, _) => dialog.Close(false);
+            confirmButton.Click += (_, _) =>
+            {
+                if (model.CanConfirm)
+                {
+                    dialog.Close(true);
+                }
+            };
+
+            var result = await dialog.ShowAsync(windows.Window);
+            return result is true ? model.BuildResult() : null;
+        });
+
+    public Task<Octopus.App.Bots.BotWorkItemDraft?> AskWorkItemAsync(Octopus.Core.Bots.BotWorkItem? existing = null) =>
+        OnUiAsync(async () =>
+        {
+            if (windows.Window is null)
+            {
+                return null;
+            }
+
+            var model = new Octopus.App.Bots.BotWorkItemDialogViewModel(existing);
+            var view = new Octopus.App.Bots.BotWorkItemDialogView(model);
+
+            var cancelButton = new TKCode.Arc.Button
+            {
+                Content = AppLangResources.Get(AppLangResourceKind.Cancel),
+                Variant = ButtonVariant.Secondary,
+                Size = ControlSize.Small,
+            };
+            var confirmButton = new TKCode.Arc.Button
+            {
+                Content = AppLangResources.Get(existing is null ? AppLangResourceKind.BotWorkItemDialogCreate : AppLangResourceKind.Save),
+                Variant = ButtonVariant.Primary,
+                Size = ControlSize.Small,
+                IsEnabled = model.CanConfirm,
+            };
+            var actions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Spacing = 8,
+            };
+            actions.Children.Add(cancelButton);
+            actions.Children.Add(confirmButton);
+
+            var dialog = new Dialog
+            {
+                Size = ControlSize.Medium,
+                Title = AppLangResources.Get(existing is null ? AppLangResourceKind.BotWorkItemDialogCreateTitle : AppLangResourceKind.BotWorkItemDialogEditTitle),
+                Description = AppLangResources.Get(existing is null ? AppLangResourceKind.BotWorkItemDialogCreateDescription : AppLangResourceKind.BotWorkItemDialogEditDescription),
+                Content = view,
+                Actions = actions,
+            };
+            dialog.Resources[DialogSurfaceTokens.Key(DialogSurfaceTokenKind.PanelWidthMD)] = 480.0;
 
             model.ValidationChanged += (_, _) => Dispatcher.UIThread.Post(() => confirmButton.IsEnabled = model.CanConfirm);
             cancelButton.Click += (_, _) => dialog.Close(false);

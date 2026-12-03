@@ -667,6 +667,14 @@ public sealed partial class DeviceSwitcherViewModel : ObservableObject, IDisposa
             address = AppLangResources.Get(AppLangResourceKind.DeviceCloudHibernated);
         }
 
+        if (isCloud && cloudMachine!.UpdateAvailable)
+        {
+            var badge = string.Equals(cloudMachine.UpdateMode, "hot", StringComparison.OrdinalIgnoreCase)
+                ? AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateBadgeHot)
+                : AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateBadgeRebuild);
+            address = $"{address} · {badge}";
+        }
+
         var custom = _projects.GetDeviceAppearance(key);
         var (waiting, working, done) = ActivityOf(key);
         var count = _projects.Projects.Count(p => DeviceKeys.Matches(p, key));

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using Octopus.Core.Settings;
 using Octopus.Platform;
 using Xunit;
 
@@ -322,6 +323,8 @@ public class SettingsStoreTests
         var store = new JsonSettingsStore(paths);
         store.Load();
         Assert.Equal("system", store.Current.Appearance.Theme);
+        Assert.Null(store.Current.Appearance.FontFamily);
+        Assert.Null(store.Current.Appearance.FontSize);
         Assert.Equal(260, store.Current.Sidebar.Width);
         Assert.Equal(13, store.Current.Terminal.FontSize);
         Assert.Null(store.Current.Window);
@@ -419,6 +422,73 @@ public class SettingsStoreTests
         var store = new JsonSettingsStore(paths);
         store.Load();
         Assert.Equal("light", store.Current.Appearance.Theme);
+    }
+
+    [Fact]
+    public void AppearanceTypographyRoundTripAndRangeValidation()
+    {
+        using var paths = new TempPaths();
+        Directory.CreateDirectory(paths.DataDirectory);
+
+        // Out-of-range values and blank font family from disk are normalized safely.
+        File.WriteAllText(paths.SettingsFile, """
+            {
+              "appearance": {
+                "theme": "dark",
+                "fontFamily": "   ",
+                "fontSize": 3
+              }
+            }
+            """);
+        using (var store = new JsonSettingsStore(paths))
+        {
+            store.Load();
+            Assert.Null(store.Current.Appearance.FontFamily);
+            Assert.Equal(AppearanceSettings.MinFontSize, store.Current.Appearance.FontSize);
+
+            // Upper bound clamping and font family trimming.
+            store.Update(s =>
+            {
+                s.Appearance.FontFamily = "  Noto Sans CJK SC  ";
+                s.Appearance.FontSize = 48;
+            });
+            Assert.Equal("Noto Sans CJK SC", store.Current.Appearance.FontFamily);
+            Assert.Equal(AppearanceSettings.MaxFontSize, store.Current.Appearance.FontSize);
+
+            // Non-finite font size falls back to null (theme/density default).
+            store.Update(s => s.Appearance.FontSize = double.NaN);
+            Assert.Null(store.Current.Appearance.FontSize);
+
+            // Boundary values 8 and 24 and valid custom value persist across reload.
+            store.Update(s => s.Appearance.FontSize = 8);
+            Assert.Equal(8, store.Current.Appearance.FontSize);
+            store.Update(s => s.Appearance.FontSize = 24);
+            Assert.Equal(24, store.Current.Appearance.FontSize);
+            store.Update(s => s.Appearance.FontSize = 16);
+            store.Flush();
+        }
+
+        using (var reloaded = new JsonSettingsStore(paths))
+        {
+            reloaded.Load();
+            Assert.Equal("Noto Sans CJK SC", reloaded.Current.Appearance.FontFamily);
+            Assert.Equal(16, reloaded.Current.Appearance.FontSize);
+
+            // Resetting back to theme/density defaults persists cleanly.
+            reloaded.Update(s =>
+            {
+                s.Appearance.FontFamily = "";
+                s.Appearance.FontSize = null;
+            });
+            reloaded.Flush();
+        }
+
+        using (var afterReset = new JsonSettingsStore(paths))
+        {
+            afterReset.Load();
+            Assert.Null(afterReset.Current.Appearance.FontFamily);
+            Assert.Null(afterReset.Current.Appearance.FontSize);
+        }
     }
 
     [Fact]

@@ -30,7 +30,8 @@
                        Text="{Binding Title}" TextWrapping="Wrap" VerticalAlignment="Center" />
             <arc:Button Grid.Column="2" Classes="icon" Variant="Ghost" Size="Small" Margin="6,-4,0,0" VerticalAlignment="Top"
                         Command="{Binding CloseCommand}"
-                        AutomationProperties.Name="{l:AppLangResource UpdateClose}">
+                        AutomationProperties.Name="{l:AppLangResource UpdateClose}"
+                        arc:Tooltip.Tip="{l:AppLangResource UpdateClose}">
                 <lucide:LucideIcon Kind="X" Size="14" />
             </arc:Button>
 

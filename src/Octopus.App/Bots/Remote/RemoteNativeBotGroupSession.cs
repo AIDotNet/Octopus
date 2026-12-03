@@ -25,8 +25,6 @@ internal sealed class RemoteNativeBotGroupSession : IBotGroupService, IBotGroupC
     private readonly Action<string, string?> _inspect;
     private readonly CancellationTokenSource _lifetime = new();
     private bool _disposed;
-    private bool _loadingEarlier;
-    private int _requestedLimit = 60;
     private string? _pendingText;
     private string? _pendingThread;
     private string? _pendingId;
@@ -36,7 +34,15 @@ internal sealed class RemoteNativeBotGroupSession : IBotGroupService, IBotGroupC
         RemoteBotGroupRoomViewModel backend, IDialogService dialogs, Action<string, string?> inspect)
     {
         (_runtime, _host, _groupId, _backend, _inspect) = (runtime, host, groupId, backend, inspect);
-        _bots = new RemoteGroupBotSource(runtime, host, () => _backend.Group, id => inspect(id, null), ResolveWorkItemAsync);
+        _bots = new RemoteGroupBotSource(
+            runtime,
+            host,
+            () => _backend.Group,
+            id => inspect(id, null),
+            ResolveWorkItemAsync,
+            UpdateWorkItemAsync,
+            SetWorkItemStatusAsync,
+            DeleteWorkItemAsync);
         var catalog = new RemoteGroupAgentCatalog(runtime, host.HostId);
         Room = new BotGroupRoomViewModel(this, _bots, dialogs, catalog, _bots);
         RightPanel = new BotGroupRightPanelViewModel(this, _bots, dialogs, catalog, _bots);
@@ -71,17 +77,11 @@ internal sealed class RemoteNativeBotGroupSession : IBotGroupService, IBotGroupC
         if (_disposed) return;
         if (e.PropertyName == nameof(RemoteBotGroupRoomViewModel.ThreadId))
         {
-            _requestedLimit = 60;
             _pendingId = _pendingText = _pendingThread = null;
         }
         if (e.PropertyName is nameof(RemoteBotGroupRoomViewModel.IsConnected) or nameof(RemoteBotGroupRoomViewModel.ErrorText))
         {
             Changed?.Invoke(this, new(BotGroupChangeKind.Groups, _groupId, CurrentThreadId));
-        }
-        if (e.PropertyName == nameof(RemoteBotGroupRoomViewModel.IsBusy) && !_backend.IsBusy
-            && _backend.HasEarlier && _backend.Entries.Count < _requestedLimit && !_loadingEarlier)
-        {
-            _ = LoadEarlierAsync();
         }
     }
 
@@ -108,30 +108,32 @@ internal sealed class RemoteNativeBotGroupSession : IBotGroupService, IBotGroupC
     }
 
     public BotGroupRoomPage ReadRoom(string groupId, string? threadId = null, long? beforeSequence = null, int limit = 60)
+        => ReadRoom(groupId, threadId, beforeSequence, null, limit);
+
+    public BotGroupRoomPage ReadRoomWindow(string groupId, string? threadId, long? oldestSequence, int limit)
+        => ReadRoom(groupId, threadId, null, oldestSequence, limit);
+
+    private BotGroupRoomPage ReadRoom(string groupId, string? threadId, long? beforeSequence, long? oldestSequence, int limit)
     {
         var group = CurrentGroup ?? throw new InvalidOperationException("群聊已关闭。");
         if (groupId != _groupId || threadId != CurrentThreadId) return new(group, threadId, [], [], false);
-        _requestedLimit = Math.Max(_requestedLimit, limit);
-        if (_backend.HasEarlier && _backend.Entries.Count < _requestedLimit && !_backend.IsBusy && !_loadingEarlier) _ = LoadEarlierAsync();
-        var all = _backend.Entries.Select(e => e.Message).Where(e => beforeSequence is null || e.Sequence < beforeSequence).OrderBy(e => e.Sequence).ToList();
-        var messages = all.TakeLast(Math.Max(1, limit)).Select(MapEntry).ToArray();
-        return new(group, threadId, messages, GetPendingApprovals(groupId, threadId), _backend.HasEarlier || all.Count > messages.Length);
+        var entries = _backend.Entries;
+        var end = entries.Count;
+        while (end > 0 && beforeSequence is { } before && entries[end - 1].Message.Sequence >= before) end--;
+        var start = Math.Max(0, end - Math.Clamp(limit, 1, 200));
+        while (start > 0 && oldestSequence is { } floor && entries[start - 1].Message.Sequence >= floor) start--;
+        var messages = entries.Skip(start).Take(end - start).Select(e => MapEntry(e.Message)).ToArray();
+        return new(group, threadId, messages, GetPendingApprovals(groupId, threadId), _backend.HasEarlier || start > 0);
     }
 
-    private async Task LoadEarlierAsync()
+    public async Task<BotGroupRoomPage> ReadEarlierAsync(string groupId, string? threadId, long beforeSequence, int limit)
     {
-        _loadingEarlier = true;
-        var thread = CurrentThreadId;
-        try
-        {
-            while (!_disposed && CurrentThreadId == thread && _backend.HasEarlier && _backend.Entries.Count < _requestedLimit)
-            {
-                var count = _backend.Entries.Count;
-                await _backend.LoadEarlierCommand.ExecuteAsync(null);
-                if (_backend.Entries.Count <= count) break;
-            }
-        }
-        finally { _loadingEarlier = false; }
+        var group = CurrentGroup ?? throw new InvalidOperationException("群聊已关闭。");
+        if (groupId == _groupId && threadId == CurrentThreadId)
+            await _backend.LoadBeforeAsync(beforeSequence, limit);
+        if (_disposed || CurrentGroup?.Id != groupId || CurrentThreadId != threadId)
+            return new(group, threadId, [], [], false);
+        return ReadRoom(groupId, threadId, beforeSequence, limit);
     }
 
     private RemoteHostClient Client()
@@ -280,6 +282,45 @@ internal sealed class RemoteNativeBotGroupSession : IBotGroupService, IBotGroupC
         catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException) { }
     }
 
+    private async Task UpdateWorkItemAsync(string botId, string itemId, BotWorkItemDraft draft)
+    {
+        try
+        {
+            await RequestAsync((client, ct) => client.UpdateBotItemAsync(new UpdateBotItemMessage
+            {
+                BotId = botId,
+                ItemId = itemId,
+                Title = draft.Title,
+                Status = BotWorkItemStatusFormatter.WireValue(draft.Status),
+                Question = draft.Question,
+                UpdateQuestion = true,
+                Options = [.. draft.Options],
+                UpdateOptions = true,
+            }, ct));
+        }
+        catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException) { }
+    }
+
+    private async Task SetWorkItemStatusAsync(string botId, string itemId, BotWorkItemStatus status)
+    {
+        try
+        {
+            await RequestAsync((client, ct) => client.UpdateBotItemAsync(new UpdateBotItemMessage
+            {
+                BotId = botId,
+                ItemId = itemId,
+                Status = BotWorkItemStatusFormatter.WireValue(status),
+            }, ct));
+        }
+        catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException) { }
+    }
+
+    private async Task DeleteWorkItemAsync(string botId, string itemId)
+    {
+        try { await RequestAsync((client, ct) => client.DeleteBotItemAsync(botId, itemId, ct)); }
+        catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException) { }
+    }
+
     public string? GetStreamingPreview(string operationId) => _backend.Entries.SelectMany(e => e.Message.Turns).FirstOrDefault(t => t.OperationId == operationId)?.StreamingPreview;
 
     public BotGroupMemberLiveActivity? GetMemberLiveActivity(string groupId, string? threadId, string botId)
@@ -396,12 +437,24 @@ internal sealed class RemoteGroupBotSource : IBotGroupBotSource, IProjectIconSto
     private readonly SharedBotHostViewModel _host;
     private readonly Action<string> _select;
     private readonly Func<string, string, string?, Task> _resolve;
+    private readonly Func<string, string, BotWorkItemDraft, Task>? _update;
+    private readonly Func<string, string, BotWorkItemStatus, Task>? _setStatus;
+    private readonly Func<string, string, Task>? _delete;
     private readonly List<SharedBotRowViewModel> _observed = [];
     private readonly RemoteClientRuntime _runtime;
     private readonly Func<BotGroupMessageDto?> _snapshot;
-    public RemoteGroupBotSource(RemoteClientRuntime runtime, SharedBotHostViewModel host, Func<BotGroupMessageDto?> snapshot, Action<string> select, Func<string, string, string?, Task> resolve)
+    public RemoteGroupBotSource(
+        RemoteClientRuntime runtime,
+        SharedBotHostViewModel host,
+        Func<BotGroupMessageDto?> snapshot,
+        Action<string> select,
+        Func<string, string, string?, Task> resolve,
+        Func<string, string, BotWorkItemDraft, Task>? update = null,
+        Func<string, string, BotWorkItemStatus, Task>? setStatus = null,
+        Func<string, string, Task>? delete = null)
     {
-        (_runtime, _host, _snapshot, _select, _resolve) = (runtime, host, snapshot, select, resolve);
+        (_runtime, _host, _snapshot, _select, _resolve, _update, _setStatus, _delete) =
+            (runtime, host, snapshot, select, resolve, update, setStatus, delete);
         host.Bots.CollectionChanged += OnBotsChanged;
         Rebind();
     }
@@ -465,6 +518,16 @@ internal sealed class RemoteGroupBotSource : IBotGroupBotSource, IProjectIconSto
 
     public void SelectBot(string botId) => _select(botId);
     public void ResolveWorkItem(string botId, string itemId, string? chosenOption) => _ = _resolve(botId, itemId, chosenOption);
+    public bool CanManageWorkItems(string botId) =>
+        _update is not null
+        && _setStatus is not null
+        && _delete is not null
+        && _host.Bots.Any(b => string.Equals(b.Id, botId, StringComparison.Ordinal))
+        && _runtime.StateOf(_host.HostId) == RemoteHostState.Connected
+        && _runtime.ClientOf(_host.HostId)?.SupportsBotWorkItems == true;
+    public void UpdateWorkItem(string botId, string itemId, BotWorkItemDraft draft) { if (_update is not null) _ = _update(botId, itemId, draft); }
+    public void SetWorkItemStatus(string botId, string itemId, BotWorkItemStatus status) { if (_setStatus is not null) _ = _setStatus(botId, itemId, status); }
+    public void DeleteWorkItem(string botId, string itemId) { if (_delete is not null) _ = _delete(botId, itemId); }
     public Bitmap? Load(string? fileName) => _host.Bots.FirstOrDefault(b => b.Id == fileName)?.AvatarImage;
     public Task<string?> ImportAsync(string projectId, string sourcePath) => throw new NotSupportedException("远程群头像由主机上的 Bot 决定。");
     public void Delete(string? fileName) => throw new NotSupportedException("远程群头像由主机上的 Bot 决定。");

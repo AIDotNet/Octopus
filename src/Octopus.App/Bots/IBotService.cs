@@ -1,5 +1,6 @@
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
+using Octopus.Core.Bots.Channels;
 using Octopus.Core.Projects;
 
 namespace Octopus.App.Bots;
@@ -14,7 +15,8 @@ public enum BotChangeKind
     Connectors,
     Items,
     Files,
-    Schedules
+    Schedules,
+    Channels
 }
 
 public sealed record BotChangedEventArgs(BotChangeKind Kind, BotDefinition? Bot = null, BotChat? Chat = null, ProjectItem? Item = null);
@@ -66,6 +68,10 @@ public interface IBotService
     BotChat? CreateChat(string botId, string? agentId = null, string? title = null, bool activate = true);
     /// <summary>Creates an isolated background chat owned by a bot inside a Bot Group room or thread.</summary>
     BotChat? CreateGroupMemberChat(string botId, string groupId, string? threadId, string title);
+    /// <summary>Creates a conversation chat bound to an external messaging channel.</summary>
+    BotChat? CreateChannelChat(string botId, string bindingId, string conversationKey, string title, bool activate = false);
+    /// <summary>Mutates a bot's channel bindings atomically, persisting and syncing AGENTS.md when changed.</summary>
+    bool MutateChannels(string botId, Func<List<BotChannelBinding>, bool> mutate);
     /// <summary>Returns a <see cref="ProjectItem"/> for a group member chat without inserting it into the single-bot dock.</summary>
     ProjectItem? GetGroupMemberBackingItem(string botId, string chatId);
     void OpenChat(string botId, string chatId);
@@ -100,7 +106,20 @@ public interface IBotService
     /// </summary>
     ProjectItem? EnsureChatOpenInBackground(string botId, string chatId);
 
-    BotWorkItem? AddWorkItem(string botId, string title, BotWorkItemStatus status = BotWorkItemStatus.Planned, string? question = null, IReadOnlyList<string>? options = null, string? chatId = null);
+    BotWorkItem? AddWorkItem(string botId, string title, BotWorkItemStatus status = BotWorkItemStatus.Planned, string? question = null, IReadOnlyList<string>? options = null, string? chatId = null, string? meta = null);
+    BotWorkItem? UpdateWorkItem(
+        string botId,
+        string itemId,
+        string? title = null,
+        BotWorkItemStatus? status = null,
+        string? question = null,
+        bool updateQuestion = false,
+        IReadOnlyList<string>? options = null,
+        bool updateOptions = false,
+        string? meta = null,
+        bool updateMeta = false);
+    BotWorkItem? SetWorkItemStatus(string botId, string itemId, BotWorkItemStatus status, string? meta = null, bool updateMeta = false);
+    bool DeleteWorkItem(string botId, string itemId);
     void ResolveWorkItem(string botId, string itemId, string? chosenOption = null);
 
     /// <summary>Opens a file from a bot's home directory as a tab inside that bot's center dock.</summary>

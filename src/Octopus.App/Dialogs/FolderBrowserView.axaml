@@ -80,14 +80,17 @@
         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
             <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                 <arc:Button x:Name="UpButton" Classes="icon" Variant="Secondary"
+                            AutomationProperties.Name="{l:AppLangResource FolderBrowserUp}"
                             arc:Tooltip.Tip="{l:AppLangResource FolderBrowserUp}">
                     <lucide:LucideIcon Kind="ChevronUp" Size="14" />
                 </arc:Button>
                 <arc:Button x:Name="HomeButton" Classes="icon" Variant="Secondary"
+                            AutomationProperties.Name="{l:AppLangResource FolderBrowserHome}"
                             arc:Tooltip.Tip="{l:AppLangResource FolderBrowserHome}">
                     <lucide:LucideIcon Kind="FolderOpen" Size="14" />
                 </arc:Button>
                 <arc:Button x:Name="RefreshButton" Classes="icon" Variant="Secondary"
+                            AutomationProperties.Name="{l:AppLangResource FolderBrowserRefresh}"
                             arc:Tooltip.Tip="{l:AppLangResource FolderBrowserRefresh}">
                     <lucide:LucideIcon Kind="RefreshCw" Size="13" />
                 </arc:Button>
@@ -112,6 +115,7 @@
                         </ScrollViewer>
                         <arc:Button x:Name="EditPathButton" Grid.Column="1" Classes="icon" Variant="Ghost"
                                     Width="24" Height="24" Margin="3,0"
+                                    AutomationProperties.Name="{l:AppLangResource FolderBrowserEditPath}"
                                     arc:Tooltip.Tip="{l:AppLangResource FolderBrowserEditPath}">
                             <lucide:LucideIcon Kind="Pencil" Size="12" />
                         </arc:Button>
@@ -121,10 +125,14 @@
                 <Grid x:Name="PathEditBar" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4" IsVisible="False">
                     <arc:Input x:Name="PathEditBox" Size="Small"
                                Placeholder="{l:AppLangResource FolderBrowserPathPlaceholder}" />
-                    <arc:Button x:Name="PathGoButton" Grid.Column="1" Classes="icon" Variant="Primary" VerticalAlignment="Center">
+                    <arc:Button x:Name="PathGoButton" Grid.Column="1" Classes="icon" Variant="Primary" VerticalAlignment="Center"
+                                AutomationProperties.Name="{l:AppLangResource CommonConfirm}"
+                                arc:Tooltip.Tip="{l:AppLangResource CommonConfirm}">
                         <lucide:LucideIcon Kind="Check" Size="13" />
                     </arc:Button>
-                    <arc:Button x:Name="PathCancelButton" Grid.Column="2" Classes="icon" Variant="Ghost" VerticalAlignment="Center">
+                    <arc:Button x:Name="PathCancelButton" Grid.Column="2" Classes="icon" Variant="Ghost" VerticalAlignment="Center"
+                                AutomationProperties.Name="{l:AppLangResource Cancel}"
+                                arc:Tooltip.Tip="{l:AppLangResource Cancel}">
                         <lucide:LucideIcon Kind="X" Size="13" />
                     </arc:Button>
                 </Grid>
@@ -143,12 +151,12 @@
                         <StackPanel Spacing="2">
                             <TextBlock Classes="caption" Margin="6,2,6,4" Text="{l:AppLangResource FolderBrowserPlaces}" />
                             <Button x:Name="QuickHomeButton" Classes="row" Padding="6,5">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <lucide:LucideIcon Kind="FolderOpen" Size="14" />
-                                    <TextBlock Classes="body" FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                                    <lucide:LucideIcon Grid.Column="0" Kind="FolderOpen" Size="14" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Classes="body" FontSize="{arc:ArcDesignTokenResource TypeXS}"
                                                Text="{l:AppLangResource FolderBrowserHome}"
-                                               TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
+                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                </Grid>
                             </Button>
                             <StackPanel x:Name="QuickRootsPanel" Spacing="2" />
                         </StackPanel>
@@ -176,6 +184,7 @@
                     </arc:Button>
                     <arc:Button x:Name="HiddenToggleButton" Grid.Column="2" Classes="icon header"
                                 VerticalAlignment="Center"
+                                AutomationProperties.Name="{l:AppLangResource FolderBrowserShowHidden}"
                                 arc:Tooltip.Tip="{l:AppLangResource FolderBrowserShowHidden}">
                         <lucide:LucideIcon Kind="Eye" Size="14" />
                     </arc:Button>
@@ -196,7 +205,9 @@
                                         VerticalAlignment="Center"
                                         Content="{l:AppLangResource FolderBrowserCreate}" />
                             <arc:Button x:Name="CreateFolderCancelButton" Grid.Column="2" Classes="icon" Variant="Ghost"
-                                        VerticalAlignment="Center">
+                                        VerticalAlignment="Center"
+                                        AutomationProperties.Name="{l:AppLangResource Cancel}"
+                                        arc:Tooltip.Tip="{l:AppLangResource Cancel}">
                                 <lucide:LucideIcon Kind="X" Size="13" />
                             </arc:Button>
                         </Grid>

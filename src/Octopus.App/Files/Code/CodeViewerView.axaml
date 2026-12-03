@@ -80,7 +80,9 @@
                                 Command="{Binding SubmitGoToLineCommand}"
                                 Content="{Binding GoToLineButtonLabel}" />
                     <arc:Button Grid.Column="2" Classes="icon" Variant="Ghost"
-                                Command="{Binding CloseGoToLineCommand}">
+                                Command="{Binding CloseGoToLineCommand}"
+                                AutomationProperties.Name="{l:AppLangResource CloseItem}"
+                                arc:Tooltip.Tip="{l:AppLangResource CloseItem}">
                         <lucide:LucideIcon Kind="X" Size="13" />
                     </arc:Button>
                 </Grid>

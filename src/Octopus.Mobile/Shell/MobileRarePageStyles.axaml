@@ -55,20 +55,6 @@
         <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
         <Setter Property="BorderThickness" Value="0" />
     </Style>
-    <Style Selector="ProgressBar.usageBar">
-        <Setter Property="Height" Value="7" />
-        <Setter Property="MinHeight" Value="7" />
-        <Setter Property="CornerRadius" Value="4" />
-        <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
-        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Accent}" />
-        <Setter Property="BorderThickness" Value="0" />
-    </Style>
-    <Style Selector="ProgressBar.usageBar.warn">
-        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Warning}" />
-    </Style>
-    <Style Selector="ProgressBar.usageBar.danger">
-        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
-    </Style>
     <Style Selector="Border.tunnelCard">
         <Setter Property="CornerRadius" Value="16" />
         <Setter Property="Padding" Value="14,12" />
@@ -86,5 +72,62 @@
         <Setter Property="CornerRadius" Value="10" />
         <Setter Property="Padding" Value="10,8" />
         <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+    </Style>
+    <Style Selector="Border.authLogoTile">
+        <Setter Property="Width" Value="76" />
+        <Setter Property="Height" Value="76" />
+        <Setter Property="CornerRadius" Value="22" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Border.authIdentityPill">
+        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="Padding" Value="12,4,6,4" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="arcm|TextField.otpCode">
+        <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
+        <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource Type2XL}" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="LetterSpacing" Value="6" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.authProviderBtn">
+        <Setter Property="MinHeight" Value="48" />
+        <Setter Property="Padding" Value="16,12" />
+        <Setter Property="CornerRadius" Value="14" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+        <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeBase}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="{TemplateBinding CornerRadius}"
+                        Padding="{TemplateBinding Padding}">
+                    <ContentPresenter Content="{TemplateBinding Content}"
+                                      ContentTemplate="{TemplateBinding ContentTemplate}"
+                                      HorizontalAlignment="Center"
+                                      VerticalAlignment="Center" />
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="Button.authProviderBtn:pressed">
+        <Setter Property="Opacity" Value="0.78" />
+    </Style>
+    <Style Selector="Button.authProviderBtn:disabled">
+        <Setter Property="Opacity" Value="0.45" />
+    </Style>
+    <Style Selector="Button.authProviderBtn.apple">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource Foreground}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Foreground}" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Background}" />
     </Style>
 </Styles>

@@ -65,7 +65,8 @@ public sealed partial class FilesViewModel : ObservableObject, IDisposable
 
     public bool HasError => !string.IsNullOrEmpty(ErrorText);
     public bool HasEntries => !IsLoading && !HasError && Entries.Count > 0;
-    public bool IsEmpty => !IsLoading && !HasError && Entries.Count == 0;
+    public bool IsEmpty => !IsLoading && !HasError && _allEntries.Count == 0;
+    public bool IsSearchEmpty => !IsLoading && !HasError && _allEntries.Count > 0 && Entries.Count == 0;
     public bool IsCapped => CappedText is not null;
     public bool ShowSearch => !IsLoading && !HasError && (_allEntries.Count > SearchThreshold || !string.IsNullOrEmpty(SearchQuery));
 
@@ -119,6 +120,9 @@ public sealed partial class FilesViewModel : ObservableObject, IDisposable
 
     [RelayCommand]
     private void Back() => _navigator.Back();
+
+    [RelayCommand]
+    private Task RetryAsync() => LoadAsync();
 
     [RelayCommand]
     private void CancelDownload()
@@ -230,6 +234,7 @@ public sealed partial class FilesViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasError));
         OnPropertyChanged(nameof(HasEntries));
         OnPropertyChanged(nameof(IsEmpty));
+        OnPropertyChanged(nameof(IsSearchEmpty));
         OnPropertyChanged(nameof(IsCapped));
         OnPropertyChanged(nameof(ShowSearch));
     }

@@ -31,12 +31,13 @@ public static class MobileProjectIcons
         LucideIconKind.Wrench, LucideIconKind.FlaskConical, LucideIconKind.Shield, LucideIconKind.Leaf,
     ];
 
-    /// <summary>Parses a desktop Lucide icon name (e.g. "Rocket"); returns null for pixel icons, empty or unknown names.</summary>
+    /// <summary>Parses a desktop Lucide icon name (e.g. "Rocket"); returns null for pixel icons, empty, unknown, or trimmed names.</summary>
     public static LucideIconKind? ParseLucide(string? name) =>
         !string.IsNullOrWhiteSpace(name)
         && char.IsAsciiLetter(name[0])
         && Enum.TryParse<LucideIconKind>(name, ignoreCase: false, out var kind)
         && Enum.IsDefined(kind)
+        && LucideIconData.IsRegistered(kind)
             ? kind
             : null;
 

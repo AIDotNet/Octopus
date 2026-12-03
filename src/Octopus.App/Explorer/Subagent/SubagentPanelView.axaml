@@ -126,7 +126,6 @@
                                    IsVisible="{Binding IsMounted}"
                                    ItemsSource="{Binding Timeline}"
                                    StreamPadding="12,10,12,14"
-                                   MaxContentWidth="760"
                                    IsPinnedToBottom="{Binding IsPinnedToBottom, Mode=TwoWay}"
                                    ShowJumpToBottom="{Binding ShowJumpToBottom}"
                                    JumpToBottomCommand="{Binding JumpToBottomCommand}"
@@ -232,7 +231,7 @@
                     <TextBlock IsVisible="{Binding HasWorktree}" Text="{Binding WorktreeIsolation}"
                                FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
                                FontSize="{arc:ArcDesignTokenResource TypeXS}"
-                               Foreground="#0D9488"
+                               Foreground="{arc:ArcDesignTokenResource AccentStrong}"
                                MaxWidth="96" TextTrimming="CharacterEllipsis"
                                VerticalAlignment="Center" />
                 </StackPanel>
@@ -242,7 +241,7 @@
                                 IsVisible="{Binding CanStop}"
                                 Command="{Binding StopCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="4">
-                            <lucide:LucideIcon Kind="Square" Size="10" Foreground="#DC2626" />
+                            <lucide:LucideIcon Kind="Square" Size="10" Foreground="{arc:ArcDesignTokenResource Danger}" />
                             <TextBlock FontSize="11" Text="{l:AppLangResource AgentGuiSubagentStop}" />
                         </StackPanel>
                     </arc:Button>

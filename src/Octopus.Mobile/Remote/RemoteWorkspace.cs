@@ -81,6 +81,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         connections.ItemChanged += OnItemChanged;
         session.Changed += OnAccountChanged;
         settings.LocalOnlyChanged += OnModeChanged;
+        _cowork?.StatusChanged += OnCoWorkStatusChanged;
     }
 
     public MobileMarkdownImagePipeline MarkdownImages => _markdownImages;
@@ -91,6 +92,10 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     public bool HasPairedHosts => _connections.Hosts.Peers.Count > 0;
     public bool IsResuming => _isResuming;
     public event Action<bool>? ResumingChanged;
+    public event Action? WalletChanged;
+    public CoWorkIntegrationStatus? CachedCoWorkStatus => _cowork?.CachedStatus;
+
+    private void OnCoWorkStatusChanged() => Ui(() => WalletChanged?.Invoke());
 
     public bool SupportsProjectGroups(RemoteHost host) =>
         _connections.ClientOf(host.Id) is { SupportsProjectGroups: true };
@@ -317,6 +322,43 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         host.IsCloud && _cowork is not null
             ? _cowork.GetProviderForAgentAsync(agentId, cancellationToken)
             : Task.FromResult<MobileCloudProviderOption?>(null);
+
+    public Task<CoWorkIntegrationStatus?> GetCoWorkStatusAsync(CancellationToken cancellationToken = default) =>
+        _cowork is not null
+            ? _cowork.GetStatusAsync(cancellationToken)
+            : Task.FromResult<CoWorkIntegrationStatus?>(null);
+
+    public Task<CoWorkTeamsInfo?> GetCoWorkTeamsAsync(CancellationToken cancellationToken = default) =>
+        _cowork is not null
+            ? _cowork.GetTeamsAsync(cancellationToken)
+            : Task.FromResult<CoWorkTeamsInfo?>(null);
+
+    public Task<(bool Succeeded, string? SelectedTeamId, string? SelectedTeamName, string? Error)> SelectCoWorkTeamAsync(
+        string teamId,
+        CancellationToken cancellationToken = default) =>
+        _cowork is not null
+            ? _cowork.SelectTeamAsync(teamId, cancellationToken)
+            : Task.FromResult<(bool, string?, string?, string?)>((false, null, null, "cowork_unavailable"));
+
+    public Task<CoWorkRechargeOptionsResult> GetCoWorkRechargeOptionsAsync(CancellationToken cancellationToken = default) =>
+        _cowork is not null
+            ? _cowork.GetRechargeOptionsAsync(cancellationToken)
+            : Task.FromResult(new CoWorkRechargeOptionsResult(false, null, "cowork_unavailable"));
+
+    public Task<CoWorkRechargeCheckoutResult> CreateCoWorkRechargeCheckoutAsync(
+        decimal amount,
+        string? currency = null,
+        CancellationToken cancellationToken = default) =>
+        _cowork is not null
+            ? _cowork.CreateRechargeCheckoutAsync(amount, currency, cancellationToken)
+            : Task.FromResult(new CoWorkRechargeCheckoutResult(false, null, "cowork_unavailable"));
+
+    public Task<CoWorkRechargeOrderResult> GetCoWorkRechargeOrderAsync(
+        string orderNo,
+        CancellationToken cancellationToken = default) =>
+        _cowork is not null
+            ? _cowork.GetRechargeOrderAsync(orderNo, cancellationToken)
+            : Task.FromResult(new CoWorkRechargeOrderResult(false, null, "cowork_unavailable"));
 
     public async Task<RemoteSession> CreateSessionAsync(RemoteProject project, NewSessionRequest request, CancellationToken cancellationToken = default)
     {
@@ -748,6 +790,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         _connections.ItemChanged -= OnItemChanged;
         _session.Changed -= OnAccountChanged;
         _settings.LocalOnlyChanged -= OnModeChanged;
+        _cowork?.StatusChanged -= OnCoWorkStatusChanged;
         // GUI conversations (RemoteWorkspace.Conversations.cs).
         DisposeConversations();
         _markdownImages.Dispose();

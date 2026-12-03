@@ -110,6 +110,9 @@ public static class RemoteMethods
     public const string BotChatClose = "bot/chat/close";
     public const string BotChatRename = "bot/chat/rename";
     public const string BotChatDelete = "bot/chat/delete";
+    public const string BotItemCreate = "bot/item/create";
+    public const string BotItemUpdate = "bot/item/update";
+    public const string BotItemDelete = "bot/item/delete";
     public const string BotItemResolve = "bot/item/resolve";
     public const string BotConnectorToggle = "bot/connector/toggle";
     public const string BotConnectorConfigure = "bot/connector/configure";
@@ -239,6 +242,8 @@ public static class RemoteMethods
     public const string CapabilityAgentModelDiscovery = "agent.model-discovery";
     public const string CapabilityBotAvatars = "bot.avatars";
     public const string CapabilityConditionalBotFileWrite = "bot.file.write-conditional";
+    /// <summary>The host supports creating, editing, status-changing, and deleting Bot work items (<c>bot/item/*</c>).</summary>
+    public const string CapabilityBotWorkItems = "bot.items";
     /// <summary>The host exposes multi-bot Group Rooms (<c>botGroup/*</c>).</summary>
     public const string CapabilityCrossHostBotGroups = "bot.groups.crossHost";
     public const string CapabilityBotGroups = "bot.groups";
@@ -361,6 +366,12 @@ public sealed class ProjectMessage
     public string? RepoKey { get; set; }
     /// <summary>The <c>origin</c> URL without any user name or password in it (workspaces.v2).</summary>
     public string? OriginUrl { get; set; }
+    /// <summary>Sidebar sort mode (<c>"auto"</c> or <c>"manual"</c>); null from older hosts defaults to auto.</summary>
+    public string? ItemSortMode { get; set; }
+    /// <summary>Top-level session item ids pinned to the top of the sidebar in pinned order.</summary>
+    public List<string>? PinnedItemIds { get; set; }
+    /// <summary>Persisted manual order of top-level session item ids when <see cref="ItemSortMode"/> is <c>"manual"</c>.</summary>
+    public List<string>? ManualItemOrder { get; set; }
 }
 
 /// <summary>One isolated git worktree workspace of a project on the host.</summary>
@@ -435,6 +446,11 @@ public sealed class RemoveWorkspaceMessage
     public bool Force { get; set; }
     /// <summary>Also deletes the branch when it is merged (never one still checked out elsewhere).</summary>
     public bool DeleteBranch { get; set; }
+    /// <summary>
+    /// Force-deletes the branch (<c>git branch -D</c>) even when unmerged on this host. Used for delegated workspaces
+    /// whose commits have already been fetched back to the controller (design/27 P4); ignored by older hosts.
+    /// </summary>
+    public bool ForceDeleteBranch { get; set; }
 }
 
 public sealed class RemoveWorkspaceResultMessage
@@ -676,6 +692,10 @@ public sealed class ItemMessage
     public string? OriginDevice { get; set; }
     /// <summary>The delegating session on <see cref="OriginDevice"/>, as that device labels it.</summary>
     public string? OriginSession { get; set; }
+    /// <summary>True when this top-level session is pinned to the top of its project's sidebar.</summary>
+    public bool IsPinned { get; set; }
+    /// <summary>Latest activity timestamp used for automatic sorting; null when not recorded.</summary>
+    public DateTimeOffset? LastActivityAt { get; set; }
 }
 
 public sealed class ItemListMessage
@@ -711,6 +731,11 @@ public sealed class CreateItemMessage
     public LlmTunnelProviderMessage? TunnelProvider { get; set; }
     /// <summary>Optional per-delivery collaboration identifier for the initial delegated prompt; ignored by older hosts.</summary>
     public string? CollabDeliveryId { get; set; }
+    /// <summary>
+    /// Optional unified permission mode id (<c>default</c>, <c>acceptEdits</c>, <c>plan</c>, <c>auto</c>, <c>dontAsk</c>,
+    /// <c>full</c>); null keeps the host's default permission. Cross-device delegated agents default to <c>full</c>.
+    /// </summary>
+    public string? Permission { get; set; }
 }
 
 public sealed class ItemRefMessage

@@ -15,6 +15,14 @@
                     <TextBlock Grid.Column="2" Classes="hint" Text="{Binding ServerHost}" VerticalAlignment="Center" />
                 </Grid>
             </Button>
+            <Button x:Name="MenuWalletButton" Classes="row" Padding="8,7"
+                    Command="{Binding OpenWalletSettingsCommand}">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                    <lucide:LucideIcon Kind="Wallet" Size="14" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Classes="body" Text="{Binding WalletMenuLabel}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Classes="hint" Text="{Binding WalletMenuBadge}" VerticalAlignment="Center" />
+                </Grid>
+            </Button>
             <Button x:Name="MenuCoWorkButton" Classes="row" Padding="8,7"
                     Command="{Binding OpenCoWorkSettingsCommand}">
                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">

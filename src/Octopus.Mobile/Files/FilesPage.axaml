@@ -71,6 +71,7 @@
                                                          Variant="Plain"
                                                          Icon="{x:Static arc:ArcIcons.Download}"
                                                          Command="{Binding DownloadCommand}"
+                                                         IsEnabled="{Binding !$parent[ListBox].((vm:FilesViewModel)DataContext).IsDownloading}"
                                                          IsVisible="{Binding CanDownload}"
                                                          AutomationProperties.Name="{l:MobileLangResource FileDownload}" />
                                     </arcm:ListItem.Trailing>
@@ -86,12 +87,24 @@
                                           IsVisible="{Binding IsLoading}" />
 
                 <Border Name="ErrorCard" Classes="alertCard danger" Margin="16,12" VerticalAlignment="Top" IsVisible="{Binding HasError}">
-                    <TextBlock Name="ErrorText" Text="{Binding ErrorText}" TextWrapping="Wrap" />
+                    <StackPanel Spacing="8">
+                        <TextBlock Name="ErrorText" Text="{Binding ErrorText}" TextWrapping="Wrap" />
+                        <arcm:Button Variant="Tinted"
+                                     HorizontalAlignment="Left"
+                                     Content="{l:MobileLangResource SessionLoadingRetry}"
+                                     Command="{Binding RetryCommand}" />
+                    </StackPanel>
                 </Border>
 
                 <TextBlock Name="EmptyText" Classes="muted" Text="{l:MobileLangResource FilesEmpty}"
                            HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20,24"
+                           TextWrapping="Wrap" TextAlignment="Center"
                            IsVisible="{Binding IsEmpty}" />
+
+                <TextBlock Name="SearchEmptyText" Classes="muted" Text="{l:MobileLangResource FilesSearchEmpty}"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20,24"
+                           TextWrapping="Wrap" TextAlignment="Center"
+                           IsVisible="{Binding IsSearchEmpty}" />
             </Panel>
 
             <Border Name="DownloadBar" Grid.Row="3" Classes="strip" Padding="14,8" IsVisible="{Binding IsDownloading}">

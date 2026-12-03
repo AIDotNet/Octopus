@@ -11,17 +11,26 @@ public sealed partial class TunnelRowViewModel : ObservableObject
 {
     private readonly Func<RemoteTunnel, Task> _toggle;
     private readonly Func<RemoteTunnel, Task> _delete;
+    private readonly Action<RemoteTunnel>? _requestDelete;
 
-    public TunnelRowViewModel(RemoteTunnel tunnel, Func<RemoteTunnel, Task> toggle, Func<RemoteTunnel, Task> delete)
+    public TunnelRowViewModel(
+        RemoteTunnel tunnel,
+        Func<RemoteTunnel, Task> toggle,
+        Func<RemoteTunnel, Task> delete,
+        Action<RemoteTunnel>? requestDelete = null)
     {
         Tunnel = tunnel;
         _toggle = toggle;
         _delete = delete;
+        _requestDelete = requestDelete;
     }
 
     public RemoteTunnel Tunnel { get; private set; }
     public string Name => Tunnel.Name;
     public string EndpointSummary => Tunnel.EndpointSummary;
+    public string DirectionLabel => MobileLangResources.Get(Tunnel.IsRemote ? MobileLangResourceKind.TunnelsKindRemote : MobileLangResourceKind.TunnelsKindLocal);
+    public string SourceEndpoint => $"{Tunnel.BindAddress}:{Tunnel.ListenPort}";
+    public string TargetEndpoint => $"{Tunnel.TargetHost}:{Tunnel.TargetPort}";
     public string HostSubtitle => $"{Tunnel.SshHost} · {Tunnel.ProjectName}";
     public bool IsActive => Tunnel.IsActive;
     public bool IsRunning => string.Equals(Tunnel.State, "running", StringComparison.OrdinalIgnoreCase);
@@ -52,6 +61,9 @@ public sealed partial class TunnelRowViewModel : ObservableObject
         Tunnel = updated;
         OnPropertyChanged(nameof(Name));
         OnPropertyChanged(nameof(EndpointSummary));
+        OnPropertyChanged(nameof(DirectionLabel));
+        OnPropertyChanged(nameof(SourceEndpoint));
+        OnPropertyChanged(nameof(TargetEndpoint));
         OnPropertyChanged(nameof(IsActive));
         OnPropertyChanged(nameof(IsRunning));
         OnPropertyChanged(nameof(IsFailed));
@@ -70,6 +82,14 @@ public sealed partial class TunnelRowViewModel : ObservableObject
         IsBusy = true;
         try { await _toggle(Tunnel); }
         finally { IsBusy = false; }
+    }
+
+    [RelayCommand]
+    private void RequestDelete()
+    {
+        if (IsBusy) return;
+        if (_requestDelete is not null) _requestDelete(Tunnel);
+        else _ = DeleteAsync();
     }
 
     [RelayCommand]
@@ -113,6 +133,8 @@ public sealed partial class SshHostRowViewModel : ObservableObject
     [ObservableProperty] public partial string? TestStatus { get; private set; }
     [ObservableProperty] public partial bool TestSucceeded { get; private set; }
     public bool HasTestStatus => !string.IsNullOrWhiteSpace(TestStatus);
+    public bool ShowTestSuccess => HasTestStatus && TestSucceeded;
+    public bool ShowTestFailure => HasTestStatus && !TestSucceeded;
 
     [RelayCommand]
     private async Task TestAsync()
@@ -125,12 +147,16 @@ public sealed partial class SshHostRowViewModel : ObservableObject
             TestSucceeded = result.IsConnected;
             TestStatus = result.Detail;
             OnPropertyChanged(nameof(HasTestStatus));
+            OnPropertyChanged(nameof(ShowTestSuccess));
+            OnPropertyChanged(nameof(ShowTestFailure));
         }
         catch (IOException e)
         {
             TestSucceeded = false;
             TestStatus = e.Message;
             OnPropertyChanged(nameof(HasTestStatus));
+            OnPropertyChanged(nameof(ShowTestSuccess));
+            OnPropertyChanged(nameof(ShowTestFailure));
         }
         finally
         {
@@ -175,15 +201,23 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] public partial int SelectedHostIndex { get; set; }
     [ObservableProperty] public partial bool IsLoading { get; private set; }
+    [ObservableProperty] public partial bool IsCreating { get; private set; }
+    [ObservableProperty] public partial bool IsDeleteConfirmOpen { get; set; }
     [ObservableProperty] public partial string? ErrorMessage { get; private set; }
+
+    private RemoteTunnel? _pendingDeleteTunnel;
+    private RemoteHost? _loadingHost;
+    private int _loadGeneration;
 
     public ObservableCollection<TunnelRowViewModel> Tunnels { get; } = [];
     public ObservableCollection<SshHostRowViewModel> SshHosts { get; } = [];
 
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+    public bool ShowLoadingPlaceholder => IsLoading && Tunnels.Count == 0 && SshHosts.Count == 0;
     public bool HasTunnels => Tunnels.Count > 0;
     public bool HasSshHosts => SshHosts.Count > 0;
     public bool IsTunnelsEmpty => HasHosts && !IsLoading && Tunnels.Count == 0;
+    public string DeleteConfirmBody => MobileLangResources.Format(MobileLangResourceKind.TunnelsDeleteConfirmBody, _pendingDeleteTunnel?.Name ?? "");
 
     // New Tunnel Sheet state
     [ObservableProperty] public partial bool IsNewOpen { get; set; }
@@ -199,7 +233,17 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string? CreateError { get; private set; }
     public bool HasCreateError => !string.IsNullOrWhiteSpace(CreateError);
 
-    partial void OnSelectedHostIndexChanged(int value) => _ = LoadAsync();
+    partial void OnSelectedHostIndexChanged(int value)
+    {
+        _loadGeneration++;
+        _loadingHost = null;
+        IsLoading = false;
+        ErrorMessage = null;
+        Tunnels.Clear();
+        SshHosts.Clear();
+        NotifyState();
+        _ = LoadAsync();
+    }
 
     [RelayCommand]
     private void Back() => _navigator.Back();
@@ -228,7 +272,10 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
 
     public async Task LoadAsync()
     {
-        if (_disposed || SelectedHost is not { } host || IsLoading) return;
+        if (_disposed || SelectedHost is not { } host) return;
+        if (IsLoading && ReferenceEquals(_loadingHost, host)) return;
+        var generation = ++_loadGeneration;
+        _loadingHost = host;
         IsLoading = true;
         ErrorMessage = null;
         NotifyState();
@@ -237,12 +284,12 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
             var tunnelsTask = _workspace.ListTunnelsAsync(host);
             var hostsTask = _workspace.ListSshHostsAsync(host);
             await Task.WhenAll(tunnelsTask, hostsTask);
-            if (_disposed) return;
+            if (_disposed || generation != _loadGeneration || !ReferenceEquals(SelectedHost, host)) return;
 
             Tunnels.Clear();
             foreach (var t in await tunnelsTask)
             {
-                Tunnels.Add(new TunnelRowViewModel(t, ToggleTunnelAsync, DeleteTunnelAsync));
+                Tunnels.Add(new TunnelRowViewModel(t, ToggleTunnelAsync, DeleteTunnelAsync, RequestDeleteTunnel));
             }
             SshHosts.Clear();
             foreach (var sh in await hostsTask)
@@ -252,29 +299,38 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         }
         catch (IOException e)
         {
-            if (!_disposed) ErrorMessage = e.Message;
+            if (!_disposed && generation == _loadGeneration && ReferenceEquals(SelectedHost, host))
+            {
+                ErrorMessage = e.Message;
+            }
         }
         finally
         {
-            IsLoading = false;
-            NotifyState();
+            if (generation == _loadGeneration)
+            {
+                _loadingHost = null;
+                IsLoading = false;
+                NotifyState();
+            }
         }
     }
 
     [RelayCommand]
     private async Task CreateTunnelAsync()
     {
-        if (SelectedHost is not { } host) return;
+        if (SelectedHost is not { } host || IsCreating) return;
         CreateError = null;
+        OnPropertyChanged(nameof(HasCreateError));
         if (string.IsNullOrWhiteSpace(NewSshHost)
             || !int.TryParse(NewListenPort.Trim(), out var listenPort) || listenPort is <= 0 or > 65535
             || !int.TryParse(NewTargetPort.Trim(), out var targetPort) || targetPort is <= 0 or > 65535)
         {
-            CreateError = "Please enter a valid SSH host alias and port numbers (1–65535).";
+            CreateError = MobileLangResources.Get(MobileLangResourceKind.TunnelsInvalidInput);
             OnPropertyChanged(nameof(HasCreateError));
             return;
         }
 
+        IsCreating = true;
         try
         {
             var created = await _workspace.CreateTunnelAsync(host, new CreateRemoteTunnelRequest(
@@ -288,7 +344,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
                 NewAutoStart,
                 NewAutoReconnect,
                 StartImmediately: true));
-            Tunnels.Add(new TunnelRowViewModel(created, ToggleTunnelAsync, DeleteTunnelAsync));
+            Tunnels.Add(new TunnelRowViewModel(created, ToggleTunnelAsync, DeleteTunnelAsync, RequestDeleteTunnel));
             IsNewOpen = false;
             NotifyState();
         }
@@ -296,6 +352,34 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         {
             CreateError = e.Message;
             OnPropertyChanged(nameof(HasCreateError));
+        }
+        finally
+        {
+            IsCreating = false;
+        }
+    }
+
+    private void RequestDeleteTunnel(RemoteTunnel tunnel)
+    {
+        _pendingDeleteTunnel = tunnel;
+        OnPropertyChanged(nameof(DeleteConfirmBody));
+        IsDeleteConfirmOpen = true;
+    }
+
+    [RelayCommand]
+    private async Task ConfirmDeleteTunnelAsync()
+    {
+        var tunnel = _pendingDeleteTunnel;
+        _pendingDeleteTunnel = null;
+        IsDeleteConfirmOpen = false;
+        if (tunnel is null) return;
+        if (Tunnels.FirstOrDefault(r => r.Tunnel.TunnelId == tunnel.TunnelId) is { } row)
+        {
+            await row.DeleteCommand.ExecuteAsync(null);
+        }
+        else
+        {
+            await DeleteTunnelAsync(tunnel);
         }
     }
 
@@ -338,11 +422,12 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
     private Task<RemoteSshTestResult> TestSshHostAsync(RemoteSshHost sshHost) =>
         SelectedHost is { } host
             ? _workspace.TestSshHostAsync(host, sshHost.Alias)
-            : Task.FromResult(new RemoteSshTestResult("failed", "No host selected."));
+            : Task.FromResult(new RemoteSshTestResult("failed", MobileLangResources.Get(MobileLangResourceKind.TunnelsNoHostSelected)));
 
     private void NotifyState()
     {
         OnPropertyChanged(nameof(HasError));
+        OnPropertyChanged(nameof(ShowLoadingPlaceholder));
         OnPropertyChanged(nameof(HasTunnels));
         OnPropertyChanged(nameof(HasSshHosts));
         OnPropertyChanged(nameof(IsTunnelsEmpty));

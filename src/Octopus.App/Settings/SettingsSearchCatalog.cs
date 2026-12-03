@@ -119,6 +119,20 @@ public static class SettingsSearchCatalog
             "Sync Models", "CoWork"),
 
         // =====================================================================
+        // 2b. Wallet (wallet)
+        // =====================================================================
+        Section("wallet", "钱包", "Wallet",
+            "查看已登录设备的 CoWork 账户余额，切换计费团队并通过 Stripe 直接充值。",
+            "View your CoWork wallet balance on signed-in devices, switch billing team, and top up via Stripe.",
+            "wallet balance recharge topup top up stripe cowork payment billing 钱包 余额 充值 支付 团队"),
+        Option("wallet.recharge", "wallet", "钱包", "Wallet",
+            "CoWork 余额充值", "CoWork Balance Top Up",
+            "选择充值金额与支付币种，直接跳转 Stripe 支付并自动刷新余额。",
+            "Select an amount and currency to pay with Stripe Checkout and refresh your balance automatically.",
+            "wallet recharge top up stripe usd hkd cny balance 充值 余额 钱包 支付",
+            "Wallet", "钱包", "Top Up", "立即充值"),
+
+        // =====================================================================
         // 3. MCP Servers (mcp)
         // =====================================================================
         Section("mcp", "MCP 服务", "MCP Servers",
@@ -408,9 +422,9 @@ public static class SettingsSearchCatalog
         // 14. Appearance (appearance)
         // =====================================================================
         Section("appearance", "外观", "Appearance",
-            "设置明暗主题模式、界面布局密度与全局强调色。",
-            "Configure light/dark theme mode, interface density, and accent color.",
-            "appearance theme dark light system density compact comfortable accent 外观 主题 深色 浅色 密度 强调色"),
+            "设置明暗主题模式、界面布局密度、强调色以及界面字体与字号。",
+            "Configure light/dark theme mode, interface density, accent color, and interface font and font size.",
+            "appearance theme dark light system density compact comfortable accent font size typography 外观 主题 深色 浅色 密度 强调色 字体 字号"),
         Option("appearance.theme", "appearance", "外观", "Appearance",
             "主题模式（跟随系统 / 浅色 / 深色）", "Theme (System / Light / Dark)",
             "切换应用整体外观为跟随系统、浅色或深色模式。",
@@ -429,6 +443,18 @@ public static class SettingsSearchCatalog
             "Pick the accent color used for active buttons, selection states, and highlights.",
             "accent color neutral violet blue green amber orange coral rose 强调色 颜色",
             "Accent", "强调色"),
+        Option("appearance.font", "appearance", "外观", "Appearance",
+            "界面字体（跟随主题默认 / 本地字体）", "Interface Font (Theme Default / Local Font)",
+            "选择使用主题自带字体或指定本地已安装字体替换应用界面字体。",
+            "Follow the active theme's built-in font or override it with a locally installed system font.",
+            "interface font family typeface local system theme default 界面字体 字体 本地字体 主题默认",
+            "Interface font", "界面字体", "Font & size", "字体与字号"),
+        Option("appearance.font-size", "appearance", "外观", "Appearance",
+            "界面字号 (8–24)", "Interface Font Size (8–24)",
+            "在 8–24 范围内调节全局界面基础字号，并支持一键恢复默认。",
+            "Adjust the base interface font size from 8 to 24, with one-click reset to default.",
+            "interface font size text scale 8 24 reset 界面字号 字号 字体大小 恢复默认",
+            "Interface font size", "界面字号", "Font & size", "字体与字号"),
 
         // =====================================================================
         // 15. Workbench Layout (workbench-layout)

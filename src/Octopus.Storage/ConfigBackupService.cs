@@ -739,6 +739,36 @@ public sealed class ConfigBackupService : IConfigBackupService
                 connector.StatusText = null;
             }
 
+            foreach (var channel in bot.Channels)
+            {
+                channel.Access.PendingRequests = [];
+                if (channel.Settings.Count > 0)
+                {
+                    var sanitizedSettings = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+                    foreach (var (k, v) in channel.Settings)
+                    {
+                        var lower = k.ToLowerInvariant();
+                        if (lower.Contains("secret") || lower.Contains("token") || lower.Contains("password")
+                            || lower.Contains("apikey") || lower.Contains("api_key") || lower.Contains("cookie")
+                            || lower.Contains("credential") || lower.Contains("auth"))
+                        {
+                            continue;
+                        }
+                        if (v.ValueKind == JsonValueKind.String)
+                        {
+                            var redacted = Octopus.Core.Bots.Channels.ChannelSecretRedactor.Redact(v.GetString());
+                            using var doc = JsonDocument.Parse(System.Text.Json.Nodes.JsonValue.Create(redacted)!.ToJsonString());
+                            sanitizedSettings[k] = doc.RootElement.Clone();
+                        }
+                        else
+                        {
+                            sanitizedSettings[k] = v.Clone();
+                        }
+                    }
+                    channel.Settings = sanitizedSettings;
+                }
+            }
+
             foreach (var schedule in bot.Schedules)
             {
                 schedule.ChatId = null;
@@ -1343,6 +1373,8 @@ public sealed class ConfigBackupService : IConfigBackupService
 
         current.Appearance.Language ??= incoming.Appearance.Language;
         current.Appearance.Accent ??= incoming.Appearance.Accent;
+        current.Appearance.FontFamily ??= incoming.Appearance.FontFamily;
+        current.Appearance.FontSize ??= incoming.Appearance.FontSize;
         current.Window ??= incoming.Window;
         current.Terminal.FontFamily ??= incoming.Terminal.FontFamily;
         current.Terminal.Shell ??= incoming.Terminal.Shell;

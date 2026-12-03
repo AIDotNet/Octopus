@@ -54,9 +54,27 @@ public sealed class RemoteHostRuntime : IDisposable
     /// <summary>Whether any hosted agent conversation is currently running an active turn.</summary>
     public bool HasActiveAgentTurns => _workspace.HasActiveAgentTurns;
 
-    /// <summary>Reports cloud host activity (<c>busy</c>, <c>lastInputAt</c>) to the relay when online.</summary>
-    public Task ReportRelayActivityAsync(bool busy, DateTimeOffset lastInputAt, CancellationToken cancellationToken = default) =>
-        _relayLink is { } link ? link.ReportActivityAsync(busy, lastInputAt, cancellationToken) : Task.CompletedTask;
+    /// <summary>Reports cloud host activity (<c>busy</c>, <c>lastInputAt</c>) and runtime version metadata to the relay when online.</summary>
+    public Task ReportRelayActivityAsync(
+        bool busy,
+        DateTimeOffset lastInputAt,
+        CancellationToken cancellationToken = default,
+        string? hostVersion = null,
+        bool? hotUpdateSupported = null,
+        string? baseImageVersion = null) =>
+        _relayLink is { } link
+            ? link.ReportActivityAsync(busy, lastInputAt, cancellationToken, hostVersion, hotUpdateSupported, baseImageVersion)
+            : Task.CompletedTask;
+
+    /// <summary>Reports isolated hot-update status to the relay when online.</summary>
+    public Task ReportRelayHostUpdateStatusAsync(
+        string state,
+        string? version = null,
+        string? error = null,
+        CancellationToken cancellationToken = default) =>
+        _relayLink is { } link
+            ? link.ReportHostUpdateStatusAsync(state, version, error, cancellationToken)
+            : Task.CompletedTask;
 
     /// <summary>
     /// Optional async policy invoked for an unpaired peer (used by cloud hosts to trust devices of the same account).
@@ -94,6 +112,8 @@ public sealed class RemoteHostRuntime : IDisposable
     public event Action<string>? RelayDeviceRemoved;
     /// <summary>Raised when the relay warns that this cloud host is approaching idle auto-hibernation.</summary>
     public event Action<int>? RelayIdleWarning;
+    /// <summary>Raised when the relay instructs this cloud host to apply an isolated in-place hot update.</summary>
+    public event Action<RelayHostUpdateRequest>? RelayHostUpdateRequested;
 
     /// <summary>The name other devices see: the one from the settings, or the computer's.</summary>
     public string DeviceName => string.IsNullOrWhiteSpace(_settings.Current.Remote.DeviceName) ? Environment.MachineName : _settings.Current.Remote.DeviceName!.Trim();
@@ -120,7 +140,7 @@ public sealed class RemoteHostRuntime : IDisposable
             RemoteMethods.CapabilityBots, RemoteMethods.CapabilityBotGroups, RemoteMethods.CapabilityLlmTunnel,
             RemoteMethods.CapabilityAcpInbox, RemoteMethods.CapabilityUsageSummary,
             RemoteMethods.CapabilitySshTunnels, RemoteMethods.CapabilityHostSettings,
-            RemoteMethods.CapabilityBotCreateModel, RemoteMethods.CapabilityAgentModelDiscovery, RemoteMethods.CapabilityBotAvatars, RemoteMethods.CapabilityConditionalBotFileWrite, RemoteMethods.CapabilityCrossHostBotGroups,
+            RemoteMethods.CapabilityBotCreateModel, RemoteMethods.CapabilityAgentModelDiscovery, RemoteMethods.CapabilityBotAvatars, RemoteMethods.CapabilityConditionalBotFileWrite, RemoteMethods.CapabilityBotWorkItems, RemoteMethods.CapabilityCrossHostBotGroups,
         ],
         TerminalBuild = typeof(TKCode.Terminal.Core.TerminalCore).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
         Transport = TransportNegotiation.CreateDefault(),
@@ -211,6 +231,7 @@ public sealed class RemoteHostRuntime : IDisposable
             current.Changed -= OnRelayChanged;
             current.DeviceRemoved -= OnRelayDeviceRemoved;
             current.IdleWarning -= OnRelayIdleWarning;
+            current.HostUpdateRequested -= OnRelayHostUpdateRequested;
             await current.DisposeAsync().ConfigureAwait(false);
         }
         if (wanted is null || _relayLink is not null) return;
@@ -223,6 +244,7 @@ public sealed class RemoteHostRuntime : IDisposable
         link.Changed += OnRelayChanged;
         link.DeviceRemoved += OnRelayDeviceRemoved;
         link.IdleWarning += OnRelayIdleWarning;
+        link.HostUpdateRequested += OnRelayHostUpdateRequested;
         (_relayLink, _relayLinkFor) = (link, wanted);
         link.Start();
     }
@@ -240,6 +262,7 @@ public sealed class RemoteHostRuntime : IDisposable
         RelayDeviceRemoved?.Invoke(deviceId);
     }
     private void OnRelayIdleWarning(int secondsRemaining) => RelayIdleWarning?.Invoke(secondsRemaining);
+    private void OnRelayHostUpdateRequested(RelayHostUpdateRequest request) => RelayHostUpdateRequested?.Invoke(request);
 
     private void OnRelayChanged()
     {

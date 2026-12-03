@@ -102,16 +102,12 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
     public bool HasMessage => Message is not null;
     public bool IsCapped => CappedText is not null && ShowCodeLines;
     public bool ShowImage => IsImage && !HasMessage && ImageBitmap is not null;
-    public bool ShowImageFit => ShowImage && IsZoomFit;
-    public bool ShowImageZoomed => ShowImage && !IsZoomFit;
     public bool IsZoomFit => ImageViewport?.IsFit ?? true;
     public bool CanZoomIn => ImageViewport?.CanZoomIn ?? false;
     public bool CanZoomOut => ImageViewport?.CanZoomOut ?? false;
     public string ZoomLabel => IsZoomFit
         ? MobileLangResources.Get(MobileLangResourceKind.FileImageZoomFit)
         : $"{(int)Math.Round(ZoomScale * 100)}%";
-    public double DisplayImageWidth => ImageViewport?.RenderedWidth ?? (ImageWidth > 0 ? ImageWidth * ZoomScale : 0);
-    public double DisplayImageHeight => ImageViewport?.RenderedHeight ?? (ImageHeight > 0 ? ImageHeight * ZoomScale : 0);
 
     public bool ShowMarkdownPreview => !IsImage && !HasMessage && IsMarkdownFile && IsMarkdownPreview;
     public bool ShowCodeLines => !IsImage && !HasMessage && !ShowMarkdownPreview;
@@ -119,9 +115,11 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
     public bool ShowPreviewToggle => !IsImage && !HasMessage && IsMarkdownFile;
     public bool CanDownload => !IsDownloading && !_loadFailed && _workspace.SupportsFiles(Project.Host);
     public bool ShowMessageDownloadButton => HasMessage && !_loadFailed && _workspace.SupportsFiles(Project.Host);
+    public bool ShowRetryButton => HasMessage && _loadFailed && !IsLoading;
 
-    /// <summary>Under the title: where the file is, read-only, and its dimensions/size or line count once read.</summary>
-    public string Subtitle
+    public string LocationText => Location;
+
+    public string MetaText
     {
         get
         {
@@ -129,7 +127,6 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
             {
                 return string.Join(" · ", new[]
                 {
-                    Location,
                     ImageFormatName,
                     $"{ImageWidth}×{ImageHeight}",
                     FileSizeBytes > 0 ? CodeLines.Size(FileSizeBytes) : null,
@@ -137,21 +134,36 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
             }
             return string.Join(" · ", new[]
             {
-                Location,
                 MobileLangResources.Get(MobileLangResourceKind.FileReadOnly),
                 LineCount > 0 ? string.Format(MobileLangResources.Get(MobileLangResourceKind.FileLineCount), LineCount) : null,
             }.Where(part => !string.IsNullOrEmpty(part)));
         }
     }
 
+    public bool HasMetaText => !string.IsNullOrEmpty(MetaText);
+
+    /// <summary>Under the title: where the file is, read-only, and its dimensions/size or line count once read.</summary>
+    public string Subtitle => string.Join(" · ", new[] { LocationText, MetaText }.Where(part => !string.IsNullOrEmpty(part)));
+
     /// <summary>The width of the number column: as many digits as the last line number has.</summary>
     public double NumberWidth => CodeLines.NumberWidth(LineCount);
     public TextWrapping Wrapping => IsWrapped ? TextWrapping.Wrap : TextWrapping.NoWrap;
     public ScrollBarVisibility HorizontalScroll => IsWrapped ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
 
+    [RelayCommand]
+    private async Task RetryAsync()
+    {
+        if (IsLoading || _disposed) return;
+        _loadFailed = false;
+        Message = null;
+        await LoadAsync();
+    }
+
     public async Task LoadAsync()
     {
+        _loadFailed = false;
         IsLoading = true;
+        OnPropertyChanged(nameof(ShowRetryButton));
         try
         {
             if (MobileFileLinks.IsImageExtension(Path))
@@ -173,6 +185,7 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
             IsLoading = false;
             OnPropertyChanged(nameof(CanDownload));
             OnPropertyChanged(nameof(ShowMessageDownloadButton));
+            OnPropertyChanged(nameof(ShowRetryButton));
         }
     }
 
@@ -414,16 +427,17 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
 
     private void NotifyViewProperties()
     {
+        OnPropertyChanged(nameof(MetaText));
+        OnPropertyChanged(nameof(HasMetaText));
         OnPropertyChanged(nameof(Subtitle));
         OnPropertyChanged(nameof(ShowImage));
-        OnPropertyChanged(nameof(ShowImageFit));
-        OnPropertyChanged(nameof(ShowImageZoomed));
         OnPropertyChanged(nameof(ShowMarkdownPreview));
         OnPropertyChanged(nameof(ShowCodeLines));
         OnPropertyChanged(nameof(ShowWrapButton));
         OnPropertyChanged(nameof(ShowPreviewToggle));
         OnPropertyChanged(nameof(CanDownload));
         OnPropertyChanged(nameof(ShowMessageDownloadButton));
+        OnPropertyChanged(nameof(ShowRetryButton));
         OnPropertyChanged(nameof(IsCapped));
         NotifyZoomProperties();
     }
@@ -431,13 +445,9 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
     private void NotifyZoomProperties()
     {
         OnPropertyChanged(nameof(IsZoomFit));
-        OnPropertyChanged(nameof(ShowImageFit));
-        OnPropertyChanged(nameof(ShowImageZoomed));
         OnPropertyChanged(nameof(CanZoomIn));
         OnPropertyChanged(nameof(CanZoomOut));
         OnPropertyChanged(nameof(ZoomLabel));
-        OnPropertyChanged(nameof(DisplayImageWidth));
-        OnPropertyChanged(nameof(DisplayImageHeight));
     }
 
     partial void OnMessageChanged(string? value)
@@ -450,6 +460,8 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
 
     partial void OnLineCountChanged(int value)
     {
+        OnPropertyChanged(nameof(MetaText));
+        OnPropertyChanged(nameof(HasMetaText));
         OnPropertyChanged(nameof(Subtitle));
         OnPropertyChanged(nameof(NumberWidth));
     }

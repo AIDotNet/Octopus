@@ -120,21 +120,27 @@
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <arc:Button Variant="Ghost" Size="Small"
                                         IsEnabled="{Binding !IsCoWorkBusy}"
-                                        Command="{Binding RefreshCoWorkCommand}">
+                                        Command="{Binding RefreshCoWorkCommand}"
+                                        AutomationProperties.Name="{l:AppLangResource ExplorerRefresh}"
+                                        arc:Tooltip.Tip="{l:AppLangResource ExplorerRefresh}">
                                 <lucide:LucideIcon Kind="RefreshCw" Size="13" />
                             </arc:Button>
+                            <arc:Button Variant="Primary" Size="Small"
+                                        IsVisible="{Binding CanOpenWallet}"
+                                        Command="{Binding OpenWalletCommand}"
+                                        Content="{Binding CoWorkTopUpLabel}" />
                             <arc:Button Variant="Ghost" Size="Small"
                                         IsVisible="{Binding IsCoWorkBound}"
                                         IsEnabled="{Binding !IsCoWorkBusy}"
                                         Command="{Binding SyncCoWorkModelsCommand}"
-                                        Content="Sync Models" />
+                                        Content="{l:AppLangResource ProvidersSyncModels}" />
                             <arc:Button Variant="Secondary" Size="Small"
                                         Command="{Binding OpenCoWorkBindPageCommand}"
                                         Content="CoWork" />
                         </StackPanel>
                     </Grid>
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" IsVisible="{Binding HasCoWorkTeams}">
-                        <TextBlock Classes="hint" Text="Team:" VerticalAlignment="Center" />
+                        <TextBlock Classes="hint" Text="{l:AppLangResource ProvidersTeamLabel}" VerticalAlignment="Center" />
                         <arc:Select Grid.Column="1"
                                     Size="Small"
                                     ItemsSource="{Binding CoWorkTeamOptions}"
@@ -227,13 +233,13 @@
                                                                        Classes="name"
                                                                        MaxWidth="260"
                                                                        Text="{Binding Name}"
-                                                                       ToolTip.Tip="{Binding Name}"
+                                                                       arc:Tooltip.Tip="{Binding Name}"
                                                                        TextTrimming="CharacterEllipsis"
                                                                        VerticalAlignment="Center" />
                                                             <TextBlock Grid.Column="2"
                                                                        Classes="mono"
                                                                        Text="{Binding BaseUrlDisplay}"
-                                                                       ToolTip.Tip="{Binding BaseUrlDisplay}"
+                                                                       arc:Tooltip.Tip="{Binding BaseUrlDisplay}"
                                                                        TextTrimming="CharacterEllipsis"
                                                                        Opacity="0.8"
                                                                        VerticalAlignment="Center" />
@@ -248,7 +254,7 @@
                                                                                    Foreground="{arc:ArcDesignTokenResource TextSecondary}"
                                                                                    VerticalAlignment="Center" />
                                                                 <TextBlock Classes="hint"
-                                                                           Text="Tunnel"
+                                                                           Text="{l:AppLangResource ProvidersTunnelTag}"
                                                                            VerticalAlignment="Center" />
                                                             </StackPanel>
                                                             <arc:Badge Grid.Column="4"
@@ -264,7 +270,7 @@
                                                             <TextBlock Grid.Column="0"
                                                                        Classes="hint"
                                                                        Text="{Binding ModelsSummaryText}"
-                                                                       ToolTip.Tip="{Binding ModelsTooltipText}"
+                                                                       arc:Tooltip.Tip="{Binding ModelsTooltipText}"
                                                                        TextTrimming="CharacterEllipsis"
                                                                        MaxWidth="360"
                                                                        VerticalAlignment="Center" />
@@ -281,7 +287,7 @@
                                                                 <TextBlock Grid.Column="1"
                                                                            Classes="hint"
                                                                            Text="{Binding CompatibleAgentsSummary}"
-                                                                           ToolTip.Tip="{Binding CompatibleAgentsSummary}"
+                                                                           arc:Tooltip.Tip="{Binding CompatibleAgentsSummary}"
                                                                            TextTrimming="CharacterEllipsis"
                                                                            VerticalAlignment="Center" />
                                                             </Grid>
@@ -568,7 +574,9 @@
                                                                 IsVisible="{Binding ShowTier}"
                                                                 ItemsSource="{Binding TierOptions}"
                                                                 SelectedValue="{Binding SelectedTier, Mode=TwoWay}" />
-                                                    <arc:Button Grid.Column="4" Variant="Ghost" Size="Small" Command="{Binding RemoveCommand}">
+                                                    <arc:Button Grid.Column="4" Variant="Ghost" Size="Small" Command="{Binding RemoveCommand}"
+                                                                AutomationProperties.Name="{l:AppLangResource AccountRemove}"
+                                                                arc:Tooltip.Tip="{l:AppLangResource AccountRemove}">
                                                         <lucide:LucideIcon Kind="X" Size="13" />
                                                     </arc:Button>
                                                 </Grid>
@@ -611,7 +619,7 @@
                             <StackPanel Spacing="10" IsVisible="{Binding IsAdvancedExpanded}">
                                 <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
                                 <StackPanel Spacing="4" IsVisible="{Binding IsAnthropicProtocol}">
-                                    <TextBlock Classes="label" Text="Anthropic Auth Variable" />
+                                    <TextBlock Classes="label" Text="{l:AppLangResource ProvidersAnthropicAuthVariable}" />
                                     <arc:Select Size="Small"
                                                 ItemsSource="{Binding AuthEnvOptions}"
                                                 SelectedValue="{Binding AuthEnvPreference, Mode=TwoWay}" />
@@ -703,7 +711,9 @@
                                 <arc:Button Grid.Column="1"
                                             Variant="Ghost"
                                             Size="Small"
-                                            Command="{Binding TogglePreviewCommand}">
+                                            Command="{Binding TogglePreviewCommand}"
+                                            AutomationProperties.Name="{l:AppLangResource FileViewPreview}"
+                                            arc:Tooltip.Tip="{l:AppLangResource FileViewPreview}">
                                     <lucide:LucideIcon Kind="Eye" Size="13" />
                                 </arc:Button>
                             </Grid>

@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.App;
 using Octopus.App.Composition;
 using Octopus.App.Remote;
+using Octopus.App.Services;
 using Octopus.Platform;
 using Octopus.Remote.Relay;
 using Octopus.Storage;
@@ -23,6 +24,8 @@ internal static class Program
     public static int Main(string[] args)
     {
         var options = CloudHostOptions.FromEnvironment();
+        var logDirectory = CrashLog.ResolveLogDirectory(options.DataDirectory);
+        CrashLog.Install(logDirectory);
 
         // Keep the cloud container free of GUI-only background daemons (updater, star prompt, workspace cleanup).
         AppHost.ConfigureOverrides = services =>
@@ -57,44 +60,67 @@ internal static class Program
             cts.Cancel();
         };
 
-        Console.WriteLine("[octopus-host] booting Avalonia headless runtime...");
-        AppBuilder.Configure<Octopus.App.App>()
-            .UseArcApp()
-            .UseSkia()
-            .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = true })
-            .SetupWithoutStarting();
-
-        using var deviceTrust = new AccountDeviceTrust(AppHost.Get<RelayAccess>());
-        var startupTask = Task.Run(() => StartHostAsync(options, deviceTrust, cts.Token), cts.Token);
-
         try
         {
-            Dispatcher.UIThread.MainLoop(cts.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            // Normal shutdown via SIGTERM/SIGINT.
-        }
+            Console.WriteLine("[octopus-host] booting Avalonia headless runtime...");
+            AppBuilder.Configure<Octopus.App.App>()
+                .UseArcApp()
+                .UseSkia()
+                .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = true })
+                .AfterSetup(_ => CrashLog.AttachDispatcher())
+                .SetupWithoutStarting();
 
-        Console.WriteLine("[octopus-host] shutting down...");
-        try
-        {
-            startupTask.Wait(TimeSpan.FromSeconds(5));
-        }
-        catch (AggregateException)
-        {
-        }
+            using var deviceTrust = new AccountDeviceTrust(AppHost.Get<RelayAccess>());
+            var hotReloadRequested = 0;
+            var startupTask = Task.Run(() => StartHostAsync(options, deviceTrust, () =>
+            {
+                Interlocked.Exchange(ref hotReloadRequested, 1);
+                cts.Cancel();
+            }, cts.Token), cts.Token);
+            _ = startupTask.ContinueWith(
+                t =>
+                {
+                    if (t.Exception is { } agg)
+                    {
+                        CrashLog.WriteCrash("Octopus.Host.StartHostAsync", agg.Flatten(), isTerminating: false, directory: logDirectory);
+                    }
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
 
-        ShutdownHost();
-        return 0;
+            var exitCode = CrashLog.RunGuardedMainLoop(
+                token => Dispatcher.UIThread.MainLoop(token),
+                cts.Token,
+                source: "Octopus.Host.MainLoop",
+                directory: logDirectory);
+
+            Console.WriteLine("[octopus-host] shutting down...");
+            try
+            {
+                startupTask.Wait(TimeSpan.FromSeconds(5));
+            }
+            catch (AggregateException)
+            {
+            }
+
+            ShutdownHost();
+            return Volatile.Read(ref hotReloadRequested) == 1 ? CloudHostUpdater.HotReloadExitCode : exitCode;
+        }
+        catch (Exception ex)
+        {
+            CrashLog.WriteCrash("Octopus.Host.Main", ex, isTerminating: true, directory: logDirectory);
+            return 1;
+        }
     }
 
-    private static async Task StartHostAsync(CloudHostOptions options, AccountDeviceTrust deviceTrust, CancellationToken cancellationToken)
+    private static async Task StartHostAsync(CloudHostOptions options, AccountDeviceTrust deviceTrust, Action requestHotReload, CancellationToken cancellationToken)
     {
         var settings = AppHost.Get<ISettingsStore>();
         var relay = AppHost.Get<RelayAccess>();
         var hostRuntime = AppHost.Get<RemoteHostRuntime>();
         var projects = AppHost.Get<Octopus.App.Services.IProjectService>();
+        using var updater = new CloudHostUpdater(options, hostRuntime, requestHotReload);
 
         // Seed standard shell init files when a fresh persistent volume is mounted over /home/octo so bash login shells
         // source ~/.bashrc (where manual CLI installers typically append PATH exports).
@@ -129,6 +155,15 @@ internal static class Program
         hostRuntime.Changed += () =>
         {
             Console.WriteLine($"[octopus-host] relay state={hostRuntime.RelayState?.ToString() ?? "off"} error={hostRuntime.RelayError ?? "none"}");
+            if (hostRuntime.RelayState == RelayLinkState.Online)
+            {
+                updater.MarkBootHealthy();
+            }
+        };
+
+        hostRuntime.RelayHostUpdateRequested += request =>
+        {
+            _ = Task.Run(() => updater.ApplyUpdateAsync(request, cancellationToken), CancellationToken.None);
         };
 
         // Apply cloud host presets before connecting.
@@ -163,7 +198,7 @@ internal static class Program
         var service = await hostRuntime.GetAsync().ConfigureAwait(false);
         await hostRuntime.ApplyAsync().ConfigureAwait(false);
 
-        Console.WriteLine($"[octopus-host] ready deviceId={service.Identity.Id} name=\"{hostRuntime.DeviceName}\" relay={relay.Url} account={relay.Account?.Id ?? "unsigned"} trustAccount={options.TrustAccountDevices}");
+        Console.WriteLine($"[octopus-host] ready deviceId={service.Identity.Id} name=\"{hostRuntime.DeviceName}\" version={updater.CurrentVersion} hotUpdate={updater.HotUpdateSupported} baseImage={updater.BaseImageVersion ?? "legacy"} relay={relay.Url} account={relay.Account?.Id ?? "unsigned"} trustAccount={options.TrustAccountDevices}");
         if (options.PrintAccessPassword)
         {
             var password = await hostRuntime.GetAccessPasswordAsync().ConfigureAwait(false);
@@ -174,7 +209,7 @@ internal static class Program
         _ = CloudPreviewSkillWriter.WriteWithRetryAsync(relay, options.MachineId, cancellationToken);
 
         // Keep the 30-day refresh token rotating and report activity heartbeats while the cloud host stays up.
-        using var activityReporter = new CloudActivityReporter(hostRuntime, service);
+        using var activityReporter = new CloudActivityReporter(hostRuntime, service, updater);
         await Task.WhenAll(
             relay.KeepFreshAsync(TimeSpan.FromHours(12), cancellationToken),
             activityReporter.RunAsync(cancellationToken)).ConfigureAwait(false);
@@ -295,6 +330,7 @@ internal static class Program
             AppHost.Get<Octopus.App.Services.ITunnelService>().StopAll();
             AppHost.Get<ISettingsStore>().Flush();
             AppHost.Get<IBotStore>().Flush();
+            AppHost.Get<IBotChannelStore>().Flush();
             AppHost.Get<RemoteHostRuntime>().Dispose();
         }
         catch (InvalidOperationException)

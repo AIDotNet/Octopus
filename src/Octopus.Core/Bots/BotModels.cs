@@ -1,4 +1,5 @@
 using Octopus.Core.Agents;
+using Octopus.Core.Bots.Channels;
 
 namespace Octopus.Core.Bots;
 
@@ -60,6 +61,7 @@ public sealed class BotDefinition
     public string? DockLayout { get; set; }
     public List<BotChat> Chats { get; set; } = [];
     public List<BotConnectorBinding> Connectors { get; set; } = [];
+    public List<BotChannelBinding> Channels { get; set; } = [];
     public List<BotWorkItem> Items { get; set; } = [];
     /// <summary>Timed runs Octopus delivers to the bot: the built-in automations and the ones the bot or its owner scheduled.</summary>
     public List<BotSchedule> Schedules { get; set; } = [];
@@ -73,7 +75,9 @@ public enum BotChatKind
     Automation,
     Connector,
     /// <summary>Dedicated room session owned by a bot inside a Bot Group (hidden from the single-bot chat tree).</summary>
-    GroupMember
+    GroupMember,
+    /// <summary>Conversation mapped to an external messaging channel (Telegram, Feishu, etc.).</summary>
+    Channel
 }
 
 public enum BotChatStatus
@@ -111,6 +115,10 @@ public sealed class BotChat
     public string? GroupId { get; set; }
     /// <summary>When <see cref="Kind"/> is <see cref="BotChatKind.GroupMember"/>, the owning thread id (null for the main room).</summary>
     public string? GroupThreadId { get; set; }
+    /// <summary>When <see cref="Kind"/> is <see cref="BotChatKind.Channel"/>, the owning <see cref="BotChannelBinding.Id"/>.</summary>
+    public string? ChannelBindingId { get; set; }
+    /// <summary>When <see cref="Kind"/> is <see cref="BotChatKind.Channel"/>, the platform conversation key.</summary>
+    public string? ChannelConversationKey { get; set; }
 
     public string DisplayTitle => string.IsNullOrWhiteSpace(CustomTitle) ? Title : CustomTitle!;
 }
@@ -279,6 +287,8 @@ public sealed class BotSharePayload
     public string? SoulMarkdown { get; set; }
     public string? MemoryMarkdown { get; set; }
     public List<BotShareConnectorDto> Connectors { get; set; } = [];
+    /// <summary>Non-secret channel metadata (credentials and private settings are stripped on export).</summary>
+    public List<BotShareChannelDto> Channels { get; set; } = [];
 }
 
 /// <summary>Single server entry written to <c>~/.octopus/bots/&lt;slug&gt;/.mcp.json</c> for CLI agents.</summary>

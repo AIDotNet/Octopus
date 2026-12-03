@@ -49,6 +49,18 @@ public interface ICollabOperations
     Task<JsonObject> BatchResumeAsync(string callerItemId, string batchId, string? note, CancellationToken ct);
     /// <summary>Read-only report of the orchestration guarantees this bus provides (one boolean, pinned by tests).</summary>
     JsonObject DescribeCapabilities();
+
+    /// <summary>Read-only status of a delegated workspace owned by <paramref name="callerItemId"/>.</summary>
+    Task<JsonObject> GetWorkspaceStatusAsync(string callerItemId, CollabWorkspaceTargetRequest request, CancellationToken ct) =>
+        Task.FromResult(CollabToolResult.Error("Workspace inspection is not supported in this context."));
+
+    /// <summary>Fetches a remote delegated worktree into local refs/heads/octopus/device/...</summary>
+    Task<JsonObject> FetchWorkspaceAsync(string callerItemId, CollabWorkspaceFetchRequest request, CancellationToken ct) =>
+        Task.FromResult(CollabToolResult.Error("Workspace fetching is not supported in this context."));
+
+    /// <summary>Safely removes a delegated worktree, remote branch, and local sidebar record.</summary>
+    Task<JsonObject> RemoveWorkspaceAsync(string callerItemId, CollabWorkspaceRemoveRequest request, CancellationToken ct) =>
+        Task.FromResult(CollabToolResult.Error("Workspace removal is not supported in this context."));
 }
 
 /// <summary>What <c>batch_open</c> asks for. Policies apply only to this batch, never as a global default.</summary>
@@ -102,7 +114,27 @@ public sealed record CollabDelegateRequest(string Target, string Goal)
     public string? BatchId { get; init; }
     /// <summary>Optional batch-member stage label, used only by milestone batches.</summary>
     public string? Stage { get; init; }
+    /// <summary>Optional unified permission mode override (<c>default</c>, <c>acceptEdits</c>, <c>plan</c>, <c>auto</c>, <c>dontAsk</c>, <c>full</c>).</summary>
+    public string? Permission { get; init; }
+    /// <summary>When delegating to another computer (<c>device</c>), automatically fetch commits on completion (default follows settings: true).</summary>
+    public bool? AutoFetch { get; init; }
 }
+
+/// <summary>Selects a delegated workspace by task, session, or workspace id.</summary>
+public sealed record CollabWorkspaceTargetRequest(string? TaskId, string? SessionId, string? WorkspaceId);
+
+/// <summary>What <c>fetch_workspace</c> asks for.</summary>
+public sealed record CollabWorkspaceFetchRequest(string? TaskId, string? SessionId, string? WorkspaceId, bool CommitDirty = false);
+
+/// <summary>What <c>remove_workspace</c> asks for.</summary>
+public sealed record CollabWorkspaceRemoveRequest(
+    string? TaskId,
+    string? SessionId,
+    string? WorkspaceId,
+    bool DeleteBranch = true,
+    bool DeleteLocalFetchedBranch = false,
+    bool Force = false,
+    bool ForgetIfOffline = false);
 
 /// <summary>What <c>send_message</c> asks for.</summary>
 public sealed record CollabSendRequest(string TargetSessionId, string Message)
@@ -392,6 +424,9 @@ public sealed class CollabToolRegistry
         new BatchSealTool(),
         new BatchResumeTool(),
         new OrchestratorCapabilitiesTool(),
+        new WorkspaceStatusTool(),
+        new FetchWorkspaceTool(),
+        new RemoveWorkspaceTool(),
     ];
 
     public IReadOnlyList<ICollabTool> Tools => _ordered;

@@ -71,6 +71,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial long CacheMemoryBytes { get; private set; }
     [ObservableProperty] public partial bool IsLoadingCacheUsage { get; private set; }
     [ObservableProperty] public partial bool IsClearingCache { get; private set; }
+    [ObservableProperty] public partial bool IsClearCacheConfirmOpen { get; set; }
+    [ObservableProperty] public partial bool IsResetConfirmOpen { get; set; }
 
     public bool CanClearCache => !IsClearingCache && !IsLoadingCacheUsage && (CacheDiskBytes > 0 || CacheMemoryBytes > 0);
 
@@ -157,6 +159,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             await _workspace.RefreshAsync();
             ToastRequested?.Invoke(MobileLangResources.Get(MobileLangResourceKind.SettingsProbeDone));
         }
+        catch (IOException e)
+        {
+            ToastRequested?.Invoke(e.Message);
+        }
         finally
         {
             IsProbing = false;
@@ -201,8 +207,16 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private void RequestClearImageCache()
+    {
+        if (!CanClearCache) return;
+        IsClearCacheConfirmOpen = true;
+    }
+
+    [RelayCommand]
     public async Task ClearImageCacheAsync()
     {
+        IsClearCacheConfirmOpen = false;
         if (IsClearingCache) return;
         IsClearingCache = true;
         try
@@ -223,8 +237,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private void RequestResetDefaults() => IsResetConfirmOpen = true;
+
+    [RelayCommand]
     private void ResetDefaults()
     {
+        IsResetConfirmOpen = false;
         MobilePreferences.Current.ThemeMode = MobileThemeMode.System;
         MobilePreferences.Current.CompactDensity = true;
         MobilePreferences.Current.SuspendStreamInBackground = true;

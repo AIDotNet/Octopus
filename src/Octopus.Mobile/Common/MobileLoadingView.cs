@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
+using TKCode.Arc.DesignTokens;
 using TKCode.Arc.Motion;
 
 namespace Octopus.Mobile.Common;
@@ -48,7 +49,6 @@ public sealed class MobileLoadingView : Control
     private double _cachedCaptionWidth;
     private Color _cachedCaptionColor;
     private global::Avalonia.Styling.ThemeVariant? _cachedThemeVariant;
-    private Color _cachedAccent;
     private Color _cachedTextMuted;
     private IBrush? _accentBrush;
     private IBrush? _surfaceBrush;
@@ -81,8 +81,10 @@ public sealed class MobileLoadingView : Control
     {
         base.OnAttachedToVisualTree(e);
         _attached = true;
+        InvalidateThemeBrushes();
         MobileHost.Backgrounded += OnBackgrounded;
         MobileHost.Foregrounded += OnForegrounded;
+        MobilePreferences.Current.Changed += OnPreferencesChanged;
         SyncAnimation();
     }
 
@@ -91,8 +93,18 @@ public sealed class MobileLoadingView : Control
         _attached = false;
         MobileHost.Backgrounded -= OnBackgrounded;
         MobileHost.Foregrounded -= OnForegrounded;
+        MobilePreferences.Current.Changed -= OnPreferencesChanged;
         StopTimer();
         base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnPreferencesChanged() => Dispatcher.UIThread.Post(InvalidateThemeBrushes);
+
+    private void InvalidateThemeBrushes()
+    {
+        _accentBrush = null;
+        _cachedThemeVariant = null;
+        InvalidateVisual();
     }
 
     protected override Size MeasureOverride(Size availableSize)
@@ -153,15 +165,14 @@ public sealed class MobileLoadingView : Control
         if (_accentBrush is not null && Equals(_cachedThemeVariant, variant)) return;
         _cachedThemeVariant = variant;
 
-        var accent = ResolveColor("Accent", Color.FromRgb(0x3B, 0x82, 0xF6));
-        var surfaceMuted = ResolveColor("SurfaceMuted", Color.FromArgb(0x22, 0x88, 0x88, 0x88));
-        var textMuted = ResolveColor("TextMuted", Color.FromRgb(0x88, 0x88, 0x94));
-        var border = ResolveColor("BorderSubtle", Color.FromArgb(0x30, 0x88, 0x88, 0x88));
+        var accent = ResolveColor(ArcDesignTokenKind.Accent, Color.FromRgb(0x3B, 0x82, 0xF6));
+        var surfaceMuted = ResolveColor(ArcDesignTokenKind.SurfaceMuted, Color.FromArgb(0x22, 0x88, 0x88, 0x88));
+        var textMuted = ResolveColor(ArcDesignTokenKind.TextMuted, Color.FromRgb(0x88, 0x88, 0x94));
+        var border = ResolveColor(ArcDesignTokenKind.BorderSubtle, Color.FromArgb(0x30, 0x88, 0x88, 0x88));
 
-        _cachedAccent = accent;
         _cachedTextMuted = textMuted;
-        _accentBrush = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(Color.FromRgb(accent.R, accent.G, accent.B));
-        _surfaceBrush = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(Color.FromRgb(surfaceMuted.R, surfaceMuted.G, surfaceMuted.B));
+        _accentBrush = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(accent);
+        _surfaceBrush = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(surfaceMuted);
         _trackPen = new Pen(new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(Color.FromArgb(46, accent.R, accent.G, accent.B)), 2.2).ToImmutable();
         _arcPen = new Pen(new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(accent), 2.4, lineCap: PenLineCap.Round).ToImmutable();
         _dividerPen = new Pen(new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(border), 1).ToImmutable();
@@ -325,9 +336,9 @@ public sealed class MobileLoadingView : Control
         return geometry;
     }
 
-    private Color ResolveColor(string tokenName, Color fallback)
+    private Color ResolveColor(ArcDesignTokenKind token, Color fallback)
     {
-        if (this.TryFindResource(tokenName, ActualThemeVariant, out var value))
+        if (this.TryFindResource(token, ActualThemeVariant, out var value))
         {
             if (value is ISolidColorBrush brush) return brush.Color;
             if (value is Color color) return color;

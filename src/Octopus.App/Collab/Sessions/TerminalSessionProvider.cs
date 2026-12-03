@@ -82,7 +82,7 @@ internal sealed class TerminalSessionProvider : ICollabSessionProvider
     }
 
     public bool Handles(Project project, ProjectItem item) =>
-        !ProjectLocation.IsOnRemoteHost(project) && item.Surface != AgentSurface.Gui;
+        ExecutionTargets.For(project, item).IsLocal && item.Surface != AgentSurface.Gui;
 
     public ICollabSessionBridge? TryAttach(Project project, ProjectItem item)
     {
@@ -286,10 +286,7 @@ internal sealed class TerminalSessionProvider : ICollabSessionProvider
     {
         if (_turnAborted is null) return;
         if (_tabs?.Invoke()?.Find(itemId) is Terminals.TerminalTabView) return;
-        var code = exit.ExitCode ?? (exit.Signal is { } sig ? 128 + sig : null);
-        var reason = code is { } exitCode
-            ? $"Terminal session exited unexpectedly (code {exitCode})."
-            : "Terminal session exited unexpectedly.";
+        var reason = CollabTerminalExit.Describe(exit);
         var isCurrentLink = ReferenceEquals(_terminals?.Find(itemId), session)
             && session.Generation == exitedGeneration
             && string.Equals(session.CurrentLinkId, exitedLinkId, StringComparison.Ordinal);

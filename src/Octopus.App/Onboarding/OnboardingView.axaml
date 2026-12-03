@@ -102,7 +102,7 @@
                     </StackPanel>
                     <Button Grid.Column="2" Classes="row plain" Width="28" Height="28" VerticalAlignment="Top"
                             Command="{Binding LaterCommand}"
-                            ToolTip.Tip="{l:AppLangResource OnboardingLater}"
+                            arc:Tooltip.Tip="{l:AppLangResource OnboardingLater}"
                             AutomationProperties.Name="{l:AppLangResource OnboardingLater}">
                         <lucide:LucideIcon Kind="X" Size="14" HorizontalAlignment="Center" />
                     </Button>

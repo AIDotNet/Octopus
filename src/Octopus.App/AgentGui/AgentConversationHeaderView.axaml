@@ -23,9 +23,9 @@
                             arc:Tooltip.Tip="{Binding CollabParentNode.BackToParentTooltip, FallbackValue=''}"
                             VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                            <TextBlock Text="↑" FontSize="11" FontWeight="SemiBold"
-                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}"
-                                       VerticalAlignment="Center" />
+                            <lucide:LucideIcon Kind="ArrowUp" Size="11"
+                                               Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                               VerticalAlignment="Center" />
                             <TextBlock Text="{Binding CollabParentNode.Label, FallbackValue=''}"
                                        FontSize="11" MaxWidth="150"
                                        TextTrimming="CharacterEllipsis"

@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Octopus.Mobile.Diagnostics;
+using Octopus.Mobile.Localization;
 using Octopus.Mobile.Terminals;
 using PhotosUI;
 
@@ -20,10 +21,14 @@ internal static class IosImagePicker
         var tcs = new TaskCompletionSource<PickedImage?>(TaskCreationOptions.RunContinuationsAsynchronously);
         UIApplication.SharedApplication.BeginInvokeOnMainThread(() =>
         {
+            PickerDelegate? pickerDelegate = null;
             try
             {
                 var presenter = FindTopViewController();
-                if (presenter is null)
+                if (presenter is null
+                    || presenter.View?.Window is null
+                    || presenter.IsBeingDismissed
+                    || presenter.PresentedViewController is not null)
                 {
                     tcs.TrySetResult(null);
                     return;
@@ -36,7 +41,7 @@ internal static class IosImagePicker
                     PreferredAssetRepresentationMode = PHPickerConfigurationAssetRepresentationMode.Current,
                 };
                 var picker = new PHPickerViewController(configuration);
-                var pickerDelegate = new PickerDelegate(tcs);
+                pickerDelegate = new PickerDelegate(tcs);
                 lock (Gate)
                 {
                     if (s_activeDelegate is not null)
@@ -48,14 +53,15 @@ internal static class IosImagePicker
                 }
 
                 picker.Delegate = pickerDelegate;
-                presenter.PresentViewController(picker, animated: true, completionHandler: null);
                 if (picker.PresentationController is { } presentationController)
                     presentationController.Delegate = pickerDelegate.DismissalDelegate;
+                presenter.PresentViewController(picker, animated: true, completionHandler: null);
             }
             catch (Exception e)
             {
+                if (pickerDelegate is not null) ClearActive(pickerDelegate);
                 MobileDiagnostics.Error("IMAGE", "iOS photo picker could not open", e);
-                tcs.TrySetException(new IOException("The photo picker could not open.", e));
+                tcs.TrySetException(new IOException(MobileLangResources.Get(MobileLangResourceKind.PhotoPickerOpenFailed), e));
             }
         });
         return tcs.Task;
@@ -110,7 +116,7 @@ internal static class IosImagePicker
                 error = e;
             }
         }
-        if (error is not null) throw new IOException("The chosen picture could not be read.", error);
+        if (error is not null) throw new IOException(MobileLangResources.Get(MobileLangResourceKind.PhotoPickerReadFailed), error);
         return null;
     }
 
@@ -234,14 +240,15 @@ internal static class IosImagePicker
                     catch (Exception e)
                     {
                         MobileDiagnostics.Error("IMAGE", "iOS picked photo could not be read", e);
-                        Fail(new IOException("The chosen picture could not be read.", e));
+                        Fail(new IOException(MobileLangResources.Get(MobileLangResourceKind.PhotoPickerReadFailed), e));
                     }
                 });
             }
             catch (Exception e)
             {
                 MobileDiagnostics.Error("IMAGE", "iOS photo picker completion failed", e);
-                Cancel();
+                ClearActive(this);
+                if (Interlocked.Exchange(ref _state, Done) != Done) _tcs.TrySetResult(null);
             }
         }
 

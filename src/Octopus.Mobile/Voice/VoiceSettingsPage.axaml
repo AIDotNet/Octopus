@@ -6,6 +6,7 @@
            xmlns:vm="using:Octopus.Mobile.Voice"
            x:Class="Octopus.Mobile.Voice.VoiceSettingsPage"
            x:DataType="vm:VoiceSettingsViewModel"
+           IsScrollable="True"
            AvoidKeyboard="True">
     <arcm:Page.Header>
         <arcm:Navbar Title="{l:MobileLangResource VoiceSettingsTitle}"
@@ -15,21 +16,14 @@
     </arcm:Page.Header>
 
     <arcm:Page.Styles>
-        <Style Selector="TextBlock.engineCheck">
-            <Setter Property="Text" Value="✓" />
-            <Setter Property="FontSize" Value="16" />
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Accent}" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-        </Style>
         <Style Selector="TextBlock.hint">
-            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeXS}" />
             <Setter Property="TextWrapping" Value="Wrap" />
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
         </Style>
     </arcm:Page.Styles>
 
-    <ScrollViewer>
-        <StackPanel Spacing="18" Margin="0,12,0,36">
+    <StackPanel Spacing="18" Margin="0,12,0,36">
             <!-- Which engine: the phone's own by default; a cloud one with the person's own key. -->
             <StackPanel Spacing="6">
                 <arcm:ListGroup Name="VoiceEngineGroup" Header="{l:MobileLangResource VoiceSectionEngine}">
@@ -40,7 +34,7 @@
                                    CommandParameter="System"
                                    IsEnabled="{Binding IsSystemUsable}">
                         <arcm:ListItem.Trailing>
-                            <TextBlock Classes="engineCheck" IsVisible="{Binding IsSystem}" />
+                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Check}" Size="18" Foreground="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" IsVisible="{Binding IsSystem}" />
                         </arcm:ListItem.Trailing>
                     </arcm:ListItem>
                     <arcm:ListItem Name="VoiceEngineOctopusRow"
@@ -50,7 +44,7 @@
                                    CommandParameter="Octopus"
                                    IsVisible="{Binding CanUseOctopus}">
                         <arcm:ListItem.Trailing>
-                            <TextBlock Classes="engineCheck" IsVisible="{Binding IsOctopus}" />
+                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Check}" Size="18" Foreground="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" IsVisible="{Binding IsOctopus}" />
                         </arcm:ListItem.Trailing>
                     </arcm:ListItem>
                     <arcm:ListItem Name="VoiceEngineAliyunRow"
@@ -60,7 +54,7 @@
                                    CommandParameter="Aliyun"
                                    IsEnabled="{Binding CanRecord}">
                         <arcm:ListItem.Trailing>
-                            <TextBlock Classes="engineCheck" IsVisible="{Binding IsAliyun}" />
+                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Check}" Size="18" Foreground="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" IsVisible="{Binding IsAliyun}" />
                         </arcm:ListItem.Trailing>
                     </arcm:ListItem>
                     <arcm:ListItem Name="VoiceEngineVolcengineRow"
@@ -70,7 +64,7 @@
                                    CommandParameter="Volcengine"
                                    IsEnabled="{Binding CanRecord}">
                         <arcm:ListItem.Trailing>
-                            <TextBlock Classes="engineCheck" IsVisible="{Binding IsVolcengine}" />
+                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Check}" Size="18" Foreground="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" IsVisible="{Binding IsVolcengine}" />
                         </arcm:ListItem.Trailing>
                     </arcm:ListItem>
                     <arcm:ListItem Name="VoiceEngineOpenAiRow"
@@ -80,7 +74,7 @@
                                    CommandParameter="OpenAi"
                                    IsEnabled="{Binding CanRecord}">
                         <arcm:ListItem.Trailing>
-                            <TextBlock Classes="engineCheck" IsVisible="{Binding IsOpenAi}" />
+                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Check}" Size="18" Foreground="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" IsVisible="{Binding IsOpenAi}" />
                         </arcm:ListItem.Trailing>
                     </arcm:ListItem>
                 </arcm:ListGroup>
@@ -97,49 +91,90 @@
             <!-- Alibaba Cloud Model Studio -->
             <StackPanel Name="VoiceAliyunPanel" Spacing="8" Margin="16,0" IsVisible="{Binding IsAliyun}">
                 <TextBlock Classes="sectionHeader" Text="{l:MobileLangResource VoiceSectionKeys}" />
-                <TextBlock Classes="fieldLabel" Text="API Key" />
-                <arcm:TextField Name="VoiceAliyunKey"
-                                Text="{Binding AliyunApiKey, Mode=TwoWay}"
-                                PasswordChar="•"
-                                PlaceholderText="sk-…" />
+                <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource VoiceApiKeyLabel}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                    <arcm:TextField Name="VoiceAliyunKey"
+                                    Grid.Column="0"
+                                    Text="{Binding AliyunApiKey, Mode=TwoWay}"
+                                    PasswordChar="{Binding AliyunPasswordChar}"
+                                    TextInputOptions.IsSensitive="True"
+                                    PlaceholderText="sk-…"
+                                    AutomationProperties.Name="{l:MobileLangResource VoiceApiKeyLabel}" />
+                    <arcm:IconButton Grid.Column="1"
+                                     Variant="Plain"
+                                     Icon="{Binding AliyunRevealIcon}"
+                                     Command="{Binding ToggleAliyunKeyVisibilityCommand}"
+                                     AutomationProperties.Name="{l:MobileLangResource VoiceRevealKey}" />
+                </Grid>
                 <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource VoiceAliyunRegion}" />
                 <arcm:Segmented ItemsSource="{Binding RegionLabels}"
                                 SelectedIndex="{Binding AliyunRegionIndex, Mode=TwoWay}" />
                 <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource VoiceAliyunWorkspace}" />
-                <arcm:TextField Text="{Binding AliyunWorkspaceId, Mode=TwoWay}" PlaceholderText="{l:MobileLangResource VoiceOptional}" />
+                <arcm:TextField Text="{Binding AliyunWorkspaceId, Mode=TwoWay}"
+                                PlaceholderText="{l:MobileLangResource VoiceOptional}"
+                                AutomationProperties.Name="{l:MobileLangResource VoiceAliyunWorkspace}" />
                 <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource VoiceModel}" />
-                <arcm:TextField Text="{Binding AliyunModel, Mode=TwoWay}" PlaceholderText="fun-asr-realtime" />
+                <arcm:TextField Text="{Binding AliyunModel, Mode=TwoWay}"
+                                PlaceholderText="fun-asr-realtime"
+                                AutomationProperties.Name="{l:MobileLangResource VoiceModel}" />
                 <TextBlock Classes="hint" Text="{l:MobileLangResource VoiceAliyunHint}" />
             </StackPanel>
 
             <!-- Volcengine Doubao -->
             <StackPanel Name="VoiceVolcenginePanel" Spacing="8" Margin="16,0" IsVisible="{Binding IsVolcengine}">
                 <TextBlock Classes="sectionHeader" Text="{l:MobileLangResource VoiceSectionKeys}" />
-                <TextBlock Classes="fieldLabel" Text="API Key / Access Token" />
-                <arcm:TextField Name="VoiceVolcengineToken"
-                                Text="{Binding VolcengineAccessToken, Mode=TwoWay}"
-                                PasswordChar="•" />
+                <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource VoiceApiKeyTokenLabel}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                    <arcm:TextField Name="VoiceVolcengineToken"
+                                    Grid.Column="0"
+                                    Text="{Binding VolcengineAccessToken, Mode=TwoWay}"
+                                    PasswordChar="{Binding VolcenginePasswordChar}"
+                                    TextInputOptions.IsSensitive="True"
+                                    AutomationProperties.Name="{l:MobileLangResource VoiceApiKeyTokenLabel}" />
+                    <arcm:IconButton Grid.Column="1"
+                                     Variant="Plain"
+                                     Icon="{Binding VolcengineRevealIcon}"
+                                     Command="{Binding ToggleVolcengineTokenVisibilityCommand}"
+                                     AutomationProperties.Name="{l:MobileLangResource VoiceRevealKey}" />
+                </Grid>
                 <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource VoiceVolcengineAppId}" />
                 <arcm:TextField Name="VoiceVolcengineAppId"
                                 Text="{Binding VolcengineAppId, Mode=TwoWay}"
-                                PlaceholderText="{l:MobileLangResource VoiceOptional}" />
-                <TextBlock Classes="fieldLabel" Text="Resource ID" />
-                <arcm:TextField Text="{Binding VolcengineResourceId, Mode=TwoWay}" PlaceholderText="volc.bigasr.sauc.duration" />
+                                PlaceholderText="{l:MobileLangResource VoiceOptional}"
+                                AutomationProperties.Name="{l:MobileLangResource VoiceVolcengineAppId}" />
+                <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource VoiceResourceIdLabel}" />
+                <arcm:TextField Text="{Binding VolcengineResourceId, Mode=TwoWay}"
+                                PlaceholderText="volc.bigasr.sauc.duration"
+                                AutomationProperties.Name="{l:MobileLangResource VoiceResourceIdLabel}" />
                 <TextBlock Classes="hint" Text="{l:MobileLangResource VoiceVolcengineHint}" />
             </StackPanel>
 
             <!-- OpenAI, or any service with the same /audio/transcriptions -->
             <StackPanel Name="VoiceOpenAiPanel" Spacing="8" Margin="16,0" IsVisible="{Binding IsOpenAi}">
                 <TextBlock Classes="sectionHeader" Text="{l:MobileLangResource VoiceSectionKeys}" />
-                <TextBlock Classes="fieldLabel" Text="API Key" />
-                <arcm:TextField Name="VoiceOpenAiKey"
-                                Text="{Binding OpenAiApiKey, Mode=TwoWay}"
-                                PasswordChar="•"
-                                PlaceholderText="sk-…" />
+                <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource VoiceApiKeyLabel}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                    <arcm:TextField Name="VoiceOpenAiKey"
+                                    Grid.Column="0"
+                                    Text="{Binding OpenAiApiKey, Mode=TwoWay}"
+                                    PasswordChar="{Binding OpenAiPasswordChar}"
+                                    TextInputOptions.IsSensitive="True"
+                                    PlaceholderText="sk-…"
+                                    AutomationProperties.Name="{l:MobileLangResource VoiceApiKeyLabel}" />
+                    <arcm:IconButton Grid.Column="1"
+                                     Variant="Plain"
+                                     Icon="{Binding OpenAiRevealIcon}"
+                                     Command="{Binding ToggleOpenAiKeyVisibilityCommand}"
+                                     AutomationProperties.Name="{l:MobileLangResource VoiceRevealKey}" />
+                </Grid>
                 <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource VoiceBaseUrl}" />
-                <arcm:TextField Text="{Binding OpenAiBaseUrl, Mode=TwoWay}" PlaceholderText="https://api.openai.com/v1" />
+                <arcm:TextField Text="{Binding OpenAiBaseUrl, Mode=TwoWay}"
+                                PlaceholderText="https://api.openai.com/v1"
+                                AutomationProperties.Name="{l:MobileLangResource VoiceBaseUrl}" />
                 <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource VoiceModel}" />
-                <arcm:TextField Text="{Binding OpenAiModel, Mode=TwoWay}" PlaceholderText="gpt-transcribe" />
+                <arcm:TextField Text="{Binding OpenAiModel, Mode=TwoWay}"
+                                PlaceholderText="gpt-transcribe"
+                                AutomationProperties.Name="{l:MobileLangResource VoiceModel}" />
                 <TextBlock Classes="hint" Text="{l:MobileLangResource VoiceOpenAiHint}" />
             </StackPanel>
 
@@ -152,19 +187,20 @@
                                 SelectedIndex="{Binding LanguageIndex, Mode=TwoWay}" />
             </StackPanel>
             <arcm:ListGroup>
-                <arcm:ListItem Content="{l:MobileLangResource VoicePunctuation}">
-                    <arcm:ListItem.Trailing>
-                        <arcm:Switch Name="VoicePunctuationSwitch" IsChecked="{Binding Punctuation, Mode=TwoWay}" />
-                    </arcm:ListItem.Trailing>
-                </arcm:ListItem>
-                <arcm:ListItem Content="{l:MobileLangResource VoiceHaptics}">
-                    <arcm:ListItem.Trailing>
-                        <arcm:Switch Name="VoiceHapticsSwitch" IsChecked="{Binding Haptics, Mode=TwoWay}" />
-                    </arcm:ListItem.Trailing>
-                </arcm:ListItem>
+                <arcm:ListCell>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <TextBlock Grid.Column="0" Text="{l:MobileLangResource VoicePunctuation}" VerticalAlignment="Center" />
+                        <arcm:Switch Name="VoicePunctuationSwitch" Grid.Column="1" IsChecked="{Binding Punctuation, Mode=TwoWay}" VerticalAlignment="Center" />
+                    </Grid>
+                </arcm:ListCell>
+                <arcm:ListCell>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <TextBlock Grid.Column="0" Text="{l:MobileLangResource VoiceHaptics}" VerticalAlignment="Center" />
+                        <arcm:Switch Name="VoiceHapticsSwitch" Grid.Column="1" IsChecked="{Binding Haptics, Mode=TwoWay}" VerticalAlignment="Center" />
+                    </Grid>
+                </arcm:ListCell>
             </arcm:ListGroup>
 
             <TextBlock Name="VoicePrivacy" Classes="hint" Margin="20,0" Text="{Binding PrivacyText}" />
         </StackPanel>
-    </ScrollViewer>
 </arcm:Page>

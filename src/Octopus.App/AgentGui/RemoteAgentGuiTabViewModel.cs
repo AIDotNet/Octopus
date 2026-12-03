@@ -4,6 +4,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Acp.Protocol;
+using Octopus.App.Collab;
 using Octopus.App.Common;
 using Octopus.App.Common.Mentions;
 using Octopus.App.Localization;
@@ -31,8 +32,14 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     private readonly RemoteClientRuntime _runtime;
     private readonly IItemOpener? _opener;
     private readonly IPickerService? _pickers;
+    private readonly ICollabCoordinator? _collab;
     private readonly string _hostId;
     private readonly bool _isCloudHost;
+
+    private sealed record ActiveTurnBeforeDisconnect(
+        long Sequence,
+        string? LastAssistantId,
+        int LastAssistantMarkdownLength);
 
     // Sequence-ordered state matching HostConversations' protocol (AcpMessages.cs).
     private readonly List<AcpUpdateMessage> _earlyUpdates = [];
@@ -43,6 +50,9 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     private long _sequence;
     private bool _hasSnapshot;
     private bool _hasExplicitTasks;
+    private ActiveTurnBeforeDisconnect? _activeTurnBeforeDisconnect;
+    private string? _dismissedCollabTaskId;
+    private bool _hasLocalInterruptionNotice;
 
     private RemoteHostClient? _client;
     private Action<AcpUpdateMessage>? _acpListener;
@@ -70,13 +80,15 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         IItemOpener? opener = null,
         IPickerService? pickers = null,
         bool isCloudHost = false,
-        string? hostId = null)
+        string? hostId = null,
+        ICollabCoordinator? collab = null)
     {
         _project = project;
         _item = item;
         _runtime = runtime;
         _opener = opener;
         _pickers = pickers;
+        _collab = collab;
         // The host the conversation runs on: the project's, or (a workspace of a local project on another computer,
         // design/27) the workspace's.
         _hostId = hostId ?? project.RemoteHost ?? "";
@@ -358,7 +370,11 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     }
 
     [RelayCommand]
-    public Task ReloadAsync() => AttachOrConnectAsync(forceReset: true);
+    public Task ReloadAsync()
+    {
+        _hasLocalInterruptionNotice = false;
+        return AttachOrConnectAsync(forceReset: true);
+    }
 
     /// <summary>Quote reply: stages the selected text as a card above the composer and focuses it for the follow-up.</summary>
     [RelayCommand]
@@ -454,17 +470,43 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         OnPropertyChanged(nameof(HasQuotes));
         NotifyComposerActionChanged();
 
+        string? resumeDeliveryId = null;
+        if (_collab is not null)
+        {
+            try
+            {
+                resumeDeliveryId = await _collab.TryResumeDisconnectedRemoteTaskAsync(_item.Id).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+            }
+        }
+
         try
         {
-            await client.SendPromptAsync(_item.Id, prompt, remoteAttachments.Count > 0 ? remoteAttachments : null, mentionMessages, immediate).ConfigureAwait(false);
+            await client.SendPromptAsync(_item.Id, prompt, remoteAttachments.Count > 0 ? remoteAttachments : null, mentionMessages, immediate, resumeDeliveryId).ConfigureAwait(false);
             Ui(() =>
             {
+                _activeTurnBeforeDisconnect = null;
+                _hasLocalInterruptionNotice = false;
+                DismissCurrentFailedCollabNotice();
+                ErrorBanner = null;
                 IsPinnedToBottom = true;
                 ScrollToBottomRequested?.Invoke(this, true);
             });
         }
         catch (Exception e) when (e is IOException or RemoteException or ObjectDisposedException)
         {
+            if (!string.IsNullOrWhiteSpace(resumeDeliveryId))
+            {
+                _collab?.NotifyTurnAborted(
+                    _item.Id,
+                    $"Could not send continuation prompt: {e.Message}",
+                    failed: true,
+                    new CollabTurnRef(null, null, resumeDeliveryId),
+                    CollabExitReasons.ConnectFailed,
+                    kind: CollabAbortKind.Disconnect);
+            }
             Ui(() => ErrorBanner = e.Message);
         }
     }
@@ -972,16 +1014,26 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
             var live = _runtime.ClientOf(_hostId);
             if (live is null)
             {
-                DetachListener();
-                ResetTimelineSync();
-                State = AgentGuiState.Connecting;
-                StatusDetail = null;
+                HandleHostDisconnected();
             }
             else if (!ReferenceEquals(live, _client))
             {
+                if (_client is not null)
+                {
+                    CaptureActiveTurnBeforeDisconnect();
+                }
                 _ = AttachOrConnectAsync(forceReset: true);
             }
         });
+    }
+
+    internal void HandleHostDisconnected()
+    {
+        CaptureActiveTurnBeforeDisconnect();
+        DetachListener();
+        ResetTimelineSync();
+        State = AgentGuiState.Connecting;
+        StatusDetail = null;
     }
 
     // ---- Snapshot & update projection into AgentTimelineView models (UI thread; internal for tests) ----
@@ -1023,6 +1075,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         _entryOrder.Clear();
         _entryOrder.AddRange(nextOrder);
         ReconcileTimeline(nextItems);
+        ApplyInterruptionNoticeIfNeeded(snapshot.Sequence, snapshot.ErrorText);
 
         if (snapshot.Tasks is { } tasks)
         {
@@ -1128,13 +1181,39 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
 
         if (update.State is { } stateStr)
         {
+            var previousState = State;
             var next = MapState(stateStr);
             if (update.StatusDetail is null) StatusDetail = null;
-            if (update.ErrorText is null && next != AgentGuiState.Error) ErrorBanner = null;
+            if (update.ErrorText is null
+                && next != AgentGuiState.Error
+                && !(_hasLocalInterruptionNotice && previousState == AgentGuiState.Ready && next == AgentGuiState.Ready))
+            {
+                ErrorBanner = null;
+                _hasLocalInterruptionNotice = false;
+            }
             State = next;
+            if (next is AgentGuiState.Working or AgentGuiState.Waiting)
+            {
+                _activeTurnBeforeDisconnect = null;
+                _hasLocalInterruptionNotice = false;
+                DismissCurrentFailedCollabNotice();
+            }
+            else if (next == AgentGuiState.Ready)
+            {
+                ApplyInterruptionNoticeIfNeeded(update.Sequence, update.ErrorText);
+            }
+            else if (next == AgentGuiState.Error)
+            {
+                _activeTurnBeforeDisconnect = null;
+                _hasLocalInterruptionNotice = false;
+            }
         }
         if (update.StatusDetail is not null) StatusDetail = NullIfEmpty(update.StatusDetail);
-        if (update.ErrorText is not null) ErrorBanner = NullIfEmpty(update.ErrorText);
+        if (update.ErrorText is not null)
+        {
+            _hasLocalInterruptionNotice = false;
+            ErrorBanner = NullIfEmpty(update.ErrorText);
+        }
         if (update.QueuedCount is { } queued) QueuedCount = queued;
         if (update.Composer is { } composer) ApplyComposer(composer);
 
@@ -1163,6 +1242,159 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         _hasExplicitTasks = false;
         _earlyUpdates.Clear();
     }
+
+    private void CaptureActiveTurnBeforeDisconnect()
+    {
+        if (_activeTurnBeforeDisconnect is not null) return;
+        if (State is not (AgentGuiState.Working or AgentGuiState.Waiting)) return;
+        var (assistantId, assistant) = FindLastAssistantAfterLastUser();
+        _activeTurnBeforeDisconnect = new ActiveTurnBeforeDisconnect(
+            _sequence,
+            assistantId,
+            assistant?.MarkdownText.Length ?? 0);
+    }
+
+    private void ApplyInterruptionNoticeIfNeeded(long sequence, string? hostErrorText)
+    {
+        if (!string.IsNullOrWhiteSpace(hostErrorText) || State == AgentGuiState.Error)
+        {
+            _activeTurnBeforeDisconnect = null;
+            _hasLocalInterruptionNotice = false;
+            return;
+        }
+        if (State == AgentGuiState.Connecting)
+        {
+            // Keep tracking until the reconnected host finishes reloading its session state.
+            return;
+        }
+        if (State is AgentGuiState.Working or AgentGuiState.Waiting)
+        {
+            _activeTurnBeforeDisconnect = null;
+            _hasLocalInterruptionNotice = false;
+            DismissCurrentFailedCollabNotice();
+            return;
+        }
+        if (State != AgentGuiState.Ready)
+        {
+            return;
+        }
+
+        if (_activeTurnBeforeDisconnect is { } interrupted)
+        {
+            _activeTurnBeforeDisconnect = null;
+            if (WasTurnInterruptedAcrossDisconnect(interrupted, sequence))
+            {
+                _hasLocalInterruptionNotice = true;
+                ErrorBanner = FormatHostInterruptedNotice();
+                return;
+            }
+        }
+
+        if (TryGetInterruptedCollabNotice() is { } collabNotice)
+        {
+            _hasLocalInterruptionNotice = true;
+            ErrorBanner = collabNotice;
+        }
+    }
+
+    private (string? Id, AssistantTurnItem? Turn) FindLastAssistantAfterLastUser()
+    {
+        for (var i = _entryOrder.Count - 1; i >= 0; i--)
+        {
+            var id = _entryOrder[i];
+            if (!_entriesById.TryGetValue(id, out var item)) continue;
+            if (item is AssistantTurnItem assistant) return (id, assistant);
+            if (item is UserTurnItem) return (null, null);
+        }
+        return (null, null);
+    }
+
+    private static bool IsCleanOrIntentionalStopKind(string? stopKind) =>
+        stopKind is AcpStopKinds.EndTurn
+            or AcpStopKinds.MaxTokens
+            or AcpStopKinds.MaxTurnRequests
+            or AcpStopKinds.Refusal
+            or AcpStopKinds.ManualStop
+            or AcpStopKinds.Cancelled;
+
+    private bool WasTurnInterruptedAcrossDisconnect(ActiveTurnBeforeDisconnect before, long currentSequence)
+    {
+        var (assistantId, assistant) = FindLastAssistantAfterLastUser();
+        if (assistant is null)
+        {
+            return true;
+        }
+        if (IsCleanOrIntentionalStopKind(assistant.StopKind))
+        {
+            return false;
+        }
+        if (assistant.StopKind is AcpStopKinds.Error or AcpStopKinds.TransportLost)
+        {
+            return true;
+        }
+        // Unclassified StopKind (e.g. session reloaded after a host restart, or an older host without stopKind):
+        // if no reply text exists, or the sequence counter reset (host restarted), or no new text arrived,
+        // surface the interruption instead of silently showing Ready.
+        if (string.IsNullOrWhiteSpace(assistant.MarkdownText))
+        {
+            return true;
+        }
+        if (currentSequence <= before.Sequence)
+        {
+            return true;
+        }
+        if (string.Equals(assistantId, before.LastAssistantId, StringComparison.Ordinal)
+            && assistant.MarkdownText.Length <= before.LastAssistantMarkdownLength)
+        {
+            return true;
+        }
+        return false;
+    }
+
+    private CollabTaskRecord? FindLatestInboundFailedTask()
+    {
+        if (_collab is null) return null;
+        foreach (var task in _collab.GetTasksForItem(_item.Id))
+        {
+            if (!string.Equals(task.TargetItemId, _item.Id, StringComparison.Ordinal)) continue;
+            return task.Status == CollabTaskStatus.Failed
+                && task.ExitReason is CollabExitReasons.ConnectFailed or CollabExitReasons.ProcessExited
+                ? task
+                : null;
+        }
+        return null;
+    }
+
+    private void DismissCurrentFailedCollabNotice()
+    {
+        if (FindLatestInboundFailedTask() is { } task)
+        {
+            _dismissedCollabTaskId = task.TaskId;
+        }
+    }
+
+    private string? TryGetInterruptedCollabNotice()
+    {
+        var failed = FindLatestInboundFailedTask();
+        if (failed is null || string.Equals(failed.TaskId, _dismissedCollabTaskId, StringComparison.Ordinal))
+        {
+            return null;
+        }
+        var (_, assistant) = FindLastAssistantAfterLastUser();
+        if (assistant is not null && IsCleanOrIntentionalStopKind(assistant.StopKind))
+        {
+            return null;
+        }
+        if (string.Equals(failed.ExitReason, CollabExitReasons.ConnectFailed, StringComparison.Ordinal))
+        {
+            return FormatHostInterruptedNotice();
+        }
+        return NullIfEmpty(failed.ResultSummary) ?? FormatHostInterruptedNotice();
+    }
+
+    private string FormatHostInterruptedNotice() => Plugins.PluginText.Get(
+        $"与 {HostName} 的连接曾断开或宿主已重启，上一轮执行已中断。",
+        $"Connection to {HostName} was lost or the host restarted; the previous turn was interrupted.");
 
     private AgentTimelineItem UpsertEntry(AgentTimelineItem? existing, AcpEntryMessage message)
     {

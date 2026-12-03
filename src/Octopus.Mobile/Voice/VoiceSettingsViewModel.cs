@@ -1,10 +1,12 @@
 using System.ComponentModel;
 using Avalonia;
+using Avalonia.Media;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Shell;
+using TKCode.Arc;
 
 namespace Octopus.Mobile.Voice;
 
@@ -60,6 +62,25 @@ public sealed partial class VoiceSettingsViewModel : ObservableObject
     [ObservableProperty] public partial string OpenAiBaseUrl { get; set; } = "";
     [ObservableProperty] public partial string OpenAiModel { get; set; } = "";
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AliyunPasswordChar), nameof(AliyunRevealIcon))]
+    public partial bool ShowAliyunKey { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(VolcenginePasswordChar), nameof(VolcengineRevealIcon))]
+    public partial bool ShowVolcengineToken { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(OpenAiPasswordChar), nameof(OpenAiRevealIcon))]
+    public partial bool ShowOpenAiKey { get; set; }
+
+    public char AliyunPasswordChar => ShowAliyunKey ? '\0' : '•';
+    public char VolcenginePasswordChar => ShowVolcengineToken ? '\0' : '•';
+    public char OpenAiPasswordChar => ShowOpenAiKey ? '\0' : '•';
+    public Geometry AliyunRevealIcon => ShowAliyunKey ? ArcIcons.EyeOff : ArcIcons.Eye;
+    public Geometry VolcengineRevealIcon => ShowVolcengineToken ? ArcIcons.EyeOff : ArcIcons.Eye;
+    public Geometry OpenAiRevealIcon => ShowOpenAiKey ? ArcIcons.EyeOff : ArcIcons.Eye;
+
     public bool IsSystem => Engine == VoiceEngineKind.System;
     public bool IsAliyun => Engine == VoiceEngineKind.Aliyun;
     public bool IsVolcengine => Engine == VoiceEngineKind.Volcengine;
@@ -100,6 +121,15 @@ public sealed partial class VoiceSettingsViewModel : ObservableObject
         Engine = engine;
         if (engine == VoiceEngineKind.Octopus) _ = RefreshOctopusAsync();
     }
+
+    [RelayCommand]
+    private void ToggleAliyunKeyVisibility() => ShowAliyunKey = !ShowAliyunKey;
+
+    [RelayCommand]
+    private void ToggleVolcengineTokenVisibility() => ShowVolcengineToken = !ShowVolcengineToken;
+
+    [RelayCommand]
+    private void ToggleOpenAiKeyVisibility() => ShowOpenAiKey = !ShowOpenAiKey;
 
     [RelayCommand]
     private void Back()

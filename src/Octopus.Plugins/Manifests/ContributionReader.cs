@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Octopus.Core.Bots.Channels;
 using Octopus.Core.Plugins;
 
 namespace Octopus.Plugins.Manifests;
@@ -16,7 +17,7 @@ internal sealed class ContributionReader(string pluginId, string? packageDirecto
         "keybindings", "menus", "configuration", "languages", "layoutPresets", "skills",
         "commands", "views", "editors", "panels", "sidebarSections", "sidebarLayouts", "statusBar", "indicators",
         "usageProviders", "taskProviders", "statusProviders",
-        "mcpTools", "mcpServers", "contextProviders", "launchContributors", "approvalHooks",
+        "mcpTools", "mcpServers", "contextProviders", "launchContributors", "approvalHooks", "channels",
     ];
 
     /// <summary>Menu locations (design/plugins/08-扩展点总览.md §2).</summary>
@@ -84,6 +85,7 @@ internal sealed class ContributionReader(string pluginId, string? packageDirecto
             ContextProviders = Each(c, "contextProviders", ReadContextProvider, "id", "trigger", "title", "description", "icon", "localized"),
             LaunchContributors = Named(c, "launchContributors"),
             ApprovalHooks = Named(c, "approvalHooks"),
+            Channels = ReadChannels(c),
         };
         return result;
     }
@@ -251,6 +253,175 @@ internal sealed class ContributionReader(string pluginId, string? packageDirecto
         var trigger = (item.String("trigger", true) ?? "").Trim().TrimStart('@');
         var title = item.String("title") ?? trigger;
         return new ContextProviderContribution(id, trigger, title, item.String("description"), item.String("icon"), item.Localized());
+    }
+
+    private IReadOnlyList<ChannelContribution> ReadChannels(ManifestObject c)
+    {
+        var list = new List<ChannelContribution>();
+        foreach (var item in c.Objects("channels"))
+        {
+            item.WarnUnknown("id", "title", "icon", "description", "auth", "settings", "capabilities", "localized");
+            var before = ErrorCount(item);
+            var id = item.String("id", required: true);
+            if (id is not null)
+            {
+                if (string.IsNullOrWhiteSpace(id))
+                {
+                    item.Log.Error(item.At("id"), "channel id must not be empty");
+                    continue;
+                }
+                var qualified = id == pluginId || id.StartsWith(pluginId + ".", StringComparison.Ordinal)
+                    ? id
+                    : $"{pluginId}/{id}";
+                if (!_ids.Add(qualified))
+                {
+                    item.Log.Error(item.At("id"), $"\"{id}\" is used by another contribution of this plugin");
+                    continue;
+                }
+            }
+
+            var title = item.String("title", required: true) ?? id ?? "";
+            var auth = ReadChannelAuth(item);
+            var settings = ReadChannelSettings(item);
+            var caps = ReadChannelCapabilities(item.Object("capabilities"));
+            if (ErrorCount(item) == before)
+            {
+                list.Add(new ChannelContribution(
+                    id!,
+                    title,
+                    item.String("icon"),
+                    item.String("description"),
+                    auth,
+                    settings,
+                    caps,
+                    item.Localized()));
+            }
+        }
+        return list;
+    }
+
+    private static ChannelAuthContribution ReadChannelAuth(ManifestObject item)
+    {
+        if (item.Object("auth") is not { } auth)
+        {
+            return new ChannelAuthContribution("form", []);
+        }
+        auth.WarnUnknown("kind", "fields");
+        var kind = (auth.String("kind") ?? "form").Trim().ToLowerInvariant();
+        if (kind is not ("form" or "qr"))
+        {
+            auth.Log.Error(auth.At("kind"), $"\"{kind}\" must be \"form\" or \"qr\"");
+            kind = "form";
+        }
+        var fields = new List<ChannelAuthFieldContribution>();
+        foreach (var field in auth.Objects("fields"))
+        {
+            field.WarnUnknown("key", "type", "label", "placeholder", "help", "helpUrl", "localized");
+            var before = ErrorCount(field);
+            var key = field.String("key", required: true);
+            var type = (field.String("type") ?? "string").Trim().ToLowerInvariant();
+            if (type is not ("string" or "secret"))
+            {
+                field.Log.Error(field.At("type"), $"\"{type}\" must be \"string\" or \"secret\"");
+            }
+            var label = field.String("label", required: true);
+            if (ErrorCount(field) == before)
+            {
+                fields.Add(new ChannelAuthFieldContribution(
+                    key!,
+                    type,
+                    label!,
+                    field.String("placeholder"),
+                    field.String("help"),
+                    field.String("helpUrl"),
+                    field.Localized()));
+            }
+        }
+        return new ChannelAuthContribution(kind, fields);
+    }
+
+    private static IReadOnlyList<ChannelSettingContribution> ReadChannelSettings(ManifestObject item)
+    {
+        var list = new List<ChannelSettingContribution>();
+        foreach (var s in item.Objects("settings"))
+        {
+            s.WarnUnknown("key", "type", "label", "description", "default", "options", "localized");
+            var before = ErrorCount(s);
+            var key = s.String("key", required: true);
+            var type = (s.String("type") ?? "string").Trim().ToLowerInvariant();
+            var label = s.String("label", required: true);
+            if (ErrorCount(s) == before)
+            {
+                list.Add(new ChannelSettingContribution(
+                    key!,
+                    type,
+                    label!,
+                    s.String("description"),
+                    s.Raw("default")?.GetRawText(),
+                    s.Strings("options"),
+                    s.Localized()));
+            }
+        }
+        return list;
+    }
+
+    private static ChannelCapabilities ReadChannelCapabilities(ManifestObject? obj)
+    {
+        var caps = new ChannelCapabilities();
+        if (obj is not { } cap) return caps;
+        cap.WarnUnknown(
+            "conversations", "ingress", "text", "streaming", "deliveryReceipts", "ackDeadlineMs",
+            "typing", "edit", "delete", "replyTo", "reactions", "buttons", "media",
+            "voice", "mentions", "proactive", "replyWindowSec");
+
+        var convs = cap.Strings("conversations");
+        if (convs.Count > 0) caps.Conversations = [.. convs];
+        if (cap.String("ingress") is { } ingress) caps.Ingress = ingress;
+        if (cap.Object("text") is { } text)
+        {
+            text.WarnUnknown("format", "maxLength");
+            if (text.String("format") is { } format) caps.Text.Format = ChannelTextFormats.Normalize(format);
+            if (text.Integer("maxLength", min: 64) is { } maxLen) caps.Text.MaxLength = (int)Math.Min(maxLen, 1_000_000);
+        }
+        if (cap.Object("streaming") is { } streaming)
+        {
+            streaming.WarnUnknown("mode", "update", "minIntervalMs", "groupMinIntervalMs", "maxUpdates", "maxDurationSec", "idleExpireSec");
+            if (streaming.String("mode") is { } mode) caps.Streaming.Mode = mode.Trim().ToLowerInvariant();
+            if (streaming.String("update") is { } update) caps.Streaming.Update = update.Trim().ToLowerInvariant();
+            if (streaming.Integer("minIntervalMs", min: 50) is { } minMs) caps.Streaming.MinIntervalMs = (int)minMs;
+            if (streaming.Integer("groupMinIntervalMs", min: 50) is { } groupMinMs) caps.Streaming.GroupMinIntervalMs = (int)groupMinMs;
+            if (streaming.Integer("maxUpdates", min: 1) is { } maxUpd) caps.Streaming.MaxUpdates = (int)maxUpd;
+            if (streaming.Integer("maxDurationSec", min: 1) is { } maxDur) caps.Streaming.MaxDurationSec = (int)maxDur;
+            if (streaming.Integer("idleExpireSec", min: 0) is { } idleSec) caps.Streaming.IdleExpireSec = (int)idleSec;
+        }
+        if (cap.String("deliveryReceipts") is { } receipts) caps.DeliveryReceipts = receipts.Trim().ToLowerInvariant();
+        if (cap.Integer("ackDeadlineMs", min: 0) is { } ackMs) caps.AckDeadlineMs = (int)ackMs;
+        caps.Typing = cap.Bool("typing", caps.Typing);
+        caps.Edit = cap.Bool("edit", caps.Edit);
+        caps.Delete = cap.Bool("delete", caps.Delete);
+        caps.ReplyTo = cap.Bool("replyTo", caps.ReplyTo);
+        caps.Reactions = cap.Bool("reactions", caps.Reactions);
+        if (cap.Object("buttons") is { } buttons)
+        {
+            buttons.WarnUnknown("callback", "maxPerRow");
+            caps.Buttons.Callback = buttons.Bool("callback", caps.Buttons.Callback);
+            if (buttons.Integer("maxPerRow", min: 1) is { } maxPerRow) caps.Buttons.MaxPerRow = (int)maxPerRow;
+        }
+        if (cap.Object("media") is { } media)
+        {
+            media.WarnUnknown("inbound", "outbound", "maxUploadBytes", "maxDownloadBytes");
+            var inbound = media.Strings("inbound");
+            if (inbound.Count > 0) caps.Media.Inbound = [.. inbound];
+            var outbound = media.Strings("outbound");
+            if (outbound.Count > 0) caps.Media.Outbound = [.. outbound];
+            if (media.Integer("maxUploadBytes", min: 0) is { } maxUp) caps.Media.MaxUploadBytes = maxUp;
+            if (media.Integer("maxDownloadBytes", min: 0) is { } maxDown) caps.Media.MaxDownloadBytes = maxDown;
+        }
+        if (cap.String("voice") is { } voice) caps.Voice = voice.Trim().ToLowerInvariant();
+        caps.Mentions = cap.Bool("mentions", caps.Mentions);
+        if (cap.String("proactive") is { } proactive) caps.Proactive = proactive.Trim().ToLowerInvariant();
+        if (cap.Integer("replyWindowSec", min: 0) is { } replyWindow) caps.ReplyWindowSec = (int)replyWindow;
+        return caps;
     }
 
     private bool CheckId(ManifestObject item, string id)

@@ -482,6 +482,113 @@ public sealed partial class DemoWorkspace : IRemoteWorkspace, IMobileMarkdownSer
         var line = text.Split('\n', 2)[0].Trim();
         return line.Length <= max ? line : line[..max];
     }
+
+    // ---- Demo CoWork Wallet ----
+
+    private decimal _demoCashBalance = 32.80m;
+    private readonly decimal _demoGiftBalance = 10.00m;
+    private string _demoSelectedTeamId = "team-personal";
+    private readonly Dictionary<string, decimal> _demoOrders = new(StringComparer.Ordinal);
+
+    public event Action? WalletChanged;
+
+    public CoWorkIntegrationStatus? CachedCoWorkStatus => BuildDemoWalletStatus();
+
+    public Task<CoWorkIntegrationStatus?> GetCoWorkStatusAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<CoWorkIntegrationStatus?>(BuildDemoWalletStatus());
+
+    public Task<CoWorkTeamsInfo?> GetCoWorkTeamsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<CoWorkTeamsInfo?>(new CoWorkTeamsInfo(
+            [
+                new CoWorkTeamInfo("team-personal", "Personal", "Personal", "Owner", 1, _demoSelectedTeamId == "team-personal"),
+                new CoWorkTeamInfo("team-studio", "Octopus Studio", "Team", "Admin", 6, _demoSelectedTeamId == "team-studio"),
+            ],
+            _demoSelectedTeamId));
+
+    public Task<(bool Succeeded, string? SelectedTeamId, string? SelectedTeamName, string? Error)> SelectCoWorkTeamAsync(
+        string teamId,
+        CancellationToken cancellationToken = default)
+    {
+        _demoSelectedTeamId = teamId;
+        var name = teamId == "team-studio" ? "Octopus Studio" : "Personal";
+        WalletChanged?.Invoke();
+        return Task.FromResult<(bool, string?, string?, string?)>((true, teamId, name, null));
+    }
+
+    public Task<CoWorkRechargeOptionsResult> GetCoWorkRechargeOptionsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(new CoWorkRechargeOptionsResult(
+            true,
+            new CoWorkRechargeOptionsInfo(
+                "USD",
+                [5m, 10m, 20m, 50m, 100m, 200m, 500m],
+                RechargeEnabled: true,
+                CanRecharge: true,
+                BlockedReason: null,
+                PayCurrencies: [new CoWorkPayCurrencyInfo("HKD", 7.80m), new CoWorkPayCurrencyInfo("CNY", 7.25m)]),
+            null));
+
+    public Task<CoWorkRechargeCheckoutResult> CreateCoWorkRechargeCheckoutAsync(
+        decimal amount,
+        string? currency = null,
+        CancellationToken cancellationToken = default)
+    {
+        var orderNo = $"RC-DEMO-{Interlocked.Increment(ref _nextId)}";
+        _demoOrders[orderNo] = amount;
+        return Task.FromResult(new CoWorkRechargeCheckoutResult(
+            true,
+            new CoWorkRechargeCheckoutInfo(
+                orderNo,
+                $"https://checkout.stripe.com/c/pay/{orderNo}",
+                amount,
+                "USD",
+                string.IsNullOrWhiteSpace(currency) ? "USD" : currency,
+                null,
+                DateTimeOffset.UtcNow.AddMinutes(30)),
+            null));
+    }
+
+    public Task<CoWorkRechargeOrderResult> GetCoWorkRechargeOrderAsync(string orderNo, CancellationToken cancellationToken = default)
+    {
+        if (!_demoOrders.TryGetValue(orderNo, out var amount))
+        {
+            return Task.FromResult(new CoWorkRechargeOrderResult(false, null, "not_found"));
+        }
+
+        _demoCashBalance += amount;
+        _demoOrders.Remove(orderNo);
+        WalletChanged?.Invoke();
+        return Task.FromResult(new CoWorkRechargeOrderResult(
+            true,
+            new CoWorkRechargeOrderInfo(
+                orderNo,
+                "Completed",
+                amount,
+                amount,
+                0m,
+                "USD",
+                "USD",
+                null,
+                DateTimeOffset.UtcNow,
+                DateTimeOffset.UtcNow,
+                DateTimeOffset.UtcNow.AddMinutes(30)),
+            null));
+    }
+
+    private CoWorkIntegrationStatus BuildDemoWalletStatus() => new(
+        Enabled: true,
+        Bound: true,
+        Status: "active",
+        CoWorkUserId: "cw-demo-user",
+        CoWorkEmail: "demo@octoterm.si",
+        CoWorkDisplayName: "Demo",
+        SelectedTeamId: _demoSelectedTeamId,
+        SelectedTeamName: _demoSelectedTeamId == "team-studio" ? "Octopus Studio" : "Personal",
+        TeamRole: _demoSelectedTeamId == "team-studio" ? "Admin" : "Owner",
+        Wallet: new CoWorkWalletInfo("USD", _demoCashBalance + _demoGiftBalance, _demoCashBalance, _demoGiftBalance, 0m, 18.40m),
+        GatewayBaseUrl: "https://nextco.work",
+        BindUrl: "https://octoterm.si/account?view=settings",
+        BoundAt: DateTimeOffset.UtcNow.AddDays(-12),
+        Error: null);
 }
 
 /// <summary>
@@ -493,15 +600,73 @@ public sealed class DemoAccount : IAccountSession
     /// <summary>How long the made-up browser confirmation takes.</summary>
     public TimeSpan SignInDelay { get; init; } = TimeSpan.FromSeconds(3);
 
+    /// <summary>Sign-in methods advertised by the demo server.</summary>
+    public RelayAuthProviders AuthProviders { get; set; } = new(Email: true, GitHub: true, Google: true, Apple: true);
+
     public bool IsSignedIn { get; private set; } = true;
-    public bool IsLocalOnly => !IsSignedIn && _localOnly;
+    public bool IsLocalOnly => false;
     public string? Name => IsSignedIn ? "Demo" : null;
     public string? OfficialServer { get; init; } = "https://octoterm.si";
     public string Server { get; private set; } = "";
     public bool SignInEnded => false;
     public event EventHandler? Changed;
 
-    private bool _localOnly;
+    public Task<RelayAuthProviders> GetAuthProvidersAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(AuthProviders);
+
+    public Task<RelayEmailStartResult> StartEmailSignInAsync(string email, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new RelayEmailStartResult(ExpiresIn: 600, ResendIn: 60));
+
+    public Task VerifyEmailSignInAsync(string email, string code, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(code) || code.Trim().Length != 6)
+        {
+            throw new RelayException(RelayFailure.Rejected, "invalid_code") { Code = "invalid_code", AttemptsLeft = 4 };
+        }
+        IsSignedIn = true;
+        Changed?.Invoke(this, EventArgs.Empty);
+        return Task.CompletedTask;
+    }
+
+    public Task<RelayOAuthLogin> BeginOAuthSignInAsync(string provider, CancellationToken cancellationToken = default)
+    {
+        var baseUrl = RelayAccountClient.ParseUrl(OfficialServer) ?? new Uri("https://octoterm.si");
+        return Task.FromResult(new RelayOAuthLogin(
+            "demo-oauth-code",
+            new Uri(baseUrl, $"/api/auth/oauth/{provider}/start"),
+            DateTimeOffset.UtcNow.AddMinutes(10),
+            TimeSpan.FromSeconds(1)));
+    }
+
+    public async Task<SignInOutcome> CompleteOAuthSignInAsync(RelayOAuthLogin login, Task? callbackSignal = null, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (callbackSignal is not null)
+            {
+                await Task.WhenAny(Task.Delay(SignInDelay, cancellationToken), callbackSignal).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+            else
+            {
+                await Task.Delay(SignInDelay, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return SignInOutcome.Cancelled;
+        }
+        IsSignedIn = true;
+        Changed?.Invoke(this, EventArgs.Empty);
+        return SignInOutcome.SignedIn;
+    }
+
+    public Task SignInWithAppleAsync(string identityToken, string? authorizationCode, string? fullName, CancellationToken cancellationToken = default)
+    {
+        IsSignedIn = true;
+        Changed?.Invoke(this, EventArgs.Empty);
+        return Task.CompletedTask;
+    }
 
     public Task<SignInChallenge> BeginSignInAsync(string server, CancellationToken cancellationToken = default)
     {
@@ -522,6 +687,12 @@ public sealed class DemoAccount : IAccountSession
         return Task.CompletedTask;
     }
 
+    public Task DeleteAccountAsync(CancellationToken cancellationToken = default)
+    {
+        SignOut();
+        return Task.CompletedTask;
+    }
+
     public void SignOut()
     {
         if (!IsSignedIn) return;
@@ -529,16 +700,9 @@ public sealed class DemoAccount : IAccountSession
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
-    public void UseLocalOnly() => SetLocalOnly(true);
+    public void UseLocalOnly() { }
 
-    public void LeaveLocalOnly() => SetLocalOnly(false);
-
-    private void SetLocalOnly(bool value)
-    {
-        if (_localOnly == value) return;
-        _localOnly = value;
-        Changed?.Invoke(this, EventArgs.Empty);
-    }
+    public void LeaveLocalOnly() { }
 
     private async Task<SignInOutcome> ConfirmAsync(CancellationToken cancellationToken)
     {

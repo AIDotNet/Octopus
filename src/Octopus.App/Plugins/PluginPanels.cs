@@ -280,7 +280,7 @@ public sealed class PluginPanelHost : UserControl, IPluginSurface, IDisposable
                 return;
             }
             _plugin = plugin;
-            _renderer = new UiRenderer(_workbench.SinkFor(plugin, InstanceId), plugin.Package.Directory);
+            _renderer = new UiRenderer(_workbench.SinkFor(plugin, InstanceId), plugin.Package.Directory, () => plugin.Grants.Has("net") ? plugin.Grants.Details("net") : []);
             _workbench.Attach(plugin.Id, InstanceId, this);
             var currentProject = _projects.Current;
             var context = new JsonObject

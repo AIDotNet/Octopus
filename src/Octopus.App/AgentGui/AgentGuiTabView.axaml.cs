@@ -327,6 +327,12 @@ public partial class AgentGuiTabView : UserControl, ITabContent
                 _model.IsFilePopupOpen = false;
                 return;
             }
+            if (_model.IsEditingTurn)
+            {
+                e.Handled = true;
+                _model.CancelEditTurn();
+                return;
+            }
             if (_model.IsTurnActive)
             {
                 e.Handled = true;

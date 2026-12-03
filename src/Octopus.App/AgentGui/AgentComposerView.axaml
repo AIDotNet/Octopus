@@ -33,7 +33,9 @@
                                         <StackPanel Orientation="Horizontal" Spacing="4">
                                             <lucide:LucideIcon Kind="{Binding Icon}" Size="11" VerticalAlignment="Center" />
                                             <TextBlock Classes="hint" Text="{Binding Label}" VerticalAlignment="Center" />
-                                            <Button Classes="row" Width="14" Height="14" Command="{Binding RemoveChipCommand}">
+                                            <Button Classes="row" Width="14" Height="14" Command="{Binding RemoveChipCommand}"
+                                                    AutomationProperties.Name="{l:AppLangResource AccountRemove}"
+                                                    arc:Tooltip.Tip="{l:AppLangResource AccountRemove}">
                                                 <lucide:LucideIcon Kind="X" Size="10" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             </Button>
                                         </StackPanel>

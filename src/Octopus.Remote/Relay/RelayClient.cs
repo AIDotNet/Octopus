@@ -73,10 +73,19 @@ public sealed class RelayException(RelayFailure failure, string message, Excepti
 
     /// <summary>The relay's own code for a <see cref="RelayFailure.Rejected"/> request, such as <c>avatar_too_large</c>.</summary>
     public string? Code { get; init; }
+
+    /// <summary>Seconds until the caller may retry (for <c>too_many_requests</c>).</summary>
+    public int? RetryAfter { get; init; }
+
+    /// <summary>Remaining verification attempts (for <c>invalid_code</c>).</summary>
+    public int? AttemptsLeft { get; init; }
 }
 
 /// <summary>Progress reported while a hibernated Octopus Cloud host is waking up for a tunnel request.</summary>
 public sealed record CloudWakeProgress(string? MachineId, string Stage, int RetryAfterSeconds);
+
+/// <summary>Isolated hot-update command pushed from the relay to a cloud host over the control channel.</summary>
+public sealed record RelayHostUpdateRequest(string Version, string DownloadUrl, string Sha256, long? Size = null);
 
 internal sealed class RelayControlMessage
 {
@@ -93,8 +102,26 @@ internal sealed class RelayControlMessage
     public bool? Busy { get; set; }
     /// <summary>Unix timestamp in seconds of the most recent user input (<c>type == "activity"</c>).</summary>
     public long? LastInputAt { get; set; }
+    /// <summary>Running octopus-host semantic version (<c>type == "activity"</c>).</summary>
+    public string? HostVersion { get; set; }
+    /// <summary>Whether this cloud host is running under the isolated PID 1 supervisor and supports hot updates (<c>type == "activity"</c>).</summary>
+    public bool? HotUpdateSupported { get; set; }
+    /// <summary>Container base OS/toolchain version (<c>type == "activity"</c>).</summary>
+    public string? BaseImageVersion { get; set; }
     /// <summary>Seconds remaining before auto-hibernation (<c>type == "idle-warning"</c>).</summary>
     public int? SecondsRemaining { get; set; }
+    /// <summary>Target host version (<c>type == "host-update"</c> or <c>type == "host-update-status"</c>).</summary>
+    public string? Version { get; set; }
+    /// <summary>Download URL of the isolated octopus-host archive (<c>type == "host-update"</c>).</summary>
+    public string? DownloadUrl { get; set; }
+    /// <summary>Expected SHA-256 hex digest of the archive (<c>type == "host-update"</c>).</summary>
+    public string? Sha256 { get; set; }
+    /// <summary>Expected archive byte size (<c>type == "host-update"</c>).</summary>
+    public long? Size { get; set; }
+    /// <summary>Hot-update progress state (<c>type == "host-update-status"</c>: downloading | restarting | failed).</summary>
+    public string? UpdateState { get; set; }
+    /// <summary>Optional error detail when <see cref="UpdateState"/> is <c>failed</c>.</summary>
+    public string? UpdateError { get; set; }
 }
 
 /// <summary>Names of what a host tells the relay it offers, for the account's device list.</summary>
@@ -796,6 +823,8 @@ public sealed class RelayHostLink : IAsyncDisposable
     public event Action<string>? DeviceRemoved;
     /// <summary>Raised when the relay warns this cloud host that auto-hibernation is imminent (design/cloud/01 §8.2).</summary>
     public event Action<int>? IdleWarning;
+    /// <summary>Raised when the relay instructs this cloud host to perform an isolated in-place hot update.</summary>
+    public event Action<RelayHostUpdateRequest>? HostUpdateRequested;
 
     /// <summary>How long is waited before trying again; shortened in tests.</summary>
     internal TimeSpan? RetryPause { get; set; }
@@ -829,10 +858,16 @@ public sealed class RelayHostLink : IAsyncDisposable
     }
 
     /// <summary>
-    /// Reports cloud host user input and agent turn busy state to the relay (<c>{"type":"activity","busy":…,"lastInputAt":…}</c>,
-    /// design/cloud/01 §4.4) so the server's <c>IdleReaper</c> knows when it is safe to hibernate the machine.
+    /// Reports cloud host user input, agent turn busy state, and runtime version metadata to the relay
+    /// (<c>{"type":"activity","busy":…,"lastInputAt":…}</c>, design/cloud/01 §4.4).
     /// </summary>
-    public async Task ReportActivityAsync(bool busy, DateTimeOffset lastInputAt, CancellationToken cancellationToken = default)
+    public async Task ReportActivityAsync(
+        bool busy,
+        DateTimeOffset lastInputAt,
+        CancellationToken cancellationToken = default,
+        string? hostVersion = null,
+        bool? hotUpdateSupported = null,
+        string? baseImageVersion = null)
     {
         if (Volatile.Read(ref _socket) is not { State: WebSocketState.Open } socket) return;
         var message = new RelayControlMessage
@@ -840,7 +875,33 @@ public sealed class RelayHostLink : IAsyncDisposable
             Type = "activity",
             Busy = busy,
             LastInputAt = lastInputAt.ToUnixTimeSeconds(),
+            HostVersion = hostVersion,
+            HotUpdateSupported = hotUpdateSupported,
+            BaseImageVersion = baseImageVersion,
         };
+        await SendControlBestEffortAsync(socket, message, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Reports isolated hot-update progress (<c>downloading</c> / <c>restarting</c> / <c>failed</c>) to the relay.</summary>
+    public async Task ReportHostUpdateStatusAsync(
+        string state,
+        string? version = null,
+        string? error = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (Volatile.Read(ref _socket) is not { State: WebSocketState.Open } socket) return;
+        var message = new RelayControlMessage
+        {
+            Type = "host-update-status",
+            UpdateState = state,
+            Version = version,
+            UpdateError = error,
+        };
+        await SendControlBestEffortAsync(socket, message, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task SendControlBestEffortAsync(ClientWebSocket socket, RelayControlMessage message, CancellationToken cancellationToken)
+    {
         await _sending.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -886,9 +947,29 @@ public sealed class RelayHostLink : IAsyncDisposable
                 {
                     while (await ReceiveAsync(socket, _stop.Token).ConfigureAwait(false) is { } message)
                     {
-                        if (message.Type == "connect" && RelaySockets.IsTunnelId(message.Tunnel)) _ = MeetAsync(message.Tunnel!);
-                        else if (message.Type == "device-removed" && !string.IsNullOrWhiteSpace(message.DeviceId)) DeviceRemoved?.Invoke(message.DeviceId);
-                        else if (message.Type == "idle-warning" && message.SecondsRemaining is { } seconds) IdleWarning?.Invoke(seconds);
+                        if (message.Type == "connect" && RelaySockets.IsTunnelId(message.Tunnel))
+                        {
+                            _ = MeetAsync(message.Tunnel!);
+                        }
+                        else if (message.Type == "device-removed" && !string.IsNullOrWhiteSpace(message.DeviceId))
+                        {
+                            DeviceRemoved?.Invoke(message.DeviceId);
+                        }
+                        else if (message.Type == "idle-warning" && message.SecondsRemaining is { } seconds)
+                        {
+                            IdleWarning?.Invoke(seconds);
+                        }
+                        else if (message.Type == "host-update"
+                            && !string.IsNullOrWhiteSpace(message.Version)
+                            && !string.IsNullOrWhiteSpace(message.DownloadUrl)
+                            && !string.IsNullOrWhiteSpace(message.Sha256))
+                        {
+                            HostUpdateRequested?.Invoke(new RelayHostUpdateRequest(
+                                message.Version.Trim(),
+                                message.DownloadUrl.Trim(),
+                                message.Sha256.Trim(),
+                                message.Size));
+                        }
                     }
                 }
                 finally

@@ -72,6 +72,17 @@ public sealed class DelegateTaskTool : ICollabTool
                 ["type"] = "string",
                 ["description"] = "Optional stage label stored on batch membership (for example 'build' or 'review'); milestone batches can match it.",
             },
+            ["permission"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["enum"] = new JsonArray("default", "acceptEdits", "plan", "auto", "dontAsk", "full"),
+                ["description"] = "Optional permission mode override for the delegated agent. Cross-device delegations default to 'full' (except isolation 'read_only' which uses 'plan').",
+            },
+            ["auto_fetch"] = new JsonObject
+            {
+                ["type"] = "boolean",
+                ["description"] = "For device delegations: automatically fetch the remote worktree into a local octopus/device/... branch when the task finishes cleanly (never merges automatically). Defaults to true.",
+            },
         },
     };
 
@@ -100,6 +111,11 @@ public sealed class DelegateTaskTool : ICollabTool
         {
             return Task.FromResult(CollabToolResult.Error(stageError!));
         }
+        var autoFetch = args.Bool("auto_fetch");
+        if (args.Has("auto_fetch") && autoFetch is null)
+        {
+            return Task.FromResult(CollabToolResult.Error("'auto_fetch' must be a boolean (true or false)."));
+        }
         return ops.DelegateTaskAsync(callerItemId, new CollabDelegateRequest(args.Str("target") ?? "", args.Str("goal") ?? "")
         {
             Title = args.Str("title"),
@@ -115,6 +131,8 @@ public sealed class DelegateTaskTool : ICollabTool
             Account = account,
             BatchId = batchId,
             Stage = stage,
+            Permission = args.Str("permission"),
+            AutoFetch = autoFetch,
         }, ct);
     }
 }

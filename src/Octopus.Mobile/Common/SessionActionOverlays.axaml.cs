@@ -14,7 +14,7 @@ public partial class SessionActionOverlays : UserControl
     public SessionActionOverlays()
     {
         InitializeComponent();
-        _overlayOrder = [Menu, RenameSheet, CloseDialog];
+        _overlayOrder = [Menu, RenameSheet, RestartDialog, CloseDialog];
         // Detach hidden overlays until first open (preserving XAML NameScope for FindControl/tests).
         OverlayStagingHost.Children.Clear();
     }
@@ -66,6 +66,7 @@ public partial class SessionActionOverlays : UserControl
         switch (e.PropertyName)
         {
             case nameof(SessionActionsViewModel.IsRenameOpen):
+            case nameof(SessionActionsViewModel.IsRestartOpen):
             case nameof(SessionActionsViewModel.IsCloseOpen):
                 SyncLazyMounts();
                 break;
@@ -76,6 +77,7 @@ public partial class SessionActionOverlays : UserControl
     {
         if (_actions is null) return;
         if (_actions.IsRenameOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, RenameSheet, _overlayOrder);
+        if (_actions.IsRestartOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, RestartDialog, _overlayOrder);
         if (_actions.IsCloseOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, CloseDialog, _overlayOrder);
     }
 

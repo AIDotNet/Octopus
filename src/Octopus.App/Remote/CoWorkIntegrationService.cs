@@ -21,12 +21,24 @@ public interface ICoWorkIntegrationState
 }
 
 /// <summary>
+/// Wallet and direct-recharge operations backed by the signed-in account's 1:1 CoWork binding.
+/// </summary>
+public interface ICoWorkWalletService : ICoWorkIntegrationState
+{
+    IReadOnlyList<CoWorkTeamInfo> Teams { get; }
+    Task<(bool Succeeded, string? Error)> SelectTeamAsync(string teamId, CancellationToken cancellationToken = default);
+    Task<CoWorkRechargeOptionsResult> GetRechargeOptionsAsync(CancellationToken cancellationToken = default);
+    Task<CoWorkRechargeCheckoutResult> CreateRechargeCheckoutAsync(decimal amount, string? currency = null, CancellationToken cancellationToken = default);
+    Task<CoWorkRechargeOrderResult> GetRechargeOrderAsync(string orderNo, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
 /// App-level coordinator for the Octopus account's 1:1 CoWork binding: tracks live wallet/team status via
 /// Octopus Server, runs the in-process <see cref="CoWorkGatewayProxy"/> with automatic RFC 8693 delegated token
 /// refresh, and syncs CoWork managed providers into <see cref="IModelProviderService"/> so any of the 61 coding
 /// agents can immediately spend CoWork model quota.
 /// </summary>
-public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkIntegrationState, IDisposable
+public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWalletService, IDisposable
 {
     private readonly RelayAccess _relay;
     private readonly IModelProviderService _providers;
@@ -118,6 +130,42 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkInt
         }
 
         return (res.Succeeded, res.Error);
+    }
+
+    public async Task<CoWorkRechargeOptionsResult> GetRechargeOptionsAsync(CancellationToken cancellationToken = default)
+    {
+        var endpoint = await _relay.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (endpoint is null)
+        {
+            return new CoWorkRechargeOptionsResult(false, null, "not_signed_in");
+        }
+
+        return await RelayCoWorkClient.GetRechargeOptionsAsync(endpoint.Url, endpoint.Token, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<CoWorkRechargeCheckoutResult> CreateRechargeCheckoutAsync(
+        decimal amount,
+        string? currency = null,
+        CancellationToken cancellationToken = default)
+    {
+        var endpoint = await _relay.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (endpoint is null)
+        {
+            return new CoWorkRechargeCheckoutResult(false, null, "not_signed_in");
+        }
+
+        return await RelayCoWorkClient.CreateRechargeCheckoutAsync(endpoint.Url, endpoint.Token, amount, currency, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<CoWorkRechargeOrderResult> GetRechargeOrderAsync(string orderNo, CancellationToken cancellationToken = default)
+    {
+        var endpoint = await _relay.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (endpoint is null)
+        {
+            return new CoWorkRechargeOrderResult(false, null, "not_signed_in");
+        }
+
+        return await RelayCoWorkClient.GetRechargeOrderAsync(endpoint.Url, endpoint.Token, orderNo, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<bool> UnbindAsync(CancellationToken cancellationToken = default)

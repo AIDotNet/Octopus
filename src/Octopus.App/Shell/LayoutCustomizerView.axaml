@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:l="using:Octopus.App.Localization"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:shell="using:Octopus.App.Shell"
              x:Class="Octopus.App.Shell.LayoutCustomizerView"
@@ -162,11 +163,15 @@
                                             </StackPanel>
                                         </Button>
                                         <arc:Button Grid.Column="1" Classes="icon" Variant="Ghost" Size="Small" Width="22" Height="22"
-                                                    IsEnabled="{Binding CanMoveUp}" Command="{Binding MoveUpCommand}">
+                                                    IsEnabled="{Binding CanMoveUp}" Command="{Binding MoveUpCommand}"
+                                                    AutomationProperties.Name="{l:AppLangResource AgentGuiQueueMoveUpTip}"
+                                                    arc:Tooltip.Tip="{l:AppLangResource AgentGuiQueueMoveUpTip}">
                                             <lucide:LucideIcon Kind="ArrowUp" Size="11.5" />
                                         </arc:Button>
                                         <arc:Button Grid.Column="2" Classes="icon" Variant="Ghost" Size="Small" Width="22" Height="22"
-                                                    IsEnabled="{Binding CanMoveDown}" Command="{Binding MoveDownCommand}">
+                                                    IsEnabled="{Binding CanMoveDown}" Command="{Binding MoveDownCommand}"
+                                                    AutomationProperties.Name="{l:AppLangResource AgentGuiQueueMoveDownTip}"
+                                                    arc:Tooltip.Tip="{l:AppLangResource AgentGuiQueueMoveDownTip}">
                                             <lucide:LucideIcon Kind="ArrowDown" Size="11.5" />
                                         </arc:Button>
                                     </Grid>

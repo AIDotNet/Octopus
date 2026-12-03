@@ -303,7 +303,21 @@ public sealed class BotScheduleTests
         Assert.True(badTime["isError"]?.GetValue<bool>());
 
         var names = BotScheduleMcpServer.BuildToolSchemas().Select(t => t!["name"]!.GetValue<string>()).ToList();
-        Assert.Equal(["schedule_create", "schedule_list", "schedule_delete"], names);
+        Assert.Equal(
+        [
+            "schedule_create",
+            "schedule_list",
+            "schedule_delete",
+            "work_item_create",
+            "work_item_list",
+            "work_item_update",
+            "work_item_set_status",
+            "work_item_delete",
+            "channel_send_file",
+            "channel_send_message",
+            "channel_list_conversations",
+        ],
+        names);
     }
 
     // ---- Bot home ----
@@ -314,7 +328,9 @@ public sealed class BotScheduleTests
         var bots = AppHost.Get<IBotService>();
         var bot = bots.CreateBot(new NewBotRequest("小李", "claude", "#2f9e63", null, null));
 
-        Assert.Contains("schedule_create", File.ReadAllText(bots.Home.GetAgentsPath(bot)));
+        var agentsMd = File.ReadAllText(bots.Home.GetAgentsPath(bot));
+        Assert.Contains("schedule_create", agentsMd);
+        Assert.Contains("work_item_create", agentsMd);
 
         var settingsPath = bots.Home.GetClaudeSettingsPath(bot);
         File.WriteAllText(settingsPath, """{ "model": "haiku", "permissions": { "deny": ["WebFetch"] } }""");

@@ -229,6 +229,7 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
     public bool CanOperate => IsConnected && !IsBusy && HasSelectedBot;
     public bool CanCreateBot => !IsBusy && (_hostId is not null ? IsConnected : Hosts.Any(h => h.IsConnected));
     public bool SupportsFileSave => _hostId is not null && _runtime.ClientOf(_hostId)?.SupportsConditionalBotFileWrite == true;
+    public bool SupportsWorkItemManage => _hostId is not null && _runtime.ClientOf(_hostId)?.SupportsBotWorkItems == true;
     public bool CanManageChat => CanOperate && HasSelectedChat;
     public bool CanDeleteChat => CanManageChat && SelectedChat?.Message.Kind != "home";
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
@@ -244,6 +245,7 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanOperate));
         OnPropertyChanged(nameof(CanCreateBot));
         OnPropertyChanged(nameof(SupportsFileSave));
+        OnPropertyChanged(nameof(SupportsWorkItemManage));
         OnPropertyChanged(nameof(CanManageChat));
         OnPropertyChanged(nameof(CanDeleteChat));
         OnPropertyChanged(nameof(HasSelectedBot));
@@ -404,6 +406,8 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
     private bool ValidHostRefresh(string hostId, int version) => !_disposed && Hosts.Any(h => h.HostId == hostId)
         && _hostRefreshVersions.GetValueOrDefault(hostId) == version;
 
+    internal event EventHandler<string>? HostSnapshotChanged;
+
     internal void ApplyHostSnapshot(string hostId, IReadOnlyList<BotMessage> messages)
     {
         if (Hosts.FirstOrDefault(h => h.HostId == hostId) is not { } host) return;
@@ -422,6 +426,7 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
         }
         host.ApplyBotFilter();
         RebuildFlatBots();
+        HostSnapshotChanged?.Invoke(this, hostId);
         foreach (var row in host.Bots) LoadAvatar(row);
         if (selectedId is null) return;
         _applying = true;

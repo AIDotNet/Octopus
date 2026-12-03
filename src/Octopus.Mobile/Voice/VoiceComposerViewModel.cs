@@ -69,13 +69,16 @@ public sealed partial class VoiceComposerViewModel : ObservableObject, IDisposab
 
     /// <summary>The overlay is up: from the press until the text has been put in or sent.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HoldText))]
+    [NotifyPropertyChangedFor(nameof(HoldText), nameof(IsListening))]
     public partial bool IsRecording { get; private set; }
 
     /// <summary>The finger is lifted and the engine is settling the last words.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(StatusText), nameof(MetaText), nameof(ReleaseText))]
+    [NotifyPropertyChangedFor(nameof(StatusText), nameof(MetaText), nameof(ReleaseText), nameof(IsListening))]
     public partial bool IsFinishing { get; private set; }
+
+    /// <summary>True while actively capturing audio (not finishing, cancelled, or idle); drives waveform visibility and reset.</summary>
+    public bool IsListening => IsRecording && !IsFinishing;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsCancelZone), nameof(IsSendZone), nameof(ReleaseText))]

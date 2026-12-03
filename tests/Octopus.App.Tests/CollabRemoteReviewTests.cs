@@ -79,6 +79,82 @@ public class CollabRemoteReviewTests
         Assert.Equal(task.ModifiedFiles, read.ModifiedFiles);
     }
 
+    [Fact]
+    public void Ledger_restore_preserves_unfinished_remote_tasks_and_cancels_local_tasks()
+    {
+        var paths = new TestPaths(Directory.CreateTempSubdirectory("octopus-remote-restore-ledger-").FullName);
+        var store = new CollabStateStore(paths);
+
+        var remoteThread = new CollabThreadRecord
+        {
+            ThreadId = "t-remote",
+            Title = "Cloud task",
+            InitiatorItemId = "caller",
+            ParticipantItemIds = ["caller", "cloud-item-1"],
+            Status = CollabThreadStatus.Active,
+        };
+        var remoteTask = new CollabTaskRecord
+        {
+            TaskId = "task-remote",
+            CallerItemId = "caller",
+            TargetItemId = "cloud-item-1",
+            TargetAgentId = "agy",
+            RemoteHostId = "cloud-host-1",
+            Title = "Cloud task",
+            Goal = "Run in cloud.",
+            Isolation = CollabIsolationMode.Worktree,
+            ThreadId = remoteThread.ThreadId,
+            DeliveryId = "dlv-remote-1",
+            Status = CollabTaskStatus.Running,
+            LatestActivity = "Working on cloud",
+        };
+        var localThread = new CollabThreadRecord
+        {
+            ThreadId = "t-local",
+            Title = "Local task",
+            InitiatorItemId = "caller",
+            ParticipantItemIds = ["caller", "local-item-1"],
+            Status = CollabThreadStatus.Active,
+        };
+        var localTask = new CollabTaskRecord
+        {
+            TaskId = "task-local",
+            CallerItemId = "caller",
+            TargetItemId = "local-item-1",
+            TargetAgentId = "codex",
+            Title = "Local task",
+            Goal = "Run locally.",
+            Isolation = CollabIsolationMode.Shared,
+            ThreadId = localThread.ThreadId,
+            DeliveryId = "dlv-local-1",
+            Status = CollabTaskStatus.Running,
+            LatestActivity = "Working locally",
+        };
+
+        using (var ledger = new CollabLedger(store))
+        {
+            ledger.Add(remoteThread);
+            ledger.Add(remoteTask);
+            ledger.Add(localThread);
+            ledger.Add(localTask);
+            ledger.SchedulePersist();
+            ledger.Flush();
+        }
+
+        using var restored = new CollabLedger(store);
+        restored.Restore();
+
+        var restoredRemoteTask = restored.Tasks[remoteTask.TaskId];
+        Assert.Equal(CollabTaskStatus.Running, restoredRemoteTask.Status);
+        Assert.Equal("cloud-host-1", restoredRemoteTask.RemoteHostId);
+        Assert.Equal(CollabThreadStatus.Active, restored.Threads[remoteThread.ThreadId].Status);
+
+        var restoredLocalTask = restored.Tasks[localTask.TaskId];
+        Assert.Equal(CollabTaskStatus.Cancelled, restoredLocalTask.Status);
+        Assert.Null(restoredLocalTask.RemoteHostId);
+        Assert.Equal(CollabThreadStatus.Interrupted, restored.Threads[localThread.ThreadId].Status);
+    }
+
     [AvaloniaFact, FreshApp]
     public async Task Remote_guarantees_are_refused_for_a_local_target()
     {

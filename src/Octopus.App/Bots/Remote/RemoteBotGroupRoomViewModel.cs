@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.App.Bots.Groups;
 using Octopus.App.Common;
 using Octopus.App.Remote;
 using Octopus.Remote.Client;
@@ -132,16 +133,29 @@ public sealed partial class RemoteBotGroupRoomViewModel : ObservableObject, IDis
             do
             {
                 _refreshAgain = false;
-                var page = await client.ReadBotGroupRoomAsync(new BotGroupRoomReadRequestMessage { GroupId = group.Id, ThreadId = threadId }, ct);
+                var floor = _loadedFloor;
+                // Refresh through unfinished turns, or through the last seen entry after a disconnect.
+                var overlap = Entries.FirstOrDefault(e => e.Message.PausedByHopLimit ||
+                    e.Message.Turns.Any(t => t.Status is "queued" or "running")) ?? Entries.LastOrDefault();
+                var page = await client.ReadBotGroupRoomAsync(new BotGroupRoomReadRequestMessage
+                {
+                    GroupId = group.Id,
+                    ThreadId = threadId,
+                    Limit = BotGroupRoomViewModel.HistoryPageSize,
+                }, ct);
                 if (!Current(generation) || !ReferenceEquals(client, _runtime.ClientOf(host))) return;
                 var latest = page;
                 var messages = page.Messages.ToDictionary(m => m.Id, StringComparer.Ordinal);
-                // Refresh all previously loaded pages, including the gap after a long disconnect.
-                // Older active turns can change even when they are outside the newest page.
-                while (_loadedFloor is { } floor && page.HasEarlier && page.Messages.Count > 0 && page.Messages.Min(m => m.Sequence) > floor)
+                while (overlap is not null && page.HasEarlier && page.Messages.Count > 0 && page.Messages.Min(m => m.Sequence) > overlap.Message.Sequence)
                 {
                     var before = page.Messages.Min(m => m.Sequence);
-                    page = await client.ReadBotGroupRoomAsync(new BotGroupRoomReadRequestMessage { GroupId = group.Id, ThreadId = threadId, BeforeSequence = before }, ct);
+                    page = await client.ReadBotGroupRoomAsync(new BotGroupRoomReadRequestMessage
+                    {
+                        GroupId = group.Id,
+                        ThreadId = threadId,
+                        BeforeSequence = before,
+                        Limit = BotGroupRoomViewModel.HistoryPageSize,
+                    }, ct);
                     if (!Current(generation) || !ReferenceEquals(client, _runtime.ClientOf(host))) return;
                     foreach (var message in page.Messages) messages.TryAdd(message.Id, message);
                     if (page.Messages.Count == 0 || page.Messages.Min(m => m.Sequence) >= before) break;
@@ -149,9 +163,20 @@ public sealed partial class RemoteBotGroupRoomViewModel : ObservableObject, IDis
                 if (!Current(generation)) return;
                 var firstLoad = _loadedFloor is null;
                 UpdateGroupDetails(latest.Group);
-                ReplaceEntries(messages.Values.OrderBy(m => m.Sequence), generation);
+                // The boundary page can overlap unopened history. A concurrent upward read may also
+                // have extended the cache while this refresh was waiting for the host.
+                var received = messages.Values.Where(m => floor is null || m.Sequence >= floor).ToList();
+                if (received.Count > 0)
+                {
+                    var firstReceived = received.Min(m => m.Sequence);
+                    received.AddRange(Entries.Select(e => e.Message).Where(m => m.Sequence < firstReceived));
+                }
+                ReplaceEntries(received.OrderBy(m => m.Sequence), generation);
+                if (_loadedFloor is null || messages.Count == 0)
+                    HasEarlier = page.HasEarlier;
+                else if (messages.Values.Min(m => m.Sequence) <= _loadedFloor)
+                    HasEarlier = page.HasEarlier || messages.Values.Any(m => m.Sequence < _loadedFloor);
                 _loadedFloor = Entries.Count == 0 ? null : Entries.Min(e => e.Message.Sequence);
-                HasEarlier = page.HasEarlier;
                 Approvals.Clear();
                 foreach (var approval in latest.Approvals)
                 {
@@ -209,18 +234,24 @@ public sealed partial class RemoteBotGroupRoomViewModel : ObservableObject, IDis
     private Task SelectThreadAsync(string? threadId, int generation) => Current(generation) && _hostId is { } host && Group is { } group
         ? OpenAsync(host, group, threadId) : Task.CompletedTask;
 
-    [RelayCommand]
-    private async Task LoadEarlierAsync()
+    internal async Task LoadBeforeAsync(long beforeSequence, int limit)
     {
-        if (!HasEarlier || IsBusy || _loadedFloor is not { } before || _hostId is not { } host || Group is not { } group) return;
+        if (!HasEarlier || _loadedFloor is not { } before || _hostId is not { } host || Group is not { } group) return;
+        var remaining = limit - Entries.Count(e => e.Message.Sequence < beforeSequence);
+        if (remaining <= 0) return;
         var client = _runtime.ClientOf(host);
         if (client?.SupportsBotGroups != true) return;
         var generation = _generation;
-        _refreshing = IsBusy = true;
         try
         {
-            var page = await client.ReadBotGroupRoomAsync(new BotGroupRoomReadRequestMessage { GroupId = group.Id, ThreadId = ThreadId, BeforeSequence = before }, _lifetime.Token);
-            if (!Current(generation)) return;
+            var page = await client.ReadBotGroupRoomAsync(new BotGroupRoomReadRequestMessage
+            {
+                GroupId = group.Id,
+                ThreadId = ThreadId,
+                BeforeSequence = before,
+                Limit = remaining,
+            }, _lifetime.Token);
+            if (!Current(generation) || !ReferenceEquals(client, _runtime.ClientOf(host)) || _loadedFloor != before) return;
             var entries = Entries.Select(e => e.Message).ToDictionary(e => e.Id, StringComparer.Ordinal);
             foreach (var message in page.Messages) entries.TryAdd(message.Id, message);
             ReplaceEntries(entries.Values.OrderBy(m => m.Sequence), generation);
@@ -231,14 +262,6 @@ public sealed partial class RemoteBotGroupRoomViewModel : ObservableObject, IDis
         catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
         {
             if (Current(generation)) ErrorText = e.Message;
-        }
-        finally
-        {
-            if (Current(generation))
-            {
-                _refreshing = IsBusy = false;
-                if (_refreshAgain) _ = RefreshAsync();
-            }
         }
     }
 

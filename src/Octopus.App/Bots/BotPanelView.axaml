@@ -17,17 +17,9 @@
                         Command="{Binding ToggleCommand}" IsEnabled="{Binding HostOnline}"
                         DataContextChanged="OnGroupRowDataContextChanged" arc:Tooltip.Tip="{Binding SourceName}"
                         AutomationProperties.Name="{Binding Name}">
-                        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="6" Margin="0,0,2,0">
-                            <!-- Expand/collapse chevron -->
-                            <Panel Width="12" VerticalAlignment="Center">
-                                <lucide:LucideIcon Kind="ChevronDown" Size="12" IsVisible="{Binding IsExpanded}"
-                                    Foreground="{arc:ArcDesignTokenResource TextMuted}" />
-                                <lucide:LucideIcon Kind="ChevronRight" Size="12" IsVisible="{Binding !IsExpanded}"
-                                    Foreground="{arc:ArcDesignTokenResource TextMuted}" />
-                            </Panel>
-
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="6" Margin="0,0,2,0">
                             <!-- 2x2 Member avatar cluster (up to 4 members) -->
-                            <Border Name="GroupAvatar" Grid.Column="1" Width="24" Height="24" CornerRadius="6"
+                            <Border Name="GroupAvatar" Grid.Column="0" Width="24" Height="24" CornerRadius="6"
                                 Background="{arc:ArcDesignTokenResource Surface}"
                                 BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                                 BorderThickness="1" Padding="1" ClipToBounds="True" VerticalAlignment="Center">
@@ -69,7 +61,7 @@
                             </Border>
 
                             <!-- Group name + latest preview / member count -->
-                            <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center">
+                            <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
                                 <TextBlock Name="GroupName" Classes="body" FontWeight="SemiBold" Text="{Binding Name}"
                                     TextTrimming="CharacterEllipsis" />
                                 <TextBlock Classes="hint" FontSize="10.5" Text="{Binding PreviewText}"
@@ -77,18 +69,21 @@
                             </StackPanel>
 
                             <!-- Pending approval badge / working spinner / unread dot -->
-                            <Border Grid.Column="3" IsVisible="{Binding ShowPendingBadge}"
+                            <Border Grid.Column="2" IsVisible="{Binding ShowPendingBadge}"
                                 MinWidth="16" Height="16" Padding="4,0" CornerRadius="8" VerticalAlignment="Center"
                                 Background="{arc:ArcDesignTokenResource Warning}">
                                 <TextBlock Text="{Binding PendingBadgeText}" FontSize="10" FontWeight="Bold" Foreground="#1C1405"
                                     HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
-                            <arc:ArcSpinner Grid.Column="4" Width="11" Height="11" VerticalAlignment="Center"
+                            <arc:ArcSpinner Grid.Column="3" Width="11" Height="11" VerticalAlignment="Center"
                                 IsVisible="{Binding ShowWorkingSpinner}"
                                 Foreground="{arc:ArcDesignTokenResource Accent}" />
-                            <Ellipse Grid.Column="5" Width="7" Height="7" VerticalAlignment="Center"
+                            <Ellipse Grid.Column="4" Width="7" Height="7" VerticalAlignment="Center"
                                 IsVisible="{Binding ShowUnreadDot}"
                                 Fill="{arc:ArcDesignTokenResource Accent}" />
+                            <lucide:LucideIcon Grid.Column="5" Classes="disclosure-chevron" Classes.expanded="{Binding IsExpanded}"
+                                Kind="ChevronDown" Size="12" VerticalAlignment="Center"
+                                Foreground="{arc:ArcDesignTokenResource TextMuted}" />
                         </Grid>
                     </Button>
 
@@ -158,17 +153,9 @@
                         Command="{Binding ToggleCommand}" IsEnabled="{Binding HostOnline}"
                         DataContextChanged="OnBotRowDataContextChanged"
                         AutomationProperties.Name="{Binding Name}">
-                        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto" ColumnSpacing="6" Margin="4,0,4,0">
-                            <!-- Expand/collapse chevron -->
-                            <Panel Width="12" VerticalAlignment="Center">
-                                <lucide:LucideIcon Kind="ChevronDown" Size="12" IsVisible="{Binding IsExpanded}"
-                                    Foreground="{arc:ArcDesignTokenResource TextMuted}" />
-                                <lucide:LucideIcon Kind="ChevronRight" Size="12" IsVisible="{Binding !IsExpanded}"
-                                    Foreground="{arc:ArcDesignTokenResource TextMuted}" />
-                            </Panel>
-
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="6" Margin="4,0,4,0">
                             <!-- Bot avatar (image / icon / initial) with its host status at the bottom right. -->
-                            <Grid Grid.Column="1" Width="22" Height="22" VerticalAlignment="Center">
+                            <Grid Grid.Column="0" Width="22" Height="22" VerticalAlignment="Center">
                                 <Border Width="22" Height="22" CornerRadius="6" Background="{Binding AvatarBrush}" ClipToBounds="True">
                                     <Panel>
                                         <Image IsVisible="{Binding HasAvatarImage}" Source="{Binding AvatarImage}"
@@ -184,35 +171,39 @@
                                     Margin="0,0,-1,-1" Background="{arc:ArcDesignTokenResource SurfaceMuted}" Padding="1"
                                     arc:Tooltip.Tip="{Binding HostStatus}" AutomationProperties.Name="{Binding HostStatus}">
                                     <Panel>
-                                        <Ellipse Fill="#22C55E" IsVisible="{Binding HostOnline}" />
-                                        <Ellipse Fill="#9CA3AF" IsVisible="{Binding !HostOnline}" />
+                                        <Ellipse Fill="{arc:ArcDesignTokenResource Danger}" IsVisible="{Binding HasChannelError}" />
+                                        <Ellipse Fill="{arc:ArcDesignTokenResource Success}" IsVisible="{Binding ShowHostOnlineDot}" />
+                                        <Ellipse Fill="{arc:ArcDesignTokenResource TextMuted}" IsVisible="{Binding ShowHostOfflineDot}" />
                                     </Panel>
                                 </Border>
                             </Grid>
 
                             <!-- Bot name + optional Paused badge -->
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                <TextBlock Classes="body" FontWeight="SemiBold" Text="{Binding Name}"
+                            <Grid Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="5" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                <TextBlock Grid.Column="0" Classes="body" FontWeight="SemiBold" Text="{Binding Name}"
                                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                <Border IsVisible="{Binding IsPaused}" Padding="4,0" CornerRadius="4"
+                                <Border Grid.Column="1" IsVisible="{Binding IsPaused}" Padding="4,0" CornerRadius="4"
                                     Background="{arc:ArcDesignTokenResource BorderSubtle}" VerticalAlignment="Center">
                                     <TextBlock Classes="hint" FontSize="10" Text="{l:AppLangResource BotPausedTag}" />
                                 </Border>
-                            </StackPanel>
+                            </Grid>
 
                             <!-- Collapsed attention count or working spinner -->
-                            <Border Grid.Column="3" IsVisible="{Binding ShowCollapsedNeeds}"
+                            <Border Grid.Column="2" IsVisible="{Binding ShowCollapsedNeeds}"
                                 MinWidth="16" Height="16" Padding="4,0" CornerRadius="8" VerticalAlignment="Center"
                                 Background="{arc:ArcDesignTokenResource Warning}">
                                 <TextBlock Text="{Binding NeedsBadgeText}" FontSize="10" FontWeight="Bold" Foreground="#1C1405"
                                     HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
-                            <arc:ArcSpinner Grid.Column="4" Width="11" Height="11" VerticalAlignment="Center"
+                            <arc:ArcSpinner Grid.Column="3" Width="11" Height="11" VerticalAlignment="Center"
                                 IsVisible="{Binding ShowCollapsedWorking}"
                                 Foreground="{arc:ArcDesignTokenResource Accent}" />
-                            <Ellipse Grid.Column="5" Width="7" Height="7" VerticalAlignment="Center"
+                            <Ellipse Grid.Column="4" Width="7" Height="7" VerticalAlignment="Center"
                                 IsVisible="{Binding ShowUnreadDot}"
                                 Fill="{arc:ArcDesignTokenResource Accent}" />
+                            <lucide:LucideIcon Grid.Column="5" Classes="disclosure-chevron" Classes.expanded="{Binding IsExpanded}"
+                                Kind="ChevronDown" Size="12" VerticalAlignment="Center"
+                                Foreground="{arc:ArcDesignTokenResource TextMuted}" />
                         </Grid>
                     </Button>
 
@@ -435,6 +426,16 @@
         <!-- Scheme A: Groups + Bot Tree list -->
         <arc:ScrollArea Grid.Row="3" IsVisible="{Binding HasAnyContent}" OverlayScrollbarMode="Auto" FadeLength="0">
             <StackPanel Name="SidebarContent" Margin="6,2,6,12" Spacing="4">
+                <!-- Channel error alert banner -->
+                <Border IsVisible="{Binding HasAnyChannelError}" Margin="4,0,4,4" Padding="8,6" CornerRadius="7"
+                        Background="{arc:ArcDesignTokenResource DangerSubtle}"
+                        BorderBrush="{arc:ArcDesignTokenResource Danger}" BorderThickness="1">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <lucide:LucideIcon Kind="TriangleAlert" Size="12" Foreground="{arc:ArcDesignTokenResource Danger}" VerticalAlignment="Center" />
+                        <TextBlock Classes="hint" FontSize="11" Foreground="{arc:ArcDesignTokenResource Danger}"
+                                   Text="{l:AppLangResource BotChannelErrorBanner}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
                 <!-- One native group list, across every owner, always precedes all Bot lists. -->
                 <StackPanel IsVisible="{Binding HasSidebarGroups}" Spacing="2" Margin="0,0,0,6">
                     <TextBlock Classes="caption" Margin="6,2,6,2" Text="{l:AppLangResource BotGroupSectionGroups}" />
@@ -450,7 +451,7 @@
                 <!-- Bots section heading when groups also exist -->
                 <TextBlock Classes="caption" Margin="6,2,6,2" IsVisible="{Binding HasSidebarGroups}"
                     Text="{l:AppLangResource BotGroupSectionBots}" />
-                <TextBlock Classes="caption" Margin="6,4,6,2" Text="本机" IsVisible="{Binding ShowLocalHeading}" />
+                <TextBlock Classes="caption" Margin="6,4,6,2" Text="{l:AppLangResource DeviceSectionLocal}" IsVisible="{Binding ShowLocalHeading}" />
 
                 <ItemsControl ItemsSource="{Binding BotSections}">
                     <ItemsControl.ItemsPanel>

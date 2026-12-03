@@ -11,7 +11,7 @@ namespace Octopus.App.Collab.Sessions;
 internal sealed class LocalGuiSessionProvider(CollabSessions sessions, Func<ITabContentRegistry?>? tabs) : ICollabSessionProvider
 {
     public bool Handles(Project project, ProjectItem item) =>
-        !ProjectLocation.IsOnRemoteHost(project) && item.Surface == AgentSurface.Gui;
+        ExecutionTargets.For(project, item).IsLocal && item.Surface == AgentSurface.Gui;
 
     public ICollabSessionBridge? TryAttach(Project project, ProjectItem item) => null; // only a registered tab counts
 

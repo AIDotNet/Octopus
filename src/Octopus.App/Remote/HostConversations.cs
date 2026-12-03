@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
@@ -35,10 +36,15 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
     private static long s_lastId;
     private static long s_lastQueuedId;
 
-    private readonly Dictionary<string, Conversation> _conversations = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Conversation> _conversations = new(StringComparer.Ordinal);
 
-    /// <summary>True when any attached GUI agent conversation currently has an active turn running.</summary>
-    public bool HasActiveAgentTurns => _conversations.Values.Any(static c => c.IsTurnActive);
+    /// <summary>
+    /// True when any hosted GUI agent conversation currently has an active turn running, including sessions whose
+    /// remote clients disconnected (so cloud idle hibernation never stops a host while delegated agents still run).
+    /// </summary>
+    public bool HasActiveAgentTurns =>
+        _conversations.Values.Any(static c => c.IsTurnActive)
+        || tabs.GetOpenAgentGuis().Any(static m => m.IsTurnActive || m.IsBusy);
 
     public IAcpAttachment Attach(Project project, ProjectItem item, Action<AcpUpdateMessage> updated)
     {
@@ -370,7 +376,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
 
     private void Forget(Conversation conversation)
     {
-        if (_conversations.TryGetValue(conversation.ItemId, out var current) && ReferenceEquals(current, conversation)) _conversations.Remove(conversation.ItemId);
+        _conversations.TryRemove(new KeyValuePair<string, Conversation>(conversation.ItemId, conversation));
     }
 
     private static string IdOf(AgentTimelineItem item) =>

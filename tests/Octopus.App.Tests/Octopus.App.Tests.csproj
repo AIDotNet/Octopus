@@ -13,6 +13,7 @@
     </ItemGroup>
     <ItemGroup>
         <ProjectReference Include="../../src/Octopus.App/Octopus.App.csproj" />
+        <ProjectReference Include="../../src/Octopus.Host/Octopus.Host.csproj" />
     </ItemGroup>
     <ItemGroup>
         <None Update="Fixtures/floating-circle.json" CopyToOutputDirectory="PreserveNewest" />

@@ -776,6 +776,7 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
     private readonly ProviderDeepLinkImporter? _importer;
     private readonly ProviderImportDraftBridge? _draftBridge;
     private readonly IWindowAccessor? _windows;
+    private readonly Shell.ISettingsNavigator? _navigator;
     private bool _suppressTeamSelect;
     private string _selectedCategory = CategoryAll;
     private string _selectedAgentFilter = AgentAll;
@@ -788,7 +789,8 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
         IFileOpener? opener = null,
         ProviderDeepLinkImporter? importer = null,
         ProviderImportDraftBridge? draftBridge = null,
-        IWindowAccessor? windows = null)
+        IWindowAccessor? windows = null,
+        Shell.ISettingsNavigator? navigator = null)
     {
         _providers = providers;
         _catalog = catalog;
@@ -798,6 +800,7 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
         _importer = importer;
         _draftBridge = draftBridge;
         _windows = windows;
+        _navigator = navigator;
 
         RebuildPresetCollections();
 
@@ -992,6 +995,18 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
         }
     }
 
+    public string CoWorkTopUpLabel => IsZh() ? "充值" : "Top Up";
+
+    public bool CanOpenWallet => _navigator is not null && IsCoWorkBound;
+
+    partial void OnIsCoWorkBoundChanged(bool value) => OnPropertyChanged(nameof(CanOpenWallet));
+
+    [RelayCommand]
+    private void OpenWallet()
+    {
+        _navigator?.OpenSettings("wallet");
+    }
+
     private void OnCoWorkChanged(object? sender, EventArgs e) => UiContext.PostToUi(UpdateCoWorkUi);
 
     private void UpdateCoWorkUi()
@@ -1025,6 +1040,8 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
 
         ShowCoWorkCard = true;
         CoWorkTitleText = isZh ? "CoWork 模型额度" : "CoWork Model Quota";
+        OnPropertyChanged(nameof(CoWorkTopUpLabel));
+        OnPropertyChanged(nameof(CanOpenWallet));
         if (status is not { Bound: true })
         {
             IsCoWorkBound = false;

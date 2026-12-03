@@ -265,7 +265,8 @@ public sealed class TabContentRegistry(
             services.GetService<IItemOpener>(),
             services.GetService<IPickerService>(),
             isCloudHost: remote.IsCloudHost(hostId),
-            hostId: hostId);
+            hostId: hostId,
+            collab: services.GetService<Collab.ICollabCoordinator>());
         return new RemoteAgentGuiTabView { DataContext = vm };
     }
 
@@ -426,7 +427,8 @@ public sealed class TabContentRegistry(
             services.GetService<ISessionTelemetryService>(),
             services.GetService<PluginMcpServer>(),
             services.GetService<PluginAgentBridge>(),
-            services.GetService<ISessionStatsStore>());
+            services.GetService<ISessionStatsStore>(),
+            services.GetService<Octopus.App.Bots.Channels.BotChannelRuntime>());
     }
 
     public Control GetOrCreateDiff(DiffTabRequest request)
@@ -482,7 +484,7 @@ public sealed class TabContentRegistry(
             var result = new List<AgentGuiTabViewModel>(_controls.Count + _detached.Count);
             foreach (var entry in _controls.Values)
             {
-                if (entry.Control is AgentGuiTabView { DataContext: AgentGuiTabViewModel vm }) result.Add(vm);
+                if (entry.AgentModel is { } vm) result.Add(vm);
             }
             foreach (var detached in _detached.Values)
             {

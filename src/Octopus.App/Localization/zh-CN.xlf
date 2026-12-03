@@ -361,6 +361,13 @@
     <unit id="Rename"><segment><source>Rename</source><target state="translated">重命名</target></segment></unit>
     <unit id="Restart"><segment><source>Restart</source><target state="translated">重新启动</target></segment></unit>
     <unit id="MoveToRightGroup"><segment><source>Move to new group on the right</source><target state="translated">移到右侧新分组</target></segment></unit>
+    <unit id="PinItem"><segment><source>Pin to top</source><target state="translated">置顶</target></segment></unit>
+    <unit id="UnpinItem"><segment><source>Unpin</source><target state="translated">取消置顶</target></segment></unit>
+    <unit id="MoveItemToTop"><segment><source>Move to top</source><target state="translated">移到最上</target></segment></unit>
+    <unit id="MoveItemToBottom"><segment><source>Move to bottom</source><target state="translated">移到最下</target></segment></unit>
+    <unit id="ResetAutoOrder"><segment><source>Reset to auto sort</source><target state="translated">恢复自动排序</target></segment></unit>
+    <unit id="DragToReorder"><segment><source>Drag to reorder</source><target state="translated">拖拽排序</target></segment></unit>
+    <unit id="ItemPinnedTip"><segment><source>Pinned</source><target state="translated">已置顶</target></segment></unit>
     <unit id="CloseItem"><segment><source>Close</source><target state="translated">关闭</target></segment></unit>
     <unit id="CloseRunningTitle"><segment><source>Close this tab?</source><target state="translated">关闭这个标签？</target></segment></unit>
     <unit id="CloseRunningBody"><segment><source>A program is still running in it. Closing the tab ends it.</source><target state="translated">里面还有程序在运行，关闭标签会结束它。</target></segment></unit>
@@ -1177,6 +1184,8 @@
     <unit id="AgentGuiQuickPromptTests"><segment><source>Run tests and investigate failures</source><target state="translated">运行测试并排查失败</target></segment></unit>
     <unit id="AgentGuiOpenDiff"><segment><source>View diff tab</source><target state="translated">在 Diff 标签查看</target></segment></unit>
     <unit id="AgentGuiReusePrompt"><segment><source>Edit and resend</source><target state="translated">编辑重发</target></segment></unit>
+    <unit id="AgentGuiEditingMessage"><segment><source>Editing message — sending replaces it and later turns</source><target state="translated">正在编辑消息 — 发送后将替换原消息及后续回复</target></segment></unit>
+    <unit id="AgentGuiCancelEditMessage"><segment><source>Cancel editing</source><target state="translated">取消编辑</target></segment></unit>
     <unit id="AgentGuiUserTurnExpand"><segment><source>Show more</source><target state="translated">展开</target></segment></unit>
     <unit id="AgentGuiUserTurnCollapse"><segment><source>Show less</source><target state="translated">收起</target></segment></unit>
     <unit id="AgentGuiPastedImageLabel"><segment><source>Image{0}</source><target state="translated">图{0}</target></segment></unit>
@@ -1258,6 +1267,24 @@
     <unit id="AgentGuiComposerFooterStreaming"><segment><source>Streaming…</source><target state="translated">生成中…</target></segment></unit>
     <unit id="AgentGuiComposerFooterShortcutsMac"><segment><source>⌘P Quick Jump · ⌘, Settings</source><target state="translated">⌘P 快速跳转 · ⌘, 设置</target></segment></unit>
     <unit id="AgentGuiComposerFooterShortcutsOther"><segment><source>Ctrl+P Quick Jump · Ctrl+, Settings</source><target state="translated">Ctrl+P 快速跳转 · Ctrl+, 设置</target></segment></unit>
+    <unit id="AgentGuiTelemetryTitle"><segment><source>Session telemetry</source><target state="translated">会话性能遥测</target></segment></unit>
+    <unit id="AgentGuiTelemetryStatusStreaming"><segment><source>Streaming</source><target state="translated">生成中</target></segment></unit>
+    <unit id="AgentGuiTelemetryStatusTurns"><segment><source>{0} turns</source><target state="translated">{0} 轮</target></segment></unit>
+    <unit id="AgentGuiTelemetryStatusTurnSingular"><segment><source>1 turn</source><target state="translated">1 轮</target></segment></unit>
+    <unit id="AgentGuiTelemetrySpeedSection"><segment><source>Speed &amp; Cache</source><target state="translated">速度与缓存</target></segment></unit>
+    <unit id="AgentGuiTelemetryCurrentTps"><segment><source>Current / Last TPS</source><target state="translated">当前 / 上轮速度</target></segment></unit>
+    <unit id="AgentGuiTelemetryAverageTps"><segment><source>Session average TPS</source><target state="translated">会话平均速度</target></segment></unit>
+    <unit id="AgentGuiTelemetryCacheHit"><segment><source>Last turn cache hit</source><target state="translated">本轮缓存命中率</target></segment></unit>
+    <unit id="AgentGuiTelemetrySessionCacheHit"><segment><source>Session avg cache hit</source><target state="translated">会话累计缓存命中率</target></segment></unit>
+    <unit id="AgentGuiTelemetryTokensSection"><segment><source>Tokens (Total / Last)</source><target state="translated">Token 明细（累计 / 上轮）</target></segment></unit>
+    <unit id="AgentGuiTelemetryInput"><segment><source>Input</source><target state="translated">输入</target></segment></unit>
+    <unit id="AgentGuiTelemetryCacheRead"><segment><source>Cache read</source><target state="translated">缓存读取</target></segment></unit>
+    <unit id="AgentGuiTelemetryCacheWrite"><segment><source>Cache write</source><target state="translated">缓存写入</target></segment></unit>
+    <unit id="AgentGuiTelemetryOutput"><segment><source>Output</source><target state="translated">输出</target></segment></unit>
+    <unit id="AgentGuiTelemetryThought"><segment><source>Thought</source><target state="translated">思考</target></segment></unit>
+    <unit id="AgentGuiTelemetryLastDuration"><segment><source>Last turn duration</source><target state="translated">上轮耗时</target></segment></unit>
+    <unit id="AgentGuiTelemetryContextWindow"><segment><source>Context window</source><target state="translated">上下文窗口</target></segment></unit>
+    <unit id="AgentGuiTelemetrySessionCost"><segment><source>Session cost</source><target state="translated">会话费用</target></segment></unit>
     <unit id="AgentGuiPhaseResearch"><segment><source>Research</source><target state="translated">调研</target></segment></unit>
     <unit id="AgentGuiPhasePlan"><segment><source>Planned</source><target state="translated">计划已定</target></segment></unit>
     <unit id="AgentGuiPhasePlanGate"><segment><source>Plan Review</source><target state="translated">待审计划</target></segment></unit>
@@ -1907,6 +1934,26 @@
     <unit id="AccountCloudStageStartingContainer"><segment><source>Starting cloud container…</source><target state="translated">正在启动云容器…</target></segment></unit>
     <unit id="AccountCloudStageWaitingHost"><segment><source>Waiting for Octopus Host to come online…</source><target state="translated">正在等待云主机上线…</target></segment></unit>
     <unit id="AccountCloudStageStoppingContainer"><segment><source>Saving workspace &amp; hibernating…</source><target state="translated">正在保存数据并休眠…</target></segment></unit>
+    <unit id="AccountCloudUpdateBadgeHot"><segment><source>Update available</source><target state="translated">有可用更新</target></segment></unit>
+    <unit id="AccountCloudUpdateBadgeRebuild"><segment><source>Image update</source><target state="translated">有系统镜像更新</target></segment></unit>
+    <unit id="AccountCloudUpdatingBadge"><segment><source>Updating…</source><target state="translated">正在热更新…</target></segment></unit>
+    <unit id="AccountCloudUpdateTitleHot"><segment><source>New Octopus Host available ({0} → {1})</source><target state="translated">发现新版 Octopus Host（{0} → {1}）</target></segment></unit>
+    <unit id="AccountCloudUpdateTitleHotSimple"><segment><source>New Octopus Host available ({0})</source><target state="translated">发现新版 Octopus Host（{0}）</target></segment></unit>
+    <unit id="AccountCloudUpdateDescHot"><segment><source>Isolated hot update restarts only Octopus Host without rebooting the cloud server. Installed packages, tmux, background services and device identity stay intact.</source><target state="translated">支持隔离热更新：仅重启 Octopus Host 服务，不重启云服务器容器，已安装软件、tmux、后台服务与设备标识均保留。</target></segment></unit>
+    <unit id="AccountCloudUpdateBusyWarn"><segment><source>An agent task is currently running; consider updating when idle.</source><target state="translated">当前有运行中的 Agent 任务，建议等任务完成后再更新。</target></segment></unit>
+    <unit id="AccountCloudUpdateStartFirstHint"><segment><source>Start the cloud computer first to apply an isolated hot update.</source><target state="translated">请先启动云主机，再执行隔离热更新。</target></segment></unit>
+    <unit id="AccountCloudUpdateTitleRebuild"><segment><source>System image update available ({0} → {1})</source><target state="translated">发现系统镜像更新（{0} → {1}）</target></segment></unit>
+    <unit id="AccountCloudUpdateTitleRebuildSimple"><segment><source>New system image available</source><target state="translated">发现新版系统镜像</target></segment></unit>
+    <unit id="AccountCloudUpdateDescLegacy"><segment><source>This container runs on a legacy image. Upgrading once enables future zero-restart hot updates (/home/octo is preserved).</source><target state="translated">当前运行在旧版容器镜像上，一次性升级系统镜像后将启用后续零重启热更新（/home/octo 数据保留）。</target></segment></unit>
+    <unit id="AccountCloudUpdateDescBaseImage"><segment><source>A newer base system image is available. Upgrading rebuilds the container OS layer while preserving /home/octo.</source><target state="translated">底层基础系统镜像已更新，升级将重建容器系统层（/home/octo 数据保留）。</target></segment></unit>
+    <unit id="AccountCloudUpdateNowHot"><segment><source>Hot update</source><target state="translated">立即热更新</target></segment></unit>
+    <unit id="AccountCloudUpdateNowRebuild"><segment><source>Upgrade image</source><target state="translated">升级系统镜像</target></segment></unit>
+    <unit id="AccountCloudConfirmUpdateHot"><segment><source>Only Octopus Host will hot-reload (2–5s reconnect). The cloud server container will not restart and background services stay up. Continue?</source><target state="translated">将仅热更新 Octopus Host 服务（约 2~5 秒瞬断重连），不会重启云服务器容器，已安装软件与后台服务不受影响。确认继续？</target></segment></unit>
+    <unit id="AccountCloudConfirmUpdateRebuild"><segment><source>Upgrading rebuilds the container OS layer from the latest image while preserving /home/octo. Continue?</source><target state="translated">升级系统镜像将用最新镜像重建容器系统层，/home/octo 数据完整保留，升级后将支持后续隔离热更新。确认继续？</target></segment></unit>
+    <unit id="AccountCloudUpdateProgressDownloading"><segment><source>Downloading and verifying Octopus Host ({0})…</source><target state="translated">正在下载并校验新版 Octopus Host（{0}）…</target></segment></unit>
+    <unit id="AccountCloudUpdateProgressRestarting"><segment><source>Hot-reloading Octopus Host ({0}) without restarting container…</source><target state="translated">正在切换并热重启 Octopus Host（{0}），容器不重启…</target></segment></unit>
+    <unit id="AccountCloudUpdateProgressGeneric"><segment><source>Starting isolated hot update ({0})…</source><target state="translated">正在下发隔离热更新（{0}）…</target></segment></unit>
+    <unit id="AccountCloudUpdateFailed"><segment><source>Last hot update failed: {0}</source><target state="translated">上次热更新失败：{0}</target></segment></unit>
     <unit id="DeviceCloudHibernated"><segment><source>Hibernated · Click to wake</source><target state="translated">已休眠 · 点击唤醒</target></segment></unit>
     <unit id="DeviceCloudStarting"><segment><source>Waking cloud computer…</source><target state="translated">正在唤醒云主机…</target></segment></unit>
     <unit id="DeviceCloudProvisioning"><segment><source>Provisioning cloud computer…</source><target state="translated">正在开通云主机…</target></segment></unit>
@@ -2060,5 +2107,143 @@
     <unit id="RelocateWorktreeWarningTitle"><segment><source>Some branch workspaces need attention</source><target state="translated">部分分支工作区需要处理</target></segment></unit>
     <unit id="RelocateWorktreeWarningBody"><segment><source>The project was relocated, but one or more linked git worktrees could not be repaired or are missing on disk:{0}</source><target state="translated">项目已重新定位，但以下分支工作区未能自动修复或在磁盘上已不存在：{0}</target></segment></unit>
     <unit id="RelocateWorktreeWarningClose"><segment><source>OK</source><target state="translated">知道了</target></segment></unit>
+    <unit id="CommonDismiss"><segment><source>Dismiss</source><target state="translated">关闭</target></segment></unit>
+    <unit id="CommonScrollToBottom"><segment><source>Scroll to bottom</source><target state="translated">滚动到底部</target></segment></unit>
+    <unit id="CommonTogglePin"><segment><source>Pin or unpin</source><target state="translated">置顶 / 取消置顶</target></segment></unit>
+    <unit id="CommonConfirm"><segment><source>Confirm</source><target state="translated">确认</target></segment></unit>
+    <unit id="AgentTimelineSearchToggle"><segment><source>Find in conversation</source><target state="translated">在对话中查找</target></segment></unit>
+    <unit id="WorktreeOpenDiff"><segment><source>Open diff</source><target state="translated">打开差异</target></segment></unit>
+    <unit id="GitConflictOursShort"><segment><source>Ours</source><target state="translated">我方</target></segment></unit>
+    <unit id="GitConflictTheirsShort"><segment><source>Theirs</source><target state="translated">对方</target></segment></unit>
+    <unit id="GitConflictOursPrefix"><segment><source>Ours: </source><target state="translated">我方：</target></segment></unit>
+    <unit id="GitConflictTheirsPrefix"><segment><source>  |  Theirs: </source><target state="translated">  |  对方：</target></segment></unit>
+    <unit id="McpArgumentsJsonLabel"><segment><source>Arguments (JSON)</source><target state="translated">参数 (JSON)</target></segment></unit>
+    <unit id="McpDebugRequest"><segment><source>Request</source><target state="translated">请求</target></segment></unit>
+    <unit id="McpDebugResponse"><segment><source>Response</source><target state="translated">响应</target></segment></unit>
+    <unit id="ProvidersSyncModels"><segment><source>Sync Models</source><target state="translated">同步模型</target></segment></unit>
+    <unit id="ProvidersTeamLabel"><segment><source>Team:</source><target state="translated">团队：</target></segment></unit>
+    <unit id="ProvidersTunnelTag"><segment><source>Tunnel</source><target state="translated">隧道</target></segment></unit>
+    <unit id="ProvidersAnthropicAuthVariable"><segment><source>Anthropic Auth Variable</source><target state="translated">Anthropic 认证环境变量</target></segment></unit>
+    <unit id="BudgetUnlimitedPlaceholder"><segment><source>Unlimited</source><target state="translated">不限</target></segment></unit>
+    <unit id="SettingsBackupGroupHeader"><segment><source>Backup &amp; Restore</source><target state="translated">备份与恢复</target></segment></unit>
+    <unit id="SettingsBackupRowHeader"><segment><source>Configuration backup</source><target state="translated">配置备份</target></segment></unit>
+    <unit id="SettingsBackupRowTip"><segment><source>Exports projects, agents, providers, bots, sandboxes, plugins, and preferences without API keys, tokens, private keys, or session histories.</source><target state="translated">导出项目、智能体、提供商、Bot、沙盒、插件和偏好设置，不包含 API Key、Token、私钥或会话历史。</target></segment></unit>
+    <unit id="SettingsBackupExport"><segment><source>Export Backup</source><target state="translated">导出备份</target></segment></unit>
+    <unit id="SettingsBackupImport"><segment><source>Import Backup</source><target state="translated">导入备份</target></segment></unit>
+    <unit id="SettingsBackupPreviewTitle"><segment><source>Backup Preview</source><target state="translated">备份预览</target></segment></unit>
+    <unit id="SettingsBackupSha256Verified"><segment><source>SHA-256 Verified</source><target state="translated">SHA-256 已校验</target></segment></unit>
+    <unit id="SettingsBackupLocalPathsTitle"><segment><source>Machine-local paths detected</source><target state="translated">检测到本机路径</target></segment></unit>
+    <unit id="SettingsBackupDeviceIdsTitle"><segment><source>Remote / SSH device IDs</source><target state="translated">远程 / SSH 设备 ID</target></segment></unit>
+    <unit id="SettingsBackupReauthTitle"><segment><source>Re-authorization required after restore</source><target state="translated">恢复后需要重新授权</target></segment></unit>
+    <unit id="SettingsBackupRestoreMode"><segment><source>Restore mode</source><target state="translated">恢复模式</target></segment></unit>
+    <unit id="SettingsBackupRestoreConfirm"><segment><source>Restore Configuration</source><target state="translated">恢复配置</target></segment></unit>
+    <unit id="SettingsBackupOverwriteWarning"><segment><source>Overwrite mode replaces your current projects, providers, accounts, bots, sandboxes, plugins, custom agents, and settings with the backup contents.</source><target state="translated">覆盖模式会用备份内容替换你当前的项目、提供商、账号、Bot、沙盒、插件、自定义智能体和设置。</target></segment></unit>
+    <unit id="SettingsBackupChecklistTitle"><segment><source>Post-Restore Re-Authorization Checklist</source><target state="translated">恢复后重新授权清单</target></segment></unit>
+    <unit id="AgentGuiCopy"><segment><source>Copy</source><target state="translated">复制</target></segment></unit>
+    <unit id="AgentGuiCopyAsMarkdown"><segment><source>Copy as Markdown</source><target state="translated">复制为 Markdown</target></segment></unit>
+    <unit id="AgentGuiSelectAll"><segment><source>Select all</source><target state="translated">全选</target></segment></unit>
+    <unit id="SettingsTypographyGroup"><segment><source>Font &amp; size</source><target state="translated">字体与字号</target></segment></unit>
+    <unit id="SettingsUiFont"><segment><source>Interface font</source><target state="translated">界面字体</target></segment></unit>
+    <unit id="SettingsUiFontHint"><segment><source>Use the active theme's built-in font or replace it with a locally installed font. Terminal and code editor fonts stay independent.</source><target state="translated">可使用当前主题自带字体，或替换为本机已安装的字体。终端与代码编辑器字体保持独立不受影响。</target></segment></unit>
+    <unit id="SettingsUiFontThemeDefault"><segment><source>Follow theme default</source><target state="translated">跟随主题默认</target></segment></unit>
+    <unit id="SettingsUiFontSearchPlaceholder"><segment><source>Search installed fonts…</source><target state="translated">搜索已安装字体…</target></segment></unit>
+    <unit id="SettingsUiFontUnavailable"><segment><source>Not installed</source><target state="translated">未安装</target></segment></unit>
+    <unit id="SettingsUiFontSize"><segment><source>Interface font size</source><target state="translated">界面字号</target></segment></unit>
+    <unit id="SettingsUiFontSizeHint"><segment><source>Adjust the base interface font size (8–24). Reset to follow the active layout style and theme default.</source><target state="translated">在 8–24 范围内调节界面基础字号，可随时恢复跟随当前界面风格与主题默认。</target></segment></unit>
+    <unit id="SettingsTypographyReset"><segment><source>Reset</source><target state="translated">恢复默认</target></segment></unit>
+    <unit id="BotWorkItemNewButton"><segment><source>New item</source><target state="translated">新建待办</target></segment></unit>
+    <unit id="BotWorkItemEdit"><segment><source>Edit</source><target state="translated">编辑</target></segment></unit>
+    <unit id="BotWorkItemDelete"><segment><source>Delete</source><target state="translated">删除</target></segment></unit>
+    <unit id="BotWorkItemOpenChat"><segment><source>Open chat</source><target state="translated">打开会话</target></segment></unit>
+    <unit id="BotWorkItemStatusMenu"><segment><source>Change status</source><target state="translated">切换状态</target></segment></unit>
+    <unit id="BotWorkItemStatusPlanned"><segment><source>Planned</source><target state="translated">计划中</target></segment></unit>
+    <unit id="BotWorkItemStatusWorking"><segment><source>Working</source><target state="translated">进行中</target></segment></unit>
+    <unit id="BotWorkItemStatusNeedsYou"><segment><source>Needs you</source><target state="translated">待你处理</target></segment></unit>
+    <unit id="BotWorkItemStatusDone"><segment><source>Done</source><target state="translated">已完成</target></segment></unit>
+    <unit id="BotWorkItemStatusCanceled"><segment><source>Canceled</source><target state="translated">已取消</target></segment></unit>
+    <unit id="BotWorkItemDialogCreateTitle"><segment><source>New work item</source><target state="translated">新建待办事项</target></segment></unit>
+    <unit id="BotWorkItemDialogCreateDescription"><segment><source>Track a task, ongoing work, or a decision item for this Bot.</source><target state="translated">为该 Bot 记录一项待办任务、进行中的工作或待确认事项。</target></segment></unit>
+    <unit id="BotWorkItemDialogEditTitle"><segment><source>Edit work item</source><target state="translated">编辑待办事项</target></segment></unit>
+    <unit id="BotWorkItemDialogEditDescription"><segment><source>Update the title, status, details, or quick-choice options.</source><target state="translated">更新待办事项的标题、状态、详细说明或快捷选项。</target></segment></unit>
+    <unit id="BotWorkItemDialogTitleLabel"><segment><source>Title</source><target state="translated">标题</target></segment></unit>
+    <unit id="BotWorkItemDialogTitlePlaceholder"><segment><source>e.g. Review release checklist</source><target state="translated">例如：核对发版检查清单</target></segment></unit>
+    <unit id="BotWorkItemDialogStatusLabel"><segment><source>Status</source><target state="translated">状态</target></segment></unit>
+    <unit id="BotWorkItemDialogQuestionLabel"><segment><source>Details / Question (optional)</source><target state="translated">说明 / 问题（可选）</target></segment></unit>
+    <unit id="BotWorkItemDialogQuestionPlaceholder"><segment><source>Add background context or a question for quick review</source><target state="translated">补充任务背景、说明或需要确认的问题</target></segment></unit>
+    <unit id="BotWorkItemDialogOptionsLabel"><segment><source>Quick options (optional)</source><target state="translated">快捷选项（可选）</target></segment></unit>
+    <unit id="BotWorkItemDialogOptionsPlaceholder"><segment><source>One option per line or comma-separated, e.g. Merge, Hold</source><target state="translated">每行一个或用逗号分隔，例如：合并, 暂缓</target></segment></unit>
+    <unit id="BotWorkItemDialogOptionsHint"><segment><source>Shown as action buttons when status is Needs you.</source><target state="translated">当状态为「待你处理」时显示为快捷操作按钮。</target></segment></unit>
+    <unit id="BotWorkItemDialogCreate"><segment><source>Create</source><target state="translated">创建</target></segment></unit>
+    <unit id="BotWorkItemDeleteConfirmTitle"><segment><source>Delete work item #{0}?</source><target state="translated">删除待办 #{0}？</target></segment></unit>
+    <unit id="BotWorkItemDeleteConfirmBody"><segment><source>"{0}" will be permanently removed from this Bot.</source><target state="translated">「{0}」将从此 Bot 中永久删除。</target></segment></unit>
+    <unit id="BotRightTabChannels"><segment><source>Channels</source><target state="translated">频道</target></segment></unit>
+    <unit id="BotChannelsEmptyTitle"><segment><source>Connect messaging channels</source><target state="translated">接入消息频道</target></segment></unit>
+    <unit id="BotChannelsEmptyDescription"><segment><source>Reach this Bot from Telegram, Feishu, and other messaging apps.</source><target state="translated">在 Telegram、飞书等聊天应用里直接和这个 Bot 对话。</target></segment></unit>
+    <unit id="BotChannelsAddButton"><segment><source>Add channel</source><target state="translated">添加频道</target></segment></unit>
+    <unit id="BotChannelsBrowseMarketplace"><segment><source>More channels in Marketplace</source><target state="translated">前往插件市场查看更多频道</target></segment></unit>
+    <unit id="BotChannelsWhoAnyoneReadOnlyHint"><segment><source>When set to Anyone, turns initiated from channels are forced to read-only mode.</source><target state="translated">选「所有人」时，由频道发起的回合会强制以只读模式运行。</target></segment></unit>
+    <unit id="BotChannelStateOnline"><segment><source>Online</source><target state="translated">在线</target></segment></unit>
+    <unit id="BotChannelStateConnecting"><segment><source>Connecting</source><target state="translated">连接中</target></segment></unit>
+    <unit id="BotChannelStateNeedsLogin"><segment><source>Needs sign-in</source><target state="translated">需要重新登录</target></segment></unit>
+    <unit id="BotChannelStateConflict"><segment><source>Conflict</source><target state="translated">冲突</target></segment></unit>
+    <unit id="BotChannelStateError"><segment><source>Error</source><target state="translated">出错</target></segment></unit>
+    <unit id="BotChannelStatePaused"><segment><source>Paused</source><target state="translated">已暂停</target></segment></unit>
+    <unit id="BotChannelStateDeviceOffline"><segment><source>Device offline</source><target state="translated">设备离线</target></segment></unit>
+    <unit id="BotChannelCardMeta"><segment><source>Running on {0} · {1} today · {2} chats</source><target state="translated">运行于 {0} · 今天 {1} 条 · {2} 个对话</target></segment></unit>
+    <unit id="BotChannelPendingPairingBanner"><segment><source>{0} pairing request(s) awaiting approval</source><target state="translated">有 {0} 条配对请求等待批准</target></segment></unit>
+    <unit id="BotChannelNeedsReloginBanner"><segment><source>Sign-in expired or connection conflicted. Reconnect to resume.</source><target state="translated">登录已失效或连接冲突，请重新登录以恢复。</target></segment></unit>
+    <unit id="BotChannelDetailBack"><segment><source>Channels</source><target state="translated">返回频道</target></segment></unit>
+    <unit id="BotChannelDetailRunningOn"><segment><source>Running device</source><target state="translated">运行设备</target></segment></unit>
+    <unit id="BotChannelDetailAccessSection"><segment><source>Access &amp; pairing</source><target state="translated">访问与配对</target></segment></unit>
+    <unit id="BotChannelDetailOwners"><segment><source>Owners</source><target state="translated">主人</target></segment></unit>
+    <unit id="BotChannelDetailAllowed"><segment><source>Approved users</source><target state="translated">白名单</target></segment></unit>
+    <unit id="BotChannelDetailPendingRequests"><segment><source>Pending pairing requests</source><target state="translated">待处理请求</target></segment></unit>
+    <unit id="BotChannelDetailGroupPolicy"><segment><source>Group policy</source><target state="translated">群策略</target></segment></unit>
+    <unit id="BotChannelDetailGroupPolicyMention"><segment><source>Only when @mentioned</source><target state="translated">仅被 @ 时回复</target></segment></unit>
+    <unit id="BotChannelDetailGroupPolicyAll"><segment><source>Reply to all messages</source><target state="translated">回复全部消息</target></segment></unit>
+    <unit id="BotChannelDetailGroupPolicyOff"><segment><source>Disabled in groups</source><target state="translated">群聊不响应</target></segment></unit>
+    <unit id="BotChannelDetailConversationsSection"><segment><source>Conversations</source><target state="translated">会话</target></segment></unit>
+    <unit id="BotChannelDetailDeliverySection"><segment><source>Reply &amp; streaming</source><target state="translated">回复方式</target></segment></unit>
+    <unit id="BotChannelDetailStreamMode"><segment><source>DM streaming</source><target state="translated">私聊流式</target></segment></unit>
+    <unit id="BotChannelDetailGroupStreamMode"><segment><source>Group streaming</source><target state="translated">群聊流式</target></segment></unit>
+    <unit id="BotChannelDetailProgressMode"><segment><source>Progress updates</source><target state="translated">进度提示</target></segment></unit>
+    <unit id="BotChannelDetailLongReplyAsFile"><segment><source>Send long replies as .md file</source><target state="translated">超长回复以 .md 文件发送</target></segment></unit>
+    <unit id="BotChannelDetailSyncDesktopReplies"><segment><source>Sync desktop replies to channel</source><target state="translated">同步桌面端回复到频道</target></segment></unit>
+    <unit id="BotChannelDetailPermissionsSection"><segment><source>Permissions &amp; quota</source><target state="translated">权限与额度</target></segment></unit>
+    <unit id="BotChannelDetailDailyLimit"><segment><source>Daily turn limit</source><target state="translated">每日回合上限</target></segment></unit>
+    <unit id="BotChannelDetailCapabilitiesSection"><segment><source>Platform capabilities</source><target state="translated">平台能力</target></segment></unit>
+    <unit id="BotChannelDetailActivityLogSection"><segment><source>Activity log</source><target state="translated">活动日志</target></segment></unit>
+    <unit id="BotChannelDetailErrorsOnly"><segment><source>Errors only</source><target state="translated">仅看错误</target></segment></unit>
+    <unit id="BotChannelDetailCopyDiagnostics"><segment><source>Copy diagnostics</source><target state="translated">复制诊断信息</target></segment></unit>
+    <unit id="BotChannelDetailProvidedBy"><segment><source>Provided by plugin {0}</source><target state="translated">由插件 {0} 提供</target></segment></unit>
+    <unit id="BotChannelDetailLowActivityHint"><segment><source>Unusually low activity — another device or client may be receiving events for this app.</source><target state="translated">活动数异常偏低，可能有别处在接收同一应用的事件。</target></segment></unit>
+    <unit id="BotChannelApprove"><segment><source>Approve</source><target state="translated">批准</target></segment></unit>
+    <unit id="BotChannelReject"><segment><source>Reject</source><target state="translated">拒绝</target></segment></unit>
+    <unit id="BotChannelReconnect"><segment><source>Reconnect</source><target state="translated">重新连接</target></segment></unit>
+    <unit id="BotChannelRemove"><segment><source>Remove channel</source><target state="translated">移除频道</target></segment></unit>
+    <unit id="BotChannelWizardTitle"><segment><source>Connect messaging channel</source><target state="translated">接入消息频道</target></segment></unit>
+    <unit id="BotChannelWizardStepPlatform"><segment><source>1. Choose platform</source><target state="translated">1. 选择平台</target></segment></unit>
+    <unit id="BotChannelWizardStepConnect"><segment><source>2. Connect</source><target state="translated">2. 连接账号</target></segment></unit>
+    <unit id="BotChannelWizardStepDelivery"><segment><source>3. Access &amp; replies</source><target state="translated">3. 谁能用与回复方式</target></segment></unit>
+    <unit id="BotChannelWizardStepPairing"><segment><source>4. Pair your account</source><target state="translated">4. 完成配对</target></segment></unit>
+    <unit id="BotChannelWizardVerify"><segment><source>Verify connection</source><target state="translated">验证连接</target></segment></unit>
+    <unit id="BotChannelWizardVerifying"><segment><source>Verifying...</source><target state="translated">验证中...</target></segment></unit>
+    <unit id="BotChannelWizardNext"><segment><source>Next</source><target state="translated">下一步</target></segment></unit>
+    <unit id="BotChannelWizardBack"><segment><source>Back</source><target state="translated">上一步</target></segment></unit>
+    <unit id="BotChannelWizardFinish"><segment><source>Connect channel</source><target state="translated">完成接入</target></segment></unit>
+    <unit id="BotChannelWizardQrWaiting"><segment><source>Waiting for scan...</source><target state="translated">等待扫码...</target></segment></unit>
+    <unit id="BotChannelWizardQrScanned"><segment><source>Scanned — confirm on your phone</source><target state="translated">已扫码，请在手机上确认</target></segment></unit>
+    <unit id="BotChannelWizardQrConnected"><segment><source>Connected!</source><target state="translated">已连接</target></segment></unit>
+    <unit id="BotChannelWizardRecommended"><segment><source>Recommended</source><target state="translated">推荐</target></segment></unit>
+    <unit id="BotChannelWizardPairingCodeHint"><segment><source>Send this pairing code to your Bot (valid for 1 hour) or scan the QR code:</source><target state="translated">在聊天中向 Bot 发送配对码（1 小时有效），或直接扫码：</target></segment></unit>
+    <unit id="BotChannelWizardPairingSuccess"><segment><source>Paired successfully! You can now chat with your Bot.</source><target state="translated">配对成功！现在可以直接和 Bot 对话了。</target></segment></unit>
+    <unit id="BotChannelGuestBadge"><segment><source>Guest</source><target state="translated">访客</target></segment></unit>
+    <unit id="BotChannelChatBanner"><segment><source>This chat is linked to {0}. Messages you type here won't be sent to the channel.</source><target state="translated">这个会话连着 {0}。你在这里说的话不会发到群里。</target></segment></unit>
+    <unit id="BotChannelChatSyncToggle"><segment><source>Sync replies</source><target state="translated">同步到频道</target></segment></unit>
+    <unit id="BotChannelReceiptDelivered"><segment><source>Delivered to {0}</source><target state="translated">已送达 {0}</target></segment></unit>
+    <unit id="BotChannelReceiptSubmitted"><segment><source>Submitted to {0}</source><target state="translated">已提交至 {0}</target></segment></unit>
+    <unit id="BotChannelReceiptFailedRetry"><segment><source>Failed to send to {0} · Retry</source><target state="translated">发送到 {0} 失败 · 重试</target></segment></unit>
+    <unit id="BotChannelApprovalForwarded"><segment><source>Also sent to {0}</source><target state="translated">也已发到 {0}</target></segment></unit>
+    <unit id="BotChannelErrorBanner"><segment><source>One or more Bot channels need attention.</source><target state="translated">有 Bot 频道出现异常，请及时处理。</target></segment></unit>
   </file>
 </xliff>

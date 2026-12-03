@@ -19,10 +19,12 @@ public sealed record DiffLineRow(RemoteDiffLineKind Kind, string Number, string 
 }
 
 /// <summary>The diff of one uncommitted change (design/ui/移动端功能扩展方案.html, ⑤ "改动审阅", the diff card).</summary>
-public sealed partial class DiffViewModel : ObservableObject
+public sealed partial class DiffViewModel : ObservableObject, IDisposable
 {
     private readonly IRemoteWorkspace _workspace;
     private readonly INavigator _navigator;
+    private readonly CancellationTokenSource _lifetime = new();
+    private bool _loadFailed;
 
     public DiffViewModel(RemoteProject project, string? workspacePath, RemoteChange change, IRemoteWorkspace workspace, INavigator navigator)
     {
@@ -50,21 +52,36 @@ public sealed partial class DiffViewModel : ObservableObject
     [ObservableProperty] public partial double NumberWidth { get; private set; }
     [ObservableProperty] public partial bool IsWrapped { get; set; }
 
+    /// <summary>True when this diff represents a renamed file (rendered with an arrow icon beside the old path).</summary>
+    public bool IsRename => Change.OriginalPath is { Length: > 0 };
     /// <summary>Under the title: the folder (the old path for a rename) and the counts once read.</summary>
-    public string Subtitle => Change.OriginalPath is { Length: > 0 } original ? original + " →" : Change.Folder.Length > 0 ? Change.Folder : Project.Name;
+    public string Subtitle => Change.OriginalPath is { Length: > 0 } original ? original : Change.Folder.Length > 0 ? Change.Folder : Project.Name;
     public bool HasMessage => Message is not null;
+    public bool ShowRetryButton => HasMessage && _loadFailed && !IsLoading;
     public bool IsCapped => CappedText is not null;
     public bool HasAdded => AddedText is not null;
     public bool HasRemoved => RemovedText is not null;
     public TextWrapping Wrapping => IsWrapped ? TextWrapping.Wrap : TextWrapping.NoWrap;
     public ScrollBarVisibility HorizontalScroll => IsWrapped ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
 
+    [RelayCommand]
+    private async Task RetryAsync()
+    {
+        if (IsLoading || _lifetime.IsCancellationRequested) return;
+        _loadFailed = false;
+        Message = null;
+        await LoadAsync();
+    }
+
     public async Task LoadAsync()
     {
+        _loadFailed = false;
         IsLoading = true;
+        OnPropertyChanged(nameof(ShowRetryButton));
         try
         {
-            var diff = await _workspace.GetDiffAsync(Project, WorkspacePath, Change);
+            var diff = await _workspace.GetDiffAsync(Project, WorkspacePath, Change, _lifetime.Token);
+            if (_lifetime.IsCancellationRequested) return;
             Message = diff.Kind switch
             {
                 RemoteDiffKind.Binary => MobileLangResources.Get(MobileLangResourceKind.DiffBinary),
@@ -84,14 +101,35 @@ public sealed partial class DiffViewModel : ObservableObject
                 ? string.Format(MobileLangResources.Get(MobileLangResourceKind.LinesCapped), shown.Count, total)
                 : null;
         }
+        catch (OperationCanceledException)
+        {
+        }
         catch (IOException e)
         {
-            Message = e.Message;
+            if (!_lifetime.IsCancellationRequested)
+            {
+                _loadFailed = true;
+                Message = e.Message;
+            }
         }
         finally
         {
-            IsLoading = false;
+            if (!_lifetime.IsCancellationRequested)
+            {
+                IsLoading = false;
+                OnPropertyChanged(nameof(ShowRetryButton));
+            }
         }
+    }
+
+    private bool _disposed;
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
     }
 
     [RelayCommand]
@@ -111,7 +149,11 @@ public sealed partial class DiffViewModel : ObservableObject
 
     private static string Number(int? number) => number?.ToString(CultureInfo.InvariantCulture) ?? "";
 
-    partial void OnMessageChanged(string? value) => OnPropertyChanged(nameof(HasMessage));
+    partial void OnMessageChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasMessage));
+        OnPropertyChanged(nameof(ShowRetryButton));
+    }
     partial void OnCappedTextChanged(string? value) => OnPropertyChanged(nameof(IsCapped));
     partial void OnAddedTextChanged(string? value) => OnPropertyChanged(nameof(HasAdded));
     partial void OnRemovedTextChanged(string? value) => OnPropertyChanged(nameof(HasRemoved));

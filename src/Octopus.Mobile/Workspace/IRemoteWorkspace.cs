@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Octopus.Remote.Relay;
 using Octopus.Terminal;
 
 namespace Octopus.Mobile.Workspace;
@@ -188,6 +189,43 @@ public partial interface IRemoteWorkspace
     /// </summary>
     Task<MobileCloudProviderOption?> GetCloudCoWorkProviderAsync(RemoteHost host, string agentId, CancellationToken cancellationToken = default) =>
         Task.FromResult<MobileCloudProviderOption?>(null);
+
+    /// <summary>Raised when the signed-in account's CoWork wallet status or balance changes.</summary>
+    event Action? WalletChanged { add { } remove { } }
+
+    /// <summary>Last fetched CoWork wallet/binding status for instant UI display, if any.</summary>
+    CoWorkIntegrationStatus? CachedCoWorkStatus => null;
+
+    /// <summary>Fetches live CoWork binding and wallet balance status for the signed-in device.</summary>
+    Task<CoWorkIntegrationStatus?> GetCoWorkStatusAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<CoWorkIntegrationStatus?>(null);
+
+    /// <summary>Lists selectable CoWork billing Teams for the bound account.</summary>
+    Task<CoWorkTeamsInfo?> GetCoWorkTeamsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<CoWorkTeamsInfo?>(null);
+
+    /// <summary>Switches the active CoWork billing Team for the bound account.</summary>
+    Task<(bool Succeeded, string? SelectedTeamId, string? SelectedTeamName, string? Error)> SelectCoWorkTeamAsync(
+        string teamId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<(bool, string?, string?, string?)>((false, null, null, "cowork_unavailable"));
+
+    /// <summary>Fetches CoWork wallet recharge tiers, currencies, and permission status.</summary>
+    Task<CoWorkRechargeOptionsResult> GetCoWorkRechargeOptionsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(new CoWorkRechargeOptionsResult(false, null, "cowork_unavailable"));
+
+    /// <summary>Creates a Stripe Checkout session to top up the active CoWork billing Team wallet.</summary>
+    Task<CoWorkRechargeCheckoutResult> CreateCoWorkRechargeCheckoutAsync(
+        decimal amount,
+        string? currency = null,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new CoWorkRechargeCheckoutResult(false, null, "cowork_unavailable"));
+
+    /// <summary>Polls the payment/settlement status of a CoWork recharge order.</summary>
+    Task<CoWorkRechargeOrderResult> GetCoWorkRechargeOrderAsync(
+        string orderNo,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new CoWorkRechargeOrderResult(false, null, "cowork_unavailable"));
 }
 
 public enum PairingOutcome
@@ -240,6 +278,8 @@ public enum SignInOutcome
     Denied,
     /// <summary>Nobody confirmed in time.</summary>
     Expired,
+    /// <summary>The account has reached its maximum device count.</summary>
+    DeviceLimit,
     Cancelled,
     /// <summary>The service could not be reached any more, or refused this phone.</summary>
     Failed,
@@ -278,6 +318,27 @@ public interface IAccountSession
     /// </summary>
     Task SignInWithKeyAsync(string server, string accessKey, CancellationToken cancellationToken = default) =>
         throw new IOException("Access-key sign-in is not supported.");
+    /// <summary>Queries the sign-in methods currently enabled on the server (<c>GET /api/config</c>).</summary>
+    Task<RelayAuthProviders> GetAuthProvidersAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(new RelayAuthProviders(Email: true, GitHub: true, Google: true, Apple: true));
+    /// <summary>Requests a 6-digit verification code to be sent to <paramref name="email"/>.</summary>
+    Task<RelayEmailStartResult> StartEmailSignInAsync(string email, CancellationToken cancellationToken = default) =>
+        throw new IOException("Email sign-in is not supported.");
+    /// <summary>Verifies the 6-digit email code and signs this phone in.</summary>
+    Task VerifyEmailSignInAsync(string email, string code, CancellationToken cancellationToken = default) =>
+        throw new IOException("Email sign-in is not supported.");
+    /// <summary>Starts a direct third-party OAuth sign-in flow (github, google, apple).</summary>
+    Task<RelayOAuthLogin> BeginOAuthSignInAsync(string provider, CancellationToken cancellationToken = default) =>
+        throw new IOException("Third-party sign-in is not supported.");
+    /// <summary>Completes a third-party OAuth sign-in flow, waking immediately when <paramref name="callbackSignal"/> completes.</summary>
+    Task<SignInOutcome> CompleteOAuthSignInAsync(RelayOAuthLogin login, Task? callbackSignal = null, CancellationToken cancellationToken = default) =>
+        Task.FromResult(SignInOutcome.Failed);
+    /// <summary>Signs this iOS phone in using a native Sign in with Apple credential.</summary>
+    Task SignInWithAppleAsync(string identityToken, string? authorizationCode, string? fullName, CancellationToken cancellationToken = default) =>
+        throw new IOException("Sign in with Apple is not supported.");
+    /// <summary>Permanently deletes the signed-in account and all associated sessions on the server.</summary>
+    Task DeleteAccountAsync(CancellationToken cancellationToken = default) =>
+        throw new IOException("Deleting account is not supported.");
     void SignOut();
     /// <summary>From now on the app is used without an account (until someone signs in, and again after they sign out).</summary>
     void UseLocalOnly();

@@ -58,6 +58,8 @@ public interface INavigator
     void ShowVoiceSettings() { }
     /// <summary>Me › Settings: unified mobile Settings Center (appearance, anti-freeze recovery, voice, terminal, account &amp; updates).</summary>
     void ShowSettings() { }
+    /// <summary>Me › Wallet: live CoWork wallet balance, billing team switch, and direct Stripe top-up.</summary>
+    void ShowWallet() { }
     /// <summary>Settings › Diagnostics &amp; Logs: inspect sanitized crash/runtime logs and share bundles with developers.</summary>
     void ShowDiagnostics() { }
     /// <summary>Opens the unified Project Hub (Sessions, Files, Git Changes, Branch Workspaces &amp; SSH Tunnels) for a project.</summary>

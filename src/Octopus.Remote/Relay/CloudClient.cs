@@ -52,7 +52,19 @@ public sealed record CloudMachineInfo(
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
     DateTimeOffset? LastActiveAt,
-    DateTimeOffset? LastInputAt);
+    DateTimeOffset? LastInputAt,
+    bool UpdateAvailable = false,
+    string? UpdateMode = null,
+    string? CurrentVersion = null,
+    string? LatestVersion = null,
+    string? HostVersion = null,
+    string? LatestHostVersion = null,
+    bool HotUpdateSupported = false,
+    string? BaseImageVersion = null,
+    string? LatestBaseImageVersion = null,
+    string? UpdateState = null,
+    string? UpdateTargetVersion = null,
+    string? UpdateError = null);
 
 public sealed record CloudPlansResult(bool Enabled, IReadOnlyList<CloudPlanInfo> Plans);
 
@@ -121,6 +133,15 @@ public static class RelayCloudClient
     {
         var (status, bytes) = await SendAsync(HttpMethod.Post, relay, $"v1/cloud/machines/{Uri.EscapeDataString(machineId)}/stop", "{}"u8.ToArray(), cancellationToken).ConfigureAwait(false);
         ThrowOnFailure(status, bytes, "stop cloud machine");
+        var parsed = Parse(bytes, CloudClientJsonContext.Default.CloudMachineEnvelopeResponse);
+        return parsed?.Machine is { } m ? ToMachine(m) : throw new RelayException(RelayFailure.Protocol, "The relay returned an invalid cloud machine response.");
+    }
+
+    public static async Task<CloudMachineInfo> UpdateMachineAsync(RelayEndpoint relay, string machineId, string? mode = null, CancellationToken cancellationToken = default)
+    {
+        var body = JsonSerializer.SerializeToUtf8Bytes(new UpdateCloudMachinePayload { Mode = mode }, CloudClientJsonContext.Default.UpdateCloudMachinePayload);
+        var (status, bytes) = await SendAsync(HttpMethod.Post, relay, $"v1/cloud/machines/{Uri.EscapeDataString(machineId)}/update", body, cancellationToken).ConfigureAwait(false);
+        ThrowOnFailure(status, bytes, "update cloud machine");
         var parsed = Parse(bytes, CloudClientJsonContext.Default.CloudMachineEnvelopeResponse);
         return parsed?.Machine is { } m ? ToMachine(m) : throw new RelayException(RelayFailure.Protocol, "The relay returned an invalid cloud machine response.");
     }
@@ -239,7 +260,19 @@ public static class RelayCloudClient
         m.CreatedAt,
         m.UpdatedAt,
         m.LastActiveAt,
-        m.LastInputAt);
+        m.LastInputAt,
+        m.UpdateAvailable,
+        m.UpdateMode,
+        m.CurrentVersion,
+        m.LatestVersion,
+        m.HostVersion,
+        m.LatestHostVersion,
+        m.HotUpdateSupported,
+        m.BaseImageVersion,
+        m.LatestBaseImageVersion,
+        m.UpdateState,
+        m.UpdateTargetVersion,
+        m.UpdateError);
 }
 
 internal sealed class CreateCloudMachinePayload
@@ -247,6 +280,11 @@ internal sealed class CreateCloudMachinePayload
     public string? Name { get; set; }
     public string? PlanId { get; set; }
     public string? Region { get; set; }
+}
+
+internal sealed class UpdateCloudMachinePayload
+{
+    public string? Mode { get; set; }
 }
 
 internal sealed class CloudErrorResponse
@@ -307,6 +345,18 @@ internal sealed class CloudMachinePayload
     public DateTimeOffset UpdatedAt { get; set; }
     public DateTimeOffset? LastActiveAt { get; set; }
     public DateTimeOffset? LastInputAt { get; set; }
+    public bool UpdateAvailable { get; set; }
+    public string? UpdateMode { get; set; }
+    public string? CurrentVersion { get; set; }
+    public string? LatestVersion { get; set; }
+    public string? HostVersion { get; set; }
+    public string? LatestHostVersion { get; set; }
+    public bool HotUpdateSupported { get; set; }
+    public string? BaseImageVersion { get; set; }
+    public string? LatestBaseImageVersion { get; set; }
+    public string? UpdateState { get; set; }
+    public string? UpdateTargetVersion { get; set; }
+    public string? UpdateError { get; set; }
 }
 
 internal sealed class CloudPlansResponse
@@ -342,6 +392,7 @@ internal sealed class CloudPreviewResponse
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(CreateCloudMachinePayload))]
+[JsonSerializable(typeof(UpdateCloudMachinePayload))]
 [JsonSerializable(typeof(CreateCloudPreviewPayload))]
 [JsonSerializable(typeof(CloudErrorResponse))]
 [JsonSerializable(typeof(CloudPlansResponse))]

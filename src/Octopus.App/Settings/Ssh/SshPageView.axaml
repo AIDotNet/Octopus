@@ -94,7 +94,7 @@
                                     <TextBlock Classes="hint"
                                                Text="ⓘ"
                                                IsVisible="{Binding CannotEdit}"
-                                               ToolTip.Tip="{l:AppLangResource SettingsSshNotEditable}" />
+                                               arc:Tooltip.Tip="{l:AppLangResource SettingsSshNotEditable}" />
                                 </StackPanel>
                             </Grid>
                         </Border>

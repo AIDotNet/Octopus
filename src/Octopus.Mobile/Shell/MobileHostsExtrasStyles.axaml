@@ -17,7 +17,7 @@
         <Setter Property="CornerRadius" Value="14" />
     </Style>
     <Style Selector="Border.avatarCircle TextBlock">
-        <Setter Property="Foreground" Value="White" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentForeground}" />
         <Setter Property="FontWeight" Value="Bold" />
         <Setter Property="HorizontalAlignment" Value="Center" />
         <Setter Property="VerticalAlignment" Value="Center" />
@@ -53,9 +53,9 @@
         <Setter Property="Background" Value="{arc:ArcDesignTokenResource DangerSubtle}" />
     </Style>
     <Style Selector="Button.bannerCloseBtn">
-        <Setter Property="Width" Value="28" />
-        <Setter Property="Height" Value="28" />
-        <Setter Property="CornerRadius" Value="14" />
+        <Setter Property="Width" Value="38" />
+        <Setter Property="Height" Value="38" />
+        <Setter Property="CornerRadius" Value="19" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="VerticalAlignment" Value="Top" />
         <Setter Property="Template">
@@ -140,7 +140,8 @@
     </Style>
     <Style Selector="Button.approvalActionBtn">
         <Setter Property="CornerRadius" Value="9" />
-        <Setter Property="Padding" Value="11,6" />
+        <Setter Property="Padding" Value="12,8" />
+        <Setter Property="MinHeight" Value="38" />
         <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeXS}" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
@@ -173,6 +174,9 @@
     </Style>
     <Style Selector="Button.approvalActionBtn:pressed">
         <Setter Property="Opacity" Value="0.72" />
+    </Style>
+    <Style Selector="Button.approvalActionBtn:disabled">
+        <Setter Property="Opacity" Value="0.38" />
     </Style>
     <Style Selector="Button.meModuleTile">
         <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />

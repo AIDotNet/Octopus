@@ -115,6 +115,14 @@ public interface ICollabCoordinator
         CollabAbortKind? kind = null) =>
         NotifyTurnAborted(itemId, reason, failed, kind: kind);
 
+    /// <summary>
+    /// When the user manually sends a continuation prompt (e.g. "继续") in a remote/Cloud child tab whose task failed
+    /// with <see cref="CollabExitReasons.ConnectFailed"/>, re-opens the task and re-attaches the remote mirror so the
+    /// completed recovery turn reports back and wakes up the parent automatically.
+    /// </summary>
+    Task<string?> TryResumeDisconnectedRemoteTaskAsync(string itemId, CancellationToken ct = default) =>
+        Task.FromResult<string?>(null);
+
     /// <summary>The item that may receive a batch-member approval when the member has no structural parent.</summary>
     string? FindBatchOwnerForItem(string itemId);
 
@@ -218,7 +226,7 @@ public interface ICollabCoordinator
     }
 }
 
-public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, ICollabOperations, IDisposable
+public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, ICollabOperations, IDisposable
 {
     private static readonly Dictionary<string, string[]> ExtraAliases = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -328,6 +336,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     private readonly Func<ITabContentRegistry?>? _tabRegistryFactory;
     private readonly Func<IWorkspaceManager?>? _workspaceManagerFactory;
     private readonly Func<IWorkspaceCleanupService?>? _workspaceCleanupFactory;
+    private readonly Octopus.Git.IGitService? _git;
 
     // Every session the bus talks to (GUI tabs, terminals, conversations on other computers), reached through providers.
     private readonly CollabSessions _sessions = new();
@@ -352,6 +361,9 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     // Item-scoped observers for targeted UI ribbon invalidation (PERF-01).
     private readonly object _observerGate = new();
     private readonly Dictionary<string, List<Action<string?, CollabChangeKind>>> _itemObservers = new(StringComparer.Ordinal);
+    private readonly CancellationTokenSource _lifecycleCts = new();
+    private readonly HashSet<string> _resumingRemoteTasks = new(StringComparer.Ordinal);
+    private ICollabRemoteHosts? _subscribedRemoteHosts;
     private const int MaxStructuredReferences = 64;
     private const int MaxStructuredReferenceChars = 512;
     private bool _disposed;
@@ -378,7 +390,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         Octopus.Sandbox.ISandboxManager? sandboxes = null,
         Octopus.Acp.Process.AcpLaunchResolver? acpLaunchResolver = null,
         Octopus.Platform.ITerminalEnvironment? terminalEnvironment = null,
-        Func<IWorkspaceCleanupService?>? workspaceCleanupFactory = null)
+        Func<IWorkspaceCleanupService?>? workspaceCleanupFactory = null,
+        Octopus.Git.IGitService? git = null)
     {
         _projects = projects;
         // Subscribed before this coordinator's own handler, so that handler already sees the new snapshot.
@@ -400,15 +413,17 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         _acpLaunchResolver = acpLaunchResolver;
         _terminalEnvironment = terminalEnvironment;
         _workspaceCleanupFactory = workspaceCleanupFactory;
+        _git = git;
         _tools = new CollabToolRegistry(tools ?? CollabToolRegistry.BuiltIn);
         _policy = policy ?? new DefaultCollabPolicy(settings);
         _ledger = new CollabLedger(store);
         // Subscribe before Restore: restart cancellation settles restored tasks while the ledger is being loaded.
         _ledger.TaskSettled += OnTaskSettled;
         _ledger.Restore();
+        var hasRestoredRemoteTasks = RestoreRemoteTaskExpectations();
 
-        // First match wins: another computer's project, then a GUI tab here, then a terminal here.
-        _remoteProvider = new RemoteSessionProvider(_sessions, () => RemoteHosts, this, id => RaiseChanged(id));
+        // First match wins: another computer's project or branch workspace, then a GUI tab here, then a terminal here.
+        _remoteProvider = new RemoteSessionProvider(_sessions, () => RemoteHosts, this, id => RaiseChanged(id), () => _remoteHostsFactory?.Invoke());
         _sessions.AddProvider(_remoteProvider);
         _sessions.AddProvider(new LocalGuiSessionProvider(_sessions, tabRegistryFactory));
         _terminalProvider = new TerminalSessionProvider(
@@ -422,7 +437,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             activity,
             NotifyTurnCompleted,
             (itemId, reason, failed, onlyDeliveryIds, onlyOwnerLinkIds) =>
-                NotifySessionAborted(itemId, reason, failed, onlyDeliveryIds, onlyOwnerLinkIds, kind: CollabAbortKind.ProcessExit),
+                NotifySessionAborted(itemId, reason, failed, onlyDeliveryIds, onlyOwnerLinkIds,
+                    exitReason: CollabExitReasons.ProcessExited, kind: CollabAbortKind.ProcessExit),
             NotifyTerminalSessionClosed,
             NotifyTerminalSessionRetired,
             NotifyTerminalLinkStopped,
@@ -434,6 +450,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         _projects.Changed += OnProjectsChanged;
         _activity?.Changed += OnActivityChanged;
         _budgetGuard?.Tripped += OnBudgetTripped;
+        if (hasRestoredRemoteTasks)
+        {
+            ScheduleRemoteTaskRecovery(filterHostId: null);
+        }
     }
 
     private void OnBudgetTripped(object? sender, Octopus.Core.Usage.UsageBudgetStatus status)
@@ -692,10 +712,16 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             .ToList();
     }
 
-    public string? HostNameOf(string itemId) =>
-        _index.FindProjectOf(itemId) is { RemoteHost: { Length: > 0 } hostId } project && ProjectLocation.IsOnRemoteHost(project)
+    public string? HostNameOf(string itemId)
+    {
+        var project = _index.FindProjectOf(itemId);
+        var item = _index.FindItem(itemId);
+        if (project is null || item is null) return null;
+        var target = ExecutionTargets.For(project, item);
+        return target.IsRemote && target.HostId is { Length: > 0 } hostId
             ? _remoteHostsFactory?.Invoke()?.HostName(hostId) ?? hostId
             : null;
+    }
 
     /// <summary>This computer's name as paired devices see it (Settings → Remote), for "delegated from" labels.</summary>
     private string LocalDeviceName =>
@@ -1258,6 +1284,9 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     private bool CanReopenSettledTask(CollabTaskRecord task, PendingExpectation pending) =>
         (task.Status == CollabTaskStatus.Completed
             && string.Equals(task.CallerItemId, pending.CallerItemId, StringComparison.Ordinal))
+        || (task.Status == CollabTaskStatus.Failed
+            && string.Equals(task.ExitReason, CollabExitReasons.ConnectFailed, StringComparison.Ordinal)
+            && string.Equals(task.CallerItemId, pending.CallerItemId, StringComparison.Ordinal))
         || (task.Status == CollabTaskStatus.Cancelled
             && _ledger.CanReopenFromCallerTerminalRetirement(task.TaskId, pending.CallerTerminalLinkId, pending.CallerItemId));
 
@@ -1649,7 +1678,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         }
 
         var item = _index.FindItem(targetId)!;
-        if (_index.FindProjectOf(targetId) is { } targetProject && ProjectLocation.IsOnRemoteHost(targetProject))
+        if (_index.FindProjectOf(targetId) is { } targetProject && ExecutionTargets.For(targetProject, item).IsRemote)
         {
             await _sessions.EnsureAsync(targetProject, item, ct).ConfigureAwait(false);
         }
@@ -1685,6 +1714,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         if (request.Account is not null && string.IsNullOrWhiteSpace(request.Account))
         {
             return ToolError("'account' must be a nonblank string when present.");
+        }
+        var requestedPermission = ValidateOptionalPermission(request.Permission, out var permissionError);
+        if (permissionError is not null)
+        {
+            return ToolError(permissionError);
         }
 
         if (_budgetGuard is not null)
@@ -1750,7 +1784,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 return ToolError("Cannot delegate a task to yourself.");
             }
             var targetProject = _index.FindProjectOf(existingItem.Id);
-            if (targetProject is not null && ProjectLocation.IsOnRemoteHost(targetProject))
+            var targetExec = targetProject is not null ? ExecutionTargets.For(targetProject, existingItem) : ExecutionTarget.Local;
+            if (targetExec.IsRemote)
             {
                 if (batchId is not null)
                 {
@@ -1767,7 +1802,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 {
                     return ToolError(reusedNameError);
                 }
-                if (targetProject is null || !ProjectLocation.IsOnRemoteHost(targetProject))
+                if (!targetExec.IsRemote || targetExec.HostId is not { Length: > 0 } targetHostId)
                 {
                     return ToolError("'remote_guarantees' applies only to a delegate running on another computer; omit it for local sessions.");
                 }
@@ -1776,15 +1811,15 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     || (existingItem.Surface is null
                         && existingItem.Kind == ProjectItemKind.Agent
                         && existingItem.Launch?.CollabDeliveryId is not null);
+                var targetRemotes = ProjectLocation.IsOnRemoteHost(targetProject!) ? RemoteHosts : _remoteHostsFactory?.Invoke();
                 if (!effectiveGui)
                 {
-                    return ToolError($"'{existingItem.Id}' on {RemoteHosts?.HostName(targetProject.RemoteHost!) ?? targetProject.RemoteHost} is a terminal session, so {string.Join(", ", request.RemoteGuarantees)} cannot be guaranteed there; delegate to a new GUI agent on that computer, or omit remote_guarantees.");
+                    return ToolError($"'{existingItem.Id}' on {targetRemotes?.HostName(targetHostId) ?? targetHostId} is a terminal session, so {string.Join(", ", request.RemoteGuarantees)} cannot be guaranteed there; delegate to a new GUI agent on that computer, or omit remote_guarantees.");
                 }
-                if (RemoteHosts is not { } targetRemotes)
+                if (targetRemotes is null)
                 {
                     return ToolError("Delegating to other computers is turned off in Octopus settings (Agents → collaboration).");
                 }
-                var targetHostId = targetProject.RemoteHost!;
                 ICollabRemoteHost targetHost;
                 try
                 {
@@ -2163,7 +2198,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 Model = request.Model,
                 Effort = request.Effort,
                 AccountId = selectedAccount.Id,
-                Permission = isolation == CollabIsolationMode.ReadOnly ? PermissionModes.Plan : null,
+                Permission = isolation == CollabIsolationMode.ReadOnly ? PermissionModes.Plan : requestedPermission,
             };
             var effectiveAccountId = EffectiveAccountId(definition, profile, callerProject, launchForCheck);
             if (!AccountIdsEqual(effectiveAccountId, selectedAccount.Id))
@@ -2284,7 +2319,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 Model = request.Model,
                 Effort = request.Effort,
                 AccountId = selectedAccount?.Id,
-                Permission = isolation == CollabIsolationMode.ReadOnly ? PermissionModes.Plan : null,
+                Permission = isolation == CollabIsolationMode.ReadOnly ? PermissionModes.Plan : requestedPermission,
                 Surface = resolvedSurface,
                 Prompt = initialPrompt,
                 CollabThreadId = threadIdNew,
@@ -2329,6 +2364,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             Isolation = isolation,
             WorktreeBranch = worktreeBranch,
             WorktreePath = worktreeBranch is not null ? targetCwd : null,
+            WorkspaceId = worktreeBranch is not null ? targetWorkspaceId : null,
             ThreadId = threadIdNew,
             DeliveryId = initialDeliveryId,
             AccountId = selectedAccount?.Id,
@@ -2422,7 +2458,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             // Spawned worktree/read_only/shared work is best-effort; strict confinement is refused before this point.
             ["isolation_enforced"] = false,
         };
-        if (worktreeBranch is not null) response["worktree_branch"] = worktreeBranch;
+        if (worktreeBranch is not null)
+        {
+            response["worktree_branch"] = worktreeBranch;
+            if (targetWorkspaceId is not null) response["workspace_id"] = targetWorkspaceId;
+        }
         if (worktreeNote is not null) response["note"] = worktreeNote;
         if (batchId is not null) response["batch_id"] = batchId;
         if (selectedAccount is not null)
@@ -3948,6 +3988,15 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 ["modified_files"] = t.ModifiedFiles.Count > 0 ? ToJsonArray(t.ModifiedFiles) : null,
                 ["account_id"] = t.AccountId,
             };
+            if (!string.IsNullOrWhiteSpace(t.WorkspaceId)) taskPayload["workspace_id"] = t.WorkspaceId;
+            if (!string.IsNullOrWhiteSpace(t.RemoteHostId)) taskPayload["device_id"] = t.RemoteHostId;
+            if (!string.IsNullOrWhiteSpace(t.WorktreeBranch)) taskPayload["worktree_branch"] = t.WorktreeBranch;
+            if (t.AutoFetch) taskPayload["auto_fetch"] = true;
+            if (!string.IsNullOrWhiteSpace(t.FetchedLocalBranch)) taskPayload["local_branch"] = t.FetchedLocalBranch;
+            if (!string.IsNullOrWhiteSpace(t.FetchedHeadSha)) taskPayload["fetched_head_sha"] = t.FetchedHeadSha;
+            if (!string.IsNullOrWhiteSpace(t.FetchedDiffStat)) taskPayload["diff_stat"] = t.FetchedDiffStat;
+            if (t.FetchedLeftUncommitted is { } leftDirty) taskPayload["left_uncommitted"] = leftDirty;
+            if (!string.IsNullOrWhiteSpace(t.AutoFetchError)) taskPayload["auto_fetch_error"] = t.AutoFetchError;
             // A structured result is report content: an outcome, exact references, or the two conservative
             // attribution values. A transport stop (connect_failed, max_tokens, cancelled_by_user, ...) is a
             // disposition on its own and must not be projected as one.
@@ -5229,6 +5278,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 // A successor terminal link may take over work its predecessor's retirement cancelled; a user
                 // cancellation has no retirement marker and stays final.
                 if (task.Status == CollabTaskStatus.Completed
+                    || (task.Status == CollabTaskStatus.Failed
+                        && string.Equals(task.ExitReason, CollabExitReasons.ConnectFailed, StringComparison.Ordinal))
                     || (task.Status == CollabTaskStatus.Cancelled
                         && _ledger.CanReopenFromCallerTerminalRetirement(task.TaskId, callerTerminalLinkId, callerItemId)))
                 {
@@ -5238,7 +5289,9 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             }
         }
 
-        var targetIsRemote = _index.FindProjectOf(targetItemId) is { } tp && ProjectLocation.IsOnRemoteHost(tp);
+        var targetIsRemote = _index.FindProjectOf(targetItemId) is { } tp
+            && _index.FindItem(targetItemId) is { } ti
+            && ExecutionTargets.For(tp, ti).IsRemote;
         var envelopeDeliveryId = string.IsNullOrWhiteSpace(deliveryId) ? _ledger.NextId("dlv") : deliveryId;
         var envelope = CollabEnvelope.Message(thread.ThreadId, callerLabel, round, thread.MaxHops, message, expectReply, targetIsRemote, envelopeDeliveryId);
         var delivered = await DeliverEnvelopeCoreAsync(
@@ -5961,6 +6014,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             _deliveryTracker.UntrackDeliveries(_sessions.Find(responderItemId), extraRetiredDeliveries);
         }
 
+        if (!alreadyProjected && matchingTasks.Count > 0)
+        {
+            await TryAutoFetchCompletedTasksAsync([.. matchingTasks.Select(m => m.TaskId)], ct).ConfigureAwait(false);
+        }
+
         if (!alreadyProjected)
         {
             var settledTaskIds = matchingTasks.Count > 0 ? matchingTasks.Select(m => m.TaskId).ToList() : null;
@@ -6074,9 +6132,11 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             }
             else if (_policy.WakeCallerOnReply)
             {
+                var workspaceNotice = BuildWakeupWorkspaceNotice(matchingTasks);
                 var wakeup = CollabEnvelope.Reply(
                     threadId, threadTitle, responderLabel, round, maxHops, status, TruncateBody(message, _policy.MaxReplyChars),
-                    autoReportedFromSessionId: isImplicitFallback ? responderItemId : null);
+                    autoReportedFromSessionId: isImplicitFallback ? responderItemId : null,
+                    workspaceNotice: workspaceNotice);
                 var shouldExpectFollowUp = status == "continue" && round < maxHops;
                 var wakeupDeliveryId = _ledger.NextId("wkp");
                 var queuedWakeup = new QueuedWakeup(
@@ -6426,7 +6486,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             ExpectReply: expectReply,
             ShouldCommit: ShouldCommit,
             RequireIdle: requireIdle,
-            CompleteLandedPaste: wakeup is not null && !expectReply);
+            CompleteLandedPaste: wakeup is not null && !expectReply,
+            IsInternalWakeup: wakeup is not null);
 
         var delivered = false;
         var cancelledByDeliverySignal = false;
@@ -6716,6 +6777,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             return ToolError($"{hostName} cannot be reached right now ({e.Message}).");
         }
+        EnsureRemoteHostsSubscribed();
         if (!host.SupportsAcpGui)
         {
             return ToolError($"{hostName} runs an Octopus version without GUI conversations, so a delegate there cannot be followed. Update Octopus on that computer.");
@@ -6747,6 +6809,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         }
         var prompt = CollabEnvelope.Delegation(taskId, threadId, callerLabel, goal, request.ContextFiles, fromDevice: LocalDeviceName, deliveryId: initialDeliveryId);
 
+        var remoteIsolation = device is null ? CollabIsolationMode.Shared : CollabIsolationMode.Worktree;
+        var remotePermission = ResolveRemoteDelegationPermission(request, remoteIsolation);
+        var autoFetch = device is not null && (request.AutoFetch ?? _settings.Current.Agents.Collab.AutoFetchDeviceWorkspaces);
+
         ItemMessage created;
         try
         {
@@ -6759,6 +6825,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 AgentId = definition.Id,
                 Model = request.Model,
                 Effort = request.Effort,
+                Permission = remotePermission,
                 Prompt = prompt,
                 CollabDeliveryId = initialDeliveryId,
                 Surface = ItemSurfaces.Gui,
@@ -6800,6 +6867,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                         BackendRef = device?.BackendRef,
                         Model = created.Model,
                         Effort = created.Effort,
+                        Permission = remotePermission,
                         CollabThreadId = threadId,
                         CollabTaskId = taskId,
                         CollabDeliveryId = initialDeliveryId,
@@ -6843,11 +6911,15 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 TargetAgentId = definition.Id,
                 Title = title,
                 Goal = goal,
-                Isolation = device is null ? CollabIsolationMode.Shared : CollabIsolationMode.Worktree,
+                Isolation = remoteIsolation,
                 // The worktree is on that computer: its branch is recorded, its path is not one to audit here.
                 WorktreeBranch = device?.Workspace.Branch,
+                WorkspaceId = device?.Workspace.Id,
+                BaseCommit = device?.BaseCommit,
+                AutoFetch = autoFetch,
                 ThreadId = threadId,
                 DeliveryId = initialDeliveryId,
+                RemoteHostId = hostId,
                 Status = CollabTaskStatus.Running,
                 LatestActivity = $"Starting {definition.Name} on {hostName}",
             };
@@ -6916,13 +6988,20 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             response["guarantees"] = new JsonArray([.. confirmedGuarantees.Select(g => (JsonNode)JsonValue.Create(g.Trim().ToLowerInvariant()))]);
         }
+        if (remotePermission is not null)
+        {
+            response["permission"] = remotePermission;
+        }
         if (device is not null)
         {
             response["device_id"] = hostId;
+            response["workspace_id"] = device.Workspace.Id;
             response["worktree_branch"] = device.Workspace.Branch;
             response["base_commit"] = device.BaseCommit;
-            response["note"] = $"The work stays on {hostName} in branch {device.Workspace.Branch}; the user brings it here with "
-                + "\"Fetch to This Computer\" on that workspace in the sidebar. Nothing is merged automatically.";
+            response["auto_fetch"] = autoFetch;
+            response["note"] = autoFetch
+                ? $"The work runs on {hostName} in branch {device.Workspace.Branch} (workspace_id: {device.Workspace.Id}) and will auto-fetch into a local octopus/device/... branch on completion. Use workspace_status / fetch_workspace / remove_workspace via octopus-collab MCP to inspect, fetch, or clean up; nothing is merged automatically."
+                : $"The work runs on {hostName} in branch {device.Workspace.Branch} (workspace_id: {device.Workspace.Id}). Use workspace_status / fetch_workspace / remove_workspace via octopus-collab MCP to inspect, fetch into a local branch, or clean up; nothing is merged automatically.";
         }
         else if (requestedIsolation is null && _settings.Current.Agents.Collab.DefaultIsolation != CollabIsolationMode.Shared)
         {
@@ -8040,6 +8119,387 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 }
             }
         }
+        if (HasPendingRestoredRemoteTasks())
+        {
+            ScheduleRemoteTaskRecovery(filterHostId: null);
+        }
+    }
+
+    private bool RestoreRemoteTaskExpectations()
+    {
+        var found = false;
+        lock (_ledger.Gate)
+        {
+            foreach (var task in _ledger.Tasks.Values)
+            {
+                if (task.IsFinished || string.IsNullOrWhiteSpace(task.RemoteHostId)) continue;
+                found = true;
+                var deliveryId = task.DeliveryId;
+                var threadId = task.ThreadId;
+                var pending = new PendingExpectation(
+                    task.CallerItemId,
+                    task.TaskId,
+                    threadId,
+                    task.CreatedAt,
+                    deliveryId: deliveryId)
+                {
+                    Accepted = true,
+                    AcceptedSeq = _ledger.RecordAcceptedDelivery(task.TargetItemId, threadId),
+                    AcceptedThreadRevision = string.IsNullOrWhiteSpace(threadId) ? 0 : _ledger.GetThreadTurnRevision(threadId),
+                };
+                _ledger.EnqueuePending(task.TargetItemId, pending);
+                if (!string.IsNullOrWhiteSpace(deliveryId))
+                {
+                    _ledger.SetTaskOwnerDelivery(task.TaskId, deliveryId);
+                }
+            }
+        }
+        return found;
+    }
+
+    private bool HasPendingRestoredRemoteTasks()
+    {
+        lock (_ledger.Gate)
+        {
+            foreach (var task in _ledger.Tasks.Values)
+            {
+                if (!task.IsFinished && !string.IsNullOrWhiteSpace(task.RemoteHostId))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private ICollabRemoteHosts? EnsureRemoteHostsSubscribed()
+    {
+        if (_disposed) return null;
+        var hosts = _remoteHostsFactory?.Invoke();
+        if (hosts is null) return null;
+        lock (_resumingRemoteTasks)
+        {
+            if (_disposed || ReferenceEquals(_subscribedRemoteHosts, hosts)) return hosts;
+            _subscribedRemoteHosts?.HostConnected -= OnRemoteHostConnected;
+            _subscribedRemoteHosts = hosts;
+            hosts.HostConnected += OnRemoteHostConnected;
+            return hosts;
+        }
+    }
+
+    public async Task<string?> TryResumeDisconnectedRemoteTaskAsync(string itemId, CancellationToken ct = default)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(itemId)) return null;
+        if (_index.FindItem(itemId) is not { } item || _index.FindProjectOf(itemId) is not { } project) return null;
+        if (!ExecutionTargets.For(project, item).IsRemote) return null;
+
+        CollabTaskRecord? candidate;
+        lock (_ledger.Gate)
+        {
+            if (_ledger.Tasks.Values.Any(t => string.Equals(t.TargetItemId, itemId, StringComparison.Ordinal) && !t.IsFinished))
+            {
+                return null;
+            }
+            candidate = _ledger.Tasks.Values
+                .Where(t => string.Equals(t.TargetItemId, itemId, StringComparison.Ordinal))
+                .OrderByDescending(t => t.CreatedAt)
+                .FirstOrDefault();
+            if (candidate is null
+                || candidate.Status != CollabTaskStatus.Failed
+                || !string.Equals(candidate.ExitReason, CollabExitReasons.ConnectFailed, StringComparison.Ordinal))
+            {
+                return null;
+            }
+        }
+
+        if (await _sessions.EnsureAsync(project, item, ct).ConfigureAwait(false) is not RemoteCollabSession remoteSession)
+        {
+            return null;
+        }
+
+        string deliveryId;
+        string? threadId;
+        string taskId;
+        string callerItemId;
+        lock (_ledger.Gate)
+        {
+            if (candidate.Status != CollabTaskStatus.Failed
+                || !string.Equals(candidate.ExitReason, CollabExitReasons.ConnectFailed, StringComparison.Ordinal))
+            {
+                return null;
+            }
+            deliveryId = _ledger.NextId("dlv");
+            threadId = candidate.ThreadId;
+            taskId = candidate.TaskId;
+            callerItemId = candidate.CallerItemId;
+            _ledger.SetTaskStatus(candidate, CollabTaskStatus.Running, $"Resumed by user on {remoteSession.HostName}");
+            if (!string.IsNullOrWhiteSpace(threadId)
+                && _ledger.Threads.TryGetValue(threadId, out var thread)
+                && thread.Status is CollabThreadStatus.Blocked or CollabThreadStatus.Interrupted)
+            {
+                _ledger.SetThreadStatus(thread, CollabThreadStatus.Active);
+            }
+            var pending = new PendingExpectation(
+                callerItemId,
+                taskId,
+                threadId,
+                DateTimeOffset.UtcNow,
+                deliveryId: deliveryId)
+            {
+                Accepted = true,
+                AcceptedSeq = _ledger.RecordAcceptedDelivery(itemId, threadId),
+                AcceptedThreadRevision = string.IsNullOrWhiteSpace(threadId) ? 0 : _ledger.GetThreadTurnRevision(threadId),
+            };
+            _ledger.EnqueuePending(itemId, pending);
+            _ledger.SetTaskOwnerDelivery(taskId, deliveryId);
+            _ledger.Touch(candidate);
+        }
+
+        remoteSession.TrackManualContinuationDelivery(threadId, taskId, deliveryId);
+        _ledger.SignalWaiters();
+        RaiseChangedForItems(CollabChangeKind.Topology, callerItemId, itemId);
+        return deliveryId;
+    }
+
+    private void OnRemoteHostConnected(string hostId)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(hostId)) return;
+        ScheduleRemoteTaskRecovery(hostId);
+    }
+
+    /// <summary>
+    /// Re-attaches restored unfinished remote/Cloud delegations asynchronously so closing or crashing the desktop
+    /// never cancels work running on Cloud, and reopening the desktop automatically catches up on live progress or
+    /// finished results.
+    /// </summary>
+    internal Task ScheduleRemoteTaskRecovery(string? filterHostId)
+    {
+        if (_disposed) return Task.CompletedTask;
+        return Task.Run(() => ResumeRestoredRemoteTasksAsync(filterHostId, _lifecycleCts.Token));
+    }
+
+    private static readonly TimeSpan ReconnectSelfHealWindow = TimeSpan.FromMinutes(30);
+
+    private async Task ResumeRestoredRemoteTasksAsync(string? filterHostId, CancellationToken ct)
+    {
+        if (_disposed || ct.IsCancellationRequested) return;
+        var reconnectCutoff = DateTimeOffset.UtcNow - ReconnectSelfHealWindow;
+        List<CollabTaskRecord> candidates;
+        List<CollabTaskRecord> disconnectedCandidates = [];
+        lock (_ledger.Gate)
+        {
+            candidates = _ledger.Tasks.Values
+                .Where(t => !t.IsFinished
+                    && !string.IsNullOrWhiteSpace(t.RemoteHostId)
+                    && (filterHostId is null || string.Equals(t.RemoteHostId, filterHostId, StringComparison.Ordinal)))
+                .ToList();
+
+            // When a paired host or Octopus Cloud reconnects live after a transient link drop, self-heal recent
+            // connect_failed remote tasks by re-attaching so in-flight or already-finished work reports back cleanly.
+            if (filterHostId is not null)
+            {
+                disconnectedCandidates = _ledger.Tasks.Values
+                    .Where(t => t.Status == CollabTaskStatus.Failed
+                        && string.Equals(t.ExitReason, CollabExitReasons.ConnectFailed, StringComparison.Ordinal)
+                        && string.Equals(t.RemoteHostId, filterHostId, StringComparison.Ordinal)
+                        && (t.CompletedAt ?? t.CreatedAt) >= reconnectCutoff
+                        && !_ledger.Tasks.Values.Any(other =>
+                            !other.IsFinished && string.Equals(other.TargetItemId, t.TargetItemId, StringComparison.Ordinal)))
+                    .OrderByDescending(t => t.CreatedAt)
+                    .GroupBy(t => t.TargetItemId, StringComparer.Ordinal)
+                    .Select(g => g.First())
+                    .ToList();
+            }
+        }
+        if (candidates.Count == 0 && disconnectedCandidates.Count == 0) return;
+
+        var hosts = EnsureRemoteHostsSubscribed();
+        if (hosts is null) return;
+
+        foreach (var task in candidates)
+        {
+            if (_disposed || ct.IsCancellationRequested) break;
+            if (_sessions.Find(task.TargetItemId) is { IsConnected: true }) continue;
+            lock (_resumingRemoteTasks)
+            {
+                if (!_resumingRemoteTasks.Add(task.TaskId)) continue;
+            }
+            try
+            {
+                await ResumeOneRemoteTaskAsync(hosts, task, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                lock (_resumingRemoteTasks) _resumingRemoteTasks.Remove(task.TaskId);
+            }
+        }
+
+        foreach (var task in disconnectedCandidates)
+        {
+            if (_disposed || ct.IsCancellationRequested) break;
+            if (_sessions.Find(task.TargetItemId) is { IsConnected: true }) continue;
+            lock (_resumingRemoteTasks)
+            {
+                if (!_resumingRemoteTasks.Add(task.TaskId)) continue;
+            }
+            try
+            {
+                await SelfHealDisconnectedRemoteTaskAsync(hosts, task, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                lock (_resumingRemoteTasks) _resumingRemoteTasks.Remove(task.TaskId);
+            }
+        }
+    }
+
+    private async Task SelfHealDisconnectedRemoteTaskAsync(ICollabRemoteHosts hosts, CollabTaskRecord task, CancellationToken ct)
+    {
+        var hostId = task.RemoteHostId!;
+        var hostName = hosts.HostName(hostId);
+        using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        connectCts.CancelAfter(TimeSpan.FromSeconds(15));
+
+        ICollabRemoteHost host;
+        try
+        {
+            host = await hosts.ConnectAsync(hostId, connectCts.Token).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            return;
+        }
+        if (!host.SupportsAcpGui || _disposed || ct.IsCancellationRequested) return;
+
+        lock (_ledger.Gate)
+        {
+            if (task.Status != CollabTaskStatus.Failed
+                || !string.Equals(task.ExitReason, CollabExitReasons.ConnectFailed, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _ledger.SetTaskStatus(task, CollabTaskStatus.Running, $"Reconnected to {hostName}; catching up…");
+            if (!string.IsNullOrWhiteSpace(task.ThreadId)
+                && _ledger.Threads.TryGetValue(task.ThreadId, out var thread)
+                && thread.Status is CollabThreadStatus.Blocked or CollabThreadStatus.Interrupted)
+            {
+                _ledger.SetThreadStatus(thread, CollabThreadStatus.Active);
+            }
+            var pending = new PendingExpectation(
+                task.CallerItemId,
+                task.TaskId,
+                task.ThreadId,
+                DateTimeOffset.UtcNow,
+                deliveryId: task.DeliveryId)
+            {
+                Accepted = true,
+                AcceptedSeq = _ledger.RecordAcceptedDelivery(task.TargetItemId, task.ThreadId),
+                AcceptedThreadRevision = string.IsNullOrWhiteSpace(task.ThreadId) ? 0 : _ledger.GetThreadTurnRevision(task.ThreadId),
+            };
+            _ledger.EnqueuePending(task.TargetItemId, pending);
+            if (!string.IsNullOrWhiteSpace(task.DeliveryId))
+            {
+                _ledger.SetTaskOwnerDelivery(task.TaskId, task.DeliveryId);
+            }
+            _ledger.Touch(task);
+        }
+
+        var project = _index.FindProjectOf(task.TargetItemId)
+            ?? new Project { Id = "", Name = task.Title, Path = "" };
+        var followed = false;
+        try
+        {
+            followed = await _remoteProvider.FollowAsync(
+                host,
+                hostName,
+                project,
+                task.TargetItemId,
+                task.TargetAgentId,
+                task.Title,
+                task.CallerItemId,
+                fresh: true,
+                connectCts.Token,
+                initialThreadId: task.ThreadId,
+                initialTaskId: task.TaskId,
+                initialDeliveryId: task.DeliveryId).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            followed = false;
+        }
+        if (followed)
+        {
+            hosts.RequestSync(hostId);
+            _ledger.SignalWaiters(task.ThreadId, [task.TaskId]);
+            RaiseChangedForItems(CollabChangeKind.Topology, task.CallerItemId, task.TargetItemId);
+        }
+    }
+
+    private async Task ResumeOneRemoteTaskAsync(ICollabRemoteHosts hosts, CollabTaskRecord task, CancellationToken ct)
+    {
+        var hostId = task.RemoteHostId!;
+        var hostName = hosts.HostName(hostId);
+        using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        connectCts.CancelAfter(TimeSpan.FromSeconds(15));
+
+        ICollabRemoteHost host;
+        try
+        {
+            host = await hosts.ConnectAsync(hostId, connectCts.Token).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            lock (_ledger.Gate)
+            {
+                if (!task.IsFinished)
+                {
+                    task.LatestActivity = $"Waiting for {hostName} to reconnect…";
+                }
+            }
+            RaiseChangedForItems(CollabChangeKind.Activity, task.CallerItemId, task.TargetItemId);
+            return;
+        }
+
+        if (!host.SupportsAcpGui || _disposed || ct.IsCancellationRequested) return;
+        var project = _index.FindProjectOf(task.TargetItemId)
+            ?? new Project { Id = "", Name = task.Title, Path = "" };
+        bool followed;
+        try
+        {
+            followed = await _remoteProvider.FollowAsync(
+                host,
+                hostName,
+                project,
+                task.TargetItemId,
+                task.TargetAgentId,
+                task.Title,
+                task.CallerItemId,
+                fresh: true,
+                connectCts.Token,
+                initialThreadId: task.ThreadId,
+                initialTaskId: task.TaskId,
+                initialDeliveryId: task.DeliveryId).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            followed = false;
+        }
+        if (followed)
+        {
+            hosts.RequestSync(hostId);
+            RaiseChangedForItems(CollabChangeKind.Topology, task.CallerItemId, task.TargetItemId);
+        }
+        else if (!_disposed && !ct.IsCancellationRequested)
+        {
+            lock (_ledger.Gate)
+            {
+                if (!task.IsFinished)
+                {
+                    task.LatestActivity = $"Waiting for {hostName} to reconnect…";
+                }
+            }
+            RaiseChangedForItems(CollabChangeKind.Activity, task.CallerItemId, task.TargetItemId);
+        }
     }
 
     private void CleanupRemovedItem(ProjectItem removed, bool notifyParent)
@@ -8501,7 +8961,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     {
         // The terminal bridge setting is local to this computer. A session on another host is delivered by that
         // host's own bridge, so this setting must not reject direct reuse of it.
-        if (ProjectLocation.IsOnRemoteHost(project))
+        if (ExecutionTargets.For(project, item).IsRemote)
         {
             return null;
         }
@@ -8805,6 +9265,12 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     {
         if (_disposed) return;
         _disposed = true;
+        try { _lifecycleCts.Cancel(); } catch (ObjectDisposedException) { }
+        lock (_resumingRemoteTasks)
+        {
+            _subscribedRemoteHosts?.HostConnected -= OnRemoteHostConnected;
+            _subscribedRemoteHosts = null;
+        }
         _projects.Changed -= OnProjectsChanged;
         _activity?.Changed -= OnActivityChanged;
         _budgetGuard?.Tripped -= OnBudgetTripped;
@@ -8817,5 +9283,6 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         _ledger.SignalWaiters();
         _ledger.Dispose();
         _sessions.Dispose();
+        _lifecycleCts.Dispose();
     }
 }

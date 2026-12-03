@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:l="using:Octopus.App.Localization"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:sidebar="using:Octopus.App.Sidebar"
              x:Class="Octopus.App.Sidebar.CodexSidebarView"
@@ -37,7 +38,7 @@
             <Setter Property="CornerRadius" Value="7" />
             <Setter Property="Padding" Value="8,5" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="Transitions">
                 <Transitions>
                     <arc:ArcBrushTransition Property="Background" Duration="0:0:0.18" />
@@ -56,7 +57,7 @@
             <Setter Property="CornerRadius" Value="7" />
             <Setter Property="Padding" Value="10,7" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         </Style>
         <Style Selector="Button.codex-popover-item:pointerover">
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
@@ -88,7 +89,8 @@
                 <arc:Button Grid.Column="1" Classes="icon" Variant="Ghost" Size="Small"
                             Width="30" Height="30"
                             Command="{Binding AddProjectCommand}"
-                            arc:Tooltip.Tip="添加项目" arc:Tooltip.Side="Bottom">
+                            AutomationProperties.Name="{l:AppLangResource NewProject}"
+                            arc:Tooltip.Tip="{l:AppLangResource NewProject}" arc:Tooltip.Side="Bottom">
                     <lucide:LucideIcon Kind="Plus" Size="14" />
                 </arc:Button>
             </Grid>
@@ -127,18 +129,18 @@
                                                         <Border Classes="codex-project-row" Classes.active="{Binding IsCurrent}">
                                                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
                                                                 <Button Background="Transparent" BorderThickness="0" Padding="0"
-                                                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                                                                         Command="{Binding ToggleExpandCommand}">
-                                                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                                        <lucide:LucideIcon Kind="Folder" Size="15"
+                                                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" VerticalAlignment="Center">
+                                                                        <lucide:LucideIcon Grid.Column="0" Kind="Folder" Size="15"
                                                                                            Foreground="{arc:ArcDesignTokenResource TextSecondary}"
                                                                                            VerticalAlignment="Center" />
-                                                                        <TextBlock Text="{Binding Name}"
+                                                                        <TextBlock Grid.Column="1" Text="{Binding Name}"
                                                                                    FontSize="13" FontWeight="Medium"
                                                                                    Foreground="{arc:ArcDesignTokenResource Foreground}"
                                                                                    TextTrimming="CharacterEllipsis"
                                                                                    VerticalAlignment="Center" />
-                                                                    </StackPanel>
+                                                                    </Grid>
                                                                 </Button>
 
                                                                 <!-- Hover right actions: ··· and SquarePen -->
@@ -146,12 +148,16 @@
                                                                     <arc:Button Classes="icon" Variant="Ghost" Size="Small"
                                                                                 Width="24" Height="24"
                                                                                 Click="OnProjectMoreClick"
-                                                                                Tag="{Binding}">
+                                                                                Tag="{Binding}"
+                                                                                AutomationProperties.Name="{l:AppLangResource ExplorerMore}"
+                                                                                arc:Tooltip.Tip="{l:AppLangResource ExplorerMore}">
                                                                         <lucide:LucideIcon Kind="Ellipsis" Size="14" />
                                                                     </arc:Button>
                                                                     <arc:Button Classes="icon" Variant="Ghost" Size="Small"
                                                                                 Width="24" Height="24"
-                                                                                Command="{Binding NewChatCommand}">
+                                                                                Command="{Binding NewChatCommand}"
+                                                                                AutomationProperties.Name="{l:AppLangResource BotNewChat}"
+                                                                                arc:Tooltip.Tip="{l:AppLangResource BotNewChat}">
                                                                         <lucide:LucideIcon Kind="SquarePen" Size="13" />
                                                                     </arc:Button>
                                                                 </StackPanel>
@@ -174,16 +180,16 @@
                                                                     <Button Classes="codex-session-row" Classes.active="{Binding IsActive}"
                                                                             Command="{Binding ActivateCommand}"
                                                                             Margin="0,1">
-                                                                        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
-                                                                            <lucide:LucideIcon Kind="{Binding IconKind}" Size="12"
+                                                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="7" VerticalAlignment="Center">
+                                                                            <lucide:LucideIcon Grid.Column="0" Kind="{Binding IconKind}" Size="12"
                                                                                                Foreground="{arc:ArcDesignTokenResource TextMuted}"
                                                                                                VerticalAlignment="Center" />
-                                                                            <TextBlock Text="{Binding Title}"
+                                                                            <TextBlock Grid.Column="1" Text="{Binding Title}"
                                                                                        FontSize="12"
                                                                                        Foreground="{arc:ArcDesignTokenResource TextSecondary}"
                                                                                        TextTrimming="CharacterEllipsis"
                                                                                        VerticalAlignment="Center" />
-                                                                        </StackPanel>
+                                                                        </Grid>
                                                                     </Button>
                                                                 </DataTemplate>
                                                             </ItemsControl.ItemTemplate>
@@ -209,13 +215,15 @@
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate x:DataType="sidebar:CodexProjectNodeViewModel">
                                                         <Grid ColumnDefinitions="*,Auto" Margin="0,2">
-                                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                                                <lucide:LucideIcon Kind="Folder" Size="12" Foreground="{arc:ArcDesignTokenResource TextMuted}" />
-                                                                <TextBlock Text="{Binding Name}" FontSize="12" Foreground="{arc:ArcDesignTokenResource TextMuted}" TextTrimming="CharacterEllipsis" />
-                                                            </StackPanel>
+                                                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" VerticalAlignment="Center">
+                                                                <lucide:LucideIcon Grid.Column="0" Kind="Folder" Size="12" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
+                                                                <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="12" Foreground="{arc:ArcDesignTokenResource TextMuted}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                            </Grid>
                                                             <arc:Button Grid.Column="1" Variant="Ghost" Size="Small" Height="22" Padding="6,0"
                                                                         Command="{Binding $parent[UserControl].((sidebar:CodexSidebarViewModel)DataContext).UnhideProjectCommand}"
-                                                                        CommandParameter="{Binding Id}">
+                                                                        CommandParameter="{Binding Id}"
+                                                                        AutomationProperties.Name="{l:AppLangResource UnhideProject}"
+                                                                        arc:Tooltip.Tip="{l:AppLangResource UnhideProject}">
                                                                 <lucide:LucideIcon Kind="Eye" Size="12" />
                                                             </arc:Button>
                                                         </Grid>
@@ -335,6 +343,7 @@
                     </arc:Button>
                     <arc:Button Grid.Column="1" Classes="icon" Variant="Ghost" Size="Small"
                                 Command="{Binding OpenSettingsCommand}"
+                                AutomationProperties.Name="{Binding SettingsLabel}"
                                 arc:Tooltip.Tip="{Binding SettingsLabel}" arc:Tooltip.Side="Top">
                         <lucide:LucideIcon Kind="Settings" Size="13" />
                     </arc:Button>
@@ -348,11 +357,11 @@
                 <StackPanel Spacing="2">
                     <!-- Header info matching Codex card -->
                     <StackPanel Spacing="6" Margin="10,6,10,8">
-                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <lucide:LucideIcon Kind="Folder" Size="15" Foreground="{arc:ArcDesignTokenResource Foreground}" />
-                            <TextBlock Text="{Binding PopoverProject.Name}" FontSize="13.5" FontWeight="SemiBold"
-                                       Foreground="{arc:ArcDesignTokenResource Foreground}" TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" VerticalAlignment="Center">
+                            <lucide:LucideIcon Grid.Column="0" Kind="Folder" Size="15" Foreground="{arc:ArcDesignTokenResource Foreground}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="{Binding PopoverProject.Name}" FontSize="13.5" FontWeight="SemiBold"
+                                       Foreground="{arc:ArcDesignTokenResource Foreground}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        </Grid>
                         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <lucide:LucideIcon Kind="MessageCircle" Size="14" Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
                             <TextBlock Text="{Binding PopoverProject.ChatCountText}" FontSize="12.5"
@@ -362,11 +371,11 @@
 
                     <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" Margin="4,2" />
 
-                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="10,6" VerticalAlignment="Center">
-                        <lucide:LucideIcon Kind="Folder" Size="14" Foreground="{arc:ArcDesignTokenResource TextMuted}" />
-                        <TextBlock Text="{Binding PopoverProject.DisplayPath}" FontSize="12"
-                                   Foreground="{arc:ArcDesignTokenResource TextSecondary}" TextTrimming="CharacterEllipsis" />
-                    </StackPanel>
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="10,6" VerticalAlignment="Center">
+                        <lucide:LucideIcon Grid.Column="0" Kind="Folder" Size="14" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="{Binding PopoverProject.DisplayPath}" FontSize="12"
+                                   Foreground="{arc:ArcDesignTokenResource TextSecondary}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </Grid>
 
                     <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" Margin="4,2" />
 

@@ -19,7 +19,7 @@ public static partial class PluginManifestReader
     ];
 
     private static readonly string[] PlainActivations = ["onStartup", "onProject", "onTerminal"];
-    private static readonly string[] PrefixActivations = ["onProject:contains:", "onAgent:", "onAgentInstalled:", "onFile:"];
+    private static readonly string[] PrefixActivations = ["onProject:contains:", "onAgent:", "onAgentInstalled:", "onFile:", "onChannel:"];
 
     [GeneratedRegex("^[a-z0-9]+(?:-[a-z0-9]+)*(?:\\.[a-z0-9]+(?:-[a-z0-9]+)*)+$", RegexOptions.CultureInvariant)]
     private static partial Regex IdPattern();

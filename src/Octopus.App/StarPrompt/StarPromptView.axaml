@@ -117,7 +117,7 @@
             <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
                 <Border Width="26" Height="26"
                         CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
-                        Background="#24F59E0B"
+                        Background="{arc:ArcDesignTokenResource WarningSubtle}"
                         VerticalAlignment="Center">
                     <Path Width="13" Height="13" Stretch="Uniform"
                           HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -180,7 +180,7 @@
             <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
                 <Border Width="26" Height="26"
                         CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
-                        Background="#242F9E63"
+                        Background="{arc:ArcDesignTokenResource SuccessSubtle}"
                         VerticalAlignment="Center">
                     <lucide:LucideIcon Kind="Check" Size="13"
                                        Foreground="{arc:ArcDesignTokenResource Success}"

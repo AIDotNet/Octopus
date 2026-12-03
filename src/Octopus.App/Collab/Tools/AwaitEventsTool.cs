@@ -21,7 +21,7 @@ public sealed class AwaitEventsTool : ICollabTool
                 ["items"] = new JsonObject { ["type"] = "string" },
                 ["description"] = "Optional list of task_id and/or thread_id values to watch (empty watches all active items for caller).",
             },
-            ["timeout_seconds"] = new JsonObject { ["type"] = "integer", ["description"] = "Seconds to wait before returning current progress (1-45, default 25)." },
+            ["timeout_seconds"] = new JsonObject { ["type"] = "integer", ["description"] = "Seconds to wait before returning current progress (0-45, default 25; 0 polls immediately without waiting)." },
             ["after_seq"] = new JsonObject
             {
                 ["type"] = "integer",
@@ -58,6 +58,6 @@ public sealed class AwaitEventsTool : ICollabTool
             ids = args.StringList("ids");
         }
 
-        return ops.AwaitEventsAsync(callerItemId, ids, Math.Clamp(args.Int("timeout_seconds") ?? 25, 1, 45), ct, afterSeq);
+        return ops.AwaitEventsAsync(callerItemId, ids, Math.Clamp(args.Int("timeout_seconds") ?? 25, 0, 45), ct, afterSeq);
     }
 }

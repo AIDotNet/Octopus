@@ -27,6 +27,8 @@ public enum RelaySignInResult
     Denied,
     /// <summary>Nobody confirmed in time.</summary>
     Expired,
+    /// <summary>The account reached its device limit.</summary>
+    DeviceLimit,
     Cancelled,
 }
 
@@ -240,6 +242,134 @@ public sealed class RelaySession(Func<string?> url, IRelaySessionStore store, Fu
         SignInEnded = false;
     }
 
+    /// <summary>Queries the sign-in providers enabled on the current server (<c>GET /api/config</c>).</summary>
+    public async Task<RelayAuthProviders> GetAuthProvidersAsync(CancellationToken cancellationToken = default)
+    {
+        var url = RelayAccountClient.ParseUrl(Url) ?? throw new InvalidOperationException("No relay address is set.");
+        return await RelayAccountClient.GetAuthProvidersAsync(url, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Requests a 6-digit email sign-in code for <paramref name="email"/>.</summary>
+    public async Task<RelayEmailStartResult> StartEmailSignInAsync(string email, CancellationToken cancellationToken = default)
+    {
+        var url = RelayAccountClient.ParseUrl(Url) ?? throw new InvalidOperationException("No relay address is set.");
+        var device = await identity().ConfigureAwait(false);
+        return await RelayAccountClient.StartEmailLoginAsync(url, email, device, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Verifies a 6-digit email code and adopts the resulting device tokens.</summary>
+    public async Task VerifyEmailSignInAsync(string email, string code, string deviceName, CancellationToken cancellationToken = default)
+    {
+        var url = RelayAccountClient.ParseUrl(Url) ?? throw new InvalidOperationException("No relay address is set.");
+        var device = await identity().ConfigureAwait(false);
+        var tokens = await RelayAccountClient.VerifyEmailLoginAsync(url, email, code, device, deviceName, kind, cancellationToken).ConfigureAwait(false);
+        await AdoptTokensAsync(url, tokens, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Starts a direct third-party OAuth sign-in for this device.</summary>
+    public async Task<RelayOAuthLogin> BeginOAuthSignInAsync(string provider, string deviceName, CancellationToken cancellationToken = default)
+    {
+        var url = RelayAccountClient.ParseUrl(Url) ?? throw new InvalidOperationException("No relay address is set.");
+        var device = await identity().ConfigureAwait(false);
+        return await RelayAccountClient.StartOAuthLoginAsync(url, provider, device, deviceName, kind, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Waits for a third-party OAuth sign-in to complete, waking immediately if <paramref name="callbackSignal"/>
+    /// completes (e.g. from the <c>octopus://auth-callback</c> deep link) while still polling as a fallback.
+    /// </summary>
+    public async Task<RelaySignInResult> CompleteOAuthSignInAsync(RelayOAuthLogin login, Task? callbackSignal = null, CancellationToken cancellationToken = default)
+    {
+        var url = RelayAccountClient.ParseUrl(Url) ?? throw new InvalidOperationException("No relay address is set.");
+        var device = await identity().ConfigureAwait(false);
+        var interval = PollInterval ?? login.Interval;
+        var unreachable = 0;
+        var callbackObserved = false;
+        try
+        {
+            while (DateTimeOffset.UtcNow < login.ExpiresAt)
+            {
+                if (callbackSignal is not null && !callbackObserved)
+                {
+                    var delay = Task.Delay(interval, cancellationToken);
+                    var winner = await Task.WhenAny(delay, callbackSignal).ConfigureAwait(false);
+                    if (ReferenceEquals(winner, callbackSignal))
+                    {
+                        callbackObserved = true;
+                    }
+                    else
+                    {
+                        await delay.ConfigureAwait(false);
+                    }
+                }
+                else
+                {
+                    await Task.Delay(interval, cancellationToken).ConfigureAwait(false);
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                RelayLoginStatus status;
+                RelayTokens? tokens;
+                try
+                {
+                    (status, tokens) = await RelayAccountClient.PollOAuthLoginAsync(url, login, device, cancellationToken).ConfigureAwait(false);
+                    unreachable = 0;
+                }
+                catch (RelayException e) when (e.Failure == RelayFailure.Unreachable && ++unreachable < 5)
+                {
+                    continue;
+                }
+
+                switch (status)
+                {
+                    case RelayLoginStatus.SignedIn:
+                        await AdoptTokensAsync(url, tokens!, cancellationToken).ConfigureAwait(false);
+                        return RelaySignInResult.SignedIn;
+                    case RelayLoginStatus.Denied:
+                        return RelaySignInResult.Denied;
+                    case RelayLoginStatus.DeviceLimit:
+                        return RelaySignInResult.DeviceLimit;
+                    case RelayLoginStatus.Expired:
+                        return RelaySignInResult.Expired;
+                    case RelayLoginStatus.SlowDown:
+                        interval += TimeSpan.FromSeconds(PollInterval is null ? 5 : 0.05);
+                        break;
+                }
+            }
+
+            return RelaySignInResult.Expired;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return RelaySignInResult.Cancelled;
+        }
+    }
+
+    /// <summary>Signs this device in using a native iOS Sign in with Apple credential.</summary>
+    public async Task SignInWithAppleAsync(string identityToken, string? authorizationCode, string? fullName, string deviceName, CancellationToken cancellationToken = default)
+    {
+        var url = RelayAccountClient.ParseUrl(Url) ?? throw new InvalidOperationException("No relay address is set.");
+        var device = await identity().ConfigureAwait(false);
+        var tokens = await RelayAccountClient.SignInWithAppleAsync(url, identityToken, authorizationCode, fullName, device, deviceName, kind, cancellationToken).ConfigureAwait(false);
+        await AdoptTokensAsync(url, tokens, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task AdoptTokensAsync(Uri url, RelayTokens tokens, CancellationToken cancellationToken)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await AdoptAsync(url, tokens).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
+        SignInEnded = false;
+        Changed?.Invoke();
+    }
+
     /// <summary>
     /// Starts signing this device in: the code to show and the page to open. Throws <see cref="RelayException"/>
     /// (and <see cref="InvalidOperationException"/> when no address is set).
@@ -334,6 +464,8 @@ public sealed class RelaySession(Func<string?> url, IRelaySessionStore store, Fu
                         return RelaySignInResult.SignedIn;
                     case RelayLoginStatus.Denied:
                         return RelaySignInResult.Denied;
+                    case RelayLoginStatus.DeviceLimit:
+                        return RelaySignInResult.DeviceLimit;
                     case RelayLoginStatus.Expired:
                         return RelaySignInResult.Expired;
                     case RelayLoginStatus.SlowDown:
@@ -357,6 +489,38 @@ public sealed class RelaySession(Func<string?> url, IRelaySessionStore store, Fu
     {
         await LoadAsync().ConfigureAwait(false);
         await SignOutCoreAsync().ConfigureAwait(false);
+        SignInEnded = false;
+        Changed?.Invoke();
+    }
+
+    /// <summary>Permanently deletes the signed-in account at the server (<c>DELETE /v1/me</c>) and clears local credentials.</summary>
+    public async Task DeleteAccountAsync(CancellationToken cancellationToken = default)
+    {
+        await LoadAsync().ConfigureAwait(false);
+        var endpoint = await GetAsync(fresh: false, cancellationToken).ConfigureAwait(false)
+            ?? throw new RelayException(RelayFailure.Unauthorized, "Not signed in.");
+        try
+        {
+            await RelayAccountClient.DeleteAccountAsync(endpoint, cancellationToken).ConfigureAwait(false);
+        }
+        catch (RelayException e) when (e.Failure == RelayFailure.Unauthorized)
+        {
+            var fresh = await GetAsync(fresh: true, cancellationToken).ConfigureAwait(false)
+                ?? throw new RelayException(RelayFailure.Unauthorized, "Sign-in has ended.");
+            await RelayAccountClient.DeleteAccountAsync(fresh, cancellationToken).ConfigureAwait(false);
+        }
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            (_session, _accessToken) = (null, null);
+            await KeepAsync(null).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+
         SignInEnded = false;
         Changed?.Invoke();
     }

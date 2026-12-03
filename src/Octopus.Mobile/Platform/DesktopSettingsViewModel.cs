@@ -65,7 +65,8 @@ public sealed partial class DesktopProviderRowViewModel : ObservableObject
             var secret = MobileLangResources.Get(Provider.HasSecret
                 ? MobileLangResourceKind.DesktopSettingsSecretReady
                 : MobileLangResourceKind.DesktopSettingsSecretMissing);
-            return $"{Provider.Protocol} · {Provider.ModelCount} models · {secret}";
+            var models = MobileLangResources.Format(MobileLangResourceKind.DesktopSettingsModelCount, Provider.ModelCount);
+            return $"{Provider.Protocol} · {models} · {secret}";
         }
     }
 
@@ -113,6 +114,9 @@ public sealed partial class DesktopSettingsViewModel : ObservableObject, IDispos
     private readonly IRemoteWorkspace _workspace;
     private readonly INavigator _navigator;
     private readonly List<RemoteHost> _hosts;
+    private RemoteHostSettings? _lastSnapshot;
+    private RemoteHost? _loadingHost;
+    private int _loadGeneration;
     private bool _applyingSnapshot;
     private bool _disposed;
 
@@ -146,6 +150,7 @@ public sealed partial class DesktopSettingsViewModel : ObservableObject, IDispos
     [ObservableProperty] public partial bool IsLoading { get; private set; }
     [ObservableProperty] public partial bool IsLoaded { get; private set; }
     [ObservableProperty] public partial bool IsRunningCleanup { get; private set; }
+    [ObservableProperty] public partial bool IsCleanupConfirmOpen { get; set; }
     [ObservableProperty] public partial string? ErrorMessage { get; private set; }
 
     // Agents & Collab
@@ -174,6 +179,9 @@ public sealed partial class DesktopSettingsViewModel : ObservableObject, IDispos
     public ObservableCollection<DesktopPluginRowViewModel> Plugins { get; } = [];
 
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+    public bool ShowLoadingPlaceholder => IsLoading && !IsLoaded;
+    public bool CanRunCleanup => !IsRunningCleanup && CleanupCandidateCount > 0;
+    public string CleanupConfirmBody => MobileLangResources.Format(MobileLangResourceKind.DesktopSettingsCleanupConfirmBody, CleanupCandidateCount);
     public bool HasAgents => Agents.Count > 0;
     public bool HasProviders => Providers.Count > 0;
     public bool HasNoProviders => IsLoaded && Providers.Count == 0;
@@ -184,13 +192,39 @@ public sealed partial class DesktopSettingsViewModel : ObservableObject, IDispos
         ? $"{MobileLangResources.Format(MobileLangResourceKind.DesktopSettingsCleanupCandidates, CleanupCandidateCount)} · {CleanupLastSummary}"
         : MobileLangResources.Format(MobileLangResourceKind.DesktopSettingsCleanupCandidates, CleanupCandidateCount);
 
-    public bool ShowAgentsSection => IsLoaded && Matches("智能体", "协作", "代理", "对话", "agent", "collab", "proxy", "gui");
-    public bool ShowProvidersSection => IsLoaded && Matches("模型", "提供商", "api", "key", "provider", "anthropic", "openai");
+    public bool ShowAgentsSection => IsLoaded && (Matches("智能体", "协作", "代理", "对话", "agent", "collab", "proxy", "gui") || MatchesAny(Agents.Select(a => a.Name)));
+    public bool ShowProvidersSection => IsLoaded && (Matches("模型", "提供商", "api", "key", "provider", "anthropic", "openai") || MatchesAny(Providers.Select(p => p.Name)));
     public bool ShowGeneralSection => IsLoaded && Matches("通用", "终端", "字号", "托盘", "自启", "粘贴", "general", "terminal", "font", "tray");
     public bool ShowCleanupSection => IsLoaded && Matches("清理", "分支", "工作区", "worktree", "cleanup", "branch");
-    public bool ShowPluginsSection => IsLoaded && Matches("插件", "plugin", "usage", "git");
+    public bool ShowPluginsSection => IsLoaded && (Matches("插件", "plugin", "usage", "git") || MatchesAny(Plugins.Select(p => p.Name)));
+    public bool IsSearchEmpty => IsLoaded && !string.IsNullOrWhiteSpace(SearchQuery)
+        && !ShowAgentsSection && !ShowProvidersSection && !ShowGeneralSection && !ShowCleanupSection && !ShowPluginsSection;
 
-    partial void OnSelectedHostIndexChanged(int value) => _ = LoadAsync();
+    partial void OnSelectedHostIndexChanged(int value)
+    {
+        _loadGeneration++;
+        _loadingHost = null;
+        IsLoading = false;
+        _lastSnapshot = null;
+        IsLoaded = false;
+        ErrorMessage = null;
+        Agents.Clear();
+        Providers.Clear();
+        Plugins.Clear();
+        OnPropertyChanged(nameof(HasError));
+        NotifySectionVisibility();
+        OnPropertyChanged(nameof(ShowLoadingPlaceholder));
+        _ = LoadAsync();
+    }
+
+    partial void OnIsLoadingChanged(bool value) => OnPropertyChanged(nameof(ShowLoadingPlaceholder));
+    partial void OnIsLoadedChanged(bool value) => OnPropertyChanged(nameof(ShowLoadingPlaceholder));
+    partial void OnIsRunningCleanupChanged(bool value) => OnPropertyChanged(nameof(CanRunCleanup));
+    partial void OnCleanupCandidateCountChanged(int value)
+    {
+        OnPropertyChanged(nameof(CanRunCleanup));
+        OnPropertyChanged(nameof(CleanupConfirmBody));
+    }
 
     partial void OnSearchQueryChanged(string value) => NotifySectionVisibility();
 
@@ -200,9 +234,14 @@ public sealed partial class DesktopSettingsViewModel : ObservableObject, IDispos
     partial void OnAllowRemoteHostsChanged(bool value) => PushIfInteractive(new UpdateHostSettingsMessage { AllowRemoteHosts = value });
     partial void OnLaunchAtLoginChanged(bool value) => PushIfInteractive(new UpdateHostSettingsMessage { LaunchAtLogin = value });
     partial void OnCloseToTrayChanged(bool value) => PushIfInteractive(new UpdateHostSettingsMessage { CloseToTray = value });
+    public bool CanSmallerDesktopFont => DesktopTerminalFontSize > 8;
+    public bool CanLargerDesktopFont => DesktopTerminalFontSize < 24;
+
     partial void OnDesktopTerminalFontSizeChanged(double value)
     {
         OnPropertyChanged(nameof(DesktopTerminalFontText));
+        OnPropertyChanged(nameof(CanSmallerDesktopFont));
+        OnPropertyChanged(nameof(CanLargerDesktopFont));
         PushIfInteractive(new UpdateHostSettingsMessage { TerminalFontSize = value });
     }
     partial void OnRestoreItemsOnStartupChanged(bool value) => PushIfInteractive(new UpdateHostSettingsMessage { RestoreItemsOnStartup = value });
@@ -225,8 +264,17 @@ public sealed partial class DesktopSettingsViewModel : ObservableObject, IDispos
     private void LargerDesktopFont() => DesktopTerminalFontSize = Math.Min(24, DesktopTerminalFontSize + 1);
 
     [RelayCommand]
+    private void RequestRunCleanup()
+    {
+        if (!CanRunCleanup) return;
+        OnPropertyChanged(nameof(CleanupConfirmBody));
+        IsCleanupConfirmOpen = true;
+    }
+
+    [RelayCommand]
     private async Task RunCleanupNowAsync()
     {
+        IsCleanupConfirmOpen = false;
         if (_disposed || SelectedHost is not { } host || IsRunningCleanup) return;
         IsRunningCleanup = true;
         try
@@ -252,7 +300,10 @@ public sealed partial class DesktopSettingsViewModel : ObservableObject, IDispos
 
     public async Task LoadAsync(bool rescanAgents = false)
     {
-        if (_disposed || SelectedHost is not { } host || IsLoading) return;
+        if (_disposed || SelectedHost is not { } host) return;
+        if (IsLoading && ReferenceEquals(_loadingHost, host)) return;
+        var generation = ++_loadGeneration;
+        _loadingHost = host;
         IsLoading = true;
         ErrorMessage = null;
         OnPropertyChanged(nameof(HasError));
@@ -261,17 +312,17 @@ public sealed partial class DesktopSettingsViewModel : ObservableObject, IDispos
             if (rescanAgents)
             {
                 await _workspace.RefreshAgentsAsync(host, rescan: true);
-                if (_disposed) return;
+                if (_disposed || generation != _loadGeneration || !ReferenceEquals(SelectedHost, host)) return;
             }
             var snapshot = await _workspace.GetHostSettingsAsync(host);
-            if (_disposed) return;
+            if (_disposed || generation != _loadGeneration || !ReferenceEquals(SelectedHost, host)) return;
             ApplySnapshot(snapshot);
             IsLoaded = true;
             NotifySectionVisibility();
         }
         catch (IOException e)
         {
-            if (!_disposed)
+            if (!_disposed && generation == _loadGeneration && ReferenceEquals(SelectedHost, host))
             {
                 ErrorMessage = e.Message;
                 OnPropertyChanged(nameof(HasError));
@@ -279,7 +330,11 @@ public sealed partial class DesktopSettingsViewModel : ObservableObject, IDispos
         }
         finally
         {
-            IsLoading = false;
+            if (generation == _loadGeneration)
+            {
+                _loadingHost = null;
+                IsLoading = false;
+            }
         }
     }
 
@@ -292,17 +347,19 @@ public sealed partial class DesktopSettingsViewModel : ObservableObject, IDispos
     public async Task ApplyUpdateAsync(UpdateHostSettingsMessage update)
     {
         if (_disposed || SelectedHost is not { } host) return;
+        var generation = _loadGeneration;
         try
         {
             var updated = await _workspace.UpdateHostSettingsAsync(host, update);
-            if (_disposed) return;
+            if (_disposed || generation != _loadGeneration || !ReferenceEquals(SelectedHost, host)) return;
             ApplySnapshot(updated);
             ToastRequested?.Invoke(MobileLangResources.Get(MobileLangResourceKind.DesktopSettingsSavedToast));
         }
         catch (IOException e)
         {
-            if (!_disposed)
+            if (!_disposed && generation == _loadGeneration && ReferenceEquals(SelectedHost, host))
             {
+                if (_lastSnapshot is { } prev) ApplySnapshot(prev);
                 ErrorMessage = e.Message;
                 OnPropertyChanged(nameof(HasError));
             }
@@ -311,6 +368,7 @@ public sealed partial class DesktopSettingsViewModel : ObservableObject, IDispos
 
     private void ApplySnapshot(RemoteHostSettings s)
     {
+        _lastSnapshot = s;
         _applyingSnapshot = true;
         try
         {
@@ -359,6 +417,7 @@ public sealed partial class DesktopSettingsViewModel : ObservableObject, IDispos
         OnPropertyChanged(nameof(ShowGeneralSection));
         OnPropertyChanged(nameof(ShowCleanupSection));
         OnPropertyChanged(nameof(ShowPluginsSection));
+        OnPropertyChanged(nameof(IsSearchEmpty));
     }
 
     private bool Matches(params string[] keywords)
@@ -368,6 +427,17 @@ public sealed partial class DesktopSettingsViewModel : ObservableObject, IDispos
         foreach (var kw in keywords)
         {
             if (kw.Contains(q, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    private bool MatchesAny(IEnumerable<string> values)
+    {
+        var q = SearchQuery.Trim();
+        if (q.Length == 0) return true;
+        foreach (var value in values)
+        {
+            if (value.Contains(q, StringComparison.OrdinalIgnoreCase)) return true;
         }
         return false;
     }

@@ -388,7 +388,10 @@ public sealed class DeviceWorkspaces(
         }
     }
 
-    public async Task<DeviceWorkspaceRemoval> RemoveAsync(Project project, ProjectWorkspace workspace, bool force, bool deleteBranch, CancellationToken cancellationToken = default)
+    public Task<DeviceWorkspaceRemoval> RemoveAsync(Project project, ProjectWorkspace workspace, bool force, bool deleteBranch, CancellationToken cancellationToken = default) =>
+        RemoveAsync(project, workspace, force, deleteBranch, forceDeleteBranch: false, cancellationToken);
+
+    public async Task<DeviceWorkspaceRemoval> RemoveAsync(Project project, ProjectWorkspace workspace, bool force, bool deleteBranch, bool forceDeleteBranch, CancellationToken cancellationToken = default)
     {
         if (workspace.Device is not { } device) return new DeviceWorkspaceRemoval(false, Error: "Not a workspace of another computer.");
         RemoveWorkspaceResultMessage result;
@@ -402,6 +405,7 @@ public sealed class DeviceWorkspaces(
                 WorkspaceId = device.RemoteWorkspaceId,
                 Force = force,
                 DeleteBranch = deleteBranch,
+                ForceDeleteBranch = forceDeleteBranch,
             }, cancellationToken).ConfigureAwait(false);
         }
         catch (RemoteException e) when (e.Code == RemoteMethods.NotFound)
@@ -439,7 +443,7 @@ public sealed class DeviceWorkspaces(
     }
 
     private static DeviceWorkspaceStatus ToStatus(WorkspaceStatusMessage status) =>
-        new(true, status.Exists, status.ChangedFiles, status.RunningItems, status.Ahead);
+        new(true, status.Exists, status.ChangedFiles, status.RunningItems, status.Ahead, HeadSha: status.HeadSha, Branch: status.Branch);
 
     private string UpdateHostText(WorkspaceDeviceBinding device) => Plugins.PluginText.Get(
         $"「{runtime.HostName(device.HostId)}」上的 Octopus 版本过旧，请先升级。",

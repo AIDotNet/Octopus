@@ -224,6 +224,67 @@ public sealed class SharedBotAggregationTests
     }
 
     [AvaloniaFact]
+    public async Task Remote_group_history_pages_on_demand_and_resets_when_switching_threads()
+    {
+        var runtime = AppHost.Get<RemoteClientRuntime>();
+        var shared = AppHost.Get<SharedBotsViewModel>();
+        var identity = await AppHost.Get<RemoteIdentityProvider>().GetAsync();
+        await using var host = new BotComputer("Studio", identity, supportsGroups: true);
+        var history = Enumerable.Range(1, 180).Select(sequence => new BotGroupEntryDto
+        {
+            Id = $"message-{sequence}",
+            GroupId = BotComputer.GroupId,
+            Sequence = sequence,
+            ThreadId = sequence <= 90 ? null : BotComputer.GroupThreadId,
+            Text = $"Message {sequence}",
+        }).ToArray();
+        host.Workspace.PublishGroupHistory(history);
+        runtime.Dial = (_, _) => host.Dial();
+        runtime.Hosts.Add(host.Identity.PublicKey, new DeviceDescription("Studio", DeviceKind.Desktop), ["ws://192.0.2.1:47600/"]);
+        try
+        {
+            await Complete(runtime.ConnectAsync(host.Identity.Id));
+            await Until(() => shared.Hosts.Any(h => h.Groups.Count > 0), "The host group must appear in the sidebar.");
+            shared.Hosts.Single().Groups.Single().SelectCommand.Execute(null);
+            await Until(() => shared.NativeGroupRoom?.Messages.Count > 0 && !shared.GroupRoom.IsBusy, "The remote room must load its latest page.");
+            var room = shared.NativeGroupRoom!;
+            Assert.Equal(Enumerable.Range(61, 30).Select(i => (long)i), room.Messages.Select(m => m.Sequence));
+            Assert.True(room.HasEarlier);
+            Assert.All(host.Workspace.GroupReads, read => { Assert.Null(read.BeforeSequence); Assert.Equal(30, read.Limit); });
+
+            host.Workspace.GroupReads.Clear();
+            await Complete(room.LoadEarlierCommand.ExecuteAsync(null));
+            var older = Assert.Single(host.Workspace.GroupReads);
+            Assert.Equal((BotComputer.GroupId, null, 61, 30), (older.GroupId, older.ThreadId, older.BeforeSequence, older.Limit));
+            Assert.Equal(Enumerable.Range(31, 60).Select(i => (long)i), room.Messages.Select(m => m.Sequence));
+
+            host.Workspace.GroupReads.Clear();
+            host.Workspace.PublishGroupHistory([.. history, new BotGroupEntryDto
+                { Id = "new-message", GroupId = BotComputer.GroupId, Sequence = 181, Text = "New main room message" }]);
+            await Until(() => room.Messages.LastOrDefault()?.Sequence == 181 && !shared.GroupRoom.IsBusy, "A host change must refresh the visible room.");
+            Assert.Equal(Enumerable.Range(31, 60).Select(i => (long)i).Append(181), room.Messages.Select(m => m.Sequence));
+            Assert.All(host.Workspace.GroupReads, read => Assert.Null(read.BeforeSequence));
+
+            host.Workspace.GroupReads.Clear();
+            room.RoomTabs.Single(tab => tab.ThreadId == BotComputer.GroupThreadId).SelectCommand.Execute(null);
+            await Until(() => room.Messages.LastOrDefault()?.Sequence == 180 && !shared.GroupRoom.IsBusy, "The selected topic must load its own tail.");
+            Assert.Equal(Enumerable.Range(151, 30).Select(i => (long)i), room.Messages.Select(m => m.Sequence));
+            Assert.True(room.HasEarlier);
+            Assert.All(host.Workspace.GroupReads, read =>
+            {
+                Assert.Equal(BotComputer.GroupThreadId, read.ThreadId);
+                Assert.Null(read.BeforeSequence);
+                Assert.Equal(30, read.Limit);
+            });
+        }
+        finally
+        {
+            shared.ClearRemoteSelection();
+            await Complete(runtime.DisconnectAllAsync());
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Sidebar_combines_local_and_two_connected_hosts_and_routes_colliding_bot_and_chat_ids_to_their_host()
     {
         var bots = AppHost.Get<IBotService>();
@@ -733,6 +794,14 @@ public sealed class SharedBotAggregationTests
         }
 
         public ConcurrentQueue<BotGroupSendMessage> GroupSends { get; } = new();
+        public ConcurrentQueue<BotGroupRoomReadRequestMessage> GroupReads { get; } = new();
+        private IReadOnlyList<BotGroupEntryDto>? _groupHistory;
+        public void PublishGroupHistory(IReadOnlyList<BotGroupEntryDto> history)
+        {
+            _groupHistory = history;
+            Changed?.Invoke();
+        }
+
         public ConcurrentQueue<UpdateBotGroupMessage> GroupUpdates { get; } = new();
         public ConcurrentQueue<CreateBotGroupMessage> GroupCreates { get; } = new();
         public ConcurrentQueue<ImportBotMessage> Imports { get; } = new();
@@ -793,6 +862,18 @@ public sealed class SharedBotAggregationTests
         public Task<BotGroupRoomSnapshotMessage> ReadBotGroupRoomAsync(BotGroupRoomReadRequestMessage request)
         {
             var group = request.GroupId == BotComputer.GroupId ? Group() : _createdGroups.Single(g => g.Id == request.GroupId);
+            if (_groupHistory is { } history)
+            {
+                GroupReads.Enqueue(request);
+                var matching = history.Where(m => m.ThreadId == request.ThreadId && (request.BeforeSequence is null || m.Sequence < request.BeforeSequence)).ToList();
+                return Task.FromResult(new BotGroupRoomSnapshotMessage
+                {
+                    Group = group,
+                    ThreadId = request.ThreadId,
+                    Messages = matching.TakeLast(request.Limit).ToList(),
+                    HasEarlier = matching.Count > request.Limit,
+                });
+            }
             var first = new BotGroupEntryDto
             {
                 Id = "same-group-message-id",

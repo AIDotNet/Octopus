@@ -13,11 +13,6 @@
         <shell:MobileCardStyles />
     </arcm:Page.Styles>
     <arcm:Page.Resources>
-        <StreamGeometry x:Key="GitBranchGlyph">M6 3v12 M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M18 9a9 9 0 0 1-9 9</StreamGeometry>
-        <StreamGeometry x:Key="LinkGlyph">M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71 M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71</StreamGeometry>
-        <StreamGeometry x:Key="FolderOpenGlyph">M6 14l1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2</StreamGeometry>
-        <StreamGeometry x:Key="MoreGlyph">M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z M19 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z M5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z</StreamGeometry>
-
         <!-- One session: its square, title, optional GUI/worktree tags, detail, preview, and live state. -->
         <DataTemplate x:Key="SessionRow" x:DataType="common:SessionRowViewModel">
             <arcm:ListItem Classes="cardSessionRow" ShowChevron="True" Command="{Binding OpenCommand}">
@@ -134,7 +129,8 @@
                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Button>
                             <Button Classes="projectChevronBtn"
-                                    Command="{Binding ToggleExpandedCommand}">
+                                    Command="{Binding ToggleExpandedCommand}"
+                                    AutomationProperties.Name="{l:MobileLangResource ToggleExpand}">
                                 <arc:ArcGlyph Classes="disclosure-chevron"
                                               Classes.expanded="{Binding IsExpanded}"
                                               Data="{x:Static arc:ArcIcons.ChevronDown}" Size="15"
@@ -246,7 +242,7 @@
                                                         Background="{Binding GroupDotBrush}"
                                                         VerticalAlignment="Center"
                                                         IsVisible="{Binding HasGroupDot}" />
-                                                <arc:ArcGlyph Data="{StaticResource FolderOpenGlyph}" Size="12"
+                                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.FolderOpen}" Size="12"
                                                               VerticalAlignment="Center"
                                                               IsVisible="{Binding !HasGroupDot}" />
                                                 <TextBlock Text="{Binding GroupActionLabel}" MaxWidth="86" TextTrimming="CharacterEllipsis" />
@@ -361,7 +357,7 @@
                                                 VerticalAlignment="Center"
                                                 IsVisible="{Binding HasColorDot}" />
                                         <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
-                                        <arc:ArcGlyph Data="{StaticResource LinkGlyph}" Size="10"
+                                        <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Link}" Size="10"
                                                       VerticalAlignment="Center"
                                                       IsVisible="{Binding IsMerged}" />
                                         <TextBlock Classes="monoCount" Text="{Binding CountText}" Opacity="0.72" VerticalAlignment="Center" />
@@ -385,7 +381,7 @@
             <!-- Live host status summary + Expand/Collapse all toggle -->
             <Border Classes="hostSummaryBar" Margin="16,0">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" IsVisible="{Binding HasActiveSummary}">
+                    <WrapPanel Orientation="Horizontal" ItemSpacing="10" LineSpacing="4" VerticalAlignment="Center" IsVisible="{Binding HasActiveSummary}">
                         <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding HasWaiting}" VerticalAlignment="Center">
                             <Border Classes="statusDot warning" />
                             <TextBlock Classes="summaryStat warning" Text="{Binding WaitingSummaryText}" />
@@ -398,7 +394,7 @@
                             <Border Classes="statusDot danger" />
                             <TextBlock Classes="summaryStat danger" Text="{Binding ErrorSummaryText}" />
                         </StackPanel>
-                    </StackPanel>
+                    </WrapPanel>
                     <TextBlock Classes="muted"
                                Text="{Binding ProjectCountSummaryText}"
                                VerticalAlignment="Center"
@@ -421,23 +417,23 @@
                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                     <Border Grid.Column="0" Width="36" Height="36" CornerRadius="10"
                             Background="{Binding ActiveGroupOpenBg}" VerticalAlignment="Center">
-                        <arc:ArcGlyph Data="{StaticResource FolderOpenGlyph}" Size="18"
+                        <arc:ArcGlyph Data="{x:Static arc:ArcIcons.FolderOpen}" Size="18"
                                       Foreground="{Binding ActiveGroupTintBrush}"
                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <TextBlock Classes="projectCardTitle" Text="{Binding ActiveGroupName}" VerticalAlignment="Center" />
-                            <Border Classes="branchTag">
+                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" HorizontalAlignment="Left">
+                            <TextBlock Grid.Column="0" Classes="projectCardTitle" Text="{Binding ActiveGroupName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            <Border Grid.Column="1" Classes="branchTag">
                                 <TextBlock Text="{Binding ActiveGroupCountText}" />
                             </Border>
-                            <Border Classes="groupMergeTag" Background="{Binding ActiveGroupOpenBg}" IsVisible="{Binding ActiveGroupIsMerged}">
+                            <Border Grid.Column="2" Classes="groupMergeTag" Background="{Binding ActiveGroupOpenBg}" IsVisible="{Binding ActiveGroupIsMerged}">
                                 <StackPanel Orientation="Horizontal" Spacing="3">
-                                    <arc:ArcGlyph Data="{StaticResource LinkGlyph}" Size="10" Foreground="{Binding ActiveGroupTintBrush}" VerticalAlignment="Center" />
+                                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Link}" Size="10" Foreground="{Binding ActiveGroupTintBrush}" VerticalAlignment="Center" />
                                     <TextBlock Text="{l:MobileLangResource ProjectGroupMergeBadge}" Foreground="{Binding ActiveGroupTintBrush}" />
                                 </StackPanel>
                             </Border>
-                        </StackPanel>
+                        </Grid>
                         <TextBlock Classes="secondary" Text="{Binding ActiveGroupSubtitle}" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                     <Button Name="ManageActiveGroupButton"
@@ -511,22 +507,22 @@
                                                             <Border Width="38" Height="38" CornerRadius="10"
                                                                     Background="{Binding OpenFolderBg}"
                                                                     IsVisible="{Binding IsExpanded}">
-                                                                <arc:ArcGlyph Data="{StaticResource FolderOpenGlyph}" Size="19"
+                                                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.FolderOpen}" Size="19"
                                                                               Foreground="{Binding TintBrush}"
                                                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                             </Border>
                                                         </Panel>
                                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                                <TextBlock Classes="projectCardTitle" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                                <TextBlock Classes="muted monoCount" Text="{Binding CountText}" VerticalAlignment="Center" />
-                                                                <Border Classes="groupMergeTag" Background="{Binding OpenFolderBg}" IsVisible="{Binding IsMerged}">
+                                                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" HorizontalAlignment="Left">
+                                                                <TextBlock Grid.Column="0" Classes="projectCardTitle" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                                <TextBlock Grid.Column="1" Classes="muted monoCount" Text="{Binding CountText}" VerticalAlignment="Center" />
+                                                                <Border Grid.Column="2" Classes="groupMergeTag" Background="{Binding OpenFolderBg}" IsVisible="{Binding IsMerged}">
                                                                     <StackPanel Orientation="Horizontal" Spacing="3">
-                                                                        <arc:ArcGlyph Data="{StaticResource LinkGlyph}" Size="10" Foreground="{Binding TintBrush}" VerticalAlignment="Center" />
+                                                                        <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Link}" Size="10" Foreground="{Binding TintBrush}" VerticalAlignment="Center" />
                                                                         <TextBlock Text="{l:MobileLangResource ProjectGroupMergeBadge}" Foreground="{Binding TintBrush}" />
                                                                     </StackPanel>
                                                                 </Border>
-                                                            </StackPanel>
+                                                            </Grid>
                                                             <TextBlock Classes="projectCardPath" Text="{Binding MemberPreviewText}" />
                                                         </StackPanel>
                                                     </Grid>
@@ -547,10 +543,11 @@
                                                             Command="{Binding ManageCommand}"
                                                             IsVisible="{Binding CanManage}"
                                                             AutomationProperties.Name="{l:MobileLangResource ProjectGroupManageTitle}">
-                                                        <arc:ArcGlyph Data="{StaticResource MoreGlyph}" Size="15"
+                                                        <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Ellipsis}" Size="15"
                                                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
                                                     </Button>
-                                                    <Button Classes="projectChevronBtn" Command="{Binding ToggleExpandedCommand}">
+                                                    <Button Classes="projectChevronBtn" Command="{Binding ToggleExpandedCommand}"
+                                                            AutomationProperties.Name="{l:MobileLangResource ToggleExpand}">
                                                         <arc:ArcGlyph Classes="disclosure-chevron"
                                                                       Classes.expanded="{Binding IsExpanded}"
                                                                       Data="{x:Static arc:ArcIcons.ChevronDown}" Size="15"
@@ -571,7 +568,7 @@
                                                             BorderBrush="{Binding MergeBarBorder}"
                                                             BorderThickness="1">
                                                         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
-                                                            <arc:ArcGlyph Grid.Column="0" Data="{StaticResource LinkGlyph}" Size="12"
+                                                            <arc:ArcGlyph Grid.Column="0" Data="{x:Static arc:ArcIcons.Link}" Size="12"
                                                                           Foreground="{Binding TintBrush}" VerticalAlignment="Center" />
                                                             <TextBlock Grid.Column="1" Classes="secondary" Text="{Binding MergeBarText}"
                                                                        TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
@@ -671,8 +668,7 @@
                         IsOpen="{Binding IsOpen, Mode=TwoWay}"
                         MaxHeightFraction="0.92"
                         Title="{l:MobileLangResource NewSession}">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Margin="0,4,0,16" Spacing="10">
+                <StackPanel Margin="0,4,0,16" Spacing="10">
                         <arcm:ListGroup Name="ProjectChoices"
                                         Header="{l:MobileLangResource NewSessionProject}"
                                         ItemsSource="{Binding Projects}">
@@ -711,7 +707,7 @@
                                                 <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Folder}" Size="16"
                                                               Foreground="{arc:ArcDesignTokenResource TextSecondary}"
                                                               IsVisible="{Binding IsDefault}" />
-                                                <arc:ArcGlyph Data="{StaticResource GitBranchGlyph}" Size="16"
+                                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.GitBranch}" Size="16"
                                                               Foreground="{arc:ArcDesignTokenResource Accent}"
                                                               IsVisible="{Binding IsWorktree}" />
                                                 <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Plus}" Size="16"
@@ -744,7 +740,7 @@
                                                    ShowChevron="True"
                                                    Command="{Binding OpenBaseBranchMenuCommand}">
                                         <arcm:ListItem.Trailing>
-                                            <TextBlock Text="{Binding BaseBranchText}" VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding BaseBranchText}" MaxWidth="180" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                         </arcm:ListItem.Trailing>
                                     </arcm:ListItem>
                                 </arcm:ListGroup>
@@ -764,7 +760,7 @@
                                                    ShowChevron="{Binding HasAvailableExistingBranches}"
                                                    Command="{Binding OpenExistingBranchMenuCommand}">
                                         <arcm:ListItem.Trailing>
-                                            <TextBlock Text="{Binding ExistingBranchText}" VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding ExistingBranchText}" MaxWidth="180" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                         </arcm:ListItem.Trailing>
                                     </arcm:ListItem>
                                 </arcm:ListGroup>
@@ -823,26 +819,36 @@
 
                         <StackPanel Spacing="10" IsVisible="{Binding IsAgent}">
                             <arcm:ListGroup>
-                                <arcm:ListItem Name="LaunchAsGuiRow"
-                                               Content="{l:MobileLangResource NewSessionLaunchGui}"
-                                               Subtitle="{Binding LaunchAsGuiSubtitle}">
-                                    <arcm:ListItem.Trailing>
+                                <arcm:ListCell Name="LaunchAsGuiRow">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock Text="{l:MobileLangResource NewSessionLaunchGui}" TextWrapping="Wrap" />
+                                            <TextBlock Classes="secondary" Text="{Binding LaunchAsGuiSubtitle}" TextWrapping="Wrap" TextTrimming="None" />
+                                        </StackPanel>
                                         <arcm:Switch Name="LaunchAsGuiSwitch"
+                                                     Grid.Column="1"
                                                      IsChecked="{Binding LaunchAsGui, Mode=TwoWay}"
-                                                     IsEnabled="{Binding CanLaunchAsGui}" />
-                                    </arcm:ListItem.Trailing>
-                                </arcm:ListItem>
+                                                     IsEnabled="{Binding CanLaunchAsGui}"
+                                                     VerticalAlignment="Center" />
+                                    </Grid>
+                                </arcm:ListCell>
                             </arcm:ListGroup>
 
                             <arcm:ListGroup IsVisible="{Binding ShowCloudProvider}">
-                                <arcm:ListItem Name="CloudProviderRow"
-                                               Content="CoWork"
-                                               Subtitle="{Binding CloudProviderText}">
-                                    <arcm:ListItem.Trailing>
+                                <arcm:ListCell Name="CloudProviderRow">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                        <arc:ArcGlyph Grid.Column="0" Data="{x:Static arc:ArcIcons.Zap}" Size="18"
+                                                      Foreground="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                            <TextBlock Text="CoWork" />
+                                            <TextBlock Classes="secondary" Text="{Binding CloudProviderText}" TextWrapping="Wrap" TextTrimming="None" />
+                                        </StackPanel>
                                         <arcm:Switch Name="UseCloudCoWorkSwitch"
-                                                     IsChecked="{Binding UseCloudCoWork, Mode=TwoWay}" />
-                                    </arcm:ListItem.Trailing>
-                                </arcm:ListItem>
+                                                     Grid.Column="2"
+                                                     IsChecked="{Binding UseCloudCoWork, Mode=TwoWay}"
+                                                     VerticalAlignment="Center" />
+                                    </Grid>
+                                </arcm:ListCell>
                             </arcm:ListGroup>
 
                             <arcm:ListGroup>
@@ -851,7 +857,7 @@
                                                ShowChevron="True"
                                                Command="{Binding OpenModelMenuCommand}">
                                     <arcm:ListItem.Trailing>
-                                        <TextBlock Text="{Binding ModelText}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding ModelText}" MaxWidth="180" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                     </arcm:ListItem.Trailing>
                                 </arcm:ListItem>
                             </arcm:ListGroup>
@@ -865,11 +871,12 @@
                                      IsVisible="{Binding HasEfforts}" />
 
                             <arcm:ListGroup IsVisible="{Binding ShowInjectTaskPrompt}">
-                                <arcm:ListItem Name="InjectTaskRow" Content="{l:MobileLangResource WorkspaceTaskInjectPrompt}">
-                                    <arcm:ListItem.Trailing>
-                                        <arcm:Switch Name="InjectTaskSwitch" IsChecked="{Binding InjectTaskPrompt, Mode=TwoWay}" />
-                                    </arcm:ListItem.Trailing>
-                                </arcm:ListItem>
+                                <arcm:ListCell Name="InjectTaskRow">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                        <TextBlock Grid.Column="0" Text="{l:MobileLangResource WorkspaceTaskInjectPrompt}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                        <arcm:Switch Name="InjectTaskSwitch" Grid.Column="1" IsChecked="{Binding InjectTaskPrompt, Mode=TwoWay}" VerticalAlignment="Center" />
+                                    </Grid>
+                                </arcm:ListCell>
                             </arcm:ListGroup>
 
                             <TextBlock Classes="fieldLabel" Margin="32,0,16,0" Text="{l:MobileLangResource NewSessionPrompt}" />
@@ -901,8 +908,7 @@
                                      Margin="16,6,16,0"
                                      Content="{Binding StartButtonText}"
                                      Command="{Binding CreateCommand}" />
-                    </StackPanel>
-                </ScrollViewer>
+                </StackPanel>
             </arcm:Sheet>
 
             <!-- The models of the chosen agent; filled from the view model in the code-behind. -->
@@ -941,8 +947,7 @@
                         IsOpen="{Binding IsManageOpen, Mode=TwoWay}"
                         MaxHeightFraction="0.88"
                         Title="{Binding ManageTitle}">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Margin="16,4,16,24" Spacing="12">
+                <StackPanel Margin="16,4,16,24" Spacing="12">
                         <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource ProjectGroupNameLabel}" />
                         <arcm:TextField Name="ManageGroupNameField"
                                         Text="{Binding EditName, Mode=TwoWay}"
@@ -960,7 +965,8 @@
                                     <Button Classes="groupSwatchBtn"
                                             Classes.selected="{Binding IsSelected}"
                                             Background="{Binding Brush}"
-                                            Command="{Binding SelectCommand}">
+                                            Command="{Binding SelectCommand}"
+                                            AutomationProperties.Name="{Binding Hex}">
                                         <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Check}" Size="13"
                                                       Foreground="White"
                                                       IsVisible="{Binding IsSelected}" />
@@ -970,12 +976,15 @@
                         </ItemsControl>
 
                         <arcm:ListGroup>
-                            <arcm:ListItem Content="{l:MobileLangResource ProjectGroupMergeTitle}"
-                                           Subtitle="{l:MobileLangResource ProjectGroupMergeHint}">
-                                <arcm:ListItem.Trailing>
-                                    <arcm:Switch Name="ManageGroupMergeSwitch" IsChecked="{Binding EditMergeWorkspaces, Mode=TwoWay}" />
-                                </arcm:ListItem.Trailing>
-                            </arcm:ListItem>
+                            <arcm:ListCell>
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="{l:MobileLangResource ProjectGroupMergeTitle}" TextWrapping="Wrap" />
+                                        <TextBlock Classes="secondary" Text="{l:MobileLangResource ProjectGroupMergeHint}" TextWrapping="Wrap" TextTrimming="None" />
+                                    </StackPanel>
+                                    <arcm:Switch Name="ManageGroupMergeSwitch" Grid.Column="1" IsChecked="{Binding EditMergeWorkspaces, Mode=TwoWay}" VerticalAlignment="Center" />
+                                </Grid>
+                            </arcm:ListCell>
                         </arcm:ListGroup>
 
                         <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource ProjectGroupMembersLabel}" />
@@ -1021,8 +1030,7 @@
                                      Foreground="{arc:ArcDesignTokenResource Danger}"
                                      Content="{l:MobileLangResource ProjectGroupDissolve}"
                                      Command="{Binding RequestDissolveCommand}" />
-                    </StackPanel>
-                </ScrollViewer>
+                </StackPanel>
             </arcm:Sheet>
 
             <!-- Dissolve group confirmation dialog (projects stay intact on host) -->
@@ -1048,7 +1056,9 @@
                                      Variant="Filled"
                                      HorizontalAlignment="Stretch"
                                      HorizontalContentAlignment="Center"
+                                     arcm:Dialog.IsDestructive="True"
                                      Background="{arc:ArcDesignTokenResource Danger}"
+                                     Foreground="{arc:ArcDesignTokenResource AccentForeground}"
                                      Content="{l:MobileLangResource ProjectGroupDissolveConfirm}"
                                      Command="{Binding DissolveCommand}" />
                     </Grid>
@@ -1070,8 +1080,7 @@
                         IsOpen="{Binding IsNewOpen, Mode=TwoWay}"
                         MaxHeightFraction="0.88"
                         Title="{l:MobileLangResource ProjectGroupNewTitle}">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Margin="16,4,16,24" Spacing="12">
+                <StackPanel Margin="16,4,16,24" Spacing="12">
                         <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource ProjectGroupNameLabel}" />
                         <arcm:TextField Name="NewGroupNameField"
                                         Text="{Binding NewName, Mode=TwoWay}"
@@ -1089,7 +1098,8 @@
                                     <Button Classes="groupSwatchBtn"
                                             Classes.selected="{Binding IsSelected}"
                                             Background="{Binding Brush}"
-                                            Command="{Binding SelectCommand}">
+                                            Command="{Binding SelectCommand}"
+                                            AutomationProperties.Name="{Binding Hex}">
                                         <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Check}" Size="13"
                                                       Foreground="White"
                                                       IsVisible="{Binding IsSelected}" />
@@ -1099,12 +1109,15 @@
                         </ItemsControl>
 
                         <arcm:ListGroup>
-                            <arcm:ListItem Content="{l:MobileLangResource ProjectGroupMergeTitle}"
-                                           Subtitle="{l:MobileLangResource ProjectGroupMergeHint}">
-                                <arcm:ListItem.Trailing>
-                                    <arcm:Switch Name="NewGroupMergeSwitch" IsChecked="{Binding NewMergeWorkspaces, Mode=TwoWay}" />
-                                </arcm:ListItem.Trailing>
-                            </arcm:ListItem>
+                            <arcm:ListCell>
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="{l:MobileLangResource ProjectGroupMergeTitle}" TextWrapping="Wrap" />
+                                        <TextBlock Classes="secondary" Text="{l:MobileLangResource ProjectGroupMergeHint}" TextWrapping="Wrap" TextTrimming="None" />
+                                    </StackPanel>
+                                    <arcm:Switch Name="NewGroupMergeSwitch" Grid.Column="1" IsChecked="{Binding NewMergeWorkspaces, Mode=TwoWay}" VerticalAlignment="Center" />
+                                </Grid>
+                            </arcm:ListCell>
                         </arcm:ListGroup>
 
                         <StackPanel Spacing="8" IsVisible="{Binding HasNewMemberChoices}">
@@ -1145,8 +1158,7 @@
                                      HorizontalContentAlignment="Center"
                                      Content="{l:MobileLangResource ProjectGroupCreateConfirm}"
                                      Command="{Binding CreateCommand}" />
-                    </StackPanel>
-                </ScrollViewer>
+                </StackPanel>
             </arcm:Sheet>
             </Panel>
             <common:SessionActionOverlays Name="SessionOverlays" DataContext="{Binding Actions}" />

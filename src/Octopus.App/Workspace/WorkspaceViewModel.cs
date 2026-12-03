@@ -94,6 +94,11 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
     [NotifyPropertyChangedFor(nameof(ShowDockLayout), nameof(ShowNoProjectEmpty), nameof(ShowNoBotEmpty))]
     public partial bool IsGroupRoomActive { get; private set; }
 
+    partial void OnIsGroupRoomActiveChanged(bool value)
+    {
+        if (value) ActiveGroupRoom?.ShowLatestPage();
+    }
+
     public bool ShowDockLayout => HasProject && !IsGroupRoomActive && !IsSharedBotMode;
     public bool ShowNoProjectEmpty => !HasProject && !IsBotMode;
     public bool ShowNoBotEmpty => !HasProject && IsBotMode && !IsSharedBotMode;

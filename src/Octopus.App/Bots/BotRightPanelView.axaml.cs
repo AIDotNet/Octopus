@@ -98,6 +98,7 @@ public partial class BotRightPanelView : UserControl
         var wanted = new List<ToggleGroupOption>
         {
             TabOption("home", LucideIconKind.House, AppLangResourceKind.BotRightTabHome, m => m.IsHomeTab, m => m.NeedsCountText, m => m.HasNeedsCount, ArcDesignTokenKind.Warning),
+            TabOption("channels", LucideIconKind.Radio, AppLangResourceKind.BotRightTabChannels, m => m.IsChannelsTab),
             TabOption("connectors", LucideIconKind.Plug, AppLangResourceKind.BotRightTabConnectors, m => m.IsConnectorsTab),
             TabOption("chats", LucideIconKind.MessageSquare, AppLangResourceKind.BotRightTabChats, m => m.IsChatsTab),
             TabOption("files", LucideIconKind.Files, AppLangResourceKind.BotRightTabFiles, m => m.IsFilesTab),

@@ -11,6 +11,7 @@ using Octopus.App.Settings.Shortcuts;
 using Octopus.App.Settings.Skills;
 using Octopus.App.Settings.Ssh;
 using Octopus.App.Settings.Terminal;
+using Octopus.App.Settings.Wallet;
 using Octopus.App.Settings.Workspaces;
 
 namespace Octopus.App.Settings;
@@ -34,6 +35,7 @@ internal static class SettingsModule
         services.AddTransient<TerminalSettingsViewModel>();
         services.AddTransient<SshSettingsViewModel>();
         services.AddTransient<Remote.AccountDevicesSettingsViewModel>();
+        services.AddTransient<WalletSettingsViewModel>();
         services.AddTransient<Remote.RemoteAccessSettingsViewModel>();
         services.AddTransient<Remote.RemoteHostsSettingsViewModel>();
         services.AddTransient<AppearanceSettingsViewModel>();

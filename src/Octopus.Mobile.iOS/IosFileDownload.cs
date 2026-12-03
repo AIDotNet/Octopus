@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Octopus.Mobile.Diagnostics;
 using Octopus.Mobile.Files;
+using Octopus.Mobile.Localization;
 
 namespace Octopus.Mobile.iOS;
 
@@ -32,20 +33,54 @@ internal static class IosFileDownload
             await source.CopyToAsync(dest, cancellationToken).ConfigureAwait(false);
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
+
         var tcs = new TaskCompletionSource<SavedFileResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        UIActivityViewController? presentedController = null;
         UIApplication.SharedApplication.BeginInvokeOnMainThread(() =>
         {
             try
             {
-                var presenter = FindTopViewController();
-                if (presenter is null)
+                if (cancellationToken.IsCancellationRequested)
                 {
-                    tcs.TrySetException(new IOException("No active view controller to present the share sheet."));
+                    tcs.TrySetCanceled(cancellationToken);
+                    return;
+                }
+
+                var presenter = FindTopViewController();
+                if (presenter is null
+                    || presenter.View?.Window is null
+                    || presenter.IsBeingDismissed
+                    || presenter.PresentedViewController is not null)
+                {
+                    tcs.TrySetException(new IOException(MobileLangResources.Get(MobileLangResourceKind.FileShareUnavailable)));
                     return;
                 }
 
                 var fileUrl = NSUrl.FromFilename(stagedPath);
                 var controller = new UIActivityViewController([fileUrl], null);
+                presentedController = controller;
+                controller.CompletionWithItemsHandler = (_, completed, _, error) =>
+                {
+                    if (error is not null)
+                    {
+                        // NSUserCancelledError (3072) indicates the user cancelled the share extension.
+                        if (error.Domain == NSError.CocoaErrorDomain && error.Code == 3072)
+                        {
+                            tcs.TrySetResult(new SavedFileResult(SavedFileOutcome.Cancelled));
+                        }
+                        else
+                        {
+                            tcs.TrySetException(new IOException(error.LocalizedDescription));
+                        }
+                    }
+                    else
+                    {
+                        tcs.TrySetResult(completed
+                            ? new SavedFileResult(SavedFileOutcome.Shared, fileName)
+                            : new SavedFileResult(SavedFileOutcome.Cancelled));
+                    }
+                };
                 if (controller.PopoverPresentationController is { } popover && presenter.View is { } view)
                 {
                     popover.SourceView = view;
@@ -53,13 +88,26 @@ internal static class IosFileDownload
                     popover.PermittedArrowDirections = 0;
                 }
 
-                presenter.PresentViewController(controller, animated: true, () =>
-                    tcs.TrySetResult(new SavedFileResult(SavedFileOutcome.Shared, fileName)));
+                presenter.PresentViewController(controller, animated: true, completionHandler: null);
             }
             catch (Exception ex)
             {
                 MobileDiagnostics.Error("FILES", "iOS file download share sheet failed", ex);
                 tcs.TrySetException(new IOException(ex.Message, ex));
+            }
+        });
+
+        using var cancellation = cancellationToken.Register(() =>
+        {
+            if (tcs.TrySetCanceled(cancellationToken))
+            {
+                UIApplication.SharedApplication.BeginInvokeOnMainThread(() =>
+                {
+                    if (presentedController is { PresentingViewController: not null } c && !c.IsBeingDismissed)
+                    {
+                        c.DismissViewController(animated: true, completionHandler: null);
+                    }
+                });
             }
         });
 

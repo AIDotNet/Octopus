@@ -12,7 +12,10 @@ public sealed record RemoteProjectSnapshot(
     string? RemoteImage,
     string? CachedImage,
     string? RemoteGroupId,
-    IReadOnlyList<ProjectWorkspace>? Workspaces = null);
+    IReadOnlyList<ProjectWorkspace>? Workspaces = null,
+    ProjectItemSortMode? ItemSortMode = null,
+    IReadOnlyList<string>? PinnedItemIds = null,
+    IReadOnlyList<string>? ManualItemOrder = null);
 
 /// <summary>Authoritative snapshot of a project group on a paired remote Octopus host.</summary>
 public sealed record RemoteProjectGroupSnapshot(
@@ -180,6 +183,16 @@ public interface IProjectService
     void CloseItemTab(string itemId);
     /// <summary>Moves the item next to another item of the same project: right after it, or right before it.</summary>
     void MoveItem(string itemId, string anchorItemId, bool after);
+    /// <summary>Moves a top-level item (with its nested children) to the top or bottom of its workspace and pin tier.</summary>
+    void MoveItemToEdge(string itemId, bool toTop) { }
+    /// <summary>Pins or unpins a top-level item at the top of its project's sidebar.</summary>
+    void SetItemPinned(string itemId, bool pinned) { }
+    /// <summary>Resets a project back to automatic session ordering (clearing manual order while keeping pins).</summary>
+    void ResetItemOrder(string projectId) { }
+    /// <summary>Records live activity on an item for automatic ordering (re-sorts if the project is in Auto mode).</summary>
+    void TouchItemActivity(string itemId, DateTimeOffset timestamp) { }
+    /// <summary>Aligns a mirrored remote project's session order to the host's authoritative item order.</summary>
+    void ReconcileRemoteItemOrder(Project project, IReadOnlyList<string> orderedItemIds) { }
     void RenameItem(string itemId, string? customTitle);
     /// <summary>Plugin tabs: the default title the plugin set (the user's own title still wins).</summary>
     void SetItemTitle(string itemId, string title);

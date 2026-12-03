@@ -12,6 +12,10 @@ internal interface IBotGroupBotSource
     event EventHandler<BotChangedEventArgs>? Changed;
     void SelectBot(string botId);
     void ResolveWorkItem(string botId, string itemId, string? chosenOption);
+    bool CanManageWorkItems(string botId) => false;
+    void UpdateWorkItem(string botId, string itemId, BotWorkItemDraft draft) { }
+    void SetWorkItemStatus(string botId, string itemId, BotWorkItemStatus status) { }
+    void DeleteWorkItem(string botId, string itemId) { }
     Task<IReadOnlyList<BotGroupBotOption>> GetMemberOptionsAsync(BotGroupDefinition? group = null, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<BotGroupBotOption>>(new BotGroupSelectionOptions(
             Bots.Select(b => new BotGroupBotOption(b, b.HostDeviceKey == "local" ? "本机" : b.HostDeviceKey)).ToArray(), group).Members);
@@ -39,7 +43,33 @@ internal sealed class LocalBotGroupBotSource(IBotService bots, IBotGroupService?
     }).ToArray();
     private IReadOnlyList<BotGroupBotOption> CurrentOptions => shared?.GetLocalGroupMemberOptions(groups?.CurrentGroup)
         ?? new BotGroupSelectionOptions(bots.Bots.Select(b => new BotGroupBotOption(b, "本机")).ToArray(), groups?.CurrentGroup).Members;
-    public event EventHandler<BotChangedEventArgs>? Changed { add => bots.Changed += value; remove => bots.Changed -= value; }
+    private EventHandler<BotChangedEventArgs>? _changed;
+
+    public event EventHandler<BotChangedEventArgs>? Changed
+    {
+        add
+        {
+            var wasEmpty = _changed is null;
+            _changed += value;
+            if (wasEmpty && _changed is not null)
+            {
+                bots.Changed += OnLocalBotsChanged;
+                shared?.HostSnapshotChanged += OnRemoteHostSnapshotChanged;
+            }
+        }
+        remove
+        {
+            _changed -= value;
+            if (_changed is null)
+            {
+                bots.Changed -= OnLocalBotsChanged;
+                shared?.HostSnapshotChanged -= OnRemoteHostSnapshotChanged;
+            }
+        }
+    }
+
+    private void OnLocalBotsChanged(object? sender, BotChangedEventArgs e) => _changed?.Invoke(this, e);
+    private void OnRemoteHostSnapshotChanged(object? sender, string hostId) => _changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Items));
     public void SelectBot(string botId)
     {
         if (BotGroupMemberIdentity.TryParse(botId, out var hostId, out var rawId))
@@ -62,6 +92,47 @@ internal sealed class LocalBotGroupBotSource(IBotService bots, IBotGroupService?
         else
         {
             bots.ResolveWorkItem(botId, itemId, chosenOption);
+        }
+    }
+    public bool CanManageWorkItems(string botId)
+    {
+        if (BotGroupMemberIdentity.TryParse(botId, out var hostId, out _))
+        {
+            return shared?.CanManageHostWorkItems(hostId) == true;
+        }
+        return true;
+    }
+    public void UpdateWorkItem(string botId, string itemId, BotWorkItemDraft draft)
+    {
+        if (BotGroupMemberIdentity.TryParse(botId, out var hostId, out var rawId))
+        {
+            if (shared is not null) _ = shared.UpdateGroupMemberItemAsync(hostId, rawId, itemId, draft);
+        }
+        else
+        {
+            bots.UpdateWorkItem(botId, itemId, title: draft.Title, status: draft.Status, question: draft.Question, updateQuestion: true, options: draft.Options, updateOptions: true);
+        }
+    }
+    public void SetWorkItemStatus(string botId, string itemId, BotWorkItemStatus status)
+    {
+        if (BotGroupMemberIdentity.TryParse(botId, out var hostId, out var rawId))
+        {
+            if (shared is not null) _ = shared.SetGroupMemberItemStatusAsync(hostId, rawId, itemId, status);
+        }
+        else
+        {
+            bots.SetWorkItemStatus(botId, itemId, status);
+        }
+    }
+    public void DeleteWorkItem(string botId, string itemId)
+    {
+        if (BotGroupMemberIdentity.TryParse(botId, out var hostId, out var rawId))
+        {
+            if (shared is not null) _ = shared.DeleteGroupMemberItemAsync(hostId, rawId, itemId);
+        }
+        else
+        {
+            bots.DeleteWorkItem(botId, itemId);
         }
     }
     public Bitmap? Load(string? fileName) => fileName is not null && BotGroupMemberIdentity.TryParse(fileName, out _, out _)

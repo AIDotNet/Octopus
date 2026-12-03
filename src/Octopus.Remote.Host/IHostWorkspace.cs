@@ -183,6 +183,9 @@ public interface IHostWorkspace
     Task CloseBotChatAsync(string botId, string chatId) => throw NoBots();
     Task RenameBotChatAsync(string botId, string chatId, string? title) => throw NoBots();
     Task DeleteBotChatAsync(string botId, string chatId) => throw NoBots();
+    Task<BotWorkItemMessage> CreateBotItemAsync(CreateBotItemMessage request) => throw NoBots();
+    Task<BotWorkItemMessage> UpdateBotItemAsync(UpdateBotItemMessage request) => throw NoBots();
+    Task DeleteBotItemAsync(DeleteBotItemMessage request) => throw NoBots();
     Task ResolveBotItemAsync(ResolveBotItemMessage request) => throw NoBots();
     Task ToggleBotConnectorAsync(ToggleBotConnectorMessage request) => throw NoBots();
     Task<BotMessage> ConfigureBotConnectorAsync(ConfigureBotConnectorMessage request) => throw NoBots();

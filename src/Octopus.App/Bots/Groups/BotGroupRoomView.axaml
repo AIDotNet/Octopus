@@ -540,8 +540,8 @@
         <!-- Cross-Thread Pending Approval Whisper Bar -->
         <Border Grid.Row="1"
                 IsVisible="{Binding HasOtherThreadApproval}"
-                Background="#18F5A524"
-                BorderBrush="#40F5A524"
+                Background="{arc:ArcDesignTokenResource WarningSubtle}"
+                BorderBrush="{arc:ArcDesignTokenResource Warning}"
                 BorderThickness="0,0,0,1"
                 Padding="14,5">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
@@ -828,7 +828,7 @@
                                                                                      Text="{Binding StreamingPlainText}" />
 
                                                                 <Border IsVisible="{Binding HasError}" Padding="8,6" CornerRadius="6"
-                                                                        Background="#18EF4444" BorderBrush="#44EF4444" BorderThickness="1">
+                                                                        Background="{arc:ArcDesignTokenResource DangerSubtle}" BorderBrush="{arc:ArcDesignTokenResource Danger}" BorderThickness="1">
                                                                     <SelectableTextBlock FontSize="12" TextWrapping="Wrap"
                                                                                          Foreground="{arc:ArcDesignTokenResource Danger}"
                                                                                          Text="{Binding ErrorText}" />
@@ -889,7 +889,9 @@
                         IsVisible="False"
                         HorizontalAlignment="Right" VerticalAlignment="Bottom"
                         Margin="0,0,22,12"
-                        Click="OnScrollToBottomButtonClick">
+                        Click="OnScrollToBottomButtonClick"
+                        AutomationProperties.Name="{l:AppLangResource CommonScrollToBottom}"
+                        arc:Tooltip.Tip="{l:AppLangResource CommonScrollToBottom}">
                     <lucide:LucideIcon Kind="ArrowDown" Size="14" />
                 </Button>
             </Panel>
@@ -983,7 +985,7 @@
             <StackPanel MaxWidth="820" HorizontalAlignment="Stretch">
                 <!-- Draft audience / send error banners -->
                 <Border IsVisible="{Binding HasAudienceError}" Margin="0,0,0,6" Padding="9,6" CornerRadius="7"
-                        Background="#18EF4444" BorderBrush="#44EF4444" BorderThickness="1">
+                        Background="{arc:ArcDesignTokenResource DangerSubtle}" BorderBrush="{arc:ArcDesignTokenResource Danger}" BorderThickness="1">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                         <lucide:LucideIcon Kind="CircleAlert" Size="13" Foreground="{arc:ArcDesignTokenResource Danger}" VerticalAlignment="Center" />
                         <TextBlock FontSize="12" Foreground="{arc:ArcDesignTokenResource Danger}"
@@ -991,7 +993,7 @@
                     </StackPanel>
                 </Border>
                 <Border IsVisible="{Binding HasSendError}" Margin="0,0,0,6" Padding="9,6" CornerRadius="7"
-                        Background="#18EF4444" BorderBrush="#44EF4444" BorderThickness="1">
+                        Background="{arc:ArcDesignTokenResource DangerSubtle}" BorderBrush="{arc:ArcDesignTokenResource Danger}" BorderThickness="1">
                     <SelectableTextBlock FontSize="12" Foreground="{arc:ArcDesignTokenResource Danger}"
                                          Text="{Binding SendErrorText}" TextWrapping="Wrap" />
                 </Border>
@@ -1158,6 +1160,7 @@
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <arc:Button Variant="Danger" Size="Small" IsVisible="{Binding IsWorking}"
                                                 Command="{Binding StopAllCommand}"
+                                                AutomationProperties.Name="{l:AppLangResource BotGroupRoomStopAll}"
                                                 arc:Tooltip.Tip="{l:AppLangResource BotGroupRoomStopAll}">
                                         <lucide:LucideIcon Kind="Square" Size="12" VerticalAlignment="Center" />
                                     </arc:Button>

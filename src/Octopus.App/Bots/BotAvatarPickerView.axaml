@@ -38,7 +38,9 @@
     <StackPanel Spacing="16" HorizontalAlignment="Stretch">
         <!-- Carousel: < [prev] [LARGE CENTER PREVIEW] [next] > -->
         <Grid ColumnDefinitions="Auto,*,Auto,*,Auto" VerticalAlignment="Center" Margin="0,4,0,0">
-            <arc:Button Classes="icon" Variant="Ghost" VerticalAlignment="Center" Command="{Binding PreviousCommand}">
+            <arc:Button Classes="icon" Variant="Ghost" VerticalAlignment="Center" Command="{Binding PreviousCommand}"
+                        AutomationProperties.Name="{l:AppLangResource ProvidersWizardPreviousStep}"
+                        arc:Tooltip.Tip="{l:AppLangResource ProvidersWizardPreviousStep}">
                 <lucide:LucideIcon Kind="ChevronLeft" Size="16" />
             </arc:Button>
 
@@ -82,7 +84,9 @@
                 </Border>
             </Button>
 
-            <arc:Button Grid.Column="4" Classes="icon" Variant="Ghost" VerticalAlignment="Center" Command="{Binding NextCommand}">
+            <arc:Button Grid.Column="4" Classes="icon" Variant="Ghost" VerticalAlignment="Center" Command="{Binding NextCommand}"
+                        AutomationProperties.Name="{l:AppLangResource OnboardingNext}"
+                        arc:Tooltip.Tip="{l:AppLangResource OnboardingNext}">
                 <lucide:LucideIcon Kind="ChevronRight" Size="16" />
             </arc:Button>
         </Grid>

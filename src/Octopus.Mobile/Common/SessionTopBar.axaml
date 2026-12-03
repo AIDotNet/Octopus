@@ -9,9 +9,6 @@
     <UserControl.Styles>
         <shell:MobileSessionChromeStyles />
     </UserControl.Styles>
-    <UserControl.Resources>
-        <StreamGeometry x:Key="MoreVerticalGlyph">M12 6a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5z M12 13.25a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5z M12 20.5a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5z</StreamGeometry>
-    </UserControl.Resources>
 
     <!-- Scheme B floating capsule header: circular back button, centered tappable context pill, circular menu button with waiting badge. -->
     <Border Name="TopBarRoot" Classes="sessionTopBar">
@@ -81,7 +78,7 @@
                         Classes.active="{Binding IsPopoverOpen}"
                         Command="{Binding ToggleMenuCommand}"
                         AutomationProperties.Name="{l:MobileLangResource More}">
-                    <arc:ArcGlyph Data="{StaticResource MoreVerticalGlyph}"
+                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.EllipsisVertical}"
                                   Size="17"
                                   Foreground="{Binding $parent[Button].Foreground}" />
                 </Button>

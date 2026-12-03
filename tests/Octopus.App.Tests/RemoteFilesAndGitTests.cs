@@ -1,11 +1,15 @@
 using System.Diagnostics;
+using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Octopus.Agents;
 using Octopus.App.Activity;
 using Octopus.App.Common;
 using Octopus.App.Composition;
 using Octopus.App.Explorer;
+using Octopus.App.Explorer.Files;
 using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.App.Workspace;
@@ -287,5 +291,67 @@ public class RemoteFilesAndGitTests
         AppHost.Get<FakeDialogService>().Answer = false;
         Assert.Equal(RemoteWriteOutcome.Declined, (await Wait(copy.WriteAsync("# Mine\n"u8.ToArray()))).Outcome);
         Assert.Equal("# Changed on the host\n", File.ReadAllText(Path.Combine(other.Folder, "README.md")));
+    }
+
+    [AvaloniaFact]
+    public async Task Remote_file_tree_updates_folder_chevrons_and_expands_nested_folders_asynchronously()
+    {
+        await using var other = new OtherComputer();
+        Directory.CreateDirectory(Path.Combine(other.Folder, "src", "nested"));
+        File.WriteAllText(Path.Combine(other.Folder, "src", "nested", "leaf.cs"), "class Leaf { }\n");
+        Directory.CreateDirectory(Path.Combine(other.Folder, "docs"));
+        File.WriteAllText(Path.Combine(other.Folder, "docs", "guide.md"), "# Guide\n");
+
+        var hostId = await Pair(other);
+        var project = AppHost.Get<IProjectService>().AddRemoteProject(hostId, other.Project.Id, other.Folder, "studio-project");
+        var panel = AppHost.Get<ExplorerPanelViewModel>();
+        panel.IsActive = true;
+
+        var view = new FileTreeView { DataContext = panel.Files };
+        var window = new Window { Width = 320, Height = 400, Content = view };
+        window.Show();
+        Frames.Pump();
+        try
+        {
+            var arcTree = view.GetVisualDescendants().OfType<TKCode.Arc.TreeView>().Single();
+
+            await Wait(panel.SetProjectAsync(project.Path, project.Name, null, hostId));
+            await Until(() => panel.Files.Roots.Count == 3, "the tree shows the remote root entries");
+            var src = panel.Files.Roots.Single(n => n.Name == "src");
+            var docs = panel.Files.Roots.Single(n => n.Name == "docs");
+
+            await Until(() => src.Children.Count == 2 && docs.Children.Count == 1, "first-level remote folders load their children asynchronously");
+            Frames.Pump();
+
+            // Clicking / pressing Right on a collapsed folder in Arc TreeView only expands it if TreeView rebuilt after
+            // async children arrived (i.e. TreeViewNode.HasChildren became true).
+            static Control RowOf(TKCode.Arc.TreeView tree, FileNodeViewModel node) =>
+                tree.GetVisualDescendants().OfType<Grid>().First(g => ReferenceEquals(g.DataContext, node))
+                    .GetVisualAncestors().OfType<Control>().First(c => c.GetType().Name == "TreeViewRow");
+
+            var srcRow = RowOf(arcTree, src);
+            srcRow.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Right, Source = srcRow });
+            Frames.Pump();
+
+            Assert.True(arcTree.IsItemExpanded(src));
+            Assert.True(src.IsExpanded);
+
+            var nested = src.Children.Single(n => n.Name == "nested");
+            await Until(() => nested.Children.Count == 1, "second-level remote folder loads its children after parent expands");
+            Frames.Pump();
+
+            var nestedRow = RowOf(arcTree, nested);
+            nestedRow.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Right, Source = nestedRow });
+            Frames.Pump();
+
+            Assert.True(arcTree.IsItemExpanded(nested));
+            Assert.Equal(["leaf.cs"], nested.Children.Select(n => n.Name).ToArray());
+            // Expanding nested and updating sibling rows keeps parent expanded.
+            Assert.True(arcTree.IsItemExpanded(src));
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 }

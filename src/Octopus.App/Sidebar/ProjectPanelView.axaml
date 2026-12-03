@@ -70,12 +70,12 @@
         <Panel Grid.Row="2" ClipToBounds="True">
         <Grid x:Name="ProjectContentRoot" IsVisible="{Binding HasProject}" RowDefinitions="Auto,Auto,Auto,Auto,*">
             <!-- The group the project is in: the rail shows a group's name only in its tooltip. -->
-            <StackPanel Orientation="Horizontal" Spacing="5" Margin="{DynamicResource OctopusPanelGroupMargin}" IsVisible="{Binding HasGroup}">
-                <TextBlock Classes="caption" Text="{Binding GroupName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                <lucide:LucideIcon Kind="Link" Size="11" IsVisible="{Binding IsGroupMerged}" VerticalAlignment="Center"
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="5" HorizontalAlignment="Left" Margin="{DynamicResource OctopusPanelGroupMargin}" IsVisible="{Binding HasGroup}">
+                <TextBlock Grid.Column="0" Classes="caption" Text="{Binding GroupName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <lucide:LucideIcon Grid.Column="1" Kind="Link" Size="11" IsVisible="{Binding IsGroupMerged}" VerticalAlignment="Center"
                                    Foreground="{arc:ArcDesignTokenResource TextMuted}"
                                    arc:Tooltip.Tip="{l:AppLangResource GroupMergedWorkspacesTag}" />
-            </StackPanel>
+            </Grid>
             <Panel Grid.Row="1" Margin="{DynamicResource OctopusPanelNameMargin}">
                 <Button x:Name="NameDisplayButton" Classes="project-name"
                         Click="OnNameDisplayClick"

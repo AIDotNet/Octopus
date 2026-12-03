@@ -272,7 +272,7 @@
                                 ClipToBounds="True">
                             <Grid RowDefinitions="Auto,*,Auto" RowSpacing="4">
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5">
-                                    <Border Width="6" Height="6" CornerRadius="3" Background="#22C55E" VerticalAlignment="Center" />
+                                    <Border Width="6" Height="6" CornerRadius="3" Background="{arc:ArcDesignTokenResource Success}" VerticalAlignment="Center" />
                                     <Border Grid.Column="1" Width="56" Height="5" CornerRadius="2.5" Background="{arc:ArcDesignTokenResource Border}" HorizontalAlignment="Left" VerticalAlignment="Center" />
                                     <Border Grid.Column="2" Padding="4,0" CornerRadius="3" Background="{arc:ArcDesignTokenResource SurfaceMuted}">
                                         <TextBlock Text="ACP" FontSize="8.5" FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
@@ -288,8 +288,8 @@
                                         <StackPanel Orientation="Horizontal" Spacing="5">
                                             <lucide:LucideIcon Kind="FileDiff" Size="9" Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
                                             <TextBlock Text="Edit Program.cs" FontSize="8.5" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
-                                            <TextBlock Text="+14" FontSize="8.5" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" Foreground="#16A34A" />
-                                            <TextBlock Text="-3" FontSize="8.5" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" Foreground="#DC2626" />
+                                            <TextBlock Text="+14" FontSize="8.5" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" Foreground="{arc:ArcDesignTokenResource Success}" />
+                                            <TextBlock Text="-3" FontSize="8.5" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" Foreground="{arc:ArcDesignTokenResource Danger}" />
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>
@@ -342,7 +342,7 @@
                                 <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,0,2">
                                     <Border Width="6" Height="6" CornerRadius="3" Background="#EF4444" Opacity="0.8" />
                                     <Border Width="6" Height="6" CornerRadius="3" Background="#F59E0B" Opacity="0.8" />
-                                    <Border Width="6" Height="6" CornerRadius="3" Background="#22C55E" Opacity="0.8" />
+                                    <Border Width="6" Height="6" CornerRadius="3" Background="{arc:ArcDesignTokenResource Success}" Opacity="0.8" />
                                     <TextBlock Text="zsh — 80×24" Margin="4,0,0,0" FontSize="8.5" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" Foreground="#6B7280" />
                                 </StackPanel>
                                 <TextBlock Text="$ claude --model sonnet" FontSize="9.5" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" Foreground="#E5E7EB" />

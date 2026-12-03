@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Core.Terminals;
@@ -10,6 +11,7 @@ using Octopus.Mobile.Workspace;
 using Octopus.Remote.Protocol;
 using Octopus.Terminal;
 using Octopus.Terminal.Avalonia;
+using TKCode.Arc;
 using TKCode.Terminal.Core;
 
 namespace Octopus.Mobile.Terminals;
@@ -41,12 +43,22 @@ public interface ITerminalSurface
 }
 
 /// <summary>A key of the row above the keyboard: a named key, a character, or the sticky Ctrl.</summary>
-public sealed partial class KeyCapViewModel(string label, TerminalKey? key, string? text, bool isControl, Action<KeyCapViewModel> press) : ObservableObject
+public sealed partial class KeyCapViewModel(
+    string label,
+    TerminalKey? key,
+    string? text,
+    bool isControl,
+    Action<KeyCapViewModel> press,
+    Geometry? icon = null,
+    string? accessibleName = null) : ObservableObject
 {
     public string Label { get; } = label;
     public TerminalKey? Key { get; } = key;
     public string? Text { get; } = text;
     public bool IsControl { get; } = isControl;
+    public Geometry? Icon { get; } = icon;
+    public bool HasIcon => Icon is not null;
+    public string AccessibleName { get; } = accessibleName ?? label;
     /// <summary>Ctrl was tapped and waits for the key it applies to.</summary>
     [ObservableProperty] public partial bool IsArmed { get; set; }
 
@@ -73,8 +85,14 @@ public sealed partial class TerminalViewModel : ObservableObject, IDisposable
         Keys =
         [
             Cap("Esc", TerminalKey.Escape), Cap("Tab", TerminalKey.Tab), _control,
-            Cap("↑", TerminalKey.ArrowUp), Cap("↓", TerminalKey.ArrowDown), Cap("←", TerminalKey.ArrowLeft), Cap("→", TerminalKey.ArrowRight),
-            Cap("/", null, "/"), Cap("~", null, "~"), Cap("|", null, "|"), Cap("-", null, "-"),
+            Cap("↑", TerminalKey.ArrowUp, icon: ArcIcons.ArrowUp, accessibleName: MobileLangResources.Get(MobileLangResourceKind.TerminalKeyArrowUp)),
+            Cap("↓", TerminalKey.ArrowDown, icon: ArcIcons.ArrowDown, accessibleName: MobileLangResources.Get(MobileLangResourceKind.TerminalKeyArrowDown)),
+            Cap("←", TerminalKey.ArrowLeft, icon: ArcIcons.ArrowLeft, accessibleName: MobileLangResources.Get(MobileLangResourceKind.TerminalKeyArrowLeft)),
+            Cap("→", TerminalKey.ArrowRight, icon: ArcIcons.ArrowRight, accessibleName: MobileLangResources.Get(MobileLangResourceKind.TerminalKeyArrowRight)),
+            Cap("/", null, "/", accessibleName: MobileLangResources.Get(MobileLangResourceKind.TerminalKeySlash)),
+            Cap("~", null, "~", accessibleName: MobileLangResources.Get(MobileLangResourceKind.TerminalKeyTilde)),
+            Cap("|", null, "|", accessibleName: MobileLangResources.Get(MobileLangResourceKind.TerminalKeyPipe)),
+            Cap("-", null, "-", accessibleName: MobileLangResources.Get(MobileLangResourceKind.TerminalKeyHyphen)),
         ];
         // Closed from its own menu: the page leaves (the program on the host has ended).
         Actions = new SessionActionsViewModel(workspace, navigator, session, _ => navigator.Back());
@@ -177,25 +195,51 @@ public sealed partial class TerminalViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void SmallerText() => FontSize = Math.Max(MinFontSize, FontSize - 1);
 
+    [ObservableProperty] public partial bool IsChangingSize { get; private set; }
+
     /// <summary>Takes the size for this phone and opens the input that fits the session: the composer for an agent, the keyboard for a terminal.</summary>
     [RelayCommand]
     private async Task FitAsync()
     {
-        if (IsFitted) return;
-        var grid = _surface?.GridSize ?? (Session.Columns, Session.Rows);
-        await _workspace.ClaimSizeAsync(Session, grid.Columns, grid.Rows);
-        Mode = Session.Kind == SessionKind.Agent ? TerminalInputMode.Composing : TerminalInputMode.Direct;
-        if (IsDirect) _surface?.FocusTerminal();
+        if (IsFitted || IsChangingSize) return;
+        IsChangingSize = true;
+        try
+        {
+            var grid = _surface?.GridSize ?? (Session.Columns, Session.Rows);
+            await _workspace.ClaimSizeAsync(Session, grid.Columns, grid.Rows);
+            Mode = Session.Kind == SessionKind.Agent ? TerminalInputMode.Composing : TerminalInputMode.Direct;
+            if (IsDirect) _surface?.FocusTerminal();
+        }
+        catch (IOException e)
+        {
+            Actions.ShowNotice(e.Message);
+        }
+        finally
+        {
+            IsChangingSize = false;
+        }
     }
 
     /// <summary>Gives the size back and goes back to only looking.</summary>
     [RelayCommand]
     private async Task ReleaseAsync()
     {
-        if (!IsFitted) return;
-        await _workspace.ReleaseSizeAsync(Session);
-        Disarm();
-        Mode = TerminalInputMode.Viewing;
+        if (!IsFitted || IsChangingSize) return;
+        IsChangingSize = true;
+        try
+        {
+            await _workspace.ReleaseSizeAsync(Session);
+            Disarm();
+            Mode = TerminalInputMode.Viewing;
+        }
+        catch (IOException e)
+        {
+            Actions.ShowNotice(e.Message);
+        }
+        finally
+        {
+            IsChangingSize = false;
+        }
     }
 
     /// <summary>Switches between the composer and typing straight into the terminal.</summary>
@@ -356,7 +400,8 @@ public sealed partial class TerminalViewModel : ObservableObject, IDisposable
         _workspace.CloseTerminal(Session);
     }
 
-    private KeyCapViewModel Cap(string label, TerminalKey? key, string? text = null, bool isControl = false) => new(label, key, text, isControl, Press);
+    private KeyCapViewModel Cap(string label, TerminalKey? key, string? text = null, bool isControl = false, Geometry? icon = null, string? accessibleName = null)
+        => new(label, key, text, isControl, Press, icon, accessibleName);
 
     private void Press(KeyCapViewModel cap)
     {

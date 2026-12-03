@@ -3,6 +3,7 @@
            xmlns:shell="using:Octopus.Mobile.Shell"
            xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
            xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
+           xmlns:common="using:Octopus.Mobile.Common"
            xmlns:l="using:Octopus.Mobile.Localization"
            xmlns:vm="using:Octopus.Mobile.Platform"
            x:Class="Octopus.Mobile.Platform.UsagePage"
@@ -20,7 +21,9 @@
                 <arcm:IconButton Name="UsageRefreshButton"
                                  Icon="{x:Static arc:ArcIcons.RefreshCw}"
                                  Command="{Binding RefreshCommand}"
-                                 IsVisible="{Binding HasHosts}" />
+                                 IsEnabled="{Binding !IsLoading}"
+                                 IsVisible="{Binding HasHosts}"
+                                 AutomationProperties.Name="{l:MobileLangResource Refresh}" />
             </arcm:Navbar.Trailing>
         </arcm:Navbar>
     </arcm:Page.Header>
@@ -39,13 +42,20 @@
             <TextBlock Classes="muted" Text="{l:MobileLangResource UsageNoHost}" TextWrapping="Wrap" TextAlignment="Center" />
         </Border>
 
-        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,12" IsVisible="{Binding IsLoading}">
-            <arc:ArcSpinner />
-            <TextBlock Classes="secondary" Text="{l:MobileLangResource UsageRefresh}" VerticalAlignment="Center" />
-        </StackPanel>
+        <common:MobileLoadingView Name="UsageLoadingView"
+                                  Variant="List"
+                                  Label="{l:MobileLangResource UsageLoading}"
+                                  IsVisible="{Binding IsLoading}" />
 
         <Border Classes="alertCard danger" Margin="16,0" IsVisible="{Binding HasError}">
-            <TextBlock Text="{Binding ErrorMessage}" Foreground="{arc:ArcDesignTokenResource Danger}" TextWrapping="Wrap" />
+            <StackPanel Spacing="8">
+                <TextBlock Text="{Binding ErrorMessage}" Foreground="{arc:ArcDesignTokenResource Danger}" TextWrapping="Wrap" />
+                <arcm:Button Variant="Tinted"
+                             HorizontalAlignment="Left"
+                             IsEnabled="{Binding !IsLoading}"
+                             Content="{l:MobileLangResource SessionLoadingRetry}"
+                             Command="{Binding RefreshCommand}" />
+            </StackPanel>
         </Border>
 
         <!-- Agent Quota Cards -->
@@ -61,8 +71,8 @@
                         <StackPanel Spacing="10">
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                 <StackPanel Grid.Column="0" Spacing="2">
-                                    <TextBlock Text="{Binding AgentName}" FontSize="{arc:ArcDesignTokenResource TypeBase}" FontWeight="SemiBold" />
-                                    <TextBlock Classes="secondary" FontSize="12" Text="{Binding Subtitle}" IsVisible="{Binding HasSubtitle}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding AgentName}" FontSize="{arc:ArcDesignTokenResource TypeBase}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Classes="secondary" FontSize="{arc:ArcDesignTokenResource TypeXS}" Text="{Binding Subtitle}" IsVisible="{Binding HasSubtitle}" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                                 <Border Grid.Column="1" Classes="pill waiting" IsVisible="{Binding IsStale}" VerticalAlignment="Top">
                                     <TextBlock Text="{l:MobileLangResource UsageStaleBadge}" />
@@ -71,14 +81,14 @@
 
                             <TextBlock Classes="secondary"
                                        FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                       FontSize="11.5"
+                                       FontSize="{arc:ArcDesignTokenResource TypeXS}"
                                        Text="{Binding MetaLine}"
                                        IsVisible="{Binding HasMetaLine}"
                                        TextWrapping="Wrap" />
 
                             <TextBlock Text="{Binding UnavailableText}"
                                        Foreground="{arc:ArcDesignTokenResource Warning}"
-                                       FontSize="12"
+                                       FontSize="{arc:ArcDesignTokenResource TypeXS}"
                                        TextWrapping="Wrap"
                                        IsVisible="{Binding HasUnavailable}" />
 
@@ -98,8 +108,9 @@
                                                             Decimals="0"
                                                             WarnThreshold="0.85" />
                                             <TextBlock Classes="muted"
-                                                       FontSize="11"
+                                                       FontSize="{arc:ArcDesignTokenResource TypeXS}"
                                                        Text="{Binding ResetText}"
+                                                       TextWrapping="Wrap"
                                                        IsVisible="{Binding HasResetText}" />
                                         </StackPanel>
                                     </DataTemplate>
@@ -117,15 +128,19 @@
                         IsVisible="{Binding HasAccounts}">
             <arcm:ListGroup.ItemTemplate>
                 <DataTemplate x:DataType="vm:UsageAccountRowViewModel">
-                    <arcm:ListItem Icon="{x:Static arc:ArcIcons.User}"
-                                   Content="{Binding Title}"
-                                   Subtitle="{Binding Subtitle}">
-                        <arcm:ListItem.Trailing>
-                            <Border Classes="pill success" IsVisible="{Binding IsActive}">
+                    <arcm:ListCell>
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                            <arc:ArcGlyph Grid.Column="0" Data="{x:Static arc:ArcIcons.User}" Size="18"
+                                          Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Classes="secondary" Text="{Binding Subtitle}" />
+                            </StackPanel>
+                            <Border Grid.Column="2" Classes="pill success" IsVisible="{Binding IsActive}" VerticalAlignment="Center">
                                 <TextBlock Text="{l:MobileLangResource UsageActiveBadge}" />
                             </Border>
-                        </arcm:ListItem.Trailing>
-                    </arcm:ListItem>
+                        </Grid>
+                    </arcm:ListCell>
                 </DataTemplate>
             </arcm:ListGroup.ItemTemplate>
         </arcm:ListGroup>

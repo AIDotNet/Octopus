@@ -121,6 +121,15 @@ public interface IDialogService
     /// <summary>Shows the "Add to &lt;BotName&gt;" connector catalog dialog.</summary>
     Task ShowConnectorCatalogAsync(Octopus.Core.Bots.BotDefinition bot, Octopus.App.Bots.IBotService bots);
 
+    /// <summary>Shows the 3-step messaging channel onboarding wizard (+ post-setup pairing screen).</summary>
+    Task ShowChannelSetupAsync(
+        Octopus.Core.Bots.BotDefinition bot,
+        Octopus.App.Bots.IBotService bots,
+        Octopus.App.Bots.Channels.BotChannelRuntime runtime,
+        string? preselectedProviderId = null,
+        Action<string>? openUrl = null,
+        Action? openMarketplace = null) => Task.CompletedTask;
+
     /// <summary>Shows the Bot Avatar Picker dialog (icon carousel, palette, or custom image upload).</summary>
     Task<Octopus.App.Bots.BotAvatarChoice?> AskBotAvatarAsync(Octopus.Core.Bots.BotDefinition bot);
 
@@ -146,6 +155,10 @@ public interface IDialogService
     /// <summary>Shows the "New bot group label" dialog; returns the category name and member bot ids, or null when dismissed.</summary>
     Task<Octopus.App.Bots.BotCategoryDialogResult?> AskNewBotCategoryAsync(IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots) =>
         Task.FromResult<Octopus.App.Bots.BotCategoryDialogResult?>(null);
+
+    /// <summary>Shows the create/edit Bot work item dialog; returns the validated draft or null when dismissed.</summary>
+    Task<Octopus.App.Bots.BotWorkItemDraft?> AskWorkItemAsync(Octopus.Core.Bots.BotWorkItem? existing = null) =>
+        Task.FromResult<Octopus.App.Bots.BotWorkItemDraft?>(null);
     Task<Octopus.App.Bots.Groups.BotGroupDialogResult?> AskEditBotGroupAsync(Octopus.Core.Bots.BotGroupDefinition group,
         IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots, Octopus.App.Bots.Groups.BotGroupSelectionOptions options) => AskEditBotGroupAsync(group, bots);
 

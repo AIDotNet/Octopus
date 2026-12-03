@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.iOS;
+using Octopus.Mobile.Common;
 using Octopus.Mobile.Remote;
 
 namespace Octopus.Mobile.iOS;
@@ -10,16 +11,59 @@ public partial class AppDelegate : AvaloniaAppDelegate<MobileApp>
 {
     private NSObject? _didEnterBackgroundObserver;
     private NSObject? _willEnterForegroundObserver;
+    private NSObject? _sceneDidActivateObserver;
+    private NSObject? _windowDidBecomeVisibleObserver;
     private NSObject? _memoryWarningObserver;
+    private bool _themeSubscribed;
 
     protected override AppBuilder CustomizeAppBuilder(AppBuilder builder)
     {
         _didEnterBackgroundObserver ??= UIApplication.Notifications.ObserveDidEnterBackground((_, _) => MobileHost.NotifyBackgrounded());
-        _willEnterForegroundObserver ??= UIApplication.Notifications.ObserveWillEnterForeground((_, _) => MobileHost.NotifyForegrounded());
+        _willEnterForegroundObserver ??= UIApplication.Notifications.ObserveWillEnterForeground((_, _) =>
+        {
+            ApplyNativeInterfaceStyle();
+            MobileHost.NotifyForegrounded();
+        });
+        // With UIApplicationSceneManifest, UIWindow is created in AvaloniaSceneDelegate.WillConnect AFTER AfterSetup;
+        // observing scene activation and window visibility ensures cold launch and scene reconnect pick up the theme.
+        _sceneDidActivateObserver ??= UIScene.Notifications.ObserveDidActivate((_, _) => ApplyNativeInterfaceStyle());
+        _windowDidBecomeVisibleObserver ??= UIWindow.Notifications.ObserveDidBecomeVisible((_, _) => ApplyNativeInterfaceStyle());
         _memoryWarningObserver ??= UIApplication.Notifications.ObserveDidReceiveMemoryWarning((_, _) => Diagnostics.MobileDiagnostics.NoteMemoryWarning("iOS.DidReceiveMemoryWarning"));
+        if (!_themeSubscribed)
+        {
+            _themeSubscribed = true;
+            MobilePreferences.Current.Changed += ApplyNativeInterfaceStyle;
+        }
         return base.CustomizeAppBuilder(builder)
             .UseOctopusMobile()
-            .AfterSetup(_ => Diagnostics.MobileDiagnostics.AttachDispatcher());
+            .AfterSetup(_ =>
+            {
+                Diagnostics.MobileDiagnostics.AttachDispatcher();
+                ApplyNativeInterfaceStyle();
+            });
+    }
+
+    private static void ApplyNativeInterfaceStyle()
+    {
+        UIApplication.SharedApplication.BeginInvokeOnMainThread(() =>
+        {
+            var style = MobilePreferences.Current.ThemeMode switch
+            {
+                MobileThemeMode.Dark => UIUserInterfaceStyle.Dark,
+                MobileThemeMode.Light => UIUserInterfaceStyle.Light,
+                _ => UIUserInterfaceStyle.Unspecified,
+            };
+            foreach (var scene in UIApplication.SharedApplication.ConnectedScenes)
+            {
+                if (scene is UIWindowScene windowScene)
+                {
+                    foreach (var window in windowScene.Windows)
+                    {
+                        window.OverrideUserInterfaceStyle = style;
+                    }
+                }
+            }
+        });
     }
 }
 
@@ -43,6 +87,10 @@ public static class Program
         MobileHost.Workspace = remote.Workspace;
         MobileHost.Account = remote.Account;
         MobileHost.OpenBrowser = OpenBrowser;
+        MobileHost.SupportsAppleSignIn = true;
+        MobileHost.SupportsExternalTopUp = false;
+        MobileHost.NativeAppleSignIn = IosAuth.SignInWithAppleAsync;
+        MobileHost.AuthenticateInBrowser = IosAuth.AuthenticateInBrowserAsync;
         MobileHost.ScanQrCode = IosQrScanner.ScanAsync;
         MobileHost.PickImage = IosImagePicker.PickAsync;
         MobileHost.Voice = new Voice.VoiceService(store, new IosSpeechDictation(), () => new IosAudioCapture(),

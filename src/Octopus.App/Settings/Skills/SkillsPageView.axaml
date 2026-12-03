@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:l="using:Octopus.App.Localization"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:settings="using:Octopus.App.Settings"
              xmlns:skills="using:Octopus.App.Settings.Skills"
@@ -95,13 +96,17 @@
 
         <!-- Transient feedback & error alerts (dismissible) -->
         <arc:Alert Tone="Success" Title="{Binding FeedbackMessage}" IsVisible="{Binding HasFeedback}">
-            <arc:Button Variant="Ghost" Size="Small" HorizontalAlignment="Right" Command="{Binding DismissFeedbackCommand}">
+            <arc:Button Variant="Ghost" Size="Small" HorizontalAlignment="Right" Command="{Binding DismissFeedbackCommand}"
+                        AutomationProperties.Name="{l:AppLangResource CommonDismiss}"
+                        arc:Tooltip.Tip="{l:AppLangResource CommonDismiss}">
                 <lucide:LucideIcon Kind="X" Size="14" />
             </arc:Button>
         </arc:Alert>
 
         <arc:Alert Tone="Danger" Title="{Binding ErrorMessage}" IsVisible="{Binding HasError}">
-            <arc:Button Variant="Ghost" Size="Small" HorizontalAlignment="Right" Command="{Binding DismissErrorCommand}">
+            <arc:Button Variant="Ghost" Size="Small" HorizontalAlignment="Right" Command="{Binding DismissErrorCommand}"
+                        AutomationProperties.Name="{l:AppLangResource CommonDismiss}"
+                        arc:Tooltip.Tip="{l:AppLangResource CommonDismiss}">
                 <lucide:LucideIcon Kind="X" Size="14" />
             </arc:Button>
         </arc:Alert>
@@ -170,7 +175,9 @@
                         <arc:Button Grid.Column="1"
                                     Variant="Ghost"
                                     Size="Small"
-                                    Command="{Binding CloseImportPanelCommand}">
+                                    Command="{Binding CloseImportPanelCommand}"
+                                    AutomationProperties.Name="{l:AppLangResource CloseItem}"
+                                    arc:Tooltip.Tip="{l:AppLangResource CloseItem}">
                             <lucide:LucideIcon Kind="X" Size="14" />
                         </arc:Button>
                     </Grid>
@@ -613,7 +620,9 @@
                         </arc:Button>
                         <arc:Button Size="Small"
                                     Variant="Ghost"
-                                    Command="{Binding RefreshMemoryCommand}">
+                                    Command="{Binding RefreshMemoryCommand}"
+                                    AutomationProperties.Name="{l:AppLangResource ExplorerRefresh}"
+                                    arc:Tooltip.Tip="{l:AppLangResource ExplorerRefresh}">
                             <lucide:LucideIcon Kind="RefreshCw" Size="13" />
                         </arc:Button>
                     </StackPanel>

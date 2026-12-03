@@ -219,8 +219,63 @@ public static class CrashLog
     /// Whether a UI-thread exception may be swallowed: everything except an exception that signals a corrupted process
     /// (out of memory, bad native memory access, broken code), where continuing could do more harm than ending.
     /// </summary>
-    internal static bool ShouldRecover(Exception exception) =>
+    public static bool ShouldRecover(Exception exception) =>
         exception is not (OutOfMemoryException or AccessViolationException or InvalidProgramException or BadImageFormatException);
+
+    /// <summary>
+    /// Records a recovered dispatcher/main-loop exception with burst throttling so repeating failures neither flood
+    /// disk nor prune older crash reports. Returns the written crash log path, or null when throttled/deduplicated.
+    /// </summary>
+    public static string? WriteRecovered(string source, Exception exception, string? directory = null)
+    {
+        if (!TryTakeRecoveredLogSlot(Environment.TickCount64, out var suppressed))
+        {
+            return null;
+        }
+        var label = suppressed > 0
+            ? $"{source} (recovered; {suppressed} more suppressed before this)"
+            : $"{source} (recovered)";
+        return WriteCrash(label, exception, isTerminating: false, directory: directory);
+    }
+
+    /// <summary>
+    /// Runs a headless dispatcher loop until <paramref name="cancellationToken"/> fires or a fatal exception occurs.
+    /// Recoverable exceptions (including stray <see cref="OperationCanceledException"/> thrown by callbacks while
+    /// shutdown has not been requested) are recorded and survived so the host process does not crash and kill every
+    /// running agent.
+    /// </summary>
+    public static int RunGuardedMainLoop(
+        Action<CancellationToken> runLoop,
+        CancellationToken cancellationToken,
+        string source = "Dispatcher.MainLoop",
+        string? directory = null,
+        Func<Exception, bool>? shouldRecover = null)
+    {
+        var recover = shouldRecover ?? ShouldRecover;
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                runLoop(cancellationToken);
+                return 0;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return 0;
+            }
+            catch (Exception ex) when (recover(ex))
+            {
+                WriteRecovered(source, ex, directory);
+            }
+            catch (Exception ex)
+            {
+                WriteCrash(source, ex, isTerminating: true, directory: directory);
+                return 1;
+            }
+        }
+
+        return 0;
+    }
 
     /// <summary>
     /// Whether a recovered exception gets its own crash file: at most <see cref="RecoverLogBurstLimit"/> within

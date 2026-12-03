@@ -69,6 +69,8 @@
                                 <arc:Badge Size="Small" Tone="Neutral" Content="{Binding CloudStateText}" IsVisible="{Binding IsCloudHibernated}" VerticalAlignment="Center" />
                                 <arc:Badge Size="Small" Tone="Info" Content="{Binding CloudStateText}" IsVisible="{Binding IsCloudTransitioning}" VerticalAlignment="Center" />
                                 <arc:Badge Size="Small" Tone="Danger" Content="{Binding CloudStateText}" IsVisible="{Binding IsCloudFailed}" VerticalAlignment="Center" />
+                                <arc:Badge Size="Small" Tone="Info" Content="{Binding CloudUpdateBadgeText}" IsVisible="{Binding IsCloudHotUpdating}" VerticalAlignment="Center" />
+                                <arc:Badge Size="Small" Tone="Info" Content="{Binding CloudUpdateBadgeText}" IsVisible="{Binding HasCloudUpdate}" VerticalAlignment="Center" />
                                 <arc:Badge Size="Small" Tone="Warning" Content="{l:AppLangResource AccountCloudThrottled}" IsVisible="{Binding IsCloudThrottled}" VerticalAlignment="Center" />
                             </StackPanel>
                             <TextBlock Classes="hint" Text="{Binding CloudSpecText}" />
@@ -99,6 +101,39 @@
                                         Command="{Binding RequestDeleteCloudCommand}" />
                         </StackPanel>
                     </Grid>
+                    <Border x:Name="CloudUpdateProgressBanner"
+                            IsVisible="{Binding IsCloudHotUpdating}"
+                            Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                            CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                            Padding="12,10">
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <arc:ArcSpinner Width="12" Height="12" VerticalAlignment="Center" />
+                            <TextBlock Classes="hint" Text="{Binding CloudUpdateProgressText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="CloudUpdateAvailableBanner"
+                            IsVisible="{Binding HasCloudUpdate}"
+                            Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            BorderThickness="1"
+                            CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                            Padding="12,10">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Classes="name" Text="{Binding CloudUpdateTitle}" TextWrapping="Wrap" />
+                                <TextBlock Classes="hint" Text="{Binding CloudUpdateDescription}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <arc:Button x:Name="UpdateCloudButton" Grid.Column="1" Variant="Primary" Size="Small"
+                                        VerticalAlignment="Center"
+                                        IsEnabled="{Binding CanUpdateCloud}"
+                                        Content="{Binding CloudUpdateActionText}"
+                                        Command="{Binding RequestUpdateCloudCommand}" />
+                        </Grid>
+                    </Border>
+                    <arc:Alert x:Name="CloudUpdateErrorBanner"
+                               Tone="Danger"
+                               Content="{Binding CloudUpdateErrorText}"
+                               IsVisible="{Binding HasCloudUpdateError}" />
                     <arc:Alert x:Name="CloudMachineErrorBanner"
                                Tone="Danger"
                                Content="{Binding CloudMachineErrorText}"

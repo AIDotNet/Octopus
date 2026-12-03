@@ -200,12 +200,73 @@ internal sealed class RelayAccountSession : IAccountSession
     }
 
     public bool IsSignedIn => _session.Account is not null;
-    public bool IsLocalOnly => !IsSignedIn && _settings.LocalOnly;
+    /// <summary>Mobile requires signing in; local-only mode is disabled.</summary>
+    public bool IsLocalOnly => false;
     public string? Name => _session.Account?.Name;
     public string? OfficialServer => _settings.Official;
     public string Server => _settings.Custom;
     public bool SignInEnded => _session.SignInEnded;
     public event EventHandler? Changed;
+
+    private async Task EnsureOfficialServerAsync()
+    {
+        if (_settings.Official is { Length: > 0 } official
+            && RelayAccountClient.ParseUrl(official) != RelayAccountClient.ParseUrl(_settings.Server))
+        {
+            await _session.ForgetAsync().ConfigureAwait(false);
+            _settings.Use(official);
+        }
+    }
+
+    public async Task<RelayAuthProviders> GetAuthProvidersAsync(CancellationToken cancellationToken = default)
+    {
+        var target = _settings.Official ?? _settings.Server;
+        if (RelayAccountClient.ParseUrl(target) is not { } url) throw new IOException("No sign-in server is configured.");
+        return await RelayAccountClient.GetAuthProvidersAsync(url, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<RelayEmailStartResult> StartEmailSignInAsync(string email, CancellationToken cancellationToken = default)
+    {
+        await EnsureOfficialServerAsync().ConfigureAwait(false);
+        return await _session.StartEmailSignInAsync(email, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task VerifyEmailSignInAsync(string email, string code, CancellationToken cancellationToken = default)
+    {
+        await EnsureOfficialServerAsync().ConfigureAwait(false);
+        await _session.VerifyEmailSignInAsync(email, code, _deviceName, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<RelayOAuthLogin> BeginOAuthSignInAsync(string provider, CancellationToken cancellationToken = default)
+    {
+        await EnsureOfficialServerAsync().ConfigureAwait(false);
+        return await _session.BeginOAuthSignInAsync(provider, _deviceName, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<SignInOutcome> CompleteOAuthSignInAsync(RelayOAuthLogin login, Task? callbackSignal = null, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await _session.CompleteOAuthSignInAsync(login, callbackSignal, cancellationToken).ConfigureAwait(false) switch
+            {
+                RelaySignInResult.SignedIn => SignInOutcome.SignedIn,
+                RelaySignInResult.Denied => SignInOutcome.Denied,
+                RelaySignInResult.DeviceLimit => SignInOutcome.DeviceLimit,
+                RelaySignInResult.Expired => SignInOutcome.Expired,
+                _ => SignInOutcome.Cancelled,
+            };
+        }
+        catch (RelayException)
+        {
+            return SignInOutcome.Failed;
+        }
+    }
+
+    public async Task SignInWithAppleAsync(string identityToken, string? authorizationCode, string? fullName, CancellationToken cancellationToken = default)
+    {
+        await EnsureOfficialServerAsync().ConfigureAwait(false);
+        await _session.SignInWithAppleAsync(identityToken, authorizationCode, fullName, _deviceName, cancellationToken).ConfigureAwait(false);
+    }
 
     public async Task<SignInChallenge> BeginSignInAsync(string server, CancellationToken cancellationToken = default)
     {
@@ -226,9 +287,12 @@ internal sealed class RelayAccountSession : IAccountSession
         await _session.SignInWithKeyAsync(accessKey, _deviceName, cancellationToken).ConfigureAwait(false);
     }
 
+    public Task DeleteAccountAsync(CancellationToken cancellationToken = default) =>
+        _session.DeleteAccountAsync(cancellationToken);
+
     public void SignOut() => _ = _session.SignOutAsync();
 
-    public void UseLocalOnly() => _settings.LocalOnly = true;
+    public void UseLocalOnly() { }
 
     public void LeaveLocalOnly() => _settings.LocalOnly = false;
 
@@ -240,6 +304,7 @@ internal sealed class RelayAccountSession : IAccountSession
             {
                 RelaySignInResult.SignedIn => SignInOutcome.SignedIn,
                 RelaySignInResult.Denied => SignInOutcome.Denied,
+                RelaySignInResult.DeviceLimit => SignInOutcome.DeviceLimit,
                 RelaySignInResult.Expired => SignInOutcome.Expired,
                 _ => SignInOutcome.Cancelled,
             };

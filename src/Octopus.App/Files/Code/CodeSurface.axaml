@@ -7,6 +7,7 @@
     <arc:ScrollArea x:Name="Scroller" Orientation="Both" FadeLength="0">
         <files:CodeView x:Name="Code"
                         FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                        FontSize="13"
                         Background="{arc:ArcDesignTokenResource Background}"
                         Foreground="{arc:ArcDesignTokenResource Foreground}"
                         MutedForeground="{arc:ArcDesignTokenResource TextSecondary}"

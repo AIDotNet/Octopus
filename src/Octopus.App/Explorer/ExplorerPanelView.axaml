@@ -71,13 +71,13 @@
                 CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
                 Background="{arc:ArcDesignTokenResource AccentSubtle}"
                 arc:Tooltip.Tip="{Binding ProjectPath}">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-                <lucide:LucideIcon Kind="GitBranch" Size="12" VerticalAlignment="Center"
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                <lucide:LucideIcon Grid.Column="0" Kind="GitBranch" Size="12" VerticalAlignment="Center"
                                    Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
-                <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}" FontWeight="SemiBold"
+                <TextBlock Grid.Column="1" FontSize="{arc:ArcDesignTokenResource TypeXS}" FontWeight="SemiBold"
                            Foreground="{arc:ArcDesignTokenResource AccentStrong}"
-                           Text="{Binding WorkspaceBannerText}" TextTrimming="CharacterEllipsis" />
-            </StackPanel>
+                           Text="{Binding WorkspaceBannerText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            </Grid>
         </Border>
 
         <!-- No project -->

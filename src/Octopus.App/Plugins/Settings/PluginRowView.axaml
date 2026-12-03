@@ -166,15 +166,15 @@
                             </Panel>
                         </Border>
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <TextBlock Classes="name" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                <TextBlock Classes="hint" Text="{Binding Version}" VerticalAlignment="Center" />
-                                <arc:Badge Size="Small"
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" HorizontalAlignment="Left">
+                                <TextBlock Grid.Column="0" Classes="name" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Classes="hint" Text="{Binding Version}" VerticalAlignment="Center" />
+                                <arc:Badge Grid.Column="2" Size="Small"
                                            Tone="{Binding StateTone}"
                                            Content="{Binding State}"
                                            IsVisible="{Binding ShowState}"
                                            VerticalAlignment="Center" />
-                            </StackPanel>
+                            </Grid>
                             <TextBlock Classes="hint"
                                        Text="{Binding Description}"
                                        TextWrapping="NoWrap"
@@ -195,7 +195,8 @@
                             Size="Small"
                             VerticalAlignment="Center"
                             Command="{Binding ToggleExpandedCommand}"
-                            AutomationProperties.Name="{l:AppLangResource SettingsToggleDetails}">
+                            AutomationProperties.Name="{l:AppLangResource SettingsToggleDetails}"
+                            arc:Tooltip.Tip="{l:AppLangResource SettingsToggleDetails}">
                     <lucide:LucideIcon Classes="disclosure-chevron" Classes.expanded="{Binding IsExpanded}" Kind="ChevronDown" Size="16" />
                 </arc:Button>
             </Grid>

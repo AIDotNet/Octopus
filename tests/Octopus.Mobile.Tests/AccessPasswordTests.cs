@@ -131,11 +131,11 @@ public class AccessPasswordTests
         // Phones are never computers to open.
         Assert.DoesNotContain(phone.Workspace.Hosts, host => host.Name is "Demo 的 iPhone" or "Pixel 9");
 
-        // Without an account there is no such section (nor computers of an account).
-        using var local = new Phone(localOnly: true);
-        var localHosts = (HostsViewModel)local.Top<HostsPage>().DataContext!;
-        Assert.False(localHosts.HasOtherDevices);
-        Assert.Empty(localHosts.Unpaired);
+        // Signed out: mandatory login shows WelcomePage instead of HostsPage.
+        using var signedOut = new Phone(signedIn: false);
+        signedOut.Top<WelcomePage>();
+        Assert.False(signedOut.Account.IsSignedIn);
+        Assert.False(signedOut.Account.IsLocalOnly);
     }
 
     // ---- on the real protocol ----

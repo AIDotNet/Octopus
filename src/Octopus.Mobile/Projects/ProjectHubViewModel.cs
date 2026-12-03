@@ -26,10 +26,19 @@ public sealed partial class ProjectHubChangeRowViewModel(RemoteChange change, Ac
 {
     public RemoteChange Change { get; } = change;
     public string Name => Change.Name;
-    public string Subtitle => string.IsNullOrWhiteSpace(Change.Folder) ? Change.Kind.ToString() : $"{Change.Folder} · {Change.Kind}";
+    public string KindLabel => MobileLangResources.Get(Change.Kind switch
+    {
+        RemoteChangeKind.Added => MobileLangResourceKind.ChangeKindAdded,
+        RemoteChangeKind.Deleted => MobileLangResourceKind.ChangeKindDeleted,
+        RemoteChangeKind.Renamed => MobileLangResourceKind.ChangeKindRenamed,
+        RemoteChangeKind.Untracked => MobileLangResourceKind.ChangeKindUntracked,
+        RemoteChangeKind.Conflicted => MobileLangResourceKind.ChangeKindConflicted,
+        _ => MobileLangResourceKind.ChangeKindModified,
+    });
+    public string Subtitle => string.IsNullOrWhiteSpace(Change.Folder) ? KindLabel : $"{Change.Folder} · {KindLabel}";
     public string StatText => Change.Added is > 0 || Change.Removed is > 0
         ? $"+{Change.Added ?? 0} -{Change.Removed ?? 0}"
-        : Change.Kind.ToString();
+        : KindLabel;
 
     [RelayCommand]
     private void Open() => open(Change);
@@ -103,6 +112,8 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
     public bool IsFilesTab => SelectedTab == TabFiles;
     public bool IsChangesTab => SelectedTab == TabChanges;
     public bool IsWorkspacesTab => SelectedTab == TabWorkspaces;
+    public bool ShowRefreshButton => IsFilesTab || IsChangesTab;
+    public bool IsRefreshingTab => (IsFilesTab && IsLoadingFiles) || (IsChangesTab && IsLoadingChanges);
 
     private readonly BatchObservableCollection<SessionRowViewModel> _sessions = [];
     private readonly BatchObservableCollection<ProjectHubFileRowViewModel> _files = [];
@@ -116,17 +127,22 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] public partial bool IsLoadingFiles { get; private set; }
     [ObservableProperty] public partial bool IsLoadingChanges { get; private set; }
+    [ObservableProperty] public partial bool IsCreatingSession { get; private set; }
     [ObservableProperty] public partial string? FilesError { get; private set; }
     [ObservableProperty] public partial string? ChangesError { get; private set; }
+    [ObservableProperty] public partial string? SessionError { get; private set; }
     [ObservableProperty] public partial string? GitBranch { get; private set; }
 
     public bool HasSessions => Sessions.Count > 0;
     public bool IsSessionsEmpty => Sessions.Count == 0;
     public bool HasFiles => Files.Count > 0;
+    public bool IsFilesEmpty => CanBrowseFiles && _filesLoaded && !IsLoadingFiles && !HasFilesError && Files.Count == 0;
     public bool HasFilesError => !string.IsNullOrWhiteSpace(FilesError);
     public bool HasChanges => Changes.Count > 0;
-    public bool IsChangesClean => !IsLoadingChanges && !HasChangesError && Changes.Count == 0;
+    public bool IsChangesClean => CanViewChanges && !IsLoadingChanges && !HasChangesError && Changes.Count == 0;
+    public bool IsChangesNotRepo => !Project.IsGitRepository;
     public bool HasChangesError => !string.IsNullOrWhiteSpace(ChangesError);
+    public bool HasSessionError => !string.IsNullOrWhiteSpace(SessionError);
     public bool HasWorkspaces => Workspaces.Count > 0;
     public bool IsWorkspacesEmpty => Workspaces.Count == 0;
 
@@ -136,6 +152,8 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsFilesTab));
         OnPropertyChanged(nameof(IsChangesTab));
         OnPropertyChanged(nameof(IsWorkspacesTab));
+        OnPropertyChanged(nameof(ShowRefreshButton));
+        OnPropertyChanged(nameof(IsRefreshingTab));
         LoadForActiveTab();
     }
 
@@ -157,13 +175,26 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task QuickNewTerminalAsync()
     {
+        if (_disposed || IsCreatingSession) return;
+        IsCreatingSession = true;
+        SessionError = null;
+        OnPropertyChanged(nameof(HasSessionError));
         try
         {
             var created = await _workspace.CreateSessionAsync(Project, new NewSessionRequest(null, null, null, null));
-            _navigator.ShowSession(created);
+            if (!_disposed) _navigator.ShowSession(created);
         }
-        catch (IOException)
+        catch (IOException e)
         {
+            if (!_disposed)
+            {
+                SessionError = e.Message;
+                OnPropertyChanged(nameof(HasSessionError));
+            }
+        }
+        finally
+        {
+            IsCreatingSession = false;
         }
     }
 
@@ -195,6 +226,8 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
         IsLoadingFiles = true;
         FilesError = null;
         OnPropertyChanged(nameof(HasFilesError));
+        OnPropertyChanged(nameof(IsFilesEmpty));
+        OnPropertyChanged(nameof(IsRefreshingTab));
         try
         {
             var entries = await _workspace.ListFilesAsync(Project, Project.Path);
@@ -208,6 +241,7 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
             _files.ReplaceAll(nextFiles);
             _filesLoaded = true;
             OnPropertyChanged(nameof(HasFiles));
+            OnPropertyChanged(nameof(IsFilesEmpty));
         }
         catch (IOException e)
         {
@@ -215,11 +249,14 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
             {
                 FilesError = e.Message;
                 OnPropertyChanged(nameof(HasFilesError));
+                OnPropertyChanged(nameof(IsFilesEmpty));
             }
         }
         finally
         {
             IsLoadingFiles = false;
+            OnPropertyChanged(nameof(IsFilesEmpty));
+            OnPropertyChanged(nameof(IsRefreshingTab));
         }
     }
 
@@ -230,6 +267,7 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
         ChangesError = null;
         OnPropertyChanged(nameof(HasChangesError));
         OnPropertyChanged(nameof(IsChangesClean));
+        OnPropertyChanged(nameof(IsRefreshingTab));
         try
         {
             var status = await _workspace.GetChangesAsync(Project, null);
@@ -258,6 +296,7 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
         {
             IsLoadingChanges = false;
             OnPropertyChanged(nameof(IsChangesClean));
+            OnPropertyChanged(nameof(IsRefreshingTab));
         }
     }
 

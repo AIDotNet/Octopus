@@ -910,5 +910,170 @@
     <unit id="ConversationPlusMenu"><segment><source>More</source><target state="translated">更多</target></segment></unit>
     <unit id="ConversationExpandComposer"><segment><source>Expand input</source><target state="translated">全屏输入</target></segment></unit>
     <unit id="ConversationCollapseComposer"><segment><source>Collapse input</source><target state="translated">收起输入</target></segment></unit>
+    <unit id="ToggleExpand"><segment><source>Expand or collapse</source><target state="translated">展开或收起</target></segment></unit>
+    <unit id="ConversationScrollToBottom"><segment><source>Scroll to bottom</source><target state="translated">滚动到底部</target></segment></unit>
+    <unit id="ConversationResetMode"><segment><source>Reset mode</source><target state="translated">清除模式</target></segment></unit>
+    <unit id="ConversationQueueClearConfirmTitle"><segment><source>Clear queued messages?</source><target state="translated">清空排队消息？</target></segment></unit>
+    <unit id="ConversationQueueClearConfirmBody"><segment><source>Remove all {0} queued messages waiting to be sent?</source><target state="translated">将移除队列中全部 {0} 条等待发送的消息。</target></segment></unit>
+    <unit id="CloudStopConfirmTitle"><segment><source>Stop cloud computer?</source><target state="translated">停止云主机？</target></segment></unit>
+    <unit id="CloudStopConfirmBody"><segment><source>Running terminals and agents on this cloud computer will pause until you start it again.</source><target state="translated">此云主机上运行中的终端与智能体将暂停，直到再次启动。</target></segment></unit>
+    <unit id="SettingsResetConfirmTitle"><segment><source>Reset all preferences?</source><target state="translated">重置全部偏好设置？</target></segment></unit>
+    <unit id="SettingsResetConfirmBody"><segment><source>Theme, layout density, terminal font size, and cache limits will return to their defaults.</source><target state="translated">主题、紧凑布局、终端字号与缓存上限都将恢复为默认值。</target></segment></unit>
+    <unit id="SettingsCacheClearConfirmTitle"><segment><source>Clear image cache?</source><target state="translated">清空图片缓存？</target></segment></unit>
+    <unit id="SettingsCacheClearConfirmBody"><segment><source>Cached Markdown and remote images will be removed from disk and memory.</source><target state="translated">已缓存的 Markdown 与远程图片将从磁盘和内存中清除。</target></segment></unit>
+    <unit id="DesktopSettingsCleanupConfirmTitle"><segment><source>Clean up worktrees now?</source><target state="translated">立即清理分支工作区？</target></segment></unit>
+    <unit id="DesktopSettingsCleanupConfirmBody"><segment><source>Delete {0} eligible merged, unchanged, or inactive worktrees on the remote host?</source><target state="translated">将删除远程主机上 {0} 个符合条件的已合并、未修改或长期不活跃的分支工作区。</target></segment></unit>
+    <unit id="DesktopSettingsLoading"><segment><source>Loading desktop settings…</source><target state="translated">正在读取桌面端设置…</target></segment></unit>
+    <unit id="DesktopSettingsModelCount"><segment><source>{0} models</source><target state="translated">{0} 个模型</target></segment></unit>
+    <unit id="TunnelsNoHost"><segment><source>Connect an online Desktop host to manage SSH tunnels.</source><target state="translated">请先连接一台在线桌面主机以管理 SSH 隧道。</target></segment></unit>
+    <unit id="TunnelsLoading"><segment><source>Loading tunnels…</source><target state="translated">正在读取 SSH 隧道…</target></segment></unit>
+    <unit id="TunnelsDeleteConfirmTitle"><segment><source>Delete SSH tunnel?</source><target state="translated">删除 SSH 隧道？</target></segment></unit>
+    <unit id="TunnelsDeleteConfirmBody"><segment><source>Stop and delete tunnel “{0}”?</source><target state="translated">确定停止并删除隧道「{0}」吗？</target></segment></unit>
+    <unit id="TunnelsInvalidInput"><segment><source>Enter a valid SSH host alias and port numbers (1–65535).</source><target state="translated">请输入有效的 SSH 主机别名及端口号（1–65535）。</target></segment></unit>
+    <unit id="TunnelsNoHostSelected"><segment><source>No online host selected.</source><target state="translated">未选择在线主机。</target></segment></unit>
+    <unit id="UsageLoading"><segment><source>Loading usage…</source><target state="translated">正在读取用量配额…</target></segment></unit>
+    <unit id="BotsDeleteChatConfirmTitle"><segment><source>Delete chat?</source><target state="translated">删除此会话？</target></segment></unit>
+    <unit id="BotsDeleteChatConfirmBody"><segment><source>Delete “{0}” and its conversation history?</source><target state="translated">确定删除「{0}」及其历史记录吗？</target></segment></unit>
+    <unit id="BotGroupsLoading"><segment><source>Loading conversation…</source><target state="translated">正在加载群聊消息…</target></segment></unit>
+    <unit id="BotFallbackName"><segment><source>Bot</source><target state="translated">Bot</target></segment></unit>
+    <unit id="SessionRestartConfirmTitle"><segment><source>Restart “{0}”?</source><target state="translated">重启“{0}”？</target></segment></unit>
+    <unit id="SessionRestartConfirmBody"><segment><source>The running shell process will be terminated and started fresh.</source><target state="translated">当前运行中的终端进程将被终止并重新启动。</target></segment></unit>
+    <unit id="VoiceApiKeyLabel"><segment><source>API Key</source><target state="translated">API 密钥</target></segment></unit>
+    <unit id="VoiceApiKeyTokenLabel"><segment><source>API Key / Access Token</source><target state="translated">API 密钥 / 访问令牌</target></segment></unit>
+    <unit id="VoiceResourceIdLabel"><segment><source>Resource ID</source><target state="translated">资源 ID</target></segment></unit>
+    <unit id="VoiceRevealKey"><segment><source>Show or hide key</source><target state="translated">显示或隐藏密钥</target></segment></unit>
+    <unit id="FilesSearchEmpty"><segment><source>No matching files</source><target state="translated">没有匹配的文件</target></segment></unit>
+    <unit id="ChangesSearchEmpty"><segment><source>No matching changes</source><target state="translated">没有匹配的变更</target></segment></unit>
+    <unit id="ChangeKindAdded"><segment><source>Added</source><target state="translated">新增</target></segment></unit>
+    <unit id="ChangeKindModified"><segment><source>Modified</source><target state="translated">修改</target></segment></unit>
+    <unit id="ChangeKindDeleted"><segment><source>Deleted</source><target state="translated">删除</target></segment></unit>
+    <unit id="ChangeKindRenamed"><segment><source>Renamed</source><target state="translated">重命名</target></segment></unit>
+    <unit id="ChangeKindUntracked"><segment><source>Untracked</source><target state="translated">未跟踪</target></segment></unit>
+    <unit id="ChangeKindConflicted"><segment><source>Conflicted</source><target state="translated">冲突</target></segment></unit>
+    <unit id="SessionBranchesEmpty"><segment><source>No branches found</source><target state="translated">未找到 Git 分支</target></segment></unit>
+    <unit id="SessionBranchesFailed"><segment><source>Could not load branches: {0}</source><target state="translated">无法读取分支列表：{0}</target></segment></unit>
+    <unit id="TerminalKeyArrowUp"><segment><source>Up arrow</source><target state="translated">上方向键</target></segment></unit>
+    <unit id="TerminalKeyArrowDown"><segment><source>Down arrow</source><target state="translated">下方向键</target></segment></unit>
+    <unit id="TerminalKeyArrowLeft"><segment><source>Left arrow</source><target state="translated">左方向键</target></segment></unit>
+    <unit id="TerminalKeyArrowRight"><segment><source>Right arrow</source><target state="translated">右方向键</target></segment></unit>
+    <unit id="TerminalKeySlash"><segment><source>Slash</source><target state="translated">斜杠</target></segment></unit>
+    <unit id="TerminalKeyTilde"><segment><source>Tilde</source><target state="translated">波浪号</target></segment></unit>
+    <unit id="TerminalKeyPipe"><segment><source>Pipe</source><target state="translated">竖线</target></segment></unit>
+    <unit id="TerminalKeyHyphen"><segment><source>Hyphen</source><target state="translated">连字符</target></segment></unit>
+    <unit id="QrScannerTitle"><segment><source>Scan QR Code</source><target state="translated">扫描二维码</target></segment></unit>
+    <unit id="QrScannerHint"><segment><source>Align the QR code inside the frame</source><target state="translated">将二维码放入框内</target></segment></unit>
+    <unit id="QrScannerTorchOn"><segment><source>Torch On</source><target state="translated">关闭照明</target></segment></unit>
+    <unit id="QrScannerTorchOff"><segment><source>Torch</source><target state="translated">手电筒</target></segment></unit>
+    <unit id="QrScannerCameraRequired"><segment><source>Camera access required</source><target state="translated">需要相机权限</target></segment></unit>
+    <unit id="QrScannerCameraHint"><segment><source>Allow camera access in Settings to scan QR codes.</source><target state="translated">请在系统设置中允许 Octopus 访问相机以扫描二维码。</target></segment></unit>
+    <unit id="QrScannerOpenSettings"><segment><source>Open Settings</source><target state="translated">前往设置</target></segment></unit>
+    <unit id="QrScannerUnavailable"><segment><source>Camera unavailable</source><target state="translated">未检测到相机</target></segment></unit>
+    <unit id="QrScannerOk"><segment><source>OK</source><target state="translated">知道了</target></segment></unit>
+    <unit id="FileShareCancelled"><segment><source>Share cancelled</source><target state="translated">已取消分享</target></segment></unit>
+    <unit id="PhotoPickerOpenFailed"><segment><source>Could not open the photo picker.</source><target state="translated">无法打开图片选择器。</target></segment></unit>
+    <unit id="PhotoPickerReadFailed"><segment><source>Could not read the chosen picture.</source><target state="translated">无法读取所选图片。</target></segment></unit>
+    <unit id="FileShareUnavailable"><segment><source>Unable to open the system share sheet.</source><target state="translated">无法打开系统分享面板。</target></segment></unit>
+    <unit id="FileDownloadWriteFailed"><segment><source>Could not write the downloaded file.</source><target state="translated">无法写入下载文件。</target></segment></unit>
+    <unit id="TimeRelativeJustNow"><segment><source>Just now</source><target state="translated">刚刚</target></segment></unit>
+    <unit id="TimeRelativeMinutes"><segment><source>{0}m</source><target state="translated">{0} 分钟前</target></segment></unit>
+    <unit id="TimeRelativeHours"><segment><source>{0}h</source><target state="translated">{0} 小时前</target></segment></unit>
+    <unit id="WalletTitle"><segment><source>Wallet</source><target state="translated">钱包</target></segment></unit>
+    <unit id="WalletSubtitle"><segment><source>CoWork balance &amp; direct top-up</source><target state="translated">CoWork 余额查看与直接充值</target></segment></unit>
+    <unit id="WalletAvailableBalance"><segment><source>Available Balance</source><target state="translated">可用余额</target></segment></unit>
+    <unit id="WalletCashBalance"><segment><source>Cash</source><target state="translated">现金余额</target></segment></unit>
+    <unit id="WalletGiftBalance"><segment><source>Gift Credit</source><target state="translated">赠送额度</target></segment></unit>
+    <unit id="WalletFrozenAmount"><segment><source>Frozen</source><target state="translated">冻结中</target></segment></unit>
+    <unit id="WalletTotalConsumed"><segment><source>Consumed</source><target state="translated">累计消耗</target></segment></unit>
+    <unit id="WalletBillingTeam"><segment><source>Billing Team</source><target state="translated">计费团队</target></segment></unit>
+    <unit id="WalletTopUpTitle"><segment><source>Top Up Balance</source><target state="translated">快捷充值</target></segment></unit>
+    <unit id="WalletTopUpHint"><segment><source>Choose an amount to pay via Stripe Checkout. Balance updates automatically once paid.</source><target state="translated">选择档位后将跳转 Stripe 支付，支付完成返回自动刷新余额。</target></segment></unit>
+    <unit id="WalletTopUpAction"><segment><source>Top Up</source><target state="translated">充值</target></segment></unit>
+    <unit id="WalletTopUpButtonFormat"><segment><source>Top Up {0}</source><target state="translated">立即充值 {0}</target></segment></unit>
+    <unit id="WalletTopUpButtonConvertedFormat"><segment><source>Pay {0} (≈ {1})</source><target state="translated">立即充值 {0}（约 {1}）</target></segment></unit>
+    <unit id="WalletTopUpCreating"><segment><source>Creating checkout…</source><target state="translated">正在创建订单…</target></segment></unit>
+    <unit id="WalletSelectAmount"><segment><source>Select an amount</source><target state="translated">请选择充值金额</target></segment></unit>
+    <unit id="WalletPayCurrency"><segment><source>Payment Currency</source><target state="translated">支付币种</target></segment></unit>
+    <unit id="WalletNotBoundTitle"><segment><source>CoWork account not linked</source><target state="translated">尚未绑定 CoWork 账号</target></segment></unit>
+    <unit id="WalletNotBoundHint"><segment><source>Link your CoWork account to view live balances and recharge directly on this device.</source><target state="translated">绑定 CoWork 账号后即可查看实时余额并在移动端直接充值。</target></segment></unit>
+    <unit id="WalletReauthTitle"><segment><source>CoWork authorization expired</source><target state="translated">CoWork 授权已失效</target></segment></unit>
+    <unit id="WalletReauthHint"><segment><source>Re-authorize your CoWork binding to restore wallet access and top-up.</source><target state="translated">请重新授权绑定 CoWork 账号以恢复余额查询与充值。</target></segment></unit>
+    <unit id="WalletBindButton"><segment><source>Link CoWork</source><target state="translated">前往绑定 CoWork</target></segment></unit>
+    <unit id="WalletOpenCoWork"><segment><source>Open CoWork</source><target state="translated">前往 CoWork</target></segment></unit>
+    <unit id="WalletRefresh"><segment><source>Refresh</source><target state="translated">刷新</target></segment></unit>
+    <unit id="WalletStatusConnected"><segment><source>Connected</source><target state="translated">已连接</target></segment></unit>
+    <unit id="WalletStatusUnbound"><segment><source>Not linked</source><target state="translated">未绑定</target></segment></unit>
+    <unit id="WalletStatusReauth"><segment><source>Re-auth needed</source><target state="translated">需重新授权</target></segment></unit>
+    <unit id="WalletOrderTitle"><segment><source>Recent Top-Up Order</source><target state="translated">最近充值订单</target></segment></unit>
+    <unit id="WalletOrderPending"><segment><source>Pending</source><target state="translated">待支付</target></segment></unit>
+    <unit id="WalletOrderPolling"><segment><source>Waiting for payment…</source><target state="translated">等待支付确认…</target></segment></unit>
+    <unit id="WalletOrderPaid"><segment><source>Paid</source><target state="translated">已到账</target></segment></unit>
+    <unit id="WalletOrderFailed"><segment><source>Failed</source><target state="translated">支付失败</target></segment></unit>
+    <unit id="WalletOrderExpired"><segment><source>Expired</source><target state="translated">已过期</target></segment></unit>
+    <unit id="WalletOrderCancelled"><segment><source>Cancelled</source><target state="translated">已取消</target></segment></unit>
+    <unit id="WalletReopenCheckout"><segment><source>Reopen Checkout</source><target state="translated">重新打开支付页</target></segment></unit>
+    <unit id="WalletCheckPayment"><segment><source>Check Status</source><target state="translated">刷新状态</target></segment></unit>
+    <unit id="WalletCheckoutOpened"><segment><source>Stripe Checkout opened in your browser. Return here after payment to refresh automatically.</source><target state="translated">已在浏览器打开 Stripe 支付页，完成支付后返回将自动刷新余额。</target></segment></unit>
+    <unit id="WalletPaymentReceivedFormat"><segment><source>Payment received! {0} added to your wallet.</source><target state="translated">充值成功！已到账 {0}，余额已更新。</target></segment></unit>
+    <unit id="WalletBlockedRole"><segment><source>Only Team Owners or Admins can top up this team's wallet.</source><target state="translated">只有当前团队的 Owner 或 Admin 才能发起充值。</target></segment></unit>
+    <unit id="WalletBlockedWallet"><segment><source>This team does not have an active wallet available for top-up.</source><target state="translated">当前团队未启用钱包，暂无法充值。</target></segment></unit>
+    <unit id="WalletBlockedDisabled"><segment><source>Online top-up is currently unavailable on CoWork.</source><target state="translated">当前 CoWork 平台暂未开启在线充值。</target></segment></unit>
+    <unit id="WalletBlockedGeneric"><segment><source>Top-up is currently unavailable for this team.</source><target state="translated">当前团队暂不支持在线充值。</target></segment></unit>
+    <unit id="WalletMeSubtitleBound"><segment><source>CoWork · {0}</source><target state="translated">CoWork · {0}</target></segment></unit>
+    <unit id="WalletMeSubtitleUnbound"><segment><source>CoWork not linked yet</source><target state="translated">尚未绑定 CoWork</target></segment></unit>
+    <unit id="WalletMeSubtitleLoading"><segment><source>Checking CoWork balance…</source><target state="translated">正在读取 CoWork 余额…</target></segment></unit>
+    <unit id="WalletMeSubtitleReauth"><segment><source>CoWork re-authorization required</source><target state="translated">CoWork 需重新授权</target></segment></unit>
+    <unit id="WalletMeViewAction"><segment><source>Open</source><target state="translated">查看</target></segment></unit>
+    <unit id="WalletErrorNetwork"><segment><source>Could not reach the wallet service. Check your connection and try again.</source><target state="translated">无法连接钱包服务，请检查网络后重试。</target></segment></unit>
+    <unit id="WalletErrorGeneric"><segment><source>Request failed: {0}</source><target state="translated">操作失败：{0}</target></segment></unit>
+    <unit id="LoginSubtitle"><segment><source>Sign in with your email or a linked account</source><target state="translated">使用邮箱验证码或第三方账号登录</target></segment></unit>
+    <unit id="LoginLoadingMethods"><segment><source>Loading sign-in options…</source><target state="translated">正在获取服务器登录方式…</target></segment></unit>
+    <unit id="LoginLoadFailed"><segment><source>Could not reach the server. Check your connection and try again.</source><target state="translated">无法连接服务器，请检查网络后重试。</target></segment></unit>
+    <unit id="LoginNoMethods"><segment><source>No sign-in methods are currently enabled on this server.</source><target state="translated">服务器当前未开启可用的登录方式。</target></segment></unit>
+    <unit id="LoginRetry"><segment><source>Retry</source><target state="translated">重试</target></segment></unit>
+    <unit id="LoginEmailLabel"><segment><source>Email</source><target state="translated">邮箱地址</target></segment></unit>
+    <unit id="LoginEmailPlaceholder"><segment><source>name@example.com</source><target state="translated">name@example.com</target></segment></unit>
+    <unit id="LoginSendCode"><segment><source>Send verification code</source><target state="translated">发送验证码</target></segment></unit>
+    <unit id="LoginSendingCode"><segment><source>Sending code…</source><target state="translated">正在发送验证码…</target></segment></unit>
+    <unit id="LoginCodeTitle"><segment><source>Check your email</source><target state="translated">输入邮箱验证码</target></segment></unit>
+    <unit id="LoginCodeSubtitle"><segment><source>Enter the 6-digit code we sent to your inbox.</source><target state="translated">我们已向你的邮箱发送了 6 位验证码。</target></segment></unit>
+    <unit id="LoginChangeEmail"><segment><source>Change</source><target state="translated">更换邮箱</target></segment></unit>
+    <unit id="LoginCodePlaceholder"><segment><source>6-digit code</source><target state="translated">输入 6 位验证码</target></segment></unit>
+    <unit id="LoginVerify"><segment><source>Verify &amp; sign in</source><target state="translated">验证并登录</target></segment></unit>
+    <unit id="LoginVerifying"><segment><source>Signing in…</source><target state="translated">正在登录…</target></segment></unit>
+    <unit id="LoginCodeSent"><segment><source>Code sent. Check your inbox.</source><target state="translated">验证码已发送，请查收邮件。</target></segment></unit>
+    <unit id="LoginCodeResent"><segment><source>A new code has been sent.</source><target state="translated">已重新发送验证码。</target></segment></unit>
+    <unit id="LoginResend"><segment><source>Resend code</source><target state="translated">重新发送</target></segment></unit>
+    <unit id="LoginResendIn"><segment><source>Resend in {0}s</source><target state="translated">{0} 秒后重发</target></segment></unit>
+    <unit id="LoginOrThirdParty"><segment><source>Or continue with</source><target state="translated">或使用第三方账号登录</target></segment></unit>
+    <unit id="LoginWithApple"><segment><source>Sign in with Apple</source><target state="translated">通过 Apple 登录</target></segment></unit>
+    <unit id="LoginWithGitHub"><segment><source>Continue with GitHub</source><target state="translated">使用 GitHub 登录</target></segment></unit>
+    <unit id="LoginWithGoogle"><segment><source>Continue with Google</source><target state="translated">使用 Google 登录</target></segment></unit>
+    <unit id="LoginOAuthWaiting"><segment><source>Waiting for {0} sign-in…</source><target state="translated">正在等待 {0} 授权登录…</target></segment></unit>
+    <unit id="LoginAppleSigningIn"><segment><source>Signing in with Apple…</source><target state="translated">正在通过 Apple 登录…</target></segment></unit>
+    <unit id="LoginPrivacyNotice"><segment><source>By signing in, you agree to our</source><target state="translated">登录即代表你同意</target></segment></unit>
+    <unit id="LoginPrivacyLink"><segment><source>Privacy Policy</source><target state="translated">隐私政策</target></segment></unit>
+    <unit id="LoginErrorEmptyEmail"><segment><source>Enter your email address.</source><target state="translated">请输入邮箱地址。</target></segment></unit>
+    <unit id="LoginErrorInvalidEmail"><segment><source>Enter a valid email address.</source><target state="translated">邮箱格式不正确。</target></segment></unit>
+    <unit id="LoginErrorShortCode"><segment><source>Enter the full 6-digit code.</source><target state="translated">请输入完整的 6 位验证码。</target></segment></unit>
+    <unit id="LoginErrorInvalidCode"><segment><source>Invalid code. Please try again.</source><target state="translated">验证码错误，请重试。</target></segment></unit>
+    <unit id="LoginErrorInvalidCodeAttempts"><segment><source>Invalid code. {0} attempts left.</source><target state="translated">验证码错误，还可尝试 {0} 次。</target></segment></unit>
+    <unit id="LoginErrorExpiredCode"><segment><source>The code expired. Request a new one.</source><target state="translated">验证码已过期，请重新获取。</target></segment></unit>
+    <unit id="LoginErrorRateLimit"><segment><source>Too many requests. Please try again later.</source><target state="translated">请求过于频繁，请稍后再试。</target></segment></unit>
+    <unit id="LoginErrorRateLimitSeconds"><segment><source>Too many requests. Try again in {0}s.</source><target state="translated">发送过于频繁，请 {0} 秒后重试。</target></segment></unit>
+    <unit id="LoginErrorEmailUnavailable"><segment><source>Email delivery is temporarily unavailable. Try again later.</source><target state="translated">邮件服务暂时不可用，请稍后再试。</target></segment></unit>
+    <unit id="LoginErrorAccountDisabled"><segment><source>This account has been disabled.</source><target state="translated">该账号已被停用，无法登录。</target></segment></unit>
+    <unit id="LoginErrorDeviceLimit"><segment><source>Device limit reached. Remove an old device on the web first.</source><target state="translated">设备数量已达上限，请先在网页端移除旧设备。</target></segment></unit>
+    <unit id="LoginErrorOAuthDenied"><segment><source>Third-party sign-in was cancelled.</source><target state="translated">已取消第三方登录。</target></segment></unit>
+    <unit id="LoginErrorOAuthFailed"><segment><source>Third-party sign-in failed. Please try again.</source><target state="translated">第三方登录失败，请重试。</target></segment></unit>
+    <unit id="LoginErrorNoVerifiedEmail"><segment><source>This account has no verified email address.</source><target state="translated">该第三方账号未验证邮箱，无法用于登录。</target></segment></unit>
+    <unit id="LoginErrorAppleFailed"><segment><source>Sign in with Apple failed. Please try again.</source><target state="translated">Apple 登录失败，请重试。</target></segment></unit>
+    <unit id="WalletNotBoundHintReadOnly"><segment><source>Link your CoWork account to view live balances on this device.</source><target state="translated">绑定 CoWork 账号后即可在此设备查看实时余额。</target></segment></unit>
+    <unit id="WalletReauthHintReadOnly"><segment><source>Re-authorize your CoWork binding to restore wallet balance access.</source><target state="translated">请重新授权绑定 CoWork 账号以恢复余额查看。</target></segment></unit>
+    <unit id="DeleteAccount"><segment><source>Delete account</source><target state="translated">删除账号</target></segment></unit>
+    <unit id="DeleteAccountConfirmTitle"><segment><source>Delete account?</source><target state="translated">永久删除账号？</target></segment></unit>
+    <unit id="DeleteAccountConfirmBody"><segment><source>This will permanently delete your Octopus account and sign out all devices. This action cannot be undone.</source><target state="translated">此操作将永久删除你的 Octopus 账号并注销所有已登录设备，且无法恢复。</target></segment></unit>
+    <unit id="DeleteAccountConfirmAction"><segment><source>Delete permanently</source><target state="translated">确认删除</target></segment></unit>
+    <unit id="DeleteAccountDeleting"><segment><source>Deleting account…</source><target state="translated">正在删除账号…</target></segment></unit>
+    <unit id="DeleteAccountFailed"><segment><source>Could not delete account: {0}</source><target state="translated">删除账号失败：{0}</target></segment></unit>
   </file>
 </xliff>

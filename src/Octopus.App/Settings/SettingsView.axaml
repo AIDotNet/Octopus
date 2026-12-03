@@ -13,6 +13,7 @@
              xmlns:terminal="using:Octopus.App.Settings.Terminal"
              xmlns:ssh="using:Octopus.App.Settings.Ssh"
              xmlns:remote="using:Octopus.App.Settings.Remote"
+             xmlns:wallet="using:Octopus.App.Settings.Wallet"
              xmlns:appearance="using:Octopus.App.Settings.Appearance"
              xmlns:appAppearance="using:Octopus.App.Appearance"
              xmlns:shortcuts="using:Octopus.App.Settings.Shortcuts"
@@ -111,6 +112,9 @@
         <DataTemplate DataType="remote:AccountDevicesSettingsViewModel">
             <remote:AccountDevicesPageView />
         </DataTemplate>
+        <DataTemplate DataType="wallet:WalletSettingsViewModel">
+            <wallet:WalletPageView />
+        </DataTemplate>
         <DataTemplate DataType="remote:RemoteAccessSettingsViewModel">
             <remote:RemoteAccessPageView />
         </DataTemplate>
@@ -204,18 +208,20 @@
                                         <Button Classes="settings-search-result"
                                                 Command="{Binding SelectCommand}">
                                             <StackPanel Spacing="3">
-                                                <StackPanel Orientation="Horizontal" Spacing="5">
-                                                    <lucide:LucideIcon Kind="{Binding SectionIcon}"
+                                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5">
+                                                    <lucide:LucideIcon Grid.Column="0"
+                                                                       Kind="{Binding SectionIcon}"
                                                                        Size="12"
                                                                        Foreground="{arc:ArcDesignTokenResource AccentStrong}"
                                                                        VerticalAlignment="Center" />
-                                                    <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                    <TextBlock Grid.Column="1"
+                                                               FontSize="{arc:ArcDesignTokenResource TypeXS}"
                                                                FontWeight="Medium"
                                                                Foreground="{arc:ArcDesignTokenResource AccentStrong}"
                                                                Text="{Binding SectionTitle}"
                                                                TextTrimming="CharacterEllipsis"
                                                                VerticalAlignment="Center" />
-                                                </StackPanel>
+                                                </Grid>
                                                 <TextBlock Classes="name"
                                                            Text="{Binding Title}"
                                                            TextWrapping="Wrap" />

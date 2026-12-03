@@ -105,14 +105,14 @@
 
                                         <!-- Bot name + agent -->
                                         <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center">
-                                            <StackPanel Orientation="Horizontal" Spacing="5">
-                                                <TextBlock Classes="body" FontWeight="SemiBold" Text="{Binding Name}"
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="5" HorizontalAlignment="Left">
+                                                <TextBlock Grid.Column="0" Classes="body" FontWeight="SemiBold" Text="{Binding Name}"
                                                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                <Border IsVisible="{Binding IsPaused}" Padding="4,0" CornerRadius="4"
+                                                <Border Grid.Column="1" IsVisible="{Binding IsPaused}" Padding="4,0" CornerRadius="4"
                                                         Background="{arc:ArcDesignTokenResource BorderSubtle}" VerticalAlignment="Center">
                                                     <TextBlock Classes="hint" FontSize="10" Text="{l:AppLangResource BotPausedTag}" />
                                                 </Border>
-                                            </StackPanel>
+                                            </Grid>
                                             <TextBlock Classes="hint" FontSize="11" Text="{Binding AgentName}" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                     </Grid>

@@ -19,16 +19,31 @@
                 <StackPanel Margin="16,4,16,16" Spacing="10">
                     <arcm:TextField Name="RenameField"
                                     Text="{Binding RenameText, Mode=TwoWay}"
-                                    PlaceholderText="{l:MobileLangResource SessionRenamePlaceholder}" />
+                                    PlaceholderText="{l:MobileLangResource SessionRenamePlaceholder}"
+                                    AutomationProperties.Name="{l:MobileLangResource SessionRename}" />
                     <TextBlock Classes="muted" Text="{l:MobileLangResource SessionRenameHint}" TextWrapping="Wrap" Margin="4,0" />
                     <arcm:Button Name="RenameSaveButton"
                                  Variant="Filled"
                                  HorizontalAlignment="Stretch"
                                  HorizontalContentAlignment="Center"
+                                 IsEnabled="{Binding CanSaveRename}"
                                  Content="{l:MobileLangResource Save}"
                                  Command="{Binding ConfirmRenameCommand}" />
                 </StackPanel>
             </arcm:Sheet>
+
+            <arcm:Dialog Name="RestartDialog"
+                         IsOpen="{Binding IsRestartOpen, Mode=TwoWay}"
+                         IsDismissible="True"
+                         Title="{Binding RestartTitle}"
+                         Message="{l:MobileLangResource SessionRestartConfirmBody}">
+                <arcm:Button Content="{l:MobileLangResource Cancel}" Variant="Plain" />
+                <arcm:Button Name="RestartConfirmButton"
+                             Content="{l:MobileLangResource SessionRestart}"
+                             Variant="Filled"
+                             arcm:Dialog.IsDestructive="True"
+                             Command="{Binding RestartCommand}" />
+            </arcm:Dialog>
 
             <arcm:Dialog Name="CloseDialog"
                          IsOpen="{Binding IsCloseOpen, Mode=TwoWay}"

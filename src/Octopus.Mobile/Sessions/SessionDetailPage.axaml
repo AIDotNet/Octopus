@@ -29,7 +29,7 @@
             </Panel>
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                 <TextBlock Name="TitleText" Classes="detailTitle" Text="{Binding Title}" TextWrapping="Wrap" />
-                <TextBlock Classes="preview" Text="{Binding Preview}" IsVisible="{Binding HasPreview}" TextWrapping="Wrap" />
+                <TextBlock Classes="preview" Text="{Binding Preview}" IsVisible="{Binding HasPreview}" TextWrapping="Wrap" TextTrimming="None" />
             </StackPanel>
         </Grid>
 
@@ -39,27 +39,48 @@
         </Border>
 
         <arcm:ListGroup Name="Facts">
-            <arcm:ListItem Content="{l:MobileLangResource DetailHost}">
-                <arcm:ListItem.Trailing><TextBlock Classes="secondary" Text="{Binding HostText}" TextTrimming="CharacterEllipsis" /></arcm:ListItem.Trailing>
-            </arcm:ListItem>
-            <arcm:ListItem Content="{l:MobileLangResource DetailProject}">
-                <arcm:ListItem.Trailing><TextBlock Classes="secondary" Text="{Binding ProjectText}" TextTrimming="CharacterEllipsis" MaxWidth="220" /></arcm:ListItem.Trailing>
-            </arcm:ListItem>
-            <arcm:ListItem Content="{l:MobileLangResource DetailAgent}">
-                <arcm:ListItem.Trailing><TextBlock Classes="secondary" Text="{Binding KindText}" /></arcm:ListItem.Trailing>
-            </arcm:ListItem>
-            <arcm:ListItem Content="{l:MobileLangResource DetailModel}" IsVisible="{Binding IsAgent}">
-                <arcm:ListItem.Trailing><TextBlock Classes="secondary" Text="{Binding ModelText}" /></arcm:ListItem.Trailing>
-            </arcm:ListItem>
-            <arcm:ListItem Content="{l:MobileLangResource DetailSurface}" IsVisible="{Binding IsAgent}">
-                <arcm:ListItem.Trailing><TextBlock Name="SurfaceText" Classes="secondary" Text="{Binding SurfaceText}" /></arcm:ListItem.Trailing>
-            </arcm:ListItem>
-            <arcm:ListItem Content="{l:MobileLangResource WorkspaceSection}">
-                <arcm:ListItem.Trailing><TextBlock Classes="secondary" Text="{Binding WorkspaceText}" TextTrimming="CharacterEllipsis" MaxWidth="200" /></arcm:ListItem.Trailing>
-            </arcm:ListItem>
-            <arcm:ListItem Content="{l:MobileLangResource DetailStatus}">
-                <arcm:ListItem.Trailing><TextBlock Classes="secondary" Text="{Binding StatusText}" /></arcm:ListItem.Trailing>
-            </arcm:ListItem>
+            <arcm:ListCell>
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                    <TextBlock Grid.Column="0" Text="{l:MobileLangResource DetailHost}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Classes="secondary" Text="{Binding HostText}" TextTrimming="CharacterEllipsis" MaxWidth="200" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                </Grid>
+            </arcm:ListCell>
+            <arcm:ListCell>
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                    <TextBlock Grid.Column="0" Text="{l:MobileLangResource DetailProject}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Classes="secondary" Text="{Binding ProjectText}" TextTrimming="CharacterEllipsis" MaxWidth="220" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                </Grid>
+            </arcm:ListCell>
+            <arcm:ListCell>
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                    <TextBlock Grid.Column="0" Text="{l:MobileLangResource DetailAgent}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Classes="secondary" Text="{Binding KindText}" TextTrimming="CharacterEllipsis" MaxWidth="200" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                </Grid>
+            </arcm:ListCell>
+            <arcm:ListCell IsVisible="{Binding IsAgent}">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                    <TextBlock Grid.Column="0" Text="{l:MobileLangResource DetailModel}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Classes="secondary" Text="{Binding ModelText}" TextTrimming="CharacterEllipsis" MaxWidth="200" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                </Grid>
+            </arcm:ListCell>
+            <arcm:ListCell IsVisible="{Binding IsAgent}">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                    <TextBlock Grid.Column="0" Text="{l:MobileLangResource DetailSurface}" VerticalAlignment="Center" />
+                    <TextBlock Name="SurfaceText" Grid.Column="1" Classes="secondary" Text="{Binding SurfaceText}" TextTrimming="CharacterEllipsis" MaxWidth="200" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                </Grid>
+            </arcm:ListCell>
+            <arcm:ListCell>
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                    <TextBlock Grid.Column="0" Text="{l:MobileLangResource WorkspaceSection}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Classes="secondary" Text="{Binding WorkspaceText}" TextTrimming="CharacterEllipsis" MaxWidth="200" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                </Grid>
+            </arcm:ListCell>
+            <arcm:ListCell>
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                    <TextBlock Grid.Column="0" Text="{l:MobileLangResource DetailStatus}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Classes="secondary" Text="{Binding StatusText}" TextTrimming="CharacterEllipsis" MaxWidth="200" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                </Grid>
+            </arcm:ListCell>
         </arcm:ListGroup>
 
         <arcm:ListGroup Name="Commands">
@@ -89,7 +110,7 @@
             <arcm:ListItem Name="RestartRow"
                            Content="{l:MobileLangResource SessionRestart}"
                            IsVisible="{Binding Actions.CanRestart}"
-                           Command="{Binding Actions.RestartCommand}" />
+                           Command="{Binding Actions.BeginRestartCommand}" />
             <arcm:ListItem Name="DuplicateRow"
                            Content="{l:MobileLangResource SessionDuplicate}"
                            Command="{Binding Actions.DuplicateCommand}" />

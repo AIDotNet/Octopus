@@ -19,7 +19,7 @@ internal static class PermissionReader
     private static readonly string[] Known =
     [
         "fs", "git", "projects", "devices", "system", "workspace", "clipboard", "notifications", "shell", "net", "theme", "settings",
-        "secrets", "terminal", "agents", "process", "mcp", "bots", "projectAdmin",
+        "secrets", "terminal", "agents", "process", "mcp", "bots", "projectAdmin", "channels",
     ];
 
     public static PluginPermissions Read(ManifestObject? block, bool unsafeEval)
@@ -50,6 +50,7 @@ internal static class PermissionReader
             Flag(permissions, "notifications", PermissionRisk.Low, requests);
             Flag(permissions, "theme", PermissionRisk.Low, requests);
             Flag(permissions, "secrets", PermissionRisk.High, requests);
+            Flag(permissions, "channels", PermissionRisk.High, requests);
             Each(permissions, "clipboard", new() { ["read"] = PermissionRisk.High, ["write"] = PermissionRisk.Low }, requests);
             Each(permissions, "terminal", new() { ["read"] = PermissionRisk.High, ["write"] = PermissionRisk.High, ["create"] = PermissionRisk.High }, requests);
             ReadNet(permissions, requests);
@@ -141,15 +142,29 @@ internal static class PermissionReader
     private static void ReadNet(ManifestObject permissions, List<PermissionRequest> requests)
     {
         if (permissions.Object("net") is not { } obj) return;
-        obj.WarnUnknown("hosts", "optional");
-        var items = obj.Strings("hosts").Where(s => s.Trim().Length > 0).Distinct(StringComparer.Ordinal).ToList();
-        if (items.Count == 0)
+        obj.WarnUnknown("hosts", "sockets", "requestsPerMinute", "optional");
+        var hosts = obj.Strings("hosts").Where(s => s.Trim().Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        var sockets = obj.Strings("sockets").Where(s => s.Trim().Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        var optional = obj.Bool("optional");
+        if (hosts.Count == 0 && sockets.Count == 0)
         {
-            obj.Log.Error(obj.At("hosts"), "must list at least one entry");
+            obj.Log.Error(obj.At("hosts"), "must list at least one entry in hosts or sockets");
             return;
         }
-        var risk = items.Any(IsWildcardHostPattern) ? PermissionRisk.High : PermissionRisk.Medium;
-        requests.Add(new PermissionRequest("net", risk, obj.Bool("optional"), items));
+        if (hosts.Count > 0)
+        {
+            var risk = hosts.Any(IsWildcardHostPattern) ? PermissionRisk.High : PermissionRisk.Medium;
+            requests.Add(new PermissionRequest("net", risk, optional, hosts));
+        }
+        if (sockets.Count > 0)
+        {
+            var risk = sockets.Any(IsWildcardHostPattern) ? PermissionRisk.High : PermissionRisk.Medium;
+            requests.Add(new PermissionRequest("net.sockets", risk, optional, sockets));
+        }
+        if (obj.Integer("requestsPerMinute", min: 1) is { } rpm)
+        {
+            requests.Add(new PermissionRequest("net.budget", PermissionRisk.Low, optional, [Math.Clamp(rpm, 1, 600).ToString()]));
+        }
     }
 
     internal static bool IsWildcardHostPattern(string? pattern)
@@ -421,7 +436,7 @@ public static class PermissionRiskCatalog
         // highest level so an unparsed block never understates the label.
         if (token is "shell" or "system" or "clipboard" or "agents" or "mcp") return PermissionRisk.High;
 
-        if (token is "secrets" or "unsafeeval" or "fs.external" or "fs.agentdata" or "terminal" or "process.run" or "process.run.devices" or "system.process.signal"
+        if (token is "secrets" or "channels" or "unsafeeval" or "fs.external" or "fs.agentdata" or "terminal" or "process.run" or "process.run.devices" or "system.process.signal"
             or "agents.launch" or "agents.launchhooks" or "agents.sessions.control" or "agents.approval" or "mcp.servers"
             or "clipboard.read" or "clipboard:read"
             || token.StartsWith("fs.external:", StringComparison.Ordinal)
@@ -452,9 +467,10 @@ public static class PermissionRiskCatalog
             return PermissionRisk.High;
         }
 
-        if (token is "net" or "net.hosts"
+        if (token is "net" or "net.hosts" or "net.sockets"
             || token.StartsWith("net:", StringComparison.Ordinal)
-            || token.StartsWith("net.hosts:", StringComparison.Ordinal))
+            || token.StartsWith("net.hosts:", StringComparison.Ordinal)
+            || token.StartsWith("net.sockets:", StringComparison.Ordinal))
         {
             var colon = token.IndexOf(':');
             if (colon >= 0)

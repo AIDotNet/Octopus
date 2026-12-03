@@ -52,9 +52,11 @@ public sealed partial class ChangesViewModel : ObservableObject, IDisposable
     public string Subtitle => Branch is { Length: > 0 } branch ? $"{Project.Name} · {branch}" : Project.Name;
     public string CountText => string.Format(MobileLangResources.Get(MobileLangResourceKind.ChangesCount), Rows.Count);
     public bool HasError => !string.IsNullOrEmpty(ErrorText);
+    public bool CanRefresh => !IsLoading && !IsRefreshing;
     public bool HasAnyRows => _allRows.Count > 0;
     public bool HasRows => Rows.Count > 0;
-    public bool IsEmpty => !IsLoading && !HasError && IsRepository && Rows.Count == 0;
+    public bool IsEmpty => !IsLoading && !HasError && IsRepository && _allRows.Count == 0;
+    public bool IsSearchEmpty => !IsLoading && !HasError && IsRepository && _allRows.Count > 0 && Rows.Count == 0;
     public bool IsNotRepository => !IsLoading && !HasError && !IsRepository;
     public bool ShowSearch => !IsLoading && !HasError && (_allRows.Count > SearchThreshold || !string.IsNullOrEmpty(SearchQuery));
 
@@ -197,10 +199,12 @@ public sealed partial class ChangesViewModel : ObservableObject, IDisposable
     private void Refresh()
     {
         OnPropertyChanged(nameof(CountText));
+        OnPropertyChanged(nameof(CanRefresh));
         OnPropertyChanged(nameof(HasError));
         OnPropertyChanged(nameof(HasAnyRows));
         OnPropertyChanged(nameof(HasRows));
         OnPropertyChanged(nameof(IsEmpty));
+        OnPropertyChanged(nameof(IsSearchEmpty));
         OnPropertyChanged(nameof(IsNotRepository));
         OnPropertyChanged(nameof(ShowSearch));
     }

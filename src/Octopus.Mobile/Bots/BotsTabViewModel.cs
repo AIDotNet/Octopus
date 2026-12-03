@@ -282,6 +282,9 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
     // Import Bot Sheet
     [ObservableProperty] public partial bool IsImportOpen { get; set; }
     [ObservableProperty] public partial string ImportLink { get; set; } = "";
+    public bool CanImportBot => !string.IsNullOrWhiteSpace(ImportLink);
+
+    partial void OnImportLinkChanged(string value) => OnPropertyChanged(nameof(CanImportBot));
 
     // Quick New Chat Sheet
     [ObservableProperty] public partial bool IsNewChatOpen { get; set; }
@@ -425,10 +428,10 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
         var tpl = SelectedTemplateIndex >= 0 && SelectedTemplateIndex < Templates.Length ? Templates[SelectedTemplateIndex] : Templates[0];
         var agentId = SelectedAgentIndex >= 0 && SelectedAgentIndex < host.Agents.Count ? host.Agents[SelectedAgentIndex].Id : host.Agents.FirstOrDefault()?.Id;
         var name = string.IsNullOrWhiteSpace(NewBotName) ? MobileLangResources.Get(tpl.Label) : NewBotName.Trim();
-        IsNewBotOpen = false;
         await RunAsync(async () =>
         {
             var created = await _workspace.CreateBotAsync(host, new CreateRemoteBotRequest(name, agentId, tpl.Color, tpl.Id, string.IsNullOrWhiteSpace(NewBotSoul) ? null : NewBotSoul.Trim()));
+            IsNewBotOpen = false;
             _expandedMemory[created.Id] = true;
             Rebuild();
             _navigator.ShowBot(created, BotDetailTab.Sessions);
@@ -466,10 +469,10 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
             ? agents[SelectedQuickChatAgentIndex].Id
             : bot.AgentId;
         var title = string.IsNullOrWhiteSpace(QuickChatTitle) ? null : QuickChatTitle.Trim();
-        IsNewChatOpen = false;
         await RunAsync(async () =>
         {
             var chat = await _workspace.CreateBotChatAsync(bot, new CreateRemoteBotChatRequest(agentId, title));
+            IsNewChatOpen = false;
             _expandedMemory[bot.Id] = true;
             Rebuild();
             _navigator.ShowSession(chat.ToRemoteSession());
@@ -677,7 +680,7 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
                     bot.Id,
                     bot.Name,
                     bot.Color,
-                    bot.AgentId,
+                    BotUiHelpers.ResolveAgentDisplayName(host, bot.AgentId),
                     isSelected: true));
             }
         }

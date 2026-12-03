@@ -2,7 +2,22 @@
         x:Class="Octopus.App.Common.AppStyles"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+        xmlns:files="using:Octopus.App.Files"
         xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide">
+    <!-- Propagate the active interface font and base font size to every window (ArcWindow and plain Window)
+         so controls without explicit FontFamily/FontSize inherit live Appearance typography changes.
+         TerminalControl defines independent non-inherited FontFamily/FontSize properties and is unaffected. -->
+    <Style Selector=":is(Window)">
+        <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource BodyFontFamily}" />
+        <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeBase}" />
+    </Style>
+
+    <!-- Keep read-only code and fallback diff views isolated from custom interface font/size overrides. -->
+    <Style Selector="files|CodeView">
+        <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
+        <Setter Property="FontSize" Value="13" />
+    </Style>
+
     <!-- A whole-row button: quiet until hovered, tinted when selected. Used by the sidebar, the launcher and the tabs. -->
     <Style Selector="Button.row">
         <Setter Property="Background" Value="Transparent" />

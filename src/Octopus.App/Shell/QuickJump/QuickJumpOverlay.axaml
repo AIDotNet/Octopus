@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:l="using:Octopus.App.Localization"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:vm="using:Octopus.App.Shell.QuickJump"
              x:Class="Octopus.App.Shell.QuickJumpOverlay"
@@ -114,7 +115,8 @@
                                     Variant="Ghost"
                                     Size="Small"
                                     Command="{Binding CloseCommand}"
-                                    AutomationProperties.Name="Close">
+                                    AutomationProperties.Name="{l:AppLangResource CloseItem}"
+                                    arc:Tooltip.Tip="{l:AppLangResource CloseItem}">
                             <lucide:LucideIcon Kind="X" Size="14" />
                         </arc:Button>
                     </Grid>

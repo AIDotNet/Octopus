@@ -53,8 +53,8 @@
                                Text="{Binding WorkspaceShortPath}" MaxWidth="220"
                                TextTrimming="CharacterEllipsis" />
                 </Button>
-                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <ItemsControl ItemsSource="{Binding SandboxPorts}">
+                <Grid Grid.Column="3" ColumnDefinitions="Auto,*" ColumnSpacing="6" VerticalAlignment="Center">
+                    <ItemsControl Grid.Column="0" ItemsSource="{Binding SandboxPorts}">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
                                 <StackPanel Orientation="Horizontal" Spacing="4" />
@@ -78,9 +78,9 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
-                                IsVisible="{Binding HasTask}">
-                        <Border CornerRadius="{arc:ArcDesignTokenResource RadiusPill}" Padding="6,1"
+                    <Grid Grid.Column="1" ColumnDefinitions="Auto,*" ColumnSpacing="6" VerticalAlignment="Center"
+                          IsVisible="{Binding HasTask}">
+                        <Border Grid.Column="0" CornerRadius="{arc:ArcDesignTokenResource RadiusPill}" Padding="6,1"
                                 Background="{arc:ArcDesignTokenResource Surface}"
                                 BorderThickness="1" BorderBrush="{arc:ArcDesignTokenResource Border}">
                             <TextBlock FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
@@ -88,14 +88,15 @@
                                        FontWeight="SemiBold"
                                        Text="{Binding TaskKey}" />
                         </Border>
-                        <TextBlock Classes="hint" VerticalAlignment="Center"
+                        <TextBlock Grid.Column="1" Classes="hint" VerticalAlignment="Center"
                                    Foreground="{arc:ArcDesignTokenResource TextSecondary}"
                                    Text="{Binding TaskTitle}" TextTrimming="CharacterEllipsis" />
-                    </StackPanel>
-                </StackPanel>
+                    </Grid>
+                </Grid>
                 <arc:Button Grid.Column="4" Classes="icon" Variant="Ghost" VerticalAlignment="Center"
                             IsVisible="{Binding HasTaskUrl}"
                             Command="{Binding OpenTaskUrlCommand}"
+                            AutomationProperties.Name="{Binding TaskUrl}"
                             arc:Tooltip.Tip="{Binding TaskUrl}">
                     <lucide:LucideIcon Kind="ExternalLink" Size="13" />
                 </arc:Button>

@@ -290,10 +290,10 @@
                   Margin="0,1">
                 <Panel Grid.Column="0" Width="12" Height="12" VerticalAlignment="Center">
                     <arc:ArcSpinner Width="10" Height="10" IsVisible="{Binding IsRunning}" VerticalAlignment="Center" />
-                    <TextBlock Text="✓" FontSize="10.5" Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                               IsVisible="{Binding IsCompleted}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    <TextBlock Text="✕" FontSize="10.5" Foreground="#DC2626"
-                               IsVisible="{Binding IsFailed}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <lucide:LucideIcon Kind="Check" Size="10.5" Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                       IsVisible="{Binding IsCompleted}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <lucide:LucideIcon Kind="X" Size="10.5" Foreground="{arc:ArcDesignTokenResource Danger}"
+                                       IsVisible="{Binding IsFailed}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Panel>
                 <TextBlock Grid.Column="1"
                            Classes="tickerVerb"
@@ -427,7 +427,7 @@
                                              FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
                                              FontSize="11.5"
                                              TextWrapping="Wrap"
-                                             Foreground="#DC2626" />
+                                             Foreground="{arc:ArcDesignTokenResource Danger}" />
                         <SelectableTextBlock IsVisible="{Binding HasOutputText}"
                                              Text="{Binding OutputText}"
                                              FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
@@ -472,11 +472,11 @@
                             <TextBlock IsVisible="{Binding HasAddedStats}"
                                        Text="{Binding AddedStatsText}"
                                        FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                       FontSize="11" Foreground="#16A34A" />
+                                       FontSize="11" Foreground="{arc:ArcDesignTokenResource Success}" />
                             <TextBlock IsVisible="{Binding HasRemovedStats}"
                                        Text="{Binding RemovedStatsText}"
                                        FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                       FontSize="11" Foreground="#DC2626" />
+                                       FontSize="11" Foreground="{arc:ArcDesignTokenResource Danger}" />
                         </StackPanel>
                         <TextBlock Grid.Column="3"
                                    IsVisible="{Binding HasMeta}"
@@ -534,11 +534,11 @@
                                                     <TextBlock FontSize="11" Text="{x:Static gui:AgentGuiLabels.ExpandPlan}" VerticalAlignment="Center" />
                                                 </StackPanel>
                                             </Button>
-                                            <arc:CopyButton IsIconOnly="True"
-                                                            VerticalAlignment="Center"
-                                                            Value="{Binding CopyablePlanMarkdown}"
-                                                            AutomationProperties.Name="{x:Static gui:AgentGuiLabels.CopyPlan}"
-                                                            arc:Tooltip.Tip="{x:Static gui:AgentGuiLabels.CopyPlan}" />
+                                            <gui:RichCopyButton VerticalAlignment="Center"
+                                                                Format="Markdown"
+                                                                Value="{Binding CopyablePlanMarkdown}"
+                                                                AutomationProperties.Name="{x:Static gui:AgentGuiLabels.CopyPlan}"
+                                                                arc:Tooltip.Tip="{x:Static gui:AgentGuiLabels.CopyPlan}" />
                                         </StackPanel>
                                         <ItemsControl ItemsSource="{Binding PlanEntries}" IsVisible="{Binding HasPlanEntries}">
                                             <ItemsControl.ItemsPanel>
@@ -584,7 +584,7 @@
                         <TextBlock Grid.Column="0" Text="{Binding Title}" FontWeight="SemiBold"
                                    FontSize="{arc:ArcDesignTokenResource TypeSM}" VerticalAlignment="Center" />
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <TextBlock FontSize="11.5" Foreground="#16A34A"
+                            <TextBlock FontSize="11.5" Foreground="{arc:ArcDesignTokenResource Success}"
                                        Text="{Binding ResolvedSummary}" IsVisible="{Binding IsResolved}" VerticalAlignment="Center" />
                             <Button Classes="textLink accent"
                                     IsVisible="{Binding HasPlanMarkdown}"
@@ -597,12 +597,12 @@
                                     <TextBlock FontSize="11" Text="{x:Static gui:AgentGuiLabels.ExpandPlan}" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
-                            <arc:CopyButton IsIconOnly="True"
-                                            IsVisible="{Binding HasPlanMarkdown}"
-                                            VerticalAlignment="Center"
-                                            Value="{Binding PlanMarkdown}"
-                                            AutomationProperties.Name="{x:Static gui:AgentGuiLabels.CopyPlan}"
-                                            arc:Tooltip.Tip="{x:Static gui:AgentGuiLabels.CopyPlan}" />
+                            <gui:RichCopyButton IsVisible="{Binding HasPlanMarkdown}"
+                                                VerticalAlignment="Center"
+                                                Format="Markdown"
+                                                Value="{Binding PlanMarkdown}"
+                                                AutomationProperties.Name="{x:Static gui:AgentGuiLabels.CopyPlan}"
+                                                arc:Tooltip.Tip="{x:Static gui:AgentGuiLabels.CopyPlan}" />
                         </StackPanel>
                     </Grid>
                     <arc:ScrollArea IsVisible="{Binding HasPlanMarkdown}" MaxHeight="220" Orientation="Vertical" FadeLength="0">
@@ -669,6 +669,15 @@
                             CornerRadius="9"
                             Padding="10,6">
                         <StackPanel Spacing="4">
+                            <StackPanel IsVisible="{Binding IsChannelMessage}" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <lucide:LucideIcon Kind="Radio" Size="11" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
+                                <TextBlock Classes="hint" FontSize="10.5" Text="{Binding ChannelSourceHeader}" VerticalAlignment="Center" />
+                                <Border IsVisible="{Binding IsChannelGuest}" Padding="4,0" CornerRadius="4"
+                                        Background="{arc:ArcDesignTokenResource WarningSubtle}" VerticalAlignment="Center">
+                                    <TextBlock Text="{l:AppLangResource BotChannelGuestBadge}" FontSize="9.5" FontWeight="SemiBold"
+                                               Foreground="{arc:ArcDesignTokenResource Warning}" />
+                                </Border>
+                            </StackPanel>
                             <ItemsControl ItemsSource="{Binding Attachments}" IsVisible="{Binding HasAttachments}">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
@@ -696,11 +705,13 @@
                                                    IsExpanded="{Binding IsExpanded, Mode=TwoWay}"
                                                    MoreLabel="{l:AppLangResource AgentGuiUserTurnExpand}"
                                                    LessLabel="{l:AppLangResource AgentGuiUserTurnCollapse}">
-                                <SelectableTextBlock Text="{Binding VisibleText}"
-                                                     TextWrapping="Wrap"
-                                                     FontSize="{arc:ArcDesignTokenResource TypeSM}"
-                                                     LineHeight="19"
-                                                     Foreground="{arc:ArcDesignTokenResource Foreground}" />
+                                <gui:TimelineSelectableTextBlock Text="{Binding VisibleText}"
+                                                                 TextWrapping="Wrap"
+                                                                 Cursor="IBeam"
+                                                                 SelectionBrush="{arc:ArcDesignTokenResource AccentSubtle}"
+                                                                 FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                                                                 LineHeight="19"
+                                                                 Foreground="{arc:ArcDesignTokenResource Foreground}" />
                             </arc:ExpandableContent>
                         </StackPanel>
                     </Border>
@@ -716,16 +727,16 @@
                                     arc:Tooltip.Tip="{l:AppLangResource AgentGuiReusePrompt}">
                             <lucide:LucideIcon Kind="Pencil" Size="11" />
                         </arc:Button>
-                        <arc:CopyButton IsIconOnly="True"
-                                        VerticalAlignment="Center"
-                                        Value="{Binding Text}"
-                                        AutomationProperties.Name="{l:AppLangResource AgentGuiCopyPrompt}"
-                                        arc:Tooltip.Tip="{l:AppLangResource AgentGuiCopyPrompt}" />
+                        <gui:RichCopyButton VerticalAlignment="Center"
+                                            Format="PlainText"
+                                            Value="{Binding PromptText}"
+                                            AutomationProperties.Name="{l:AppLangResource AgentGuiCopyPrompt}"
+                                            arc:Tooltip.Tip="{l:AppLangResource AgentGuiCopyPrompt}" />
                     </StackPanel>
                 </StackPanel>
 
-                <!-- Inter-agent collaboration relay strip (distinct from user-authored bubbles) -->
-                <Border IsVisible="{Binding IsCollabMessage}"
+                <!-- Inter-agent delegated task / message strip (distinct from user-authored bubbles) -->
+                <Border IsVisible="{Binding IsCollabTaskMessage}"
                         HorizontalAlignment="Stretch"
                         Margin="0,2,0,2"
                         BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
@@ -745,26 +756,79 @@
                                        TextTrimming="CharacterEllipsis"
                                        Foreground="{arc:ArcDesignTokenResource TextMuted}"
                                        VerticalAlignment="Center" />
-                            <arc:CopyButton Grid.Column="2"
-                                            IsIconOnly="True"
-                                            VerticalAlignment="Center"
-                                            Opacity="0.65"
-                                            Value="{Binding Text}"
-                                            AutomationProperties.Name="{l:AppLangResource AgentGuiCopyPrompt}"
-                                            arc:Tooltip.Tip="{l:AppLangResource AgentGuiCopyPrompt}" />
+                            <gui:RichCopyButton Grid.Column="2"
+                                                VerticalAlignment="Center"
+                                                Opacity="0.65"
+                                                Format="PlainText"
+                                                Value="{Binding Text}"
+                                                AutomationProperties.Name="{l:AppLangResource AgentGuiCopyPrompt}"
+                                                arc:Tooltip.Tip="{l:AppLangResource AgentGuiCopyPrompt}" />
                         </Grid>
                         <arc:ExpandableContent Lines="8"
                                                IsExpanded="{Binding IsExpanded, Mode=TwoWay}"
                                                MoreLabel="{l:AppLangResource AgentGuiUserTurnExpand}"
                                                LessLabel="{l:AppLangResource AgentGuiUserTurnCollapse}">
-                            <SelectableTextBlock Text="{Binding VisibleText}"
-                                                 TextWrapping="Wrap"
-                                                 FontSize="{arc:ArcDesignTokenResource TypeXS}"
-                                                 LineHeight="18"
-                                                 Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                            <gui:TimelineSelectableTextBlock Text="{Binding VisibleText}"
+                                                             TextWrapping="Wrap"
+                                                             Cursor="IBeam"
+                                                             SelectionBrush="{arc:ArcDesignTokenResource AccentSubtle}"
+                                                             FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                             LineHeight="18"
+                                                             Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
                         </arc:ExpandableContent>
                     </StackPanel>
                 </Border>
+
+                <!-- Internal collaboration bus wakeup divider (compact 1-line strip, collapsed by default; Option A) -->
+                <StackPanel IsVisible="{Binding IsCollabSignal}"
+                            HorizontalAlignment="Stretch"
+                            Margin="0,2,0,2"
+                            Spacing="4">
+                    <Button Classes="ghost"
+                            HorizontalAlignment="Left"
+                            Padding="4,2"
+                            MinHeight="22"
+                            Command="{Binding ToggleCollabSignalExpandedCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <lucide:LucideIcon Kind="CornerDownRight"
+                                               Size="11"
+                                               Opacity="0.65"
+                                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                               VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding CollabSignalSummary}"
+                                       FontSize="11.5"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                       VerticalAlignment="Center" />
+                            <lucide:LucideIcon Kind="ChevronDown"
+                                               Size="11"
+                                               Opacity="0.55"
+                                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                               VerticalAlignment="Center"
+                                               IsVisible="{Binding !IsCollabSignalExpanded}" />
+                            <lucide:LucideIcon Kind="ChevronUp"
+                                               Size="11"
+                                               Opacity="0.55"
+                                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                               VerticalAlignment="Center"
+                                               IsVisible="{Binding IsCollabSignalExpanded}" />
+                        </StackPanel>
+                    </Button>
+                    <Border IsVisible="{Binding IsCollabSignalExpanded}"
+                            HorizontalAlignment="Stretch"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            BorderThickness="2,0,0,0"
+                            Padding="10,4,6,4"
+                            Margin="6,0,0,2">
+                        <gui:TimelineSelectableTextBlock Text="{Binding DisplayText}"
+                                                         TextWrapping="Wrap"
+                                                         Cursor="IBeam"
+                                                         SelectionBrush="{arc:ArcDesignTokenResource AccentSubtle}"
+                                                         FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                         LineHeight="18"
+                                                         Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                    </Border>
+                </StackPanel>
             </Grid>
         </DataTemplate>
 
@@ -841,7 +905,7 @@
                                    Text="{Binding HeaderFailedText}"
                                    FontSize="12"
                                    FontWeight="Medium"
-                                   Foreground="#DC2626"
+                                   Foreground="{arc:ArcDesignTokenResource Danger}"
                                    VerticalAlignment="Center" />
                         <TextBlock Grid.Column="3"
                                    IsVisible="{Binding ShowWaitingBadge}"
@@ -916,16 +980,21 @@
                     </ItemsControl.ItemsPanel>
                 </ItemsControl>
 
-                <!-- Unobtrusive copy action once response finishes -->
+                <!-- Unobtrusive copy actions once response finishes -->
                 <StackPanel IsVisible="{Binding CanCopyReply}"
                             Orientation="Horizontal"
                             Spacing="4"
                             Margin="0,-4,0,0"
                             Opacity="0.65">
-                    <arc:CopyButton IsIconOnly="True"
-                                    Value="{Binding CopyReplyValue}"
-                                    AutomationProperties.Name="{l:AppLangResource AgentGuiCopyReply}"
-                                    arc:Tooltip.Tip="{l:AppLangResource AgentGuiCopyReply}" />
+                    <gui:RichCopyButton Format="Markdown"
+                                        Value="{Binding CopyReplyValue}"
+                                        AutomationProperties.Name="{l:AppLangResource AgentGuiCopyReply}"
+                                        arc:Tooltip.Tip="{l:AppLangResource AgentGuiCopyReply}" />
+                    <gui:RichCopyButton Format="RawMarkdown"
+                                        IconKind="FileCode2"
+                                        Value="{Binding CopyReplyValue}"
+                                        AutomationProperties.Name="{l:AppLangResource AgentGuiCopyAsMarkdown}"
+                                        arc:Tooltip.Tip="{l:AppLangResource AgentGuiCopyAsMarkdown}" />
                 </StackPanel>
 
                 <!-- Reassuring live loading status & rotating i18n whimsical phrases at the bottom while working -->
@@ -973,13 +1042,15 @@
 
                 <!-- Lightweight pure-text error notice -->
                 <Border IsVisible="{Binding HasError}"
-                        BorderBrush="#DC2626"
+                        BorderBrush="{arc:ArcDesignTokenResource Danger}"
                         BorderThickness="2,0,0,0"
                         Padding="10,2,0,2">
-                    <SelectableTextBlock Text="{Binding ErrorText}"
-                                         FontSize="12.5"
-                                         TextWrapping="Wrap"
-                                         Foreground="#DC2626" />
+                    <gui:TimelineSelectableTextBlock Text="{Binding ErrorText}"
+                                                     FontSize="12.5"
+                                                     Cursor="IBeam"
+                                                     SelectionBrush="{arc:ArcDesignTokenResource AccentSubtle}"
+                                                     TextWrapping="Wrap"
+                                                     Foreground="{arc:ArcDesignTokenResource Danger}" />
                 </Border>
             </StackPanel>
         </DataTemplate>
@@ -1007,6 +1078,10 @@
                                    Text="{Binding WarningMessage}"
                                    FontSize="{arc:ArcDesignTokenResource TypeXS}" TextWrapping="Wrap"
                                    Foreground="{arc:ArcDesignTokenResource Warning}" />
+                        <StackPanel IsVisible="{Binding HasForwardedChannelNotice}" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <lucide:LucideIcon Kind="Radio" Size="11" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
+                            <TextBlock Classes="hint" FontSize="11" Text="{Binding ForwardedChannelNotice}" VerticalAlignment="Center" />
+                        </StackPanel>
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <ItemsControl ItemsSource="{Binding Actions}">
                                 <ItemsControl.ItemsPanel>
@@ -1042,7 +1117,7 @@
                 <StackPanel Spacing="0">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                         <TextBlock Grid.Column="0" Text="{Binding Title}" FontWeight="SemiBold" FontSize="{arc:ArcDesignTokenResource TypeSM}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1" FontSize="11.5" Foreground="#16A34A"
+                        <TextBlock Grid.Column="1" FontSize="11.5" Foreground="{arc:ArcDesignTokenResource Success}"
                                    Text="{Binding ResolvedSummary}" IsVisible="{Binding IsResolved}" VerticalAlignment="Center" />
                     </Grid>
                     <common:SmoothCollapse IsExpanded="{Binding !IsResolved}" LazyData="{Binding}">
@@ -1143,7 +1218,7 @@
                         <TextBlock IsVisible="{Binding IsSuccessStatus}"
                                    Text="{Binding StatusLabel}"
                                    FontSize="11"
-                                   Foreground="#16A34A" />
+                                   Foreground="{arc:ArcDesignTokenResource Success}" />
                         <TextBlock IsVisible="{Binding HasPartialFailure}"
                                    Text="{Binding StatusLabel}"
                                    FontSize="11"
@@ -1155,7 +1230,7 @@
                         <TextBlock IsVisible="{Binding HasError}"
                                    Text="{Binding StatusLabel}"
                                    FontSize="11"
-                                   Foreground="#DC2626" />
+                                   Foreground="{arc:ArcDesignTokenResource Danger}" />
                     </Panel>
                     <lucide:LucideIcon Grid.Column="5"
                                        Kind="ChevronDown"
@@ -1209,7 +1284,7 @@
                 <StackPanel Spacing="0">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                         <TextBlock Grid.Column="0" Text="{Binding Title}" FontWeight="SemiBold" FontSize="{arc:ArcDesignTokenResource TypeSM}" VerticalAlignment="Center" />
-                        <TextBlock Grid.Column="1" FontSize="11.5" Foreground="#16A34A"
+                        <TextBlock Grid.Column="1" FontSize="11.5" Foreground="{arc:ArcDesignTokenResource Success}"
                                    Text="{Binding ResolvedSummary}" IsVisible="{Binding IsResolved}" VerticalAlignment="Center" />
                     </Grid>
                     <common:SmoothCollapse IsExpanded="{Binding !IsResolved}" LazyData="{Binding}">
@@ -1294,7 +1369,9 @@
                                                     Classes="icon"
                                                     Variant="Ghost"
                                                     Size="Small"
-                                                    Click="OnToggleSearchClick">
+                                                    Click="OnToggleSearchClick"
+                                                    AutomationProperties.Name="{l:AppLangResource AgentTimelineSearchToggle}"
+                                                    arc:Tooltip.Tip="{l:AppLangResource AgentTimelineSearchToggle}">
                                             <lucide:LucideIcon Kind="Search" Size="12" />
                                         </arc:Button>
                                         <arc:Button Grid.Column="3"
@@ -1329,7 +1406,9 @@
                                         <arc:Button Grid.Column="2"
                                                     Variant="Secondary"
                                                     Size="Small"
-                                                    Click="OnNextSearchMatchClick">
+                                                    Click="OnNextSearchMatchClick"
+                                                    AutomationProperties.Name="{l:AppLangResource TerminalSearchNext}"
+                                                    arc:Tooltip.Tip="{l:AppLangResource TerminalSearchNext}">
                                             <lucide:LucideIcon Kind="ChevronDown" Size="12" />
                                         </arc:Button>
                                     </Grid>

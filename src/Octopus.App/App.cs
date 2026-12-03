@@ -79,20 +79,7 @@ public class App : Application
             {
                 StartupTrace.Log("app:background:tunnels-and-bots:begin");
                 AppHost.Get<Octopus.App.Services.ITunnelService>().Initialize();
-                if (Plugins.PluginStartup.AutoStart)
-                {
-                    try
-                    {
-                        AppHost.Get<Bots.BotScheduler>().Start();
-                        var botGroups = AppHost.Get<Bots.Groups.IBotGroupService>();
-                        botGroups.Load();
-                        _ = botGroups.ResumePendingDeliveriesAsync();
-                    }
-                    catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Net.Sockets.SocketException)
-                    {
-                        StartupTrace.LogException("app:background:bot-scheduler", e);
-                    }
-                }
+                StartHeadlessServices();
                 StartupTrace.Log("app:background:tunnels-and-bots:end");
             }, Avalonia.Threading.DispatcherPriority.Background);
             var protocolServer = ProtocolActivation.StartServer(
@@ -191,12 +178,39 @@ public class App : Application
                 AppHost.Get<Octopus.Storage.ISettingsStore>().Flush();
                 AppHost.Get<Octopus.Storage.IBotStore>().Flush();
                 AppHost.Get<Octopus.Storage.IBotGroupStore>().Flush();
+                AppHost.Get<Octopus.Storage.IBotChannelStore>().Flush();
                 Updates.UpdateLifecycle.InstallOnExit();
                 AppHost.Reset();
             };
         }
+        else
+        {
+            // Headless / windowless startup: still run bot scheduler, bot groups, plugins, and channel runtime
+            // without touching Avalonia UI theme resources on a background thread.
+            StartHeadlessServices();
+            if (Plugins.PluginStartup.AutoStart)
+            {
+                _ = Plugins.PluginStartup.StartAsync(applyThemes: false);
+            }
+        }
         base.OnFrameworkInitializationCompleted();
         StartupTrace.Log("app:initialize:end");
+    }
+
+    private static void StartHeadlessServices()
+    {
+        if (!Plugins.PluginStartup.AutoStart) return;
+        try
+        {
+            AppHost.Get<Bots.BotScheduler>().Start();
+            var botGroups = AppHost.Get<Bots.Groups.IBotGroupService>();
+            botGroups.Load();
+            _ = botGroups.ResumePendingDeliveriesAsync();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Net.Sockets.SocketException)
+        {
+            StartupTrace.LogException("app:background:bot-scheduler", e);
+        }
     }
 
     private static void ActivateMainWindow(IClassicDesktopStyleApplicationLifetime desktop)

@@ -60,10 +60,10 @@ public sealed class UsageAgentCardViewModel(RemoteAgentUsageCard card)
     public bool HasWindows => Windows.Count > 0;
 }
 
-public sealed class UsageAccountRowViewModel(RemoteAgentAccountSummary account)
+public sealed class UsageAccountRowViewModel(RemoteAgentAccountSummary account, string? agentDisplayName = null)
 {
     public string Title => account.Label;
-    public string Subtitle => string.Join(" · ", new[] { account.AgentId, account.Identity, account.PlanTier }.Where(s => !string.IsNullOrWhiteSpace(s)));
+    public string Subtitle => string.Join(" · ", new[] { agentDisplayName ?? account.AgentId, account.Identity, account.PlanTier }.Where(s => !string.IsNullOrWhiteSpace(s)));
     public bool IsActive => account.IsActive;
 }
 
@@ -73,6 +73,8 @@ public sealed partial class UsageViewModel : ObservableObject, IDisposable
     private readonly IRemoteWorkspace _workspace;
     private readonly INavigator _navigator;
     private readonly List<RemoteHost> _hosts;
+    private RemoteHost? _loadingHost;
+    private int _loadGeneration;
     private bool _disposed;
 
     public UsageViewModel(IRemoteWorkspace workspace, INavigator navigator, RemoteHost? initialHost = null)
@@ -105,7 +107,18 @@ public sealed partial class UsageViewModel : ObservableObject, IDisposable
     public bool HasAccounts => Accounts.Count > 0;
     public bool IsEmpty => HasHosts && !IsLoading && !HasError && Agents.Count == 0 && Accounts.Count == 0;
 
-    partial void OnSelectedHostIndexChanged(int value) => _ = LoadAsync(forceRefresh: false);
+    partial void OnSelectedHostIndexChanged(int value)
+    {
+        _loadGeneration++;
+        _loadingHost = null;
+        IsLoading = false;
+        ErrorMessage = null;
+        UpdatedAtText = "";
+        Agents.Clear();
+        Accounts.Clear();
+        NotifyEmptyState();
+        _ = LoadAsync(forceRefresh: false);
+    }
 
     [RelayCommand]
     private void Back() => _navigator.Back();
@@ -115,28 +128,42 @@ public sealed partial class UsageViewModel : ObservableObject, IDisposable
 
     public async Task LoadAsync(bool forceRefresh)
     {
-        if (_disposed || SelectedHost is not { } host || IsLoading) return;
+        if (_disposed || SelectedHost is not { } host) return;
+        if (IsLoading && ReferenceEquals(_loadingHost, host)) return;
+        var generation = ++_loadGeneration;
+        _loadingHost = host;
         IsLoading = true;
         ErrorMessage = null;
         NotifyEmptyState();
         try
         {
             var summary = await _workspace.GetUsageSummaryAsync(host, forceRefresh);
-            if (_disposed) return;
+            if (_disposed || generation != _loadGeneration || !ReferenceEquals(SelectedHost, host)) return;
             Agents.Clear();
             foreach (var card in summary.Agents) Agents.Add(new UsageAgentCardViewModel(card));
             Accounts.Clear();
-            foreach (var acc in summary.Accounts) Accounts.Add(new UsageAccountRowViewModel(acc));
+            foreach (var acc in summary.Accounts)
+            {
+                var agentName = host.Agents.FirstOrDefault(a => string.Equals(a.Id, acc.AgentId, StringComparison.OrdinalIgnoreCase))?.Name;
+                Accounts.Add(new UsageAccountRowViewModel(acc, agentName));
+            }
             UpdatedAtText = summary.UpdatedAt.ToLocalTime().ToString("HH:mm:ss");
         }
         catch (IOException e)
         {
-            if (!_disposed) ErrorMessage = e.Message;
+            if (!_disposed && generation == _loadGeneration && ReferenceEquals(SelectedHost, host))
+            {
+                ErrorMessage = e.Message;
+            }
         }
         finally
         {
-            IsLoading = false;
-            NotifyEmptyState();
+            if (generation == _loadGeneration)
+            {
+                _loadingHost = null;
+                IsLoading = false;
+                NotifyEmptyState();
+            }
         }
     }
 

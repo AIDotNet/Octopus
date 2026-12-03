@@ -540,4 +540,17 @@ public class OnboardingTests
 
         window.Close();
     }
+
+    [AvaloniaFact]
+    public void DefaultFontFamilyResolvesToBundledInterWithoutTouchingSystemFonts()
+    {
+        var defaultFamily = Avalonia.Media.FontManager.Current.DefaultFontFamily;
+        Assert.Equal("Inter", defaultFamily.Name);
+        Assert.Equal(new Uri("fonts:Inter"), defaultFamily.Key?.Source);
+
+        var typeface = new Avalonia.Media.Typeface(Avalonia.Media.FontFamily.Default);
+        Assert.True(Avalonia.Media.FontManager.Current.TryGetGlyphTypeface(typeface, out var glyph));
+        Assert.NotNull(glyph);
+        Assert.NotNull(typeface.GlyphTypeface);
+    }
 }

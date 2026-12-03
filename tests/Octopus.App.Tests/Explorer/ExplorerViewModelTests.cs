@@ -1,5 +1,8 @@
+using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Octopus.App.Common;
 using Octopus.App.Composition;
 using Octopus.App.Explorer;
@@ -7,6 +10,7 @@ using Octopus.App.Explorer.Files;
 using Octopus.App.Explorer.Git;
 using Octopus.App.Explorer.Search;
 using Octopus.App.Localization;
+using Octopus.FileSystem;
 using Octopus.Git;
 using Xunit;
 
@@ -344,6 +348,122 @@ public class ExplorerViewModelTests
         project.Write("file_999.ts", "export const x = 1;");
         await tree.ReloadAsync();
         Assert.Contains(tree.Roots, n => n.Name == "file_999.ts" && n.IconKey == "typescript");
+    }
+
+    [AvaloniaFact]
+    public async Task Async_remote_directory_refresh_notifies_parent_and_survives_read_ahead_race()
+    {
+        const string root = "/cloud/workspace";
+        const string folderA = "/cloud/workspace/alpha";
+        const string folderB = "/cloud/workspace/beta";
+
+        var blockBeta = new ManualResetEventSlim(false);
+        var alphaListed = false;
+        var betaListed = false;
+        var alphaReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var service = new AsyncRemoteTreeStub(dir =>
+        {
+            if (dir == root)
+            {
+                return
+                [
+                    new FileEntry("alpha", folderA, IsDirectory: true, IsHidden: false),
+                    new FileEntry("beta", folderB, IsDirectory: true, IsHidden: false),
+                ];
+            }
+            if (dir == folderA)
+            {
+                if (!alphaListed)
+                {
+                    alphaListed = true;
+                    return [];
+                }
+                return [new FileEntry("a.cs", folderA + "/a.cs", IsDirectory: false, IsHidden: false)];
+            }
+            if (dir == folderB)
+            {
+                if (!betaListed)
+                {
+                    alphaReady.TrySetResult();
+                    blockBeta.Wait(TimeSpan.FromSeconds(5));
+                    betaListed = true;
+                    return [];
+                }
+                return [new FileEntry("b.cs", folderB + "/b.cs", IsDirectory: false, IsHidden: false)];
+            }
+            return [];
+        });
+
+        var tree = AppHost.Get<FileTreeViewModel>();
+        var view = new FileTreeView { DataContext = tree };
+        var window = new Window { Width = 320, Height = 300, Content = view };
+        window.Show();
+        Frames.Pump();
+        try
+        {
+            var arcTree = view.GetVisualDescendants().OfType<TKCode.Arc.TreeView>().Single();
+
+            tree.Load(root, service);
+            Assert.Equal(["alpha", "beta"], tree.Roots.Select(n => n.Name).ToArray());
+
+            // Race case: alpha's async remote notification arrives while ReadAheadAsync is still blocked listing beta.
+            await alphaReady.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await tree.RefreshDirectoryAsync(folderA);
+            blockBeta.Set();
+            await tree.ReadAheadIdle;
+
+            var alpha = tree.Roots.Single(n => n.Name == "alpha");
+            var beta = tree.Roots.Single(n => n.Name == "beta");
+            Assert.Equal(["a.cs"], alpha.Children.Select(n => n.Name).ToArray());
+
+            // Normal async case: beta finished read-ahead with [], then its remote listing arrives later.
+            Assert.Empty(beta.Children);
+            await tree.RefreshDirectoryAsync(folderB);
+            Frames.Pump();
+
+            Assert.Equal(["b.cs"], beta.Children.Select(n => n.Name).ToArray());
+
+            // Both collapsed folders must now be expandable in Arc TreeView via keyboard / click (HasChildren == true).
+            static Control RowOf(TKCode.Arc.TreeView t, FileNodeViewModel node) =>
+                t.GetVisualDescendants().OfType<Grid>().First(g => ReferenceEquals(g.DataContext, node))
+                    .GetVisualAncestors().OfType<Control>().First(c => c.GetType().Name == "TreeViewRow");
+
+            var alphaRow = RowOf(arcTree, alpha);
+            alphaRow.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Right, Source = alphaRow });
+            Frames.Pump();
+            Assert.True(arcTree.IsItemExpanded(alpha));
+
+            var betaRow = RowOf(arcTree, beta);
+            betaRow.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Right, Source = betaRow });
+            Frames.Pump();
+            Assert.True(arcTree.IsItemExpanded(beta));
+            Assert.True(arcTree.IsItemExpanded(alpha));
+        }
+        finally
+        {
+            blockBeta.Set();
+            window.Close();
+        }
+    }
+
+    private sealed class AsyncRemoteTreeStub(Func<string, IReadOnlyList<FileEntry>> list) : IFileTreeService
+    {
+        public IReadOnlyList<FileEntry> List(string directory) => list(directory);
+        public IDisposable Watch(string root, Action<string> onDirectoryChanged) => DummyDisposable.Instance;
+        public IDisposable WatchChanges(string root, Action onAnyChange, TimeSpan debounce) => DummyDisposable.Instance;
+        public IDisposable WatchGitDirectory(string gitDirectory, string? commonDirectory, Action onChanged, TimeSpan debounce) => DummyDisposable.Instance;
+        public IDisposable WatchFile(string path, Action onChanged, TimeSpan debounce) => DummyDisposable.Instance;
+        public Task CreateFileAsync(string path, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task CreateDirectoryAsync(string path, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task RenameAsync(string path, string newPath, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task DeleteAsync(string path, bool isDirectory, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        private sealed class DummyDisposable : IDisposable
+        {
+            public static readonly DummyDisposable Instance = new();
+            public void Dispose() { }
+        }
     }
 
     private static async Task WaitUntil(Func<bool> condition)

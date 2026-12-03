@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:l="using:Octopus.App.Localization"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:dialogs="using:Octopus.App.Dialogs"
              x:Class="Octopus.App.Dialogs.WorktreeConvergenceView"
@@ -19,7 +20,9 @@
                             Content="{Binding LabelAskAgentCompare}" />
                 <arc:Button Variant="Secondary" Size="Small"
                             IsLoading="{Binding IsLoading}"
-                            Command="{Binding RefreshCommand}">
+                            Command="{Binding RefreshCommand}"
+                            AutomationProperties.Name="{l:AppLangResource ExplorerRefresh}"
+                            arc:Tooltip.Tip="{l:AppLangResource ExplorerRefresh}">
                     <lucide:LucideIcon Kind="RefreshCw" Size="14" />
                 </arc:Button>
             </StackPanel>
@@ -47,15 +50,15 @@
                                         <StackPanel Spacing="6">
                                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                                                 <Button Background="Transparent" BorderThickness="0" Padding="0"
-                                                        HorizontalContentAlignment="Left"
+                                                        HorizontalContentAlignment="Stretch"
                                                         Command="{Binding $parent[UserControl].((dialogs:WorktreeConvergenceViewModel)DataContext).SelectRowCommand}"
                                                         CommandParameter="{Binding}">
-                                                    <StackPanel Orientation="Horizontal" Spacing="5">
-                                                        <lucide:LucideIcon Kind="GitBranch" Size="13" VerticalAlignment="Center"
+                                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5">
+                                                        <lucide:LucideIcon Grid.Column="0" Kind="GitBranch" Size="13" VerticalAlignment="Center"
                                                                            Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
-                                                        <TextBlock Classes="body" FontWeight="SemiBold" Text="{Binding Branch}"
-                                                                   TextTrimming="CharacterEllipsis" />
-                                                    </StackPanel>
+                                                        <TextBlock Grid.Column="1" Classes="body" FontWeight="SemiBold" Text="{Binding Branch}"
+                                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                    </Grid>
                                                 </Button>
                                                 <arc:Button Grid.Column="1" Variant="Ghost" Size="Small"
                                                             Command="{Binding $parent[UserControl].((dialogs:WorktreeConvergenceViewModel)DataContext).SwitchToRowWorkspaceCommand}"
@@ -82,9 +85,15 @@
                                                 <arc:Button Size="Small" Variant="Ghost"
                                                             Command="{Binding MarkLaterCommand}"
                                                             Content="{Binding $parent[UserControl].((dialogs:WorktreeConvergenceViewModel)DataContext).LabelLater}" />
-                                                <arc:Badge Size="Small" Tone="Success" IsVisible="{Binding IsKeep}" Content="✓" />
-                                                <arc:Badge Size="Small" Tone="Danger" IsVisible="{Binding IsDiscard}" Content="✕" />
-                                                <arc:Badge Size="Small" Tone="Neutral" IsVisible="{Binding IsLater}" Content="…" />
+                                                <arc:Badge Size="Small" Tone="Success" IsVisible="{Binding IsKeep}">
+                                                    <lucide:LucideIcon Kind="Check" Size="11" />
+                                                </arc:Badge>
+                                                <arc:Badge Size="Small" Tone="Danger" IsVisible="{Binding IsDiscard}">
+                                                    <lucide:LucideIcon Kind="X" Size="11" />
+                                                </arc:Badge>
+                                                <arc:Badge Size="Small" Tone="Neutral" IsVisible="{Binding IsLater}">
+                                                    <lucide:LucideIcon Kind="Clock" Size="11" />
+                                                </arc:Badge>
                                             </StackPanel>
                                         </StackPanel>
                                     </Border>
@@ -132,7 +141,9 @@
                                                        Foreground="{arc:ArcDesignTokenResource TextMuted}" Text="{Binding StatsText}" />
                                             <arc:Button Grid.Column="4" Variant="Ghost" Size="Small"
                                                         Command="{Binding $parent[UserControl].((dialogs:WorktreeConvergenceViewModel)DataContext).OpenFileDiffCommand}"
-                                                        CommandParameter="{Binding}">
+                                                        CommandParameter="{Binding}"
+                                                        AutomationProperties.Name="{l:AppLangResource WorktreeOpenDiff}"
+                                                        arc:Tooltip.Tip="{l:AppLangResource WorktreeOpenDiff}">
                                                 <lucide:LucideIcon Kind="ExternalLink" Size="12" />
                                             </arc:Button>
                                         </Grid>

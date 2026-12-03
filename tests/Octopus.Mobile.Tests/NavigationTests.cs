@@ -206,175 +206,89 @@ public class NavigationTests
     }
 
     [AvaloniaFact]
-    public void Signed_out_the_first_page_is_the_welcome_page_and_sign_in_goes_to_the_official_service()
+    public void Signed_out_the_first_page_is_the_login_page_with_only_email_and_third_party_sign_in()
     {
-        using var phone = new Phone(signedIn: false);
-        var page = phone.Top<WelcomePage>();
-        var welcome = (WelcomeViewModel)page.DataContext!;
-        var signIn = welcome.SignIn;
-        Assert.Equal(1, phone.Shell.Stack!.Depth);
-        // "Sign in", and the two other ways: nothing to type, no address in sight.
-        Assert.True(welcome.IsChoosing);
-        Assert.True(welcome.HasOfficialServer);
-        Assert.False(welcome.IsOnTop);
-        Assert.Null(page.Header);
-        Assert.Equal(["LocalRow", "CustomRow"], page.GetVisualDescendants().OfType<ListItem>().Where(row => row.IsVisible).Select(row => row.Name));
-        Assert.Empty(page.GetVisualDescendants().OfType<TextField>());
+        var prevApple = MobileHost.SupportsAppleSignIn;
+        try
+        {
+            MobileHost.SupportsAppleSignIn = false;
+            using var phone = new Phone(signedIn: false);
+            var page = phone.Top<WelcomePage>();
+            var welcome = (WelcomeViewModel)page.DataContext!;
+            Assert.True(Phone.Until(() => welcome.IsReady));
+            Assert.Equal(1, phone.Shell.Stack!.Depth);
+            Assert.False(welcome.IsOnTop);
+            Assert.Null(page.Header);
 
-        // "Sign in": the code at once, and the official service's page in the browser.
-        welcome.SignInCommand.Execute(null);
-        Assert.True(Phone.Until(() => signIn.HasCode));
-        Assert.False(welcome.IsChoosing);
-        Assert.Equal("WDJB-MJHT", signIn.UserCode);
-        Assert.Equal("octopus.example", phone.Opened?.Host);
-        phone.Opened = null;
-        signIn.BrowseCommand.Execute(null);
-        Assert.Equal("octopus.example", phone.Opened?.Host);
-        // The official service is not an address the person typed: the custom-service page stays empty.
-        Assert.Equal("", phone.Account.Server);
+            // Mandatory login: no local-network or custom-server rows exist on the login page.
+            Assert.Empty(page.GetVisualDescendants().OfType<ListItem>());
+            Assert.True(welcome.ShowEmailLogin);
+            Assert.True(welcome.ShowGitHubLogin);
+            Assert.True(welcome.ShowGoogleLogin);
+            Assert.False(welcome.ShowAppleLogin);
 
-        // The made-up browser confirmation arrives after a moment.
-        Assert.True(Phone.Until(() => phone.Shell.Top is HostsPage));
-        Assert.True(phone.Account.IsSignedIn);
+            // Email verification-code flow signs in and replaces the stack with HostsPage.
+            welcome.Email = "ada@example.com";
+            welcome.SendCodeCommand.Execute(null);
+            Assert.True(Phone.Until(() => welcome.IsCodeStep));
+            Assert.Equal("ada@example.com", welcome.NormalizedEmailDisplay);
+
+            welcome.Code = "123456";
+            Assert.True(Phone.Until(() => phone.Shell.Top is HostsPage));
+            Assert.True(phone.Account.IsSignedIn);
+        }
+        finally
+        {
+            MobileHost.SupportsAppleSignIn = prevApple;
+        }
     }
 
     [AvaloniaFact]
-    public void A_sign_in_that_is_given_up_brings_the_choices_back()
+    public void A_third_party_sign_in_that_is_cancelled_brings_the_login_options_back()
     {
         using var phone = new Phone(signedIn: false, signInDelay: TimeSpan.FromMinutes(1));
         var welcome = (WelcomeViewModel)phone.Top<WelcomePage>().DataContext!;
+        Assert.True(Phone.Until(() => welcome.IsReady));
 
-        welcome.SignInCommand.Execute(null);
-        Assert.True(Phone.Until(() => welcome.SignIn.HasCode));
-        Assert.False(welcome.SignInCommand.CanExecute(null));
-        welcome.SignIn.CancelCommand.Execute(null);
+        welcome.SignInWithGitHubCommand.Execute(null);
+        Assert.True(Phone.Until(() => welcome.IsOAuthWaiting));
+        Assert.Equal("GitHub", welcome.ActiveOAuthProviderName);
+        Assert.Equal("octopus.example", phone.Opened?.Host);
 
-        Assert.True(welcome.IsChoosing);
-        Assert.False(welcome.SignIn.HasError);
-        Assert.True(welcome.SignInCommand.CanExecute(null));
+        welcome.CancelOAuthCommand.Execute(null);
+        Assert.False(welcome.IsOAuthWaiting);
+        Assert.False(welcome.HasError);
+        Assert.True(welcome.IsEmailStep);
         Assert.False(phone.Account.IsSignedIn);
     }
 
     [AvaloniaFact]
-    public void Custom_service_asks_for_the_address_and_signs_in_there()
+    public void Local_only_cannot_bypass_mandatory_login()
     {
         using var phone = new Phone(signedIn: false);
-        var welcome = (WelcomeViewModel)phone.Top<WelcomePage>().DataContext!;
-
-        welcome.UseCustomCommand.Execute(null);
-        var page = (CustomServerViewModel)phone.Top<CustomServerPage>().DataContext!;
-        Assert.Equal(2, phone.Shell.Stack!.Depth);
-        Assert.Equal("", page.Server);
-        Assert.True(page.IsEntering);
-        Assert.False(page.StartCommand.CanExecute(null));
-
-        page.Server = "my.octopus.test";
-        page.StartCommand.Execute(null);
-        Assert.True(Phone.Until(() => page.SignIn.HasCode));
-        Assert.False(page.IsEntering);
-        Assert.Equal("my.octopus.test", phone.Opened?.Host);
-        Assert.Equal("my.octopus.test", phone.Account.Server);
-
-        Assert.True(Phone.Until(() => phone.Shell.Top is HostsPage));
-        Assert.Equal(1, phone.Shell.Stack!.Depth);
-    }
-
-    [AvaloniaFact]
-    public void Without_an_official_service_sign_in_opens_the_address_page_and_there_is_no_row_for_it()
-    {
-        using var phone = new Phone(signedIn: false, official: false);
-        var page = phone.Top<WelcomePage>();
-        var welcome = (WelcomeViewModel)page.DataContext!;
-        Assert.False(welcome.HasOfficialServer);
-        Assert.Equal(["LocalRow"], page.GetVisualDescendants().OfType<ListItem>().Where(row => row.IsVisible).Select(row => row.Name));
-
-        welcome.SignInCommand.Execute(null);
-
-        phone.Top<CustomServerPage>();
-        Assert.False(welcome.SignIn.HasCode);
-        Assert.Null(phone.Opened);
-    }
-
-    [AvaloniaFact]
-    public void Without_an_account_the_list_says_so_and_offers_to_sign_in_to_leave_and_to_add_a_computer()
-    {
-        using var phone = new Phone(localOnly: true, pairingDelay: TimeSpan.FromSeconds(1));
-        var page = phone.Top<HostsPage>();
-        var hosts = (HostsViewModel)page.DataContext!;
-        Assert.Equal("未登录", hosts.AccountName);
-        Assert.True(hosts.IsSignedOut);
-        // Only what the phone paired with itself: reached directly, or offline. No group of the account's other computers.
-        Assert.Equal(["MacBook Pro"], hosts.Online.Select(row => row.Name));
-        Assert.Equal(["Mac mini"], hosts.Offline.Select(row => row.Name));
-        Assert.Empty(hosts.Unpaired);
-        Assert.StartsWith("局域网", hosts.Online[0].Summary);
-        Assert.True(page.FindControl<Control>("SignedOutButton")!.IsVisible);
-
-        // The entry opens "Sign in" and "Leave local network mode", not "Sign out".
-        hosts.OpenAccountCommand.Execute(null);
-        Assert.True(hosts.IsLocalOpen);
-        Assert.False(hosts.IsAccountOpen);
-        Assert.Equal(2, page.FindControl<ActionSheet>("LocalSheet")!.Actions.Count);
-        hosts.IsLocalOpen = false;
-
-        // "Add a computer": the address, the number on the page every pairing has, and the list again with one more.
-        hosts.AddHostCommand.Execute(null);
-        var add = (AddHostViewModel)phone.Top<AddHostPage>().DataContext!;
-        add.Target = "192.168.1.20:7420";
-        add.ConnectCommand.Execute(null);
-        Assert.True(Phone.Until(() => phone.Shell.Top is PairingPage));
-        var pairing = (PairingViewModel)phone.Top<PairingPage>().DataContext!;
-        Assert.True(Phone.Until(() => pairing.HasCode));
-        Assert.Equal(("192.168.1.20:7420", "482 913"), (pairing.HostName, pairing.Code));
-        Assert.True(Phone.Until(() => phone.Shell.Top is HostsPage));
-        Assert.Same(page, phone.Shell.Top);
-        Assert.Contains(hosts.Online, row => row.Name == "192.168.1.20");
-
-        // Signing in from here is the welcome page's "Sign in", on top of the list.
-        hosts.SignInCommand.Execute(null);
-        var welcome = (WelcomeViewModel)phone.Top<WelcomePage>().DataContext!;
-        Assert.True(welcome.IsOnTop);
-        Assert.NotNull(phone.Top<WelcomePage>().Header);
-        Assert.False(welcome.ShowsLocal);
-        welcome.BackCommand.Execute(null);
-        Assert.True(Phone.Until(() => phone.Shell.Top is HostsPage));
-
-        // Leaving: the welcome page is the first page again.
-        hosts.LeaveLocalCommand.Execute(null);
+        phone.Account.UseLocalOnly();
         Phone.Pump();
+
+        Assert.False(phone.Account.IsLocalOnly);
+        Assert.False(phone.Account.IsSignedIn);
         phone.Top<WelcomePage>();
         Assert.Equal(1, phone.Shell.Stack!.Depth);
-        Assert.False(phone.Account.IsLocalOnly);
     }
 
     [AvaloniaFact]
     public void An_empty_list_says_what_is_missing_and_offers_to_add_a_computer()
     {
-        using var phone = new Phone(localOnly: true);
-        phone.Workspace.Hosts.Clear();
-        Phone.Pump();
-        var page = phone.Top<HostsPage>();
-        var hosts = (HostsViewModel)page.DataContext!;
-
-        Assert.True(hosts.IsEmpty);
-        Assert.Equal("还没有添加电脑。", hosts.EmptyText);
-        Assert.True(page.FindControl<Control>("ActivityAddHostButton")!.IsEffectivelyVisible);
-        hosts.SelectedTab = HostsViewModel.TabHosts;
-        Phone.Pump();
-        Assert.True(page.FindControl<Control>("AddHostButton")!.IsEffectivelyVisible);
-        // One way to add, not two: the row under the list is for a list that has something in it.
-        Assert.False(page.FindControl<Control>("AddGroup")!.IsVisible);
-
-        // Signed in, the same place says that nothing of the account has remote access on, and still offers to add one.
         using var signedIn = new Phone();
         signedIn.Workspace.Hosts.Clear();
         Phone.Pump();
         var account = (HostsViewModel)signedIn.Top<HostsPage>().DataContext!;
+        Assert.True(account.IsEmpty);
         Assert.Equal("这个账号下还没有开启远程访问的电脑。", account.EmptyText);
         Assert.True(signedIn.Top<HostsPage>().FindControl<Control>("ActivityAddHostButton")!.IsEffectivelyVisible);
         account.SelectedTab = HostsViewModel.TabHosts;
         Phone.Pump();
         Assert.True(signedIn.Top<HostsPage>().FindControl<Control>("AddHostButton")!.IsEffectivelyVisible);
+        Assert.False(signedIn.Top<HostsPage>().FindControl<Control>("AddGroup")!.IsVisible);
     }
 
     [AvaloniaFact]
@@ -436,28 +350,36 @@ public class NavigationTests
     }
 
     [AvaloniaFact]
-    public void SchemeA_welcome_code_sheet_opens_for_challenge_and_dismissing_cancels_sign_in()
+    public void Ios_login_shows_apple_button_and_email_code_step_can_change_email()
     {
-        using var phone = new Phone(signedIn: false, signInDelay: TimeSpan.FromMinutes(1));
-        var welcome = (WelcomeViewModel)phone.Top<WelcomePage>().DataContext!;
+        var prevApple = MobileHost.SupportsAppleSignIn;
+        try
+        {
+            MobileHost.SupportsAppleSignIn = true;
+            using var phone = new Phone(signedIn: false);
+            var page = phone.Top<WelcomePage>();
+            var welcome = (WelcomeViewModel)page.DataContext!;
+            Assert.True(Phone.Until(() => welcome.IsReady));
 
-        Assert.Equal("使用 octopus.example 登录", welcome.SignInButtonText);
-        Assert.False(welcome.IsCodeSheetOpen);
+            Assert.True(welcome.ShowAppleLogin);
+            Assert.True(page.FindControl<Avalonia.Controls.Button>("AppleSignInButton")!.IsVisible);
+            Assert.True(page.FindControl<Avalonia.Controls.Button>("GitHubSignInButton")!.IsVisible);
+            Assert.True(page.FindControl<Avalonia.Controls.Button>("GoogleSignInButton")!.IsVisible);
 
-        welcome.SignInCommand.Execute(null);
-        Assert.True(Phone.Until(() => welcome.SignIn.HasCode));
-        Assert.True(welcome.IsCodeSheetOpen);
-        Assert.Equal("octopus.example", welcome.SignIn.ServerHost);
+            welcome.Email = "ada@example.com";
+            welcome.SendCodeCommand.Execute(null);
+            Assert.True(Phone.Until(() => welcome.IsCodeStep));
+            Assert.True(welcome.IsResendWaiting);
 
-        welcome.SignIn.MarkCodeCopied();
-        Assert.True(welcome.SignIn.CodeCopied);
-
-        // Dismissing the bottom sheet cancels the pending device-code sign-in.
-        welcome.IsCodeSheetOpen = false;
-        Assert.False(welcome.IsCodeSheetOpen);
-        Assert.False(welcome.SignIn.HasCode);
-        Assert.True(welcome.IsChoosing);
-        Assert.True(welcome.SignInCommand.CanExecute(null));
+            welcome.ChangeEmailCommand.Execute(null);
+            Assert.False(welcome.IsCodeStep);
+            Assert.True(welcome.IsEmailStep);
+            Assert.Equal("", welcome.Code);
+        }
+        finally
+        {
+            MobileHost.SupportsAppleSignIn = prevApple;
+        }
     }
 
     [AvaloniaFact]
