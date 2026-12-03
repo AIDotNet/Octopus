@@ -2110,5 +2110,14 @@
     <unit id="SettingsBackupRestoreConfirm"><segment><source>Restore Configuration</source><target state="translated">恢复配置</target></segment></unit>
     <unit id="SettingsBackupOverwriteWarning"><segment><source>Overwrite mode replaces your current projects, providers, accounts, bots, sandboxes, plugins, custom agents, and settings with the backup contents.</source><target state="translated">覆盖模式会用备份内容替换你当前的项目、提供商、账号、Bot、沙盒、插件、自定义智能体和设置。</target></segment></unit>
     <unit id="SettingsBackupChecklistTitle"><segment><source>Post-Restore Re-Authorization Checklist</source><target state="translated">恢复后重新授权清单</target></segment></unit>
+    <unit id="SettingsTypographyGroup"><segment><source>Font &amp; size</source><target state="translated">字体与字号</target></segment></unit>
+    <unit id="SettingsUiFont"><segment><source>Interface font</source><target state="translated">界面字体</target></segment></unit>
+    <unit id="SettingsUiFontHint"><segment><source>Use the active theme's built-in font or replace it with a locally installed font. Terminal and code editor fonts stay independent.</source><target state="translated">可使用当前主题自带字体，或替换为本机已安装的字体。终端与代码编辑器字体保持独立不受影响。</target></segment></unit>
+    <unit id="SettingsUiFontThemeDefault"><segment><source>Follow theme default</source><target state="translated">跟随主题默认</target></segment></unit>
+    <unit id="SettingsUiFontSearchPlaceholder"><segment><source>Search installed fonts…</source><target state="translated">搜索已安装字体…</target></segment></unit>
+    <unit id="SettingsUiFontUnavailable"><segment><source>Not installed</source><target state="translated">未安装</target></segment></unit>
+    <unit id="SettingsUiFontSize"><segment><source>Interface font size</source><target state="translated">界面字号</target></segment></unit>
+    <unit id="SettingsUiFontSizeHint"><segment><source>Adjust the base interface font size (8–24). Reset to follow the active layout style and theme default.</source><target state="translated">在 8–24 范围内调节界面基础字号，可随时恢复跟随当前界面风格与主题默认。</target></segment></unit>
+    <unit id="SettingsTypographyReset"><segment><source>Reset</source><target state="translated">恢复默认</target></segment></unit>
   </file>
 </xliff>

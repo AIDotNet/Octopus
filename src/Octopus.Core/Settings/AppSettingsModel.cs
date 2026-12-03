@@ -278,6 +278,11 @@ public static class UiDensityValues
 
 public sealed class AppearanceSettings
 {
+    /// <summary>Minimum allowed custom interface font size (inclusive).</summary>
+    public const double MinFontSize = 8;
+    /// <summary>Maximum allowed custom interface font size (inclusive).</summary>
+    public const double MaxFontSize = 24;
+
     /// <summary><c>system</c>, <c>light</c> or <c>dark</c>.</summary>
     public string Theme { get; set; } = "system";
     /// <summary>Accent seed color (<c>#AARRGGBB</c>); null is the default accent.</summary>
@@ -286,6 +291,22 @@ public sealed class AppearanceSettings
     public string Density { get; set; } = UiDensityValues.Compact;
     /// <summary>BCP 47 tag; null is the language the app starts with.</summary>
     public string? Language { get; set; }
+    /// <summary>Custom interface font family name; null follows the active theme's built-in font.</summary>
+    public string? FontFamily { get; set; }
+    /// <summary>Custom interface base font size (8–24); null follows the active theme/density default.</summary>
+    public double? FontSize { get; set; }
+
+    public static string? NormalizeFontFamily(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    public static double? NormalizeFontSize(double? value)
+    {
+        if (value is null || !double.IsFinite(value.Value))
+        {
+            return null;
+        }
+        return Math.Clamp(Math.Round(value.Value, 1, MidpointRounding.AwayFromZero), MinFontSize, MaxFontSize);
+    }
 }
 
 public sealed class WindowSettings

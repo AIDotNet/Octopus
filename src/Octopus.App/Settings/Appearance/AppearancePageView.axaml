@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:common="using:Octopus.App.Common"
              xmlns:l="using:Octopus.App.Localization"
              xmlns:settings="using:Octopus.App.Settings"
              xmlns:appearance="using:Octopus.App.Settings.Appearance"
@@ -55,6 +56,61 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
+            </arc:SettingsRow>
+        </arc:SettingsGroup>
+
+        <arc:SettingsGroup Appearance="Plain" Header="{l:AppLangResource SettingsTypographyGroup}">
+            <arc:SettingsRow Header="{l:AppLangResource SettingsUiFont}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsUiFontHint}">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <common:SearchableSelect x:Name="UiFontSelect"
+                                             Width="240"
+                                             PopupMinWidth="240"
+                                             PopupMaxWidth="420"
+                                             PopupMaxHeight="320"
+                                             EnableSearch="True"
+                                             SearchPlaceholder="{l:AppLangResource SettingsUiFontSearchPlaceholder}"
+                                             AutomationProperties.Name="{l:AppLangResource SettingsUiFont}"
+                                             ItemsSource="{Binding FontOptions}"
+                                             SelectedValue="{Binding SelectedFontFamily, Mode=TwoWay}" />
+                    <arc:Button x:Name="ResetFontFamilyButton"
+                                Size="Small"
+                                Variant="Ghost"
+                                Content="{l:AppLangResource SettingsTypographyReset}"
+                                Command="{Binding ResetFontFamilyCommand}"
+                                IsVisible="{Binding HasCustomFontFamily}" />
+                </StackPanel>
+            </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsUiFontSize}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsUiFontSizeHint}">
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <arc:Slider x:Name="UiFontSizeSlider"
+                                Width="140"
+                                Minimum="8"
+                                Maximum="24"
+                                SmallChange="1"
+                                LargeChange="2"
+                                IsValueVisible="False"
+                                Value="{Binding FontSizeSlider, Mode=TwoWay}"
+                                AutomationProperties.Name="{l:AppLangResource SettingsUiFontSize}"
+                                VerticalAlignment="Center" />
+                    <arc:NumberField x:Name="UiFontSizeField"
+                                     Value="{Binding FontSize, Mode=TwoWay}"
+                                     Minimum="8"
+                                     Maximum="24"
+                                     Step="1"
+                                     MaximumFractionDigits="1"
+                                     Size="Small"
+                                     Width="112"
+                                     Label="{l:AppLangResource SettingsUiFontSize}"
+                                     IsLabelVisible="False" />
+                    <arc:Button x:Name="ResetFontSizeButton"
+                                Size="Small"
+                                Variant="Ghost"
+                                Content="{l:AppLangResource SettingsTypographyReset}"
+                                Command="{Binding ResetFontSizeCommand}"
+                                IsVisible="{Binding HasCustomFontSize}" />
+                </StackPanel>
             </arc:SettingsRow>
         </arc:SettingsGroup>
     </StackPanel>

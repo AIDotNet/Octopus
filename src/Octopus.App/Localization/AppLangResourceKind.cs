@@ -2148,4 +2148,15 @@ public enum AppLangResourceKind
     SettingsBackupRestoreConfirm,
     SettingsBackupOverwriteWarning,
     SettingsBackupChecklistTitle,
+
+    // Interface typography (font family & font size in Appearance settings).
+    SettingsTypographyGroup,
+    SettingsUiFont,
+    SettingsUiFontHint,
+    SettingsUiFontThemeDefault,
+    SettingsUiFontSearchPlaceholder,
+    SettingsUiFontUnavailable,
+    SettingsUiFontSize,
+    SettingsUiFontSizeHint,
+    SettingsTypographyReset,
 }
