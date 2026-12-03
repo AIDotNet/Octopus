@@ -437,7 +437,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             activity,
             NotifyTurnCompleted,
             (itemId, reason, failed, onlyDeliveryIds, onlyOwnerLinkIds) =>
-                NotifySessionAborted(itemId, reason, failed, onlyDeliveryIds, onlyOwnerLinkIds, kind: CollabAbortKind.ProcessExit),
+                NotifySessionAborted(itemId, reason, failed, onlyDeliveryIds, onlyOwnerLinkIds,
+                    exitReason: CollabExitReasons.ProcessExited, kind: CollabAbortKind.ProcessExit),
             NotifyTerminalSessionClosed,
             NotifyTerminalSessionRetired,
             NotifyTerminalLinkStopped,
