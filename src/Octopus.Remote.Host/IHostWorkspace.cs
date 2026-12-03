@@ -108,6 +108,8 @@ public interface IHostWorkspace
     /// <see cref="RemoteMethods.NotAllowed"/>.
     /// </summary>
     Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated) => throw NoConversations();
+    /// <summary>Reads an older page of the conversation without changing its live subscription.</summary>
+    Task<AcpHistoryMessage> ReadConversationHistoryAsync(AcpHistoryRequestMessage request) => throw NoConversations();
     /// <summary>Sends a prompt as if typed at this computer; queued by the conversation while a turn runs.</summary>
     Task PromptAsync(AcpPromptMessage prompt) => throw NoConversations();
 
@@ -168,9 +170,12 @@ public interface IHostWorkspace
 
     // Bots management & session lifecycle (BotMessages.cs).
     Task<IReadOnlyList<BotMessage>> ListBotsAsync() => Task.FromResult<IReadOnlyList<BotMessage>>([]);
+    Task<ProjectIconMessage> GetBotAvatarAsync(string botId) => throw NoBots();
     Task<BotMessage> CreateBotAsync(CreateBotMessage request) => throw NoBots();
     Task<BotMessage> ImportBotAsync(ImportBotMessage request) => throw NoBots();
     Task<BotMessage> UpdateBotAsync(UpdateBotMessage request) => throw NoBots();
+    /// <summary>Checks and replaces a Bot's SOUL or MEMORY in one host-side operation; stale reads are conflicts.</summary>
+    Task WriteBotFileAsync(WriteBotFileMessage request) => throw NoBots();
     Task<BotDefaultModelsMessage> ListBotDefaultModelsAsync(BotDefaultModelsRequest request, CancellationToken cancellationToken) => throw NoBots();
     Task DeleteBotAsync(string botId) => throw NoBots();
     Task<BotChatMessage> CreateBotChatAsync(CreateBotChatMessage request) => throw NoBots();
@@ -209,6 +214,8 @@ public interface IHostWorkspace
 
     /// <summary>Projects or their items were added, removed or reordered.</summary>
     event Action? Changed;
+    /// <summary>The available agents or their model choices changed; independent of chat activity.</summary>
+    event Action? AgentCatalogChanged { add { } remove { } }
     /// <summary>One item's title or activity changed.</summary>
     event Action<ItemMessage>? ItemChanged;
 }

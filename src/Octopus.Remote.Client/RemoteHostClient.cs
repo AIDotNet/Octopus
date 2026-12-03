@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Channels;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Security;
@@ -44,6 +46,10 @@ public sealed class RemoteHostClient : IAsyncDisposable
         {
             var json = RemoteJsonContext.Default;
             client._connection.On(RemoteMethods.WorkspaceChanged, json.Nothing, _ => client.WorkspaceChanged?.Invoke());
+            client._connection.On(RemoteMethods.AgentCatalogChanged, json.Nothing, _ =>
+            {
+                if (client.SupportsAgentModelDiscovery) client.AgentCatalogChanged?.Invoke();
+            });
             client._connection.On(RemoteMethods.ItemChanged, json.ItemMessage, item => client.ItemChanged?.Invoke(item));
             client._connection.On(RemoteMethods.FsChanged, json.PathMessage, changed => client.FolderChanged?.Invoke(changed.Path));
             client._connection.On(RemoteMethods.AcpUpdate, json.AcpUpdateMessage, update => client.AcpUpdated?.Invoke(update));
@@ -228,6 +234,9 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public bool SupportsBots =>
         _sharedCapabilities.Contains(RemoteMethods.CapabilityBots);
 
+    public bool SupportsBotAvatars =>
+        _sharedCapabilities.Contains(RemoteMethods.CapabilityBotAvatars);
+
     /// <summary>Both sides support multi-bot Group Rooms (<c>botGroup/*</c>).</summary>
     public bool SupportsBotGroups =>
         _sharedCapabilities.Contains(RemoteMethods.CapabilityBotGroups);
@@ -257,6 +266,9 @@ public sealed class RemoteHostClient : IAsyncDisposable
 
     /// <summary>Projects or their items changed on the host. Raised on the receiving thread.</summary>
     public event Action? WorkspaceChanged;
+    /// <summary>The host's available agents or discovered models changed.</summary>
+    public event Action? AgentCatalogChanged;
+    public bool SupportsAgentModelDiscovery => _sharedCapabilities.Contains(RemoteMethods.CapabilityAgentModelDiscovery);
     /// <summary>One item's title or activity changed. Raised on the receiving thread.</summary>
     public event Action<ItemMessage>? ItemChanged;
     /// <summary>Something changed under a folder this device asked to watch; the argument is that folder. Raised on the receiving thread.</summary>
@@ -412,6 +424,10 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public async Task<IReadOnlyList<BotMessage>> ListBotsAsync(CancellationToken cancellationToken = default) =>
         (await CallAsync(RemoteMethods.BotList, new Nothing(), RemoteJsonContext.Default.Nothing, RemoteJsonContext.Default.BotListMessage, cancellationToken).ConfigureAwait(false)).Bots;
 
+    public Task<ProjectIconMessage> GetBotAvatarAsync(string botId, CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.BotAvatar, new BotRefMessage { BotId = botId }, RemoteJsonContext.Default.BotRefMessage,
+            RemoteJsonContext.Default.ProjectIconMessage, cancellationToken);
+
     public Task<BotMessage> CreateBotAsync(CreateBotMessage request, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.BotCreate, request, RemoteJsonContext.Default.CreateBotMessage, RemoteJsonContext.Default.BotMessage, cancellationToken);
 
@@ -483,6 +499,29 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public Task RespondBotGroupApprovalAsync(BotGroupApprovalRespondMessage request, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.BotGroupApprovalRespond, request, RemoteJsonContext.Default.BotGroupApprovalRespondMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
 
+    /// <summary>True when SOUL/MEMORY saves can reject edits based on stale contents.</summary>
+    public bool SupportsConditionalBotFileWrite => HostHello.Capabilities.Contains(RemoteMethods.CapabilityConditionalBotFileWrite);
+
+    /// <summary>Saves one user-owned Bot file only if the host still has the text originally read.</summary>
+    public Task WriteBotFileAsync(string botId, string fileName, string expectedText, string content, CancellationToken cancellationToken = default)
+        => WriteBotFileAsync(botId, fileName, Encoding.UTF8.GetBytes(expectedText), content, cancellationToken);
+
+    /// <summary>Saves against the exact bytes originally read, including any UTF-8 BOM and original line endings.</summary>
+    public Task WriteBotFileAsync(string botId, string fileName, byte[] expectedBytes, string content, CancellationToken cancellationToken = default)
+    {
+        if (!SupportsConditionalBotFileWrite)
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Update the host to save shared Bot files safely.");
+        if (fileName is not ("SOUL.md" or "MEMORY.md") || Encoding.UTF8.GetByteCount(content) > BotFileLimits.MaxBytes)
+            throw new RemoteException(RemoteProtocol.InvalidParams, "Only SOUL.md or MEMORY.md up to 128 KiB can be saved.");
+        return CallAsync(RemoteMethods.BotFileWrite, new WriteBotFileMessage
+        {
+            BotId = botId,
+            FileName = fileName,
+            ExpectedSha256 = Convert.ToHexString(SHA256.HashData(expectedBytes)),
+            Content = content,
+        }, RemoteJsonContext.Default.WriteBotFileMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
+    }
+
     // ---- GUI conversations (AcpMessages.cs) ----
 
     /// <summary>An attached GUI conversation changed. Raised on the receiving thread.</summary>
@@ -491,6 +530,12 @@ public sealed class RemoteHostClient : IAsyncDisposable
     /// <summary>Starts receiving <see cref="AcpUpdated"/> for a GUI conversation; returns how it is now.</summary>
     public Task<AcpSnapshotMessage> AttachConversationAsync(string itemId, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.AcpAttach, new AcpRefMessage { ItemId = itemId }, RemoteJsonContext.Default.AcpRefMessage, RemoteJsonContext.Default.AcpSnapshotMessage, cancellationToken);
+
+    /// <summary>Reads entries before a cursor without replacing the live conversation subscription.</summary>
+    public Task<AcpHistoryMessage> ReadConversationHistoryAsync(string itemId, string? beforeId, int limit = AcpLimits.SnapshotEntries,
+        CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.AcpHistory, new AcpHistoryRequestMessage { ItemId = itemId, BeforeId = beforeId, Limit = limit },
+            RemoteJsonContext.Default.AcpHistoryRequestMessage, RemoteJsonContext.Default.AcpHistoryMessage, cancellationToken);
 
     public Task DetachConversationAsync(string itemId, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.AcpDetach, new AcpRefMessage { ItemId = itemId }, RemoteJsonContext.Default.AcpRefMessage, RemoteJsonContext.Default.Nothing, cancellationToken);

@@ -44,6 +44,7 @@ public static class RemoteMethods
     /// <summary>Streams a bundle made by <see cref="WorkspaceExport"/> to the client, then deletes it.</summary>
     public const string RepoBundleRead = "repo/bundleRead";
     public const string AgentCatalog = "agent/catalog";
+    public const string AgentCatalogChanged = "agent/catalogChanged";
     public const string SessionAttach = "session/attach";
     public const string SessionDetach = "session/detach";
     public const string SessionResize = "session/resize";
@@ -97,9 +98,11 @@ public static class RemoteMethods
 
     // Bots management & multi-chat sessions.
     public const string BotList = "bot/list";
+    public const string BotAvatar = "bot/avatar";
     public const string BotCreate = "bot/create";
     public const string BotImport = "bot/import";
     public const string BotUpdate = "bot/update";
+    public const string BotFileWrite = "bot/file/write";
     public const string BotDefaultModels = "bot/default-models";
     public const string BotDelete = "bot/delete";
     public const string BotChatCreate = "bot/chat/create";
@@ -127,6 +130,7 @@ public static class RemoteMethods
     public const string FsChanged = "fs/changed";
     // A GUI conversation (AcpMessages.cs).
     public const string AcpAttach = "acp/attach";
+    public const string AcpHistory = "acp/history";
     public const string AcpDetach = "acp/detach";
     public const string AcpPrompt = "acp/prompt";
     public const string AcpCancel = "acp/cancel";
@@ -176,6 +180,7 @@ public static class RemoteMethods
     public const string CapabilityBrowse = "fs.browse";
     /// <summary>The host shows its GUI conversations (<see cref="AcpAttach"/> and the rest of <c>acp/*</c>).</summary>
     public const string CapabilityAcpGui = "acp.gui";
+    public const string CapabilityAcpHistory = "acp.history";
     /// <summary>Both sides speak ACP 2.0 chronological block streams (<c>AcpEntryMessage.Blocks</c>) and incremental <c>AcpUpdateMessage.BlockDeltas</c>.</summary>
     public const string CapabilityAcpV2 = "acp.v2";
     /// <summary>The host answers <see cref="AcpMentionTargets"/> and reads <c>AcpPromptMessage.Mentions</c>.</summary>
@@ -229,6 +234,10 @@ public static class RemoteMethods
     public const string CapabilityProjectGroups = "project.groups";
     /// <summary>The host exposes Bots, Bot multi-chat session management, work items, and connectors (<c>bot/*</c>).</summary>
     public const string CapabilityBots = "bots";
+    public const string CapabilityBotCreateModel = "bot.create-model";
+    public const string CapabilityAgentModelDiscovery = "agent.model-discovery";
+    public const string CapabilityBotAvatars = "bot.avatars";
+    public const string CapabilityConditionalBotFileWrite = "bot.file.write-conditional";
     /// <summary>The host exposes multi-bot Group Rooms (<c>botGroup/*</c>).</summary>
     public const string CapabilityBotGroups = "bot.groups";
     /// <summary>Both sides support encrypted reverse LLM API proxy tunneling (<c>llm/proxy/*</c>).</summary>
@@ -267,6 +276,7 @@ public static class RemoteMethods
 
     public const int NotFound = -33010;
     public const int NotAllowed = -33002;
+    public const int Conflict = -33009;
     public const int StartFailed = -33020;
     /// <summary>A git command on the host failed (clone, bundle import); the message has git's words.</summary>
     public const int GitFailed = -33030;
@@ -726,6 +736,8 @@ public sealed class AgentMessage
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public List<AgentChoiceMessage> Models { get; set; } = [];
+    /// <summary>The host's configured model override; null follows the agent's own default.</summary>
+    public string? DefaultModel { get; set; }
     public bool AllowCustomModel { get; set; }
     /// <summary>What the host calls the effort setting of this agent ("Effort", "Reasoning effort"); null when it has none.</summary>
     public string? EffortLabel { get; set; }

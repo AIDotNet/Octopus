@@ -37,6 +37,7 @@ public class RemoteHostConnections : IDisposable
     private readonly Lazy<PairedPeerStore> _hosts;
     private CancellationTokenSource _retryWake = new();
     private bool _disposed;
+    private bool _followPairedHosts;
 
     private sealed class Link
     {
@@ -134,6 +135,8 @@ public class RemoteHostConnections : IDisposable
     public event Action<string, CloudWakeProgress>? CloudHostWaking;
     /// <summary>A connected host says its projects or items changed.</summary>
     public event Action<string>? WorkspaceChanged;
+    /// <summary>The cached agent catalog changed. Raised on any thread, separately from workspace activity.</summary>
+    public event Action<string>? AgentsChanged;
     /// <summary>A connected host says one item's title or activity changed.</summary>
     public event Action<string, ItemMessage>? ItemChanged;
 
@@ -235,6 +238,27 @@ public class RemoteHostConnections : IDisposable
 
     /// <summary>What this device calls itself to a host.</summary>
     public DeviceDescription Description => _description();
+
+    /// <summary>Starts following saved hosts once, and keeps newly paired connections wanted as well.
+    /// Explicit disconnect still stops retries for that host.</summary>
+    public void FollowPairedHosts()
+    {
+        lock (_gate)
+        {
+            if (_disposed || _followPairedHosts) return;
+            _followPairedHosts = true;
+        }
+        foreach (var peer in Hosts.Peers) _ = StartFollowingAsync(peer.Id);
+    }
+
+    private async Task StartFollowingAsync(string hostId)
+    {
+        try { await ConnectAsync(hostId).ConfigureAwait(false); }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException)
+        {
+            // ConnectCoreAsync already publishes the failure and schedules the next attempt.
+        }
+    }
 
     /// <summary>
     /// The connection to a paired host, made when there is none. From now on the host is wanted: a connection that
@@ -707,6 +731,8 @@ public class RemoteHostConnections : IDisposable
                 return;
             }
             link.Client = client;
+            link.Agents = [];
+            link.Wanted |= _followPairedHosts;
             link.ThroughRelay = throughRelay;
             link.Connecting = null;
             link.Error = null;
@@ -722,6 +748,7 @@ public class RemoteHostConnections : IDisposable
             _ = ReloadAgentsOnWorkspaceChangedAsync(hostId, client);
             WorkspaceChanged?.Invoke(hostId);
         };
+        client.AgentCatalogChanged += () => _ = ReloadAgentsOnWorkspaceChangedAsync(hostId, client);
         client.ItemChanged += item => ItemChanged?.Invoke(hostId, item);
         LlmProxy?.Attach(hostId, client);
         _ = client.Completion.ContinueWith(_ => OnLost(hostId, client), TaskScheduler.Default);
@@ -781,7 +808,11 @@ public class RemoteHostConnections : IDisposable
                 }
             }
             completion.TrySetResult(result);
-            if (notify) StateChanged?.Invoke(hostId);
+            if (notify)
+            {
+                AgentsChanged?.Invoke(hostId);
+                StateChanged?.Invoke(hostId);
+            }
         }
     }
 
@@ -815,7 +846,11 @@ public class RemoteHostConnections : IDisposable
                     }
                 }
             }
-            if (changed) StateChanged?.Invoke(hostId);
+            if (changed)
+            {
+                AgentsChanged?.Invoke(hostId);
+                StateChanged?.Invoke(hostId);
+            }
         }
         catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException) { }
     }

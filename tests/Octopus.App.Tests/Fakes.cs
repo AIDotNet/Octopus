@@ -479,7 +479,7 @@ public sealed class FakeModelDiscovery : IModelDiscovery
         CancellationToken cancellationToken = default,
         IReadOnlyDictionary<string, string>? environmentOverrides = null)
     {
-        Calls.Add((definition.Id, executable, environmentOverrides));
+        lock (Calls) Calls.Add((definition.Id, executable, environmentOverrides));
         return Task.FromResult<IReadOnlyList<AgentOption>>(
             ModelsByAgent.TryGetValue(definition.Id, out var list) ? list : []);
     }
