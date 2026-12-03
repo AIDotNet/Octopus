@@ -150,7 +150,6 @@ public class MiniPtyConnectionTests
             Spec(shell, ["-NoLogo", "-NoProfile"], env: env), 80, 24);
         var output = new StringBuilder();
         var reading = Collect(connection, output);
-        await WaitFor(output, ">");
         await connection.ResizeAsync(100, 30, 0, 0);
         await connection.WriteAsync(Encoding.UTF8.GetBytes("[Console]::WriteLine(('WINDOW_{0}_{1}' -f [Console]::WindowWidth, [Console]::WindowHeight))\r"), cancellationToken: TestContext.Current.CancellationToken);
         await WaitFor(output, "WINDOW_100_30");

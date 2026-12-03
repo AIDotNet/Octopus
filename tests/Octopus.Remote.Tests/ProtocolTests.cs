@@ -739,8 +739,9 @@ public class ProtocolTests
         var chClient2 = await SecureChannel.ConnectAsync(directA, clientKey, Laptop, PeerExpectation.Paired(hostKey.PublicKey)).WaitAsync(Limit);
         var chHost2 = await accepting2.WaitAsync(Limit);
 
+        var clientMigration = connClient.MigrateAfterHandshakeAsync(_ => Task.FromResult(chClient2), TestContext.Current.CancellationToken).WaitAsync(Limit);
         await connHost.MigrateTransportAsync(chHost2).WaitAsync(Limit);
-        await connClient.MigrateTransportAsync(chClient2).WaitAsync(Limit);
+        await clientMigration;
         Assert.Equal(1, connClient.MigrationCount);
         Assert.Equal(1, connHost.MigrationCount);
 

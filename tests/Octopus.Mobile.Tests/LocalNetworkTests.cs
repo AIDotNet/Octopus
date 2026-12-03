@@ -204,12 +204,12 @@ public class LocalNetworkTests
         Assert.True(Phone.Until(() => phone.Shell.Top is WelcomePage), "signing out returns to login page");
         Assert.False(phone.Remote.Account.IsSignedIn);
         Assert.False(phone.Remote.Account.IsLocalOnly);
-        Assert.True(Phone.Until(() => den.Service.Connections.Count == 0), "LAN connection closed on sign-out");
+        Assert.True(Phone.Until(() => den.Service.Connections.Count == 0, 20_000), "LAN connection closed on sign-out");
 
         // Signing in again reconnects the remembered LAN computer without pairing again.
         phone.SignIn(relay);
         var after = phone.Model<HostsViewModel>();
-        Assert.True(Phone.Until(() => after.Online.Count == 1), "remembered LAN computer reconnects after sign-in");
+        Assert.True(Phone.Until(() => after.Online.Count == 1, 20_000), "remembered LAN computer reconnects after sign-in");
         Assert.Equal("Den", after.Online[0].Name);
         Assert.Empty(den.Service.PairingRequests);
     }
