@@ -10,6 +10,32 @@
            IsScrollable="True">
     <arcm:Page.Styles>
         <shell:MobileCardStyles />
+        <Style Selector="ListBox#DefaultModelOptions">
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <ScrollViewer Name="PART_ScrollViewer" HorizontalScrollBarVisibility="Disabled"
+                                  VerticalScrollBarVisibility="Auto" ScrollViewer.IsScrollChainingEnabled="False">
+                        <ItemsPresenter Name="PART_ItemsPresenter" ItemsPanel="{TemplateBinding ItemsPanel}" />
+                    </ScrollViewer>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="ListBox#DefaultModelOptions > ListBoxItem">
+            <Setter Property="MinHeight" Value="44" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Padding="12,8" Background="{TemplateBinding Background}">
+                        <ContentPresenter Name="PART_ContentPresenter" VerticalAlignment="Center"
+                                          Content="{TemplateBinding Content}" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="ListBox#DefaultModelOptions > ListBoxItem:selected">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
     </arcm:Page.Styles>
     <arcm:Page.Header>
         <arcm:Navbar Title="{Binding BotName}"
@@ -357,11 +383,18 @@
                                    Text="{l:MobileLangResource BotsModelLoading}" />
                         <TextBlock Classes="secondary" IsVisible="{Binding HasDefaultModelError}"
                                    Text="{Binding DefaultModelError}" TextWrapping="Wrap" />
-                        <ScrollViewer MaxHeight="220" HorizontalScrollBarVisibility="Disabled">
-                            <ListBox Name="DefaultModelOptions" Classes="chipPicker"
-                                     ItemsSource="{Binding DefaultModelNames}"
-                                     SelectedIndex="{Binding SelectedDefaultModelIndex, Mode=TwoWay}" />
-                        </ScrollViewer>
+                        <arcm:Button Name="DefaultModelButton" MinHeight="44" Padding="12,0" Variant="Tinted"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                AutomationProperties.Name="{l:MobileLangResource BotsSettingsModel}"
+                                Click="OpenDefaultModelMenu">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock VerticalAlignment="Center" Text="{Binding SelectedItem, ElementName=DefaultModelOptions}"
+                                           TextTrimming="CharacterEllipsis" />
+                                <Path Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center"
+                                      Data="M0,0 L5,5 L10,0" StrokeThickness="1.5"
+                                      Stroke="{arc:ArcDesignTokenResource Foreground}" />
+                            </Grid>
+                        </arcm:Button>
                     </StackPanel>
                     <arcm:Button Name="SaveDefaultAgentButton" IsEnabled="{Binding CanSaveDefaultSettings}" Variant="Filled"
                                  HorizontalAlignment="Stretch"
@@ -370,6 +403,20 @@
                                  Command="{Binding ConfirmDefaultAgentCommand}" />
                 </StackPanel>
             </arcm:Sheet>
+
+            <!-- Keep list gestures outside the sheet's touch-drag route, including on Android's overlay popup. -->
+            <Popup Name="DefaultModelMenu" Placement="Bottom" MaxHeight="240" IsLightDismissEnabled="True">
+                <Border Background="{arc:ArcDesignTokenResource Surface}"
+                        BorderBrush="{arc:ArcDesignTokenResource Border}" BorderThickness="1"
+                        CornerRadius="10" ClipToBounds="True">
+                    <ListBox Name="DefaultModelOptions" ItemsSource="{Binding DefaultModelNames}"
+                             SelectedIndex="{Binding SelectedDefaultModelIndex, Mode=TwoWay}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             ScrollViewer.IsScrollChainingEnabled="False"
+                             Tapped="OnDefaultModelTapped" KeyDown="OnDefaultModelKeyDown" />
+                </Border>
+            </Popup>
 
             <!-- New sub-chat Sheet -->
             <arcm:Sheet Name="NewBotChatSheet"

@@ -154,11 +154,13 @@ public sealed class MobileBotsTests
     }
 
     [AvaloniaFact]
-    public void BotSettings_SelectsAndClearsExplicitDefaultModel()
+    public void BotSettings_ScrollsLongModelMenuAndSavesOrClearsTheSelectedModel()
     {
         using var phone = new Phone();
         var bot = phone.Workspace.Hosts.SelectMany(h => h.Bots).Single(b => b.Id == "bot-xigua");
         bot.CanEditDefaultModel = true;
+        var models = Enumerable.Range(1, 50).Select(i => $"Model {i:D2}").ToArray();
+        bot.Host.Agents = bot.Host.Agents.Select(a => a.Id == bot.AgentId ? a with { Models = models } : a).ToArray();
         phone.Shell.ShowBot(bot, BotDetailTab.Settings);
         var page = phone.Top<BotDetailPage>();
         var vm = Assert.IsType<BotDetailViewModel>(page.DataContext);
@@ -166,28 +168,79 @@ public sealed class MobileBotsTests
         Assert.True(Phone.Until(() => row.Bounds.Width > 0));
         TapWhenReady(phone, row);
         Assert.True(Phone.Until(() => vm.IsDefaultAgentPickerOpen));
-        var modelList = page.FindControl<ListBox>("DefaultModelOptions")!;
-        Assert.True(Phone.Until(() => modelList.ContainerFromIndex(1) is Control { Bounds.Width: > 0 }));
-        TapWhenReady(phone, modelList.ContainerFromIndex(1)!);
-        Assert.True(Phone.Until(() => vm.SelectedDefaultModelIndex == 1));
-        Assert.Null(bot.DefaultModelId);
+        var modelButton = page.FindControl<Control>("DefaultModelButton")!;
+        var menu = page.FindControl<Avalonia.Controls.Primitives.Popup>("DefaultModelMenu")!;
+        var picker = page.FindControl<ListBox>("DefaultModelOptions")!;
+        Assert.False(menu.IsOpen);
+        var triggerText = Assert.Single(modelButton.GetVisualDescendants().OfType<TextBlock>());
+        Assert.Equal(vm.DefaultModelNames[vm.SelectedDefaultModelIndex], triggerText.Text);
+        TapWhenReady(phone, modelButton, touch: true);
+        Assert.True(Phone.Until(() => menu.IsOpen && picker.ContainerFromIndex(0) is Control { Bounds.Height: > 0 }),
+            $"Model popup open={menu.IsOpen}, width={menu.Width}, options={picker.ItemCount}, list bounds={picker.Bounds}.");
+        var scroller = picker.ContainerFromIndex(0)!.GetVisualAncestors().OfType<ScrollViewer>().First();
+        Assert.True(scroller.Extent.Height > scroller.Viewport.Height);
+        Assert.True(scroller.Bounds.Height <= menu.MaxHeight);
         var save = page.FindControl<Control>("SaveDefaultAgentButton")!;
+        var last = models.Length; // Index 0 follows the host default.
+        Assert.False(IsVisibleInPicker(last));
+        SwipeTo(last, towardsEnd: true);
+        TapWhenReady(phone, picker.ContainerFromIndex(last)!, touch: true);
+        Assert.True(Phone.Until(() => !menu.IsOpen && vm.SelectedDefaultModelIndex == last));
+        Assert.Null(bot.DefaultModelId);
         TapWhenReady(phone, save);
         Assert.True(Phone.Until(() => bot.DefaultModelId is not null));
         var chosen = bot.DefaultModelId;
-        Assert.StartsWith(bot.AgentId + "/", chosen, StringComparison.Ordinal);
+        Assert.Equal(bot.AgentId + "/" + models[^1], chosen);
         Assert.Equal(chosen, vm.DefaultModelSummary);
 
         TapWhenReady(phone, row);
         Assert.True(Phone.Until(() => vm.IsDefaultAgentPickerOpen));
-        Assert.True(Phone.Until(() => vm.SelectedDefaultModelIndex == 1),
-            $"Saved model index was {vm.SelectedDefaultModelIndex}; choices: {string.Join(", ", vm.DefaultModelNames)}.");
-        Assert.True(Phone.Until(() => modelList.ContainerFromIndex(0) is Control { Bounds.Width: > 0 }));
-        TapWhenReady(phone, modelList.ContainerFromIndex(0)!);
+        Assert.True(Phone.Until(() => vm.SelectedDefaultModelIndex == last));
+        TapWhenReady(phone, modelButton, touch: true);
+        Assert.True(Phone.Until(() => menu.IsOpen));
+        Assert.True(phone.Shell.HandleBackRequest());
+        Assert.False(menu.IsOpen);
+        Assert.True(vm.IsDefaultAgentPickerOpen);
+        TapWhenReady(phone, modelButton, touch: true);
+        Assert.True(Phone.Until(() => menu.IsOpen && picker.ContainerFromIndex(last) is Control { Bounds.Height: > 0 }));
+        scroller = picker.ContainerFromIndex(last)!.GetVisualAncestors().OfType<ScrollViewer>().First();
+        SwipeTo(0, towardsEnd: false);
+        TapWhenReady(phone, picker.ContainerFromIndex(0)!, touch: true);
         Assert.True(Phone.Until(() => vm.SelectedDefaultModelIndex == 0));
         TapWhenReady(phone, save);
         Assert.True(Phone.Until(() => bot.DefaultModelId is null));
         Assert.Null(vm.ErrorMessage);
+
+        bool IsVisibleInPicker(int index)
+        {
+            if (picker.ContainerFromIndex(index) is not Control { Bounds.Height: > 0 } item) return false;
+            var center = item.TranslatePoint(new Point(item.Bounds.Width / 2, item.Bounds.Height / 2), scroller);
+            return center is { } point && point.Y > 2 && point.Y < scroller.Bounds.Height - 2;
+        }
+
+        void SwipeTo(int index, bool towardsEnd)
+        {
+            var popup = TopLevel.GetTopLevel(scroller)!;
+            var sheetPosition = save.TranslatePoint(default, phone.Window)!.Value;
+            for (var i = 0; i < models.Length && !IsVisibleInPicker(index); i++)
+            {
+                var direction = towardsEnd ? -1 : 1;
+                var start = scroller.TranslatePoint(new Point(scroller.Bounds.Width / 2,
+                    scroller.Bounds.Height * (towardsEnd ? .8 : .2)), popup)!.Value;
+                var end = start + new Point(0, direction * scroller.Bounds.Height * .6);
+                using var finger = popup.TouchBegin(start);
+                popup.TouchMove(finger, start + new Point(0, direction * 16));
+                Phone.Pump();
+                popup.TouchMove(finger, end);
+                Phone.Pump();
+                // Check before release: the parent sheet could spring back after stealing the drag.
+                Assert.Equal(sheetPosition, save.TranslatePoint(default, phone.Window)!.Value);
+                Assert.True(vm.IsDefaultAgentPickerOpen);
+                popup.TouchEnd(finger, end);
+                Phone.Pump();
+            }
+            Assert.True(IsVisibleInPicker(index), $"Touch swipes did not reveal model {index}.");
+        }
     }
 
     [AvaloniaFact]
@@ -207,15 +260,19 @@ public sealed class MobileBotsTests
         Assert.False(vm.IsDefaultAgentPickerOpen);
     }
 
-    private static void TapWhenReady(Phone phone, Control control)
+    private static void TapWhenReady(Phone phone, Control control, bool touch = false)
     {
+        var top = TopLevel.GetTopLevel(control) ?? phone.Window;
         Point? previous = null;
         Point point = default;
+        string? hitType = null;
         Assert.True(Phone.Until(() =>
         {
-            var candidate = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), phone.Window);
+            var candidate = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), top);
+            var hit = candidate is { } position ? top.InputHitTest(position) as Visual : null;
+            hitType = hit?.GetType().Name;
             if (candidate is not { } center || !control.IsEffectivelyVisible || !control.IsEffectivelyEnabled ||
-                phone.Window.InputHitTest(center) is not Visual hit || (hit != control && !hit.GetVisualAncestors().Contains(control)))
+                hit is null || (hit != control && !hit.GetVisualAncestors().Contains(control)))
             {
                 previous = null;
                 return false;
@@ -225,9 +282,17 @@ public sealed class MobileBotsTests
             var stable = center == previous;
             previous = point = center;
             return stable;
-        }), $"{control.Name ?? control.GetType().Name} never became tappable.");
-        phone.Window.MouseDown(point, MouseButton.Left);
-        phone.Window.MouseUp(point, MouseButton.Left);
+        }), $"{control.Name ?? control.GetType().Name} never became tappable. Bounds={control.Bounds}, visible={control.IsEffectivelyVisible}, enabled={control.IsEffectivelyEnabled}, children={control.GetVisualChildren().Count()}, hit={hitType}.");
+        if (touch)
+        {
+            using var finger = top.TouchBegin(point);
+            top.TouchEnd(finger, point);
+        }
+        else
+        {
+            top.MouseDown(point, MouseButton.Left);
+            top.MouseUp(point, MouseButton.Left);
+        }
         Phone.Pump();
     }
 
