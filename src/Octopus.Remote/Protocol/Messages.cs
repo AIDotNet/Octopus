@@ -254,6 +254,7 @@ public sealed class HelloMessage
 [JsonSerializable(typeof(BotGroupMemberDto))]
 [JsonSerializable(typeof(BotGroupThreadDto))]
 [JsonSerializable(typeof(BotGroupListMessage))]
+[JsonSerializable(typeof(BotGroupCandidateListMessage))]
 [JsonSerializable(typeof(BotGroupTurnDto))]
 [JsonSerializable(typeof(BotGroupEntryDto))]
 [JsonSerializable(typeof(BotGroupApprovalDto))]

@@ -19,10 +19,13 @@ internal static class BotsModule
             sp.GetService<Octopus.App.Activity.IItemActivityService>(),
             sp.GetService<BotConnectorRuntime>(),
             () => sp.GetService<Octopus.App.Workspace.ITabContentRegistry>()));
+        services.AddSingleton<Remote.RemoteBotGroupRuntime>();
+        services.AddSingleton<Groups.IBotGroupRemoteRuntime>(sp => sp.GetRequiredService<Remote.RemoteBotGroupRuntime>());
         services.AddSingleton<Groups.IBotGroupService>(sp => new Groups.BotGroupService(
             sp.GetRequiredService<Octopus.Storage.IBotGroupStore>(),
             sp.GetRequiredService<IBotService>(),
-            () => sp.GetService<Octopus.App.Workspace.ITabContentRegistry>()));
+            () => sp.GetService<Octopus.App.Workspace.ITabContentRegistry>(),
+            sp.GetRequiredService<Groups.IBotGroupRemoteRuntime>()));
         services.AddSingleton(sp => new BotScheduler(
             sp.GetRequiredService<IBotService>(),
             () => sp.GetService<Octopus.App.Workspace.ITabContentRegistry>()));

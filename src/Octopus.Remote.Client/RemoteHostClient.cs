@@ -241,6 +241,9 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public bool SupportsBotGroups =>
         _sharedCapabilities.Contains(RemoteMethods.CapabilityBotGroups);
 
+    public bool SupportsCrossHostBotGroups =>
+        SupportsBotGroups && _sharedCapabilities.Contains(RemoteMethods.CapabilityCrossHostBotGroups);
+
     /// <summary>Both sides support encrypted reverse LLM API tunneling (<c>llm/proxy/*</c>).</summary>
     public bool SupportsLlmTunnel =>
         _sharedCapabilities.Contains(RemoteMethods.CapabilityLlmTunnel);
@@ -468,6 +471,9 @@ public sealed class RemoteHostClient : IAsyncDisposable
         CallAsync(RemoteMethods.BotConnectorConfigure, request, RemoteJsonContext.Default.ConfigureBotConnectorMessage, RemoteJsonContext.Default.BotMessage, cancellationToken);
 
     // ---- Bot Groups (BotGroupMessages.cs) ----
+
+    public async Task<IReadOnlyList<BotGroupMemberDto>> ListBotGroupCandidatesAsync(CancellationToken cancellationToken = default) =>
+        (await CallAsync(RemoteMethods.BotGroupCandidates, new Nothing(), RemoteJsonContext.Default.Nothing, RemoteJsonContext.Default.BotGroupCandidateListMessage, cancellationToken).ConfigureAwait(false)).Members;
 
     public async Task<IReadOnlyList<BotGroupMessageDto>> ListBotGroupsAsync(CancellationToken cancellationToken = default) =>
         (await CallAsync(RemoteMethods.BotGroupList, new Nothing(), RemoteJsonContext.Default.Nothing, RemoteJsonContext.Default.BotGroupListMessage, cancellationToken).ConfigureAwait(false)).Groups;

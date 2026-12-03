@@ -1,4 +1,5 @@
 using System.Windows.Input;
+using Octopus.App.Bots.Groups;
 
 namespace Octopus.App.Bots.Remote;
 
@@ -25,4 +26,20 @@ public sealed partial class SharedBotRowViewModel : IBotSidebarNode
 public sealed partial class SharedBotChatRowViewModel : IBotSidebarChatRow
 {
     ICommand IBotSidebarChatRow.OpenCommand => OpenCommand;
+}
+
+public sealed partial class SharedBotGroupRowViewModel : IBotSidebarGroup
+{
+    public string SourceName => _host.Name;
+    public DateTimeOffset SortAt => Message.LatestAt ?? Message.CreatedAt;
+    public bool IsCurrent => IsSelected;
+    public bool HasPreview => !string.IsNullOrWhiteSpace(PreviewText);
+    public bool ShowPendingBadge => Message.PendingApprovalCount > 0;
+    public bool ShowWorkingSpinner => !ShowPendingBadge && Message.IsWorking;
+    public bool ShowUnreadDot => false;
+    public string PendingBadgeText => Message.PendingApprovalCount > 99 ? "99+" : Message.PendingApprovalCount.ToString();
+    IEnumerable<BotGroupRoomRowViewModel> IBotSidebarGroup.Rooms => Rooms;
+    ICommand IBotSidebarGroup.ToggleCommand => SelectCommand;
+    ICommand IBotSidebarGroup.NewThreadCommand => NewThreadCommand;
+    partial void OnIsSelectedChanged(bool value) => OnPropertyChanged(nameof(IsCurrent));
 }

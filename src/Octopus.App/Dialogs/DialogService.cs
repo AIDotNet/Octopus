@@ -1125,15 +1125,20 @@ public sealed class DialogService(
             var result = await dialog.ShowAsync(windows.Window);
             return result is true ? model.BuildResult() : null;
         });
+    public Task<Octopus.App.Bots.Groups.BotGroupDialogResult?> AskNewBotGroupAsync(IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots,
+        Octopus.App.Bots.Groups.BotGroupSelectionOptions options) => ShowBotGroupDialogAsync(null, bots, options);
 
     public Task<Octopus.App.Bots.Groups.BotGroupDialogResult?> AskEditBotGroupAsync(
         Octopus.Core.Bots.BotGroupDefinition group,
         IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots) =>
         ShowBotGroupDialogAsync(group, bots);
 
+    public Task<Octopus.App.Bots.Groups.BotGroupDialogResult?> AskEditBotGroupAsync(Octopus.Core.Bots.BotGroupDefinition group,
+        IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots, Octopus.App.Bots.Groups.BotGroupSelectionOptions options) => ShowBotGroupDialogAsync(group, bots, options);
+
     private Task<Octopus.App.Bots.Groups.BotGroupDialogResult?> ShowBotGroupDialogAsync(
         Octopus.Core.Bots.BotGroupDefinition? existingGroup,
-        IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots) =>
+        IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots, Octopus.App.Bots.Groups.BotGroupSelectionOptions? options = null) =>
         OnUiAsync(async () =>
         {
             if (windows.Window is null)
@@ -1141,7 +1146,7 @@ public sealed class DialogService(
                 return null;
             }
             var catalog = Composition.AppHost.Get<Octopus.Agents.IAgentCatalog>();
-            var model = new Octopus.App.Bots.Groups.BotGroupDialogViewModel(bots, catalog, icons, existingGroup);
+            var model = new Octopus.App.Bots.Groups.BotGroupDialogViewModel(bots, catalog, icons, existingGroup, options);
             var view = new Octopus.App.Bots.Groups.BotGroupDialogView(model);
 
             var cancelButton = new TKCode.Arc.Button

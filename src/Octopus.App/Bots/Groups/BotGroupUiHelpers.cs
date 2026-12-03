@@ -56,6 +56,12 @@ internal static class BotGroupUiHelpers
         BotGroupDefinition group,
         IBotService bots,
         IProjectIconStore? icons,
+        int maxCount = 4) => BuildAvatarCluster(group, bots.Bots, icons, maxCount);
+
+    public static IReadOnlyList<BotGroupAvatarTile> BuildAvatarCluster(
+        BotGroupDefinition group,
+        IReadOnlyList<BotDefinition> bots,
+        IProjectIconStore? icons,
         int maxCount = 4)
     {
         var result = new List<BotGroupAvatarTile>(Math.Min(group.Members.Count, maxCount));
@@ -65,7 +71,8 @@ internal static class BotGroupUiHelpers
             {
                 break;
             }
-            var bot = bots.Bots.FirstOrDefault(b => string.Equals(b.Id, member.BotId, StringComparison.Ordinal));
+            var bot = bots.FirstOrDefault(b => string.Equals(b.Id, member.BotId, StringComparison.Ordinal))
+                ?? (member.Source is { } source ? BotGroupService.SnapshotBot(member.BotId, source) : null);
             var name = bot?.Name ?? member.BotId;
             var image = bot is not null ? icons?.Load(bot.Image) : null;
             var hasIcon = image is null && !string.IsNullOrWhiteSpace(bot?.Icon);

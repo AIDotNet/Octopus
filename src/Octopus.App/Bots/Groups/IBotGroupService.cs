@@ -27,7 +27,8 @@ public sealed record CreateBotGroupRequest(
     IReadOnlyList<string> BotIds,
     BotGroupReplyMode? ReplyMode = null,
     int MaxHops = BotGroupDefinition.DefaultMaxHops,
-    string? WorkingDirectory = null);
+    string? WorkingDirectory = null,
+    IReadOnlyList<BotGroupMemberReference>? Members = null);
 
 public sealed record UpdateBotGroupRequest(
     string GroupId,
@@ -39,7 +40,8 @@ public sealed record UpdateBotGroupRequest(
     string? WorkingDirectory = null,
     bool UpdateWorkingDirectory = false,
     string? PermissionMode = null,
-    bool UpdatePermissionMode = false);
+    bool UpdatePermissionMode = false,
+    IReadOnlyList<BotGroupMemberReference>? Members = null);
 
 public sealed record BotGroupImpactedFile(
     string Path,

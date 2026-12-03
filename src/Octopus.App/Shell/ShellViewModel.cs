@@ -130,7 +130,8 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         if (sharedBots is not null) BotRightPanel?.UseSharedBots(sharedBots, hostFiles);
         SharedBots?.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(SharedBotsViewModel.HasSelectedBot))
+            if (e.PropertyName is nameof(SharedBotsViewModel.HasRemoteSelection) or nameof(SharedBotsViewModel.HasSelectedGroup)
+                or nameof(SharedBotsViewModel.NativeGroupRightPanel))
             {
                 UiContext.Run(RefreshBotModeState);
             }
@@ -381,6 +382,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public string RunConfigsButtonTip => RunConfigText.Get("运行 / 测试配置", "Run / Test Configurations");
     public bool ShowSingleBotRightPanel => IsBotMode && !IsBotGroupActive;
     public bool ShowGroupRightPanel => IsBotMode && IsBotGroupActive;
+    public BotGroupRightPanelViewModel? ActiveGroupRightPanel => IsSharedBotMode ? SharedBots?.NativeGroupRightPanel : BotGroupRightPanel;
 
     private void SyncLayoutState()
     {
@@ -413,8 +415,10 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     private void RefreshBotModeState()
     {
         IsBotMode = _bots?.IsBotMode == true;
-        IsSharedBotMode = IsBotMode && SharedBots?.HasSelectedBot == true;
-        IsBotGroupActive = IsBotMode && !IsSharedBotMode && _botGroups?.CurrentGroup is not null && BotGroupRightPanel is not null;
+        IsSharedBotMode = IsBotMode && SharedBots?.HasRemoteSelection == true;
+        IsBotGroupActive = IsBotMode && (IsSharedBotMode ? SharedBots?.HasSelectedGroup == true
+            : _botGroups?.CurrentGroup is not null && BotGroupRightPanel is not null);
+        OnPropertyChanged(nameof(ActiveGroupRightPanel));
         OnPropertyChanged(nameof(StatusContextName));
         OnPropertyChanged(nameof(HasStatusContext));
         OnPropertyChanged(nameof(HasCurrentWorkspaceBranch));
@@ -681,7 +685,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
                 RightPanelWidth = 340;
             }
             IsRightPanelOpen = true;
-            BotGroupRightPanel?.HandleOpenRequest(message);
+            ActiveGroupRightPanel?.HandleOpenRequest(message);
         });
     }
 
@@ -883,7 +887,8 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     {
         if (IsSharedBotMode && SharedBots is not null)
         {
-            SharedBots.NewChatCommand.Execute(null);
+            if (SharedBots.HasSelectedGroup) SharedBots.NativeGroupRoom?.CreateThreadCommand.Execute(null);
+            else SharedBots.NewChatCommand.Execute(null);
             return;
         }
         if (_botGroups?.CurrentGroup is { } activeGroup)

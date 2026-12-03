@@ -60,6 +60,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     private readonly IProjectIconStore? _icons;
     private readonly IBotService? _bots;
     private readonly IBotGroupService? _botGroups;
+    private readonly RemoteClientRuntime? _groupPeers;
+    private readonly IBotGroupRemoteRuntime? _groupMemberRuntime;
     private readonly UsageRegistry? _usage;
     private readonly IAgentAccountService? _accounts;
     private readonly ISshHostCatalog? _sshHosts;
@@ -91,7 +93,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         ISshHostCatalog? sshHosts = null, ISshHostTester? sshTester = null, ITunnelService? tunnels = null,
         IModelProviderService? providers = null, IWorkspaceCleanupService? cleanup = null,
         IPluginCatalog? pluginCatalog = null, PluginManager? pluginManager = null, IAutoStartService? autoStart = null,
-        IModelDiscovery? modelDiscovery = null)
+        IModelDiscovery? modelDiscovery = null,
+        RemoteClientRuntime? groupPeers = null, IBotGroupRemoteRuntime? groupMemberRuntime = null)
     {
         _files = files;
         _git = git;
@@ -104,6 +107,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         _icons = icons;
         _bots = bots;
         _botGroups = botGroups;
+        _groupPeers = groupPeers;
+        _groupMemberRuntime = groupMemberRuntime;
         _usage = usage;
         _accounts = accounts;
         _sshHosts = sshHosts;
@@ -160,8 +165,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     public static string AppVersion { get; } =
         typeof(HostWorkspace).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0] ?? "0.0.0";
 
+    // Only folders of this computer: a project on an SSH host is this computer's view of yet another machine.
     public Task<IReadOnlyList<ProjectMessage>> ListProjectsAsync() => OnUi<IReadOnlyList<ProjectMessage>>(() =>
-        // Only folders of this computer: a project on an SSH host is this computer's view of yet another machine.
         [.. _projects.Projects.Where(ProjectLocation.IsOnThisComputer).Select(ToMessage)]);
 
     public Task<IReadOnlyList<ProjectGroupMessage>> ListProjectGroupsAsync() => OnUi<IReadOnlyList<ProjectGroupMessage>>(() =>
@@ -1914,35 +1919,33 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     public Task<IReadOnlyList<BotGroupMessageDto>> ListBotGroupsAsync() => OnUi<IReadOnlyList<BotGroupMessageDto>>(() =>
         _botGroups is null ? [] : [.. _botGroups.Groups.Select(ToBotGroupDto)]);
 
-    public Task<BotGroupMessageDto> CreateBotGroupAsync(CreateBotGroupMessage request) => OnUi(() =>
+    public async Task<BotGroupMessageDto> CreateBotGroupAsync(CreateBotGroupMessage request)
     {
         var groups = RequireBotGroups();
         try
         {
-            var created = groups.CreateGroup(new CreateBotGroupRequest(
-                request.Name,
-                request.BotIds ?? [],
-                ParseReplyMode(request.ReplyModeKind, request.ReplyModeBotId)));
-            return ToBotGroupDto(created);
+            var references = await ResolveGroupMembersAsync(request.BotIds, null).ConfigureAwait(false);
+            return await OnUi(() => ToBotGroupDto(groups.CreateGroup(new CreateBotGroupRequest(
+                request.Name, request.BotIds, ParseReplyMode(request.ReplyModeKind, request.ReplyModeBotId),
+                WorkingDirectory: request.WorkingDirectory, Members: references)))).ConfigureAwait(false);
         }
         catch (InvalidOperationException e)
         {
             throw ToBotGroupRemoteException(e);
         }
-    });
+    }
 
     public async Task<BotGroupMessageDto> UpdateBotGroupAsync(UpdateBotGroupMessage request)
     {
         var groups = RequireBotGroups();
         try
         {
+            var references = await ResolveGroupMembersAsync(request.BotIds, request.GroupId).ConfigureAwait(false);
             var updated = await OnUiAsync(() => groups.UpdateGroupAsync(new UpdateBotGroupRequest(
-                request.GroupId,
-                request.Revision,
-                request.Name,
-                request.BotIds,
+                request.GroupId, request.Revision, request.Name, request.BotIds,
                 ParseReplyMode(request.ReplyModeKind, request.ReplyModeBotId),
-                request.MaxHops))).ConfigureAwait(false);
+                request.MaxHops, WorkingDirectory: request.WorkingDirectory,
+                UpdateWorkingDirectory: request.UpdateWorkingDirectory, Members: references))).ConfigureAwait(false);
             return await OnUi(() => ToBotGroupDto(updated)).ConfigureAwait(false);
         }
         catch (InvalidOperationException e)
@@ -2096,6 +2099,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             },
             ReplyModeBotId = group.ReplyMode.BotId,
             MaxHops = group.MaxHops,
+            WorkingDirectory = group.WorkingDirectory,
             IsUnread = group.IsUnread,
             LatestAuthorName = group.Latest?.AuthorName,
             LatestText = group.Latest?.Text,
@@ -2115,9 +2119,15 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         {
             BotId = member.BotId,
             ChatId = member.ChatId,
-            BotName = bot?.Name ?? member.BotId,
-            BotColor = string.IsNullOrWhiteSpace(bot?.Color) ? "#5b5bd6" : bot.Color,
-            AgentId = string.IsNullOrWhiteSpace(bot?.AgentId) ? "claude" : bot.AgentId,
+            SourceHostId = member.Source?.HostId,
+            SourceBotId = member.Source?.BotId,
+            HostName = member.Source?.HostId is { } host ? _groupPeers?.HostName(host) ?? host : _groupPeers?.Description.Name,
+            SourceChatId = member.Source is { HostId: { } sourceHost } source
+                ? _groupMemberRuntime?.ResolveChatId(sourceHost, source.BotId, member.ChatId) : member.ChatId,
+            BotIcon = bot?.Icon ?? member.Source?.BotIcon,
+            BotName = bot?.Name ?? member.Source?.BotName ?? member.BotId,
+            BotColor = bot?.Color ?? member.Source?.BotColor ?? "#5b5bd6",
+            AgentId = bot?.AgentId ?? member.Source?.AgentId ?? "claude",
             IsPaused = bot?.IsPaused ?? false,
         };
     }

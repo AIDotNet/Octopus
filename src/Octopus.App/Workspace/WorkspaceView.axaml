@@ -31,7 +31,7 @@
             <Panel Grid.Row="1" IsVisible="{Binding IsGroupRoomActive}">
                 <common:DeferredContent IsRealized="{Binding IsGroupRoomActive}">
                     <DataTemplate x:DataType="vm:WorkspaceViewModel">
-                        <grp:BotGroupRoomView DataContext="{Binding GroupRoom}" />
+                        <grp:BotGroupRoomView DataContext="{Binding ActiveGroupRoom}" />
                     </DataTemplate>
                 </common:DeferredContent>
             </Panel>

@@ -189,6 +189,8 @@ public interface IHostWorkspace
 
     // Bot Groups (multi-bot collaborative rooms, BotGroupMessages.cs).
     bool SupportsBotGroups => false;
+    bool SupportsCrossHostBotGroups => false;
+    Task<IReadOnlyList<BotGroupMemberDto>> ListBotGroupCandidatesAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<BotGroupMemberDto>>([]);
     Task<IReadOnlyList<BotGroupMessageDto>> ListBotGroupsAsync() => Task.FromResult<IReadOnlyList<BotGroupMessageDto>>([]);
     Task<BotGroupMessageDto> CreateBotGroupAsync(CreateBotGroupMessage request) => throw NoBotGroups();
     Task<BotGroupMessageDto> UpdateBotGroupAsync(UpdateBotGroupMessage request) => throw NoBotGroups();

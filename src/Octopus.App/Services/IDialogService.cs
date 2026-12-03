@@ -134,6 +134,9 @@ public interface IDialogService
     Task<Octopus.App.Bots.Groups.BotGroupDialogResult?> AskNewBotGroupAsync(IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots) =>
         Task.FromResult<Octopus.App.Bots.Groups.BotGroupDialogResult?>(null);
 
+    Task<Octopus.App.Bots.Groups.BotGroupDialogResult?> AskNewBotGroupAsync(IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots,
+        Octopus.App.Bots.Groups.BotGroupSelectionOptions options) => AskNewBotGroupAsync(bots);
+
     /// <summary>Shows the "Manage Bot Group" dialog for an existing group; returns updated settings or null when dismissed.</summary>
     Task<Octopus.App.Bots.Groups.BotGroupDialogResult?> AskEditBotGroupAsync(
         Octopus.Core.Bots.BotGroupDefinition group,
@@ -143,6 +146,8 @@ public interface IDialogService
     /// <summary>Shows the "New bot group label" dialog; returns the category name and member bot ids, or null when dismissed.</summary>
     Task<Octopus.App.Bots.BotCategoryDialogResult?> AskNewBotCategoryAsync(IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots) =>
         Task.FromResult<Octopus.App.Bots.BotCategoryDialogResult?>(null);
+    Task<Octopus.App.Bots.Groups.BotGroupDialogResult?> AskEditBotGroupAsync(Octopus.Core.Bots.BotGroupDefinition group,
+        IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots, Octopus.App.Bots.Groups.BotGroupSelectionOptions options) => AskEditBotGroupAsync(group, bots);
 
     /// <summary>Asks whether closing the main window should minimize to the system tray or quit Octopus.</summary>
     Task<CloseWindowPromptResult> AskCloseWindowActionAsync() =>

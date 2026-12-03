@@ -286,7 +286,7 @@
                     <Panel IsVisible="{Binding ShowGroupRightPanel}">
                         <common:DeferredContent x:Name="BotGroupRightPanelSlot" IsRealized="{Binding ShowGroupRightPanel}">
                             <DataTemplate x:DataType="vm:ShellViewModel">
-                                <botGroups:BotGroupRightPanelView x:Name="BotGroupRightPanel" DataContext="{Binding BotGroupRightPanel}" />
+                                <botGroups:BotGroupRightPanelView x:Name="BotGroupRightPanel" DataContext="{Binding ActiveGroupRightPanel}" />
                             </DataTemplate>
                         </common:DeferredContent>
                     </Panel>
