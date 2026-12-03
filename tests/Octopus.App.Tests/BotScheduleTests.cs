@@ -313,6 +313,9 @@ public sealed class BotScheduleTests
             "work_item_update",
             "work_item_set_status",
             "work_item_delete",
+            "channel_send_file",
+            "channel_send_message",
+            "channel_list_conversations",
         ],
         names);
     }

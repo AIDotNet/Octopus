@@ -1466,6 +1466,27 @@
             <Grid RowDefinitions="Auto,*">
                 <!-- Status banners & collapsible diagnostics stay compact at top -->
                 <StackPanel Grid.Row="0" HorizontalAlignment="Stretch" Margin="14,6,14,0" Spacing="6">
+                    <!-- Channel session banner -->
+                    <Border IsVisible="{Binding IsChannelSession}"
+                            Padding="10,6"
+                            CornerRadius="8"
+                            Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            BorderThickness="1">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                            <lucide:LucideIcon Grid.Column="0" Kind="Radio" Size="13"
+                                               Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                               VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Classes="hint" Text="{Binding ChannelBannerText}"
+                                       TextWrapping="Wrap" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <TextBlock Classes="hint" FontSize="11" Text="{l:AppLangResource BotChannelChatSyncToggle}"
+                                           VerticalAlignment="Center" />
+                                <ToggleSwitch IsChecked="{Binding SyncDesktopReplies, Mode=TwoWay}"
+                                              OnContent="" OffContent="" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
                     <!-- Auth required banner -->
                     <arc:Alert IsVisible="{Binding IsAuthRequired}"
                                Tone="Warning"
@@ -1558,6 +1579,18 @@
         <!-- Compact Floating Dynamic Agent-Driven Composer -->
         <Border Grid.Row="3" Padding="{DynamicResource OctopusAgentGuiComposerMargin}" Background="{arc:ArcDesignTokenResource Background}">
             <StackPanel HorizontalAlignment="Stretch" Spacing="0">
+                <!-- Channel outbound delivery receipt strip -->
+                <Border IsVisible="{Binding HasChannelReceipt}" Margin="4,0,4,4">
+                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <lucide:LucideIcon Kind="Radio" Size="11" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
+                        <arc:Button IsVisible="{Binding IsChannelReceiptFailed}"
+                                    Size="Small" Variant="Ghost" Padding="4,1"
+                                    Content="{Binding ChannelReceiptText}"
+                                    Command="{Binding RetryChannelDeliveryCommand}" />
+                        <TextBlock IsVisible="{Binding !IsChannelReceiptFailed}" Classes="hint" FontSize="11"
+                                   Text="{Binding ChannelReceiptText}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
                 <!-- Scheme A: Docked Live Activity Tray above composer (SubAgents, Background Bash & Workflow Tasks) -->
                 <common:SmoothCollapse IsExpanded="{Binding HasActivityTray}">
                     <Border x:Name="ActivityTray" Classes="activityTray" Margin="0,5,0,0">

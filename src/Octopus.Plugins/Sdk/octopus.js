@@ -1017,10 +1017,258 @@ export const net = Object.freeze({
     const r = await cancellable('net.fetch', {
       url, method: options.method ?? 'GET', headers: options.headers ?? {},
       bodyIsBase64: options.body instanceof Uint8Array, auth: options.auth,
+      timeoutMs: options.timeoutMs,
     }, options.signal, body ?? '');
     const bytes = () => Promise.resolve(bytesIn(r.body));
     const text = () => bytes().then(b => new TextDecoder().decode(b));
     return { status: r.status, headers: r.headers, ok: r.status >= 200 && r.status < 300, bytes, text, json: () => text().then(JSON.parse) };
+  },
+});
+
+const toBase64Input = data => {
+  if (typeof data === 'string') return bytesOut(new TextEncoder().encode(data));
+  if (data instanceof Uint8Array) return bytesOut(data);
+  return bytesOut(new Uint8Array(data));
+};
+
+export const crypto = Object.freeze({
+  hmacSha256: (key, data) => request('crypto.hmacSha256', { key: toBase64Input(key) }, toBase64Input(data))
+    .then(r => ({ bytes: bytesIn(r.base64), base64: r.base64, hex: r.hex })),
+  sha256: data => request('crypto.sha256', {}, toBase64Input(data))
+    .then(r => ({ bytes: bytesIn(r.base64), base64: r.base64, hex: r.hex })),
+  sha1: data => request('crypto.sha1', {}, toBase64Input(data))
+    .then(r => ({ bytes: bytesIn(r.base64), base64: r.base64, hex: r.hex })),
+  aesCbcDecrypt: (key, iv, data, options = {}) => request('crypto.aesCbcDecrypt', {
+    key: toBase64Input(key),
+    iv: toBase64Input(iv),
+    blockSize: options.blockSize ?? 16,
+  }, toBase64Input(data)).then(r => bytesIn(r.base64)),
+  aesEcbDecrypt: (key, data) => request('crypto.aesEcbDecrypt', {
+    key: toBase64Input(key),
+  }, toBase64Input(data)).then(r => bytesIn(r.base64)),
+  randomBytes: (length = 32) => request('crypto.randomBytes', { length })
+    .then(r => bytesIn(r.base64)),
+});
+
+export const media = Object.freeze({
+  download: (src, options = {}) => cancellable('media.download', {
+    src,
+    maxBytes: options.maxBytes,
+    decrypt: options.decrypt,
+    headers: options.headers,
+    filename: options.filename,
+    mimeType: options.mimeType,
+    connId: options.connId,
+  }, options.signal),
+  upload: (fileRef, options = {}) => cancellable('media.upload', {
+    fileRef: typeof fileRef === 'string' ? fileRef : fileRef?.ref,
+    url: options.url,
+    method: options.method ?? 'POST',
+    headers: options.headers,
+    form: options.form,
+    fileField: options.fileField ?? 'file',
+    fileName: options.fileName,
+    contentType: options.contentType,
+  }, options.signal),
+});
+
+const activeSockets = new Map();
+const earlySocketEvents = new Map();
+let socketRouterStarted = false;
+
+function ensureSocketRouter() {
+  if (socketRouterStarted) return;
+  socketRouterStarted = true;
+  const route = (kind, ev) => {
+    if (!ev || !ev.id) return;
+    const entry = activeSockets.get(ev.id);
+    if (entry) {
+      entry.dispatch(kind, ev);
+      return;
+    }
+    let buf = earlySocketEvents.get(ev.id);
+    if (!buf) {
+      buf = [];
+      earlySocketEvents.set(ev.id, buf);
+    }
+    if (buf.length < 256) buf.push({ kind, ev });
+  };
+  onHost('socket.message')(ev => route('message', ev));
+  onHost('socket.close')(ev => route('close', ev));
+  onHost('socket.error')(ev => route('error', ev));
+}
+
+export async function socket(url, options = {}) {
+  // Subscribe BEFORE socket.open so frames sent immediately by the server upon handshake are never dropped.
+  ensureSocketRouter();
+  const { id } = await cancellable('socket.open', {
+    url,
+    headers: options.headers ?? {},
+    protocols: options.protocols ?? [],
+  }, options.signal);
+
+  const msgListeners = new Set();
+  const closeListeners = new Set();
+  const errListeners = new Set();
+  const queue = [];
+  const waiters = [];
+  let closed = false;
+
+  const pushFrame = item => {
+    if (waiters.length > 0) waiters.shift()(item);
+    else queue.push(item);
+  };
+
+  function cleanup() {
+    activeSockets.delete(id);
+    earlySocketEvents.delete(id);
+  }
+
+  function dispatch(kind, ev) {
+    if (kind === 'message') {
+      const frame = ev.kind === 'binary'
+        ? { kind: 'binary', data: bytesIn(ev.base64), base64: ev.base64 }
+        : { kind: 'text', data: ev.text, text: ev.text };
+      for (const fn of [...msgListeners]) { try { fn(frame); } catch (e) { reportError(e); } }
+      pushFrame({ done: false, value: frame });
+    } else if (kind === 'close') {
+      closed = true;
+      cleanup();
+      for (const fn of [...closeListeners]) { try { fn(ev); } catch (e) { reportError(e); } }
+      while (waiters.length > 0) waiters.shift()({ done: true, value: ev });
+      queue.push({ done: true, value: ev });
+    } else if (kind === 'error') {
+      for (const fn of [...errListeners]) { try { fn(ev); } catch (e) { reportError(e); } }
+    }
+  }
+
+  activeSockets.set(id, { dispatch });
+  const buffered = earlySocketEvents.get(id);
+  if (buffered) {
+    earlySocketEvents.delete(id);
+    for (const item of buffered) dispatch(item.kind, item.ev);
+  }
+
+  return Object.freeze({
+    id,
+    get closed() { return closed; },
+    send(data) {
+      if (data instanceof Uint8Array) {
+        return request('socket.send', { id, binary: true }, bytesOut(data));
+      }
+      return request('socket.send', { id, binary: false }, String(data ?? ''));
+    },
+    async close(code = 1000, reason = '') {
+      if (!closed) {
+        closed = true;
+        cleanup();
+        try { await request('socket.close', { id, code, reason }); } catch {}
+        while (waiters.length > 0) waiters.shift()({ done: true, value: { id, code, reason } });
+      }
+    },
+    onMessage(fn) { msgListeners.add(fn); return disposable(() => msgListeners.delete(fn)); },
+    onClose(fn) { closeListeners.add(fn); return disposable(() => closeListeners.delete(fn)); },
+    onError(fn) { errListeners.add(fn); return disposable(() => errListeners.delete(fn)); },
+    receive() {
+      if (queue.length > 0) return Promise.resolve(queue.shift());
+      if (closed) return Promise.resolve({ done: true, value: undefined });
+      return new Promise(resolve => waiters.push(resolve));
+    },
+  });
+}
+
+const activeChannelConns = new Map();
+
+export const channels = Object.freeze({
+  receive: (connId, event) => request('channels.receive', { connId, event }),
+  status: (connId, state, detail) => notify('channels.status', { connId, state, detail: detail ?? null }),
+  log: (connId, level, message) => notify('channels.log', { connId, level: level ?? 'info', message: String(message ?? '') }),
+  state: Object.freeze({
+    get: (connId, key) => request('channels.state.get', { connId, key }),
+    set: (connId, key, value) => request('channels.state.set', { connId, key, value }),
+  }),
+  register(id, impl) {
+    if (!impl || typeof impl !== 'object') {
+      throw new OctopusError('InvalidArg', 'channels.register requires an implementation object.');
+    }
+    const disposables = [];
+    if (typeof impl.verify === 'function') {
+      disposables.push(handle(`channel.verify:${id}`, req => impl.verify(req ?? {})));
+    }
+    if (typeof impl.loginStart === 'function' || typeof impl.login?.start === 'function') {
+      const fn = impl.loginStart ?? impl.login.start;
+      disposables.push(handle(`channel.login.start:${id}`, req => fn(req ?? {})));
+    }
+    if (typeof impl.loginPoll === 'function' || typeof impl.login?.poll === 'function') {
+      const fn = impl.loginPoll ?? impl.login.poll;
+      disposables.push(handle(`channel.login.poll:${id}`, req => fn(req ?? {})));
+    }
+    disposables.push(handle(`channel.start:${id}`, req => {
+      const cfg = req ?? {};
+      const connId = String(cfg.connId ?? cfg.bindingId ?? id);
+      const prev = activeChannelConns.get(connId);
+      if (prev) {
+        try { prev.controller.abort(); } catch {}
+        activeChannelConns.delete(connId);
+      }
+      const controller = new AbortController();
+      const conn = {
+        id: connId,
+        connId,
+        bindingId: cfg.bindingId ?? connId,
+        settings: cfg.settings ?? {},
+        credentials: cfg.credentials ?? {},
+        capabilities: cfg.capabilities ?? {},
+        signal: controller.signal,
+        receive: ev => channels.receive(connId, ev),
+        status: (st, detail) => channels.status(connId, st, detail),
+        log: (level, msg) => channels.log(connId, level, msg),
+        state: Object.freeze({
+          get: key => channels.state.get(connId, key),
+          set: (key, value) => channels.state.set(connId, key, value),
+        }),
+      };
+      activeChannelConns.set(connId, { controller, conn });
+      if (typeof impl.start === 'function') {
+        Promise.resolve()
+          .then(() => impl.start(conn))
+          .catch(err => {
+            if (!controller.signal.aborted) {
+              reportError(err);
+              channels.status(connId, 'error', String(err?.message ?? err));
+            }
+          });
+      }
+      return { started: true, connId };
+    }));
+    disposables.push(handle(`channel.stop:${id}`, async req => {
+      const connId = String(req?.connId ?? req?.bindingId ?? id);
+      const entry = activeChannelConns.get(connId);
+      if (entry) {
+        activeChannelConns.delete(connId);
+        entry.controller.abort();
+        if (typeof impl.stop === 'function') {
+          await impl.stop(entry.conn);
+        }
+      }
+      return { stopped: true, connId };
+    }));
+    if (typeof impl.send === 'function') {
+      disposables.push(handle(`channel.send:${id}`, req => {
+        const cfg = req ?? {};
+        const connId = String(cfg.connId ?? cfg.bindingId ?? id);
+        const entry = activeChannelConns.get(connId);
+        return impl.send(cfg, entry?.conn);
+      }));
+    }
+    if (typeof impl.render === 'function') {
+      disposables.push(handle(`channel.render:${id}`, req => impl.render(req ?? {})));
+    }
+    const reg = provider('channel')(id, impl);
+    return disposable(() => {
+      for (const d of disposables) d.dispose();
+      reg.dispose();
+    });
   },
 });
 

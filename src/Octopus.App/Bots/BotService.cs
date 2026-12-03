@@ -6,6 +6,7 @@ using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
+using Octopus.Core.Bots.Channels;
 using Octopus.Core.Projects;
 using Octopus.Storage;
 
@@ -587,6 +588,87 @@ public sealed class BotService : IBotService
         });
 
         return FindBot(botId)?.Chats.FirstOrDefault(c => c.Id == chat.Id) ?? chat;
+    }
+
+    public BotChat? CreateChannelChat(string botId, string bindingId, string conversationKey, string title, bool activate = false)
+    {
+        EnsureLoaded();
+        var bot = FindBot(botId);
+        if (bot is null) return null;
+
+        var resolvedAgentId = ResolveAgentId(bot.AgentId);
+        var now = DateTimeOffset.UtcNow;
+        var chat = new BotChat
+        {
+            Id = $"bot-ch-{Guid.NewGuid():N}",
+            Kind = BotChatKind.Channel,
+            ChannelBindingId = bindingId.Trim(),
+            ChannelConversationKey = conversationKey.Trim(),
+            Title = string.IsNullOrWhiteSpace(title) ? "Channel Chat" : title.Trim(),
+            AgentId = resolvedAgentId,
+            Surface = AgentSurface.Gui,
+            Status = BotChatStatus.Idle,
+            IsOpen = true,
+            CreatedAt = now,
+            LastActivityAt = now,
+        };
+
+        _store.Update(d =>
+        {
+            if (d.Bots.FirstOrDefault(b => b.Id == botId) is not { } target) return;
+            var insertAt = target.Chats.FindIndex(c => c.Kind != BotChatKind.Home && c.Kind != BotChatKind.Channel);
+            if (insertAt < 0) target.Chats.Add(chat);
+            else target.Chats.Insert(insertAt, chat);
+            if (activate)
+            {
+                target.ActiveChatId = chat.Id;
+                d.ActiveBotId = target.Id;
+                d.ActiveChatId = chat.Id;
+                d.ActiveGroupId = null;
+                d.ActiveGroupThreadId = null;
+                d.IsBotMode = true;
+            }
+        });
+
+        var updated = FindBot(botId)!;
+        var backing = EnsureBackingProject(updated);
+        var backingItem = backing.Items.FirstOrDefault(i => i.Id == chat.Id);
+        if (backingItem is null)
+        {
+            backingItem = ToProjectItem(updated, chat);
+            backing.Items.Add(backingItem);
+        }
+        if (activate)
+        {
+            backing.ActiveItemId = backingItem.Id;
+        }
+
+        Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Chats, updated, chat, backingItem));
+        if (activate)
+        {
+            Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.ActiveChat, updated, chat, backingItem));
+        }
+        return updated.Chats.FirstOrDefault(c => c.Id == chat.Id) ?? chat;
+    }
+
+    public bool MutateChannels(string botId, Func<List<BotChannelBinding>, bool> mutate)
+    {
+        EnsureLoaded();
+        var changed = false;
+        _store.Update(d =>
+        {
+            if (d.Bots.FirstOrDefault(b => b.Id == botId) is not { } target) return;
+            target.Channels ??= [];
+            changed = mutate(target.Channels);
+        });
+        if (!changed) return false;
+        var updated = FindBot(botId);
+        if (updated is not null)
+        {
+            Home.SyncManagedFiles(updated);
+            Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Channels, updated));
+        }
+        return true;
     }
 
     public ProjectItem? GetGroupMemberBackingItem(string botId, string chatId)
@@ -1670,6 +1752,12 @@ public sealed class BotService : IBotService
         foreach (var bot in _store.Current.Bots)
         {
             var botCount = bot.Items.Count(i => i.Status == BotWorkItemStatus.NeedsYou);
+            var now = DateTimeOffset.UtcNow;
+            foreach (var ch in bot.Channels)
+            {
+                if (!ch.Enabled) continue;
+                botCount += ch.Access.PendingRequests.Count(r => r.ExpiresAt > now);
+            }
             foreach (var chat in bot.Chats)
             {
                 if (chat.Status == BotChatStatus.NeedsYou
@@ -1917,6 +2005,7 @@ public sealed class BotService : IBotService
         var agentId = ResolveAgentId(chat.AgentId ?? bot.AgentId);
         var homePath = Home.GetHomePath(bot);
         var effectiveModel = ResolveEffectiveModel(bot, chat, agentId);
+        var effectivePermission = BotGroupPermissionModes.ToAgentPermissionMode(bot.PermissionMode);
         var sessionId = string.IsNullOrWhiteSpace(chat.SessionId) ? null : chat.SessionId;
         return new ProjectItem
         {
@@ -1928,11 +2017,12 @@ public sealed class BotService : IBotService
             WorkingDirectory = EffectiveWorkingDirectory(bot),
             Surface = chat.Surface ?? ResolveSurface(agentId),
             AcpSessionId = chat.AcpSessionId,
-            Launch = effectiveModel is not null || sessionId is not null
+            Launch = effectiveModel is not null || sessionId is not null || effectivePermission is not null
                 ? new AgentLaunchOptions
                 {
                     Model = effectiveModel,
                     SessionId = sessionId,
+                    Permission = effectivePermission,
                 }
                 : null,
             CreatedAt = chat.CreatedAt,

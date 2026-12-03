@@ -487,6 +487,7 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
             "contextProvider" => c.ContextProviders.Any(p => p.Id == id),
             "launchContributor" => c.LaunchContributors.Any(l => l.Id == id),
             "approvalHook" => c.ApprovalHooks.Any(a => a.Id == id),
+            "channel" or "channels" => c.Channels.Any(ch => ch.Id == id),
             _ => false,
         };
     }

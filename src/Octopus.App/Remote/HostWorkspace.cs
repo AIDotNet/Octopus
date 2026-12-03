@@ -2409,6 +2409,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
                 BotChatKind.Home => "home",
                 BotChatKind.Automation => "automation",
                 BotChatKind.Connector => "connector",
+                BotChatKind.Channel => "channel",
                 _ => "chat",
             },
             Title = chat.DisplayTitle,

@@ -86,6 +86,13 @@ public sealed partial class UserTurnItem : AgentTimelineItem
 
     [RelayCommand]
     private void ToggleCollabSignalExpanded() => IsCollabSignalExpanded = !IsCollabSignalExpanded;
+    /// <summary>True when this turn originated from an external IM messaging channel.</summary>
+    public bool IsChannelMessage { get; private set; }
+    /// <summary>True when this channel turn was sent by a non-owner guest.</summary>
+    public bool IsChannelGuest { get; private set; }
+    /// <summary>Compact channel attribution line shown above the user bubble (e.g. "Telegram · Alice · 14:20").</summary>
+    public string ChannelSourceHeader { get; private set; } = "";
+    private string? _channelParsedTime;
     /// <summary>Structured collaboration attribution preserved for remote mirrors independently of display text truncation.</summary>
     public Octopus.Remote.Protocol.AcpCollabCorrelationMessage? CollabCorrelation { get; set; }
 
@@ -134,6 +141,9 @@ public sealed partial class UserTurnItem : AgentTimelineItem
         OnPropertyChanged(nameof(IsRegularUserMessage));
         OnPropertyChanged(nameof(CollabHeader));
         OnPropertyChanged(nameof(CollabSignalSummary));
+        OnPropertyChanged(nameof(IsChannelMessage));
+        OnPropertyChanged(nameof(IsChannelGuest));
+        OnPropertyChanged(nameof(ChannelSourceHeader));
         OnPropertyChanged(nameof(DisplayText));
         OnPropertyChanged(nameof(VisibleText));
         OnPropertyChanged(nameof(PromptText));
@@ -164,6 +174,9 @@ public sealed partial class UserTurnItem : AgentTimelineItem
         {
             IsCollabMessage = true;
             IsCollabSignal = envelope.IsInternalSignal;
+            IsChannelMessage = false;
+            IsChannelGuest = false;
+            ChannelSourceHeader = "";
             CollabHeader = envelope.RawHeader;
             CollabSignalSummary = envelope.Header.Length > 0 ? envelope.Header : envelope.RawHeader;
             _displaySource = envelope.Body.Length > 0 ? envelope.Body : envelope.RawHeader;
@@ -171,8 +184,26 @@ public sealed partial class UserTurnItem : AgentTimelineItem
             return;
         }
 
+        if (Octopus.Core.Bots.Channels.ChannelPromptEnvelope.TryParse(Text) is { } chEnv)
+        {
+            IsCollabMessage = false;
+            IsCollabSignal = false;
+            CollabHeader = "";
+            CollabSignalSummary = "";
+            IsChannelMessage = true;
+            IsChannelGuest = !chEnv.IsOwner;
+            _channelParsedTime ??= DateTimeOffset.Now.ToString("HH:mm");
+            ChannelSourceHeader = $"{chEnv.Platform} · {chEnv.SenderName} · {_channelParsedTime}";
+            _displaySource = StripMentionContextBlock(chEnv.Body);
+            _collapsedPreview = BuildCollapsedPreview(_displaySource);
+            return;
+        }
+
         IsCollabMessage = false;
         IsCollabSignal = false;
+        IsChannelMessage = false;
+        IsChannelGuest = false;
+        ChannelSourceHeader = "";
         CollabHeader = "";
         CollabSignalSummary = "";
         _displaySource = StripMentionContextBlock(Text);
@@ -264,6 +295,9 @@ public sealed partial class UserTurnItem : AgentTimelineItem
             OnPropertyChanged(nameof(IsRegularUserMessage));
             OnPropertyChanged(nameof(CollabHeader));
             OnPropertyChanged(nameof(CollabSignalSummary));
+            OnPropertyChanged(nameof(IsChannelMessage));
+            OnPropertyChanged(nameof(IsChannelGuest));
+            OnPropertyChanged(nameof(ChannelSourceHeader));
             OnPropertyChanged(nameof(DisplayText));
             OnPropertyChanged(nameof(VisibleText));
             OnPropertyChanged(nameof(PromptText));
@@ -5540,6 +5574,9 @@ public sealed partial class PermissionCardItem : AgentTimelineItem
 
     [ObservableProperty] public partial bool IsResolved { get; set; }
     [ObservableProperty] public partial string ResolvedSummary { get; set; } = "";
+    [ObservableProperty] public partial string? ForwardedChannelNotice { get; set; }
+    public bool HasForwardedChannelNotice => !string.IsNullOrWhiteSpace(ForwardedChannelNotice);
+    partial void OnForwardedChannelNoticeChanged(string? value) => OnPropertyChanged(nameof(HasForwardedChannelNotice));
 
     private void Select(string optionId)
     {

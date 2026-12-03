@@ -333,7 +333,7 @@ public sealed class StatusBarPluginStrip : Panel
             if (json is null || JsonNode.Parse(json) is not JsonObject result || result["tree"] is not { } tree) return;
             var workbench = AppHost.Get<PluginWorkbench>();
             _instanceId = result["instanceId"]?.GetValue<string>() ?? $"statusBar:{_item.Id}";
-            _renderer ??= new UiRenderer(workbench.SinkFor(plugin, _instanceId), plugin.Package.Directory);
+            _renderer ??= new UiRenderer(workbench.SinkFor(plugin, _instanceId), plugin.Package.Directory, () => plugin.Grants.Has("net") ? plugin.Grants.Details("net") : []);
             var instanceId = _instanceId;
             var host = new Border { Padding = new Thickness(12) };
             var scroll = new ScrollArea { Content = host, MinWidth = 260, MaxWidth = 380, MaxHeight = 460, FadeLength = 0 };

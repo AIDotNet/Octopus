@@ -942,6 +942,34 @@ public sealed class DialogService(
             await dialog.ShowAsync(windows.Window);
         });
 
+    public Task ShowChannelSetupAsync(
+        Octopus.Core.Bots.BotDefinition bot,
+        Octopus.App.Bots.IBotService bots,
+        Octopus.App.Bots.Channels.BotChannelRuntime runtime,
+        string? preselectedProviderId = null,
+        Action<string>? openUrl = null,
+        Action? openMarketplace = null) =>
+        OnUiAsync(async () =>
+        {
+            if (windows.Window is null) return;
+            using var model = new Octopus.App.Bots.Channels.ChannelSetupDialogViewModel(
+                bot, bots, runtime, preselectedProviderId, openUrl, openMarketplace);
+            var view = new Octopus.App.Bots.Channels.ChannelSetupDialogView { DataContext = model };
+            var dialog = new Dialog
+            {
+                Size = ControlSize.Large,
+                Title = AppLangResources.Get(AppLangResourceKind.BotChannelWizardTitle),
+                Description = "",
+                Content = view,
+                Actions = Dialog.BuildActions(
+                [
+                    new DialogAction(AppLangResources.Get(AppLangResourceKind.UpdateClose), true, ButtonVariant.Secondary),
+                ]),
+            };
+            model.CloseRequested += (_, _) => dialog.Close();
+            await dialog.ShowAsync(windows.Window);
+        });
+
     public Task<Octopus.App.Bots.BotAvatarChoice?> AskBotAvatarAsync(Octopus.Core.Bots.BotDefinition bot) =>
         OnUiAsync(async () =>
         {

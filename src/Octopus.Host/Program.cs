@@ -330,6 +330,7 @@ internal static class Program
             AppHost.Get<Octopus.App.Services.ITunnelService>().StopAll();
             AppHost.Get<ISettingsStore>().Flush();
             AppHost.Get<IBotStore>().Flush();
+            AppHost.Get<IBotChannelStore>().Flush();
             AppHost.Get<RemoteHostRuntime>().Dispose();
         }
         catch (InvalidOperationException)

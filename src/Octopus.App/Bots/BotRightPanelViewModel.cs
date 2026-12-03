@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Avalonia.Input.Platform;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -28,6 +29,7 @@ namespace Octopus.App.Bots;
 public enum BotRightTab
 {
     Home,
+    Channels,
     Connectors,
     Chats,
     Files
@@ -513,6 +515,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     private string? _loadedFilesRoot;
     private bool _hydrating;
     private readonly BotScheduler? _scheduler;
+    private readonly Channels.BotChannelRuntime? _channelRuntime;
+    private readonly IBotChannelStore? _channelStore;
 
     private SharedBotsViewModel? _shared;
     private SharedBotRowViewModel? _remoteRow;
@@ -628,10 +632,14 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         ISettingsStore? settings = null,
         BotScheduler? scheduler = null,
         IModelDiscovery? modelDiscovery = null,
-        IModelProviderService? providers = null)
+        IModelProviderService? providers = null,
+        Channels.BotChannelRuntime? channelRuntime = null,
+        IBotChannelStore? channelStore = null)
     {
         _bots = bots;
         _scheduler = scheduler;
+        _channelRuntime = channelRuntime;
+        _channelStore = channelStore;
         _dialogs = dialogs;
         _catalog = catalog;
         _fileOpener = fileOpener;
@@ -651,6 +659,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         _bots.Changed += OnBotsChanged;
         _activity?.Changed += OnActivityChanged;
         _providers?.Changed += OnProvidersChanged;
+        _channelRuntime?.StatusChanged += OnChannelStatusChanged;
         ArcLanguage.Changed += OnLanguageChanged;
 
         BuildStaleDayOptions();
@@ -698,6 +707,9 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
                     RefreshScheduledTasks();
                     RefreshStatusAndChats();
                     return;
+                case BotChangeKind.Channels:
+                    if (current is not null) RefreshChannels(current);
+                    return;
             }
         }
         Refresh();
@@ -737,6 +749,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         _bots.Changed -= OnBotsChanged;
         _activity?.Changed -= OnActivityChanged;
         _providers?.Changed -= OnProvidersChanged;
+        _channelRuntime?.StatusChanged -= OnChannelStatusChanged;
         ArcLanguage.Changed -= OnLanguageChanged;
         DisposeConnectors();
         CancelModelDiscovery();
@@ -757,6 +770,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     public ObservableCollection<BotWorkItemCardViewModel> WorkItems { get; } = [];
     public ObservableCollection<string> MemoryLines { get; } = [];
     public ObservableCollection<BotConnectorItemViewModel> Connectors { get; } = [];
+    public ObservableCollection<Channels.BotChannelCardViewModel> Channels { get; } = [];
+    public ObservableCollection<Channels.ChannelProviderDescriptor> OfficialChannelProviders { get; } = [];
     public ObservableCollection<BotScheduleRowViewModel> ScheduledTasks { get; } = [];
     public ObservableCollection<BotChatRowViewModel> FilteredChats { get; } = [];
     public ObservableCollection<SelectOption> StaleDayOptions { get; } = [];
@@ -767,7 +782,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     public ObservableCollection<SelectOption> WhoCanAskOptions { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(TabKey), nameof(IsHomeTab), nameof(IsHomeOverview), nameof(IsHomeSettings), nameof(IsConnectorsTab), nameof(IsChatsTab), nameof(IsFilesTab))]
+    [NotifyPropertyChangedFor(nameof(TabKey), nameof(IsHomeTab), nameof(IsHomeOverview), nameof(IsHomeSettings), nameof(IsChannelsTab), nameof(IsChannelListView), nameof(IsChannelDetailView), nameof(IsConnectorsTab), nameof(IsChatsTab), nameof(IsFilesTab))]
     public partial BotRightTab Tab { get; set; } = BotRightTab.Home;
 
     [ObservableProperty]
@@ -775,7 +790,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     public partial bool IsSettingsOpen { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasNoBot), nameof(IsHomeTab), nameof(IsHomeOverview), nameof(IsHomeSettings), nameof(IsConnectorsTab), nameof(IsChatsTab), nameof(IsFilesTab))]
+    [NotifyPropertyChangedFor(nameof(HasNoBot), nameof(IsHomeTab), nameof(IsHomeOverview), nameof(IsHomeSettings), nameof(IsChannelsTab), nameof(IsChannelListView), nameof(IsChannelDetailView), nameof(IsConnectorsTab), nameof(IsChatsTab), nameof(IsFilesTab))]
     public partial bool HasBot { get; private set; }
 
     [ObservableProperty] public partial string BotId { get; private set; } = "";
@@ -827,6 +842,12 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     [ObservableProperty] public partial string ScheduledTasksHint { get; private set; } = "";
     [ObservableProperty] public partial bool HasMemory { get; private set; }
     [ObservableProperty] public partial bool HasConnectors { get; private set; }
+    [ObservableProperty] public partial bool HasChannels { get; private set; }
+    [ObservableProperty] public partial Channels.BotChannelDetailViewModel? SelectedChannelDetail { get; private set; }
+    public bool HasNoChannels => !HasChannels;
+    public bool IsChannelListView => IsChannelsTab && SelectedChannelDetail is null;
+    public bool IsChannelDetailView => IsChannelsTab && SelectedChannelDetail is not null;
+    public bool IsWhoCanAskAnyone => string.Equals(SelectedWhoCanAsk, "anyone", StringComparison.OrdinalIgnoreCase);
     [ObservableProperty] public partial string ConnectorsEmptyDescription { get; private set; } = "";
     [ObservableProperty] public partial string ChatSearchQuery { get; set; } = "";
     [ObservableProperty] public partial bool HasNoFilteredChats { get; private set; }
@@ -844,6 +865,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     {
         get => Tab switch
         {
+            BotRightTab.Channels => "channels",
             BotRightTab.Connectors => "connectors",
             BotRightTab.Chats => "chats",
             BotRightTab.Files => "files",
@@ -851,6 +873,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         };
         set => Tab = value switch
         {
+            "channels" => BotRightTab.Channels,
             "connectors" => BotRightTab.Connectors,
             "chats" => BotRightTab.Chats,
             "files" => BotRightTab.Files,
@@ -861,6 +884,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     public bool IsHomeTab => HasBot && Tab == BotRightTab.Home;
     public bool IsHomeOverview => IsHomeTab && !IsSettingsOpen;
     public bool IsHomeSettings => IsHomeTab && IsSettingsOpen;
+    public bool IsChannelsTab => HasBot && Tab == BotRightTab.Channels;
     public bool IsConnectorsTab => HasBot && Tab == BotRightTab.Connectors;
     public bool IsChatsTab => HasBot && Tab == BotRightTab.Chats;
     public bool IsFilesTab => HasBot && Tab == BotRightTab.Files;
@@ -876,6 +900,17 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         {
             IsSettingsOpen = false;
         }
+        if (value != BotRightTab.Channels && SelectedChannelDetail is not null)
+        {
+            SelectedChannelDetail = null;
+        }
+    }
+
+    partial void OnHasChannelsChanged(bool value) => OnPropertyChanged(nameof(HasNoChannels));
+    partial void OnSelectedChannelDetailChanged(Channels.BotChannelDetailViewModel? value)
+    {
+        OnPropertyChanged(nameof(IsChannelListView));
+        OnPropertyChanged(nameof(IsChannelDetailView));
     }
 
     partial void OnChatSearchQueryChanged(string value) => RebuildChats();
@@ -976,6 +1011,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
 
     partial void OnSelectedWhoCanAskChanged(string value)
     {
+        OnPropertyChanged(nameof(IsWhoCanAskAnyone));
         if (_hydrating || string.IsNullOrWhiteSpace(value) || CurrentBot is not { } bot) return;
         if (string.Equals(bot.WhoCanAsk, value, StringComparison.OrdinalIgnoreCase)) return;
         UpdateSettings(bot, b => b.WhoCanAsk = value);
@@ -1221,6 +1257,9 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             Connectors.Clear();
             FilteredChats.Clear();
             RefreshScheduledTasks();
+            Channels.Clear();
+            SelectedChannelDetail = null;
+            HasChannels = false;
             NeedsCount = 0;
             if (_loadedFilesRoot is not null)
             {
@@ -1347,6 +1386,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         HasConnectors = Connectors.Count > 0;
 
         RefreshScheduledTasks();
+        RefreshChannels(bot);
 
         // Home files tree
         if (_loadedFilesHost != remote?.HostId || !string.Equals(_loadedFilesRoot, BotHomePath, StringComparison.Ordinal))
@@ -1534,7 +1574,9 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             BotStatusLine = $"{BotStatusText} · {BotAgentName}";
         }
 
+        var now = DateTimeOffset.UtcNow;
         NeedsCount = bot.Items.Count(i => i.Status == BotWorkItemStatus.NeedsYou)
+            + bot.Channels.Where(c => c.Enabled).Sum(c => c.Access.PendingRequests.Count(r => r.ExpiresAt > now))
             + bot.Chats.Where(c => c.Kind != BotChatKind.GroupMember)
                 .Count(c => c.Status == BotChatStatus.NeedsYou || (Activity is not null && Activity.Of(c.Id) == ItemActivity.Waiting));
 
@@ -1846,8 +1888,26 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         if (ok)
         {
             IsSettingsOpen = false;
-            if (remote is null) _bots.DeleteBot(bot.Id);
-            else await _shared!.RunPanelActionAsync(remote, (client, ct) => client.DeleteBotAsync(bot.Id, ct));
+            if (remote is null)
+            {
+                var channels = bot.Channels.ToArray();
+                _bots.DeleteBot(bot.Id);
+                foreach (var ch in channels)
+                {
+                    if (_channelRuntime is not null)
+                    {
+                        await _channelRuntime.CleanupBindingAsync(ch.Id, ch.ProviderId);
+                    }
+                    else
+                    {
+                        _channelStore?.Delete(ch.Id);
+                    }
+                }
+            }
+            else
+            {
+                await _shared!.RunPanelActionAsync(remote, (client, ct) => client.DeleteBotAsync(bot.Id, ct));
+            }
         }
     }
 
@@ -1921,6 +1981,133 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         if (!IsLocal) return;
         if (CurrentBot is not { } bot) return;
         await _dialogs.ShowConnectorCatalogAsync(bot, _bots);
+    }
+
+    private void OnChannelStatusChanged(Channels.ChannelRuntimeStatus status) => UiContext.Run(() =>
+    {
+        if (_disposed || CurrentBot is not { } bot) return;
+        if (!string.Equals(bot.Id, status.BotId, StringComparison.Ordinal)) return;
+        RefreshChannels(bot);
+    });
+
+    private void RefreshChannels(BotDefinition bot)
+    {
+        Channels.Clear();
+        OfficialChannelProviders.Clear();
+        if (_channelRuntime is not null)
+        {
+            foreach (var p in _channelRuntime.DiscoverProviders().Where(p => p.IsBuiltin))
+            {
+                OfficialChannelProviders.Add(p);
+            }
+            foreach (var binding in bot.Channels)
+            {
+                var provider = _channelRuntime.FindProvider(binding.ProviderId);
+                var status = _channelRuntime.GetStatus(binding.Id);
+                var caps = _channelRuntime.ResolveCapabilities(binding.Id);
+                Channels.Add(new Channels.BotChannelCardViewModel(
+                    bot,
+                    binding,
+                    status,
+                    provider,
+                    caps,
+                    setEnabled: (id, enabled) =>
+                    {
+                        _bots.MutateChannels(bot.Id, list =>
+                        {
+                            var b = list.FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.Ordinal));
+                            if (b is null || b.Enabled == enabled) return false;
+                            b.Enabled = enabled;
+                            return true;
+                        });
+                    },
+                    openDetail: id => OpenChannelDetail(bot.Id, id),
+                    reconnect: id => _ = _channelRuntime.RestartChannelAsync(id)));
+            }
+        }
+        HasChannels = Channels.Count > 0;
+        if (SelectedChannelDetail is { } detail)
+        {
+            if (bot.Channels.Any(c => string.Equals(c.Id, detail.BindingId, StringComparison.Ordinal)))
+            {
+                detail.Refresh();
+            }
+            else
+            {
+                SelectedChannelDetail = null;
+            }
+        }
+    }
+
+    private void OpenChannelDetail(string botId, string bindingId)
+    {
+        if (_channelRuntime is null || _channelStore is null) return;
+        SelectedChannelDetail = new Channels.BotChannelDetailViewModel(
+            botId,
+            bindingId,
+            _bots,
+            _channelStore,
+            _channelRuntime,
+            goBack: () => SelectedChannelDetail = null,
+            copyToClipboard: text =>
+            {
+                try
+                {
+                    if (Composition.AppHost.Get<IWindowAccessor>().Window?.Clipboard is { } cb)
+                    {
+                        _ = cb.SetTextAsync(text);
+                    }
+                }
+                catch { }
+            },
+            removeChannel: id => RemoveChannelAsync(botId, id));
+    }
+
+    private async Task RemoveChannelAsync(string botId, string bindingId)
+    {
+        var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
+        var binding = bot?.Channels.FirstOrDefault(c => string.Equals(c.Id, bindingId, StringComparison.Ordinal));
+        var label = binding?.DisplayName ?? bindingId;
+        var confirmed = await _dialogs.ConfirmAsync(
+            $"{AppLangResources.Get(AppLangResourceKind.BotChannelRemove)}: {label}",
+            label,
+            AppLangResources.Get(AppLangResourceKind.BotChannelRemove),
+            isDanger: true);
+        if (!confirmed) return;
+
+        _bots.MutateChannels(botId, list => list.RemoveAll(c => string.Equals(c.Id, bindingId, StringComparison.Ordinal)) > 0);
+        if (_channelRuntime is not null)
+        {
+            await _channelRuntime.CleanupBindingAsync(bindingId, binding?.ProviderId);
+        }
+        else
+        {
+            _channelStore?.Delete(bindingId);
+        }
+        SelectedChannelDetail = null;
+    }
+
+    [RelayCommand]
+    private async Task OpenChannelWizardAsync(string? providerId = null)
+    {
+        if (!IsLocal || CurrentBot is not { } bot || _channelRuntime is null) return;
+        await _dialogs.ShowChannelSetupAsync(
+            bot,
+            _bots,
+            _channelRuntime,
+            providerId,
+            openUrl: url => _fileOpener.OpenUrl(url),
+            openMarketplace: () => OpenChannelsMarketplace());
+    }
+
+    [RelayCommand]
+    private void OpenChannelsMarketplace()
+    {
+        try
+        {
+            Composition.AppHost.Get<Shell.ISettingsNavigator>().OpenSettings("plugins");
+        }
+        catch { }
     }
 
     [RelayCommand]

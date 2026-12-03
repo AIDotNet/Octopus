@@ -73,7 +73,9 @@ public sealed partial class QueuedPrompt : ObservableObject
         bool isTransferredSteering = false,
         string? collabCallerLabel = null,
         string? collabCallerDevice = null,
-        string? contextPreamble = null)
+        string? contextPreamble = null,
+        string? permissionOverride = null,
+        string? operationId = null)
     {
         Text = text;
         Attachments = attachments;
@@ -85,6 +87,8 @@ public sealed partial class QueuedPrompt : ObservableObject
         CollabCallerDevice = collabCallerDevice;
         ContextPreamble = contextPreamble;
         IsTransferredSteering = isTransferredSteering;
+        PermissionOverride = permissionOverride;
+        OperationId = operationId;
         _onSendNow = onSendNow;
         _onEdit = onEdit;
         _onMoveUp = onMoveUp;
@@ -105,6 +109,10 @@ public sealed partial class QueuedPrompt : ObservableObject
     public string? CollabCallerDevice { get; }
     /// <summary>Hidden prior-conversation context prepended when sending an edited turn on a fresh backend session (#215).</summary>
     public string? ContextPreamble { get; }
+    /// <summary>Optional turn-level permission mode override (restored automatically after this turn finishes).</summary>
+    public string? PermissionOverride { get; }
+    /// <summary>Independent non-collab operation id (e.g. channel turn opId) so channel turns never pollute Collab state.</summary>
+    public string? OperationId { get; }
     public bool HasCollabIdentity =>
         !string.IsNullOrWhiteSpace(CollabThreadId)
         || !string.IsNullOrWhiteSpace(CollabTaskId)
@@ -460,6 +468,117 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private readonly PluginMcpServer? _pluginMcp;
     private readonly PluginAgentBridge? _pluginAgents;
     private readonly Octopus.Storage.ISessionStatsStore? _sessionStats;
+    private readonly Octopus.App.Bots.Channels.BotChannelRuntime? _channelRuntime;
+    private string? _channelBotId;
+    private string? _channelBindingId;
+    private bool _syncingChannelSetting;
+    private string? _failedOutboundBindingId;
+    private string? _failedOutboundOpId;
+    private string? _failedOutboundPlatformName;
+    private readonly EventHandler<BotChangedEventArgs>? _onBotsChannelChanged;
+
+    [ObservableProperty] public partial bool IsChannelSession { get; private set; }
+    [ObservableProperty] public partial string ChannelBannerText { get; private set; } = "";
+    [ObservableProperty] public partial bool SyncDesktopReplies { get; set; }
+    [ObservableProperty] public partial string? ChannelReceiptText { get; private set; }
+    [ObservableProperty] public partial bool HasChannelReceipt { get; private set; }
+    [ObservableProperty] public partial bool IsChannelReceiptFailed { get; private set; }
+
+    partial void OnSyncDesktopRepliesChanged(bool value)
+    {
+        if (_syncingChannelSetting || _bots is null || string.IsNullOrWhiteSpace(_channelBotId) || string.IsNullOrWhiteSpace(_channelBindingId))
+        {
+            return;
+        }
+        var bindingId = _channelBindingId;
+        _bots.MutateChannels(_channelBotId, list =>
+        {
+            var binding = list.FirstOrDefault(c => string.Equals(c.Id, bindingId, StringComparison.Ordinal));
+            if (binding is null) return false;
+            binding.Delivery.SyncDesktopReplies = value;
+            return true;
+        });
+    }
+
+    [RelayCommand]
+    private async Task RetryChannelDeliveryAsync()
+    {
+        if (_channelRuntime is null || string.IsNullOrWhiteSpace(_failedOutboundBindingId) || string.IsNullOrWhiteSpace(_failedOutboundOpId))
+        {
+            return;
+        }
+        var ok = await _channelRuntime.RetryFailedOutboundAsync(_failedOutboundBindingId, _failedOutboundOpId);
+        if (ok)
+        {
+            IsChannelReceiptFailed = false;
+            ChannelReceiptText = AppLangResources.Format(AppLangResourceKind.BotChannelReceiptSubmitted, _failedOutboundPlatformName ?? "Channel");
+        }
+    }
+
+    private void RefreshChannelSessionState()
+    {
+        if (_bots is null) return;
+        foreach (var bot in _bots.Bots)
+        {
+            var chat = bot.Chats.FirstOrDefault(c => string.Equals(c.Id, _item.Id, StringComparison.Ordinal));
+            if (chat is null) continue;
+            if (chat.Kind != Octopus.Core.Bots.BotChatKind.Channel || string.IsNullOrWhiteSpace(chat.ChannelBindingId))
+            {
+                IsChannelSession = false;
+                return;
+            }
+            var binding = bot.Channels.FirstOrDefault(c => string.Equals(c.Id, chat.ChannelBindingId, StringComparison.Ordinal));
+            _channelBotId = bot.Id;
+            _channelBindingId = chat.ChannelBindingId;
+            var channelLabel = binding?.DisplayName;
+            if (string.IsNullOrWhiteSpace(channelLabel)) channelLabel = binding?.ProviderId ?? "Channel";
+            ChannelBannerText = AppLangResources.Format(AppLangResourceKind.BotChannelChatBanner, channelLabel);
+            _syncingChannelSetting = true;
+            try
+            {
+                SyncDesktopReplies = binding?.Delivery.SyncDesktopReplies ?? false;
+            }
+            finally
+            {
+                _syncingChannelSetting = false;
+            }
+            IsChannelSession = true;
+            return;
+        }
+    }
+
+    private void OnChannelReceiptUpdated(Octopus.App.Bots.Channels.ChannelOutboundReceipt receipt)
+    {
+        if (!string.Equals(receipt.ChatId, _item.Id, StringComparison.Ordinal)) return;
+        SetUi(() =>
+        {
+            HasChannelReceipt = true;
+            if (receipt.Failed)
+            {
+                IsChannelReceiptFailed = true;
+                _failedOutboundBindingId = receipt.BindingId;
+                _failedOutboundOpId = receipt.OperationId;
+                _failedOutboundPlatformName = receipt.PlatformName;
+                ChannelReceiptText = AppLangResources.Format(AppLangResourceKind.BotChannelReceiptFailedRetry, receipt.PlatformName);
+            }
+            else if (receipt.Delivered)
+            {
+                IsChannelReceiptFailed = false;
+                _failedOutboundBindingId = null;
+                _failedOutboundOpId = null;
+                _failedOutboundPlatformName = null;
+                ChannelReceiptText = AppLangResources.Format(AppLangResourceKind.BotChannelReceiptDelivered, receipt.PlatformName);
+            }
+            else
+            {
+                IsChannelReceiptFailed = false;
+                _failedOutboundBindingId = null;
+                _failedOutboundOpId = null;
+                _failedOutboundPlatformName = null;
+                ChannelReceiptText = AppLangResources.Format(AppLangResourceKind.BotChannelReceiptSubmitted, receipt.PlatformName);
+            }
+        });
+    }
 
     public AgentGuiTabViewModel(
         Project project,
@@ -490,7 +609,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         ISessionTelemetryService? telemetry = null,
         PluginMcpServer? pluginMcp = null,
         PluginAgentBridge? pluginAgents = null,
-        Octopus.Storage.ISessionStatsStore? sessionStats = null)
+        Octopus.Storage.ISessionStatsStore? sessionStats = null,
+        Octopus.App.Bots.Channels.BotChannelRuntime? channelRuntime = null)
     {
         _project = project;
         _item = item;
@@ -514,6 +634,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _pluginMcp = pluginMcp;
         _pluginAgents = pluginAgents;
         _sessionStats = sessionStats;
+        _channelRuntime = channelRuntime;
         _workspaceCommands = workspaceCommands;
         _subagents = subagents;
         _modelDiscovery = modelDiscovery;
@@ -579,6 +700,27 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         try { _budgetGuard = Octopus.App.Composition.AppHost.Services.GetService(typeof(Octopus.Core.Usage.IUsageBudgetGuard)) as Octopus.Core.Usage.IUsageBudgetGuard; } catch { }
         _budgetGuard?.Tripped += OnBudgetTripped;
         _projects.Changed += OnProjectsChanged;
+        if (_channelRuntime is not null)
+        {
+            _channelRuntime.TurnBridge.ReceiptUpdated += OnChannelReceiptUpdated;
+            var latestReceipt = _channelRuntime.TurnBridge.GetReceiptsForChat(_item.Id).FirstOrDefault();
+            if (latestReceipt is not null)
+            {
+                OnChannelReceiptUpdated(latestReceipt);
+            }
+        }
+        if (_bots is not null)
+        {
+            RefreshChannelSessionState();
+            _onBotsChannelChanged = (_, e) =>
+            {
+                if (e.Kind is BotChangeKind.Channels or BotChangeKind.Bots)
+                {
+                    SetUi(RefreshChannelSessionState);
+                }
+            };
+            _bots.Changed += _onBotsChannelChanged;
+        }
     }
 
     private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
@@ -778,6 +920,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public event Action<string, string?>? TurnStarted;
     /// <summary>Raised as assistant text deltas flush during a turn: (itemId, operationId, currentMarkdown).</summary>
     public event Action<string, string?, string>? TurnStreaming;
+    /// <summary>Raised when a tool/activity starts or updates during a turn: (itemId, operationId, kind, title). Never carries tool output.</summary>
+    public event Action<string, string?, string, string>? TurnActivity;
     /// <summary>Raised when a prompt turn settles: (itemId, operationId, finalMarkdown, cancelled, error).</summary>
     public event Action<string, string?, string?, bool, string?>? TurnFinished;
     /// <summary>Raised when a permission/plan approval request awaits user action.</summary>
@@ -798,6 +942,64 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     public Task<bool> DeliverCollabPromptAsync(string promptText, string? threadId = null, string? taskId = null, CancellationToken cancellationToken = default) =>
         DeliverCollabPromptAsync(new CollabDeliveryRequest(promptText, threadId, taskId), cancellationToken);
+
+    /// <summary>
+    /// Unified prompt entry combining auto-start (when disconnected/unstarted), attachment loading,
+    /// operation-id correlation, and turn-level permission mode override (restored after the turn settles).
+    /// </summary>
+    public async Task<bool> DeliverPromptAsync(
+        string text,
+        IEnumerable<string>? attachments = null,
+        string? opId = null,
+        string? permissionOverride = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (_disposed) return false;
+        var attached = attachments is not null
+            ? await ReadAttachmentsAsync(attachments).ConfigureAwait(false)
+            : [];
+        var trimmed = (text ?? "").Trim();
+        if (trimmed.Length == 0 && attached.Count == 0) return false;
+
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        SetUi(() =>
+        {
+            if (_disposed)
+            {
+                tcs.TrySetResult(false);
+                return;
+            }
+            if (!HasStarted)
+            {
+                EnqueuePrompt(trimmed, attached, permissionOverride: permissionOverride, operationId: opId);
+                EnsureStarted();
+                tcs.TrySetResult(true);
+                return;
+            }
+            if (State == AgentGuiState.Connecting)
+            {
+                EnqueuePrompt(trimmed, attached, permissionOverride: permissionOverride, operationId: opId);
+                tcs.TrySetResult(true);
+                return;
+            }
+            if (_session is null || State is AgentGuiState.Disconnected or AgentGuiState.Error)
+            {
+                EnqueuePrompt(trimmed, attached, permissionOverride: permissionOverride, operationId: opId);
+                _ = ConnectAsync();
+                tcs.TrySetResult(true);
+                return;
+            }
+            if (_isTurnActive || IsTurnActive)
+            {
+                EnqueuePrompt(trimmed, attached, permissionOverride: permissionOverride, operationId: opId);
+                tcs.TrySetResult(true);
+                return;
+            }
+            _ = StartPumpAsync(CreateQueuedPrompt(trimmed, attached, permissionOverride: permissionOverride, operationId: opId));
+            tcs.TrySetResult(true);
+        });
+        return await tcs.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
 
     public async Task<bool> DeliverCollabPromptAsync(CollabDeliveryRequest request, CancellationToken cancellationToken = default)
     {
@@ -2508,7 +2710,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         bool isTransferredSteering = false,
         string? collabCallerLabel = null,
         string? collabCallerDevice = null,
-        string? contextPreamble = null) =>
+        string? contextPreamble = null,
+        string? permissionOverride = null,
+        string? operationId = null) =>
         new(
             text,
             attachments,
@@ -2524,7 +2728,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             isTransferredSteering: isTransferredSteering,
             collabCallerLabel: collabCallerLabel,
             collabCallerDevice: collabCallerDevice,
-            contextPreamble: contextPreamble);
+            contextPreamble: contextPreamble,
+            permissionOverride: permissionOverride,
+            operationId: operationId);
 
     private void EnqueuePrompt(
         string text,
@@ -2534,10 +2740,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         string? collabDeliveryId = null,
         bool collabExpectReply = false,
         string? collabCallerLabel = null,
-        string? collabCallerDevice = null)
+        string? collabCallerDevice = null,
+        string? permissionOverride = null,
+        string? operationId = null)
     {
         QueuedPrompts.Add(CreateQueuedPrompt(text, attachments, collabThreadId, collabTaskId, collabDeliveryId,
-            collabExpectReply, collabCallerLabel: collabCallerLabel, collabCallerDevice: collabCallerDevice));
+            collabExpectReply, collabCallerLabel: collabCallerLabel, collabCallerDevice: collabCallerDevice,
+            permissionOverride: permissionOverride, operationId: operationId));
         RefreshQueueState();
     }
 
@@ -2979,7 +3188,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
 
             _manualStopRequested = false;
-            await ExecutePromptAsync(activeSession, next.Text, next.Attachments, effectiveTurn, effectiveExpectReply, next.ContextPreamble);
+            await ExecutePromptAsync(activeSession, next.Text, next.Attachments, effectiveTurn, effectiveExpectReply, next.ContextPreamble, next.PermissionOverride, next.OperationId);
             next = null;
 
             // 1. An urgent "Send Now" prompt always dispatches immediately after the cancelled turn settles.
@@ -3098,15 +3307,35 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         IReadOnlyList<AcpPromptAttachment> attached,
         CollabTurnRef? collabTurn = null,
         bool collabExpectReply = false,
-        string? contextPreamble = null)
+        string? contextPreamble = null,
+        string? permissionOverride = null,
+        string? operationIdOverride = null)
     {
+        string? previousPermissionId = null;
+        var hasPermissionOverride = !string.IsNullOrWhiteSpace(permissionOverride);
+        if (hasPermissionOverride)
+        {
+            var mappedPerm = Octopus.Core.Bots.BotGroupPermissionModes.ToAgentPermissionMode(permissionOverride) ?? permissionOverride!.Trim();
+            previousPermissionId = Composer.SelectedPermissionId;
+            if (!string.Equals(previousPermissionId, mappedPerm, StringComparison.Ordinal))
+            {
+                // Await ApplyPermissionAsync (SetModeAsync) BEFORE sending the prompt so a guest/channel turn
+                // never races against a previous elevated permission mode.
+                SetUi(() => Composer.SelectedPermissionId = mappedPerm);
+                await ApplyPermissionAsync(mappedPerm);
+            }
+            else
+            {
+                hasPermissionOverride = false;
+            }
+        }
         if (collabTurn is { HasIdentity: true }
             && string.IsNullOrWhiteSpace(collabTurn.CallerLabel)
             && CollabEnvelope.TryExtractCorrelation(text)?.FromLabel is { Length: > 0 } fromLabel)
         {
             collabTurn = collabTurn with { CallerLabel = fromLabel };
         }
-        var operationId = collabTurn?.TaskId;
+        var operationId = !string.IsNullOrWhiteSpace(operationIdOverride) ? operationIdOverride : collabTurn?.TaskId;
         var turnStartedAt = DateTimeOffset.UtcNow;
         var turnSettled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var myEpoch = Interlocked.Increment(ref _turnEpochSeq);
@@ -3421,6 +3650,15 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         finally
         {
+            if (hasPermissionOverride)
+            {
+                var restorePerm = previousPermissionId;
+                SetUi(() => Composer.SelectedPermissionId = restorePerm);
+                if (!string.IsNullOrWhiteSpace(restorePerm))
+                {
+                    await ApplyPermissionAsync(restorePerm).ConfigureAwait(false);
+                }
+            }
             if (!keepOwnership && collabTurn is { DeliveryId: { Length: > 0 } delId })
             {
                 ReleaseOwnedCollabDelivery(delId);
@@ -5531,7 +5769,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
             case AcpToolCallEvent tc:
                 HandleToolCallUpdate(tc.Update, tc.SessionId);
-                _pluginAgents?.NotifyToolCalled(_item.Id, AgentId, tc.Update.Title ?? tc.Update.Kind ?? "tool", tc.Update.Kind, tc.Update.Status);
+                var activityTitle = tc.Update.Title ?? tc.Update.Kind ?? "tool";
+                var activityKind = tc.Update.Kind ?? "tool";
+                TurnActivity?.Invoke(_item.Id, _activeOperationId, activityKind, activityTitle);
+                _pluginAgents?.NotifyToolCalled(_item.Id, AgentId, activityTitle, tc.Update.Kind, tc.Update.Status);
                 return true;
 
             case AcpPlanEvent plan:
@@ -7527,6 +7768,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 request.Options,
                 opt => SetUi(() => ResolvePermission(opt))));
 
+            if (_channelRuntime?.ApprovalBridge.GetForwardedPlatformName(approvalId) is { } forwardedPlatform)
+            {
+                card.ForwardedChannelNotice = AppLangResources.Format(AppLangResourceKind.BotChannelApprovalForwarded, forwardedPlatform);
+            }
+
             // Bubble spawned child permission requests up to the parent session so the user can approve in-place.
             // A reused standalone session has no structural parent; an open batch owner is its approval parent instead.
             var approvalParentItemId = _item.ParentItemId;
@@ -8663,6 +8909,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         FinalizeSessionStats();
         _projects.Changed -= OnProjectsChanged;
         _budgetGuard?.Tripped -= OnBudgetTripped;
+        _channelRuntime?.TurnBridge.ReceiptUpdated -= OnChannelReceiptUpdated;
+        if (_bots is not null && _onBotsChannelChanged is not null)
+        {
+            _bots.Changed -= _onBotsChannelChanged;
+        }
         if (_telemetry is not null)
         {
             _telemetry.Changed -= OnSessionTelemetryChanged;

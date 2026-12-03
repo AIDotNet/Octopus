@@ -101,6 +101,12 @@ internal static class PluginsAppModule
         services.AddSingleton<IPluginApiModule, AgentsListModule>();
         services.AddSingleton<IPluginApiModule, ProcessModule>();
         services.AddSingleton<IPluginApiModule, NetModule>();
+        services.AddSingleton<ChannelsModule>();
+        services.AddSingleton<IPluginApiModule>(p => p.GetRequiredService<ChannelsModule>());
+        services.AddSingleton<MediaModule>();
+        services.AddSingleton<IPluginApiModule>(p => p.GetRequiredService<MediaModule>());
+        services.AddSingleton<IPluginApiModule, SocketModule>();
+        services.AddSingleton<IPluginApiModule, CryptoModule>();
         services.AddSingleton<FsModule>();
         services.AddSingleton<IPluginApiModule>(p => p.GetRequiredService<FsModule>());
         services.AddSingleton<IPluginApiModule, AgentSignalsModule>();
@@ -441,6 +447,9 @@ internal static class PermissionText
             "notifications" => PluginText.Get("显示通知", "Show notifications"),
             "theme" => PluginText.Get("更改配色", "Change the colors"),
             "secrets" => PluginText.Get("保存自己的密钥", "Keep its own secrets"),
+            "channels" => PluginText.Get("可以以你的 Bot 身份收发消息", "Can send and receive messages as your Bot"),
+            "net.sockets" => PluginText.Get($"建立长连接：{List(details)}", $"WebSocket connections: {List(details)}"),
+            "net.budget" => PluginText.Get($"网络请求配额：{List(details)} 次/分钟", $"Network request budget: {List(details)} req/min"),
             "clipboard.read" => PluginText.Get("读取剪贴板", "Read the clipboard"),
             "clipboard.write" => PluginText.Get("写入剪贴板", "Write to the clipboard"),
             "terminal.read" => PluginText.Get("读取终端内容", "Read terminal output"),

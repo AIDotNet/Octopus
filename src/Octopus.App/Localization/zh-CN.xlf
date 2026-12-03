@@ -2176,5 +2176,74 @@
     <unit id="BotWorkItemDialogCreate"><segment><source>Create</source><target state="translated">创建</target></segment></unit>
     <unit id="BotWorkItemDeleteConfirmTitle"><segment><source>Delete work item #{0}?</source><target state="translated">删除待办 #{0}？</target></segment></unit>
     <unit id="BotWorkItemDeleteConfirmBody"><segment><source>"{0}" will be permanently removed from this Bot.</source><target state="translated">「{0}」将从此 Bot 中永久删除。</target></segment></unit>
+    <unit id="BotRightTabChannels"><segment><source>Channels</source><target state="translated">频道</target></segment></unit>
+    <unit id="BotChannelsEmptyTitle"><segment><source>Connect messaging channels</source><target state="translated">接入消息频道</target></segment></unit>
+    <unit id="BotChannelsEmptyDescription"><segment><source>Reach this Bot from Telegram, Feishu, and other messaging apps.</source><target state="translated">在 Telegram、飞书等聊天应用里直接和这个 Bot 对话。</target></segment></unit>
+    <unit id="BotChannelsAddButton"><segment><source>Add channel</source><target state="translated">添加频道</target></segment></unit>
+    <unit id="BotChannelsBrowseMarketplace"><segment><source>More channels in Marketplace</source><target state="translated">前往插件市场查看更多频道</target></segment></unit>
+    <unit id="BotChannelsWhoAnyoneReadOnlyHint"><segment><source>When set to Anyone, turns initiated from channels are forced to read-only mode.</source><target state="translated">选「所有人」时，由频道发起的回合会强制以只读模式运行。</target></segment></unit>
+    <unit id="BotChannelStateOnline"><segment><source>Online</source><target state="translated">在线</target></segment></unit>
+    <unit id="BotChannelStateConnecting"><segment><source>Connecting</source><target state="translated">连接中</target></segment></unit>
+    <unit id="BotChannelStateNeedsLogin"><segment><source>Needs sign-in</source><target state="translated">需要重新登录</target></segment></unit>
+    <unit id="BotChannelStateConflict"><segment><source>Conflict</source><target state="translated">冲突</target></segment></unit>
+    <unit id="BotChannelStateError"><segment><source>Error</source><target state="translated">出错</target></segment></unit>
+    <unit id="BotChannelStatePaused"><segment><source>Paused</source><target state="translated">已暂停</target></segment></unit>
+    <unit id="BotChannelStateDeviceOffline"><segment><source>Device offline</source><target state="translated">设备离线</target></segment></unit>
+    <unit id="BotChannelCardMeta"><segment><source>Running on {0} · {1} today · {2} chats</source><target state="translated">运行于 {0} · 今天 {1} 条 · {2} 个对话</target></segment></unit>
+    <unit id="BotChannelPendingPairingBanner"><segment><source>{0} pairing request(s) awaiting approval</source><target state="translated">有 {0} 条配对请求等待批准</target></segment></unit>
+    <unit id="BotChannelNeedsReloginBanner"><segment><source>Sign-in expired or connection conflicted. Reconnect to resume.</source><target state="translated">登录已失效或连接冲突，请重新登录以恢复。</target></segment></unit>
+    <unit id="BotChannelDetailBack"><segment><source>Channels</source><target state="translated">返回频道</target></segment></unit>
+    <unit id="BotChannelDetailRunningOn"><segment><source>Running device</source><target state="translated">运行设备</target></segment></unit>
+    <unit id="BotChannelDetailAccessSection"><segment><source>Access &amp; pairing</source><target state="translated">访问与配对</target></segment></unit>
+    <unit id="BotChannelDetailOwners"><segment><source>Owners</source><target state="translated">主人</target></segment></unit>
+    <unit id="BotChannelDetailAllowed"><segment><source>Approved users</source><target state="translated">白名单</target></segment></unit>
+    <unit id="BotChannelDetailPendingRequests"><segment><source>Pending pairing requests</source><target state="translated">待处理请求</target></segment></unit>
+    <unit id="BotChannelDetailGroupPolicy"><segment><source>Group policy</source><target state="translated">群策略</target></segment></unit>
+    <unit id="BotChannelDetailGroupPolicyMention"><segment><source>Only when @mentioned</source><target state="translated">仅被 @ 时回复</target></segment></unit>
+    <unit id="BotChannelDetailGroupPolicyAll"><segment><source>Reply to all messages</source><target state="translated">回复全部消息</target></segment></unit>
+    <unit id="BotChannelDetailGroupPolicyOff"><segment><source>Disabled in groups</source><target state="translated">群聊不响应</target></segment></unit>
+    <unit id="BotChannelDetailConversationsSection"><segment><source>Conversations</source><target state="translated">会话</target></segment></unit>
+    <unit id="BotChannelDetailDeliverySection"><segment><source>Reply &amp; streaming</source><target state="translated">回复方式</target></segment></unit>
+    <unit id="BotChannelDetailStreamMode"><segment><source>DM streaming</source><target state="translated">私聊流式</target></segment></unit>
+    <unit id="BotChannelDetailGroupStreamMode"><segment><source>Group streaming</source><target state="translated">群聊流式</target></segment></unit>
+    <unit id="BotChannelDetailProgressMode"><segment><source>Progress updates</source><target state="translated">进度提示</target></segment></unit>
+    <unit id="BotChannelDetailLongReplyAsFile"><segment><source>Send long replies as .md file</source><target state="translated">超长回复以 .md 文件发送</target></segment></unit>
+    <unit id="BotChannelDetailSyncDesktopReplies"><segment><source>Sync desktop replies to channel</source><target state="translated">同步桌面端回复到频道</target></segment></unit>
+    <unit id="BotChannelDetailPermissionsSection"><segment><source>Permissions &amp; quota</source><target state="translated">权限与额度</target></segment></unit>
+    <unit id="BotChannelDetailDailyLimit"><segment><source>Daily turn limit</source><target state="translated">每日回合上限</target></segment></unit>
+    <unit id="BotChannelDetailCapabilitiesSection"><segment><source>Platform capabilities</source><target state="translated">平台能力</target></segment></unit>
+    <unit id="BotChannelDetailActivityLogSection"><segment><source>Activity log</source><target state="translated">活动日志</target></segment></unit>
+    <unit id="BotChannelDetailErrorsOnly"><segment><source>Errors only</source><target state="translated">仅看错误</target></segment></unit>
+    <unit id="BotChannelDetailCopyDiagnostics"><segment><source>Copy diagnostics</source><target state="translated">复制诊断信息</target></segment></unit>
+    <unit id="BotChannelDetailProvidedBy"><segment><source>Provided by plugin {0}</source><target state="translated">由插件 {0} 提供</target></segment></unit>
+    <unit id="BotChannelDetailLowActivityHint"><segment><source>Unusually low activity — another device or client may be receiving events for this app.</source><target state="translated">活动数异常偏低，可能有别处在接收同一应用的事件。</target></segment></unit>
+    <unit id="BotChannelApprove"><segment><source>Approve</source><target state="translated">批准</target></segment></unit>
+    <unit id="BotChannelReject"><segment><source>Reject</source><target state="translated">拒绝</target></segment></unit>
+    <unit id="BotChannelReconnect"><segment><source>Reconnect</source><target state="translated">重新连接</target></segment></unit>
+    <unit id="BotChannelRemove"><segment><source>Remove channel</source><target state="translated">移除频道</target></segment></unit>
+    <unit id="BotChannelWizardTitle"><segment><source>Connect messaging channel</source><target state="translated">接入消息频道</target></segment></unit>
+    <unit id="BotChannelWizardStepPlatform"><segment><source>1. Choose platform</source><target state="translated">1. 选择平台</target></segment></unit>
+    <unit id="BotChannelWizardStepConnect"><segment><source>2. Connect</source><target state="translated">2. 连接账号</target></segment></unit>
+    <unit id="BotChannelWizardStepDelivery"><segment><source>3. Access &amp; replies</source><target state="translated">3. 谁能用与回复方式</target></segment></unit>
+    <unit id="BotChannelWizardStepPairing"><segment><source>4. Pair your account</source><target state="translated">4. 完成配对</target></segment></unit>
+    <unit id="BotChannelWizardVerify"><segment><source>Verify connection</source><target state="translated">验证连接</target></segment></unit>
+    <unit id="BotChannelWizardVerifying"><segment><source>Verifying...</source><target state="translated">验证中...</target></segment></unit>
+    <unit id="BotChannelWizardNext"><segment><source>Next</source><target state="translated">下一步</target></segment></unit>
+    <unit id="BotChannelWizardBack"><segment><source>Back</source><target state="translated">上一步</target></segment></unit>
+    <unit id="BotChannelWizardFinish"><segment><source>Connect channel</source><target state="translated">完成接入</target></segment></unit>
+    <unit id="BotChannelWizardQrWaiting"><segment><source>Waiting for scan...</source><target state="translated">等待扫码...</target></segment></unit>
+    <unit id="BotChannelWizardQrScanned"><segment><source>Scanned — confirm on your phone</source><target state="translated">已扫码，请在手机上确认</target></segment></unit>
+    <unit id="BotChannelWizardQrConnected"><segment><source>Connected!</source><target state="translated">已连接</target></segment></unit>
+    <unit id="BotChannelWizardRecommended"><segment><source>Recommended</source><target state="translated">推荐</target></segment></unit>
+    <unit id="BotChannelWizardPairingCodeHint"><segment><source>Send this pairing code to your Bot (valid for 1 hour) or scan the QR code:</source><target state="translated">在聊天中向 Bot 发送配对码（1 小时有效），或直接扫码：</target></segment></unit>
+    <unit id="BotChannelWizardPairingSuccess"><segment><source>Paired successfully! You can now chat with your Bot.</source><target state="translated">配对成功！现在可以直接和 Bot 对话了。</target></segment></unit>
+    <unit id="BotChannelGuestBadge"><segment><source>Guest</source><target state="translated">访客</target></segment></unit>
+    <unit id="BotChannelChatBanner"><segment><source>This chat is linked to {0}. Messages you type here won't be sent to the channel.</source><target state="translated">这个会话连着 {0}。你在这里说的话不会发到群里。</target></segment></unit>
+    <unit id="BotChannelChatSyncToggle"><segment><source>Sync replies</source><target state="translated">同步到频道</target></segment></unit>
+    <unit id="BotChannelReceiptDelivered"><segment><source>Delivered to {0}</source><target state="translated">已送达 {0}</target></segment></unit>
+    <unit id="BotChannelReceiptSubmitted"><segment><source>Submitted to {0}</source><target state="translated">已提交至 {0}</target></segment></unit>
+    <unit id="BotChannelReceiptFailedRetry"><segment><source>Failed to send to {0} · Retry</source><target state="translated">发送到 {0} 失败 · 重试</target></segment></unit>
+    <unit id="BotChannelApprovalForwarded"><segment><source>Also sent to {0}</source><target state="translated">也已发到 {0}</target></segment></unit>
+    <unit id="BotChannelErrorBanner"><segment><source>One or more Bot channels need attention.</source><target state="translated">有 Bot 频道出现异常，请及时处理。</target></segment></unit>
   </file>
 </xliff>

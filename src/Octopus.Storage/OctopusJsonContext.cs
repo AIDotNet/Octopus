@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
+using Octopus.Core.Bots.Channels;
 using Octopus.Core.Plugins;
 using Octopus.Core.Projects;
 using Octopus.Core.Sandboxes;
@@ -28,6 +29,9 @@ namespace Octopus.Storage;
 [JsonSerializable(typeof(BotsDocument))]
 [JsonSerializable(typeof(BotGroupsDocument))]
 [JsonSerializable(typeof(BotGroupRoomDocument))]
+[JsonSerializable(typeof(BotChannelStateDocument))]
+[JsonSerializable(typeof(BotChannelBinding))]
+[JsonSerializable(typeof(ChannelCapabilities))]
 [JsonSerializable(typeof(BotHomeManifest))]
 [JsonSerializable(typeof(BotSharePayload))]
 [JsonSerializable(typeof(BotMcpFileDocument))]

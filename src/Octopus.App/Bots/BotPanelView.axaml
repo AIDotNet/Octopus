@@ -171,8 +171,9 @@
                                     Margin="0,0,-1,-1" Background="{arc:ArcDesignTokenResource SurfaceMuted}" Padding="1"
                                     arc:Tooltip.Tip="{Binding HostStatus}" AutomationProperties.Name="{Binding HostStatus}">
                                     <Panel>
-                                        <Ellipse Fill="{arc:ArcDesignTokenResource Success}" IsVisible="{Binding HostOnline}" />
-                                        <Ellipse Fill="{arc:ArcDesignTokenResource TextMuted}" IsVisible="{Binding !HostOnline}" />
+                                        <Ellipse Fill="{arc:ArcDesignTokenResource Danger}" IsVisible="{Binding HasChannelError}" />
+                                        <Ellipse Fill="{arc:ArcDesignTokenResource Success}" IsVisible="{Binding ShowHostOnlineDot}" />
+                                        <Ellipse Fill="{arc:ArcDesignTokenResource TextMuted}" IsVisible="{Binding ShowHostOfflineDot}" />
                                     </Panel>
                                 </Border>
                             </Grid>
@@ -425,6 +426,16 @@
         <!-- Scheme A: Groups + Bot Tree list -->
         <arc:ScrollArea Grid.Row="3" IsVisible="{Binding HasAnyContent}" OverlayScrollbarMode="Auto" FadeLength="0">
             <StackPanel Name="SidebarContent" Margin="6,2,6,12" Spacing="4">
+                <!-- Channel error alert banner -->
+                <Border IsVisible="{Binding HasAnyChannelError}" Margin="4,0,4,4" Padding="8,6" CornerRadius="7"
+                        Background="{arc:ArcDesignTokenResource DangerSubtle}"
+                        BorderBrush="{arc:ArcDesignTokenResource Danger}" BorderThickness="1">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <lucide:LucideIcon Kind="TriangleAlert" Size="12" Foreground="{arc:ArcDesignTokenResource Danger}" VerticalAlignment="Center" />
+                        <TextBlock Classes="hint" FontSize="11" Foreground="{arc:ArcDesignTokenResource Danger}"
+                                   Text="{l:AppLangResource BotChannelErrorBanner}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
                 <!-- One native group list, across every owner, always precedes all Bot lists. -->
                 <StackPanel IsVisible="{Binding HasSidebarGroups}" Spacing="2" Margin="0,0,0,6">
                     <TextBlock Classes="caption" Margin="6,2,6,2" Text="{l:AppLangResource BotGroupSectionGroups}" />

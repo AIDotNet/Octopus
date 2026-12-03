@@ -29,9 +29,19 @@ internal static class BotsModule
         services.AddSingleton(sp => new BotScheduler(
             sp.GetRequiredService<IBotService>(),
             () => sp.GetService<Octopus.App.Workspace.ITabContentRegistry>()));
+        services.AddSingleton(sp => new Channels.BotChannelRuntime(
+            sp.GetRequiredService<IBotService>(),
+            sp.GetRequiredService<Octopus.Storage.IBotChannelStore>(),
+            sp.GetRequiredService<Octopus.Platform.ISecretStore>(),
+            sp.GetRequiredService<Octopus.Plugins.Runtime.PluginManager>(),
+            sp.GetRequiredService<Octopus.Plugins.Catalog.IPluginCatalog>(),
+            sp.GetRequiredService<Octopus.Plugins.Runtime.Modules.ChannelsModule>(),
+            sp.GetRequiredService<Octopus.Plugins.Runtime.Modules.MediaModule>(),
+            () => sp.GetService<Octopus.App.Workspace.ITabContentRegistry>()));
         services.AddSingleton(sp => new BotScheduleMcpServer(
             sp.GetRequiredService<IBotService>(),
-            sp.GetRequiredService<BotScheduler>()));
+            sp.GetRequiredService<BotScheduler>(),
+            channelRuntime: () => sp.GetService<Channels.BotChannelRuntime>()));
         services.AddSingleton<BotPanelViewModel>();
         services.AddSingleton<Remote.SharedBotsViewModel>();
         services.AddSingleton<BotRightPanelViewModel>();
