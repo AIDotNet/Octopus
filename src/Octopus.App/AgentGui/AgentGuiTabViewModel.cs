@@ -28,6 +28,7 @@ using Octopus.App.Services;
 using Octopus.App.Sidebar;
 using Octopus.App.Workspace;
 using Octopus.Core.Agents;
+using Octopus.Core.Common;
 using Octopus.Core.Projects;
 using Octopus.FileSystem;
 using Octopus.Platform;
@@ -630,8 +631,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public ObservableCollection<AttachmentChipViewModel> Attachments { get; } = [];
     /// <summary>Quoted text staged above the composer; goes out as quote blocks ahead of the typed prompt.</summary>
     public ObservableCollection<ComposerQuoteViewModel> Quotes { get; } = [];
-    public ObservableCollection<SlashCommandSuggestion> FilteredCommands { get; } = [];
-    public ObservableCollection<FileMentionSuggestion> FilteredFiles { get; } = [];
+    private readonly BatchObservableCollection<SlashCommandSuggestion> _filteredCommands = [];
+    private readonly BatchObservableCollection<FileMentionSuggestion> _filteredFiles = [];
+    public ObservableCollection<SlashCommandSuggestion> FilteredCommands => _filteredCommands;
+    public ObservableCollection<FileMentionSuggestion> FilteredFiles => _filteredFiles;
     public ObservableCollection<QueuedPrompt> QueuedPrompts { get; } = [];
     /// <summary>Claude Code / Antigravity workflow task entries rendered in the Docked Activity Tray.</summary>
     public ObservableCollection<WorkflowTaskViewModel> WorkflowTasks { get; } = [];
@@ -648,7 +651,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     /// <summary>Direct spawned child sessions and peer negotiation threads rendered inside the unified bottom Activity Tray.</summary>
     public ObservableCollection<CollabRibbonNodeViewModel> CollabTrayItems { get; } = [];
     /// <summary>Pending permission approval requests bubbled up from direct child agents spawned by this session.</summary>
-    public ObservableCollection<CollabBubbledApprovalViewModel> BubbledApprovals { get; } = [];
+    private readonly BatchObservableCollection<CollabBubbledApprovalViewModel> _bubbledApprovals = [];
+    public ObservableCollection<CollabBubbledApprovalViewModel> BubbledApprovals => _bubbledApprovals;
     /// <summary>Modal viewer for collapsed multi-line Bash scripts (Bash Style 2).</summary>
     public ScriptPreviewViewModel ScriptPreview { get; } = new();
     /// <summary>Full-height Plan Document Reader modal overlay for Plan Mode / ExitPlanMode (#38).</summary>
@@ -1313,11 +1317,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         if (!approvalsSame)
         {
-            BubbledApprovals.Clear();
+            var nextApprovalRows = new List<CollabBubbledApprovalViewModel>(nextApprovals.Count);
             foreach (var apr in nextApprovals)
             {
-                BubbledApprovals.Add(new CollabBubbledApprovalViewModel(apr, childId => _projects.ActivateItem(childId)));
+                nextApprovalRows.Add(new CollabBubbledApprovalViewModel(apr, childId => _projects.ActivateItem(childId)));
             }
+            _bubbledApprovals.ReplaceAll(nextApprovalRows);
         }
 
         if (ActiveCollabThread is { } openThread)
@@ -4642,17 +4647,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private void FilterCommands(string query)
     {
-        FilteredCommands.Clear();
+        var next = new List<SlashCommandSuggestion>(16);
         foreach (var cmd in Composer.AllCommands)
         {
             if (string.IsNullOrEmpty(query)
                 || cmd.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
                 || cmd.Description.Contains(query, StringComparison.OrdinalIgnoreCase))
             {
-                FilteredCommands.Add(cmd);
-                if (FilteredCommands.Count >= 16) break;
+                next.Add(cmd);
+                if (next.Count >= 16) break;
             }
         }
+        _filteredCommands.ReplaceAll(next);
         SelectedPickerIndex = 0;
         SyncPickerHighlights();
     }
@@ -4730,24 +4736,22 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private void FilterFiles(string query)
     {
         _lastFileFilterQuery = query;
-        FilteredFiles.Clear();
 
         var q = query.Trim();
-        foreach (var suggestion in ListCollabMentionSuggestions(q))
-        {
-            FilteredFiles.Add(suggestion);
-        }
+        var next = ListCollabMentionSuggestions(q);
 
         // 3. Workspace files (ranked via shared fuzzy path index).
         if (!string.IsNullOrWhiteSpace(WorkingDirectory))
         {
-            var fileLimit = Math.Max(MinFileMentionSuggestions, MaxMentionSuggestions - FilteredFiles.Count);
+            var fileLimit = Math.Max(MinFileMentionSuggestions, MaxMentionSuggestions - next.Count);
             var matches = _workspaceFileIndex.Search(WorkingDirectory, q, fileLimit, _onWorkspaceFilesRefreshed);
             foreach (var match in matches)
             {
-                FilteredFiles.Add(new FileMentionSuggestion(match.RelativePath, match.FullPath));
+                next.Add(new FileMentionSuggestion(match.RelativePath, match.FullPath));
             }
         }
+
+        _filteredFiles.ReplaceAll(next);
 
         if (_pluginAgents is not null && _pluginAgents.GetContextProviders().Count > 0)
         {
@@ -4761,13 +4765,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     if (_disposed || Volatile.Read(ref _pluginContextQuerySeq) != seq) return;
                     if (!string.Equals(_lastFileFilterQuery.Trim(), capturedQuery, StringComparison.Ordinal)) return;
+                    List<FileMentionSuggestion>? added = null;
                     foreach (var s in items)
                     {
                         var tokenPath = $"{s.ProviderId}::{s.ItemId}";
-                        if (FilteredFiles.Any(f => f.Kind == "plugin" && f.FullPath == tokenPath)) continue;
-                        FilteredFiles.Add(new FileMentionSuggestion("plugin", tokenPath, s.Label, s.Detail ?? s.PluginName, s.Badge));
+                        if (_filteredFiles.Any(f => f.Kind == "plugin" && f.FullPath == tokenPath)) continue;
+                        (added ??= []).Add(new FileMentionSuggestion("plugin", tokenPath, s.Label, s.Detail ?? s.PluginName, s.Badge));
                     }
-                    IsFilePopupOpen = FilteredFiles.Count > 0;
+                    if (added is not null)
+                    {
+                        _filteredFiles.AddRange(added);
+                    }
+                    IsFilePopupOpen = _filteredFiles.Count > 0;
                     SyncPickerHighlights();
                 });
             });

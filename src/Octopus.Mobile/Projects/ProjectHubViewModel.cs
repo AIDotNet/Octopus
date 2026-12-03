@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.Core.Common;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Shell;
@@ -103,10 +104,15 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
     public bool IsChangesTab => SelectedTab == TabChanges;
     public bool IsWorkspacesTab => SelectedTab == TabWorkspaces;
 
-    public ObservableCollection<SessionRowViewModel> Sessions { get; } = [];
-    public ObservableCollection<ProjectHubFileRowViewModel> Files { get; } = [];
-    public ObservableCollection<ProjectHubChangeRowViewModel> Changes { get; } = [];
-    public ObservableCollection<ProjectHubWorkspaceRowViewModel> Workspaces { get; } = [];
+    private readonly BatchObservableCollection<SessionRowViewModel> _sessions = [];
+    private readonly BatchObservableCollection<ProjectHubFileRowViewModel> _files = [];
+    private readonly BatchObservableCollection<ProjectHubChangeRowViewModel> _changes = [];
+    private readonly BatchObservableCollection<ProjectHubWorkspaceRowViewModel> _workspaces = [];
+
+    public ObservableCollection<SessionRowViewModel> Sessions => _sessions;
+    public ObservableCollection<ProjectHubFileRowViewModel> Files => _files;
+    public ObservableCollection<ProjectHubChangeRowViewModel> Changes => _changes;
+    public ObservableCollection<ProjectHubWorkspaceRowViewModel> Workspaces => _workspaces;
 
     [ObservableProperty] public partial bool IsLoadingFiles { get; private set; }
     [ObservableProperty] public partial bool IsLoadingChanges { get; private set; }
@@ -193,11 +199,13 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
         {
             var entries = await _workspace.ListFilesAsync(Project, Project.Path);
             if (_disposed) return;
-            Files.Clear();
-            foreach (var entry in entries.Take(60))
+            var count = Math.Min(entries.Count, 60);
+            var nextFiles = new List<ProjectHubFileRowViewModel>(count);
+            for (var i = 0; i < count; i++)
             {
-                Files.Add(new ProjectHubFileRowViewModel(entry, OpenFileEntry));
+                nextFiles.Add(new ProjectHubFileRowViewModel(entries[i], OpenFileEntry));
             }
+            _files.ReplaceAll(nextFiles);
             _filesLoaded = true;
             OnPropertyChanged(nameof(HasFiles));
         }
@@ -227,11 +235,12 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
             var status = await _workspace.GetChangesAsync(Project, null);
             if (_disposed) return;
             GitBranch = status.Branch ?? Project.DefaultBranch;
-            Changes.Clear();
+            var nextChanges = new List<ProjectHubChangeRowViewModel>(status.Changes.Count);
             foreach (var change in status.Changes)
             {
-                Changes.Add(new ProjectHubChangeRowViewModel(change, OpenChange));
+                nextChanges.Add(new ProjectHubChangeRowViewModel(change, OpenChange));
             }
+            _changes.ReplaceAll(nextChanges);
             _changesLoaded = true;
             OnPropertyChanged(nameof(HasChanges));
             OnPropertyChanged(nameof(IsChangesClean));
@@ -269,26 +278,28 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
 
     private void RebuildSessions()
     {
-        foreach (var row in Sessions) row.Dispose();
-        Sessions.Clear();
+        foreach (var row in _sessions) row.Dispose();
+        var next = new List<SessionRowViewModel>(Project.Sessions.Count);
         foreach (var session in Project.Sessions)
         {
-            Sessions.Add(new SessionRowViewModel(session, _navigator.ShowSession));
+            next.Add(new SessionRowViewModel(session, _navigator.ShowSession));
         }
+        _sessions.ReplaceAll(next);
         OnPropertyChanged(nameof(HasSessions));
         OnPropertyChanged(nameof(IsSessionsEmpty));
     }
 
     private void RebuildWorkspaces()
     {
-        Workspaces.Clear();
+        var next = new List<ProjectHubWorkspaceRowViewModel>(Project.Workspaces.Count);
         foreach (var ws in Project.Workspaces)
         {
-            Workspaces.Add(new ProjectHubWorkspaceRowViewModel(
+            next.Add(new ProjectHubWorkspaceRowViewModel(
                 ws,
                 w => _navigator.ShowFiles(Project, w.Path),
                 w => _navigator.ShowChanges(Project, w.Path)));
         }
+        _workspaces.ReplaceAll(next);
         OnPropertyChanged(nameof(HasWorkspaces));
         OnPropertyChanged(nameof(IsWorkspacesEmpty));
     }

@@ -9,6 +9,7 @@ using Octopus.App.Localization;
 using Octopus.App.Plugins;
 using Octopus.App.Settings;
 using Octopus.Core.Agents;
+using Octopus.Core.Common;
 using TKCode.Arc;
 using TKCode.Arc.Icons.Lucide;
 
@@ -337,7 +338,9 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
     public ObservableCollection<ComposerChoiceItem> ModeChoices { get; } = [];
     public ObservableCollection<ComposerChoiceItem> PermissionChoices { get; } = [];
     public ObservableCollection<ComposerChoiceItem> ModelChoices { get; } = [];
-    public ObservableCollection<ComposerChoiceItem> FilteredModelChoices { get; } = [];
+    private readonly BatchObservableCollection<ComposerChoiceItem> _filteredModelChoices = [];
+
+    public ObservableCollection<ComposerChoiceItem> FilteredModelChoices => _filteredModelChoices;
     public ObservableCollection<ComposerChoiceItem> PinnedModelChoices { get; } = [];
     public ObservableCollection<ModelProviderTagItem> ModelProviderTags { get; } = [];
     public ObservableCollection<ComposerChoiceItem> EffortChoices { get; } = [];
@@ -1629,8 +1632,7 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         }
         if (!unchanged)
         {
-            FilteredModelChoices.Clear();
-            foreach (var item in next) FilteredModelChoices.Add(item);
+            _filteredModelChoices.ReplaceAll(next);
         }
         ClearModelHighlight();
 

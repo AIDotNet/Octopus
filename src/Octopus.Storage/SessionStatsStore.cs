@@ -492,8 +492,9 @@ public sealed class SessionStatsStore : ISessionStatsStore, IDisposable
                 );
                 CREATE INDEX IF NOT EXISTS idx_session_stats_project_updated
                     ON session_stats (project_id, updated_at_ms DESC);
-                CREATE INDEX IF NOT EXISTS idx_session_stats_updated
-                    ON session_stats (updated_at_ms DESC, started_at_ms DESC);
+                DROP INDEX IF EXISTS idx_session_stats_updated;
+                CREATE INDEX IF NOT EXISTS idx_session_stats_lru
+                    ON session_stats (updated_at_ms ASC, started_at_ms ASC);
                 """;
             ddl.ExecuteNonQuery();
             _schemaInitialized = true;
@@ -593,13 +594,16 @@ public sealed class SessionStatsStore : ISessionStatsStore, IDisposable
         {
             using var lruCmd = connection.CreateCommand();
             lruCmd.Transaction = tx;
+            // Scanning idx_session_stats_lru (updated_at_ms ASC, started_at_ms ASC, implicit rowid ASC)
+            // backwards yields (updated_at_ms DESC, started_at_ms DESC, rowid DESC) as a covering index scan
+            // with no temp B-tree and only materializes rowids beyond @max_entries.
             lruCmd.CommandText = """
                 DELETE FROM session_stats
-                WHERE session_id NOT IN (
-                    SELECT session_id
+                WHERE rowid IN (
+                    SELECT rowid
                     FROM session_stats
                     ORDER BY updated_at_ms DESC, started_at_ms DESC, rowid DESC
-                    LIMIT @max_entries
+                    LIMIT -1 OFFSET @max_entries
                 );
                 """;
             lruCmd.Parameters.AddWithValue("@max_entries", _maxEntries);

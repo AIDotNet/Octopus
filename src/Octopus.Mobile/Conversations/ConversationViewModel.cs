@@ -8,6 +8,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Common;
 using Octopus.App.Common.Mentions;
+using Octopus.Core.Common;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Shell;
@@ -192,8 +193,10 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     /// <summary>Selected index for the collaboration/permission mode <c>arcm:Segmented</c>.</summary>
     [ObservableProperty] public partial int SelectedModeIndex { get; set; } = -1;
 
+    private readonly BatchObservableCollection<ComposerModelRowViewModel> _filteredModelItems = [];
+
     /// <summary>Filtered models displayed inside the unified composer settings sheet.</summary>
-    public ObservableCollection<ComposerModelRowViewModel> FilteredModelItems { get; } = [];
+    public ObservableCollection<ComposerModelRowViewModel> FilteredModelItems => _filteredModelItems;
 
     /// <summary>Raised when <see cref="Composer"/> effort/model choices change so the view refreshes slider marks.</summary>
     public event Action? ComposerOptionsSynced;
@@ -254,8 +257,10 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     /// <summary>Session / agent tokens of the draft, bound to the prompt field's <c>MentionEditing.Tokens</c>.</summary>
     public IReadOnlyList<MentionToken> MentionTokens { get; private set; } = [];
 
+    private readonly BatchObservableCollection<ConversationMentionTarget> _mentionSuggestions = [];
+
     /// <summary>What the suggestion strip above the keyboard offers for the <c>@</c> query being typed.</summary>
-    public ObservableCollection<ConversationMentionTarget> MentionSuggestions { get; } = [];
+    public ObservableCollection<ConversationMentionTarget> MentionSuggestions => _mentionSuggestions;
 
     /// <summary>The suggestion strip shows: an <c>@</c> query is being typed and something matches it.</summary>
     [ObservableProperty] public partial bool IsMentionStripOpen { get; private set; }
@@ -830,7 +835,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
 
     private void FilterMentionSuggestions(string query)
     {
-        MentionSuggestions.Clear();
+        var next = new List<ConversationMentionTarget>(12);
         foreach (var target in _mentionTargets)
         {
             if (query.Length == 0
@@ -839,11 +844,12 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
                 || target.TargetId.Contains(query, StringComparison.OrdinalIgnoreCase)
                 || (target.AgentId?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
             {
-                MentionSuggestions.Add(target);
-                if (MentionSuggestions.Count >= 12) break;
+                next.Add(target);
+                if (next.Count >= 12) break;
             }
         }
-        IsMentionStripOpen = MentionSuggestions.Count > 0;
+        _mentionSuggestions.ReplaceAll(next);
+        IsMentionStripOpen = _mentionSuggestions.Count > 0;
     }
 
     private void CloseMentionStrip()
@@ -1427,7 +1433,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     {
         var query = ModelSearchQuery.Trim();
         var currentId = Composer.Model ?? Composer.Models.FirstOrDefault()?.Id;
-        FilteredModelItems.Clear();
+        var next = new List<ComposerModelRowViewModel>(Composer.Models.Count);
         foreach (var option in Composer.Models)
         {
             if (query.Length > 0
@@ -1438,13 +1444,14 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
                 continue;
             }
             var iconKey = ModelIcons.KeyFor(option.Id, option.Label, option.Detail, Session.AgentId);
-            FilteredModelItems.Add(new ComposerModelRowViewModel(
+            next.Add(new ComposerModelRowViewModel(
                 option.Id,
                 option.Label,
                 option.Detail,
                 iconKey,
                 string.Equals(option.Id, currentId, StringComparison.Ordinal)));
         }
+        _filteredModelItems.ReplaceAll(next);
     }
 
     private static string FormatCompactModelName(string label)

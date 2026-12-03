@@ -15,6 +15,7 @@ using Octopus.App.Sidebar;
 using Octopus.App.Workspace;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
+using Octopus.Core.Common;
 using Octopus.Core.Projects;
 using Octopus.FileSystem;
 using Octopus.Ssh;
@@ -128,7 +129,9 @@ public sealed partial class QuickJumpViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial int SelectedIndex { get; set; } = -1;
 
-    public ObservableCollection<QuickJumpHitViewModel> Results { get; } = [];
+    private readonly BatchObservableCollection<QuickJumpHitViewModel> _results = [];
+
+    public ObservableCollection<QuickJumpHitViewModel> Results => _results;
 
     public bool HasResults => Results.Count > 0;
     public bool IsEmpty => Results.Count == 0;
@@ -250,15 +253,11 @@ public sealed partial class QuickJumpViewModel : ObservableObject, IDisposable
             ? BuildCommandHits(EffectiveQuery)
             : BuildEntityAndFileHits(EffectiveQuery);
 
-        Results.Clear();
-        foreach (var hit in hits)
-        {
-            Results.Add(hit);
-        }
-        SelectedIndex = Results.Count > 0 ? 0 : -1;
+        _results.ReplaceAll(hits);
+        SelectedIndex = _results.Count > 0 ? 0 : -1;
         if (SelectedIndex >= 0)
         {
-            Results[0].IsSelected = true;
+            _results[0].IsSelected = true;
         }
         OnPropertyChanged(nameof(HasResults));
         OnPropertyChanged(nameof(IsEmpty));

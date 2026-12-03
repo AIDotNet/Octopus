@@ -10,6 +10,7 @@ using Octopus.App.Localization;
 using Octopus.App.Plugins;
 using Octopus.App.Services;
 using Octopus.Core.Bots;
+using Octopus.Core.Common;
 using TKCode.Arc;
 using TKCode.Arc.Icons.Lucide;
 using TKCode.Arc.Localization;
@@ -962,13 +963,15 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
     }
 
     public ObservableCollection<BotGroupAvatarTile> GroupAvatars { get; } = [];
-    public ObservableCollection<BotGroupLiveMemberViewModel> LiveMembers { get; } = [];
+    private readonly BatchObservableCollection<BotGroupLiveMemberViewModel> _liveMembers = [];
+    public ObservableCollection<BotGroupLiveMemberViewModel> LiveMembers => _liveMembers;
     public ObservableCollection<BotGroupRoomTabViewModel> RoomTabs { get; } = [];
     public ObservableCollection<BotGroupMessageItemViewModel> Messages { get; } = [];
     public ObservableCollection<BotGroupApprovalItemViewModel> Approvals { get; } = [];
     public ObservableCollection<SelectOption> ApprovalSelectorOptions { get; } = [];
     public ObservableCollection<BotGroupReplyModeChoiceViewModel> ReplyModeChoices { get; } = [];
-    public ObservableCollection<BotGroupMentionChoiceViewModel> FilteredMentions { get; } = [];
+    private readonly BatchObservableCollection<BotGroupMentionChoiceViewModel> _filteredMentions = [];
+    public ObservableCollection<BotGroupMentionChoiceViewModel> FilteredMentions => _filteredMentions;
     public ObservableCollection<BotGroupQuickMentionChipViewModel> QuickMentionChips { get; } = [];
     public ObservableCollection<BotGroupPermissionModeChoiceViewModel> PermissionModeChoices { get; } = [];
     public ObservableCollection<BotGroupImpactedFileItemViewModel> ImpactedFiles { get; } = [];
@@ -1770,11 +1773,11 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
         }
         _liveMembersShown = key;
 
-        LiveMembers.Clear();
+        var nextMembers = new List<BotGroupLiveMemberViewModel>(rows.Count);
         foreach (var (bot, agentName, activity) in rows)
         {
             var avatar = BotGroupUiHelpers.BuildBotAvatar(bot.Id, bot.Name, bot.Color, bot.Icon, bot.Image, _icons);
-            LiveMembers.Add(new BotGroupLiveMemberViewModel(
+            nextMembers.Add(new BotGroupLiveMemberViewModel(
                 bot.Id,
                 bot.Name,
                 agentName,
@@ -1784,6 +1787,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
                 liveToolText: activity?.CurrentToolTitle,
                 onClick: OnLiveMemberClicked));
         }
+        _liveMembers.ReplaceAll(nextMembers);
     }
 
     private void OnLiveMemberClicked(string botId, bool hasPendingApproval)
@@ -2414,24 +2418,21 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
     private void FilterMentionChoices(string query)
     {
         _lastMentionFilterQuery = query;
-        FilteredMentions.Clear();
 
         if (string.IsNullOrEmpty(query))
         {
-            foreach (var choice in _allMentionChoices)
-            {
-                FilteredMentions.Add(choice);
-            }
+            _filteredMentions.ReplaceAll(_allMentionChoices);
         }
         else
         {
+            var next = new List<BotGroupMentionChoiceViewModel>(_allMentionChoices.Count);
             List<BotGroupMentionChoiceViewModel>? secondary = null;
             foreach (var choice in _allMentionChoices)
             {
                 var bareToken = choice.TokenText.Length > 1 ? choice.TokenText[1..] : choice.TokenText;
                 if (bareToken.StartsWith(query, StringComparison.OrdinalIgnoreCase))
                 {
-                    FilteredMentions.Add(choice);
+                    next.Add(choice);
                 }
                 else if (choice.SearchText.Contains(query, StringComparison.OrdinalIgnoreCase))
                 {
@@ -2440,11 +2441,9 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
             }
             if (secondary is not null)
             {
-                foreach (var choice in secondary)
-                {
-                    FilteredMentions.Add(choice);
-                }
+                next.AddRange(secondary);
             }
+            _filteredMentions.ReplaceAll(next);
         }
 
         _selectedMentionIndex = 0;

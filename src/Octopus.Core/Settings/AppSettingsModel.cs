@@ -30,6 +30,9 @@ public sealed class AppSettingsModel
     public UsageBudgetSettings UsageBudget { get; set; } = new();
     /// <summary>Custom keyboard shortcut overrides keyed by <c>AppCommand</c> name (empty string clears/disables the shortcut).</summary>
     public Dictionary<string, string> ShortcutOverrides { get; set; } = [];
+
+    /// <summary>Creates a shallow copy so persistence can substitute disk-only nested lists without mutating <see cref="AppSettingsModel"/> in place.</summary>
+    public AppSettingsModel ShallowClone() => (AppSettingsModel)MemberwiseClone();
 }
 
 /// <summary>Disk cache preferences for Markdown and cross-machine remote images.</summary>
@@ -427,4 +430,7 @@ public sealed class AgentSettings
     /// <summary>The profile of an agent; a new, unsaved one when the user has not configured it.</summary>
     public AgentProfile ProfileOf(string agentId) =>
         Profiles.TryGetValue(agentId, out var profile) ? profile : new AgentProfile();
+
+    /// <summary>Creates a shallow copy so persistence can substitute protected MCP server lists without mutating live settings.</summary>
+    public AgentSettings ShallowClone() => (AgentSettings)MemberwiseClone();
 }

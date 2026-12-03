@@ -114,29 +114,62 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
         lock (_writeGate)
         {
             byte[] utf8;
-            bool hasMcpWork;
-            HashSet<string> previouslyPersisted;
-            lock (_gate)
+            while (true)
             {
-                if (!_dirty)
+                List<McpServerRecord>? diskServers = null;
+                List<AcpMcpServerConfig>? diskAcpServers = null;
+                HashSet<string>? previouslyPersisted = null;
+                lock (_gate)
                 {
-                    return;
-                }
-                _dirty = false;
-                hasMcpWork = Current.Agents.McpServers.Count > 0
-                    || Current.Agents.AcpMcpServers.Count > 0
-                    || _persistedSecretKeys.Count > 0;
-                previouslyPersisted = new HashSet<string>(_persistedSecretKeys, StringComparer.Ordinal);
-                // Under the gate: Update mutates the same object.
-                utf8 = JsonSerializer.SerializeToUtf8Bytes(Current, OctopusJsonContext.FileTypeInfo<AppSettingsModel>());
-            }
+                    if (!_dirty)
+                    {
+                        return;
+                    }
+                    _dirty = false;
+                    var hasMcpWork = Current.Agents.McpServers.Count > 0
+                        || Current.Agents.AcpMcpServers.Count > 0
+                        || _persistedSecretKeys.Count > 0;
+                    if (!hasMcpWork)
+                    {
+                        // Under the gate: Update mutates the same object.
+                        utf8 = JsonSerializer.SerializeToUtf8Bytes(Current, OctopusJsonContext.FileTypeInfo<AppSettingsModel>());
+                        break;
+                    }
 
-            if (hasMcpWork)
-            {
-                utf8 = ProtectMcpSecretsForDisk(utf8, previouslyPersisted, out var nextPersisted);
+                    // Clone only the MCP lists under _gate so secret-store I/O runs unlocked without
+                    // serializing and deserializing the entire settings document twice.
+                    diskServers = new List<McpServerRecord>(Current.Agents.McpServers.Count);
+                    foreach (var s in Current.Agents.McpServers)
+                    {
+                        diskServers.Add(s.Clone());
+                    }
+                    diskAcpServers = new List<AcpMcpServerConfig>(Current.Agents.AcpMcpServers.Count);
+                    foreach (var s in Current.Agents.AcpMcpServers)
+                    {
+                        diskAcpServers.Add(CloneAcpServer(s));
+                    }
+                    previouslyPersisted = new HashSet<string>(_persistedSecretKeys, StringComparer.Ordinal);
+                }
+
+                ProtectMcpListsForDisk(diskServers, diskAcpServers, previouslyPersisted, out var nextPersisted);
+
                 lock (_gate)
                 {
                     _persistedSecretKeys = nextPersisted;
+                    if (_dirty)
+                    {
+                        // Another Update() arrived during secret-store I/O; re-snapshot to keep disk consistent.
+                        continue;
+                    }
+
+                    // Build a shallow wrapper around Current so concurrent readers of Current never observe placeholders.
+                    var diskAgents = Current.Agents.ShallowClone();
+                    diskAgents.McpServers = diskServers;
+                    diskAgents.AcpMcpServers = diskAcpServers;
+                    var diskModel = Current.ShallowClone();
+                    diskModel.Agents = diskAgents;
+                    utf8 = JsonSerializer.SerializeToUtf8Bytes(diskModel, OctopusJsonContext.FileTypeInfo<AppSettingsModel>());
+                    break;
                 }
             }
 
@@ -276,24 +309,26 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
         return (model, activeKeys);
     }
 
-    private byte[] ProtectMcpSecretsForDisk(byte[] utf8, HashSet<string> previouslyPersisted, out HashSet<string> nextPersisted)
+    private void ProtectMcpListsForDisk(
+        List<McpServerRecord> mcpServers,
+        List<AcpMcpServerConfig> acpMcpServers,
+        HashSet<string> previouslyPersisted,
+        out HashSet<string> nextPersisted)
     {
-        var diskModel = SettingsNormalizer.Normalize(
-            JsonSerializer.Deserialize(utf8, OctopusJsonContext.FileTypeInfo<AppSettingsModel>()));
         var activeKeys = new HashSet<string>(StringComparer.Ordinal);
         var failedKeys = new HashSet<string>(StringComparer.Ordinal);
 
         RunSecretStoreSync(async () =>
         {
-            foreach (var server in diskModel.Agents.McpServers)
+            foreach (var server in mcpServers)
             {
                 await ProtectMapForDiskAsync(server.Env, k => McpSecretReference.SecretNameForServerEnv(server.Id, k), activeKeys, failedKeys).ConfigureAwait(false);
                 await ProtectMapForDiskAsync(server.Headers, k => McpSecretReference.SecretNameForServerHeader(server.Id, k), activeKeys, failedKeys).ConfigureAwait(false);
             }
 
-            for (var i = 0; i < diskModel.Agents.AcpMcpServers.Count; i++)
+            for (var i = 0; i < acpMcpServers.Count; i++)
             {
-                var server = diskModel.Agents.AcpMcpServers[i];
+                var server = acpMcpServers[i];
                 var serverKey = AcpServerKey(server, i);
                 await ProtectMapForDiskAsync(server.Env, k => McpSecretReference.SecretNameForAcpEnv(serverKey, k), activeKeys, failedKeys).ConfigureAwait(false);
                 await ProtectMapForDiskAsync(server.Headers, k => McpSecretReference.SecretNameForAcpHeader(serverKey, k), activeKeys, failedKeys).ConfigureAwait(false);
@@ -313,7 +348,6 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
         });
 
         nextPersisted = activeKeys;
-        return JsonSerializer.SerializeToUtf8Bytes(diskModel, OctopusJsonContext.FileTypeInfo<AppSettingsModel>());
     }
 
     private async Task<bool> LoadOrMigrateMapAsync(
@@ -322,8 +356,10 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
         Func<string, string> secretNameForKey,
         HashSet<string> activeKeys)
     {
+        if (diskMap.Count == 0) return false;
         var migrated = false;
-        foreach (var (key, value) in diskMap.ToList())
+        List<(string Key, string Value)>? diskUpdates = null;
+        foreach (var (key, value) in diskMap)
         {
             if (McpSecretReference.TryParseSecretName(value, out var existingSecretName))
             {
@@ -344,10 +380,17 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
                 if (await TrySetSecretAsync(secretName, value).ConfigureAwait(false))
                 {
                     _syncedSecretValues[secretName] = value;
-                    diskMap[key] = McpSecretReference.Prefix + secretName;
+                    (diskUpdates ??= []).Add((key, McpSecretReference.Prefix + secretName));
                     activeKeys.Add(secretName);
                     migrated = true;
                 }
+            }
+        }
+        if (diskUpdates is not null)
+        {
+            foreach (var (key, value) in diskUpdates)
+            {
+                diskMap[key] = value;
             }
         }
         return migrated;
@@ -359,7 +402,9 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
         HashSet<string> activeKeys,
         HashSet<string> failedKeys)
     {
-        foreach (var (key, value) in diskMap.ToList())
+        if (diskMap.Count == 0) return;
+        List<(string Key, string Value)>? diskUpdates = null;
+        foreach (var (key, value) in diskMap)
         {
             if (McpSecretReference.TryParseSecretName(value, out var existingSecretName))
             {
@@ -371,13 +416,13 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
                 if (_syncedSecretValues.TryGetValue(secretName, out var synced)
                     && string.Equals(synced, value, StringComparison.Ordinal))
                 {
-                    diskMap[key] = McpSecretReference.Prefix + secretName;
+                    (diskUpdates ??= []).Add((key, McpSecretReference.Prefix + secretName));
                     activeKeys.Add(secretName);
                 }
                 else if (await TrySetSecretAsync(secretName, value).ConfigureAwait(false))
                 {
                     _syncedSecretValues[secretName] = value;
-                    diskMap[key] = McpSecretReference.Prefix + secretName;
+                    (diskUpdates ??= []).Add((key, McpSecretReference.Prefix + secretName));
                     activeKeys.Add(secretName);
                 }
                 else
@@ -385,6 +430,13 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
                     _syncedSecretValues.Remove(secretName);
                     failedKeys.Add(secretName);
                 }
+            }
+        }
+        if (diskUpdates is not null)
+        {
+            foreach (var (key, value) in diskUpdates)
+            {
+                diskMap[key] = value;
             }
         }
     }
