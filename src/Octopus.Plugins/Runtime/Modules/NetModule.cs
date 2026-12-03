@@ -17,6 +17,9 @@ public sealed class NetModule : IPluginApiModule, IDisposable
     public const int MaxResponseBytes = 16 * 1024 * 1024;
     public const int MaxRedirects = 5;
     public const int RequestsPerMinute = 60;
+    public const int DefaultTimeoutMs = 60_000;
+    public const int MaxChannelTimeoutMs = 90_000;
+    public const int MaxChannelRequestsPerMinute = 600;
 
     private readonly HttpClient _client;
     private readonly IWebProxy? _proxy;
@@ -39,7 +42,7 @@ public sealed class NetModule : IPluginApiModule, IDisposable
             ConnectTimeout = TimeSpan.FromSeconds(10),
             ConnectCallback = ConnectAsync,
         };
-        _client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(60) };
+        _client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
     public void Dispose() => _client.Dispose();
@@ -57,6 +60,11 @@ public sealed class NetModule : IPluginApiModule, IDisposable
         }
         var body = call.Text.Length == 0 ? null
             : call.Bool("bodyIsBase64") ? Convert.FromBase64String(call.Text) : Encoding.UTF8.GetBytes(call.Text);
+        var isChannelPlugin = call.Plugin.Manifest.Contributes.Channels.Count > 0 || grants.Has("channels");
+        var requestedTimeoutMs = (int?)call.Long("timeoutMs");
+        var maxTimeoutMs = isChannelPlugin ? MaxChannelTimeoutMs : DefaultTimeoutMs;
+        var timeoutMs = requestedTimeoutMs is > 0 ? Math.Clamp(requestedTimeoutMs.Value, 1_000, maxTimeoutMs) : DefaultTimeoutMs;
+        var rpmLimit = ResolveRequestsPerMinute(call.Plugin, isChannelPlugin);
         return FetchCoreAsync(
             call.Plugin.Id,
             hosts,
@@ -64,7 +72,19 @@ public sealed class NetModule : IPluginApiModule, IDisposable
             call.String("method"),
             call["headers"] as JsonObject,
             body,
-            cancellationToken);
+            cancellationToken,
+            timeoutMs,
+            rpmLimit);
+    }
+
+    private static int ResolveRequestsPerMinute(PluginHost plugin, bool isChannelPlugin)
+    {
+        var budgetDetails = plugin.Grants.Details("net.budget");
+        if (budgetDetails.Count > 0 && int.TryParse(budgetDetails[0], out var declared) && declared > 0)
+        {
+            return Math.Clamp(declared, 1, MaxChannelRequestsPerMinute);
+        }
+        return isChannelPlugin ? 300 : RequestsPerMinute;
     }
 
     internal async Task<PluginReply> FetchCoreAsync(
@@ -74,7 +94,9 @@ public sealed class NetModule : IPluginApiModule, IDisposable
         string? methodName,
         JsonObject? headers,
         byte[]? body,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int timeoutMs = DefaultTimeoutMs,
+        int requestsPerMinute = RequestsPerMinute)
     {
         var url = ParseUrl(rawUrl, hosts);
         var methodText = (methodName ?? "GET").ToUpperInvariant();
@@ -84,13 +106,17 @@ public sealed class NetModule : IPluginApiModule, IDisposable
         }
         var method = new HttpMethod(methodText);
 
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(Math.Clamp(timeoutMs, 1_000, MaxChannelTimeoutMs));
+        var ct = timeoutCts.Token;
+
         for (var hop = 0; ; hop++)
         {
             if (IsInternalHost(url) && !AllowsLoopbackForHost(url.Host, hosts))
             {
                 throw new PluginApiException("Io", $"{url.Host} resolves only to internal addresses.");
             }
-            Throttle(pluginId, url.Host);
+            Throttle(pluginId, url.Host, requestsPerMinute);
             using var request = new HttpRequestMessage(method, url);
             if (body is not null) request.Content = new ByteArrayContent(body);
             if (headers is not null)
@@ -106,13 +132,13 @@ public sealed class NetModule : IPluginApiModule, IDisposable
             HttpResponseMessage response;
             try
             {
-                response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             }
             catch (HttpRequestException e)
             {
                 throw new PluginApiException("Io", e.Message);
             }
-            catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
                 throw new PluginApiException("Timeout", $"Request to {url.Host} timed out.");
             }
@@ -139,13 +165,13 @@ public sealed class NetModule : IPluginApiModule, IDisposable
                 byte[] bytes;
                 try
                 {
-                    bytes = await ReadCappedAsync(response, cancellationToken).ConfigureAwait(false);
+                    bytes = await ReadCappedAsync(response, ct).ConfigureAwait(false);
                 }
                 catch (Exception e) when (e is HttpRequestException or IOException)
                 {
                     throw new PluginApiException("Io", e.Message);
                 }
-                catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                 {
                     throw new PluginApiException("Timeout", $"Reading response from {url.Host} timed out.");
                 }
@@ -331,7 +357,7 @@ public sealed class NetModule : IPluginApiModule, IDisposable
             || b[0] == 0 || b[0] >= 224;
     }
 
-    private void Throttle(string plugin, string host)
+    private void Throttle(string plugin, string host, int requestsPerMinute)
     {
         var window = _rates.GetOrAdd((plugin, host), _ => new RateWindow());
         lock (window)
@@ -342,9 +368,9 @@ public sealed class NetModule : IPluginApiModule, IDisposable
                 throw new PluginApiException("Busy", $"{host} asked to slow down.") { RetryAfterMs = (long)(window.PauseUntil - now).TotalMilliseconds };
             }
             window.Times.RemoveAll(t => now - t > TimeSpan.FromMinutes(1));
-            if (window.Times.Count >= RequestsPerMinute)
+            if (window.Times.Count >= requestsPerMinute)
             {
-                throw new PluginApiException("Busy", $"More than {RequestsPerMinute} requests a minute to {host}.")
+                throw new PluginApiException("Busy", $"More than {requestsPerMinute} requests a minute to {host}.")
                 { RetryAfterMs = (long)(window.Times[0] + TimeSpan.FromMinutes(1) - now).TotalMilliseconds };
             }
             window.Times.Add(now);

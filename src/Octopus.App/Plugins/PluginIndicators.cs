@@ -214,7 +214,7 @@ public sealed class IndicatorStrip : Panel
             if (json is null || JsonNode.Parse(json) is not JsonObject result || result["tree"] is not { } tree) return;
             var workbench = AppHost.Get<PluginWorkbench>();
             _instanceId = result["instanceId"]?.GetValue<string>() ?? $"indicator:{_indicator.Id}";
-            _renderer ??= new UiRenderer(workbench.SinkFor(plugin, _instanceId), plugin.Package.Directory);
+            _renderer ??= new UiRenderer(workbench.SinkFor(plugin, _instanceId), plugin.Package.Directory, () => plugin.Grants.Has("net") ? plugin.Grants.Details("net") : []);
             var instanceId = _instanceId;
             // The content scrolls once it passes the height cap: a popover listing several agents and accounts is
             // taller than the window can show. The padding sits inside the scroll area, so the bar runs along the edge.

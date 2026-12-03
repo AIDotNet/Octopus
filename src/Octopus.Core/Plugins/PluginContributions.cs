@@ -1,3 +1,5 @@
+using Octopus.Core.Bots.Channels;
+
 namespace Octopus.Core.Plugins;
 
 /// <summary>
@@ -55,6 +57,8 @@ public sealed class PluginContributions
     public IReadOnlyList<NamedContribution> LaunchContributors { get; init; } = [];
     /// <summary>Tool-approval guardrail/audit hooks evaluated before an agent executes a privileged tool.</summary>
     public IReadOnlyList<NamedContribution> ApprovalHooks { get; init; } = [];
+    /// <summary>External messaging channels (Telegram, Feishu, etc.) that bots can bind to.</summary>
+    public IReadOnlyList<ChannelContribution> Channels { get; init; } = [];
 
     /// <summary>True when the plugin has nothing that needs its code to run.</summary>
     public bool IsDeclarativeOnly =>
@@ -62,6 +66,7 @@ public sealed class PluginContributions
         && SidebarLayouts.Count == 0 && StatusBar.Count == 0
         && Indicators.Count == 0 && UsageProviders.Count == 0 && TaskProviders.Count == 0 && StatusProviders.Count == 0
         && McpTools.Count == 0 && ContextProviders.Count == 0 && LaunchContributors.Count == 0 && ApprovalHooks.Count == 0
+        && Channels.Count == 0
         && !McpServers.Any(s => s.Dynamic);
 }
 
@@ -282,4 +287,40 @@ public sealed record ContextProviderContribution(
     string Title,
     string? Description,
     string? Icon,
+    PluginLocalized Localized);
+
+/// <summary>An authentication form field declared by a channel contribution.</summary>
+public sealed record ChannelAuthFieldContribution(
+    string Key,
+    string Type,
+    string Label,
+    string? Placeholder,
+    string? Help,
+    string? HelpUrl,
+    PluginLocalized Localized);
+
+/// <summary>Authentication configuration (<c>form</c> or <c>qr</c>) for a channel contribution.</summary>
+public sealed record ChannelAuthContribution(
+    string Kind,
+    IReadOnlyList<ChannelAuthFieldContribution> Fields);
+
+/// <summary>An extra per-binding setting field declared by a channel contribution.</summary>
+public sealed record ChannelSettingContribution(
+    string Key,
+    string Type,
+    string Label,
+    string? Description,
+    string? DefaultJson,
+    IReadOnlyList<string> Options,
+    PluginLocalized Localized);
+
+/// <summary>An external messaging channel contributed by a plugin (<c>contributes.channels</c>).</summary>
+public sealed record ChannelContribution(
+    string Id,
+    string Title,
+    string? Icon,
+    string? Description,
+    ChannelAuthContribution Auth,
+    IReadOnlyList<ChannelSettingContribution> Settings,
+    ChannelCapabilities Capabilities,
     PluginLocalized Localized);
