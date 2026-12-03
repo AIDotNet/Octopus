@@ -44,7 +44,11 @@ public sealed class BotSidebarGroupAggregationTests
             Assert.Same(view.Resources["BotSidebarGroupTemplate"], merged.ItemTemplate);
             Assert.DoesNotContain(view.GetVisualDescendants().OfType<ItemsControl>(), c => ReferenceEquals(c.ItemsSource, studio.VisibleGroups) || ReferenceEquals(c.ItemsSource, laptop.VisibleGroups));
             var content = view.FindControl<StackPanel>("SidebarContent")!;
-            Assert.Contains(merged, content.Children[0].GetVisualDescendants());
+            var groupSection = content.Children.Single(c => c.GetVisualDescendants().Contains(merged));
+            var botSections = content.Children.OfType<ItemsControl>().Single(c => ReferenceEquals(c.ItemsSource, panel.BotSections));
+            var sharedHosts = content.Children.OfType<ItemsControl>().Single(c => ReferenceEquals(c.ItemsSource, shared.Hosts));
+            Assert.True(content.Children.IndexOf(groupSection) < content.Children.IndexOf(botSections));
+            Assert.True(content.Children.IndexOf(groupSection) < content.Children.IndexOf(sharedHosts));
             foreach (var host in new[] { studio, laptop })
             {
                 Assert.DoesNotContain(view.GetVisualDescendants().OfType<TKCode.Arc.Button>(), b => ReferenceEquals(b.DataContext, host));
