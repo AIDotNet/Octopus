@@ -19,7 +19,7 @@ public sealed partial class RemoteBotCreationTests
         var workspace = new Workspace { ModernHost = true };
         workspace.AddBot("remote-a", "host-model-a");
         await using var peer = await Peer.ConnectAsync(workspace);
-        await peer.Runtime.RefreshAgentsAsync(peer.Identity.Id, TestContext.Current.CancellationToken);
+        await peer.Runtime.RefreshAgentsAsync(peer.Identity.Id, rescan: false, cancellationToken: TestContext.Current.CancellationToken);
         var shared = AppHost.Get<SharedBotsViewModel>();
         await Until(() => shared.Bots.Any(bot => bot.HostId == peer.Identity.Id));
         var panel = AppHost.Get<BotRightPanelViewModel>();
@@ -28,7 +28,7 @@ public sealed partial class RemoteBotCreationTests
         var beforeDialog = workspace.AgentCalls;
         using var dialog = CatalogDialog(peer);
         await Until(() => workspace.AgentCalls > beforeDialog);
-        await peer.Runtime.RefreshAgentsAsync(peer.Identity.Id, TestContext.Current.CancellationToken);
+        await peer.Runtime.RefreshAgentsAsync(peer.Identity.Id, rescan: false, cancellationToken: TestContext.Current.CancellationToken);
         var workspaceChanges = 0;
         peer.Client.WorkspaceChanged += () => Interlocked.Increment(ref workspaceChanges);
         var botReads = workspace.BotListCalls;
@@ -52,7 +52,7 @@ public sealed partial class RemoteBotCreationTests
     {
         var workspace = new Workspace { ModernHost = true, Agents = Catalog("existing/model") };
         await using var peer = await Peer.ConnectAsync(workspace);
-        await peer.Runtime.RefreshAgentsAsync(peer.Identity.Id, TestContext.Current.CancellationToken);
+        await peer.Runtime.RefreshAgentsAsync(peer.Identity.Id, rescan: false, cancellationToken: TestContext.Current.CancellationToken);
         var oldRead = new TaskCompletionSource<IReadOnlyList<AgentMessage>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var readsBefore = workspace.AgentCalls;
         workspace.ReadAgents = call => call == readsBefore + 1 ? oldRead.Task : Task.FromResult(workspace.Agents);
@@ -69,9 +69,9 @@ public sealed partial class RemoteBotCreationTests
         workspace.Agents = Catalog("existing/model", "new/model");
         for (var i = 0; i < 12; i++) workspace.NotifyAgentsChanged();
         await Until(() => notifications == 12);
-        var waiters = Enumerable.Range(0, 12).Select(_ => peer.Runtime.RefreshAgentsAsync(peer.Identity.Id, TestContext.Current.CancellationToken)).ToArray();
+        var waiters = Enumerable.Range(0, 12).Select(_ => peer.Runtime.RefreshAgentsAsync(peer.Identity.Id, rescan: false, cancellationToken: TestContext.Current.CancellationToken)).ToArray();
         using var canceled = new CancellationTokenSource();
-        var canceledWaiter = peer.Runtime.RefreshAgentsAsync(peer.Identity.Id, canceled.Token);
+        var canceledWaiter = peer.Runtime.RefreshAgentsAsync(peer.Identity.Id, rescan: false, cancellationToken: canceled.Token);
         canceled.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => canceledWaiter);
         Assert.Equal(readsBefore + 1, workspace.AgentCalls);
@@ -90,12 +90,12 @@ public sealed partial class RemoteBotCreationTests
         var secondWorkspace = new Workspace { ModernHost = true, Agents = Catalog("second/model") };
         await using var first = await Peer.ConnectAsync(firstWorkspace);
         await using var second = await Peer.ConnectAsync(secondWorkspace);
-        await Task.WhenAll(first.Runtime.RefreshAgentsAsync(first.Identity.Id, TestContext.Current.CancellationToken),
-            second.Runtime.RefreshAgentsAsync(second.Identity.Id, TestContext.Current.CancellationToken));
+        await Task.WhenAll(first.Runtime.RefreshAgentsAsync(first.Identity.Id, rescan: false, cancellationToken: TestContext.Current.CancellationToken),
+            second.Runtime.RefreshAgentsAsync(second.Identity.Id, rescan: false, cancellationToken: TestContext.Current.CancellationToken));
         var late = new TaskCompletionSource<IReadOnlyList<AgentMessage>>(TaskCreationOptions.RunContinuationsAsynchronously);
         firstWorkspace.ReadAgents = _ => late.Task;
         using var dialog = CatalogDialog(first, second);
-        var firstRefresh = first.Runtime.RefreshAgentsAsync(first.Identity.Id, TestContext.Current.CancellationToken);
+        var firstRefresh = first.Runtime.RefreshAgentsAsync(first.Identity.Id, rescan: false, cancellationToken: TestContext.Current.CancellationToken);
         var secondReads = secondWorkspace.AgentCalls;
         secondWorkspace.Agents = Catalog("second/new-model");
         dialog.SelectedHostKey = DeviceKeys.Remote(second.Identity.Id);
@@ -113,17 +113,17 @@ public sealed partial class RemoteBotCreationTests
     {
         var workspace = new Workspace { ModernHost = true, Agents = Catalog("original/model") };
         await using var peer = await Peer.ConnectAsync(workspace);
-        await peer.Runtime.RefreshAgentsAsync(peer.Identity.Id, TestContext.Current.CancellationToken);
+        await peer.Runtime.RefreshAgentsAsync(peer.Identity.Id, rescan: false, cancellationToken: TestContext.Current.CancellationToken);
         var late = new TaskCompletionSource<IReadOnlyList<AgentMessage>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var nextCall = workspace.AgentCalls + 1;
         workspace.ReadAgents = call => call == nextCall ? late.Task : Task.FromResult(workspace.Agents);
         var oldClient = peer.Client;
-        var oldRefresh = peer.Runtime.RefreshAgentsAsync(peer.Identity.Id, TestContext.Current.CancellationToken);
+        var oldRefresh = peer.Runtime.RefreshAgentsAsync(peer.Identity.Id, rescan: false, cancellationToken: TestContext.Current.CancellationToken);
         await Until(() => workspace.AgentCalls == nextCall);
         await peer.Runtime.DisconnectAsync(peer.Identity.Id);
         workspace.Agents = Catalog("replacement/model");
         await peer.Runtime.ConnectAsync(peer.Identity.Id);
-        await peer.Runtime.RefreshAgentsAsync(peer.Identity.Id, TestContext.Current.CancellationToken);
+        await peer.Runtime.RefreshAgentsAsync(peer.Identity.Id, rescan: false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.NotSame(oldClient, peer.Client);
         late.TrySetResult(Catalog("stale/model"));
         await oldRefresh;
@@ -135,10 +135,10 @@ public sealed partial class RemoteBotCreationTests
     {
         var workspace = new Workspace { Agents = Catalog("old/model") };
         await using var peer = await Peer.ConnectAsync(workspace);
-        await peer.Runtime.RefreshAgentsAsync(peer.Identity.Id, TestContext.Current.CancellationToken);
+        await peer.Runtime.RefreshAgentsAsync(peer.Identity.Id, rescan: false, cancellationToken: TestContext.Current.CancellationToken);
         Assert.False(peer.Client.SupportsAgentModelDiscovery);
         using var dialog = CatalogDialog(peer);
-        await peer.Runtime.RefreshAgentsAsync(peer.Identity.Id, TestContext.Current.CancellationToken);
+        await peer.Runtime.RefreshAgentsAsync(peer.Identity.Id, rescan: false, cancellationToken: TestContext.Current.CancellationToken);
         var notifications = 0;
         peer.Client.AgentCatalogChanged += () => Interlocked.Increment(ref notifications);
         workspace.Agents = Catalog("old/new-model");
