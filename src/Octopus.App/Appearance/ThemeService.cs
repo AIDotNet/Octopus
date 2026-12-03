@@ -1,3 +1,4 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Media;
 using Octopus.Core.Settings;
@@ -89,6 +90,8 @@ public sealed class ThemeService(ISettingsStore settings) : IDisposable
         {
             theme.Preset(preset);
         }
+        var stripHeight = UiTypography.ResolveTopRowHeight(metrics, typography);
+        theme.Token("DockGroupView", "StripHeight", stripHeight.ToString("0.##", CultureInfo.InvariantCulture));
     }
 
     /// <summary>Re-asserts the currently active user typography preset after plugin theme changes.</summary>
@@ -119,9 +122,9 @@ public sealed class ThemeService(ISettingsStore settings) : IDisposable
         var appliedChanged = !ReferenceEquals(s_appliedMetrics, metrics) || s_appliedTypography != typography;
         s_appliedMetrics = metrics;
         s_appliedTypography = typography;
-        WriteAppResources(metrics, typography);
         if (appliedChanged || savedChanged)
         {
+            WriteAppResources(metrics, typography);
             ArcTheme.Apply(t => ConfigureWorkspace(t, metrics, typography));
             DensityChanged?.Invoke(this, metrics);
         }
@@ -174,9 +177,9 @@ public sealed class ThemeService(ISettingsStore settings) : IDisposable
         var appliedChanged = !ReferenceEquals(s_appliedMetrics, metrics) || s_appliedTypography != typography;
         s_appliedMetrics = metrics;
         s_appliedTypography = typography;
-        WriteAppResources(metrics, typography);
         if (appliedChanged || savedChanged)
         {
+            WriteAppResources(metrics, typography);
             ArcTheme.Apply(t => ApplyTypography(t, metrics, typography));
             TypographyChanged?.Invoke(this, typography);
         }

@@ -7,6 +7,8 @@ using Avalonia.Threading;
 using Octopus.App.Appearance;
 using Octopus.App.Common;
 using Octopus.App.Composition;
+using Octopus.App.Files;
+using Octopus.App.Files.Code;
 using Octopus.App.Localization;
 using Octopus.App.Plugins;
 using Octopus.App.Settings.Appearance;
@@ -304,6 +306,68 @@ public sealed class AppearanceTypographyTests
 
         Assert.Equal("Missing Custom Font", vm.SelectedFontFamily);
         Assert.Contains(vm.FontOptions, o => o.Value == "Missing Custom Font" && !string.IsNullOrWhiteSpace(o.Subtitle));
+    }
+
+    [Fact]
+    public void System_font_catalog_filters_windows_vertical_and_macos_hidden_fonts()
+    {
+        var filtered = SystemFontCatalog.FilterAndSort([".AppleSystemUIFont", "@Microsoft YaHei", "@SimSun", "Inter", "inter", "  "]);
+        Assert.Equal(["Inter"], filtered);
+    }
+
+    [AvaloniaFact]
+    public void Case_insensitive_saved_font_canonicalizes_to_installed_option_casing()
+    {
+        var themeService = AppHost.Get<ThemeService>();
+        themeService.SetFontFamily("arial");
+        using var vm = new AppearanceSettingsViewModel(themeService, new FakeFontCatalog(["Arial", "DejaVu Sans"]));
+
+        Assert.Equal("Arial", vm.SelectedFontFamily);
+        Assert.Contains(vm.FontOptions, o => string.Equals(o.Value, vm.SelectedFontFamily, StringComparison.Ordinal));
+    }
+
+    [AvaloniaFact]
+    public void Code_surface_and_code_view_stay_isolated_from_custom_ui_font_and_size()
+    {
+        var themeService = AppHost.Get<ThemeService>();
+        var monoBefore = ReadFontToken(ArcDesignTokenKind.MonoFontFamily);
+
+        var codeSurface = new CodeSurface { Text = "var x = 1;" };
+        var fallbackCodeView = new CodeView { Text = "+added" };
+        var panel = new StackPanel { Children = { codeSurface, fallbackCodeView } };
+        var window = new Window { Width = 600, Height = 400, Content = panel };
+        window.Show();
+        try
+        {
+            themeService.SetFontFamily("Georgia");
+            themeService.SetFontSize(22);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            // Window inherits custom UI typography.
+            Assert.Equal(22, window.FontSize);
+            Assert.Contains("Georgia", window.FontFamily.Name, StringComparison.OrdinalIgnoreCase);
+
+            // CodeSurface and fallback CodeView keep monospace and 13pt even after ClearValue(FontFamilyProperty).
+            codeSurface.MonoFontFamily = "Courier New";
+            codeSurface.MonoFontFamily = null;
+            fallbackCodeView.ClearValue(CodeView.FontFamilyProperty);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(13, codeSurface.CodeView.FontSize);
+            Assert.Equal(13, fallbackCodeView.FontSize);
+            Assert.Equal(monoBefore.Name, codeSurface.CodeView.FontFamily.Name);
+            Assert.Equal(monoBefore.Name, fallbackCodeView.FontFamily.Name);
+
+            // Enlarged UI font scales top-row height above enlarged DockTabHeight to prevent clipping.
+            var scaled = UiTypographyScale.Compute(UiDensityMetrics.Compact, 22);
+            var topRow = UiTypography.ResolveTopRowHeight(UiDensityMetrics.Compact, new UiTypographySpec("Georgia", 22));
+            Assert.True(topRow > scaled.DockTabHeight);
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     private static FontFamily ReadFontToken(ArcDesignTokenKind kind)

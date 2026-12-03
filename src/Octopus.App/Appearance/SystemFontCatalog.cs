@@ -26,8 +26,8 @@ public sealed class SystemFontCatalog : ISystemFontCatalog
                 continue;
             }
             var name = raw.Trim();
-            // Skip macOS CoreText internal hidden fonts (e.g. ".AppleSystemUIFont", ".SF NS").
-            if (name.StartsWith('.'))
+            // Skip macOS CoreText internal hidden fonts (e.g. ".AppleSystemUIFont") and Windows vertical CJK fonts ("@Microsoft YaHei").
+            if (name.StartsWith('.') || name.StartsWith('@'))
             {
                 continue;
             }

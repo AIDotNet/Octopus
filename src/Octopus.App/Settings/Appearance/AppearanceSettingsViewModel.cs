@@ -129,11 +129,15 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
             return;
         }
         var clamped = AppearanceSettings.NormalizeFontSize(value)!.Value;
-        if (Math.Abs(clamped - _themeService.EffectiveFontSize) < 0.05)
+        var stepped = AppearanceSettings.NormalizeFontSize(Math.Round(clamped, 0, MidpointRounding.AwayFromZero))!.Value;
+        if (_themeService.FontSize == stepped)
         {
             return;
         }
-        var stepped = AppearanceSettings.NormalizeFontSize(Math.Round(clamped, 0, MidpointRounding.AwayFromZero))!.Value;
+        if (!_themeService.FontSize.HasValue && Math.Abs(clamped - _themeService.EffectiveFontSize) < 0.05)
+        {
+            return;
+        }
         _themeService.SetFontSize(stepped);
         SyncTypographyFromService();
     }
@@ -189,7 +193,7 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
             {
                 RebuildFontOptionsCore(savedFont);
             }
-            SelectedFontFamily = savedFont ?? "";
+            SelectedFontFamily = CanonicalizeSelectedFont(savedFont);
             HasCustomFontFamily = savedFont is not null;
             FontSize = (decimal)effectiveSize;
             FontSizeSlider = effectiveSize;
@@ -208,7 +212,7 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
         {
             var savedFont = _themeService.FontFamily;
             RebuildFontOptionsCore(savedFont);
-            SelectedFontFamily = savedFont ?? "";
+            SelectedFontFamily = CanonicalizeSelectedFont(savedFont);
         }
         finally
         {
@@ -240,6 +244,19 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
         }
         _lastOptionsFont = savedFont;
         FontOptions = options;
+    }
+
+    private string CanonicalizeSelectedFont(string? savedFont)
+    {
+        if (savedFont is null) return "";
+        foreach (var installed in _installedFonts)
+        {
+            if (string.Equals(installed, savedFont, StringComparison.OrdinalIgnoreCase))
+            {
+                return installed;
+            }
+        }
+        return savedFont;
     }
 
     private void UpdateAccentSelection()

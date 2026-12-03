@@ -153,6 +153,21 @@ public static class UiTypography
     }
 
     /// <summary>
+    /// Computes the effective top-row / dock tab strip height so enlarged dock tabs never clip inside their strip.
+    /// </summary>
+    public static double ResolveTopRowHeight(UiDensityMetrics metrics, UiTypographySpec typography)
+    {
+        var fontSize = AppearanceSettings.NormalizeFontSize(typography.FontSize);
+        if (fontSize is null || fontSize.Value <= metrics.TypeBase)
+        {
+            return metrics.TopRowHeight;
+        }
+        var s = UiTypographyScale.Compute(metrics, fontSize.Value);
+        var stripPadding = Math.Max(0, metrics.TopRowHeight - metrics.DockTabHeight);
+        return Math.Max(metrics.TopRowHeight, Round(s.DockTabHeight + stripPadding));
+    }
+
+    /// <summary>
     /// Scales text-bearing row heights in <paramref name="resources"/> when a custom UI font size exceeds the active
     /// density's base size, preventing vertical clipping while leaving default typography untouched.
     /// </summary>
@@ -164,6 +179,7 @@ public static class UiTypography
             return;
         }
         var heightScale = fontSize.Value / metrics.TypeBase;
+        resources["OctopusTopRowHeight"] = ResolveTopRowHeight(metrics, typography);
         resources["OctopusItemRowHeight"] = Round(metrics.ItemRowHeight * heightScale);
         resources["OctopusFileTreeRowHeight"] = Round(metrics.FileTreeRowHeight * heightScale);
         resources["OctopusGitGroupHeight"] = Round(metrics.GitGroupHeight * heightScale);

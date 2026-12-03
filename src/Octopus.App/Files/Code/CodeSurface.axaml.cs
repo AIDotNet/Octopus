@@ -14,7 +14,11 @@ public partial class CodeSurface : UserControl
     public static readonly StyledProperty<double> CodeFontSizeProperty = AvaloniaProperty.Register<CodeSurface, double>(nameof(CodeFontSize), 13);
     public static readonly StyledProperty<string?> MonoFontFamilyProperty = AvaloniaProperty.Register<CodeSurface, string?>(nameof(MonoFontFamily));
 
-    public CodeSurface() => InitializeComponent();
+    public CodeSurface()
+    {
+        InitializeComponent();
+        Code.FontSize = CodeFontSize;
+    }
 
     public string Text { get => GetValue(TextProperty); set => SetValue(TextProperty, value); }
     public string Language { get => GetValue(LanguageProperty); set => SetValue(LanguageProperty, value); }
