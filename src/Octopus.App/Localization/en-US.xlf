@@ -2109,5 +2109,8 @@
     <unit id="SettingsBackupRestoreConfirm"><segment><source>Restore Configuration</source></segment></unit>
     <unit id="SettingsBackupOverwriteWarning"><segment><source>Overwrite mode replaces your current projects, providers, accounts, bots, sandboxes, plugins, custom agents, and settings with the backup contents.</source></segment></unit>
     <unit id="SettingsBackupChecklistTitle"><segment><source>Post-Restore Re-Authorization Checklist</source></segment></unit>
+    <unit id="AgentGuiCopy"><segment><source>Copy</source></segment></unit>
+    <unit id="AgentGuiCopyAsMarkdown"><segment><source>Copy as Markdown</source></segment></unit>
+    <unit id="AgentGuiSelectAll"><segment><source>Select all</source></segment></unit>
   </file>
 </xliff>

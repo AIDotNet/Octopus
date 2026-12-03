@@ -2110,5 +2110,8 @@
     <unit id="SettingsBackupRestoreConfirm"><segment><source>Restore Configuration</source><target state="translated">恢复配置</target></segment></unit>
     <unit id="SettingsBackupOverwriteWarning"><segment><source>Overwrite mode replaces your current projects, providers, accounts, bots, sandboxes, plugins, custom agents, and settings with the backup contents.</source><target state="translated">覆盖模式会用备份内容替换你当前的项目、提供商、账号、Bot、沙盒、插件、自定义智能体和设置。</target></segment></unit>
     <unit id="SettingsBackupChecklistTitle"><segment><source>Post-Restore Re-Authorization Checklist</source><target state="translated">恢复后重新授权清单</target></segment></unit>
+    <unit id="AgentGuiCopy"><segment><source>Copy</source><target state="translated">复制</target></segment></unit>
+    <unit id="AgentGuiCopyAsMarkdown"><segment><source>Copy as Markdown</source><target state="translated">复制为 Markdown</target></segment></unit>
+    <unit id="AgentGuiSelectAll"><segment><source>Select all</source><target state="translated">全选</target></segment></unit>
   </file>
 </xliff>
