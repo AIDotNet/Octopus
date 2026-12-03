@@ -64,6 +64,9 @@ public class SettingsSearchTests
     [InlineData("插件", "plugins")]
     [InlineData("proxy", "agents")]
     [InlineData("代理", "agents")]
+    [InlineData("interface font", "appearance")]
+    [InlineData("界面字体", "appearance")]
+    [InlineData("界面字号", "appearance")]
     public void Search_matches_cross_section_bilingual_keywords(string query, string expectedSectionKey)
     {
         using var model = new SettingsViewModel(AppHost.Services);

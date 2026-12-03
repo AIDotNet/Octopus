@@ -2112,5 +2112,14 @@
     <unit id="AgentGuiCopy"><segment><source>Copy</source></segment></unit>
     <unit id="AgentGuiCopyAsMarkdown"><segment><source>Copy as Markdown</source></segment></unit>
     <unit id="AgentGuiSelectAll"><segment><source>Select all</source></segment></unit>
+    <unit id="SettingsTypographyGroup"><segment><source>Font &amp; size</source></segment></unit>
+    <unit id="SettingsUiFont"><segment><source>Interface font</source></segment></unit>
+    <unit id="SettingsUiFontHint"><segment><source>Use the active theme's built-in font or replace it with a locally installed font. Terminal and code editor fonts stay independent.</source></segment></unit>
+    <unit id="SettingsUiFontThemeDefault"><segment><source>Follow theme default</source></segment></unit>
+    <unit id="SettingsUiFontSearchPlaceholder"><segment><source>Search installed fonts…</source></segment></unit>
+    <unit id="SettingsUiFontUnavailable"><segment><source>Not installed</source></segment></unit>
+    <unit id="SettingsUiFontSize"><segment><source>Interface font size</source></segment></unit>
+    <unit id="SettingsUiFontSizeHint"><segment><source>Adjust the base interface font size (8–24). Reset to follow the active layout style and theme default.</source></segment></unit>
+    <unit id="SettingsTypographyReset"><segment><source>Reset</source></segment></unit>
   </file>
 </xliff>

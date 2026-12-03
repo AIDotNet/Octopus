@@ -292,6 +292,7 @@ public sealed class PluginThemes : IDisposable
                 b.RemovePreset(PresetName);
                 if (!empty) b.Preset(Preset(light, dark, withControls: true));
                 b.Corners(ArcCornerStyle.Scale(desiredCorners));
+                ThemeService.ApplyCurrentTypography(b);
             });
             Problem = _mascotWarnings.Count == 0 ? null : string.Join("; ", _mascotWarnings);
         }
@@ -304,6 +305,7 @@ public sealed class PluginThemes : IDisposable
                 {
                     b.RemovePreset(PresetName).Preset(Preset(light, dark, withControls: false));
                     b.Corners(ArcCornerStyle.Scale(desiredCorners));
+                    ThemeService.ApplyCurrentTypography(b);
                 });
                 Problem = PluginText.Get("主题里有 Arc 不认识的控件设置，已忽略：", "The theme has control settings Arc does not know; they were ignored: ") + e.Message;
             }
@@ -313,6 +315,7 @@ public sealed class PluginThemes : IDisposable
                 {
                     b.RemovePreset(PresetName);
                     b.Corners(ArcCornerStyle.Scale(desiredCorners));
+                    ThemeService.ApplyCurrentTypography(b);
                 });
                 Problem = inner.Message;
             }
