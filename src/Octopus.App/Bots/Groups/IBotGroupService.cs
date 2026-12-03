@@ -139,6 +139,12 @@ public interface IBotGroupService
 
     BotGroupRoomPage ReadRoom(string groupId, string? threadId = null, long? beforeSequence = null, int limit = 60);
 
+    Task<BotGroupRoomPage> ReadEarlierAsync(string groupId, string? threadId, long beforeSequence, int limit) =>
+        Task.FromResult(ReadRoom(groupId, threadId, beforeSequence, limit));
+
+    /// <summary>The latest page plus any history the reader has opened, including new turns since that page was opened.</summary>
+    BotGroupRoomPage ReadRoomWindow(string groupId, string? threadId, long? oldestSequence, int limit);
+
     Task<BotGroupMessage> SendMessageAsync(
         string groupId,
         int revision,

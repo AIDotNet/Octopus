@@ -839,7 +839,7 @@ public sealed partial class BotGroupMessageItemViewModel : ObservableObject
 /// <summary>Center workspace ViewModel for an active multi-bot Group Room (or thread).</summary>
 public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient<InsertBotGroupMentionRequested>, IDisposable
 {
-    private const int PageStep = 60;
+    internal const int HistoryPageSize = 30;
 
     private readonly IBotGroupService _groups;
     private readonly IBotGroupBotSource _bots;
@@ -870,7 +870,8 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
 
     private volatile string? _activeGroupId;
     private volatile string? _activeThreadId;
-    private int _loadedLimit = PageStep;
+    private long? _oldestLoadedSequence;
+    private int _roomGeneration;
     private long _lastMessageSequence;
     private int _lastGroupRevision = -1;
     private int _lastThreadCount = -1;
@@ -980,6 +981,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
     public IReadOnlyList<MentionToken> MentionTokens { get; private set; } = [];
 
     public event EventHandler<bool>? ScrollToBottomRequested;
+    internal event EventHandler? HistoryPrepending;
     public event EventHandler? FocusComposerRequested;
 
     [ObservableProperty] public partial bool HasGroup { get; private set; }
@@ -1156,10 +1158,10 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
                     || !string.Equals(_activeThreadId, _groups.CurrentThreadId, StringComparison.Ordinal));
             if (switchedRoom)
             {
-                _loadedLimit = PageStep;
-                _lastMessageSequence = 0;
+                Refresh(scrollToBottomIfNew: true);
+                return;
             }
-            else if (e.GroupId is not null
+            if (e.GroupId is not null
                 && !string.Equals(e.GroupId, _activeGroupId, StringComparison.Ordinal))
             {
                 // Change belongs to a background group that is not currently displayed.
@@ -1190,7 +1192,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
                 return;
             }
 
-            Refresh(scrollToBottomIfNew: switchedRoom || e.Kind == BotGroupChangeKind.Messages);
+            Refresh(scrollToBottomIfNew: e.Kind == BotGroupChangeKind.Messages);
         });
     }
 
@@ -1306,6 +1308,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
         var group = _groups.CurrentGroup;
         if (group is null)
         {
+            _roomGeneration++;
             ClearPendingStreamingUpdates();
             HasGroup = false;
             _activeGroupId = null;
@@ -1350,6 +1353,9 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
             || !string.Equals(_activeThreadId, threadId, StringComparison.Ordinal);
         if (switchedRoom)
         {
+            _roomGeneration++;
+            _oldestLoadedSequence = null;
+            _lastMessageSequence = 0;
             ClearPendingStreamingUpdates();
             IsImpactedFilesOpen = false;
             IsMentionPopupOpen = false;
@@ -1378,7 +1384,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
         RebuildComposerPickers(group, threadId);
         RebuildPermissionModePicker(group);
 
-        var page = _groups.ReadRoom(group.Id, threadId, beforeSequence: null, limit: _loadedLimit);
+        var page = _groups.ReadRoomWindow(group.Id, threadId, _oldestLoadedSequence, HistoryPageSize);
         HasEarlier = page.HasEarlier;
 
         var roomMembers = group.GetRoomMembers(threadId);
@@ -1388,6 +1394,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
             .Cast<string>()
             .ToList();
 
+        var firstPage = Messages.Count == 0 && page.Messages.Count > 0;
         var (anyActiveTurn, maxSeq) = SyncMessages(group, page.Messages, memberNames, forceRebuild: switchedRoom);
 
         IsTranscriptEmpty = Messages.Count == 0;
@@ -1401,15 +1408,15 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
 
         var hasNewMessage = maxSeq > _lastMessageSequence;
         _lastMessageSequence = maxSeq;
-        if (switchedRoom || (scrollToBottomIfNew && hasNewMessage))
+        if (switchedRoom || firstPage || (scrollToBottomIfNew && hasNewMessage))
         {
-            ScrollToBottomRequested?.Invoke(this, switchedRoom);
+            ScrollToBottomRequested?.Invoke(this, switchedRoom || firstPage);
         }
     }
 
     private void RefreshMessagesOnly(BotGroupDefinition group, string? threadId, bool scrollToBottomIfNew)
     {
-        var page = _groups.ReadRoom(group.Id, threadId, beforeSequence: null, limit: _loadedLimit);
+        var page = _groups.ReadRoomWindow(group.Id, threadId, _oldestLoadedSequence, HistoryPageSize);
         HasEarlier = page.HasEarlier;
 
         var roomMembers = group.GetRoomMembers(threadId);
@@ -1423,6 +1430,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
             }
         }
 
+        var firstPage = Messages.Count == 0 && page.Messages.Count > 0;
         var (anyActiveTurn, maxSeq) = SyncMessages(group, page.Messages, memberNames, forceRebuild: false);
 
         IsTranscriptEmpty = Messages.Count == 0;
@@ -1432,9 +1440,9 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
 
         var hasNewMessage = maxSeq > _lastMessageSequence;
         _lastMessageSequence = maxSeq;
-        if (scrollToBottomIfNew && hasNewMessage)
+        if (firstPage || (scrollToBottomIfNew && hasNewMessage))
         {
-            ScrollToBottomRequested?.Invoke(this, false);
+            ScrollToBottomRequested?.Invoke(this, firstPage);
         }
     }
 
@@ -1537,6 +1545,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
             Messages.RemoveAt(0);
         }
 
+        if (prependCount > 0) HistoryPrepending?.Invoke(this, EventArgs.Empty);
         for (var p = 0; p < prependCount; p++)
         {
             var msg = incoming[p];
@@ -2315,10 +2324,41 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
     }
 
     [RelayCommand]
-    private void LoadEarlier()
+    private async Task LoadEarlierAsync()
     {
-        _loadedLimit += PageStep;
-        Refresh(scrollToBottomIfNew: false);
+        if (!HasEarlier || Messages.Count == 0 || _groups.CurrentGroup is not { } group) return;
+        var generation = _roomGeneration;
+        var threadId = _activeThreadId;
+        var before = Messages[0].Sequence;
+        await RunCommandAsync(async () =>
+        {
+            var page = await _groups.ReadEarlierAsync(group.Id, threadId, before, HistoryPageSize);
+            if (_disposed || generation != _roomGeneration) return;
+            if (page.Messages.Count == 0)
+            {
+                HasEarlier = page.HasEarlier;
+                return;
+            }
+            _oldestLoadedSequence = page.Messages[0].Sequence;
+            RefreshMessagesOnly(group, threadId, scrollToBottomIfNew: false);
+        });
+    }
+
+    internal void ShowLatestPage()
+    {
+        // The workspace keeps hidden room views alive. Returning to one starts at the latest page as on first open.
+        _roomGeneration++;
+        if (_oldestLoadedSequence is not null)
+        {
+            _oldestLoadedSequence = null;
+            Refresh(scrollToBottomIfNew: false);
+        }
+        ScrollToBottomRequested?.Invoke(this, true);
+    }
+
+    internal void KeepVisibleHistory()
+    {
+        if (Messages.Count > 0) _oldestLoadedSequence ??= Messages[0].Sequence;
     }
 
     private async Task SetReplyModeAsync(BotGroupReplyMode mode)

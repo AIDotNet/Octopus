@@ -14,13 +14,16 @@ public partial class BotGroupRoomView : UserControl
 {
     private BotGroupRoomViewModel? _model;
     private ScrollViewer? _transcriptScroller;
+    private bool _followTail = true;
+    private bool _scrollQueued;
+    private bool _restoringAnchor;
 
     public BotGroupRoomView()
     {
         InitializeComponent();
         MarkdownServices.SetServices(this, MarkdownImageCacheService.TryCurrent?.DefaultServices ?? AgentMarkdownLinks.DefaultServices);
         ComposerInput.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
-        TranscriptList.TemplateApplied += (_, _) => HookTranscriptScroller();
+        TranscriptList.TemplateApplied += (_, e) => HookTranscriptScroller(e.NameScope.Find<ScrollViewer>("PART_ScrollViewer"));
     }
 
     protected override void OnDataContextChanged(EventArgs e)
@@ -29,20 +32,24 @@ public partial class BotGroupRoomView : UserControl
         if (_model is not null)
         {
             _model.ScrollToBottomRequested -= OnScrollToBottomRequested;
+            _model.HistoryPrepending -= OnHistoryPrepending;
             _model.FocusComposerRequested -= OnFocusComposerRequested;
         }
         _model = DataContext as BotGroupRoomViewModel;
         if (_model is not null)
         {
             _model.ScrollToBottomRequested += OnScrollToBottomRequested;
+            _model.HistoryPrepending += OnHistoryPrepending;
             _model.FocusComposerRequested += OnFocusComposerRequested;
         }
+        _model?.ShowLatestPage();
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        Dispatcher.UIThread.Post(HookTranscriptScroller, DispatcherPriority.Loaded);
+        HookTranscriptScroller(TranscriptList.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault());
+        _model?.ShowLatestPage();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -53,60 +60,99 @@ public partial class BotGroupRoomView : UserControl
         _model?.IsMentionPopupOpen = false;
     }
 
-    private ScrollViewer? FindTranscriptScrollViewer() =>
-        _transcriptScroller ??= TranscriptList.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
-
-    private void HookTranscriptScroller()
+    private void HookTranscriptScroller(ScrollViewer? scroller)
     {
-        var scroller = TranscriptList.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
-        if (ReferenceEquals(scroller, _transcriptScroller))
-        {
-            UpdateScrollToBottomButton();
-            return;
-        }
+        if (ReferenceEquals(scroller, _transcriptScroller)) return;
         _transcriptScroller?.ScrollChanged -= OnTranscriptScrollChanged;
         _transcriptScroller = scroller;
         _transcriptScroller?.ScrollChanged += OnTranscriptScrollChanged;
-        UpdateScrollToBottomButton();
+        QueueScrollToEnd();
     }
 
-    private void OnTranscriptScrollChanged(object? sender, ScrollChangedEventArgs e) => UpdateScrollToBottomButton();
-
-    private void UpdateScrollToBottomButton()
+    private void OnTranscriptScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
-        if (_transcriptScroller is null)
-        {
-            ScrollToBottomButton.IsVisible = false;
-            return;
-        }
-        var remaining = _transcriptScroller.Extent.Height - _transcriptScroller.Viewport.Height - _transcriptScroller.Offset.Y;
+        if (sender is not ScrollViewer scroller || scroller.Viewport.Height <= 0 || _restoringAnchor) return;
+        var remaining = scroller.Extent.Height - scroller.Viewport.Height - scroller.Offset.Y;
         ScrollToBottomButton.IsVisible = remaining > 90;
+        var layoutClamp = Math.Max(0, e.ViewportDelta.Y) + Math.Max(0, -e.ExtentDelta.Y);
+        if (e.OffsetDelta.Y < -layoutClamp - 0.5 && remaining > 1)
+        {
+            _followTail = false;
+            _model?.KeepVisibleHistory();
+            if (scroller.Offset.Y <= 96 && _model is { HasEarlier: true } room)
+            {
+                // Collection changes must happen outside the ScrollViewer's layout pass.
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (!_followTail && !_restoringAnchor && _model == room && _transcriptScroller == scroller
+                        && scroller.Offset.Y <= 96 && room.LoadEarlierCommand.CanExecute(null))
+                    {
+                        room.LoadEarlierCommand.Execute(null);
+                    }
+                }, DispatcherPriority.Background);
+            }
+        }
+        else if (e.OffsetDelta.Y > 0 && remaining <= 1)
+        {
+            _followTail = true;
+        }
+        if (_followTail && remaining > 1 && (e.ExtentDelta.Y != 0 || e.ViewportDelta.Y != 0))
+            QueueScrollToEnd();
     }
 
-    private void OnScrollToBottomButtonClick(object? sender, RoutedEventArgs e)
+    private void OnHistoryPrepending(object? sender, EventArgs e)
     {
-        FindTranscriptScrollViewer()?.ScrollToEnd();
-        ScrollToBottomButton.IsVisible = false;
+        if (_transcriptScroller is not { } scroller) return;
+        _followTail = false;
+        foreach (var container in TranscriptList.GetRealizedContainers())
+        {
+            if (container.DataContext is not BotGroupMessageItemViewModel message
+                || container.TranslatePoint(default, scroller) is not { } position
+                || position.Y + container.Bounds.Height <= 0 || position.Y >= scroller.Bounds.Height
+                || container.TranslatePoint(default, this) is not { } anchor)
+            {
+                continue;
+            }
+
+            _restoringAnchor = true;
+            Dispatcher.UIThread.Post(() =>
+            {
+                try
+                {
+                    if (_followTail || _transcriptScroller != scroller || !TranscriptList.Items.Contains(message)) return;
+                    TranscriptList.UpdateLayout();
+                    if (TranscriptList.ContainerFromItem(message) is null)
+                    {
+                        TranscriptList.ScrollIntoView(message);
+                        TranscriptList.UpdateLayout();
+                    }
+                    if (TranscriptList.ContainerFromItem(message)?.TranslatePoint(default, this) is { } current)
+                        scroller.Offset = scroller.Offset.WithY(scroller.Offset.Y + current.Y - anchor.Y);
+                }
+                finally { _restoringAnchor = false; }
+            }, DispatcherPriority.Background);
+            break;
+        }
     }
+
+    private void OnScrollToBottomButtonClick(object? sender, RoutedEventArgs e) => _model?.ShowLatestPage();
 
     private void OnScrollToBottomRequested(object? sender, bool force)
     {
+        if (force) _followTail = true;
+        QueueScrollToEnd();
+    }
+
+    private void QueueScrollToEnd()
+    {
+        if (!_followTail || _scrollQueued || _transcriptScroller is null) return;
+        _scrollQueued = true;
         Dispatcher.UIThread.Post(() =>
         {
-            if (FindTranscriptScrollViewer() is not { } scroller)
-            {
-                return;
-            }
-            var remaining = scroller.Extent.Height - scroller.Viewport.Height - scroller.Offset.Y;
-            if (force || remaining < 120)
-            {
-                scroller.ScrollToEnd();
-                ScrollToBottomButton.IsVisible = false;
-            }
-            else
-            {
-                UpdateScrollToBottomButton();
-            }
+            _scrollQueued = false;
+            if (!_followTail || _transcriptScroller is not { } scroller) return;
+            scroller.ScrollToEnd();
+            ScrollToBottomButton.IsVisible = false;
         }, DispatcherPriority.Background);
     }
 

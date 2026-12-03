@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
@@ -20,6 +21,79 @@ namespace Octopus.App.Tests;
 
 public sealed class BotGroupUiTests
 {
+    [AvaloniaFact]
+    public async Task Room_opens_at_tail_and_prepends_a_page_without_moving_the_reader()
+    {
+        var bots = AppHost.Get<IBotService>();
+        var topic = new BotGroupThread();
+        var group = new BotGroupDefinition { Name = "History", Threads = [topic] };
+        var store = new InMemoryBotGroupStore(new BotGroupsDocument { Groups = [group] });
+        store.UpdateRoom(group.Id, room =>
+        {
+            for (var i = 1; i <= 245; i++)
+            {
+                var text = string.Join("\n", Enumerable.Repeat($"Message {i}", i % 6 + 1));
+                room.Messages.Add(new BotGroupMessage { Sequence = i, Text = text });
+            }
+            room.Messages.Add(new BotGroupMessage { Sequence = 246, ThreadId = topic.Id, Text = "Topic only" });
+        });
+        using var groups = new BotGroupService(store, bots, () => null);
+        groups.SelectGroup(group.Id);
+        using var room = new BotGroupRoomViewModel(groups, bots, AppHost.Get<IDialogService>(), AppHost.Get<IAgentCatalog>());
+        var view = new BotGroupRoomView { DataContext = room };
+        var window = new Window { Width = 900, Height = 650, Content = view };
+        window.Show();
+        try
+        {
+            Frames.Pump();
+            var list = view.GetVisualDescendants().OfType<ItemsControl>().Single(c => c.Name == "TranscriptList");
+            var scroller = list.GetVisualDescendants().OfType<ScrollViewer>().First();
+            bool AtTail() => scroller.Offset.Y > 0 && scroller.Extent.Height - scroller.Viewport.Height - scroller.Offset.Y < 2;
+            Assert.True(Frames.Until(AtTail));
+            Assert.Equal(30, room.Messages.Count);
+            var previousFirst = room.Messages[0];
+            scroller.ScrollToHome();
+            Assert.True(Frames.Until(() => room.Messages.Count == 60));
+            Frames.Pump();
+            var anchor = Assert.IsAssignableFrom<Control>(list.ContainerFromItem(previousFirst));
+            Assert.InRange(anchor.TranslatePoint(default, scroller)!.Value.Y, -2, 25);
+
+            store.UpdateRoom(group.Id, r => r.Messages.Add(new() { Sequence = 247, Text = "Arrived while reading" }));
+            room.Refresh(scrollToBottomIfNew: true);
+            Frames.Pump();
+            Assert.Equal(61, room.Messages.Count);
+            Assert.Same(previousFirst, room.Messages[30]);
+            Assert.False(AtTail());
+
+            // Reach the very first message, including history beyond the service's 200-per-read cap.
+            while (room.HasEarlier)
+            {
+                var count = room.Messages.Count;
+                await room.LoadEarlierCommand.ExecuteAsync(null);
+                Assert.InRange(room.Messages.Count - count, 1, 30);
+                Frames.Pump();
+            }
+            Assert.Equal(246, room.Messages.Count);
+            Assert.Equal(1L, room.Messages[0].Sequence);
+
+            window.Content = null;
+            Frames.Pump();
+            window.Content = view;
+            Assert.True(Frames.Until(() => room.Messages.Count == 30 && AtTail()));
+            await room.LoadEarlierCommand.ExecuteAsync(null);
+            groups.SelectGroup(group.Id, topic.Id);
+            Assert.Equal("Topic only", Assert.Single(room.Messages).Text);
+            groups.SelectGroup(group.Id);
+            Assert.Equal(30, room.Messages.Count);
+            Assert.True(Frames.Until(AtTail));
+        }
+        finally
+        {
+            window.Close();
+            bots.ClearActiveGroup();
+        }
+    }
+
     private sealed class FixedWindowAccessor(TopLevel window) : IWindowAccessor
     {
         public TopLevel? Window { get; set; } = window;
