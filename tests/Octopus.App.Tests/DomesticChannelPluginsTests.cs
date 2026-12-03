@@ -6,14 +6,12 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Octopus.Acp.Protocol;
 using Octopus.Agents;
 using Octopus.App.AgentGui;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Channels;
 using Octopus.App.Common;
 using Octopus.Core.Agents;
-using Octopus.Core.Bots;
 using Octopus.Core.Bots.Channels;
 using Octopus.Core.Plugins;
 using Octopus.Platform;
@@ -885,10 +883,15 @@ public sealed class DomesticChannelPluginsTests : IAsyncDisposable
             {
                 var n = Interlocked.Increment(ref _qrPolls);
                 if (n == 1)
+                {
                     await WriteJsonAsync(ctx.Response, 200, new JsonObject { ["status"] = "wait" });
+                }
                 else if (n == 2)
+                {
                     await WriteJsonAsync(ctx.Response, 200, new JsonObject { ["status"] = "scaned" });
+                }
                 else
+                {
                     await WriteJsonAsync(ctx.Response, 200, new JsonObject
                     {
                         ["status"] = "confirmed",
@@ -897,6 +900,7 @@ public sealed class DomesticChannelPluginsTests : IAsyncDisposable
                         ["ilink_user_id"] = "wx_owner_01",
                         ["baseurl"] = BaseUrl,
                     });
+                }
             }
             else if (path == "/ilink/bot/getupdates")
             {
