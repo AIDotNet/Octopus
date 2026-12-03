@@ -7379,7 +7379,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (_session is null || !CanForkSession) return;
         try
         {
-            var forked = await _session.ForkSessionAsync(WorkingDirectory);
+            var session = _session;
+            AcpSessionStartResult forked;
+            try
+            {
+                forked = await session.ForkSessionAsync(WorkingDirectory);
+            }
+            catch (AcpRpcException ex) when (ex.Code == ResourceNotFoundCode
+                && session.SessionId is { Length: > 0 } sourceId
+                && ClaudeTranscriptElsewhere(sourceId) is { } overrides)
+            {
+                forked = await session.ForkSessionInSeparateProcessAsync(sourceId, WorkingDirectory, overrides);
+            }
             if (string.IsNullOrWhiteSpace(forked.SessionId)) return;
             var opts = new AgentLaunchOptions
             {
@@ -7401,6 +7412,41 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 ErrorBanner = ex.Message;
                 OnPropertyChanged(nameof(HasErrorBanner));
             });
+        }
+    }
+
+    private const int ResourceNotFoundCode = -32002;
+
+    /// <summary>
+    /// When Claude's adapter cannot find <paramref name="sessionId"/> to fork, the environment that points a process at
+    /// the configuration directory actually holding its transcript; null when no other directory holds it. A wrapper
+    /// launcher (<c>profiles.claude.command = "rec"</c>) sets <c>CLAUDE_CONFIG_DIR</c> only for the CLI it spawns, while
+    /// the adapter copies the transcript from its own <c>CLAUDE_CONFIG_DIR</c> (default <c>~/.claude</c>).
+    /// </summary>
+    private IReadOnlyDictionary<string, string?>? ClaudeTranscriptElsewhere(string sessionId)
+    {
+        if (!string.Equals(AgentId, "claude", StringComparison.OrdinalIgnoreCase)) return null;
+        const string variable = "CLAUDE_CONFIG_DIR";
+        try
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var found = ClaudeSessionLocator.FindOtherDirectory(
+                home,
+                _launchedEvidence?.AccountDirectory,
+                WorkingDirectory,
+                sessionId,
+                _appPaths?.DataDirectory);
+            if (found is null) return null;
+            // Claude reads ~/.claude.json only while CLAUDE_CONFIG_DIR is unset, so ~/.claude is reached by unsetting it.
+            var isDefault = string.Equals(
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(found)),
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(home, ".claude"))),
+                OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+            return new Dictionary<string, string?>(StringComparer.Ordinal) { [variable] = isDefault ? null : found };
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
         }
     }
 

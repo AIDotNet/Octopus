@@ -1952,6 +1952,70 @@ public class AcpRuntimeAndPermissionTests
         }
     }
 
+    [Theory]
+    [InlineData("/accounts/other", "/accounts/other")]
+    [InlineData(null, "unset")]
+    public async Task Fork_in_separate_process_starts_a_helper_with_the_overridden_environment(string? overrideValue, string expectedSeen)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var ct = TestContext.Current.CancellationToken;
+        var tmpDir = Directory.CreateTempSubdirectory("octopus-acp-fork-helper-").FullName;
+        var scriptPath = Path.Combine(tmpDir, "mock-adapter.sh");
+        var forkLog = Path.Combine(tmpDir, "fork-request");
+
+        // Answers initialize (advertising fork), session/new, and session/fork; the forked id carries the
+        // CLAUDE_CONFIG_DIR this process was started with, and the fork request is written to a file.
+        var script = """
+            #!/bin/sh
+            IFS= read -r _init || exit 1
+            printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"synthetic-acp","version":"1.0.0"},"agentCapabilities":{"sessionCapabilities":{"fork":{}}}}}\n'
+            IFS= read -r _new || exit 1
+            printf '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"helper-new"}}\n'
+            IFS= read -r fork || exit 1
+            printf '%s\n' "$fork" > "__FORK_LOG__"
+            printf '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"forked:%s"}}\n' "${CLAUDE_CONFIG_DIR-unset}"
+            while IFS= read -r _rest; do :; done
+            """
+            .Replace("__FORK_LOG__", forkLog, StringComparison.Ordinal);
+        await File.WriteAllTextAsync(scriptPath, script, new UTF8Encoding(false), ct);
+
+        var plan = new AcpLaunchPlan(
+            Executable: "/bin/sh",
+            Arguments: [scriptPath],
+            Environment: new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["PATH"] = "/usr/bin:/bin",
+                ["CLAUDE_CONFIG_DIR"] = "/accounts/adapter",
+            },
+            UnsetEnvironment: [],
+            WorkingDirectory: tmpDir,
+            DialectId: "generic",
+            PermissionStrategy: AcpPermissionStrategy.ClientApproval,
+            SourceLabel: "synthetic-acp-process");
+
+        // The session itself is never started: the helper is a process of its own.
+        await using var session = new AcpProcessSession(plan, GenericAcpDialect.Instance, new AcpSessionCallbacks());
+        try
+        {
+            var forked = await session.ForkSessionInSeparateProcessAsync(
+                "source-session",
+                tmpDir,
+                new Dictionary<string, string?> { ["CLAUDE_CONFIG_DIR"] = overrideValue },
+                ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+            Assert.Equal("forked:" + expectedSeen, forked.SessionId);
+            using var request = JsonDocument.Parse(await File.ReadAllTextAsync(forkLog, ct));
+            Assert.Equal("session/fork", request.RootElement.GetProperty("method").GetString());
+            Assert.Equal("source-session", request.RootElement.GetProperty("params").GetProperty("sessionId").GetString());
+            Assert.Equal(0, request.RootElement.GetProperty("params").GetProperty("mcpServers").GetArrayLength());
+            Assert.Null(session.SessionId);
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch (IOException) { }
+        }
+    }
+
     [Fact]
     public async Task Initialize_defaults_to_v2_and_negotiates_down_when_v1_agent_replies_v1()
     {
