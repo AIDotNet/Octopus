@@ -2109,5 +2109,30 @@
     <unit id="SettingsBackupRestoreConfirm"><segment><source>Restore Configuration</source></segment></unit>
     <unit id="SettingsBackupOverwriteWarning"><segment><source>Overwrite mode replaces your current projects, providers, accounts, bots, sandboxes, plugins, custom agents, and settings with the backup contents.</source></segment></unit>
     <unit id="SettingsBackupChecklistTitle"><segment><source>Post-Restore Re-Authorization Checklist</source></segment></unit>
+    <unit id="BotWorkItemNewButton"><segment><source>New item</source></segment></unit>
+    <unit id="BotWorkItemEdit"><segment><source>Edit</source></segment></unit>
+    <unit id="BotWorkItemDelete"><segment><source>Delete</source></segment></unit>
+    <unit id="BotWorkItemOpenChat"><segment><source>Open chat</source></segment></unit>
+    <unit id="BotWorkItemStatusMenu"><segment><source>Change status</source></segment></unit>
+    <unit id="BotWorkItemStatusPlanned"><segment><source>Planned</source></segment></unit>
+    <unit id="BotWorkItemStatusWorking"><segment><source>Working</source></segment></unit>
+    <unit id="BotWorkItemStatusNeedsYou"><segment><source>Needs you</source></segment></unit>
+    <unit id="BotWorkItemStatusDone"><segment><source>Done</source></segment></unit>
+    <unit id="BotWorkItemStatusCanceled"><segment><source>Canceled</source></segment></unit>
+    <unit id="BotWorkItemDialogCreateTitle"><segment><source>New work item</source></segment></unit>
+    <unit id="BotWorkItemDialogCreateDescription"><segment><source>Track a task, ongoing work, or a decision item for this Bot.</source></segment></unit>
+    <unit id="BotWorkItemDialogEditTitle"><segment><source>Edit work item</source></segment></unit>
+    <unit id="BotWorkItemDialogEditDescription"><segment><source>Update the title, status, details, or quick-choice options.</source></segment></unit>
+    <unit id="BotWorkItemDialogTitleLabel"><segment><source>Title</source></segment></unit>
+    <unit id="BotWorkItemDialogTitlePlaceholder"><segment><source>e.g. Review release checklist</source></segment></unit>
+    <unit id="BotWorkItemDialogStatusLabel"><segment><source>Status</source></segment></unit>
+    <unit id="BotWorkItemDialogQuestionLabel"><segment><source>Details / Question (optional)</source></segment></unit>
+    <unit id="BotWorkItemDialogQuestionPlaceholder"><segment><source>Add background context or a question for quick review</source></segment></unit>
+    <unit id="BotWorkItemDialogOptionsLabel"><segment><source>Quick options (optional)</source></segment></unit>
+    <unit id="BotWorkItemDialogOptionsPlaceholder"><segment><source>One option per line or comma-separated, e.g. Merge, Hold</source></segment></unit>
+    <unit id="BotWorkItemDialogOptionsHint"><segment><source>Shown as action buttons when status is Needs you.</source></segment></unit>
+    <unit id="BotWorkItemDialogCreate"><segment><source>Create</source></segment></unit>
+    <unit id="BotWorkItemDeleteConfirmTitle"><segment><source>Delete work item #{0}?</source></segment></unit>
+    <unit id="BotWorkItemDeleteConfirmBody"><segment><source>"{0}" will be permanently removed from this Bot.</source></segment></unit>
   </file>
 </xliff>

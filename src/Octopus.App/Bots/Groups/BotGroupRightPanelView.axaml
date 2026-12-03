@@ -102,6 +102,37 @@
                 <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
             </Style>
         </Style>
+
+        <Style Selector="Button.workitem-status-pill">
+            <Setter Property="Padding" Value="7,2" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="999" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="PART_Pill"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}" VerticalContentAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover /template/ Border#PART_Pill">
+                <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+            </Style>
+        </Style>
+
+        <Style Selector="TextBlock.workitem-title.closed">
+            <Setter Property="TextDecorations" Value="Strikethrough" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+        </Style>
     </UserControl.Styles>
 
     <Grid Background="{DynamicResource OctopusThemePanelBackground}" RowDefinitions="Auto,Auto,*">
@@ -211,7 +242,7 @@
                             <DataTemplate x:DataType="grp:BotGroupWorkItemCardViewModel">
                                 <Border Classes="bot-card">
                                     <StackPanel Spacing="6">
-                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
                                             <Border Padding="6,1" CornerRadius="999" Background="{arc:ArcDesignTokenResource SurfaceMuted}"
                                                     BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
                                                 <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
@@ -220,16 +251,55 @@
                                                 </StackPanel>
                                             </Border>
                                             <TextBlock Grid.Column="1" Classes="hint" Text="{Binding NumberText}" VerticalAlignment="Center" />
-                                            <Border Grid.Column="2" Padding="5,1" CornerRadius="999"
-                                                    Background="{arc:ArcDesignTokenResource BorderSubtle}">
-                                                <TextBlock Classes="hint" FontSize="10" Text="{Binding StatusLabel}" />
-                                            </Border>
+                                            <Button Grid.Column="2" Classes="workitem-status-pill" VerticalAlignment="Center"
+                                                    IsEnabled="{Binding CanManage}"
+                                                    AutomationProperties.Name="{l:AppLangResource BotWorkItemStatusMenu}"
+                                                    arc:Tooltip.Tip="{l:AppLangResource BotWorkItemStatusMenu}">
+                                                <Button.Flyout>
+                                                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                                        <MenuItem Header="{l:AppLangResource BotWorkItemStatusPlanned}" Command="{Binding MarkPlannedCommand}" />
+                                                        <MenuItem Header="{l:AppLangResource BotWorkItemStatusWorking}" Command="{Binding MarkWorkingCommand}" />
+                                                        <MenuItem Header="{l:AppLangResource BotWorkItemStatusNeedsYou}" Command="{Binding MarkNeedsYouCommand}" />
+                                                        <MenuItem Header="{l:AppLangResource BotWorkItemStatusDone}" Command="{Binding MarkDoneCommand}" />
+                                                        <MenuItem Header="{l:AppLangResource BotWorkItemStatusCanceled}" Command="{Binding MarkCanceledCommand}" />
+                                                    </MenuFlyout>
+                                                </Button.Flyout>
+                                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                    <Ellipse Width="6" Height="6" IsVisible="{Binding IsNeedsYou}" Fill="{arc:ArcDesignTokenResource Warning}" VerticalAlignment="Center" />
+                                                    <Ellipse Width="6" Height="6" IsVisible="{Binding IsWorking}" Fill="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" />
+                                                    <Ellipse Width="6" Height="6" IsVisible="{Binding IsDone}" Fill="{arc:ArcDesignTokenResource Success}" VerticalAlignment="Center" />
+                                                    <Ellipse Width="6" Height="6" IsVisible="{Binding IsPlanned}" Fill="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
+                                                    <Ellipse Width="6" Height="6" IsVisible="{Binding IsCanceled}" Fill="{arc:ArcDesignTokenResource TextMuted}" Opacity="0.55" VerticalAlignment="Center" />
+                                                    <TextBlock Classes="hint" FontSize="10" Text="{Binding StatusLabel}" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+                                            <arc:Button Grid.Column="3" Classes="ex-icon" Variant="Ghost" VerticalAlignment="Center"
+                                                        IsVisible="{Binding CanManage}"
+                                                        AutomationProperties.Name="{l:AppLangResource ExplorerMore}"
+                                                        arc:Tooltip.Tip="{l:AppLangResource ExplorerMore}">
+                                                <arc:Button.Flyout>
+                                                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                                        <MenuItem Header="{l:AppLangResource BotWorkItemEdit}" Command="{Binding EditCommand}" />
+                                                        <MenuItem Header="{l:AppLangResource BotWorkItemStatusMenu}">
+                                                            <MenuItem Header="{l:AppLangResource BotWorkItemStatusPlanned}" Command="{Binding MarkPlannedCommand}" />
+                                                            <MenuItem Header="{l:AppLangResource BotWorkItemStatusWorking}" Command="{Binding MarkWorkingCommand}" />
+                                                            <MenuItem Header="{l:AppLangResource BotWorkItemStatusNeedsYou}" Command="{Binding MarkNeedsYouCommand}" />
+                                                            <MenuItem Header="{l:AppLangResource BotWorkItemStatusDone}" Command="{Binding MarkDoneCommand}" />
+                                                            <MenuItem Header="{l:AppLangResource BotWorkItemStatusCanceled}" Command="{Binding MarkCanceledCommand}" />
+                                                        </MenuItem>
+                                                        <Separator />
+                                                        <MenuItem Header="{l:AppLangResource BotWorkItemDelete}" Command="{Binding DeleteCommand}" />
+                                                    </MenuFlyout>
+                                                </arc:Button.Flyout>
+                                                <lucide:LucideIcon Kind="Ellipsis" Size="14" />
+                                            </arc:Button>
                                         </Grid>
 
-                                        <TextBlock Classes="body" FontWeight="SemiBold" Text="{Binding Title}" TextWrapping="Wrap" />
+                                        <TextBlock Classes="body workitem-title" Classes.closed="{Binding IsClosed}" FontWeight="SemiBold" Text="{Binding Title}" TextWrapping="Wrap" />
                                         <TextBlock Classes="hint" TextWrapping="Wrap" IsVisible="{Binding HasQuestion}" Text="{Binding Question}" />
+                                        <TextBlock Classes="hint" FontSize="11" TextWrapping="Wrap" IsVisible="{Binding HasMeta}" Text="{Binding Meta}" />
 
-                                        <ItemsControl ItemsSource="{Binding Options}" IsVisible="{Binding IsNeedsYou}">
+                                        <ItemsControl ItemsSource="{Binding Options}" IsVisible="{Binding ShowOptions}">
                                             <ItemsControl.ItemsPanel>
                                                 <ItemsPanelTemplate>
                                                     <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6" />

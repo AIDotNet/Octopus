@@ -1346,51 +1346,170 @@ public sealed class BotService : IBotService
         BotWorkItemStatus status = BotWorkItemStatus.Planned,
         string? question = null,
         IReadOnlyList<string>? options = null,
-        string? chatId = null)
+        string? chatId = null,
+        string? meta = null)
     {
         EnsureLoaded();
-        var bot = FindBot(botId);
-        if (bot is null || string.IsNullOrWhiteSpace(title)) return null;
+        if (string.IsNullOrWhiteSpace(botId) || string.IsNullOrWhiteSpace(title)) return null;
+        if (FindBot(botId) is null) return null;
 
         var now = DateTimeOffset.UtcNow;
-        var nextNumber = bot.Items.Count > 0 ? bot.Items.Max(i => i.Number) + 1 : 1;
         var item = new BotWorkItem
         {
             Id = Guid.NewGuid().ToString("N"),
-            Number = nextNumber,
             Title = title.Trim(),
             Status = status,
-            Question = question,
-            Options = options is null ? [] : [.. options],
-            ChatId = chatId,
+            Question = NormalizeOptionalText(question),
+            Options = NormalizeWorkItemOptions(options),
+            ChatId = NormalizeOptionalText(chatId),
+            Meta = NormalizeOptionalText(meta),
             CreatedAt = now,
             UpdatedAt = now,
         };
 
-        _store.Update(d =>
+        var added = _store.TryUpdate(d =>
         {
-            if (d.Bots.FirstOrDefault(b => b.Id == botId) is { } target)
-            {
-                target.Items.Insert(0, item);
-            }
+            if (d.Bots.FirstOrDefault(b => b.Id == botId) is not { } target) return false;
+            item.Number = target.Items.Count > 0 ? target.Items.Max(i => i.Number) + 1 : 1;
+            target.Items.Insert(0, item);
+            return true;
         });
+        if (!added) return null;
+
         Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Items, FindBot(botId)));
         return item;
+    }
+
+    public BotWorkItem? UpdateWorkItem(
+        string botId,
+        string itemId,
+        string? title = null,
+        BotWorkItemStatus? status = null,
+        string? question = null,
+        bool updateQuestion = false,
+        IReadOnlyList<string>? options = null,
+        bool updateOptions = false,
+        string? meta = null,
+        bool updateMeta = false)
+    {
+        EnsureLoaded();
+        if (string.IsNullOrWhiteSpace(botId) || string.IsNullOrWhiteSpace(itemId)) return null;
+        string? normalizedTitle = null;
+        if (title is not null)
+        {
+            normalizedTitle = title.Trim();
+            if (normalizedTitle.Length == 0) return null;
+        }
+
+        var normalizedQuestion = updateQuestion ? NormalizeOptionalText(question) : null;
+        var normalizedOptions = updateOptions ? NormalizeWorkItemOptions(options) : null;
+        var normalizedMeta = updateMeta ? NormalizeOptionalText(meta) : null;
+        BotWorkItem? updatedItem = null;
+        var found = false;
+
+        var changed = _store.TryUpdate(d =>
+        {
+            if (d.Bots.FirstOrDefault(b => b.Id == botId)?.Items.FirstOrDefault(i => i.Id == itemId) is not { } item)
+            {
+                return false;
+            }
+            found = true;
+            updatedItem = item;
+            var modified = false;
+
+            if (normalizedTitle is not null && !string.Equals(item.Title, normalizedTitle, StringComparison.Ordinal))
+            {
+                item.Title = normalizedTitle;
+                modified = true;
+            }
+            if (status is { } nextStatus && item.Status != nextStatus)
+            {
+                item.Status = nextStatus;
+                modified = true;
+            }
+            if (updateQuestion && !string.Equals(item.Question, normalizedQuestion, StringComparison.Ordinal))
+            {
+                item.Question = normalizedQuestion;
+                modified = true;
+            }
+            if (updateOptions && !item.Options.SequenceEqual(normalizedOptions!, StringComparer.Ordinal))
+            {
+                item.Options = [.. normalizedOptions!];
+                modified = true;
+            }
+            if (updateMeta && !string.Equals(item.Meta, normalizedMeta, StringComparison.Ordinal))
+            {
+                item.Meta = normalizedMeta;
+                modified = true;
+            }
+
+            if (!modified) return false;
+            item.UpdatedAt = DateTimeOffset.UtcNow;
+            return true;
+        });
+
+        if (!found) return null;
+        if (changed)
+        {
+            Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Items, FindBot(botId)));
+        }
+        return FindBot(botId)?.Items.FirstOrDefault(i => i.Id == itemId) ?? updatedItem;
+    }
+
+    public BotWorkItem? SetWorkItemStatus(string botId, string itemId, BotWorkItemStatus status, string? meta = null, bool updateMeta = false) =>
+        UpdateWorkItem(botId, itemId, status: status, meta: meta, updateMeta: updateMeta);
+
+    public bool DeleteWorkItem(string botId, string itemId)
+    {
+        EnsureLoaded();
+        if (string.IsNullOrWhiteSpace(botId) || string.IsNullOrWhiteSpace(itemId)) return false;
+
+        var removed = _store.TryUpdate(d =>
+            d.Bots.FirstOrDefault(b => b.Id == botId)?.Items.RemoveAll(i => i.Id == itemId) > 0);
+        if (!removed) return false;
+
+        Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Items, FindBot(botId)));
+        return true;
     }
 
     public void ResolveWorkItem(string botId, string itemId, string? chosenOption = null)
     {
         EnsureLoaded();
-        _store.Update(d =>
+        if (string.IsNullOrWhiteSpace(botId) || string.IsNullOrWhiteSpace(itemId)) return;
+        var chosen = NormalizeOptionalText(chosenOption);
+        var updated = _store.TryUpdate(d =>
         {
-            if (d.Bots.FirstOrDefault(b => b.Id == botId)?.Items.FirstOrDefault(i => i.Id == itemId) is { } item)
+            if (d.Bots.FirstOrDefault(b => b.Id == botId)?.Items.FirstOrDefault(i => i.Id == itemId) is not { } item)
             {
-                item.Status = BotWorkItemStatus.Done;
-                item.Meta = string.IsNullOrWhiteSpace(chosenOption) ? item.Meta : chosenOption;
-                item.UpdatedAt = DateTimeOffset.UtcNow;
+                return false;
             }
+            item.Status = BotWorkItemStatus.Done;
+            if (chosen is not null) item.Meta = chosen;
+            item.UpdatedAt = DateTimeOffset.UtcNow;
+            return true;
         });
-        Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Items, FindBot(botId)));
+        if (updated)
+        {
+            Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Items, FindBot(botId)));
+        }
+    }
+
+    private static string? NormalizeOptionalText(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static List<string> NormalizeWorkItemOptions(IReadOnlyList<string>? options)
+    {
+        if (options is null || options.Count == 0) return [];
+        var list = new List<string>(options.Count);
+        foreach (var opt in options)
+        {
+            var trimmed = opt?.Trim();
+            if (!string.IsNullOrEmpty(trimmed))
+            {
+                list.Add(trimmed);
+            }
+        }
+        return list;
     }
 
     public ProjectItem? OpenFile(string botId, string filePath)

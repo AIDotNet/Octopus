@@ -17,6 +17,7 @@ using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Platform;
+using Octopus.Remote.Protocol;
 using Octopus.Storage;
 using TKCode.Arc;
 using TKCode.Arc.Icons.Lucide;
@@ -377,36 +378,59 @@ public sealed partial class BotWorkItemOptionViewModel(string label, Action<stri
 
 public sealed partial class BotWorkItemCardViewModel
 {
-    public BotWorkItemCardViewModel(BotWorkItem item, Action<string, string?> resolve, Action<string>? openChat)
+    public BotWorkItemCardViewModel(
+        BotWorkItem item,
+        Action<string, string?> resolve,
+        Action<string>? openChat,
+        bool canManage = true,
+        Func<string, Task>? edit = null,
+        Action<string, BotWorkItemStatus>? setStatus = null,
+        Func<string, Task>? delete = null)
     {
         Id = item.Id;
+        Number = item.Number;
         NumberText = $"#{item.Number}";
         Title = item.Title;
         Status = item.Status;
+        IsPlanned = item.Status == BotWorkItemStatus.Planned;
+        IsWorking = item.Status == BotWorkItemStatus.Working;
         IsNeedsYou = item.Status == BotWorkItemStatus.NeedsYou;
+        IsDone = item.Status == BotWorkItemStatus.Done;
+        IsCanceled = item.Status == BotWorkItemStatus.Canceled;
+        IsClosed = IsDone || IsCanceled;
         Question = item.Question;
         HasQuestion = !string.IsNullOrWhiteSpace(item.Question);
         Meta = item.Meta;
         HasMeta = !string.IsNullOrWhiteSpace(item.Meta);
         ChatId = item.ChatId;
         HasChat = !string.IsNullOrWhiteSpace(item.ChatId);
-        StatusLabel = item.Status switch
-        {
-            BotWorkItemStatus.NeedsYou => AppLangResources.Get(AppLangResourceKind.BotStatusWorking),
-            BotWorkItemStatus.Working => AppLangResources.Get(AppLangResourceKind.BotStatusWorking),
-            _ => item.Status.ToString(),
-        };
+        StatusLabel = BotWorkItemStatusFormatter.Label(item.Status);
         Options = [.. item.Options.Select(o => new BotWorkItemOptionViewModel(o, opt => resolve(item.Id, opt)))];
+        ShowOptions = IsNeedsYou && Options.Count > 0;
+        CanManage = canManage;
+        ShowMoreMenu = canManage || HasChat;
         _openChat = openChat;
+        _edit = edit;
+        _setStatus = setStatus;
+        _delete = delete;
     }
 
     private readonly Action<string>? _openChat;
+    private readonly Func<string, Task>? _edit;
+    private readonly Action<string, BotWorkItemStatus>? _setStatus;
+    private readonly Func<string, Task>? _delete;
 
     public string Id { get; }
+    public int Number { get; }
     public string NumberText { get; }
     public string Title { get; }
     public BotWorkItemStatus Status { get; }
+    public bool IsPlanned { get; }
+    public bool IsWorking { get; }
     public bool IsNeedsYou { get; }
+    public bool IsDone { get; }
+    public bool IsCanceled { get; }
+    public bool IsClosed { get; }
     public string? Question { get; }
     public bool HasQuestion { get; }
     public string? Meta { get; }
@@ -415,11 +439,50 @@ public sealed partial class BotWorkItemCardViewModel
     public bool HasChat { get; }
     public string StatusLabel { get; }
     public IReadOnlyList<BotWorkItemOptionViewModel> Options { get; }
+    public bool ShowOptions { get; }
+    public bool CanManage { get; }
+    public bool ShowMoreMenu { get; }
 
     [RelayCommand]
     private void OpenChat()
     {
         if (ChatId is not null) _openChat?.Invoke(ChatId);
+    }
+
+    [RelayCommand]
+    private Task EditAsync() => CanManage && _edit is not null ? _edit(Id) : Task.CompletedTask;
+
+    [RelayCommand]
+    private Task DeleteAsync() => CanManage && _delete is not null ? _delete(Id) : Task.CompletedTask;
+
+    [RelayCommand]
+    private void MarkPlanned()
+    {
+        if (CanManage) _setStatus?.Invoke(Id, BotWorkItemStatus.Planned);
+    }
+
+    [RelayCommand]
+    private void MarkWorking()
+    {
+        if (CanManage) _setStatus?.Invoke(Id, BotWorkItemStatus.Working);
+    }
+
+    [RelayCommand]
+    private void MarkNeedsYou()
+    {
+        if (CanManage) _setStatus?.Invoke(Id, BotWorkItemStatus.NeedsYou);
+    }
+
+    [RelayCommand]
+    private void MarkDone()
+    {
+        if (CanManage) _setStatus?.Invoke(Id, BotWorkItemStatus.Done);
+    }
+
+    [RelayCommand]
+    private void MarkCanceled()
+    {
+        if (CanManage) _setStatus?.Invoke(Id, BotWorkItemStatus.Canceled);
     }
 }
 
@@ -463,6 +526,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     public bool HostOnline => _remoteRow?.HostOnline ?? true;
     public bool CanChangeSettings => IsLocal || _shared?.CanOperate == true;
     public bool CanChangeExtendedSettings => CanChangeSettings && (_remoteRow is null || _remoteRow.Message.SettingsVersion >= 1);
+    public bool ShowWorkItemActions => IsLocal || _shared?.SupportsWorkItemManage == true;
+    public bool CanManageWorkItems => IsLocal || (_shared?.CanOperate == true && _shared.SupportsWorkItemManage);
 
     internal void UseSharedBots(SharedBotsViewModel shared, RemoteProjectAccess? files)
     {
@@ -484,7 +549,9 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             {
                 case nameof(SharedBotsViewModel.IsBusy):
                 case nameof(SharedBotsViewModel.IsConnected):
+                case nameof(SharedBotsViewModel.SupportsWorkItemManage):
                     NotifyHostCapabilities();
+                    RefreshWorkItems();
                     break;
                 case nameof(SharedBotsViewModel.SelectedChat):
                     RebuildChats();
@@ -531,6 +598,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         OnPropertyChanged(nameof(HostOnline));
         OnPropertyChanged(nameof(CanChangeSettings));
         OnPropertyChanged(nameof(CanChangeExtendedSettings));
+        OnPropertyChanged(nameof(ShowWorkItemActions));
+        OnPropertyChanged(nameof(CanManageWorkItems));
     }
 
     private void UpdateSettings(BotDefinition bot, Action<BotDefinition> edit)
@@ -605,7 +674,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         var current = CurrentBot;
         var sameBot = HasBot && current is not null && string.Equals(BotId, current.Id, StringComparison.Ordinal);
         if (sameBot && e.Bot is not null && !string.Equals(e.Bot.Id, current!.Id, StringComparison.Ordinal)
-            && e.Kind is BotChangeKind.Chats or BotChangeKind.ActiveChat or BotChangeKind.Files or BotChangeKind.Schedules)
+            && e.Kind is BotChangeKind.Chats or BotChangeKind.ActiveChat or BotChangeKind.Files or BotChangeKind.Schedules or BotChangeKind.Items)
         {
             return;
         }
@@ -619,6 +688,10 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
                 case BotChangeKind.Chats:
                 case BotChangeKind.ActiveChat:
                     // Avoid synchronous disk reads (SOUL.md, MEMORY.md, directory counts) on every tab switch/close.
+                    RefreshStatusAndChats();
+                    return;
+                case BotChangeKind.Items:
+                    RefreshWorkItems();
                     RefreshStatusAndChats();
                     return;
                 case BotChangeKind.Schedules:
@@ -1239,19 +1312,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         HasSoul = !string.IsNullOrWhiteSpace(soul);
 
         // Work items
-        WorkItems.Clear();
-        foreach (var item in bot.Items.Where(i => i.Status != BotWorkItemStatus.Canceled))
-        {
-            WorkItems.Add(new BotWorkItemCardViewModel(
-                item,
-                resolve: (id, opt) =>
-                {
-                    if (remote is null) _bots.ResolveWorkItem(bot.Id, id, opt);
-                    else _ = _shared!.RunPanelActionAsync(remote, (client, ct) => client.ResolveBotItemAsync(bot.Id, id, opt, ct));
-                },
-                openChat: chatId => OpenRowChat(bot.Id, chatId, remote)));
-        }
-        HasWorkItems = WorkItems.Count > 0;
+        RefreshWorkItems();
 
         // Memory preview
         MemoryLines.Clear();
@@ -1294,6 +1355,156 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         }
 
         RefreshStatusAndChats();
+    }
+
+    private void RefreshWorkItems()
+    {
+        WorkItems.Clear();
+        var bot = CurrentBot;
+        if (bot is null)
+        {
+            HasWorkItems = false;
+            return;
+        }
+
+        var remote = _remoteRow;
+        var canManage = CanManageWorkItems;
+        var ordered = bot.Items
+            .OrderBy(item => item.Status switch
+            {
+                BotWorkItemStatus.NeedsYou => 0,
+                BotWorkItemStatus.Working => 1,
+                BotWorkItemStatus.Planned => 2,
+                BotWorkItemStatus.Done => 3,
+                BotWorkItemStatus.Canceled => 4,
+                _ => 5,
+            })
+            .ThenByDescending(item => item.Number);
+
+        foreach (var item in ordered)
+        {
+            WorkItems.Add(new BotWorkItemCardViewModel(
+                item,
+                resolve: (id, opt) =>
+                {
+                    if (remote is null) _bots.ResolveWorkItem(bot.Id, id, opt);
+                    else _ = _shared!.RunPanelActionAsync(remote, (client, ct) => client.ResolveBotItemAsync(bot.Id, id, opt, ct));
+                },
+                openChat: chatId => OpenRowChat(bot.Id, chatId, remote),
+                canManage: canManage,
+                edit: EditWorkItemAsync,
+                setStatus: SetWorkItemStatus,
+                delete: DeleteWorkItemAsync));
+        }
+        HasWorkItems = WorkItems.Count > 0;
+    }
+
+    [RelayCommand]
+    private async Task CreateWorkItemAsync()
+    {
+        if (!CanManageWorkItems || CurrentBot is not { } bot) return;
+        var remote = _remoteRow;
+        var draft = await _dialogs.AskWorkItemAsync();
+        if (draft is null || _disposed) return;
+
+        if (remote is null)
+        {
+            var chatId = string.Equals(_bots.CurrentBot?.Id, bot.Id, StringComparison.Ordinal) ? _bots.CurrentChat?.Id : bot.ActiveChatId;
+            _bots.AddWorkItem(bot.Id, draft.Title, draft.Status, draft.Question, draft.Options, chatId);
+        }
+        else
+        {
+            var chatId = _shared!.SelectedBot?.Key == remote.Key ? _shared.SelectedChat?.Id : bot.HomeChatId;
+            await _shared.RunPanelActionAsync(remote, (client, ct) => client.CreateBotItemAsync(new CreateBotItemMessage
+            {
+                BotId = bot.Id,
+                Title = draft.Title,
+                Status = BotWorkItemStatusFormatter.WireValue(draft.Status),
+                Question = draft.Question,
+                Options = [.. draft.Options],
+                ChatId = chatId,
+            }, ct));
+        }
+    }
+
+    private async Task EditWorkItemAsync(string itemId)
+    {
+        if (!CanManageWorkItems || CurrentBot is not { } bot) return;
+        var existing = bot.Items.FirstOrDefault(i => string.Equals(i.Id, itemId, StringComparison.Ordinal));
+        if (existing is null) return;
+        var remote = _remoteRow;
+
+        var draft = await _dialogs.AskWorkItemAsync(existing);
+        if (draft is null || _disposed) return;
+
+        if (remote is null)
+        {
+            _bots.UpdateWorkItem(
+                bot.Id,
+                itemId,
+                title: draft.Title,
+                status: draft.Status,
+                question: draft.Question,
+                updateQuestion: true,
+                options: draft.Options,
+                updateOptions: true);
+        }
+        else
+        {
+            await _shared!.RunPanelActionAsync(remote, (client, ct) => client.UpdateBotItemAsync(new UpdateBotItemMessage
+            {
+                BotId = bot.Id,
+                ItemId = itemId,
+                Title = draft.Title,
+                Status = BotWorkItemStatusFormatter.WireValue(draft.Status),
+                Question = draft.Question,
+                UpdateQuestion = true,
+                Options = [.. draft.Options],
+                UpdateOptions = true,
+            }, ct));
+        }
+    }
+
+    private void SetWorkItemStatus(string itemId, BotWorkItemStatus status)
+    {
+        if (!CanManageWorkItems || CurrentBot is not { } bot) return;
+        if (_remoteRow is { } remote)
+        {
+            _ = _shared!.RunPanelActionAsync(remote, (client, ct) => client.UpdateBotItemAsync(new UpdateBotItemMessage
+            {
+                BotId = bot.Id,
+                ItemId = itemId,
+                Status = BotWorkItemStatusFormatter.WireValue(status),
+            }, ct));
+        }
+        else
+        {
+            _bots.SetWorkItemStatus(bot.Id, itemId, status);
+        }
+    }
+
+    private async Task DeleteWorkItemAsync(string itemId)
+    {
+        if (!CanManageWorkItems || CurrentBot is not { } bot) return;
+        var existing = bot.Items.FirstOrDefault(i => string.Equals(i.Id, itemId, StringComparison.Ordinal));
+        if (existing is null) return;
+        var remote = _remoteRow;
+
+        var ok = await _dialogs.ConfirmAsync(
+            AppLangResources.Format(AppLangResourceKind.BotWorkItemDeleteConfirmTitle, existing.Number),
+            AppLangResources.Format(AppLangResourceKind.BotWorkItemDeleteConfirmBody, existing.Title),
+            AppLangResources.Get(AppLangResourceKind.BotWorkItemDelete),
+            isDanger: true);
+        if (!ok || _disposed) return;
+
+        if (remote is null)
+        {
+            _bots.DeleteWorkItem(bot.Id, itemId);
+        }
+        else
+        {
+            await _shared!.RunPanelActionAsync(remote, (client, ct) => client.DeleteBotItemAsync(bot.Id, itemId, ct));
+        }
     }
 
     private void RefreshStatusAndChats()

@@ -2084,9 +2084,15 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 McpServers = mcpServers,
                 AllowedFileSystemRoots = BuildAllowedFileSystemRoots(additionalDirectories),
                 GetActivePermissionMode = () => Composer.SelectedPermissionId ?? PermissionModes.Default,
-                // The collaboration server is Octopus's own first-party IPC: its calls are approved without asking,
-                // so unattended children never stall on a prompt (or a remote approval review) for them.
-                AutoApproveToolCall = collabLease is null ? null : CollabMcpToolMatcher.IsCollabToolCall,
+                // First-party Octopus IPC servers (octopus-collab and octopus-bot) are approved without asking,
+                // so unattended children and scheduled bot runs never stall on a permission prompt for them.
+                AutoApproveToolCall = (collabLease, botScheduleLease) switch
+                {
+                    (not null, not null) => toolCall => CollabMcpToolMatcher.IsCollabToolCall(toolCall) || CollabMcpToolMatcher.IsBotToolCall(toolCall),
+                    (not null, null) => CollabMcpToolMatcher.IsCollabToolCall,
+                    (null, not null) => CollabMcpToolMatcher.IsBotToolCall,
+                    _ => null,
+                },
                 OnPermissionRequest = HandlePermissionRequestAsync,
                 OnQuestionRequest = HandleQuestionRequestAsync,
                 OnFormElicitationRequest = HandleFormElicitationRequestAsync,

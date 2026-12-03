@@ -493,6 +493,11 @@ public sealed class BotHomeManager(
         sb.AppendLine("and sends the prompt into the chat at each run, for any agent. Do not use built-in, session-only cron or loop tools");
         sb.AppendLine("(such as Claude Code's `CronCreate`): their jobs are lost when the chat closes.");
         sb.AppendLine("Messages starting with `[Octopus scheduled run: ...]` were sent by such a schedule, not typed by the owner.");
+        sb.AppendLine();
+        sb.AppendLine("## Work Items");
+        sb.AppendLine("To track tasks, ongoing work, or decisions needing the owner on this bot's Home panel, use the `octopus-bot` MCP server's");
+        sb.AppendLine("`work_item_create`, `work_item_list`, `work_item_update`, `work_item_set_status`, and `work_item_delete` tools.");
+        sb.AppendLine("Statuses are `planned`, `working`, `needsYou`, `done`, and `canceled`. Use `needsYou` with `question` and `options` when you need the owner to choose.");
         if (bot.Connectors.Any(c => c.Enabled))
         {
             sb.AppendLine();

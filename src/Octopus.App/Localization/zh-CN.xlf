@@ -2110,5 +2110,30 @@
     <unit id="SettingsBackupRestoreConfirm"><segment><source>Restore Configuration</source><target state="translated">恢复配置</target></segment></unit>
     <unit id="SettingsBackupOverwriteWarning"><segment><source>Overwrite mode replaces your current projects, providers, accounts, bots, sandboxes, plugins, custom agents, and settings with the backup contents.</source><target state="translated">覆盖模式会用备份内容替换你当前的项目、提供商、账号、Bot、沙盒、插件、自定义智能体和设置。</target></segment></unit>
     <unit id="SettingsBackupChecklistTitle"><segment><source>Post-Restore Re-Authorization Checklist</source><target state="translated">恢复后重新授权清单</target></segment></unit>
+    <unit id="BotWorkItemNewButton"><segment><source>New item</source><target state="translated">新建待办</target></segment></unit>
+    <unit id="BotWorkItemEdit"><segment><source>Edit</source><target state="translated">编辑</target></segment></unit>
+    <unit id="BotWorkItemDelete"><segment><source>Delete</source><target state="translated">删除</target></segment></unit>
+    <unit id="BotWorkItemOpenChat"><segment><source>Open chat</source><target state="translated">打开会话</target></segment></unit>
+    <unit id="BotWorkItemStatusMenu"><segment><source>Change status</source><target state="translated">切换状态</target></segment></unit>
+    <unit id="BotWorkItemStatusPlanned"><segment><source>Planned</source><target state="translated">计划中</target></segment></unit>
+    <unit id="BotWorkItemStatusWorking"><segment><source>Working</source><target state="translated">进行中</target></segment></unit>
+    <unit id="BotWorkItemStatusNeedsYou"><segment><source>Needs you</source><target state="translated">待你处理</target></segment></unit>
+    <unit id="BotWorkItemStatusDone"><segment><source>Done</source><target state="translated">已完成</target></segment></unit>
+    <unit id="BotWorkItemStatusCanceled"><segment><source>Canceled</source><target state="translated">已取消</target></segment></unit>
+    <unit id="BotWorkItemDialogCreateTitle"><segment><source>New work item</source><target state="translated">新建待办事项</target></segment></unit>
+    <unit id="BotWorkItemDialogCreateDescription"><segment><source>Track a task, ongoing work, or a decision item for this Bot.</source><target state="translated">为该 Bot 记录一项待办任务、进行中的工作或待确认事项。</target></segment></unit>
+    <unit id="BotWorkItemDialogEditTitle"><segment><source>Edit work item</source><target state="translated">编辑待办事项</target></segment></unit>
+    <unit id="BotWorkItemDialogEditDescription"><segment><source>Update the title, status, details, or quick-choice options.</source><target state="translated">更新待办事项的标题、状态、详细说明或快捷选项。</target></segment></unit>
+    <unit id="BotWorkItemDialogTitleLabel"><segment><source>Title</source><target state="translated">标题</target></segment></unit>
+    <unit id="BotWorkItemDialogTitlePlaceholder"><segment><source>e.g. Review release checklist</source><target state="translated">例如：核对发版检查清单</target></segment></unit>
+    <unit id="BotWorkItemDialogStatusLabel"><segment><source>Status</source><target state="translated">状态</target></segment></unit>
+    <unit id="BotWorkItemDialogQuestionLabel"><segment><source>Details / Question (optional)</source><target state="translated">说明 / 问题（可选）</target></segment></unit>
+    <unit id="BotWorkItemDialogQuestionPlaceholder"><segment><source>Add background context or a question for quick review</source><target state="translated">补充任务背景、说明或需要确认的问题</target></segment></unit>
+    <unit id="BotWorkItemDialogOptionsLabel"><segment><source>Quick options (optional)</source><target state="translated">快捷选项（可选）</target></segment></unit>
+    <unit id="BotWorkItemDialogOptionsPlaceholder"><segment><source>One option per line or comma-separated, e.g. Merge, Hold</source><target state="translated">每行一个或用逗号分隔，例如：合并, 暂缓</target></segment></unit>
+    <unit id="BotWorkItemDialogOptionsHint"><segment><source>Shown as action buttons when status is Needs you.</source><target state="translated">当状态为「待你处理」时显示为快捷操作按钮。</target></segment></unit>
+    <unit id="BotWorkItemDialogCreate"><segment><source>Create</source><target state="translated">创建</target></segment></unit>
+    <unit id="BotWorkItemDeleteConfirmTitle"><segment><source>Delete work item #{0}?</source><target state="translated">删除待办 #{0}？</target></segment></unit>
+    <unit id="BotWorkItemDeleteConfirmBody"><segment><source>"{0}" will be permanently removed from this Bot.</source><target state="translated">「{0}」将从此 Bot 中永久删除。</target></segment></unit>
   </file>
 </xliff>
