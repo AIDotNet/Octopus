@@ -32,6 +32,10 @@ public sealed partial class RemoteBotGroup : ObservableObject
 
     public ObservableCollection<RemoteBotGroupMember> Members { get; } = [];
     public ObservableCollection<RemoteBotGroupThread> Threads { get; } = [];
+
+    // A host workspace notification can settle a turn without changing the group's sidebar preview.
+    internal event Action? RoomInvalidated;
+    internal void InvalidateRoom() => RoomInvalidated?.Invoke();
 }
 
 /// <summary>One bot participating in a <see cref="RemoteBotGroup"/> or one of its threads.</summary>
@@ -71,7 +75,7 @@ public sealed partial class RemoteBotGroupThread : ObservableObject
 }
 
 /// <summary>One bot turn executed in response to a <see cref="RemoteBotGroupEntry"/>.</summary>
-public sealed class RemoteBotGroupTurn
+public sealed record RemoteBotGroupTurn
 {
     public string OperationId { get; init; } = "";
     public string BotId { get; init; } = "";
@@ -96,7 +100,7 @@ public sealed class RemoteBotGroupTurn
 }
 
 /// <summary>One entry in a <see cref="RemoteBotGroup"/> room or thread transcript.</summary>
-public sealed class RemoteBotGroupEntry
+public sealed record RemoteBotGroupEntry
 {
     public string Id { get; init; } = "";
     public string GroupId { get; init; } = "";
@@ -112,13 +116,16 @@ public sealed class RemoteBotGroupEntry
     public int HopDepth { get; init; }
     public IReadOnlyList<RemoteBotGroupTurn> Turns { get; init; } = [];
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
+
+    internal bool HasSameContent(RemoteBotGroupEntry other) =>
+        ReferenceEquals(this, other) || ((this with { Turns = other.Turns }) == other && Turns.SequenceEqual(other.Turns));
 }
 
 /// <summary>One selectable button on a <see cref="RemoteBotGroupApproval"/>.</summary>
 public sealed record RemoteBotGroupApprovalOption(string Id, string Label, string? Kind = null);
 
 /// <summary>A pending permission or approval gate waiting inside a <see cref="RemoteBotGroup"/> room.</summary>
-public sealed class RemoteBotGroupApproval
+public sealed record RemoteBotGroupApproval
 {
     public string ApprovalId { get; init; } = "";
     public string GroupId { get; init; } = "";
@@ -130,6 +137,9 @@ public sealed class RemoteBotGroupApproval
     public string? Detail { get; init; }
     public string? WarningMessage { get; init; }
     public IReadOnlyList<RemoteBotGroupApprovalOption> Options { get; init; } = [];
+
+    internal bool HasSameContent(RemoteBotGroupApproval other) =>
+        ReferenceEquals(this, other) || ((this with { Options = other.Options }) == other && Options.SequenceEqual(other.Options));
 }
 
 /// <summary>Snapshot of a <see cref="RemoteBotGroup"/> main room or thread.</summary>

@@ -74,6 +74,34 @@ internal sealed class FakeHostWorkspace : IHostWorkspace
 
     public void NotifyWorkspaceChanged() => Changed?.Invoke();
 
+    private volatile BotGroupRoomSnapshotMessage? _botGroupRoom;
+    public bool SupportsBotGroups => _botGroupRoom is not null;
+
+    public void PublishBotGroupRoom(BotGroupRoomSnapshotMessage room)
+    {
+        _botGroupRoom = room;
+        Changed?.Invoke();
+    }
+
+    public Task<IReadOnlyList<BotGroupMessageDto>> ListBotGroupsAsync() =>
+        Task.FromResult<IReadOnlyList<BotGroupMessageDto>>(_botGroupRoom is { } room ? [room.Group] : []);
+
+    public Task<BotGroupRoomSnapshotMessage> ReadBotGroupRoomAsync(BotGroupRoomReadRequestMessage request)
+    {
+        var room = _botGroupRoom;
+        if (room is null || room.Group.Id != request.GroupId || room.ThreadId != request.ThreadId)
+            throw new InvalidOperationException("Unknown test group room.");
+        var entries = room.Messages.Where(m => request.BeforeSequence is null || m.Sequence < request.BeforeSequence).ToList();
+        return Task.FromResult(new BotGroupRoomSnapshotMessage
+        {
+            Group = room.Group,
+            ThreadId = room.ThreadId,
+            Messages = entries.TakeLast(request.Limit).ToList(),
+            HasEarlier = entries.Count > request.Limit,
+            Approvals = room.Approvals,
+        });
+    }
+
     public Task<ProjectIconMessage?> GetProjectIconAsync(string projectId)
     {
         Interlocked.Increment(ref _iconRequests);

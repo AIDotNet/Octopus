@@ -1,6 +1,8 @@
 using Avalonia.Headless.XUnit;
 using Octopus.Mobile.Account;
+using Octopus.Mobile.Bots;
 using Octopus.Mobile.Hosts;
+using Octopus.Remote.Protocol;
 using Octopus.Remote.Security;
 using Octopus.Remote.Tests;
 using Xunit;
@@ -113,6 +115,44 @@ public class LocalNetworkTests
         await phone.Remote.Workspace.RefreshAsync();
         Phone.Settle(300);
         Assert.Equal(0, relay.Requests);
+    }
+
+    [AvaloniaFact]
+    public async Task Open_bot_group_receives_a_completed_reply_from_the_paired_host()
+    {
+        await using var computer = Computer.StartLocal();
+        var group = new BotGroupMessageDto { Id = "release", Name = "Release", Revision = 1 };
+        var first = new BotGroupEntryDto { Id = "first", GroupId = group.Id, Sequence = 1, Text = "Start the discussion" };
+        computer.Workspace.PublishBotGroupRoom(new() { Group = group, Messages = [first] });
+        using var phone = new RealPhone(null);
+        phone.Model<WelcomeViewModel>().UseLocalCommand.Execute(null);
+        computer.Service.OpenPairing(Open);
+        phone.Add(computer, computer.Address);
+
+        var host = Assert.Single(phone.Model<HostsViewModel>().Online).Host;
+        Assert.True(Phone.Until(() => host.BotGroups.Count == 1), "The paired host must advertise its group.");
+        phone.Shell.ShowBotGroup(Assert.Single(host.BotGroups));
+        var page = phone.Top<BotGroupDetailPage>();
+        var room = phone.Model<BotGroupDetailViewModel>();
+        Assert.True(Phone.Until(() => room.Entries.Count == 1 && !room.IsLoading), "The initial snapshot must arrive.");
+        Assert.Equal(first.Text, room.Entries[0].Text);
+
+        // A turn that starts and finishes on the host between snapshots leaves the group summary unchanged.
+        var next = new BotGroupEntryDto
+        {
+            Id = "second",
+            GroupId = group.Id,
+            Sequence = 2,
+            Text = "Is it ready?",
+            Turns = [new() { OperationId = "check", BotId = "builder", BotName = "Builder", Status = "completed", Reply = "Build passed." }],
+        };
+        computer.Workspace.PublishBotGroupRoom(new() { Group = group, Messages = [first, next] });
+
+        Assert.True(Phone.Until(() => room.Entries.LastOrDefault()?.Turns.FirstOrDefault()?.BodyText == "Build passed."),
+            "The workspace notification must update the open room even when the host stays idle.");
+        Assert.Same(page, phone.Shell.Top);
+        Assert.Equal(2, room.Entries.Count);
+        Assert.True(Assert.Single(room.Entries[1].Turns).IsCompleted);
     }
 
     [AvaloniaFact]

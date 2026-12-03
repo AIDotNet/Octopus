@@ -224,6 +224,7 @@ internal sealed partial class RemoteWorkspace
             target.Add(group);
         }
         Replace(host.BotGroups, target);
+        foreach (var group in target) group.InvalidateRoom();
     }
 
     private static RemoteBotGroup UpsertBotGroup(RemoteHost host, BotGroupMessageDto msg)

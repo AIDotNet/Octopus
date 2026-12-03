@@ -80,7 +80,7 @@ public sealed partial class BotGroupDetailPage : Page, IClosablePage
         {
             _followLatest = false;
             _model.KeepVisibleHistory();
-            if (TranscriptScroll.Offset.Y <= 64 && _model.HasEarlier && !_model.IsLoading)
+            if (TranscriptScroll.Offset.Y <= 64 && _model.HasEarlier)
             {
                 // Let this scroll layout finish before inserting rows (demo reads complete synchronously).
                 Dispatcher.UIThread.Post(() =>

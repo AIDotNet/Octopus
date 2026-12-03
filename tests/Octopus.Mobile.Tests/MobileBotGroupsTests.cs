@@ -35,11 +35,12 @@ public sealed class MobileBotGroupsTests
     private sealed class DelayedGroupWorkspace : IRemoteWorkspace
     {
         public TaskCompletionSource<RemoteBotGroupRoomSnapshot> EarlierPage { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Func<string?, CancellationToken, Task<RemoteBotGroupRoomSnapshot>>? Read { get; init; }
 
         public Task<RemoteBotGroupRoomSnapshot> ReadBotGroupRoomAsync(RemoteBotGroup group, string? threadId, long? beforeSequence,
-            int limit, CancellationToken cancellationToken) => beforeSequence.HasValue
+            int limit, CancellationToken cancellationToken) => Read?.Invoke(threadId, cancellationToken) ?? (beforeSequence.HasValue
             ? EarlierPage.Task
-            : Task.FromResult(new RemoteBotGroupRoomSnapshot(group, threadId, [new() { Id = threadId ?? "main", Sequence = 2 }], [], threadId is null));
+            : Task.FromResult(new RemoteBotGroupRoomSnapshot(group, threadId, [new() { Id = threadId ?? "main", Sequence = 2 }], [], threadId is null)));
 
         public ObservableCollection<RemoteHost> Hosts { get; } = [];
         public ObservableCollection<AccountDevice> OtherDevices { get; } = [];
@@ -52,6 +53,64 @@ public sealed class MobileBotGroupsTests
         public PairingAttempt BeginPairing(RemoteHost host) => throw new NotSupportedException();
         public PairingAttempt AddHost(string target) => throw new NotSupportedException();
         public Task RefreshAsync() => throw new NotSupportedException();
+    }
+
+    [AvaloniaFact]
+    public async Task OpenRoom_coalesces_pushes_polls_active_previews_and_cancels_when_closed()
+    {
+        using var phone = new Phone();
+        var group = phone.Workspace.Hosts.SelectMany(h => h.BotGroups).Single(g => g.Id == "bgroup-release");
+        var answer = new RemoteBotGroupTurn { OperationId = "op", Status = "running", StreamingPreview = "Starting" };
+        var entry = new RemoteBotGroupEntry { Id = "answer", Sequence = 10, Turns = [answer] };
+        var approval = new RemoteBotGroupApproval { ApprovalId = "review", Options = [new("allow", "Allow")] };
+        RemoteBotGroupRoomSnapshot Page() => new(group, null, [entry with { Turns = [answer] }],
+            [approval with { Options = [.. approval.Options] }], false);
+        var reads = 0;
+        CancellationToken activeToken = default;
+        TaskCompletionSource<RemoteBotGroupRoomSnapshot>? delayed = null;
+        var workspace = new DelayedGroupWorkspace
+        {
+            Read = (_, token) =>
+            {
+                reads++;
+                activeToken = token;
+                return delayed?.Task ?? Task.FromResult(Page());
+            },
+        };
+        using var vm = new BotGroupDetailViewModel(group, workspace, phone.Shell);
+        var card = Assert.Single(vm.PendingApprovals);
+        var tab = vm.ThreadTabs[0];
+        delayed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = vm.RefreshAsync();
+        for (var i = 0; i < 8; i++) group.InvalidateRoom();
+        Assert.Equal(2, reads);
+        answer = answer with { StreamingPreview = "Compiling" };
+        delayed.SetResult(Page());
+        delayed = null;
+        await pending;
+        Assert.Equal(3, reads);
+        Assert.Equal("Compiling", vm.Entries[0].Turns[0].BodyText);
+        Assert.Same(card, Assert.Single(vm.PendingApprovals));
+        Assert.Same(tab, vm.ThreadTabs[0]);
+
+        // No group metadata or workspace push between token chunks or at completion.
+        answer = answer with { StreamingPreview = "Compiling project" };
+        Assert.True(Phone.Until(() => vm.Entries[0].Turns[0].BodyText == "Compiling project"));
+        answer = answer with { Status = "completed", Reply = "Done" };
+        Assert.True(Phone.Until(() => vm.Entries[0].Turns[0].IsCompleted));
+        Assert.Same(card, Assert.Single(vm.PendingApprovals));
+
+        delayed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        pending = vm.RefreshAsync();
+        vm.Dispose();
+        var readsAtClose = reads;
+        Assert.True(activeToken.IsCancellationRequested);
+        group.InvalidateRoom();
+        answer = answer with { Reply = "Late reply" };
+        delayed.SetResult(Page());
+        await pending;
+        Assert.Equal(readsAtClose, reads);
+        Assert.Equal("Done", vm.Entries[0].Turns[0].BodyText);
     }
 
     [AvaloniaFact]
@@ -77,7 +136,7 @@ public sealed class MobileBotGroupsTests
         scroll.Offset = new Vector(0, 160);
         Phone.Pump();
         await phone.Workspace.SendBotGroupMessageAsync(group, "Message 61");
-        await vm.RefreshAsync();
+        group.InvalidateRoom();
         Phone.Pump();
         Assert.Equal("Message 31", vm.Entries[0].Text);
         Assert.Equal(31, vm.Entries.Count);
@@ -90,7 +149,7 @@ public sealed class MobileBotGroupsTests
         scroll.Offset = default;
         Assert.True(Phone.Until(() => vm.Entries.Count == 61 && Math.Abs(AnchorY() - expectedY) <= 2));
         await phone.Workspace.SendBotGroupMessageAsync(group, "Message 62");
-        await vm.RefreshAsync();
+        group.InvalidateRoom();
         Phone.Pump();
         Assert.Equal(62, vm.Entries.Count);
         Assert.Equal("Message 1", vm.Entries[0].Text);
