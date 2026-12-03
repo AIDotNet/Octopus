@@ -211,7 +211,8 @@ public class AcpTerminalCancellationTests
         var scriptPath = Path.Combine(directory, name + (isWindows ? ".cmd" : ".sh"));
         if (isWindows)
         {
-            File.WriteAllText(scriptPath, $"@echo off\r\necho started>\"{startedPath}\"\r\ntimeout /t {Math.Ceiling(sleepSeconds)} /nobreak >nul\r\necho finished>\"{finishedPath}\"\r\n");
+            var pingCount = (int)Math.Ceiling(sleepSeconds) + 1;
+            File.WriteAllText(scriptPath, $"@echo off\r\necho started>\"{startedPath}\"\r\nping -n {pingCount} 127.0.0.1 >nul\r\necho finished>\"{finishedPath}\"\r\n");
         }
         else
         {

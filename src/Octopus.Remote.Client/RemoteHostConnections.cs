@@ -766,6 +766,7 @@ public class RemoteHostConnections : IDisposable
         try
         {
             using var limit = new CancellationTokenSource(AgentRefreshLimit);
+            var requestRescan = rescan;
             while (true)
             {
                 lock (_gate)
@@ -778,7 +779,10 @@ public class RemoteHostConnections : IDisposable
                     }
                     link.AgentsRefreshDirty = false;
                 }
-                var agents = await client.ListAgentsAsync(rescan, limit.Token).ConfigureAwait(false);
+                var agents = await client.ListAgentsAsync(requestRescan, limit.Token).ConfigureAwait(false);
+                // Only trigger a host-side rescan on the initial pass; a dirty retry only needs to read
+                // the updated catalog, otherwise each rescan emits AgentCatalogChanged and loops until timeout.
+                requestRescan = false;
                 lock (_gate)
                 {
                     if (!_links.TryGetValue(hostId, out var link)
@@ -822,8 +826,14 @@ public class RemoteHostConnections : IDisposable
                     notify = true;
                 }
             }
-            completion.TrySetResult(result);
-            if (notify) AgentsChanged?.Invoke(hostId);
+            try
+            {
+                if (notify) AgentsChanged?.Invoke(hostId);
+            }
+            finally
+            {
+                completion.TrySetResult(result);
+            }
         }
     }
 

@@ -267,7 +267,7 @@ public class ScannerTests
         Assert.Equal(0, env.RefreshCalls);
 
         // User installs an agent into a directory added to their shell profile PATH.
-        env.NextPath = "/opt/custom-bin:/usr/bin";
+        env.NextPath = $"/opt/custom-bin{Path.PathSeparator}/usr/bin";
         var second = await scanner.ScanAsync();
         Assert.Equal(1, env.RefreshCalls);
         var found = Assert.Single(second.Installations);

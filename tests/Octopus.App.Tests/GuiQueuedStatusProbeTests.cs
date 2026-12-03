@@ -62,8 +62,10 @@ public sealed class GuiQueuedStatusProbeTests
             Assert.Equal("running", delegated["status"]!.GetValue<string>());
             Dispatcher.UIThread.RunJobs();
             var registry = AppHost.Get<ITabContentRegistry>();
-            var view = Assert.IsType<AgentGuiTabView>(registry.Find(childId));
-            var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+            Assert.NotNull(registry.Find(childId));
+            var vm = Assert.Single(
+                registry.GetOpenAgentGuis(),
+                candidate => string.Equals(((ICollabSessionBridge)candidate).ItemId, childId, StringComparison.Ordinal));
             var bridge = (ICollabSessionBridge)vm;
             Assert.True(vm.HasStarted);
             Assert.Equal(AgentGuiState.Connecting, vm.State);

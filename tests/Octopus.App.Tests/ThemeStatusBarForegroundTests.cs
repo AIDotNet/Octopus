@@ -4,6 +4,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 using Octopus.App.Appearance;
+using Octopus.App.Composition;
 using Octopus.App.Shell;
 using Octopus.Core.Plugins;
 using Octopus.Plugins.Themes;
@@ -42,9 +43,13 @@ public sealed class ThemeStatusBarForegroundTests
     public void Status_bar_foreground_updates_text_icons_and_all_button_states_without_changing_global_tokens()
     {
         ArcTheme.Apply(b => b.Appearance(ArcAppearance.Light));
+        var layout = AppHost.Get<WorkbenchLayoutService>();
+        var previousShowStatusBar = layout.ShowStatusBar;
+        layout.SetShowStatusBar(true);
         var window = new MainWindow();
         window.Show();
         Frames.Pump();
+        window.UpdateLayout();
         try
         {
             var before = GlobalColors.Select(Token).ToArray();
@@ -77,6 +82,7 @@ public sealed class ThemeStatusBarForegroundTests
         finally
         {
             window.Close();
+            layout.SetShowStatusBar(previousShowStatusBar);
             WorkbenchThemeResources.Apply(Application.Current, null);
         }
     }
