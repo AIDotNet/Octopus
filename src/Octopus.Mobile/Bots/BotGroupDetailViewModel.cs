@@ -210,11 +210,15 @@ public sealed partial class BotGroupMemberToggleViewModel : ObservableObject
 /// </summary>
 public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposable
 {
+    private const int PageSize = 30;
     private readonly RemoteBotGroup _group;
     private readonly IRemoteWorkspace _workspace;
     private readonly INavigator _navigator;
     private bool _disposed;
-    private long? _earliestSequence;
+    private int _readVersion;
+    private long? _expandedFloor;
+
+    internal event Action? TranscriptChanging;
 
     public BotGroupDetailViewModel(
         RemoteBotGroup group,
@@ -237,6 +241,11 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
     }
 
     public RemoteBotGroup Group => _group;
+
+    internal void KeepVisibleHistory()
+    {
+        if (Entries.Count > 0) _expandedFloor = Entries[0].Entry.Sequence;
+    }
 
     public ObservableCollection<BotGroupThreadTabViewModel> ThreadTabs { get; } = [];
     public ObservableCollection<BotGroupEntryItemViewModel> Entries { get; } = [];
@@ -279,6 +288,14 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
     partial void OnIsLoadingChanged(bool value) => OnPropertyChanged(nameof(IsTranscriptEmpty));
     partial void OnHasEntriesChanged(bool value) => OnPropertyChanged(nameof(IsTranscriptEmpty));
     partial void OnErrorMessageChanged(string? value) => OnPropertyChanged(nameof(HasError));
+    partial void OnCurrentThreadIdChanged(string? value)
+    {
+        _expandedFloor = null;
+        HasEarlier = false;
+        Entries.Clear();
+        HasEntries = false;
+        ErrorMessage = null;
+    }
     partial void OnReplyModeKindChanged(string value)
     {
         OnPropertyChanged(nameof(IsReplyModeBot));
@@ -291,56 +308,49 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
     private void Back() => _navigator.Back();
 
     [RelayCommand]
-    public async Task RefreshAsync()
-    {
-        if (_disposed)
-        {
-            return;
-        }
-        IsLoading = true;
-        try
-        {
-            var snapshot = await _workspace.ReadBotGroupRoomAsync(_group, CurrentThreadId);
-            if (_disposed)
-            {
-                return;
-            }
-            ApplySnapshot(snapshot, prepend: false);
-        }
-        catch (IOException e)
-        {
-            ErrorMessage = e.Message;
-        }
-        finally
-        {
-            IsLoading = false;
-        }
-    }
+    public Task RefreshAsync() => ReadPageAsync(before: null);
 
     [RelayCommand]
-    private async Task LoadEarlierAsync()
+    private Task LoadEarlierAsync() => HasEarlier && Entries.Count > 0 && !IsLoading
+        ? ReadPageAsync(Entries[0].Entry.Sequence)
+        : Task.CompletedTask;
+
+    private async Task ReadPageAsync(long? before)
     {
-        if (!HasEarlier || _earliestSequence is null || IsLoading)
-        {
-            return;
-        }
+        if (_disposed) return;
+        var version = ++_readVersion;
+        var thread = CurrentThreadId;
         IsLoading = true;
         try
         {
-            var snapshot = await _workspace.ReadBotGroupRoomAsync(_group, CurrentThreadId, beforeSequence: _earliestSequence);
-            if (_disposed)
+            var snapshot = await _workspace.ReadBotGroupRoomAsync(_group, thread, before, PageSize);
+            if (_disposed || version != _readVersion) return;
+
+            // A manual refresh also updates turns in pages the reader has already opened.
+            if (before is null && _expandedFloor is { } floor)
             {
-                return;
+                var messages = new List<RemoteBotGroupEntry>(snapshot.Messages);
+                var page = snapshot;
+                while (page.HasEarlier && page.Messages.Count > 0 && page.Messages[0].Sequence > floor)
+                {
+                    var cursor = page.Messages[0].Sequence;
+                    page = await _workspace.ReadBotGroupRoomAsync(_group, thread, cursor, PageSize);
+                    if (_disposed || version != _readVersion) return;
+                    if (page.Messages.Count == 0 || page.Messages[0].Sequence >= cursor) break;
+                    messages.AddRange(page.Messages);
+                }
+                var older = messages.RemoveAll(m => m.Sequence < floor);
+                snapshot = snapshot with { Messages = [.. messages.OrderBy(m => m.Sequence)], HasEarlier = page.HasEarlier || older > 0 };
             }
-            ApplySnapshot(snapshot, prepend: true);
+            ApplySnapshot(snapshot, prepend: before.HasValue);
         }
         catch (IOException e)
         {
-            ErrorMessage = e.Message;
+            if (!_disposed && version == _readVersion) ErrorMessage = e.Message;
         }
         finally
         {
-            IsLoading = false;
+            if (!_disposed && version == _readVersion) IsLoading = false;
         }
     }
 
@@ -547,6 +557,7 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
 
     private void ApplySnapshot(RemoteBotGroupRoomSnapshot snapshot, bool prepend)
     {
+        TranscriptChanging?.Invoke();
         HasEarlier = snapshot.HasEarlier;
         if (!prepend)
         {
@@ -569,7 +580,7 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
             }
         }
 
-        _earliestSequence = Entries.Count > 0 ? Entries[0].Entry.Sequence : null;
+        if (prepend) KeepVisibleHistory();
         HasEntries = Entries.Count > 0;
 
         PendingApprovals.Clear();

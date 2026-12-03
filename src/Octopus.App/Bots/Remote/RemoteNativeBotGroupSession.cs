@@ -25,8 +25,6 @@ internal sealed class RemoteNativeBotGroupSession : IBotGroupService, IBotGroupC
     private readonly Action<string, string?> _inspect;
     private readonly CancellationTokenSource _lifetime = new();
     private bool _disposed;
-    private bool _loadingEarlier;
-    private int _requestedLimit = 60;
     private string? _pendingText;
     private string? _pendingThread;
     private string? _pendingId;
@@ -71,17 +69,11 @@ internal sealed class RemoteNativeBotGroupSession : IBotGroupService, IBotGroupC
         if (_disposed) return;
         if (e.PropertyName == nameof(RemoteBotGroupRoomViewModel.ThreadId))
         {
-            _requestedLimit = 60;
             _pendingId = _pendingText = _pendingThread = null;
         }
         if (e.PropertyName is nameof(RemoteBotGroupRoomViewModel.IsConnected) or nameof(RemoteBotGroupRoomViewModel.ErrorText))
         {
             Changed?.Invoke(this, new(BotGroupChangeKind.Groups, _groupId, CurrentThreadId));
-        }
-        if (e.PropertyName == nameof(RemoteBotGroupRoomViewModel.IsBusy) && !_backend.IsBusy
-            && _backend.HasEarlier && _backend.Entries.Count < _requestedLimit && !_loadingEarlier)
-        {
-            _ = LoadEarlierAsync();
         }
     }
 
@@ -108,30 +100,32 @@ internal sealed class RemoteNativeBotGroupSession : IBotGroupService, IBotGroupC
     }
 
     public BotGroupRoomPage ReadRoom(string groupId, string? threadId = null, long? beforeSequence = null, int limit = 60)
+        => ReadRoom(groupId, threadId, beforeSequence, null, limit);
+
+    public BotGroupRoomPage ReadRoomWindow(string groupId, string? threadId, long? oldestSequence, int limit)
+        => ReadRoom(groupId, threadId, null, oldestSequence, limit);
+
+    private BotGroupRoomPage ReadRoom(string groupId, string? threadId, long? beforeSequence, long? oldestSequence, int limit)
     {
         var group = CurrentGroup ?? throw new InvalidOperationException("群聊已关闭。");
         if (groupId != _groupId || threadId != CurrentThreadId) return new(group, threadId, [], [], false);
-        _requestedLimit = Math.Max(_requestedLimit, limit);
-        if (_backend.HasEarlier && _backend.Entries.Count < _requestedLimit && !_backend.IsBusy && !_loadingEarlier) _ = LoadEarlierAsync();
-        var all = _backend.Entries.Select(e => e.Message).Where(e => beforeSequence is null || e.Sequence < beforeSequence).OrderBy(e => e.Sequence).ToList();
-        var messages = all.TakeLast(Math.Max(1, limit)).Select(MapEntry).ToArray();
-        return new(group, threadId, messages, GetPendingApprovals(groupId, threadId), _backend.HasEarlier || all.Count > messages.Length);
+        var entries = _backend.Entries;
+        var end = entries.Count;
+        while (end > 0 && beforeSequence is { } before && entries[end - 1].Message.Sequence >= before) end--;
+        var start = Math.Max(0, end - Math.Clamp(limit, 1, 200));
+        while (start > 0 && oldestSequence is { } floor && entries[start - 1].Message.Sequence >= floor) start--;
+        var messages = entries.Skip(start).Take(end - start).Select(e => MapEntry(e.Message)).ToArray();
+        return new(group, threadId, messages, GetPendingApprovals(groupId, threadId), _backend.HasEarlier || start > 0);
     }
 
-    private async Task LoadEarlierAsync()
+    public async Task<BotGroupRoomPage> ReadEarlierAsync(string groupId, string? threadId, long beforeSequence, int limit)
     {
-        _loadingEarlier = true;
-        var thread = CurrentThreadId;
-        try
-        {
-            while (!_disposed && CurrentThreadId == thread && _backend.HasEarlier && _backend.Entries.Count < _requestedLimit)
-            {
-                var count = _backend.Entries.Count;
-                await _backend.LoadEarlierCommand.ExecuteAsync(null);
-                if (_backend.Entries.Count <= count) break;
-            }
-        }
-        finally { _loadingEarlier = false; }
+        var group = CurrentGroup ?? throw new InvalidOperationException("群聊已关闭。");
+        if (groupId == _groupId && threadId == CurrentThreadId)
+            await _backend.LoadBeforeAsync(beforeSequence, limit);
+        if (_disposed || CurrentGroup?.Id != groupId || CurrentThreadId != threadId)
+            return new(group, threadId, [], [], false);
+        return ReadRoom(groupId, threadId, beforeSequence, limit);
     }
 
     private RemoteHostClient Client()

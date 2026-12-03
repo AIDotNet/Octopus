@@ -489,6 +489,12 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
     }
 
     public BotGroupRoomPage ReadRoom(string groupId, string? threadId = null, long? beforeSequence = null, int limit = 60)
+        => ReadRoom(groupId, threadId, beforeSequence, null, limit);
+
+    public BotGroupRoomPage ReadRoomWindow(string groupId, string? threadId, long? oldestSequence, int limit)
+        => ReadRoom(groupId, threadId, null, oldestSequence, limit);
+
+    private BotGroupRoomPage ReadRoom(string groupId, string? threadId, long? beforeSequence, long? oldestSequence, int limit)
     {
         EnsureLoaded();
         var group = FindGroup(groupId)
@@ -497,7 +503,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
         var normalizedThread = string.IsNullOrWhiteSpace(threadId) ? null : threadId;
         var clampedLimit = Math.Clamp(limit, 1, 200);
 
-        // room.Messages is kept sorted in ascending Sequence order by NormalizeRoom: scan backwards in O(limit).
+        // NormalizeRoom sorts by sequence. Stop once the requested page and any previously opened history are covered.
         var messages = room.Messages;
         var page = new List<BotGroupMessage>(Math.Min(clampedLimit, messages.Count));
         var hasEarlier = false;
@@ -512,7 +518,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
             {
                 continue;
             }
-            if (page.Count < clampedLimit)
+            if (page.Count < clampedLimit || (oldestSequence is { } oldest && m.Sequence >= oldest))
             {
                 page.Add(m);
             }
