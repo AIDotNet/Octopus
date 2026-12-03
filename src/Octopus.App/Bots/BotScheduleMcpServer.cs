@@ -30,13 +30,19 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
     private readonly CollabMcpServer _server;
     private readonly IBotService _bots;
     private readonly BotScheduler _scheduler;
+    private readonly Func<Channels.BotChannelRuntime?>? _channelRuntime;
     private readonly TimeProvider _time;
     private bool _disposed;
 
-    public BotScheduleMcpServer(IBotService bots, BotScheduler scheduler, TimeProvider? time = null)
+    public BotScheduleMcpServer(
+        IBotService bots,
+        BotScheduler scheduler,
+        TimeProvider? time = null,
+        Func<Channels.BotChannelRuntime?>? channelRuntime = null)
     {
         _bots = bots;
         _scheduler = scheduler;
+        _channelRuntime = channelRuntime;
         _time = time ?? TimeProvider.System;
         _server = new CollabMcpServer(ServerName, Instructions, BuildToolSchemas);
         _server.AttachHandler(this);
@@ -336,18 +342,58 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
 
         try
         {
-            return Task.FromResult(toolName switch
+            return toolName switch
             {
-                "schedule_create" => Create(bot, callerItemId, args),
-                "schedule_list" => List(bot.Id),
-                "schedule_delete" => Delete(bot.Id, Str(args, "id")),
-                _ => Error($"Unknown tool: {toolName}"),
-            });
+                "schedule_create" => Task.FromResult(Create(bot, callerItemId, args)),
+                "schedule_list" => Task.FromResult(List(bot.Id)),
+                "schedule_delete" => Task.FromResult(Delete(bot.Id, Str(args, "id"))),
+                "channel_send_file" => ChannelSendFileAsync(callerItemId, args),
+                "channel_send_message" => ChannelSendMessageAsync(bot.Id, args),
+                "channel_list_conversations" => Task.FromResult(ChannelListConversations(bot.Id)),
+                _ => Task.FromResult(Error($"Unknown tool: {toolName}")),
+            };
         }
         catch (ArgumentException ex)
         {
             return Task.FromResult(Error(ex.Message));
         }
+    }
+
+    private async Task<JsonObject> ChannelSendFileAsync(string chatId, JsonObject? args)
+    {
+        var path = Str(args, "path");
+        if (string.IsNullOrWhiteSpace(path)) return Error("path is required.");
+        var runtime = _channelRuntime?.Invoke();
+        if (runtime is null) return Error("Channel runtime is unavailable.");
+        var (ok, message) = await runtime.SendFileFromAgentAsync(chatId, path, Str(args, "caption")).ConfigureAwait(false);
+        return ok ? Text(message) : Error(message);
+    }
+
+    private async Task<JsonObject> ChannelSendMessageAsync(string botId, JsonObject? args)
+    {
+        var text = Str(args, "text");
+        if (string.IsNullOrWhiteSpace(text)) return Error("text is required.");
+        var runtime = _channelRuntime?.Invoke();
+        if (runtime is null) return Error("Channel runtime is unavailable.");
+        var (ok, message) = await runtime.SendProactiveMessageAsync(botId, text, Str(args, "conversation")).ConfigureAwait(false);
+        return ok ? Text(message) : Error(message);
+    }
+
+    private JsonObject ChannelListConversations(string botId)
+    {
+        var runtime = _channelRuntime?.Invoke();
+        if (runtime is null) return Error("Channel runtime is unavailable.");
+        var items = runtime.ListConversationsForBot(botId);
+        if (items.Count == 0) return Text("No channel conversations yet.");
+        var sb = new StringBuilder();
+        foreach (var (bindingName, providerId, conv) in items)
+        {
+            sb.Append("- [").Append(bindingName).Append("] ")
+                .Append(conv.Key)
+                .Append(" (").Append(conv.Type).Append(", \"").Append(conv.Title).Append("\")")
+                .Append(" last inbound: ").AppendLine(conv.LastInboundAt.ToString("O"));
+        }
+        return Text(sb.ToString().TrimEnd());
     }
 
     private JsonObject Create(BotDefinition bot, string chatId, JsonObject? args)
@@ -472,7 +518,37 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
                     ["id"] = new JsonObject { ["type"] = "string", ["description"] = "Schedule id from schedule_create or schedule_list." },
                 },
                 ["required"] = new JsonArray("id"),
-            }));
+            }),
+        Tool(
+            "channel_send_file",
+            "Send a local file (inside this bot's home or working directory) to the external IM conversation that initiated the current turn.",
+            new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["path"] = new JsonObject { ["type"] = "string", ["description"] = "Relative or absolute path within the bot home or working directory." },
+                    ["caption"] = new JsonObject { ["type"] = "string", ["description"] = "Optional caption for the file." },
+                },
+                ["required"] = new JsonArray("path"),
+            }),
+        Tool(
+            "channel_send_message",
+            "Send a proactive message to an external IM conversation when the channel supports proactive messaging.",
+            new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["text"] = new JsonObject { ["type"] = "string", ["description"] = "Message text to send." },
+                    ["conversation"] = new JsonObject { ["type"] = "string", ["description"] = "Optional conversation key or title from channel_list_conversations." },
+                },
+                ["required"] = new JsonArray("text"),
+            }),
+        Tool(
+            "channel_list_conversations",
+            "List known external IM conversations mapped to this bot's channels.",
+            new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() }));
 
     private static JsonObject Tool(string name, string description, JsonObject inputSchema) => new()
     {

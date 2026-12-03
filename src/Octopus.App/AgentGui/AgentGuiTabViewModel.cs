@@ -72,7 +72,8 @@ public sealed partial class QueuedPrompt : ObservableObject
         bool collabExpectReply = false,
         bool isTransferredSteering = false,
         string? collabCallerLabel = null,
-        string? collabCallerDevice = null)
+        string? collabCallerDevice = null,
+        string? permissionOverride = null)
     {
         Text = text;
         Attachments = attachments;
@@ -83,6 +84,7 @@ public sealed partial class QueuedPrompt : ObservableObject
         CollabCallerLabel = collabCallerLabel;
         CollabCallerDevice = collabCallerDevice;
         IsTransferredSteering = isTransferredSteering;
+        PermissionOverride = permissionOverride;
         _onSendNow = onSendNow;
         _onEdit = onEdit;
         _onMoveUp = onMoveUp;
@@ -101,6 +103,8 @@ public sealed partial class QueuedPrompt : ObservableObject
     public string? CollabCallerLabel { get; }
     /// <summary>Authenticated device name that delivered this prompt, captured when it arrived.</summary>
     public string? CollabCallerDevice { get; }
+    /// <summary>Optional turn-level permission mode override (restored automatically after this turn finishes).</summary>
+    public string? PermissionOverride { get; }
     public bool HasCollabIdentity =>
         !string.IsNullOrWhiteSpace(CollabThreadId)
         || !string.IsNullOrWhiteSpace(CollabTaskId)
@@ -766,6 +770,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public event Action<string, string?>? TurnStarted;
     /// <summary>Raised as assistant text deltas flush during a turn: (itemId, operationId, currentMarkdown).</summary>
     public event Action<string, string?, string>? TurnStreaming;
+    /// <summary>Raised when a tool/activity starts or updates during a turn: (itemId, operationId, kind, title). Never carries tool output.</summary>
+    public event Action<string, string?, string, string>? TurnActivity;
     /// <summary>Raised when a prompt turn settles: (itemId, operationId, finalMarkdown, cancelled, error).</summary>
     public event Action<string, string?, string?, bool, string?>? TurnFinished;
     /// <summary>Raised when a permission/plan approval request awaits user action.</summary>
@@ -786,6 +792,64 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     public Task<bool> DeliverCollabPromptAsync(string promptText, string? threadId = null, string? taskId = null, CancellationToken cancellationToken = default) =>
         DeliverCollabPromptAsync(new CollabDeliveryRequest(promptText, threadId, taskId), cancellationToken);
+
+    /// <summary>
+    /// Unified prompt entry combining auto-start (when disconnected/unstarted), attachment loading,
+    /// operation-id correlation, and turn-level permission mode override (restored after the turn settles).
+    /// </summary>
+    public async Task<bool> DeliverPromptAsync(
+        string text,
+        IEnumerable<string>? attachments = null,
+        string? opId = null,
+        string? permissionOverride = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (_disposed) return false;
+        var attached = attachments is not null
+            ? await ReadAttachmentsAsync(attachments).ConfigureAwait(false)
+            : [];
+        var trimmed = (text ?? "").Trim();
+        if (trimmed.Length == 0 && attached.Count == 0) return false;
+
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        SetUi(() =>
+        {
+            if (_disposed)
+            {
+                tcs.TrySetResult(false);
+                return;
+            }
+            if (!HasStarted)
+            {
+                EnqueuePrompt(trimmed, attached, collabTaskId: opId, permissionOverride: permissionOverride);
+                EnsureStarted();
+                tcs.TrySetResult(true);
+                return;
+            }
+            if (State == AgentGuiState.Connecting)
+            {
+                EnqueuePrompt(trimmed, attached, collabTaskId: opId, permissionOverride: permissionOverride);
+                tcs.TrySetResult(true);
+                return;
+            }
+            if (_session is null || State is AgentGuiState.Disconnected or AgentGuiState.Error)
+            {
+                EnqueuePrompt(trimmed, attached, collabTaskId: opId, permissionOverride: permissionOverride);
+                _ = ConnectAsync();
+                tcs.TrySetResult(true);
+                return;
+            }
+            if (_isTurnActive || IsTurnActive)
+            {
+                EnqueuePrompt(trimmed, attached, collabTaskId: opId, permissionOverride: permissionOverride);
+                tcs.TrySetResult(true);
+                return;
+            }
+            _ = StartPumpAsync(CreateQueuedPrompt(trimmed, attached, collabTaskId: opId, permissionOverride: permissionOverride));
+            tcs.TrySetResult(true);
+        });
+        return await tcs.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
 
     public async Task<bool> DeliverCollabPromptAsync(CollabDeliveryRequest request, CancellationToken cancellationToken = default)
     {
@@ -2453,7 +2517,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         bool collabExpectReply = false,
         bool isTransferredSteering = false,
         string? collabCallerLabel = null,
-        string? collabCallerDevice = null) =>
+        string? collabCallerDevice = null,
+        string? permissionOverride = null) =>
         new(
             text,
             attachments,
@@ -2468,7 +2533,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             collabExpectReply: collabExpectReply,
             isTransferredSteering: isTransferredSteering,
             collabCallerLabel: collabCallerLabel,
-            collabCallerDevice: collabCallerDevice);
+            collabCallerDevice: collabCallerDevice,
+            permissionOverride: permissionOverride);
 
     private void EnqueuePrompt(
         string text,
@@ -2478,10 +2544,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         string? collabDeliveryId = null,
         bool collabExpectReply = false,
         string? collabCallerLabel = null,
-        string? collabCallerDevice = null)
+        string? collabCallerDevice = null,
+        string? permissionOverride = null)
     {
         QueuedPrompts.Add(CreateQueuedPrompt(text, attachments, collabThreadId, collabTaskId, collabDeliveryId,
-            collabExpectReply, collabCallerLabel: collabCallerLabel, collabCallerDevice: collabCallerDevice));
+            collabExpectReply, collabCallerLabel: collabCallerLabel, collabCallerDevice: collabCallerDevice,
+            permissionOverride: permissionOverride));
         RefreshQueueState();
     }
 
@@ -2895,7 +2963,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
 
             _manualStopRequested = false;
-            await ExecutePromptAsync(activeSession, next.Text, next.Attachments, effectiveTurn, effectiveExpectReply);
+            await ExecutePromptAsync(activeSession, next.Text, next.Attachments, effectiveTurn, effectiveExpectReply, next.PermissionOverride);
             next = null;
 
             // 1. An urgent "Send Now" prompt always dispatches immediately after the cancelled turn settles.
@@ -2932,8 +3000,24 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         string text,
         IReadOnlyList<AcpPromptAttachment> attached,
         CollabTurnRef? collabTurn = null,
-        bool collabExpectReply = false)
+        bool collabExpectReply = false,
+        string? permissionOverride = null)
     {
+        string? previousPermissionId = null;
+        var hasPermissionOverride = !string.IsNullOrWhiteSpace(permissionOverride);
+        if (hasPermissionOverride)
+        {
+            var mappedPerm = Octopus.Core.Bots.BotGroupPermissionModes.ToAgentPermissionMode(permissionOverride) ?? permissionOverride!.Trim();
+            previousPermissionId = Composer.SelectedPermissionId;
+            if (!string.Equals(previousPermissionId, mappedPerm, StringComparison.Ordinal))
+            {
+                SetUi(() => Composer.SelectedPermissionId = mappedPerm);
+            }
+            else
+            {
+                hasPermissionOverride = false;
+            }
+        }
         if (collabTurn is { HasIdentity: true }
             && string.IsNullOrWhiteSpace(collabTurn.CallerLabel)
             && CollabEnvelope.TryExtractCorrelation(text)?.FromLabel is { Length: > 0 } fromLabel)
@@ -3250,6 +3334,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         finally
         {
+            if (hasPermissionOverride)
+            {
+                var restorePerm = previousPermissionId;
+                SetUi(() => Composer.SelectedPermissionId = restorePerm);
+            }
             if (!keepOwnership && collabTurn is { DeliveryId: { Length: > 0 } delId })
             {
                 ReleaseOwnedCollabDelivery(delId);
@@ -5089,7 +5178,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
             case AcpToolCallEvent tc:
                 HandleToolCallUpdate(tc.Update, tc.SessionId);
-                _pluginAgents?.NotifyToolCalled(_item.Id, AgentId, tc.Update.Title ?? tc.Update.Kind ?? "tool", tc.Update.Kind, tc.Update.Status);
+                var activityTitle = tc.Update.Title ?? tc.Update.Kind ?? "tool";
+                var activityKind = tc.Update.Kind ?? "tool";
+                TurnActivity?.Invoke(_item.Id, _activeOperationId, activityKind, activityTitle);
+                _pluginAgents?.NotifyToolCalled(_item.Id, AgentId, activityTitle, tc.Update.Kind, tc.Update.Status);
                 return true;
 
             case AcpPlanEvent plan:

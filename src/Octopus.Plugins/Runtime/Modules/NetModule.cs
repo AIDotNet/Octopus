@@ -222,7 +222,7 @@ public sealed class NetModule : IPluginApiModule, IDisposable
     /// True when the manifest granted <c>localhost</c> AND this request specifically targets <c>localhost</c>
     /// (or an explicitly granted loopback host/IP), preventing <c>localhost</c> from relaxing SSRF checks for other domains.
     /// </summary>
-    internal static bool AllowsLoopbackForHost(string host, IReadOnlyList<string> hosts)
+    public static bool AllowsLoopbackForHost(string host, IReadOnlyList<string> hosts)
     {
         if (!hosts.Contains("localhost", StringComparer.OrdinalIgnoreCase))
         {
@@ -325,7 +325,7 @@ public sealed class NetModule : IPluginApiModule, IDisposable
         }
     }
 
-    internal static bool IsInternalHost(Uri uri)
+    public static bool IsInternalHost(Uri uri)
     {
         if (uri.IsLoopback) return true;
         var host = TrimBrackets(uri.IdnHost);

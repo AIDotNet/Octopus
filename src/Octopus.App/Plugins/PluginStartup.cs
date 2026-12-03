@@ -124,6 +124,7 @@ public static class PluginStartup
 
             // Off the UI thread: reading packages and starting engines is not the window's work.
             await Task.Run(manager.StartAsync);
+            await AppHost.Get<Bots.Channels.BotChannelRuntime>().StartAsync();
             AppHost.Get<PluginThemes>().Apply();
             await manager.ProjectOpenedAsync(projects.Current?.Path);
 
