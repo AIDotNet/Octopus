@@ -219,9 +219,9 @@ public sealed class FeishuChannelPluginTests : IAsyncDisposable
         private readonly Task _loop;
         private WebSocket? _activeSocket;
         private readonly TaskCompletionSource _wsConnected = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private int _nextCard = 1;
-        private int _nextMsg = 1;
-        private int _nextFile = 1;
+        private int _nextCard;
+        private int _nextMsg;
+        private int _nextFile;
 
         public string BaseUrl { get; }
         public string WsUrl { get; }
@@ -229,6 +229,9 @@ public sealed class FeishuChannelPluginTests : IAsyncDisposable
         public ConcurrentQueue<(ulong SeqId, ulong LogId, Dictionary<string, string> Headers, string PayloadText)> AckFrames { get; } = new();
         public Dictionary<string, byte[]> Resources { get; } = new(StringComparer.Ordinal);
         public int FailNextCardUpdateWith200850Count { get; set; }
+        public int FailNextCardCreateWith99991663Count { get; set; }
+        public int TokenIssueCount => _tokenIssueCount;
+        private int _tokenIssueCount;
 
         public MockFeishuServer()
         {
@@ -250,6 +253,39 @@ public sealed class FeishuChannelPluginTests : IAsyncDisposable
                 ("type", "event"),
                 ("message_id", $"evt_{seqId}"),
             ], payload);
+            await _activeSocket!.SendAsync(frame, WebSocketMessageType.Binary, true, ct);
+        }
+
+        public async Task PushFragmentedEventAsync(ulong baseSeqId, string messageId, JsonObject eventEnvelope, CancellationToken ct)
+        {
+            await WaitSocketConnectedAsync(ct);
+            var payload = Encoding.UTF8.GetBytes(eventEnvelope.ToJsonString());
+            var mid = payload.Length / 2;
+            var part0 = payload[..mid];
+            var part1 = payload[mid..];
+            var f0 = MiniProto.EncodeFrame(baseSeqId, baseSeqId + 100, service: 42, method: 1, [
+                ("type", "event"),
+                ("message_id", messageId),
+                ("sum", "2"),
+                ("seq", "0"),
+            ], part0);
+            var f1 = MiniProto.EncodeFrame(baseSeqId + 1, baseSeqId + 101, service: 42, method: 1, [
+                ("type", "event"),
+                ("message_id", messageId),
+                ("sum", "2"),
+                ("seq", "1"),
+            ], part1);
+            await _activeSocket!.SendAsync(f0, WebSocketMessageType.Binary, true, ct);
+            await _activeSocket!.SendAsync(f1, WebSocketMessageType.Binary, true, ct);
+        }
+
+        public async Task PushRawDataFrameAsync(ulong seqId, byte[] rawPayload, CancellationToken ct)
+        {
+            await WaitSocketConnectedAsync(ct);
+            var frame = MiniProto.EncodeFrame(seqId, seqId + 100, service: 42, method: 1, [
+                ("type", "event"),
+                ("message_id", $"raw_{seqId}"),
+            ], rawPayload);
             await _activeSocket!.SendAsync(frame, WebSocketMessageType.Binary, true, ct);
         }
 
@@ -332,7 +368,8 @@ public sealed class FeishuChannelPluginTests : IAsyncDisposable
 
                 if (path == "/open-apis/auth/v3/tenant_access_token/internal")
                 {
-                    await WriteJsonAsync(ctx, 200, """{"code":0,"msg":"ok","tenant_access_token":"t-fake-token","expire":7200}""", ct);
+                    var n = Interlocked.Increment(ref _tokenIssueCount);
+                    await WriteJsonAsync(ctx, 200, $"{{\"code\":0,\"msg\":\"ok\",\"tenant_access_token\":\"t-fake-token-{n}\",\"expire\":7200}}", ct);
                     return;
                 }
                 if (path == "/open-apis/bot/v3/info/")
@@ -356,6 +393,12 @@ public sealed class FeishuChannelPluginTests : IAsyncDisposable
                 }
                 if (httpMethod == "POST" && path == "/open-apis/cardkit/v1/cards")
                 {
+                    if (FailNextCardCreateWith99991663Count > 0)
+                    {
+                        FailNextCardCreateWith99991663Count--;
+                        await WriteJsonAsync(ctx, 401, """{"code":99991663,"msg":"Invalid access token for authorization"}""", ct);
+                        return;
+                    }
                     var cardId = $"card_{Interlocked.Increment(ref _nextCard)}";
                     await WriteJsonAsync(ctx, 200, $"{{\"code\":0,\"data\":{{\"card_id\":\"{cardId}\"}}}}", ct);
                     return;
@@ -542,16 +585,17 @@ public sealed class FeishuChannelPluginTests : IAsyncDisposable
                     dmTarget = target;
                     target.EmitStart(opId);
                     target.EmitStream(opId, "Step 1");
-                    await WaitUntilAsync(() => server.ApiCalls.Any(c => c.Method == "POST" && c.Path == "/open-apis/cardkit/v1/cards"), 3000, ct);
-                    await Task.Delay(120, ct);
+                    // Wait until stream.begin completes both POST /cardkit/v1/cards and POST /im/v1/messages
+                    await WaitUntilAsync(() => server.ApiCalls.Any(c => c.Method == "POST" && c.Path.Contains("/im/v1/messages") && c.RawBody.Contains("card_1")), 10000, ct);
+                    await Task.Delay(150, ct);
                     // Trigger 200850 streaming timeout on next update to verify clean rotation to card #2
                     server.FailNextCardUpdateWith200850Count = 1;
                     target.EmitStream(opId, "Step 1 and Step 2");
-                    await WaitUntilAsync(() => server.ApiCalls.Any(c => c.Method == "PUT" && c.Path.Contains("/elements/md_content")), 3000, ct);
-                    await Task.Delay(120, ct);
+                    await WaitUntilAsync(() => server.ApiCalls.Any(c => c.Method == "PUT" && c.Path.Contains("/elements/md_content")), 10000, ct);
+                    await Task.Delay(150, ct);
                     target.EmitStream(opId, "Step 1 and Step 2 and Step 3");
-                    await WaitUntilAsync(() => server.ApiCalls.Count(c => c.Method == "POST" && c.Path == "/open-apis/cardkit/v1/cards") >= 2, 3000, ct);
-                    await Task.Delay(120, ct);
+                    await WaitUntilAsync(() => server.ApiCalls.Any(c => c.Method == "POST" && c.Path.Contains("/im/v1/messages") && c.RawBody.Contains("card_2")), 10000, ct);
+                    await Task.Delay(150, ct);
                     target.EmitApproval(new AgentGuiPendingApproval(
                         "ap_fs_1",
                         target.ItemId,
@@ -567,8 +611,11 @@ public sealed class FeishuChannelPluginTests : IAsyncDisposable
                 {
                     target.EmitStart(opId);
                     target.EmitStream(opId, "Group native card stream");
-                    await Task.Delay(80, ct);
-                    target.EmitFinish(opId, "Group native **final**");
+                    await WaitUntilAsync(() => server.ApiCalls.Any(c => c.Method == "POST" && c.Path == "/open-apis/cardkit/v1/cards" && c.RawBody.Contains("Group native card stream")), 10000, ct);
+                    await Task.Delay(120, ct);
+                    // Emit a multi-chunk final reply (> 4096 chars) to verify CardKit stream.end STILL closes streaming_mode=false!
+                    var longFinal = string.Join("\n\n", Enumerable.Range(1, 90).Select(i => $"Paragraph {i}: " + new string('x', 60)));
+                    target.EmitFinish(opId, longFinal);
                 }
                 else if (prompt.Contains("notes.txt"))
                 {
@@ -582,9 +629,11 @@ public sealed class FeishuChannelPluginTests : IAsyncDisposable
         await server.WaitSocketConnectedAsync(ct);
         await WaitUntilAsync(() => runtime.GetStatus(binding.Id).State == ChannelConnectionStates.Online, 5000, ct);
 
-        // 2. Push DM event via protobuf WebSocket frame -> verify immediate ACK (<3s) + CardKit streaming + 200850 rotation + approval button
+        // 2. Push DM event via fragmented protobuf WebSocket frames (sum=2, seq=0/1) + 99991663 auto token refresh!
+        var tokensBefore = server.TokenIssueCount;
+        server.FailNextCardCreateWith99991663Count = 1;
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
-        await server.PushEventAsync(seqId: 11, logId: 22, new JsonObject
+        await server.PushFragmentedEventAsync(baseSeqId: 11, messageId: "frag_msg_1", new JsonObject
         {
             ["header"] = new JsonObject { ["event_type"] = "im.message.receive_v1" },
             ["event"] = new JsonObject
@@ -606,13 +655,20 @@ public sealed class FeishuChannelPluginTests : IAsyncDisposable
             },
         }, ct);
 
-        // Verify immediate protobuf ACK frame
-        await WaitUntilAsync(() => server.AckFrames.Any(a => a.SeqId == 11 && a.PayloadText.Contains("200")), 2000, ct);
-        Assert.Contains(server.AckFrames, a => a.SeqId == 11 && a.Headers.ContainsKey("biz_rt"));
+        // Verify malformed payload does NOT swallow error as 200 ACK (returns 500 instead).
+        await server.PushRawDataFrameAsync(seqId: 99, Encoding.UTF8.GetBytes("{malformed-json"), ct);
+        await WaitUntilAsync(() => server.AckFrames.Any(a => a.SeqId == 99 && a.PayloadText.Contains("500")), 5000, ct);
 
-        // Wait for at least 2 cards created (card_1 rotated after 200850 -> card_2) AND approval card with callback_data button
-        await WaitUntilAsync(() => server.ApiCalls.Count(c => c.Method == "POST" && c.Path == "/open-apis/cardkit/v1/cards") >= 2, 5000, ct);
-        await WaitUntilAsync(() => server.ApiCalls.Any(c => c.Method == "POST" && c.Path.Contains("/im/v1/messages") && c.RawBody.Contains("callback_data")), 5000, ct);
+        // Verify immediate protobuf ACK frames for both fragments
+        await WaitUntilAsync(() => server.AckFrames.Any(a => a.SeqId == 11 && a.PayloadText.Contains("200")), 5000, ct);
+        await WaitUntilAsync(() => server.AckFrames.Any(a => a.SeqId == 12 && a.PayloadText.Contains("200")), 5000, ct);
+        Assert.Contains(server.AckFrames, a => a.SeqId == 12 && a.Headers.ContainsKey("biz_rt"));
+
+        // Wait for token auto-refresh on 99991663 + 2 cards created (card_1 rotated after 200850 -> card_2) + update_multi:true
+        await WaitUntilAsync(() => server.TokenIssueCount > tokensBefore, 10000, ct);
+        await WaitUntilAsync(() => server.ApiCalls.Count(c => c.Method == "POST" && c.Path == "/open-apis/cardkit/v1/cards") >= 3, 10000, ct);
+        Assert.Contains(server.ApiCalls, c => c.Method == "POST" && c.Path == "/open-apis/cardkit/v1/cards" && c.RawBody.Contains("update_multi"));
+        await WaitUntilAsync(() => server.ApiCalls.Any(c => c.Method == "POST" && c.Path.Contains("/im/v1/messages") && c.RawBody.Contains("callback_data")), 10000, ct);
 
         // Extract callback_data from approval card and push card.action.trigger event
         var approvalCall = server.ApiCalls.First(c => c.Method == "POST" && c.Path.Contains("/im/v1/messages") && c.RawBody.Contains("callback_data"));
@@ -620,7 +676,7 @@ public sealed class FeishuChannelPluginTests : IAsyncDisposable
         var cardNode = JsonNode.Parse(cardContentStr)!;
         var cbData = cardNode["body"]!["elements"]![1]!["columns"]![0]!["elements"]![0]!["behaviors"]![0]!["value"]!["callback_data"]!.GetValue<string>();
 
-        await server.PushEventAsync(seqId: 12, logId: 23, new JsonObject
+        await server.PushEventAsync(seqId: 21, logId: 23, new JsonObject
         {
             ["header"] = new JsonObject { ["event_type"] = "card.action.trigger" },
             ["event"] = new JsonObject
@@ -697,6 +753,7 @@ public sealed class FeishuChannelPluginTests : IAsyncDisposable
                 },
             },
         }, ct);
+        var patchesBeforeGroup = server.ApiCalls.Count(c => c.Method == "PATCH" && c.Path.Contains("/cardkit/v1/cards/") && c.RawBody.Contains("streaming_mode"));
         await server.PushEventAsync(seqId: 15, logId: 26, new JsonObject
         {
             ["header"] = new JsonObject { ["event_type"] = "im.message.receive_v1" },
@@ -723,7 +780,10 @@ public sealed class FeishuChannelPluginTests : IAsyncDisposable
             },
         }, ct);
 
-        await WaitUntilAsync(() => server.ApiCalls.Count(c => c.Method == "POST" && c.Path == "/open-apis/cardkit/v1/cards") > cardsBeforeGroup, 5000, ct);
+        await WaitUntilAsync(() => server.ApiCalls.Count(c => c.Method == "POST" && c.Path == "/open-apis/cardkit/v1/cards") > cardsBeforeGroup, 10000, ct);
+        // Verify multi-chunk final reply STILL closes the CardKit streaming card (PATCH /settings streaming_mode:false) AND sends follow-up chunk(s)!
+        await WaitUntilAsync(() => server.ApiCalls.Count(c => c.Method == "PATCH" && c.Path.Contains("/cardkit/v1/cards/") && c.RawBody.Contains("streaming_mode")) > patchesBeforeGroup, 10000, ct);
+        Assert.Contains(server.ApiCalls, c => c.Method == "POST" && c.Path.Contains("/im/v1/messages") && c.RawBody.Contains("(2/"));
         Assert.DoesNotContain(targets.Values.SelectMany(t => t.Delivered), d => d.Text.Contains("chatter without mention"));
     }
 

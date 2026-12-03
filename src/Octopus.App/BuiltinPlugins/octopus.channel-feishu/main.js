@@ -92,7 +92,7 @@ function buildInteractiveCardJson(markdownText, buttons) {
   }
   return JSON.stringify({
     schema: '2.0',
-    config: { wide_screen_mode: true },
+    config: { wide_screen_mode: true, update_multi: true },
     body: { elements },
   });
 }
@@ -102,6 +102,7 @@ function buildStreamingCardJson(initialText) {
     schema: '2.0',
     config: {
       streaming_mode: true,
+      update_multi: true,
       summary: { content: '[Generating...]' },
       streaming_config: {
         print_frequency_ms: { default: 50 },
@@ -201,7 +202,7 @@ export function activate(ctx) {
     return state.token;
   }
 
-  async function feishuApi(state, method, path, payload, signal) {
+  async function feishuApi(state, method, path, payload, signal, allowRefresh = true) {
     const token = await ensureToken(state, signal);
     const res = await net.fetch(`${state.apiBase}${path}`, {
       method,
@@ -216,6 +217,11 @@ export function activate(ctx) {
     let body = null;
     try { body = await res.json(); } catch {}
     const code = body?.code;
+    if (allowRefresh && (res.status === 401 || code === 99991663 || String(code) === '99991663')) {
+      state.token = '';
+      state.tokenExpiresAt = 0;
+      return feishuApi(state, method, path, payload, signal, false);
+    }
     const resetHeader = res.headers?.['x-ogw-ratelimit-reset'];
     const retryAfterMs = res.status === 429
       ? Math.max(500, (Number(resetHeader) || 1) * 1000)
@@ -436,6 +442,59 @@ export function activate(ctx) {
         });
       };
 
+      // Multi-frame protobuf fragment cache (Feishu splits large payloads via headers: message_id, sum, seq).
+      const fragments = new Map();
+      const pruneFragments = () => {
+        const now = Date.now();
+        for (const [k, v] of fragments) {
+          if (v.expiresAt <= now) fragments.delete(k);
+        }
+      };
+      const reassemblePayload = (frame) => {
+        const sum = Number(getHeader(frame, 'sum') ?? 1) || 1;
+        const seq = Number(getHeader(frame, 'seq') ?? 0) || 0;
+        const msgId = getHeader(frame, 'message_id') ?? String(frame.seqId);
+        if (sum <= 1) return { complete: true, payload: frame.payload };
+        if (seq < 0 || seq >= sum) throw new Error(`Invalid Feishu WS fragment seq=${seq}/${sum}`);
+        pruneFragments();
+        let entry = fragments.get(msgId);
+        if (!entry || entry.sum !== sum) {
+          entry = { sum, parts: new Array(sum), received: 0, expiresAt: Date.now() + 15000 };
+          fragments.set(msgId, entry);
+        }
+        if (!entry.parts[seq]) entry.received++;
+        entry.parts[seq] = frame.payload;
+        if (entry.received < sum) return { complete: false, payload: null };
+        fragments.delete(msgId);
+        let totalLen = 0;
+        for (const p of entry.parts) totalLen += p.length;
+        const merged = new Uint8Array(totalLen);
+        let offset = 0;
+        for (const p of entry.parts) {
+          merged.set(p, offset);
+          offset += p.length;
+        }
+        return { complete: true, payload: merged };
+      };
+
+      const sendDataAck = async (frame, statusCode, startedAt) => {
+        const elapsed = Math.max(0, Date.now() - startedAt);
+        const ackHeaders = [...frame.headers, { key: 'biz_rt', value: String(elapsed) }];
+        const ackPayload = textEncoder.encode(JSON.stringify({ code: statusCode }));
+        const ackFrame = encodeFrame({
+          seqId: frame.seqId,
+          logId: frame.logId,
+          service: frame.service,
+          method: 1,
+          headers: ackHeaders,
+          payloadEncoding: frame.payloadEncoding,
+          payloadType: frame.payloadType,
+          payload: ackPayload,
+          logIdNew: frame.logIdNew,
+        });
+        await ws.send(ackFrame);
+      };
+
       // Consume WebSocket frames until closed or aborted
       try {
         while (!conn.signal.aborted && !ws.closed) {
@@ -444,7 +503,14 @@ export function activate(ctx) {
           const wsFrame = item.value;
           if (!wsFrame || wsFrame.kind !== 'binary' || !(wsFrame.data instanceof Uint8Array)) continue;
 
-          const frame = decodeFrame(wsFrame.data);
+          let frame;
+          try {
+            frame = decodeFrame(wsFrame.data);
+          } catch (e) {
+            conn.log('warn', `Failed to decode Feishu WS protobuf frame: ${e?.message ?? e}`);
+            continue;
+          }
+
           if (frame.method === 0) {
             const ctrlType = getHeader(frame, 'type');
             if (ctrlType === 'ping') {
@@ -461,31 +527,25 @@ export function activate(ctx) {
           }
 
           if (frame.method === 1) {
-            // CRITICAL (3s Feishu ACK deadline): immediately ACK the protobuf frame BEFORE handling business logic!
-            const ackHeaders = [...frame.headers, { key: 'biz_rt', value: '0' }];
-            const ackPayload = textEncoder.encode(JSON.stringify({ code: 200 }));
-            const ackFrame = encodeFrame({
-              seqId: frame.seqId,
-              logId: frame.logId,
-              service: frame.service,
-              method: 1,
-              headers: ackHeaders,
-              payloadEncoding: frame.payloadEncoding,
-              payloadType: frame.payloadType,
-              payload: ackPayload,
-              logIdNew: frame.logIdNew,
-            });
-            await ws.send(ackFrame);
-
-            // Dispatch business handling asynchronously so ACK is never delayed
-            let eventJson = null;
+            const startedAt = Date.now();
             try {
-              eventJson = JSON.parse(textDecoder.decode(frame.payload));
-            } catch {}
-            if (eventJson) {
-              Promise.resolve()
-                .then(() => handleEventPayload(eventJson))
-                .catch(e => conn.log('warn', `Feishu event dispatch error: ${e?.message ?? e}`));
+              const assembled = reassemblePayload(frame);
+              if (!assembled.complete) {
+                await sendDataAck(frame, 200, startedAt);
+                continue;
+              }
+              const eventJson = JSON.parse(textDecoder.decode(assembled.payload));
+              // Await dispatch within Feishu's 3s ACK budget (2.2s guard) so synchronous/immediate errors return 500 rather than false 200.
+              let dispatchError = null;
+              const dispatchPromise = handleEventPayload(eventJson).catch(err => {
+                dispatchError = err;
+                conn.log('warn', `Feishu event dispatch error: ${err?.message ?? err}`);
+              });
+              await Promise.race([dispatchPromise, sleep(2200, conn.signal)]);
+              await sendDataAck(frame, dispatchError ? 500 : 200, startedAt);
+            } catch (e) {
+              conn.log('warn', `Feishu WS frame processing failed: ${e?.message ?? e}`);
+              try { await sendDataAck(frame, 500, startedAt); } catch {}
             }
           }
         }

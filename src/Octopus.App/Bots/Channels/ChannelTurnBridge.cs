@@ -601,8 +601,11 @@ public sealed class ChannelTurnBridge : IDisposable
             ChannelSendResult? lastResult = null;
             var allOk = true;
 
-            if (session is { Mode: ChannelStreamModes.Native, StreamId: not null } && chunks.Count == 1)
+            var startChunkIndex = 0;
+            if (session is { Mode: ChannelStreamModes.Native, StreamId: not null })
             {
+                // Always finalize an open native stream (e.g. Feishu CardKit streaming_mode=false)
+                // even when the final reply spans multiple chunks or transitions to a .md file attachment.
                 lastResult = await _send(binding.Id, new JsonObject
                 {
                     ["op"] = "stream",
@@ -614,18 +617,22 @@ public sealed class ChannelTurnBridge : IDisposable
                     ["text"] = chunks[0],
                     ["seq"] = ++session.Seq,
                 }, cancellationToken).ConfigureAwait(false);
-                allOk = lastResult.Ok;
-                if (!allOk)
+                session.StreamId = null;
+                if (lastResult.Ok)
                 {
-                    // Fall back to regular send if stream end fails (e.g. 200850 / 300309 timeout)
-                    session.StreamId = null;
+                    startChunkIndex = 1;
+                }
+                else
+                {
+                    // Fall back to regular send from chunk 0 if stream end failed (e.g. 200850 / 300309 timeout).
+                    allOk = false;
                 }
             }
 
-            if (session is not { Mode: ChannelStreamModes.Native, StreamId: not null } || !allOk || chunks.Count > 1)
+            if (!allOk || startChunkIndex < chunks.Count)
             {
                 allOk = true;
-                for (var i = 0; i < chunks.Count; i++)
+                for (var i = startChunkIndex; i < chunks.Count; i++)
                 {
                     // Edit the last streamed message in place for Edit mode on chunk 0.
                     if (i == 0 && session is { Mode: ChannelStreamModes.Edit, CurrentMessageId: not null } && chunks.Count == 1)

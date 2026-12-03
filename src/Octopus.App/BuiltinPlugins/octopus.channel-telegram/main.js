@@ -5,6 +5,16 @@ const DEFAULT_POLL_TIMEOUT_SEC = 30;
 const MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024; // Bot API getFile limit: 20 MB
 const MAX_CAPTION_LEN = 1024;
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
+// Strict BotFather token validation: numeric bot id + colon + URL-safe secret segment.
+const TELEGRAM_TOKEN_RE = /^\d+:[A-Za-z0-9_-]{6,128}$/;
+
+function validateToken(raw) {
+  const token = String(raw ?? '').trim();
+  if (!TELEGRAM_TOKEN_RE.test(token)) {
+    throw new Error('Invalid Telegram Bot token format (expected "<bot_id>:<secret>").');
+  }
+  return token;
+}
 
 const sleep = (ms, signal) => new Promise(resolve => {
   if (signal?.aborted) { resolve(); return; }
@@ -20,16 +30,41 @@ function resolveApiBase(settings) {
   return DEFAULT_API_BASE;
 }
 
-function parseChatId(conversationKey) {
+function parseChatTarget(conversationKey) {
   const raw = String(conversationKey ?? '').trim();
-  const colon = raw.lastIndexOf(':');
-  const candidate = colon >= 0 ? raw.slice(colon + 1) : raw;
-  const num = Number(candidate);
-  return Number.isSafeInteger(num) ? num : candidate;
+  let chatPart = raw;
+  let threadId;
+  if (raw.startsWith('thread:')) {
+    const parts = raw.split(':');
+    chatPart = parts[1] ?? raw;
+    const tNum = Number(parts[2]);
+    if (Number.isSafeInteger(tNum) && tNum > 0) threadId = tNum;
+  } else {
+    const hash = raw.indexOf('#');
+    if (hash > 0) {
+      chatPart = raw.slice(0, hash);
+      const tNum = Number(raw.slice(hash + 1));
+      if (Number.isSafeInteger(tNum) && tNum > 0) threadId = tNum;
+    } else {
+      const colon = raw.lastIndexOf(':');
+      if (colon >= 0) chatPart = raw.slice(colon + 1);
+    }
+  }
+  const num = Number(chatPart);
+  return { chatId: Number.isSafeInteger(num) ? num : chatPart, messageThreadId: threadId };
+}
+
+function buildConversationKey(chat, messageThreadId) {
+  const chatId = String(chat?.id ?? '');
+  if (typeof messageThreadId === 'number' && Number.isSafeInteger(messageThreadId) && messageThreadId > 0) {
+    return `thread:${chatId}:${messageThreadId}`;
+  }
+  return chatId;
 }
 
 async function tgCall(apiBase, token, method, payload, options = {}) {
-  const url = `${apiBase}/bot${encodeURIComponent(token)}/${method}`;
+  const validToken = validateToken(token);
+  const url = `${apiBase}/bot${validToken}/${method}`;
   const res = await net.fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -131,7 +166,8 @@ async function downloadInboundAttachments(conn, apiBase, token, msg) {
       const fileRes = await tgCall(apiBase, token, 'getFile', { file_id: spec.fileId }, { signal: conn.signal });
       const filePath = fileRes.ok ? fileRes.result?.file_path : null;
       if (!filePath) continue;
-      const fileUrl = `${apiBase}/file/bot${encodeURIComponent(token)}/${filePath}`;
+      const validToken = validateToken(token);
+      const fileUrl = `${apiBase}/file/bot${validToken}/${filePath}`;
       const dl = await media.download(fileUrl, {
         connId: conn.connId,
         maxBytes: MAX_DOWNLOAD_BYTES,
@@ -180,8 +216,11 @@ export function activate(ctx) {
 
   ctx.subscriptions.push(channels.register('telegram', {
     async verify(req) {
-      const token = String(req?.credentials?.token ?? req?.token ?? '').trim();
-      if (!token) return { ok: false, error: 'Bot token is required.' };
+      const rawToken = String(req?.credentials?.token ?? req?.token ?? '').trim();
+      if (!rawToken) return { ok: false, error: 'Bot token is required.' };
+      let token;
+      try { token = validateToken(rawToken); }
+      catch (e) { return { ok: false, error: e.message }; }
       const apiBase = resolveApiBase(req?.settings);
       const res = await tgCall(apiBase, token, 'getMe', {});
       if (!res.ok || !res.result) {
@@ -196,9 +235,15 @@ export function activate(ctx) {
     },
 
     async start(conn) {
-      const token = String(conn.credentials?.token ?? '').trim();
-      if (!token) {
+      const rawToken = String(conn.credentials?.token ?? '').trim();
+      if (!rawToken) {
         conn.status('needs_login', 'Missing Telegram Bot token.');
+        return;
+      }
+      let token;
+      try { token = validateToken(rawToken); }
+      catch (e) {
+        conn.status('needs_login', e.message);
         return;
       }
       const apiBase = resolveApiBase(conn.settings);
@@ -216,6 +261,14 @@ export function activate(ctx) {
 
       const botInfo = me.result;
       botMetaByConn.set(conn.connId, { apiBase, token, botInfo });
+
+      // Clear any stale webhook before getUpdates polling so Telegram doesn't return 409.
+      try {
+        const wh = await tgCall(apiBase, token, 'getWebhookInfo', {}, { signal: conn.signal });
+        if (wh.ok && wh.result?.url) {
+          await tgCall(apiBase, token, 'deleteWebhook', { drop_pending_updates: false }, { signal: conn.signal });
+        }
+      } catch {}
 
       // Best-effort command menu registration
       try {
@@ -287,8 +340,8 @@ export function activate(ctx) {
               const chat = stopped.chat ?? {};
               await conn.receive({
                 kind: 'stop',
-                conversationKey: String(chat.id ?? ''),
-                conversationType: chat.type === 'private' ? 'dm' : 'group',
+                conversationKey: buildConversationKey(chat, stopped.message_thread_id),
+                conversationType: chat.type === 'private' ? 'dm' : (stopped.message_thread_id ? 'thread' : 'group'),
               });
               continue;
             }
@@ -296,10 +349,12 @@ export function activate(ctx) {
             if (upd.callback_query) {
               const cb = upd.callback_query;
               const chat = cb.message?.chat ?? {};
-              const convType = chat.type === 'private' ? 'dm' : 'group';
+              const threadId = cb.message?.message_thread_id;
+              const convType = chat.type === 'private' ? 'dm' : (threadId ? 'thread' : 'group');
+              const convKey = chat.id !== undefined ? buildConversationKey(chat, threadId) : String(cb.from?.id ?? '');
               const res = await conn.receive({
                 kind: 'callback',
-                conversationKey: String(chat.id ?? cb.from?.id ?? ''),
+                conversationKey: convKey,
                 conversationType: convType,
                 sender: formatSender(cb.from),
                 data: String(cb.data ?? ''),
@@ -318,7 +373,8 @@ export function activate(ctx) {
             if (msg.from?.is_bot) continue;
 
             const isPrivate = msg.chat.type === 'private';
-            const convType = isPrivate ? 'dm' : 'group';
+            const threadId = !isPrivate ? msg.message_thread_id : undefined;
+            const convType = isPrivate ? 'dm' : (threadId ? 'thread' : 'group');
             const sender = formatSender(msg.from);
             const convTitle = isPrivate
               ? sender.name
@@ -334,7 +390,7 @@ export function activate(ctx) {
             await conn.receive({
               kind: 'message',
               messageId: String(msg.message_id),
-              conversationKey: String(msg.chat.id),
+              conversationKey: buildConversationKey(msg.chat, threadId),
               conversationType: convType,
               conversationTitle: convTitle,
               sender,
@@ -359,15 +415,20 @@ export function activate(ctx) {
 
     async send(cmd, conn) {
       const meta = botMetaByConn.get(cmd.connId ?? conn?.connId);
-      const token = meta?.token ?? String(conn?.credentials?.token ?? '').trim();
+      const rawToken = meta?.token ?? String(conn?.credentials?.token ?? '').trim();
       const apiBase = meta?.apiBase ?? resolveApiBase(conn?.settings);
-      if (!token) return { ok: false, error: 'Channel is not authenticated.' };
+      if (!rawToken) return { ok: false, error: 'Channel is not authenticated.' };
+      let token;
+      try { token = validateToken(rawToken); }
+      catch (e) { return { ok: false, error: e.message }; }
 
-      const chatId = parseChatId(cmd.conversationKey);
+      const { chatId, messageThreadId } = parseChatTarget(cmd.conversationKey);
       const op = String(cmd.op ?? 'send');
 
       if (op === 'typing') {
-        const res = await tgCall(apiBase, token, 'sendChatAction', { chat_id: chatId, action: 'typing' });
+        const payload = { chat_id: chatId, action: 'typing' };
+        if (messageThreadId) payload.message_thread_id = messageThreadId;
+        const res = await tgCall(apiBase, token, 'sendChatAction', payload);
         return mapSendResult(res);
       }
 
@@ -392,6 +453,7 @@ export function activate(ctx) {
           can_stop: cmd.canStop !== false,
           keep_on_stop: true,
         };
+        if (messageThreadId) payload.message_thread_id = messageThreadId;
         let res = await tgCall(apiBase, token, 'sendMessageDraft', payload);
         if (!res.ok && res.httpStatus === 400 && /parse entities/i.test(res.description)) {
           delete payload.parse_mode;
@@ -409,8 +471,12 @@ export function activate(ctx) {
           text: String(cmd.text ?? '').slice(0, 4096),
           parse_mode: 'HTML',
         };
-        const markup = buildInlineKeyboard(cmd.buttons);
-        if (markup) payload.reply_markup = markup;
+        if (cmd.clearButtons === true || (Array.isArray(cmd.buttons) && cmd.buttons.length === 0)) {
+          payload.reply_markup = { inline_keyboard: [] };
+        } else {
+          const markup = buildInlineKeyboard(cmd.buttons);
+          if (markup) payload.reply_markup = markup;
+        }
         let res = await tgCall(apiBase, token, 'editMessageText', payload);
         if (!res.ok && /message is not modified/i.test(res.description)) {
           return { ok: true, messageId: String(msgId) };
@@ -438,9 +504,10 @@ export function activate(ctx) {
 
         const uploadAs = async (method, fieldName) => {
           const form = { chat_id: String(chatId) };
+          if (messageThreadId) form.message_thread_id = String(messageThreadId);
           if (caption) form.caption = caption;
           const up = await media.upload(fileRef, {
-            url: `${apiBase}/bot${encodeURIComponent(token)}/${method}`,
+            url: `${apiBase}/bot${token}/${method}`,
             fileField: fieldName,
             fileName,
             form,
@@ -474,6 +541,7 @@ export function activate(ctx) {
         text: String(cmd.text ?? '').slice(0, 4096),
         parse_mode: 'HTML',
       };
+      if (messageThreadId) payload.message_thread_id = messageThreadId;
       if (cmd.replyTo && Number.isSafeInteger(Number(cmd.replyTo))) {
         payload.reply_parameters = { message_id: Number(cmd.replyTo), allow_sending_without_reply: true };
       }

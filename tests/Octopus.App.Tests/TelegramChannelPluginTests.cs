@@ -112,6 +112,7 @@ public sealed class TelegramChannelPluginTests : IAsyncDisposable
 
         public string BaseUrl { get; }
         public ConcurrentQueue<JsonObject> PendingUpdates { get; } = new();
+        public ConcurrentQueue<string> RawUrls { get; } = new();
         public ConcurrentQueue<(string Method, JsonObject? Body, string RawBody)> Calls { get; } = new();
         public bool ReturnConflictOnPoll { get; set; }
         public int FailNextSendWith429Count { get; set; }
@@ -148,6 +149,14 @@ public sealed class TelegramChannelPluginTests : IAsyncDisposable
         {
             try
             {
+                var rawUrl = ctx.Request.RawUrl ?? "";
+                RawUrls.Enqueue(rawUrl);
+                // Real Telegram Bot API rejects percent-encoded colons (%3A) with HTTP 404.
+                if (rawUrl.Contains("%3A", StringComparison.OrdinalIgnoreCase))
+                {
+                    await WriteJsonAsync(ctx, 404, """{"ok":false,"error_code":404,"description":"Not Found"}""", ct);
+                    return;
+                }
                 var path = ctx.Request.Url?.AbsolutePath ?? "";
                 if (path.StartsWith("/file/bot", StringComparison.Ordinal))
                 {
@@ -184,6 +193,18 @@ public sealed class TelegramChannelPluginTests : IAsyncDisposable
                 if (method == "getMe")
                 {
                     await WriteJsonAsync(ctx, 200, """{"ok":true,"result":{"id":999001,"is_bot":true,"first_name":"OpsDemo","username":"ops_demo_bot"}}""", ct);
+                    return;
+                }
+
+                if (method == "getWebhookInfo")
+                {
+                    await WriteJsonAsync(ctx, 200, """{"ok":true,"result":{"url":"https://stale.example/webhook"}}""", ct);
+                    return;
+                }
+
+                if (method == "deleteWebhook")
+                {
+                    await WriteJsonAsync(ctx, 200, """{"ok":true,"result":true}""", ct);
                     return;
                 }
 
@@ -347,7 +368,7 @@ public sealed class TelegramChannelPluginTests : IAsyncDisposable
             Access = new ChannelAccess
             {
                 Owners = [new ChannelIdentity { Id = "7001", Name = "Alice" }],
-                AllowedGroups = ["-100555"],
+                AllowedGroups = ["-100555", "thread:-100555:77"],
                 GroupPolicy = ChannelGroupPolicies.Mention,
             },
             Settings = new Dictionary<string, JsonElement>
@@ -373,17 +394,20 @@ public sealed class TelegramChannelPluginTests : IAsyncDisposable
             pluginPaths);
         await plugins.StartAsync();
 
+        const string realisticToken = "123456:ABC-DEF_test";
         await using var runtime = new BotChannelRuntime(bots, channelStore, secrets, plugins, catalog, channelsModule, mediaModule, () => null);
-        await runtime.SaveCredentialsAsync(binding.Id, new Dictionary<string, string> { ["token"] = "fake-tg-token-123" }, ct);
+        await runtime.SaveCredentialsAsync(binding.Id, new Dictionary<string, string> { ["token"] = realisticToken }, ct);
 
-        // 1. Verify credentials via real plugin
+        // 1. Verify credentials via real plugin (realistic colon token must not be percent-encoded)
         var verify = await runtime.VerifyCredentialsAsync("octopus.channel-telegram/telegram", new JsonObject
         {
-            ["token"] = "fake-tg-token-123",
+            ["token"] = realisticToken,
             ["settings"] = new JsonObject { ["apiBaseUrl"] = server.BaseUrl },
         }, ct);
         Assert.True(verify["ok"]?.GetValue<bool>() == true);
         Assert.Equal("@ops_demo_bot", verify["accountId"]?.GetValue<string>());
+        Assert.Contains(server.RawUrls, u => u.Contains($"/bot{realisticToken}/getMe", StringComparison.Ordinal));
+        Assert.DoesNotContain(server.RawUrls, u => u.Contains("%3A", StringComparison.OrdinalIgnoreCase));
 
         // Wire target factory
         var targets = new ConcurrentDictionary<string, FakeTurnTarget>(StringComparer.Ordinal);
@@ -391,12 +415,12 @@ public sealed class TelegramChannelPluginTests : IAsyncDisposable
 
         await runtime.StartAsync(ct);
 
-        // Wait for channel online + setMyCommands
+        // Wait for channel online + stale webhook cleanup + setMyCommands
         await WaitUntilAsync(() => runtime.GetStatus(binding.Id).State == ChannelConnectionStates.Online, 5000, ct);
+        Assert.Contains(server.Calls, c => c.Method == "deleteWebhook");
         Assert.Contains(server.Calls, c => c.Method == "setMyCommands");
 
-        // 2. Owner DM with document attachment -> draft streaming + final sendMessage (with 429 retry!)
-        server.FailNextSendWith429Count = 1;
+        // 2. Owner DM with document attachment -> draft streaming + approval + final sendMessage (with 429 retry!)
         FakeTurnTarget? dmTarget = null;
         var approvalResolved = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         runtime.TargetResolverOverride = (_, chatId) => targets.GetOrAdd(chatId, id =>
@@ -420,6 +444,7 @@ public sealed class TelegramChannelPluginTests : IAsyncDisposable
                         [new AcpPermissionOption { OptionId = "allow_once", Name = "Allow once", Kind = "allow_once" }],
                         opt => approvalResolved.TrySetResult(opt)));
                     await approvalResolved.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+                    server.FailNextSendWith429Count = 1;
                     target.EmitFinish(opId, "All **done**!");
                 }
                 else if (prompt.Contains("long task"))
@@ -483,6 +508,11 @@ public sealed class TelegramChannelPluginTests : IAsyncDisposable
 
         Assert.Equal("allow_once", await approvalResolved.Task.WaitAsync(TimeSpan.FromSeconds(5), ct));
         await WaitUntilAsync(() => server.Calls.Any(c => c.Method == "answerCallbackQuery"), 5000, ct);
+        // Verify approval resolution clears inline keyboard explicitly via inline_keyboard: []
+        await WaitUntilAsync(() => server.Calls.Any(c =>
+            c.Method == "editMessageText"
+            && c.Body?["reply_markup"]?["inline_keyboard"] is JsonArray arr
+            && arr.Count == 0), 5000, ct);
         await WaitUntilAsync(() => server.Calls.Any(c => c.Method == "sendMessage" && (c.Body?["text"]?.GetValue<string>() ?? "").Contains("<b>done</b>")), 5000, ct);
 
         // 3. stopped_message_generation cancels an active in-progress turn
@@ -532,6 +562,7 @@ public sealed class TelegramChannelPluginTests : IAsyncDisposable
             ["message"] = new JsonObject
             {
                 ["message_id"] = 602,
+                ["message_thread_id"] = 77,
                 ["date"] = nowUnix,
                 ["chat"] = new JsonObject { ["id"] = -100555, ["type"] = "supergroup", ["title"] = "Ops Group" },
                 ["from"] = new JsonObject { ["id"] = 7001, ["is_bot"] = false, ["first_name"] = "Alice" },
@@ -540,6 +571,7 @@ public sealed class TelegramChannelPluginTests : IAsyncDisposable
         });
 
         await WaitUntilAsync(() => server.Calls.Any(c => c.Method == "editMessageText" && (c.Body?["text"]?.GetValue<string>() ?? "").Contains("<b>final</b>")), 5000, ct);
+        Assert.Contains(server.Calls, c => c.Method == "sendMessage" && c.Body?["message_thread_id"]?.GetValue<int>() == 77);
         Assert.DoesNotContain(targets.Values.SelectMany(t => t.Delivered), d => d.Text.Contains("ignored without mention"));
 
         // 5. Outbound file transfer via MCP helper (sendDocument multipart upload)
