@@ -174,12 +174,18 @@
 
     <Grid RowDefinitions="Auto,Auto,Auto,*" Background="Transparent">
         <!-- Header: Bots + count -->
-        <Grid ColumnDefinitions="Auto,Auto,*" Margin="12,8,8,2" ColumnSpacing="6">
+        <Grid ColumnDefinitions="Auto,Auto,*,Auto" Margin="12,8,8,2" ColumnSpacing="6">
             <TextBlock Text="{l:AppLangResource BotsTitle}" FontSize="14"
                        FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource Foreground}"
                        VerticalAlignment="Center" />
             <TextBlock Grid.Column="1" Classes="hint" Text="{Binding BotCount}"
                        IsVisible="{Binding HasBots}" VerticalAlignment="Center" />
+            <arc:Button Grid.Column="3" Classes="icon" Variant="Ghost" VerticalAlignment="Center"
+                        Command="{Binding BackToProjectsCommand}"
+                        AutomationProperties.Name="{l:AppLangResource BackToProjects}"
+                        arc:Tooltip.Tip="{l:AppLangResource BackToProjects}" arc:Tooltip.Side="Bottom">
+                <lucide:LucideIcon Kind="LayoutGrid" Size="14" />
+            </arc:Button>
         </Grid>
 
         <!-- Always-at-top "+ New Bot" + "+ New Group" + Import from link -->

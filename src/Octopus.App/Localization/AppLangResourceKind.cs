@@ -1551,6 +1551,7 @@ public enum AppLangResourceKind
 
     // Bots
     BotsTitle,
+    BackToProjects,
     BotDefaultName,
     BotRailTooltip,
     BotNewButton,

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Octopus.App.Bots;
 using Octopus.App.Plugins;
 using Octopus.Core.Settings;
 using Octopus.Storage;
@@ -49,11 +50,13 @@ public sealed class WorkbenchLayoutService
 
     private readonly ISettingsStore _settings;
     private readonly PluginSidebarService? _pluginSidebar;
+    private readonly IBotService? _bots;
 
-    public WorkbenchLayoutService(ISettingsStore settings, PluginSidebarService? pluginSidebar = null)
+    public WorkbenchLayoutService(ISettingsStore settings, PluginSidebarService? pluginSidebar = null, IBotService? bots = null)
     {
         _settings = settings;
         _pluginSidebar = pluginSidebar;
+        _bots = bots;
         _pluginSidebar?.Changed += (_, _) => Changed?.Invoke(this, EventArgs.Empty);
     }
 
@@ -64,6 +67,7 @@ public sealed class WorkbenchLayoutService
 
     public string Preset => Current.Preset;
     public bool ShowActivityBar => Current.ShowActivityBar;
+    public bool ShowPrimarySidebar => Current.ShowPrimarySidebar;
     public string SidebarMode => Current.SidebarMode;
     public bool ShowStatusBar => Current.ShowStatusBar;
 
@@ -114,6 +118,7 @@ public sealed class WorkbenchLayoutService
     public bool ApplyPreset(string presetId)
     {
         if (string.IsNullOrWhiteSpace(presetId)) return false;
+        _bots?.SetBotMode(false);
 
         if (string.Equals(presetId, WorkbenchLayoutPresets.Classic, StringComparison.OrdinalIgnoreCase))
         {
@@ -121,6 +126,7 @@ public sealed class WorkbenchLayoutService
             {
                 s.Layout.Preset = WorkbenchLayoutPresets.Classic;
                 s.Layout.ShowActivityBar = true;
+                s.Layout.ShowPrimarySidebar = true;
                 s.Layout.SidebarMode = SidebarLayoutModes.Classic;
                 s.Layout.ShowStatusBar = false;
                 s.Layout.StatusBarDefaultMigrated = true;
@@ -136,6 +142,7 @@ public sealed class WorkbenchLayoutService
             {
                 s.Layout.Preset = WorkbenchLayoutPresets.Codex;
                 s.Layout.ShowActivityBar = false;
+                s.Layout.ShowPrimarySidebar = true;
                 s.Layout.SidebarMode = SidebarLayoutModes.CodexTree;
                 s.Layout.ShowStatusBar = false;
                 s.Layout.StatusBarDefaultMigrated = true;
@@ -151,6 +158,7 @@ public sealed class WorkbenchLayoutService
             {
                 s.Layout.Preset = WorkbenchLayoutPresets.Focus;
                 s.Layout.ShowActivityBar = false;
+                s.Layout.ShowPrimarySidebar = false;
                 s.Layout.ShowStatusBar = false;
                 s.Layout.StatusBarDefaultMigrated = true;
                 s.Sidebar.IsCollapsed = true;
@@ -167,6 +175,7 @@ public sealed class WorkbenchLayoutService
             {
                 s.Layout.Preset = c.Id;
                 s.Layout.ShowActivityBar = c.ShowActivityBar;
+                s.Layout.ShowPrimarySidebar = true;
                 s.Layout.SidebarMode = string.IsNullOrWhiteSpace(c.SidebarMode) ? SidebarLayoutModes.Classic : c.SidebarMode;
                 s.Layout.ShowStatusBar = c.ShowStatusBar;
                 s.Layout.StatusBarDefaultMigrated = true;
@@ -195,9 +204,29 @@ public sealed class WorkbenchLayoutService
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>
+    /// The web-style sidebar toggle: expanded shows the primary sidebar and hides the 54 px icon rail; collapsed hides
+    /// the primary sidebar and shows only the icon rail. The sidebar mode itself is kept, so expanding returns to the
+    /// same plugin layout / classic project panel.
+    /// </summary>
+    public void SetPrimarySidebarExpanded(bool expanded)
+    {
+        if (expanded) _bots?.SetBotMode(false);
+        _settings.Update(s =>
+        {
+            s.Layout.ShowPrimarySidebar = expanded;
+            s.Layout.ShowActivityBar = !expanded;
+            s.Layout.Preset = WorkbenchLayoutPresets.Custom;
+            s.Sidebar.IsCollapsed = false;
+        });
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
     public void SetSidebarMode(string mode)
     {
-        if (string.IsNullOrWhiteSpace(mode) || string.Equals(Current.SidebarMode, mode, StringComparison.Ordinal)) return;
+        if (string.IsNullOrWhiteSpace(mode)) return;
+        _bots?.SetBotMode(false);
+        if (string.Equals(Current.SidebarMode, mode, StringComparison.Ordinal)) return;
         _settings.Update(s =>
         {
             s.Layout.SidebarMode = mode;
@@ -348,7 +377,7 @@ public sealed class WorkbenchLayoutService
             ["preset"] = layout.Preset,
             ["showActivityBar"] = layout.ShowActivityBar,
             ["sidebarMode"] = layout.SidebarMode,
-            ["showPrimarySidebar"] = !_settings.Current.Sidebar.IsCollapsed,
+            ["showPrimarySidebar"] = layout.ShowPrimarySidebar && !_settings.Current.Sidebar.IsCollapsed,
             ["showSecondarySidebar"] = _settings.Current.RightPanel.IsOpen,
             ["showStatusBar"] = layout.ShowStatusBar,
             ["sidebarSectionOrder"] = sections,

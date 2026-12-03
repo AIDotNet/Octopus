@@ -1,13 +1,17 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using System.Windows.Input;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Octopus.App.AgentGui;
+using Octopus.App.Common;
 using Octopus.App.Services;
 using TKCode.Arc;
 using TKCode.Arc.DesignTokens;
@@ -45,6 +49,7 @@ internal static class UiComponents
         ["Markdown"] = new MarkdownComponent(),
         ["Code"] = new CodeComponent(),
         ["Icon"] = new IconComponent(),
+        ["Avatar"] = new AvatarComponent(),
         ["Badge"] = new BadgeComponent(),
         ["Kbd"] = new KbdComponent(),
         ["Progress"] = new ProgressComponent(),
@@ -94,30 +99,141 @@ internal static class UiComponents
 
 // ============================================================================ layout
 
+/// <summary>Application clipboard format for a plugin UI drag: the payload is an opaque id.</summary>
+internal static class UiDrag
+{
+    public static readonly DataFormat<string> Format = DataFormat.CreateStringApplicationFormat("octopus.plugin-drag");
+}
+
 /// <summary>Column and Row: children in a line, spaced by <c>gap</c>; a child with <c>grow</c> takes the free space.</summary>
 internal sealed class Flex(Orientation orientation, double defaultGap = 0) : IUiComponent
 {
     public bool HasChildren => true;
 
-    public Control Create(NodeState state, UiRenderer renderer) => new Border { Child = new Grid() };
+    public Control Create(NodeState state, UiRenderer renderer)
+    {
+        var border = new Border { Child = new Grid() };
+        Point? press = null;
+        PointerPressedEventArgs? pressed = null;
+        var dragging = false;
+        // A whole card is clickable when the plugin gives it an onClick / command. Child buttons handle their own
+        // press first, so an inner action does not also run the card's handler.
+        border.AddHandler(InputElement.PointerReleasedEvent, (_, e) =>
+        {
+            if (!dragging && e.InitialPressMouseButton == MouseButton.Left) renderer.Fire(state, "onClick");
+        }, RoutingStrategies.Bubble);
+        border.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
+        {
+            press = Str(state.Props, "dragId") is not null && e.GetCurrentPoint(border).Properties.IsLeftButtonPressed
+                ? e.GetPosition(border)
+                : null;
+            pressed = press is null ? null : e;
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
+        border.AddHandler(InputElement.PointerMovedEvent, async (_, e) =>
+        {
+            if (press is not { } start || dragging || !e.GetCurrentPoint(border).Properties.IsLeftButtonPressed) return;
+            var delta = e.GetPosition(border) - start;
+            if (Math.Abs(delta.X) < 6 && Math.Abs(delta.Y) < 6) return;
+            if (Str(state.Props, "dragId") is not { } dragId || pressed is not { } pressArgs) return;
+            press = null;
+            dragging = true;
+            try
+            {
+                var data = new DataTransfer();
+                data.Add(DataTransferItem.Create(UiDrag.Format, dragId));
+                await DragDrop.DoDragDropAsync(pressArgs, data, DragDropEffects.Move);
+            }
+            finally
+            {
+                dragging = false;
+                pressed = null;
+            }
+        }, RoutingStrategies.Tunnel, handledEventsToo: true);
+        if (UiRenderer.Handler(state.Props, "onDrop") is not null)
+        {
+            DragDrop.SetAllowDrop(border, true);
+            border.AddHandler(DragDrop.DragOverEvent, (_, e) =>
+            {
+                if (e.DataTransfer.TryGetValue(UiDrag.Format) is not null) e.DragEffects = DragDropEffects.Move;
+            });
+            border.AddHandler(DragDrop.DropEvent, (_, e) =>
+            {
+                if (e.DataTransfer.TryGetValue(UiDrag.Format) is not { } dragged) return;
+                e.DragEffects = DragDropEffects.Move;
+                renderer.Fire(state, "onDrop", JsonValue.Create(dragged));
+            });
+        }
+        return border;
+    }
 
     public void Update(Control control, NodeState state, UiRenderer renderer)
     {
         var border = (Border)control;
         var p = state.Props;
         border.Padding = UiLayout.Spacing(p["padding"]);
-        if (UiLayout.SurfaceToken(Str(p, "background")) is { } surface) UiRenderer.BindToken(state, border, Border.BackgroundProperty, surface);
-        else border.Background = null;
-        if (UiLayout.BorderToken(Str(p, "border")) is { } line)
+        var background = Str(p, "background");
+        UiRenderer.BindBrush(state, border, Border.BackgroundProperty, background, UiLayout.SurfaceToken(background));
+        var line = Str(p, "border");
+        if (line is not null)
         {
             border.BorderThickness = new Thickness(1);
-            border.CornerRadius = new CornerRadius(6);
-            UiRenderer.BindToken(state, border, Border.BorderBrushProperty, line);
+            border.CornerRadius = new CornerRadius(Num(p, "radius") is { } r ? Math.Clamp(r, 0, 24) : 6);
+            UiRenderer.BindBrush(state, border, Border.BorderBrushProperty, line, UiLayout.BorderToken(line));
         }
         else
         {
             border.BorderThickness = default;
+            border.CornerRadius = Num(p, "radius") is { } r ? new CornerRadius(Math.Clamp(r, 0, 24)) : default;
+            UiRenderer.BindBrush(state, border, Border.BorderBrushProperty, null, null);
         }
+        border.Cursor = UiRenderer.Handler(p, "onClick") is not null || Str(p, "command") is not null
+            ? new Cursor(StandardCursorType.Hand)
+            : null;
+        if (Arr(p, "menu") is { Count: > 0 } menu)
+        {
+            var entries = menu.OfType<JsonObject>()
+                .Select(item => BuildMenuEntry(item, renderer))
+                .Where(entry => entry is not null)
+                .Cast<MenuFactory.Entry>()
+                .ToList();
+            if (entries.Count > 0) MenuFactory.Attach(border, entries);
+        }
+    }
+
+    private sealed class ActionCommand(Action action) : ICommand
+    {
+        public event EventHandler? CanExecuteChanged { add { } remove { } }
+        public bool CanExecute(object? parameter) => true;
+        public void Execute(object? parameter) => action();
+    }
+
+    private static MenuFactory.Entry? BuildMenuEntry(JsonObject item, UiRenderer renderer)
+    {
+        var label = Str(item, "label") ?? Str(item, "title");
+        if (string.IsNullOrWhiteSpace(label)) return null;
+        var handler = UiRenderer.Handler(item, "onClick");
+        var command = Str(item, "command");
+        var children = Arr(item, "children")?
+            .OfType<JsonObject>()
+            .Select(child => BuildMenuEntry(child, renderer))
+            .Where(entry => entry is not null)
+            .Cast<MenuFactory.Entry>()
+            .ToList();
+        return new MenuFactory.Entry(
+            label,
+            handler is null && command is null ? null : new ActionCommand(() =>
+            {
+                if (handler is not null) renderer.FireHandler(handler);
+                else if (command is not null) renderer.ExecuteCommand(command);
+            }),
+            IsDestructive: Bool(item, "danger") ?? false,
+            SeparatorBefore: Bool(item, "separatorBefore") ?? false)
+        {
+            Icon = UiIcons.Parse(Str(item, "icon")) is { } kind ? new LucideIcon { Kind = kind, Size = 14 } : null,
+            IsChecked = Bool(item, "checked"),
+            IsCheckBox = Bool(item, "checkbox") ?? false,
+            Children = children is { Count: > 0 } ? children : null,
+        };
     }
 
     public void SetChildren(Control control, NodeState state, IReadOnlyList<Control> children)
@@ -272,13 +388,25 @@ internal sealed class ScrollComponent : IUiComponent
 internal sealed class CardComponent : IUiComponent
 {
     public bool HasChildren => true;
-    public Control Create(NodeState state, UiRenderer renderer) => new Card { Content = new StackPanel { Spacing = 8 } };
+
+    public Control Create(NodeState state, UiRenderer renderer)
+    {
+        var card = new Card { Content = new StackPanel { Spacing = 8 } };
+        card.AddHandler(InputElement.PointerReleasedEvent, (_, e) =>
+        {
+            if (e.InitialPressMouseButton == MouseButton.Left) renderer.Fire(state, "onClick");
+        }, RoutingStrategies.Bubble);
+        return card;
+    }
 
     public void Update(Control control, NodeState state, UiRenderer renderer)
     {
         var card = (Card)control;
         card.Title = Str(state.Props, "title");
         card.Description = Str(state.Props, "description");
+        card.Cursor = UiRenderer.Handler(state.Props, "onClick") is not null || Str(state.Props, "command") is not null
+            ? new Cursor(StandardCursorType.Hand)
+            : null;
     }
 
     public void SetChildren(Control control, NodeState state, IReadOnlyList<Control> children) =>
@@ -290,28 +418,78 @@ internal sealed class SectionComponent : IUiComponent
 {
     public bool HasChildren => true;
 
+    private sealed record Parts(StackPanel Body, TextBlock Chevron, LucideIcon Icon, TextBlock Title, TextBlock Badge);
+
     public Control Create(NodeState state, UiRenderer renderer)
     {
-        var header = new TKCode.Arc.Button { Variant = ButtonVariant.Ghost, Size = ControlSize.Small, HorizontalAlignment = HorizontalAlignment.Left };
+        var chevron = new TextBlock { Text = "▸", VerticalAlignment = VerticalAlignment.Center };
+        var icon = new LucideIcon { Size = 14, IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
+        var title = new TextBlock { FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        var badge = new TextBlock { IsVisible = false, VerticalAlignment = VerticalAlignment.Center, FontSize = 11 };
+        var header = new TKCode.Arc.Button
+        {
+            Variant = ButtonVariant.Ghost,
+            Size = ControlSize.Small,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Children = { chevron, icon, title, badge },
+            },
+        };
         var body = new StackPanel { Spacing = 6, Margin = new Thickness(0, 4, 0, 0) };
         var root = new StackPanel { Children = { header, body } };
+        var parts = new Parts(body, chevron, icon, title, badge);
+        if (UiRenderer.Handler(state.Props, "onDrop") is not null)
+        {
+            DragDrop.SetAllowDrop(header, true);
+            header.AddHandler(DragDrop.DragOverEvent, (_, e) =>
+            {
+                if (e.DataTransfer.TryGetValue(UiDrag.Format) is not null) e.DragEffects = DragDropEffects.Move;
+            });
+            header.AddHandler(DragDrop.DropEvent, (_, e) =>
+            {
+                if (e.DataTransfer.TryGetValue(UiDrag.Format) is not { } dragged) return;
+                e.DragEffects = DragDropEffects.Move;
+                renderer.Fire(state, "onDrop", JsonValue.Create(dragged));
+            });
+        }
         header.Click += (_, _) =>
         {
             body.IsVisible = !body.IsVisible;
-            header.Content = (body.IsVisible ? "▾ " : "▸ ") + (Str(state.Props, "title") ?? "");
+            chevron.Text = body.IsVisible ? "▾" : "▸";
+            renderer.Fire(state, "onToggle", JsonValue.Create(body.IsVisible));
         };
-        state.Extra = body;
+        state.Extra = parts;
         return root;
     }
 
     public void Update(Control control, NodeState state, UiRenderer renderer)
     {
-        var body = (StackPanel)state.Extra!;
-        if (UiRenderer.TakeValue(state)) body.IsVisible = Bool(state.Props, "expanded") ?? true;
-        ((TKCode.Arc.Button)((StackPanel)control).Children[0]).Content = (body.IsVisible ? "▾ " : "▸ ") + (Str(state.Props, "title") ?? "");
+        var parts = (Parts)state.Extra!;
+        var p = state.Props;
+        if (UiRenderer.TakeValue(state)) parts.Body.IsVisible = Bool(p, "expanded") ?? true;
+        parts.Chevron.Text = parts.Body.IsVisible ? "▾" : "▸";
+        UiRenderer.BindToken(state, parts.Chevron, TextBlock.ForegroundProperty, ArcDesignTokenKind.TextMuted);
+        parts.Title.Text = Str(p, "title") ?? "";
+        UiRenderer.BindToken(state, parts.Badge, TextBlock.ForegroundProperty, ArcDesignTokenKind.TextMuted);
+
+        var iconRef = Str(p, "icon");
+        var iconKind = UiIcons.Parse(iconRef);
+        parts.Icon.IsVisible = iconKind is not null;
+        if (iconKind is { } kind) parts.Icon.Kind = kind;
+        var colorText = Str(p, "color");
+        UiRenderer.BindBrush(state, parts.Icon, LucideIcon.ForegroundProperty, colorText,
+            UiLayout.ColorToken(colorText) ?? ArcDesignTokenKind.TextSecondary);
+
+        var badge = Str(p, "badge");
+        parts.Badge.Text = badge ?? "";
+        parts.Badge.IsVisible = !string.IsNullOrEmpty(badge);
     }
 
-    public void SetChildren(Control control, NodeState state, IReadOnlyList<Control> children) => Flex.Replace(((StackPanel)state.Extra!).Children, children);
+    public void SetChildren(Control control, NodeState state, IReadOnlyList<Control> children) =>
+        Flex.Replace(((Parts)state.Extra!).Body.Children, children);
 }
 
 /// <summary>Tabs over one content node: the strip selects, the plugin renders what belongs to the selection.</summary>
@@ -463,8 +641,9 @@ internal sealed class TextComponent : IUiComponent
         });
         if (variant == "mono") UiRenderer.BindToken(state, text, TextBlock.FontFamilyProperty, ArcDesignTokenKind.MonoFontFamily);
         else text.ClearValue(TextBlock.FontFamilyProperty);
-        var color = UiLayout.ColorToken(Str(p, "color")) ?? (variant == "caption" ? ArcDesignTokenKind.TextSecondary : ArcDesignTokenKind.Foreground);
-        UiRenderer.BindToken(state, text, TextBlock.ForegroundProperty, color);
+        var colorText = Str(p, "color");
+        var color = UiLayout.ColorToken(colorText) ?? (variant == "caption" ? ArcDesignTokenKind.TextSecondary : ArcDesignTokenKind.Foreground);
+        UiRenderer.BindBrush(state, text, TextBlock.ForegroundProperty, colorText, color);
     }
 }
 
@@ -627,7 +806,7 @@ internal sealed class IconComponent : IUiComponent
     {
         var host = (Border)control;
         var reference = Str(state.Props, "icon");
-        var size = Str(state.Props, "size") switch { "sm" => 14, "lg" => 22, _ => 16 };
+        var size = Str(state.Props, "size") switch { "xs" => 11, "sm" => 14, "lg" => 22, _ => 16 };
         if (UiIcons.TryLoadPackageBitmap(renderer.PackageDirectory, reference) is { } bitmap)
         {
             host.Child = new Image
@@ -643,8 +822,81 @@ internal sealed class IconComponent : IUiComponent
         var icon = host.Child as LucideIcon ?? new LucideIcon();
         icon.Kind = UiIcons.Parse(reference) ?? LucideIconKind.CircleHelp;
         icon.Size = size;
-        if (UiLayout.ColorToken(Str(state.Props, "color")) is { } color) UiRenderer.BindToken(state, icon, LucideIcon.ForegroundProperty, color);
+        var colorText = Str(state.Props, "color");
+        UiRenderer.BindBrush(state, icon, LucideIcon.ForegroundProperty, colorText, UiLayout.ColorToken(colorText));
+        var tooltip = Str(state.Props, "tooltip");
+        ToolTip.SetTip(host, tooltip);
+        AutomationProperties.SetName(host, tooltip ?? "");
         host.Child = icon;
+    }
+}
+
+/// <summary>A rounded project badge: the project's initial, or its Lucide icon, on the project's own color.</summary>
+internal sealed class AvatarComponent : IUiComponent
+{
+    public Control Create(NodeState state, UiRenderer renderer) =>
+        new Border { Child = new Panel(), ClipToBounds = true };
+
+    public void Update(Control control, NodeState state, UiRenderer renderer)
+    {
+        var border = (Border)control;
+        var p = state.Props;
+        var size = Str(p, "size") switch { "sm" => 24d, "lg" => 40d, _ => 32d };
+        border.Width = size;
+        border.Height = size;
+        border.CornerRadius = new CornerRadius(size >= 36 ? 10 : size >= 28 ? 8 : 6);
+        var colorText = Str(p, "color");
+        UiRenderer.BindBrush(state, border, Border.BackgroundProperty, colorText,
+            colorText is null ? ArcDesignTokenKind.SurfaceMuted : UiLayout.ColorToken(colorText) ?? ArcDesignTokenKind.Accent);
+
+        var panel = (Panel)border.Child!;
+        var name = Str(p, "name") ?? "";
+        AutomationProperties.SetName(border, name);
+        var foreground = colorText is null ? null : "#FFFFFF";
+        var foregroundToken = colorText is null ? (ArcDesignTokenKind?)ArcDesignTokenKind.Foreground : null;
+        Control child;
+        if (UiIcons.Parse(Str(p, "icon")) is { } kind)
+        {
+            var icon = new LucideIcon
+            {
+                Kind = kind,
+                Size = Math.Round(size * 0.48),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            UiRenderer.BindBrush(state, icon, LucideIcon.ForegroundProperty, foreground, foregroundToken);
+            child = icon;
+        }
+        else
+        {
+            var text = new TextBlock
+            {
+                Text = InitialsOf(name),
+                FontSize = Math.Round(size * 0.36),
+                FontWeight = FontWeight.Bold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            UiRenderer.BindBrush(state, text, TextBlock.ForegroundProperty, foreground, foregroundToken);
+            child = text;
+        }
+        if (!ReferenceEquals(panel.Children.FirstOrDefault(), child))
+        {
+            panel.Children.Clear();
+            panel.Children.Add(child);
+        }
+    }
+
+    private static string InitialsOf(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "?";
+        var elements = StringInfo.GetTextElementEnumerator(name.Trim());
+        var initials = new System.Text.StringBuilder(4);
+        for (var count = 0; count < 2 && elements.MoveNext(); count++)
+        {
+            initials.Append(elements.GetTextElement());
+        }
+        return initials.ToString().ToUpperInvariant();
     }
 }
 
@@ -2094,12 +2346,18 @@ internal sealed class TextFieldComponent<T> : IUiComponent where T : FieldTextBo
     {
         var field = (T)control;
         var p = state.Props;
-        field.Label = Str(p, "label");
-        field.IsLabelVisible = Str(p, "label") is not null;
-        field.Placeholder = Str(p, "placeholder");
-        field.Description = Str(p, "description");
-        field.ErrorMessage = Str(p, "error");
-        field.IsInvalid = Str(p, "error") is not null;
+        var label = Str(p, "label");
+        if (field.Label != label) field.Label = label;
+        var labelVisible = label is not null;
+        if (field.IsLabelVisible != labelVisible) field.IsLabelVisible = labelVisible;
+        var placeholder = Str(p, "placeholder");
+        if (field.Placeholder != placeholder) field.Placeholder = placeholder;
+        var description = Str(p, "description");
+        if (field.Description != description) field.Description = description;
+        var error = Str(p, "error");
+        if (field.ErrorMessage != error) field.ErrorMessage = error;
+        var invalid = error is not null;
+        if (field.IsInvalid != invalid) field.IsInvalid = invalid;
         if (field is Textarea textarea)
         {
             textarea.AcceptsReturn = true;
@@ -2108,9 +2366,15 @@ internal sealed class TextFieldComponent<T> : IUiComponent where T : FieldTextBo
         }
         if (UiRenderer.TakeValue(state))
         {
-            state.Extra = "applying";
-            try { field.Text = Str(p, "value") ?? ""; }
-            finally { state.Extra = null; }
+            // Writing the text back when it already matches selects the whole field in Arc's search box, which made
+            // typing replace the query after every plugin re-render. Only write when the value really differs.
+            var value = Str(p, "value") ?? "";
+            if (!string.Equals(field.Text, value, StringComparison.Ordinal))
+            {
+                state.Extra = "applying";
+                try { field.Text = value; }
+                finally { state.Extra = null; }
+            }
         }
         if (Bool(p, "autoFocus") == true && !field.IsFocused) Dispatcher.UIThread.Post(() => field.Focus());
     }

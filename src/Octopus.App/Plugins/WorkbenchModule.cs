@@ -10,11 +10,13 @@ using Microsoft.Extensions.DependencyInjection;
 using Octopus.Acp.Protocol;
 using Octopus.Agents;
 using Octopus.App.Activity;
+using Octopus.App.Bots;
 using Octopus.App.Plugins.Rendering;
 using Octopus.App.Services;
 using Octopus.App.Shell;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using Octopus.Platform;
 using Octopus.Plugins.Runtime;
 using Octopus.Plugins.Runtime.Modules;
 using Octopus.Sandbox;
@@ -49,6 +51,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
     private PluginMcpServer? PluginMcp => services.GetService<PluginMcpServer>();
     private PluginAgentBridge? PluginAgents => services.GetService<PluginAgentBridge>();
     private WorkbenchLayoutService? Layout => services.GetService<WorkbenchLayoutService>();
+    private IBotService? Bots => services.GetService<IBotService>();
     private ISessionTelemetryService? Telemetry => services.GetService<ISessionTelemetryService>();
 
     private TopLevel Window => services.GetRequiredService<IWindowAccessor>().Window
@@ -157,6 +160,125 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
                     throw new PluginApiException("NotFound", $"Layout preset \"{presetId}\" was not found.");
                 }
                 return Task.FromResult(PluginReply.Of(Layout!.ToPluginJson()));
+            });
+        });
+        router.Request("layout.setPrimarySidebarExpanded", (call, _) =>
+        {
+            var expanded = call.Bool("expanded", true);
+            return OnUi(() =>
+            {
+                Layout?.SetPrimarySidebarExpanded(expanded);
+                return Task.FromResult(PluginReply.Of(Layout?.ToPluginJson() ?? new JsonObject()));
+            });
+        });
+        router.Sync("bots.state", call =>
+        {
+            if (!call.Plugin.Grants.Has("bots")) return "{}";
+            var bots = Bots;
+            return new JsonObject
+            {
+                ["mode"] = bots?.IsBotMode ?? false,
+                ["attention"] = bots?.TotalNeedsAttentionCount() ?? 0,
+                ["working"] = bots?.HasWorkingBots() ?? false,
+            }.ToJsonString();
+        });
+        router.Request("bots.list", (call, _) => OnUi(() =>
+        {
+            call.Plugin.Grants.Require("bots");
+            var list = new JsonArray();
+            foreach (var bot in Bots?.Bots ?? [])
+            {
+                list.Add((JsonNode)new JsonObject
+                {
+                    ["id"] = bot.Id,
+                    ["name"] = bot.Name,
+                    ["color"] = bot.Color,
+                    ["icon"] = bot.Icon,
+                    ["paused"] = bot.IsPaused,
+                    ["unread"] = bot.IsUnread,
+                    ["current"] = string.Equals(Bots?.CurrentBot?.Id, bot.Id, StringComparison.Ordinal),
+                });
+            }
+            return Task.FromResult(PluginReply.Of(list));
+        }));
+        router.Request("bots.setMode", (call, _) =>
+        {
+            call.Plugin.Grants.Require("bots");
+            var enabled = call.Bool("enabled", true);
+            return OnUi(() =>
+            {
+                Bots?.SetBotMode(enabled);
+                return Task.FromResult(PluginReply.Empty);
+            });
+        });
+        router.Request("bots.select", (call, _) =>
+        {
+            call.Plugin.Grants.Require("bots");
+            var botId = call.RequiredString("botId");
+            return OnUi(() =>
+            {
+                Bots?.SelectBot(botId);
+                return Task.FromResult(PluginReply.Empty);
+            });
+        });
+        router.Request("projects.reveal", (call, _) => OnUi(() =>
+        {
+            call.Plugin.Grants.Require("projects");
+            var project = Projects.Projects.FirstOrDefault(p => string.Equals(p.Id, call.RequiredString("projectId"), StringComparison.Ordinal))
+                ?? throw new PluginApiException("NotFound", "No such project.");
+            services.GetRequiredService<IFileOpener>().Reveal(project.Path);
+            return Task.FromResult(PluginReply.Empty);
+        }));
+        router.Request("projects.rename", (call, _) =>
+        {
+            call.Plugin.Grants.Require("projectAdmin");
+            var id = call.RequiredString("projectId");
+            var name = call.RequiredString("name").Trim();
+            if (name.Length == 0) throw PluginApiException.Invalid("The name is empty.");
+            return OnUi(() =>
+            {
+                Projects.RenameProject(id, name);
+                return Task.FromResult(PluginReply.Empty);
+            });
+        });
+        router.Request("projects.moveToGroup", (call, _) =>
+        {
+            call.Plugin.Grants.Require("projectAdmin");
+            var id = call.RequiredString("projectId");
+            var groupId = call.String("groupId");
+            return OnUi(() =>
+            {
+                Projects.MoveProjectToGroup(id, groupId);
+                return Task.FromResult(PluginReply.Empty);
+            });
+        });
+        router.Request("projects.move", (call, _) =>
+        {
+            call.Plugin.Grants.Require("projectAdmin");
+            var id = call.RequiredString("projectId");
+            var anchor = call.RequiredString("anchorProjectId");
+            var after = call.Bool("after");
+            return OnUi(() =>
+            {
+                Projects.MoveProject(id, anchor, after);
+                return Task.FromResult(PluginReply.Empty);
+            });
+        });
+        router.Request("projects.addGroup", (call, _) =>
+        {
+            call.Plugin.Grants.Require("projectAdmin");
+            var name = call.RequiredString("name").Trim();
+            if (name.Length == 0) throw PluginApiException.Invalid("The name is empty.");
+            var projectId = call.String("projectId");
+            return OnUi(() =>
+            {
+                var group = Projects.AddGroup(name, projectId is null ? null : [projectId]);
+                return Task.FromResult(PluginReply.Of(new JsonObject
+                {
+                    ["id"] = group.Id,
+                    ["name"] = group.Name,
+                    ["color"] = group.Color,
+                }));
             });
         });
 

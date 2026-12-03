@@ -2,6 +2,7 @@
 <!-- The app's text in zh-CN: each unit's target translates its source; a missing unit fails the build (ARCF021). -->
 <xliff version="2.1" srcLang="en-US" trgLang="zh-CN" xmlns="urn:oasis:names:tc:xliff:document:2.0">
   <file id="Octopus.App.Localization.AppLangResourceKind">
+    <unit id="BackToProjects"><segment><source>Back to projects</source><target state="translated">返回项目</target></segment></unit>
     <unit id="Projects"><segment><source>Projects</source><target state="translated">项目</target></segment></unit>
     <unit id="Settings"><segment><source>Settings</source><target state="translated">设置</target></segment></unit>
     <unit id="ToggleSidebar"><segment><source>Toggle sidebar</source><target state="translated">切换侧边栏</target></segment></unit>

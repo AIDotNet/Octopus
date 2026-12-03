@@ -275,8 +275,14 @@ export const projects = Object.freeze({
   all: () => request('projects.all'),
   groups: () => request('projects.groups'),
   items: projectId => request('projects.items', { projectId }),
+  groups: () => request('projects.groups'),
   select: projectId => request('projects.select', { projectId }),
   setHidden: (projectId, hidden) => request('projects.setHidden', { projectId, hidden: !!hidden }),
+  reveal: projectId => request('projects.reveal', { projectId }),
+  rename: (projectId, name) => request('projects.rename', { projectId, name }),
+  moveToGroup: (projectId, groupId) => request('projects.moveToGroup', { projectId, groupId }),
+  move: (projectId, anchorProjectId, after) => request('projects.move', { projectId, anchorProjectId, after: !!after }),
+  addGroup: (name, projectId) => request('projects.addGroup', { name, projectId }),
   activateItem: (itemOrProjectId, maybeItemId) => request('projects.activateItem', { itemId: maybeItemId ?? itemOrProjectId }),
 });
 
@@ -285,6 +291,13 @@ export const devices = Object.freeze({
   onDidChangeCurrent: onHost('devices.current'),
   list: () => request('devices.list'),
   onDidChangeList: onHost('devices.list'),
+});
+
+export const bots = Object.freeze({
+  get state() { return sync('bots.state') ?? { mode: false, attention: 0, working: false }; },
+  list: () => request('bots.list'),
+  setMode: enabled => request('bots.setMode', { enabled: !!enabled }),
+  select: botId => request('bots.select', { botId }),
 });
 
 export const system = Object.freeze({
@@ -466,6 +479,7 @@ export const ui = Object.freeze({
   markdown: (source, props) => node('Markdown', { ...props, source: String(source) }),
   code: (source, props) => node('Code', { ...props, source: String(source) }),
   icon: (ref, props) => node('Icon', { ...props, icon: ref }),
+  avatar: leaf('Avatar'),
   image: (src, props) => node('Image', { ...props, src }),
   badge: (text, props) => node('Badge', { ...props, text: String(text) }),
   progress: leaf('Progress'), spinner: leaf('Spinner'), skeleton: leaf('Skeleton'),
@@ -738,6 +752,7 @@ export const layout = Object.freeze({
   get current() { return sync('layout.current') ?? undefined; },
   onDidChange: onHost('layout.changed'),
   applyPreset: presetId => request('layout.applyPreset', { presetId }),
+  setPrimarySidebarExpanded: expanded => request('layout.setPrimarySidebarExpanded', { expanded: !!expanded }),
 });
 
 function serializeDraftAttachment(att) {
@@ -948,6 +963,7 @@ export const git = Object.freeze({
   get root() { return sync('git.state')?.root; },
   get branch() { return sync('git.state')?.branch; },
   status: () => request('git.status'),
+  branches: projectIds => request('git.branches', { projectIds }),
   log: options => request('git.log', options),
   diff: (path, options = {}) => request('git.diff', { path, staged: !!options.staged }),
   onDidChange: onHost('git.changed'),

@@ -434,6 +434,15 @@
                 </Button>
             </Grid>
 
+            <!-- Expand the primary sidebar again when it is collapsed to just the icon rail. -->
+            <arc:Button Classes="icon" Variant="Ghost" HorizontalAlignment="Center"
+                        IsVisible="{Binding ShowExpandPrimarySidebar}"
+                        Command="{Binding TogglePrimarySidebarCommand}"
+                        AutomationProperties.Name="{l:AppLangResource ToggleSidebar}"
+                        arc:Tooltip.Tip="{l:AppLangResource ToggleSidebar}" arc:Tooltip.Side="Right">
+                <lucide:LucideIcon Kind="PanelLeftOpen" Size="{DynamicResource OctopusTopIconSize}" />
+            </arc:Button>
+
             <!-- Settings gear at the very bottom -->
             <arc:Button x:Name="SettingsButton" Classes="icon" Variant="Ghost" HorizontalAlignment="Center"
                         Command="{Binding OpenSettingsCommand}"

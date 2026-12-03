@@ -116,7 +116,7 @@ public sealed partial class LayoutCustomizerViewModel : ObservableObject, IDispo
     private void ToggleActivityBar() => _layout.SetShowActivityBar(!_layout.ShowActivityBar);
 
     [RelayCommand]
-    private void TogglePrimarySidebar() => _settings.Update(s => s.Sidebar.IsCollapsed = !s.Sidebar.IsCollapsed);
+    private void TogglePrimarySidebar() => _layout.SetPrimarySidebarExpanded(!ShowPrimarySidebar);
 
     [RelayCommand]
     private void ToggleSecondarySidebar() => _settings.Update(s => s.RightPanel.IsOpen = !s.RightPanel.IsOpen);

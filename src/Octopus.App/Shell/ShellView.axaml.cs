@@ -285,7 +285,7 @@ public partial class ShellView : UserControl
             return;
         }
         // The area keeps its open width, pinned to the clip's right edge: the sidebar slides off to the left.
-        LeftArea.Width = _model!.EffectiveRailWidth + _model.PanelWidth;
+        LeftArea.Width = _model!.OpenLeftWidth;
         LeftArea.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right;
         LeftClip.ClipToBounds = true;
         LeftClip.IsVisible = true;
@@ -387,7 +387,7 @@ public partial class ShellView : UserControl
             var wasPeeking = _isPeeking;
             _isPeeking = true;
 
-            var cardWidth = Math.Max(220.0, _model.EffectiveRailWidth + _model.PanelWidth);
+            var cardWidth = Math.Max(220.0, _model.OpenLeftWidth);
             Grid.SetColumnSpan(LeftClip, 3);
             LeftClip.ZIndex = 36;
             LeftClip.HorizontalAlignment = HorizontalAlignment.Left;

@@ -338,6 +338,8 @@ public sealed class WorkbenchLayoutSettings
     public string Preset { get; set; } = WorkbenchLayoutPresets.Classic;
     /// <summary>Whether the 54 px leftmost activity rail is shown (false enters single-column Codex-style mode).</summary>
     public bool ShowActivityBar { get; set; } = true;
+    /// <summary>Whether the primary sidebar (session list or a plugin sidebar layout) is shown next to the activity rail.</summary>
+    public bool ShowPrimarySidebar { get; set; } = true;
     /// <summary>Primary sidebar mode: <c>classic</c>, <c>codex-tree</c>, or <c>plugin:&lt;layoutId&gt;</c>.</summary>
     public string SidebarMode { get; set; } = SidebarLayoutModes.Classic;
     /// <summary>Whether the optional bottom status bar is visible (hidden by default in favor of the minimal composer footer).</summary>

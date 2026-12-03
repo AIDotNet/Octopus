@@ -60,6 +60,7 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
     private readonly DeviceSwitcherViewModel? _devices;
     private readonly IBotService? _bots;
     private readonly IBotGroupService? _botGroups;
+    private readonly WorkbenchLayoutService? _layout;
     private readonly PluginMarketplaceViewModel? _marketplace;
     /// <summary>The open group as the rail last showed it; null before the first build and when all are closed.</summary>
     private string? _shownExpanded;
@@ -82,7 +83,8 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
         IBotService? bots = null,
         IBotGroupService? botGroups = null,
         IModelProviderService? providers = null,
-        PluginMarketplaceViewModel? marketplace = null)
+        PluginMarketplaceViewModel? marketplace = null,
+        WorkbenchLayoutService? layout = null)
     {
         _icons = icons;
         _activity = activity;
@@ -95,11 +97,13 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
         _bots = bots;
         _botGroups = botGroups;
         _marketplace = marketplace;
+        _layout = layout;
         _projects = projects;
         _opener = opener;
         _dialogs = dialogs;
         _files = files;
         _navigator = navigator;
+        _layout?.Changed += OnLayoutChanged;
         _projects.Changed += OnProjectsChanged;
         _accounts?.Changed += OnRebuildEvent;
         _providers?.Changed += OnRebuildEvent;
@@ -228,6 +232,7 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
             _marketplace.PropertyChanged -= OnMarketplacePropertyChanged;
         }
         _activity?.Changed -= OnActivityChanged;
+        _layout?.Changed -= OnLayoutChanged;
         ArcLanguage.Changed -= OnLanguageChanged;
     }
 
@@ -237,6 +242,21 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
     public bool HasDeviceSwitcher => _devices is not null;
 
     public bool HasBots => _bots is not null;
+
+    /// <summary>The icon rail shows an expand button while the primary sidebar is collapsed to icons.</summary>
+    public bool ShowExpandPrimarySidebar => _layout is { ShowPrimarySidebar: false };
+
+    private void OnLayoutChanged(object? sender, EventArgs e) =>
+        UiContext.Run(() => OnPropertyChanged(nameof(ShowExpandPrimarySidebar)));
+
+    /// <summary>Web-style toggle: the icon rail expands the primary sidebar; the sidebar header collapses it back.</summary>
+    [RelayCommand]
+    private void TogglePrimarySidebar()
+    {
+        var expanded = !(_layout?.ShowPrimarySidebar ?? true);
+        if (expanded) _bots?.SetBotMode(false);
+        _layout?.SetPrimarySidebarExpanded(expanded);
+    }
 
     /// <summary>Up to <see cref="MaxBotRailAvatars"/> Bot avatars shown in the rail's Bots frame; overflow is omitted.</summary>
     public ObservableCollection<BotRailAvatarTile> BotAvatars { get; } = [];

@@ -58,6 +58,11 @@ public sealed class ProjectsModule : IPluginApiModule
                     ["isActive"] = item.IsActive,
                     ["tabClosed"] = item.TabClosed,
                     ["agentId"] = item.AgentId,
+                    ["activity"] = item.Activity,
+                    ["parentItemId"] = item.ParentItemId,
+                    ["collabIsolation"] = item.CollabIsolation,
+                    ["workspaceId"] = item.WorkspaceId,
+                    ["model"] = item.Model,
                 });
             }
         }
@@ -72,6 +77,9 @@ public sealed class ProjectsModule : IPluginApiModule
             ["sshHost"] = project.SshHost,
             ["remoteHost"] = project.RemoteHost,
             ["isHidden"] = project.IsHidden,
+            ["groupId"] = project.GroupId,
+            ["groupName"] = project.GroupName,
+            ["groupColor"] = project.GroupColor,
             ["itemCount"] = items.Count,
             ["items"] = items,
             ["workspaces"] = new JsonArray((project.WorkspacePaths ?? []).Select(p => (JsonNode)JsonValue.Create(p)).ToArray()),
@@ -167,6 +175,28 @@ public sealed class GitModule(IGitService git, IPluginProjectContext projects) :
             }
             return PluginReply.Of(changes);
         });
+        router.Request("git.branches", (call, _) =>
+        {
+            call.Plugin.Grants.Require("git");
+            var ids = (call["projectIds"] as JsonArray ?? new JsonArray())
+                .Select(value => value is JsonValue text && text.TryGetValue<string>(out var id) ? id : null)
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Distinct(StringComparer.Ordinal)
+                .Take(500);
+            var branches = new JsonObject();
+            foreach (var id in ids)
+            {
+                if (projects.All.FirstOrDefault(project => string.Equals(project.Id, id, StringComparison.Ordinal)) is not { } project)
+                {
+                    continue;
+                }
+                if (ReadHeadBranch(project.Path) is { } branch)
+                {
+                    branches[id!] = branch;
+                }
+            }
+            return Task.FromResult(PluginReply.Of(branches));
+        });
         router.Request("git.log", async (call, ct) =>
         {
             var root = await RootAsync(call, ct).ConfigureAwait(false);
@@ -205,6 +235,47 @@ public sealed class GitModule(IGitService git, IPluginProjectContext projects) :
     }
 
     private readonly ConcurrentDictionary<string, JsonObject> _last = new(StringComparer.Ordinal);
+
+    /// <summary>Reads <c>.git/HEAD</c> (including a worktree's gitdir file) without spawning git.</summary>
+    internal static string? ReadHeadBranch(string projectPath)
+    {
+        try
+        {
+            for (var directory = new DirectoryInfo(projectPath); directory is not null; directory = directory.Parent)
+            {
+                var dotGit = Path.Combine(directory.FullName, ".git");
+                string? gitDirectory = null;
+                if (Directory.Exists(dotGit))
+                {
+                    gitDirectory = dotGit;
+                }
+                else if (File.Exists(dotGit))
+                {
+                    const string prefix = "gitdir:";
+                    foreach (var line in File.ReadLines(dotGit))
+                    {
+                        if (!line.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                        var target = line[prefix.Length..].Trim();
+                        if (target.Length > 0) gitDirectory = Path.GetFullPath(Path.Combine(directory.FullName, target));
+                        break;
+                    }
+                }
+
+                if (gitDirectory is null) continue;
+                var head = Path.Combine(gitDirectory, "HEAD");
+                if (!File.Exists(head)) continue;
+                var text = File.ReadAllText(head).Trim();
+                const string refPrefix = "ref: refs/heads/";
+                if (text.StartsWith(refPrefix, StringComparison.Ordinal)) return text[refPrefix.Length..];
+                // Detached HEAD: show the short commit hash instead of a branch name.
+                return text.Length >= 7 ? text[..7] : null;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+        }
+        return null;
+    }
 
     private async Task<string> RootAsync(PluginCall call, CancellationToken ct)
     {

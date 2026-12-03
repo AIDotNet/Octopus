@@ -312,14 +312,15 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     [NotifyPropertyChangedFor(nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(StatusContextName), nameof(HasStatusContext), nameof(StatusModeText))]
     public partial bool IsBotGroupActive { get; private set; }
 
-    public bool ShowProjectSidebar => !IsBotMode && !IsPluginMarketplaceMode;
+    public bool ShowPrimarySidebar => _layout?.ShowPrimarySidebar ?? true;
+    public bool ShowProjectSidebar => !IsBotMode && !IsPluginMarketplaceMode && ShowPrimarySidebar;
     public bool IsCodexSidebarMode => CodexSidebar is not null && (_layout?.IsCodexSidebarMode ?? false);
     public string? ActivePluginSidebarLayoutId => _layout?.ActivePluginSidebarLayoutId;
     public bool IsPluginSidebarLayoutMode => !string.IsNullOrEmpty(ActivePluginSidebarLayoutId);
     public bool ShowClassicProjectSidebar => ShowProjectSidebar && !IsCodexSidebarMode && !IsPluginSidebarLayoutMode;
     public bool ShowCodexProjectSidebar => ShowProjectSidebar && IsCodexSidebarMode;
     public bool ShowPluginSidebarLayout => ShowProjectSidebar && IsPluginSidebarLayoutMode;
-    public bool ShowBotSidebar => IsBotMode && !IsPluginMarketplaceMode;
+    public bool ShowBotSidebar => IsBotMode && !IsPluginMarketplaceMode && ShowPrimarySidebar;
     public bool ShowActivityBar => _layout?.ShowActivityBar ?? true;
 
     /// <summary>
@@ -369,6 +370,8 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
             IsRightPanelOpen = _settings.Current.RightPanel.IsOpen;
         }
         OnPropertyChanged(nameof(ShowActivityBar));
+        OnPropertyChanged(nameof(ShowPrimarySidebar));
+        OnPropertyChanged(nameof(ShowProjectSidebar));
         NotifyCapsuleState();
         OnPropertyChanged(nameof(EffectiveRailWidth));
         OnPropertyChanged(nameof(LeftColumnWidth));
@@ -799,7 +802,10 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public double EffectiveRailWidth => ShowActivityBar ? RailWidth : 0;
 
     /// <summary>Width of the whole left column; zero when the sidebar is collapsed, so it takes no room at all.</summary>
-    public GridLength LeftColumnWidth => IsSidebarCollapsed ? new GridLength(0) : new GridLength(EffectiveRailWidth + PanelWidth);
+    public GridLength LeftColumnWidth => IsSidebarCollapsed ? new GridLength(0) : new GridLength(OpenLeftWidth);
+
+    /// <summary>The left column's width while open: the rail plus the primary sidebar when it is shown.</summary>
+    public double OpenLeftWidth => EffectiveRailWidth + (ShowPrimarySidebar ? PanelWidth : 0);
 
     public string ToggleSidebarHint => _keymap.Hint(AppCommand.ToggleSidebar);
     public string NewTerminalHint => _keymap.Hint(AppCommand.NewTerminal);
@@ -835,7 +841,11 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public void OpenSettings(string? section = null) => _navigator.OpenSettings(section);
 
     [RelayCommand]
-    private void ToggleSidebar() => IsSidebarCollapsed = !IsSidebarCollapsed;
+    private void ToggleSidebar()
+    {
+        if (IsSidebarCollapsed) _bots?.SetBotMode(false);
+        IsSidebarCollapsed = !IsSidebarCollapsed;
+    }
 
     [RelayCommand]
     private void OpenSettingsPage() => OpenSettings();

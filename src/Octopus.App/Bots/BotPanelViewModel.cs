@@ -446,6 +446,9 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
     partial void OnSearchQueryChanged(string value) => Rebuild();
 
     [RelayCommand]
+    private void BackToProjects() => _bots.SetBotMode(false);
+
+    [RelayCommand]
     public Task NewBotAsync() => OpenNewBotDialogAsync(null);
 
     [RelayCommand]

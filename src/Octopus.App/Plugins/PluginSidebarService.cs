@@ -167,9 +167,28 @@ public sealed class PluginSidebarSurfaceHost : UserControl, IPluginSurface, IDis
         {
             _ = OpenAsync();
         }
-        if (_open && _plugin is { } plugin)
+        else if (visible && _open && _plugin is { } plugin)
         {
-            _ = PluginWorkbench.InvokeQuietlyAsync(plugin, "view.visibility", new JsonArray(JsonValue.Create(InstanceId), JsonValue.Create(visible)));
+            // Re-showing a collapsed sidebar must bring the tree back, even if its child was released while hidden.
+            _ = RefreshAsync(plugin);
+        }
+        if (_open && _plugin is { } current)
+        {
+            _ = PluginWorkbench.InvokeQuietlyAsync(current, "view.visibility", new JsonArray(JsonValue.Create(InstanceId), JsonValue.Create(visible)));
+        }
+    }
+
+    /// <summary>Asks the plugin to render its tree again and applies it, used when a hidden sidebar is shown again.</summary>
+    private async Task RefreshAsync(PluginHost plugin)
+    {
+        try
+        {
+            var json = await plugin.InvokeAsync("view.render", new JsonArray(JsonValue.Create(InstanceId)), TimeSpan.FromSeconds(2));
+            if (json is not null && !_disposed) Update(JsonNode.Parse(json));
+        }
+        catch (Exception)
+        {
+            // The view stays with its last tree; the plugin may be restarting.
         }
     }
 
@@ -192,11 +211,16 @@ public sealed class PluginSidebarSurfaceHost : UserControl, IPluginSurface, IDis
                 ShowUnavailable(PluginText.Get("提供此侧边栏扩展的插件未启用。", "The plugin providing this sidebar extension is not enabled."), _providerId);
                 return;
             }
-            var plugin = await _workbench.Manager.EnsureActiveAsync(ownerHost.Id);
+            var plugin = await _workbench.Manager.EnsureActiveAsync(ownerHost.Id).ConfigureAwait(true);
             if (plugin is null)
             {
                 ShowError(PluginText.Get($"插件 {PluginWorkbench.NameOf(ownerHost)} 没有运行。", $"The plugin {PluginWorkbench.NameOf(ownerHost)} is not running."), ownerHost.LastError);
                 return;
+            }
+            // Provider registration travels as a notification after activate(); allow a short turn for it to land.
+            for (var attempt = 0; attempt < 20 && !plugin.Providers.Contains((_providerKind, _providerId)); attempt++)
+            {
+                await Task.Delay(10).ConfigureAwait(true);
             }
             if (!plugin.Providers.Contains((_providerKind, _providerId)))
             {

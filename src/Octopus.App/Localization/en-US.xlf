@@ -2,6 +2,7 @@
 <!-- The app's text in English, the source language: one unit per member of AppLangResourceKind, with the same id. -->
 <xliff version="2.1" srcLang="en-US" xmlns="urn:oasis:names:tc:xliff:document:2.0">
   <file id="Octopus.App.Localization.AppLangResourceKind">
+    <unit id="BackToProjects"><segment><source>Back to projects</source></segment></unit>
     <unit id="Projects"><segment><source>Projects</source></segment></unit>
     <unit id="Settings"><segment><source>Settings</source></segment></unit>
     <unit id="ToggleSidebar"><segment><source>Toggle sidebar</source></segment></unit>

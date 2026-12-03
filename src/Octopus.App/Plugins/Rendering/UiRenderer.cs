@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Layout;
+using Avalonia.Media;
 using TKCode.Arc;
 using TKCode.Arc.DesignTokens;
 
@@ -204,6 +205,17 @@ public sealed class UiRenderer(IUiEventSink sink, string? packageDirectory = nul
         }
     }
 
+    /// <summary>Runs a handler by its serialized id (used by plugin-provided context menus).</summary>
+    internal void FireHandler(string handlerId, params JsonNode?[] args)
+    {
+        var array = new JsonArray();
+        foreach (var a in args) array.Add(a?.DeepClone());
+        sink.Fire(handlerId, array);
+    }
+
+    /// <summary>Runs a command id from a plugin-provided menu row.</summary>
+    internal void ExecuteCommand(string commandId) => sink.ExecuteCommand(commandId, []);
+
     /// <summary>True when the host-held value should be overwritten from <c>value</c>: first render, or a new <c>rev</c>.</summary>
     internal static bool TakeValue(NodeState state)
     {
@@ -230,6 +242,27 @@ public sealed class UiRenderer(IUiEventSink sink, string? packageDirectory = nul
             existing.Subscription.Dispose();
         }
         state.Bindings[(target, property)] = new TokenBinding(kind, ArcTokens.Bind(target, property, kind, BindingPriority.LocalValue));
+    }
+
+    /// <summary>
+    /// Binds a brush to a hex color when the plugin gave one, otherwise to a design token, otherwise clears it.
+    /// This is what lets project cards use their own color without breaking theme following for token colors.
+    /// </summary>
+    internal static void BindBrush(NodeState state, StyledElement target, AvaloniaProperty<IBrush?> property, string? value, ArcDesignTokenKind? fallback)
+    {
+        if (UiLayout.TryHexColor(value, out var color))
+        {
+            if (state.Bindings.Remove((target, property), out var existing)) existing.Subscription.Dispose();
+            target.SetValue(property, (IBrush?)new SolidColorBrush(color));
+            return;
+        }
+        if (fallback is { } kind)
+        {
+            BindToken(state, target, property, kind);
+            return;
+        }
+        if (state.Bindings.Remove((target, property), out var old)) old.Subscription.Dispose();
+        target.SetValue(property, null);
     }
 
     internal static Control Placeholder(string message)
@@ -367,4 +400,11 @@ internal static class UiLayout
         "strong" => ArcDesignTokenKind.BorderStrong,
         _ => null,
     };
+
+    /// <summary>A <c>#RRGGBB</c> / <c>#AARRGGBB</c> color the plugin supplied, rather than a theme token.</summary>
+    public static bool TryHexColor(string? text, out Color color)
+    {
+        color = default;
+        return text is { Length: > 1 } && text[0] == '#' && Color.TryParse(text, out color);
+    }
 }
