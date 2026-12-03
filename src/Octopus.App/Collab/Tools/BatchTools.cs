@@ -58,6 +58,17 @@ public sealed class BatchOpenTool : ICollabTool
                 ["description"] = "'idle_only': one aggregate wake at settlement instead of per-report wakes. "
                     + "'immediate' and 'none' are reserved for a later branch and are rejected in this build.",
             },
+            ["exceptional_rules"] = new JsonObject
+            {
+                ["type"] = "object",
+                ["additionalProperties"] = new JsonObject
+                {
+                    ["type"] = "string",
+                    ["enum"] = new JsonArray("record_only", "wake_immediately", "fail_fast_cancel_batch", "pause_for_human"),
+                },
+                ["description"] = "Optional per-batch exception overrides. Keys: error, process_exit, disconnect, timeout, "
+                    + "retries_exhausted, approval_required. Every exception is record-only unless explicitly configured otherwise; user stops never count.",
+            },
             ["idempotency_key"] = new JsonObject
             {
                 ["type"] = "string",
@@ -97,6 +108,10 @@ public sealed class BatchOpenTool : ICollabTool
         {
             return Task.FromResult(CollabToolResult.Error(milestoneStageError!));
         }
+        if (!args.TryStringMap("exceptional_rules", out var exceptionalRules, out var exceptionalRulesError))
+        {
+            return Task.FromResult(CollabToolResult.Error(exceptionalRulesError!));
+        }
         if (!BatchToolArgs.TryOptionalString(args, "idempotency_key", out var key, out var keyError))
         {
             return Task.FromResult(CollabToolResult.Error(keyError!));
@@ -111,6 +126,7 @@ public sealed class BatchOpenTool : ICollabTool
             MilestoneRatio = milestoneRatio,
             MilestoneTasks = milestoneTasks,
             MilestoneStage = milestoneStage,
+            ExceptionalRules = exceptionalRules,
             IdempotencyKey = key,
         }, ct);
     }

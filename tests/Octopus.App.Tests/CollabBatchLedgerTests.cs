@@ -910,7 +910,7 @@ public sealed class CollabBatchLedgerTests
                 Assert.True(writer.AddBatchMember(batch, member));
                 writer.SealBatch(batch, 1);
                 batch.WakeDeliveryId = "wake-a";
-                batch.NotifiedExceptions.Add("task-a:error");
+                batch.ExceptionalEvents.Add("task-a:error");
                 writer.SetBatchState(batch, CollabBatchState.Settled);
                 writer.MarkBatchTriggered(batch, "all");
             }
@@ -933,7 +933,7 @@ public sealed class CollabBatchLedgerTests
         Assert.Equal("wake-a", batch2.WakeDeliveryId);
         Assert.Equal("all", batch2.TriggeredReason);
         Assert.NotNull(batch2.SettledAt);
-        Assert.Equal("task-a:error", Assert.Single(batch2.NotifiedExceptions));
+        Assert.Equal("task-a:error", Assert.Single(batch2.ExceptionalEvents));
         var restoredMember = Assert.Single(batch2.Members);
         Assert.True(restoredMember.Reported);
         Assert.Equal("agreed", restoredMember.ReportStatus);

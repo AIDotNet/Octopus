@@ -86,18 +86,18 @@ public interface ICollabCoordinator
     /// by an error (true). Settles any task waiting on that session and tells its delegator. With
     /// <paramref name="cancelDelegationsSince"/>, also cancels the tasks this session delegated since that moment.
     /// </summary>
-    void NotifyTurnAborted(string itemId, string reason, bool failed, DateTimeOffset? cancelDelegationsSince = null);
+    void NotifyTurnAborted(string itemId, string reason, bool failed, DateTimeOffset? cancelDelegationsSince = null, CollabAbortKind? kind = null);
 
     /// <summary>Correlated variant of <see cref="NotifyTurnAborted(string, string, bool, DateTimeOffset?)"/>.</summary>
-    void NotifyTurnAborted(string itemId, string reason, bool failed, CollabTurnRef? turn, DateTimeOffset? cancelDelegationsSince = null) =>
-        NotifyTurnAborted(itemId, reason, failed, cancelDelegationsSince);
+    void NotifyTurnAborted(string itemId, string reason, bool failed, CollabTurnRef? turn, DateTimeOffset? cancelDelegationsSince = null, CollabAbortKind? kind = null) =>
+        NotifyTurnAborted(itemId, reason, failed, cancelDelegationsSince, kind);
 
     /// <summary>
     /// Correlated variant that also carries the surface's typed terminal reason (<see cref="CollabExitReasons"/>).
     /// A null reason means the surface could not classify the stop; callers stay conservative.
     /// </summary>
-    void NotifyTurnAborted(string itemId, string reason, bool failed, CollabTurnRef? turn, string? exitReason, DateTimeOffset? cancelDelegationsSince = null, AcpStructuredResultMessage? structuredResult = null, bool clearStructured = false) =>
-        NotifyTurnAborted(itemId, reason, failed, turn, cancelDelegationsSince);
+    void NotifyTurnAborted(string itemId, string reason, bool failed, CollabTurnRef? turn, string? exitReason, DateTimeOffset? cancelDelegationsSince = null, AcpStructuredResultMessage? structuredResult = null, bool clearStructured = false, CollabAbortKind? kind = null) =>
+        NotifyTurnAborted(itemId, reason, failed, turn, cancelDelegationsSince, kind);
 
     /// <summary>
     /// Called when an entire session disconnects, fails to connect, or exits unexpectedly.
@@ -111,8 +111,12 @@ public interface ICollabCoordinator
         IReadOnlySet<string>? onlyDeliveryIds = null,
         IReadOnlySet<string>? onlyOwnerLinkIds = null,
         string? exitReason = null,
-        bool clearStructured = false) =>
-        NotifyTurnAborted(itemId, reason, failed);
+        bool clearStructured = false,
+        CollabAbortKind? kind = null) =>
+        NotifyTurnAborted(itemId, reason, failed, kind: kind);
+
+    /// <summary>The item that may receive a batch-member approval when the member has no structural parent.</summary>
+    string? FindBatchOwnerForItem(string itemId);
 
     /// <summary>Atomically checks freshness and marks a pending collaboration delivery accepted by <paramref name="itemId"/>.</summary>
     bool TryAcceptCollabDelivery(string itemId, CollabDeliveryRequest request) =>
@@ -417,7 +421,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             signals,
             activity,
             NotifyTurnCompleted,
-            (itemId, reason, failed, deliveryIds, ownerLinkIds) => NotifySessionAborted(itemId, reason, failed, deliveryIds, ownerLinkIds),
+            (itemId, reason, failed, onlyDeliveryIds, onlyOwnerLinkIds) =>
+                NotifySessionAborted(itemId, reason, failed, onlyDeliveryIds, onlyOwnerLinkIds, kind: CollabAbortKind.ProcessExit),
             NotifyTerminalSessionClosed,
             NotifyTerminalSessionRetired,
             NotifyTerminalLinkStopped,
@@ -594,6 +599,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
     public void ReportChildApproval(CollabBubbledApproval approval)
     {
+        List<(CollabBatchRecord Batch, string TaskId)> batchHits = [];
         lock (_ledger.Gate)
         {
             _ledger.SetApproval(approval);
@@ -603,10 +609,34 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 {
                     _ledger.SetTaskStatus(task, CollabTaskStatus.WaitingApproval, $"Waiting approval: {approval.ToolTitle}");
                 }
+                if (task.TargetItemId == approval.ChildItemId
+                    && !task.IsFinished
+                    && _ledger.FindBatchForTask(task.TaskId) is { } batch
+                    && string.Equals(batch.CallerItemId, approval.ParentItemId, StringComparison.Ordinal)
+                    && batchHits.All(hit => !ReferenceEquals(hit.Batch, batch) || hit.TaskId != task.TaskId))
+                {
+                    batchHits.Add((batch, task.TaskId));
+                }
             }
         }
         _ledger.SignalWaiters();
         RaiseChangedForItems(CollabChangeKind.Topology, approval.ParentItemId, approval.ChildItemId);
+        if (batchHits.Count > 0)
+        {
+            _ = Task.Run(async () =>
+            {
+                foreach (var (batch, taskId) in batchHits)
+                {
+                    await ApplyBatchExceptionAsync(
+                        batch,
+                        CollabBatchExceptionKind.ApprovalRequired,
+                        string.IsNullOrWhiteSpace(approval.Detail) ? approval.ToolTitle : $"{approval.ToolTitle}: {approval.Detail}",
+                        approval.ChildItemId,
+                        taskId,
+                        CancellationToken.None).ConfigureAwait(false);
+                }
+            });
+        }
     }
 
     public void ClearChildApproval(string childItemId, string? approvalId = null)
@@ -4161,6 +4191,25 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             return ToolError(
                 "wake_policy must be \"idle_only\" in this build; \"immediate\" and \"none\" are not implemented yet.");
         }
+        var rules = CollabBatchKeys.DefaultExceptionalRules(joinPolicy.Value);
+        foreach (var (ruleName, policyName) in request.ExceptionalRules)
+        {
+            var exceptionKind = CollabBatchKeys.ParseExceptionKind(ruleName);
+            if (exceptionKind is null)
+            {
+                return ToolError($"Unknown exception rule '{ruleName}'. Supported kinds: error, process_exit, disconnect, timeout, retries_exhausted, approval_required.");
+            }
+            if (string.IsNullOrWhiteSpace(policyName))
+            {
+                return ToolError($"Exception policy for rule '{ruleName}' must be one of: record_only, wake_immediately, fail_fast_cancel_batch, pause_for_human.");
+            }
+            var policy = CollabBatchKeys.ParseExceptionPolicy(policyName);
+            if (policy is null)
+            {
+                return ToolError($"Unknown policy '{policyName}' for exception rule '{ruleName}'. Supported policies: record_only, wake_immediately, fail_fast_cancel_batch, pause_for_human.");
+            }
+            rules[exceptionKind.Value] = policy.Value;
+        }
         var key = string.IsNullOrWhiteSpace(request.IdempotencyKey) ? null : request.IdempotencyKey.Trim();
         var title = string.IsNullOrWhiteSpace(request.Title) ? "Batch" : request.Title.Trim();
 
@@ -4193,7 +4242,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 MilestoneRatio = request.MilestoneRatio,
                 MilestoneTasks = milestoneTasks,
                 MilestoneStage = milestoneStage,
-                ExceptionalRules = CollabBatchKeys.DefaultExceptionalRules(joinPolicy.Value),
+                ExceptionalRules = rules,
                 OpenKey = key,
             };
             _ledger.AddBatch(batch);
@@ -4340,6 +4389,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
         CollabBatchRecord batch;
         var resumedPause = false;
+        var previousState = CollabBatchState.Open;
+        var previousPaused = false;
         using (await AcquireBatchOperationGateAsync(callerItemId, batchId, ct).ConfigureAwait(false))
         {
             lock (_ledger.Gate)
@@ -4351,9 +4402,14 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 }
                 batch = found;
 
-                if (batch.State == CollabBatchState.Paused && !batch.Triggered)
+                var effectivelyPaused = batch.Paused || batch.State == CollabBatchState.Paused;
+                if (effectivelyPaused && !batch.Triggered)
                 {
-                    _ledger.SetBatchState(batch, CollabBatchState.Sealed);
+                    previousState = batch.State;
+                    previousPaused = batch.Paused;
+                    batch.Paused = false;
+                    if (batch.State == CollabBatchState.Paused) _ledger.SetBatchState(batch, CollabBatchState.Sealed);
+                    _ledger.Touch(batch);
                     resumedPause = true;
                 }
                 else if (batch.JoinPolicy != CollabBatchJoinPolicy.Manual)
@@ -4384,7 +4440,18 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
             if (resumedPause && !_ledger.Flush())
             {
-                lock (_ledger.Gate) { _ledger.SetBatchState(batch, CollabBatchState.Paused); }
+                lock (_ledger.Gate)
+                {
+                    batch.Paused = previousPaused;
+                    if (previousState == CollabBatchState.Paused)
+                    {
+                        _ledger.SetBatchState(batch, CollabBatchState.Paused);
+                    }
+                    else
+                    {
+                        _ledger.Touch(batch);
+                    }
+                }
                 return ToolError($"Could not save the resume of batch '{batchId}'; it is still paused.");
             }
         }
@@ -4393,7 +4460,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             batch,
             durableReportEventId: null,
             ct: ct,
-            force: batch.JoinPolicy == CollabBatchJoinPolicy.Manual,
+            force: batch.State == CollabBatchState.Sealed && batch.JoinPolicy == CollabBatchJoinPolicy.Manual,
             forcedReason: "manual_resume",
             wakeNote: note).ConfigureAwait(false);
         if (settlement.SaveFailed)
@@ -4517,6 +4584,17 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     private readonly Dictionary<string, DeferredBatchWake> _deferredBatchWakes = new(StringComparer.Ordinal);
     private readonly HashSet<string> _batchWakeAttemptsInFlight = new(StringComparer.Ordinal);
 
+    private sealed record DeferredBatchNotice(
+        string TargetItemId,
+        string Envelope,
+        string NoticeKey,
+        string DeliveryId,
+        TerminalSession Session,
+        long Generation);
+
+    private readonly object _deferredBatchNoticeGate = new();
+    private readonly Dictionary<string, DeferredBatchNotice> _deferredBatchNotices = new(StringComparer.Ordinal);
+
     /// <summary>
     /// Evaluates a batch and, when its policy is met for the first time, persists the one-shot latch and sends the single
     /// aggregate wake. Nothing is delivered when the latch cannot be saved; a later seal retry can settle it. Once the
@@ -4524,17 +4602,29 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     /// (or before a keyed report's final delivery state is written) is not replayed after restart, so replay evidence can
     /// remain recorded/ambiguous rather than proving delivery.
     /// </summary>
-    private async Task<BatchSettlementResult> TrySettleBatchAsync(
+    private Task<BatchSettlementResult> TrySettleBatchAsync(
         CollabBatchRecord batch,
         string? durableReportEventId,
         CancellationToken ct,
         bool force = false,
         string? forcedReason = null,
-        string? wakeNote = null)
+        string? wakeNote = null) =>
+        TrySettleBatchCoreAsync(batch, durableReportEventId, ct, force, forcedReason, wakeNote, forceSilent: false);
+
+    private async Task<BatchSettlementResult> TrySettleBatchCoreAsync(
+        CollabBatchRecord batch,
+        string? durableReportEventId,
+        CancellationToken ct,
+        bool force = false,
+        string? forcedReason = null,
+        string? wakeNote = null,
+        bool forceSilent = false)
     {
         BatchEvaluation evaluation = null!;
         string? wakeDeliveryId = null;
         string? reportEventStateBeforeDispatch = null;
+        var previousState = CollabBatchState.Sealed;
+        var reportEventFound = false;
         var reportEventMarkedDispatching = false;
         var missingDurableReportEvent = false;
         var alreadyTriggered = false;
@@ -4563,19 +4653,24 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                         existingWakeDeliveryId = batch.WakeDeliveryId;
                         return false;
                     }
+                    var reason = force ? forcedReason ?? "manual_resume" : evaluation.Reason;
+                    evaluation = evaluation with { ShouldTrigger = true, Reason = reason };
+                    sendWake = !forceSilent && batch.WakePolicy == CollabBatchWakePolicy.IdleOnly;
                     if (durableReportEventId is not null && _ledger.FindEvent(durableReportEventId) is { } reportEvent)
                     {
+                        reportEventFound = true;
                         reportEventStateBeforeDispatch = reportEvent.State;
-                        reportEventMarkedDispatching = _ledger.TrySetEventState(durableReportEventId, "dispatching");
+                        if (sendWake)
+                        {
+                            reportEventMarkedDispatching = _ledger.TrySetEventState(durableReportEventId, "dispatching");
+                        }
                     }
-                    if (durableReportEventId is not null && !reportEventMarkedDispatching)
+                    if (durableReportEventId is not null && (!reportEventFound || (sendWake && !reportEventMarkedDispatching)))
                     {
                         missingDurableReportEvent = true;
                         return false;
                     }
-                    var reason = force ? forcedReason ?? "manual_resume" : evaluation.Reason;
-                    evaluation = evaluation with { ShouldTrigger = true, Reason = reason };
-                    sendWake = batch.WakePolicy == CollabBatchWakePolicy.IdleOnly;
+                    previousState = batch.State;
                     wakeDeliveryId = sendWake ? _ledger.NextId("bwake") : null;
                     batch.WakeDeliveryId = wakeDeliveryId;
                     _ledger.MarkBatchTriggered(batch, reason);
@@ -4589,7 +4684,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     }
                     batch.Triggered = false;
                     batch.TriggeredReason = null;
-                    batch.State = CollabBatchState.Sealed;
+                    batch.State = previousState;
                     batch.SettledAt = null;
                     batch.WakeDeliveryId = null;
                     _ledger.Touch(batch);
@@ -4773,8 +4868,35 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         return true;
     }
 
+    /// <summary>
+    /// Holds one exception notice for a busy terminal owner in memory only. Unlike the aggregate wake there is no
+    /// durable receipt: the idle activity event gets one real delivery attempt, and only a still-busy race requeues it.
+    /// </summary>
+    private bool TryDeferBatchNotice(string ownerItemId, string noticeKey, string deliveryId, string envelope)
+    {
+        if (_activity is null || _terminalSessions is null) return false;
+        if (_index.FindItem(ownerItemId) is not { } owner) return false;
+        if (_index.FindProjectOf(ownerItemId) is not { } project) return false;
+        var bridge = _sessions.Find(ownerItemId) ?? _sessions.TryAttach(project, owner);
+        if (bridge is not TerminalCollabSession { IsBusy: true }) return false;
+        if (_terminalSessions.Find(ownerItemId) is not { IsRunning: true } session) return false;
+        lock (_deferredBatchNoticeGate)
+        {
+            if (_disposed) return false;
+            _deferredBatchNotices[noticeKey] = new DeferredBatchNotice(
+                ownerItemId, envelope, noticeKey, deliveryId, session, session.Generation);
+        }
+        if (_activity.Of(ownerItemId) is ItemActivity.Idle or ItemActivity.Done)
+        {
+            bool removed;
+            lock (_deferredBatchNoticeGate) { removed = _deferredBatchNotices.Remove(noticeKey); }
+            if (removed) return false;
+        }
+        return true;
+    }
+
     /// <summary>Runs the settle check for every batch a changed task belongs to. Safe to call with none.</summary>
-    private void SettleBatchesForTasks(IReadOnlyCollection<string> taskIds)
+    private void SettleBatchesForTasks(IReadOnlyCollection<string> taskIds, string? skipBatchId = null)
     {
         if (taskIds.Count == 0) return;
         List<CollabBatchRecord> batches = [];
@@ -4783,7 +4905,12 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             foreach (var taskId in taskIds)
             {
                 var batch = _ledger.FindBatchForTask(taskId);
-                if (batch is not null && batches.All(b => !ReferenceEquals(b, batch))) batches.Add(batch);
+                if (batch is not null
+                    && !string.Equals(batch.BatchId, skipBatchId, StringComparison.Ordinal)
+                    && batches.All(b => !ReferenceEquals(b, batch)))
+                {
+                    batches.Add(batch);
+                }
             }
         }
         if (batches.Count == 0) return;
@@ -4794,6 +4921,213 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 await TrySettleBatchAsync(batch, durableReportEventId: null, ct: CancellationToken.None).ConfigureAwait(false);
             }
         });
+    }
+
+    /// <summary>The owner of the newest active batch this item belongs to, used for approvals without a structural parent.</summary>
+    public string? FindBatchOwnerForItem(string itemId)
+    {
+        if (string.IsNullOrWhiteSpace(itemId)) return null;
+        lock (_ledger.Gate)
+        {
+            CollabBatchRecord? newest = null;
+            foreach (var batch in _ledger.Batches.Values)
+            {
+                if (batch.Triggered || batch.State is CollabBatchState.Settled or CollabBatchState.Cancelled) continue;
+                if (!batch.Members.Any(m => string.Equals(m.SessionId, itemId, StringComparison.Ordinal))) continue;
+                if (newest is null || batch.CreatedAt > newest.CreatedAt) newest = batch;
+            }
+            return newest?.CallerItemId;
+        }
+    }
+
+    /// <summary>Applies the configured exception rule for each batch hit by an abort, then runs the ordinary settle check once.</summary>
+    private void HandleBatchesForAbortedTasks(IReadOnlyCollection<string> taskIds, CollabAbortKind abortKind, string detail)
+    {
+        if (taskIds.Count == 0) return;
+        List<(CollabBatchRecord Batch, string TaskId, string SessionId)> hits = [];
+        lock (_ledger.Gate)
+        {
+            foreach (var taskId in taskIds.Distinct(StringComparer.Ordinal))
+            {
+                var batch = _ledger.FindBatchForTask(taskId);
+                var member = batch?.Members.FirstOrDefault(m => string.Equals(m.TaskId, taskId, StringComparison.Ordinal));
+                if (batch is not null && member is not null
+                    && hits.All(h => !ReferenceEquals(h.Batch, batch) || h.TaskId != taskId))
+                {
+                    hits.Add((batch, taskId, member.SessionId));
+                }
+            }
+        }
+        if (hits.Count == 0) return;
+        _ = Task.Run(async () =>
+        {
+            List<CollabBatchRecord> affectedBatches = [];
+            HashSet<string> affectedBatchIds = new(StringComparer.Ordinal);
+            foreach (var hit in hits)
+            {
+                if (affectedBatchIds.Add(hit.Batch.BatchId))
+                {
+                    affectedBatches.Add(hit.Batch);
+                }
+                if (abortKind == CollabAbortKind.UserStop) continue;
+                var exceptionKind = abortKind switch
+                {
+                    CollabAbortKind.Error => CollabBatchExceptionKind.Error,
+                    CollabAbortKind.ProcessExit => CollabBatchExceptionKind.ProcessExit,
+                    CollabAbortKind.Disconnect => CollabBatchExceptionKind.Disconnect,
+                    _ => CollabBatchExceptionKind.Error,
+                };
+                await ApplyBatchExceptionAsync(
+                    hit.Batch,
+                    exceptionKind,
+                    detail,
+                    hit.SessionId,
+                    hit.TaskId,
+                    CancellationToken.None,
+                    runOrdinarySettle: false).ConfigureAwait(false);
+            }
+            foreach (var batch in affectedBatches)
+            {
+                await TrySettleBatchAsync(batch, durableReportEventId: null, ct: CancellationToken.None).ConfigureAwait(false);
+            }
+        });
+    }
+
+    /// <summary>Records one exceptional fact once and performs only the policy explicitly configured for it.</summary>
+    private async Task<BatchSettlementResult?> ApplyBatchExceptionAsync(
+        CollabBatchRecord batch,
+        CollabBatchExceptionKind exceptionKind,
+        string detail,
+        string memberSessionId,
+        string faultingTaskId,
+        CancellationToken ct,
+        string? durableReportEventId = null,
+        bool runOrdinarySettle = true)
+    {
+        CollabBatchExceptionPolicy policy;
+        string memberLabel;
+        var wasPaused = false;
+        var factKey = $"{faultingTaskId}:{exceptionKind.ToKey()}";
+        lock (_ledger.Gate)
+        {
+            if (batch.Triggered || batch.ExceptionalEvents.Contains(factKey, StringComparer.Ordinal)) return null;
+            batch.ExceptionalEvents.Add(factKey);
+            policy = batch.ExceptionalRules.TryGetValue(exceptionKind, out var configured)
+                ? configured
+                : CollabBatchExceptionPolicy.RecordOnly;
+            memberLabel = _index.FindItem(memberSessionId)?.DisplayTitle ?? memberSessionId;
+            if (policy == CollabBatchExceptionPolicy.PauseForHuman)
+            {
+                wasPaused = batch.Paused;
+                batch.Paused = true;
+            }
+            _ledger.Touch(batch);
+        }
+        if (!_ledger.Flush())
+        {
+            lock (_ledger.Gate)
+            {
+                batch.ExceptionalEvents.Remove(factKey);
+                if (policy == CollabBatchExceptionPolicy.PauseForHuman) batch.Paused = wasPaused;
+                _ledger.Touch(batch);
+            }
+            return null;
+        }
+        RaiseChangedForItems(CollabChangeKind.Topology, batch.CallerItemId);
+
+        if (policy is CollabBatchExceptionPolicy.WakeImmediately or CollabBatchExceptionPolicy.PauseForHuman)
+        {
+            await DeliverBatchNoticeAsync(batch, exceptionKind, policy, memberLabel, detail, factKey, ct).ConfigureAwait(false);
+        }
+        if (policy == CollabBatchExceptionPolicy.FailFastCancelBatch)
+        {
+            await CancelRemainingBatchMembersAsync(batch, faultingTaskId, detail, ct).ConfigureAwait(false);
+            var silent = batch.JoinPolicy == CollabBatchJoinPolicy.Manual;
+            return await TrySettleBatchCoreAsync(
+                batch,
+                durableReportEventId,
+                ct: ct,
+                force: true,
+                forcedReason: $"fail_fast:{exceptionKind.ToKey()}",
+                forceSilent: silent).ConfigureAwait(false);
+        }
+        if (runOrdinarySettle)
+        {
+            return await TrySettleBatchAsync(batch, durableReportEventId: null, ct: ct).ConfigureAwait(false);
+        }
+        return null;
+    }
+
+    private async Task DeliverBatchNoticeAsync(
+        CollabBatchRecord batch,
+        CollabBatchExceptionKind exceptionKind,
+        CollabBatchExceptionPolicy policy,
+        string memberLabel,
+        string detail,
+        string factKey,
+        CancellationToken ct)
+    {
+        string batchId;
+        string title;
+        lock (_ledger.Gate)
+        {
+            batchId = batch.BatchId;
+            title = batch.Title;
+        }
+        var envelope = CollabEnvelope.BatchNotice(
+            batchId,
+            title,
+            exceptionKind.ToKey(),
+            policy.ToKey(),
+            memberLabel,
+            string.IsNullOrWhiteSpace(detail) ? "The member needs attention." : detail.Trim());
+        var noticeKey = $"{batchId}:{factKey}";
+        var deliveryId = _ledger.NextId("bnotice");
+        try
+        {
+            if (TryDeferBatchNotice(batch.CallerItemId, noticeKey, deliveryId, envelope))
+            {
+                return;
+            }
+            var delivered = await DeliverEnvelopeCoreAsync(
+                batch.CallerItemId,
+                envelope,
+                threadId: null,
+                taskId: null,
+                expectReply: false,
+                callerItemId: "",
+                wakeup: null,
+                reopenCompletedTask: false,
+                ct: ct,
+                reservedDeliveryId: deliveryId,
+                requireIdle: true).ConfigureAwait(false);
+            if (!delivered)
+            {
+                TryDeferBatchNotice(batch.CallerItemId, noticeKey, deliveryId, envelope);
+            }
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+        }
+    }
+
+    /// <summary>Cancels every unfinished member except the member whose fact triggered fail-fast.</summary>
+    private async Task CancelRemainingBatchMembersAsync(CollabBatchRecord batch, string faultingTaskId, string detail, CancellationToken ct)
+    {
+        List<string> remaining;
+        lock (_ledger.Gate)
+        {
+            remaining = [.. batch.Members
+                .Where(m => !string.Equals(m.TaskId, faultingTaskId, StringComparison.Ordinal)
+                    && _ledger.Tasks.TryGetValue(m.TaskId, out var task)
+                    && !task.IsFinished)
+                .Select(m => m.TaskId)];
+        }
+        var reason = $"Batch '{batch.Title}' failed fast after another member needed attention: {detail}";
+        foreach (var taskId in remaining)
+        {
+            await CancelTaskTreeCoreAsync(taskId, reason, ct, skipBatchId: batch.BatchId).ConfigureAwait(false);
+        }
     }
 
     /* ==================== Routing, Wakeup & Delivery ==================== */
@@ -5637,18 +5971,42 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         var batchWakeDelivered = false;
         var batchWakeDeferred = false;
         var batchWakeFailed = false;
+        var batchWakeSkipped = false;
         var batchWakeAlreadyTriggered = false;
         var settlementSaveFailed = false;
         var persistedDispatchMarker = false;
         if (reportBatch is not null && dispatch)
         {
-            var settlement = await TrySettleBatchAsync(reportBatch, durableEventId, ct).ConfigureAwait(false);
+            BatchSettlementResult? exceptionSettlement = null;
+            if (!isImplicitFallback && status == "blocked")
+            {
+                exceptionSettlement = await ApplyBatchExceptionAsync(
+                    reportBatch,
+                    CollabBatchExceptionKind.Error,
+                    recordSummary,
+                    responderItemId,
+                    matchingTasks.FirstOrDefault().TaskId,
+                    ct,
+                    durableReportEventId: durableEventId,
+                    runOrdinarySettle: false).ConfigureAwait(false);
+            }
+            var settlement = exceptionSettlement
+                ?? await TrySettleBatchAsync(reportBatch, durableEventId, ct).ConfigureAwait(false);
             batchWakeDelivered = settlement.Delivered;
             batchWakeDeferred = settlement.Deferred;
             settlementSaveFailed = settlement.SaveFailed;
             batchWakeAlreadyTriggered = settlement.Triggered && !settlement.WakeAttemptedByThisCall;
-            batchWakeFailed = settlement.Triggered && settlement.WakeAttemptedByThisCall && !settlement.Delivered && !settlement.Deferred;
-            persistedDispatchMarker = durableEventId is not null && settlement.WakeAttemptedByThisCall;
+            batchWakeSkipped = settlement.Triggered
+                && settlement.WakeAttemptedByThisCall
+                && settlement.WakeDeliveryId is null;
+            batchWakeFailed = settlement.Triggered
+                && settlement.WakeAttemptedByThisCall
+                && settlement.WakeDeliveryId is not null
+                && !settlement.Delivered
+                && !settlement.Deferred;
+            persistedDispatchMarker = durableEventId is not null
+                && settlement.WakeAttemptedByThisCall
+                && settlement.WakeDeliveryId is not null;
         }
 
         var dispatchMarkerSaved = true;
@@ -5686,7 +6044,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                     deliveryOutcome = ReplyDeliveryOutcome.Failed;
                     deliveryError = "batch_settlement_wake_not_delivered";
                 }
-                else if (batchWakeAlreadyTriggered)
+                else if (batchWakeAlreadyTriggered || batchWakeSkipped)
                 {
                     deliveryOutcome = ReplyDeliveryOutcome.Skipped;
                 }
@@ -6651,16 +7009,16 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
 
     /* ==================== Cancellation, Terminal Lifecycle & Aborted Turns ==================== */
 
-    public void NotifyTurnAborted(string itemId, string reason, bool failed, DateTimeOffset? cancelDelegationsSince = null) =>
-        NotifyTurnAbortedCore(itemId, reason, failed, turn: null, cancelDelegationsSince, exitReason: null, structuredResult: null);
+    public void NotifyTurnAborted(string itemId, string reason, bool failed, DateTimeOffset? cancelDelegationsSince = null, CollabAbortKind? kind = null) =>
+        NotifyTurnAbortedCore(itemId, reason, failed, turn: null, cancelDelegationsSince, exitReason: null, structuredResult: null, kind: kind);
 
-    public void NotifyTurnAborted(string itemId, string reason, bool failed, CollabTurnRef? turn, DateTimeOffset? cancelDelegationsSince = null) =>
-        NotifyTurnAbortedCore(itemId, reason, failed, turn, cancelDelegationsSince, exitReason: null, structuredResult: null);
+    public void NotifyTurnAborted(string itemId, string reason, bool failed, CollabTurnRef? turn, DateTimeOffset? cancelDelegationsSince = null, CollabAbortKind? kind = null) =>
+        NotifyTurnAbortedCore(itemId, reason, failed, turn, cancelDelegationsSince, exitReason: null, structuredResult: null, kind: kind);
 
-    public void NotifyTurnAborted(string itemId, string reason, bool failed, CollabTurnRef? turn, string? exitReason, DateTimeOffset? cancelDelegationsSince = null, AcpStructuredResultMessage? structuredResult = null, bool clearStructured = false) =>
-        NotifyTurnAbortedCore(itemId, reason, failed, turn, cancelDelegationsSince, exitReason, structuredResult, clearStructured);
+    public void NotifyTurnAborted(string itemId, string reason, bool failed, CollabTurnRef? turn, string? exitReason, DateTimeOffset? cancelDelegationsSince = null, AcpStructuredResultMessage? structuredResult = null, bool clearStructured = false, CollabAbortKind? kind = null) =>
+        NotifyTurnAbortedCore(itemId, reason, failed, turn, cancelDelegationsSince, exitReason, structuredResult, clearStructured, kind);
 
-    private void NotifyTurnAbortedCore(string itemId, string reason, bool failed, CollabTurnRef? turn, DateTimeOffset? cancelDelegationsSince, string? exitReason, AcpStructuredResultMessage? structuredResult, bool clearStructured = false)
+    private void NotifyTurnAbortedCore(string itemId, string reason, bool failed, CollabTurnRef? turn, DateTimeOffset? cancelDelegationsSince, string? exitReason, AcpStructuredResultMessage? structuredResult, bool clearStructured = false, CollabAbortKind? kind = null)
     {
         var hasTurnIdentity = turn is not null;
         if (!hasTurnIdentity || turn!.HasIdentity)
@@ -6674,7 +7032,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
                 turn: turn,
                 exitReason: exitReason,
                 structuredResult: structuredResult,
-                clearStructured: clearStructured);
+                clearStructured: clearStructured,
+                kind: kind);
         }
 
         if (!_policy.CancelDelegationsWhenStopped) return;
@@ -6726,7 +7085,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         IReadOnlySet<string>? onlyDeliveryIds = null,
         IReadOnlySet<string>? onlyOwnerLinkIds = null,
         string? exitReason = null,
-        bool clearStructured = false)
+        bool clearStructured = false,
+        CollabAbortKind? kind = null)
     {
         AbortTasksForTarget(
             itemId,
@@ -6737,7 +7097,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             onlyDeliveryIds: onlyDeliveryIds,
             onlyOwnerLinkIds: onlyOwnerLinkIds,
             exitReason: exitReason,
-            clearStructured: clearStructured);
+            clearStructured: clearStructured,
+            kind: kind);
 
         if (onlyOwnerLinkIds is { Count: > 0 } && _policy.CancelDelegationsWhenStopped)
         {
@@ -6861,7 +7222,8 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         IReadOnlySet<string>? onlyOwnerLinkIds = null,
         string? exitReason = null,
         AcpStructuredResultMessage? structuredResult = null,
-        bool clearStructured = false)
+        bool clearStructured = false,
+        CollabAbortKind? kind = null)
     {
         var newStatus = failed ? CollabTaskStatus.Failed : CollabTaskStatus.Cancelled;
         var threadStatus = failed ? CollabThreadStatus.Blocked : CollabThreadStatus.Cancelled;
@@ -7044,7 +7406,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
             _deliveryTracker.UntrackDeliveries(_sessions.Find(targetItemId), removedDeliveryIds);
         }
 
-        SettleBatchesForTasks(settledTaskIds);
+        HandleBatchesForAbortedTasks(
+            settledTaskIds,
+            kind ?? (failed ? CollabAbortKind.Error : CollabAbortKind.UserStop),
+            reason);
         FlushReadyDeferredTurns();
         _ledger.SignalWaiters();
         var affectedItems = new HashSet<string>(StringComparer.Ordinal) { targetItemId };
@@ -7102,10 +7467,10 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
     private sealed record CancelTreeResult(int CancelledCount, List<string> UnstoppedLegacyHosts);
 
     /// <summary>Cancels <paramref name="rootTaskId"/> and everything its delegate delegated further. Returns count and legacy host warnings.</summary>
-    private Task<CancelTreeResult> CancelTaskTreeCoreAsync(string rootTaskId, string reason, CancellationToken ct) =>
-        Task.FromResult(CancelTaskTree(rootTaskId, reason, ct));
+    private Task<CancelTreeResult> CancelTaskTreeCoreAsync(string rootTaskId, string reason, CancellationToken ct, string? skipBatchId = null) =>
+        Task.FromResult(CancelTaskTree(rootTaskId, reason, ct, skipBatchId));
 
-    private CancelTreeResult CancelTaskTree(string rootTaskId, string reason, CancellationToken ct)
+    private CancelTreeResult CancelTaskTree(string rootTaskId, string reason, CancellationToken ct, string? skipBatchId = null)
     {
         // Check cancellation ONLY before mutating the ledger so we never leave half-cancelled state without StopDelegate/SignalWaiters.
         ct.ThrowIfCancellationRequested();
@@ -7217,7 +7582,7 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         }
 
         FlushReadyDeferredTurns();
-        SettleBatchesForTasks(cancelledTaskIds);
+        SettleBatchesForTasks(cancelledTaskIds, skipBatchId);
         return new CancelTreeResult(count, unstoppedLegacyHosts);
     }
 
@@ -7473,6 +7838,27 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         NotifyRelatedItemObservers(itemId, CollabChangeKind.Activity);
         if (_activity?.Of(itemId) is not (ItemActivity.Idle or ItemActivity.Done)) return;
 
+        List<DeferredBatchNotice> readyNotices = [];
+        lock (_deferredBatchNoticeGate)
+        {
+            foreach (var notice in _deferredBatchNotices.Values.ToList())
+            {
+                if (!string.Equals(notice.TargetItemId, itemId, StringComparison.Ordinal)) continue;
+                readyNotices.Add(notice);
+                _deferredBatchNotices.Remove(notice.NoticeKey);
+            }
+        }
+        if (readyNotices.Count > 0)
+        {
+            _ = Task.Run(async () =>
+            {
+                foreach (var notice in readyNotices)
+                {
+                    await DeliverDeferredBatchNoticeAsync(notice).ConfigureAwait(false);
+                }
+            });
+        }
+
         List<DeferredBatchWake> ready = [];
         lock (_deferredBatchWakeGate)
         {
@@ -7555,6 +7941,65 @@ public sealed class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, 
         {
             if (_disposed) return;
             _deferredBatchWakes[wake.WakeDeliveryId] = wake;
+        }
+    }
+
+    private async Task DeliverDeferredBatchNoticeAsync(DeferredBatchNotice notice)
+    {
+        if (_disposed) return;
+        var current = _terminalSessions?.Find(notice.TargetItemId);
+        if (current is null
+            || !ReferenceEquals(current, notice.Session)
+            || current.Generation != notice.Generation
+            || !current.IsRunning)
+        {
+            return;
+        }
+        if (_activity?.Of(notice.TargetItemId) is ItemActivity.Working or ItemActivity.Waiting)
+        {
+            RequeueDeferredBatchNotice(notice);
+            return;
+        }
+        bool delivered;
+        try
+        {
+            delivered = await DeliverEnvelopeCoreAsync(
+                notice.TargetItemId,
+                notice.Envelope,
+                threadId: null,
+                taskId: null,
+                expectReply: false,
+                callerItemId: "",
+                wakeup: null,
+                reopenCompletedTask: false,
+                ct: CancellationToken.None,
+                reservedDeliveryId: notice.DeliveryId,
+                requireIdle: true).ConfigureAwait(false);
+        }
+        catch
+        {
+            return;
+        }
+        if (!delivered)
+        {
+            var after = _terminalSessions?.Find(notice.TargetItemId);
+            if (after is not null
+                && ReferenceEquals(after, notice.Session)
+                && after.Generation == notice.Generation
+                && after.IsRunning
+                && _activity?.Of(notice.TargetItemId) is ItemActivity.Working or ItemActivity.Waiting)
+            {
+                RequeueDeferredBatchNotice(notice);
+            }
+        }
+    }
+
+    private void RequeueDeferredBatchNotice(DeferredBatchNotice notice)
+    {
+        lock (_deferredBatchNoticeGate)
+        {
+            if (_disposed) return;
+            _deferredBatchNotices[notice.NoticeKey] = notice;
         }
     }
 

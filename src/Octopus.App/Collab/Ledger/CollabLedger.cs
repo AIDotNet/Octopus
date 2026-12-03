@@ -452,7 +452,7 @@ internal sealed class CollabLedger : IDisposable
             Reported: reported,
             Tentative: tentative,
             Reached: reached);
-        if (batch.State != CollabBatchState.Sealed) return evaluation;
+        if (batch.Paused || batch.State != CollabBatchState.Sealed) return evaluation;
 
         var (trigger, reason) = batch.JoinPolicy switch
         {
@@ -2555,7 +2555,9 @@ internal sealed class CollabLedger : IDisposable
                 || !IsOptionalEnumValue(batch, "wake_delivery_state", BatchWakeDeliveryStateKeys)
                 || !IsOptionalString(batch, "open_key", allowNull: true)
                 || !IsOptionalString(batch, "seal_key", allowNull: true)
+                || !IsOptionalStringArray(batch, "exceptional_events")
                 || !IsOptionalStringArray(batch, "notified_exceptions")
+                || !IsOptionalBoolean(batch, "paused")
                 || !IsOptionalInt64(batch, "seq", allowNull: false)
                 || !HasSafeBatchRules(batch)
                 || !HasSafeBatchMembers(batch, memberTaskIds))
@@ -2753,7 +2755,7 @@ internal sealed class CollabLedger : IDisposable
         "batch_id", "caller", "title", "join_policy", "wake_policy", "state", "milestone_count",
         "milestone_ratio", "milestone_tasks", "milestone_stage", "exceptional_rules", "members",
         "expected_member_count", "created", "sealed", "settled", "triggered", "triggered_reason",
-        "wake_delivery_id", "wake_delivery_state", "open_key", "seal_key", "notified_exceptions", "seq",
+        "wake_delivery_id", "wake_delivery_state", "open_key", "seal_key", "exceptional_events", "notified_exceptions", "paused", "seq",
     ];
 
     private static readonly HashSet<string> BatchMemberFields =
@@ -3000,6 +3002,7 @@ internal sealed class CollabLedger : IDisposable
                     JoinPolicy = b.JoinPolicy.ToKey(),
                     WakePolicy = b.WakePolicy.ToKey(),
                     State = b.State.ToKey(),
+                    Paused = b.Paused,
                     MilestoneCount = b.MilestoneCount,
                     MilestoneRatio = b.MilestoneRatio,
                     MilestoneTasks = [.. b.MilestoneTasks],
@@ -3031,7 +3034,7 @@ internal sealed class CollabLedger : IDisposable
                     WakeDeliveryState = b.WakeDeliveryState,
                     OpenKey = b.OpenKey,
                     SealKey = b.SealKey,
-                    NotifiedExceptions = [.. b.NotifiedExceptions],
+                    ExceptionalEvents = [.. b.ExceptionalEvents],
                     Seq = b.UpdatedSeq,
                 })],
         };
@@ -3234,7 +3237,10 @@ internal sealed class CollabLedger : IDisposable
                 Title = b.Title ?? b.BatchId,
                 JoinPolicy = joinPolicy,
                 WakePolicy = CollabBatchKeys.ParseWakePolicy(b.WakePolicy),
-                State = CollabBatchKeys.ParseState(b.State),
+                State = CollabBatchKeys.ParseState(b.State) == CollabBatchState.Paused
+                    ? CollabBatchState.Sealed
+                    : CollabBatchKeys.ParseState(b.State),
+                Paused = b.Paused || CollabBatchKeys.ParseState(b.State) == CollabBatchState.Paused,
                 MilestoneCount = b.MilestoneCount,
                 MilestoneRatio = b.MilestoneRatio,
                 MilestoneTasks = [.. b.MilestoneTasks ?? []],
@@ -3250,7 +3256,7 @@ internal sealed class CollabLedger : IDisposable
                 WakeDeliveryState = b.WakeDeliveryState,
                 OpenKey = b.OpenKey,
                 SealKey = b.SealKey,
-                NotifiedExceptions = [.. b.NotifiedExceptions ?? []],
+                ExceptionalEvents = [.. (b.ExceptionalEvents ?? []).Concat(b.NotifiedExceptions ?? []).Distinct(StringComparer.Ordinal)],
                 UpdatedSeq = b.Seq,
             };
             foreach (var m in b.Members ?? [])
