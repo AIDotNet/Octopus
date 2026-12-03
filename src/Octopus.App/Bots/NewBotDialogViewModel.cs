@@ -115,6 +115,7 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
                 ? initialHostKey
                 : HostOptions[0].Value?.ToString() ?? "local";
 
+        _scanner.Changed += OnLocalScanChanged;
         RebuildAgentOptions();
         if (_remoteHosts is not null)
         {
@@ -226,6 +227,11 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
             RebuildModelOptions(resetSelection: true, triggerDiscovery: true);
         }
     }
+
+    private void OnLocalScanChanged(object? sender, EventArgs e) => UiContext.Run(() =>
+    {
+        if (!_disposed && SelectedHostKey == "local" && !_scanner.IsScanning) RebuildAgentOptions();
+    });
 
     private void RebuildAgentOptions()
     {
@@ -392,6 +398,7 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
     {
         _disposed = true;
         _remoteHosts?.StateChanged -= OnRemoteHostStateChanged;
+        _scanner.Changed -= OnLocalScanChanged;
         _modelDiscoveryCts?.Cancel();
         _modelDiscoveryCts?.Dispose();
         _modelDiscoveryCts = null;
