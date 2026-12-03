@@ -67,9 +67,12 @@ public class LocalNetworkTests
         var group = new BotGroupMessageDto { Id = "release", Name = "Release", Revision = 1 };
         var first = new BotGroupEntryDto { Id = "first", GroupId = group.Id, Sequence = 1, Text = "Start the discussion" };
         computer.Workspace.PublishBotGroupRoom(new() { Group = group, Messages = [first] });
-        using var phone = new RealPhone(null);
-        phone.Model<WelcomeViewModel>().UseLocalCommand.Execute(null);
+        await using var relay = new FakeRelay();
+        using var phone = new RealPhone(relay);
+        phone.SignIn(relay);
         computer.Service.OpenPairing(Open);
+        phone.Model<HostsViewModel>().AddHostCommand.Execute(null);
+        phone.Top<AddHostPage>();
         phone.Add(computer, computer.Address);
 
         var host = Assert.Single(phone.Model<HostsViewModel>().Online).Host;
