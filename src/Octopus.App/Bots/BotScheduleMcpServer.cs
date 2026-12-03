@@ -19,10 +19,13 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
     public const string ServerName = "octopus-bot";
 
     private const string Instructions =
-        "Octopus bot tools. Use schedule_create to run a prompt in this bot at a later time or on a recurring cron schedule " +
+        "Octopus bot tools. " +
+        "Scheduling: use schedule_create to run a prompt in this bot at a later time or on a recurring cron schedule " +
         "(reminders, daily reports, periodic checks). Octopus saves schedules with the bot and delivers each run into this chat, " +
         "so they survive closing the chat and restarting. Prefer these over any built-in, session-only cron tool. " +
-        "Use schedule_list to see schedules and schedule_delete to cancel one.";
+        "Use schedule_list to see schedules and schedule_delete to cancel one. " +
+        "Work items: use work_item_create, work_item_list, work_item_update, work_item_set_status, and work_item_delete " +
+        "to track tasks, progress, and decisions needing the owner on this bot's Home panel. All work item tools are strictly scoped to this bot.";
 
     private readonly object _gate = new();
     private Dictionary<string, string> _openChatOwners = new(StringComparer.Ordinal);
@@ -341,6 +344,11 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
                 "schedule_create" => Create(bot, callerItemId, args),
                 "schedule_list" => List(bot.Id),
                 "schedule_delete" => Delete(bot.Id, Str(args, "id")),
+                "work_item_create" => CreateWorkItem(bot, callerItemId, args),
+                "work_item_list" => ListWorkItems(bot.Id, args),
+                "work_item_update" => UpdateWorkItem(bot.Id, args),
+                "work_item_set_status" => SetWorkItemStatus(bot.Id, args),
+                "work_item_delete" => DeleteWorkItem(bot.Id, args),
                 _ => Error($"Unknown tool: {toolName}"),
             });
         }
@@ -396,6 +404,260 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
         if (schedule.IsBuiltIn) return Error("Built-in automations (look-around, memory maintenance) are switched on and off by the owner in the bot panel.");
         _scheduler.Delete(botId, id);
         return Text($"Deleted schedule {id}.");
+    }
+
+    private JsonObject CreateWorkItem(BotDefinition bot, string chatId, JsonObject? args)
+    {
+        var title = Str(args, "title")?.Trim();
+        if (string.IsNullOrWhiteSpace(title)) return Error("title is required.");
+
+        var statusText = Str(args, "status");
+        var status = string.IsNullOrWhiteSpace(statusText)
+            ? BotWorkItemStatus.Planned
+            : ParseWorkItemStatus(statusText);
+        var question = Str(args, "question");
+        var options = ParseStringArray(args, "options");
+        var meta = Str(args, "meta");
+
+        var item = _bots.AddWorkItem(bot.Id, title, status, question, options, chatId, meta);
+        if (item is null) return Error("Could not create work item.");
+
+        return Text($"Created work item #{item.Number} (id={item.Id}, status={FormatWorkItemStatus(item.Status)}): {item.Title}");
+    }
+
+    private JsonObject ListWorkItems(string botId, JsonObject? args)
+    {
+        var bot = _bots.Bots.FirstOrDefault(b => b.Id == botId);
+        var items = bot?.Items ?? [];
+
+        BotWorkItemStatus? statusFilter = null;
+        var statusText = Str(args, "status");
+        if (!string.IsNullOrWhiteSpace(statusText))
+        {
+            statusFilter = ParseWorkItemStatus(statusText);
+        }
+        var includeClosed = Bool(args, "include_closed", defaultValue: true);
+
+        IEnumerable<BotWorkItem> filtered = items;
+        if (statusFilter is { } target)
+        {
+            filtered = filtered.Where(i => i.Status == target);
+        }
+        else if (!includeClosed)
+        {
+            filtered = filtered.Where(i => i.Status is not (BotWorkItemStatus.Done or BotWorkItemStatus.Canceled));
+        }
+
+        var list = filtered.ToList();
+        if (list.Count == 0) return Text("No work items.");
+
+        var sb = new StringBuilder();
+        foreach (var item in list)
+        {
+            sb.Append("- #").Append(item.Number)
+                .Append(" [").Append(FormatWorkItemStatus(item.Status)).Append("] ")
+                .Append(item.Title)
+                .Append(" (id=").Append(item.Id).Append(')');
+            if (!string.IsNullOrWhiteSpace(item.Question))
+            {
+                sb.Append(" | details: ").Append(Shorten(item.Question, 200));
+            }
+            if (item.Options.Count > 0)
+            {
+                sb.Append(" | options: [").Append(string.Join(", ", item.Options)).Append(']');
+            }
+            if (!string.IsNullOrWhiteSpace(item.Meta))
+            {
+                sb.Append(" | note: ").Append(Shorten(item.Meta, 120));
+            }
+            sb.AppendLine();
+        }
+        return Text(sb.ToString().TrimEnd());
+    }
+
+    private JsonObject UpdateWorkItem(string botId, JsonObject? args)
+    {
+        var existing = ResolveBotWorkItem(botId, args, out var error);
+        if (existing is null) return Error(error!);
+
+        var hasTitle = HasArg(args, "title");
+        var hasStatus = HasArg(args, "status");
+        var hasQuestion = HasArg(args, "question");
+        var hasOptions = HasArg(args, "options");
+        var hasMeta = HasArg(args, "meta");
+        if (!hasTitle && !hasStatus && !hasQuestion && !hasOptions && !hasMeta)
+        {
+            return Error("Provide at least one field to update: title, status, question, options, or meta.");
+        }
+
+        string? title = null;
+        if (hasTitle)
+        {
+            title = Str(args, "title")?.Trim();
+            if (string.IsNullOrWhiteSpace(title)) return Error("title cannot be empty.");
+        }
+
+        BotWorkItemStatus? status = null;
+        if (hasStatus)
+        {
+            var statusText = Str(args, "status");
+            if (string.IsNullOrWhiteSpace(statusText)) return Error("status cannot be empty.");
+            status = ParseWorkItemStatus(statusText);
+        }
+
+        var question = hasQuestion ? Str(args, "question") : null;
+        var options = hasOptions ? ParseStringArray(args, "options") : null;
+        var meta = hasMeta ? Str(args, "meta") : null;
+
+        var updated = _bots.UpdateWorkItem(
+            botId,
+            existing.Id,
+            title: title,
+            status: status,
+            question: question,
+            updateQuestion: hasQuestion,
+            options: options,
+            updateOptions: hasOptions,
+            meta: meta,
+            updateMeta: hasMeta);
+        if (updated is null) return Error($"Could not update work item {existing.Id}.");
+
+        return Text($"Updated work item #{updated.Number} (id={updated.Id}, status={FormatWorkItemStatus(updated.Status)}): {updated.Title}");
+    }
+
+    private JsonObject SetWorkItemStatus(string botId, JsonObject? args)
+    {
+        var existing = ResolveBotWorkItem(botId, args, out var error);
+        if (existing is null) return Error(error!);
+
+        var statusText = Str(args, "status");
+        if (string.IsNullOrWhiteSpace(statusText)) return Error("status is required.");
+        var status = ParseWorkItemStatus(statusText);
+        var hasMeta = HasArg(args, "meta");
+        var meta = hasMeta ? Str(args, "meta") : null;
+
+        var updated = _bots.SetWorkItemStatus(botId, existing.Id, status, meta, updateMeta: hasMeta);
+        if (updated is null) return Error($"Could not update status for work item {existing.Id}.");
+
+        return Text($"Set work item #{updated.Number} (id={updated.Id}) status to {FormatWorkItemStatus(updated.Status)}.");
+    }
+
+    private JsonObject DeleteWorkItem(string botId, JsonObject? args)
+    {
+        var existing = ResolveBotWorkItem(botId, args, out var error);
+        if (existing is null) return Error(error!);
+
+        if (!_bots.DeleteWorkItem(botId, existing.Id))
+        {
+            return Error($"No work item with id {existing.Id}.");
+        }
+        return Text($"Deleted work item #{existing.Number} (id={existing.Id}).");
+    }
+
+    private BotWorkItem? ResolveBotWorkItem(string botId, JsonObject? args, out string? error)
+    {
+        error = null;
+        var id = Str(args, "id")?.Trim();
+        var number = Int(args, "number");
+        if (string.IsNullOrWhiteSpace(id) && number is null)
+        {
+            error = "Either id or number is required.";
+            return null;
+        }
+
+        var items = _bots.Bots.FirstOrDefault(b => b.Id == botId)?.Items;
+        if (items is null || items.Count == 0)
+        {
+            error = string.IsNullOrWhiteSpace(id)
+                ? $"No work item #{number}."
+                : $"No work item with id {id}.";
+            return null;
+        }
+
+        BotWorkItem? match = null;
+        if (!string.IsNullOrWhiteSpace(id))
+        {
+            match = items.FirstOrDefault(i => string.Equals(i.Id, id, StringComparison.Ordinal));
+            if (match is null)
+            {
+                error = $"No work item with id {id}.";
+                return null;
+            }
+        }
+        else if (number is { } n)
+        {
+            match = items.FirstOrDefault(i => i.Number == n);
+            if (match is null)
+            {
+                error = $"No work item #{n}.";
+                return null;
+            }
+        }
+        return match;
+    }
+
+    private static BotWorkItemStatus ParseWorkItemStatus(string value) => value.Trim().ToLowerInvariant() switch
+    {
+        "planned" => BotWorkItemStatus.Planned,
+        "working" or "in_progress" or "inprogress" => BotWorkItemStatus.Working,
+        "needsyou" or "needs_you" or "needs-you" => BotWorkItemStatus.NeedsYou,
+        "done" or "completed" => BotWorkItemStatus.Done,
+        "canceled" or "cancelled" => BotWorkItemStatus.Canceled,
+        _ => throw new ArgumentException($"Unknown work item status '{value}'. Valid values: planned, working, needsYou, done, canceled."),
+    };
+
+    private static string FormatWorkItemStatus(BotWorkItemStatus status) => status switch
+    {
+        BotWorkItemStatus.Working => "working",
+        BotWorkItemStatus.NeedsYou => "needsYou",
+        BotWorkItemStatus.Done => "done",
+        BotWorkItemStatus.Canceled => "canceled",
+        _ => "planned",
+    };
+
+    private static bool HasArg(JsonObject? args, string name) => args is not null && args.ContainsKey(name);
+
+    private static int? Int(JsonObject? args, string name)
+    {
+        if (args?[name] is not JsonValue v) return null;
+        if (v.TryGetValue<int>(out var i)) return i;
+        if (v.TryGetValue<long>(out var l) && l is >= int.MinValue and <= int.MaxValue) return (int)l;
+        if (v.TryGetValue<string>(out var s) && int.TryParse(s.Trim().TrimStart('#'), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)) return parsed;
+        throw new ArgumentException($"{name} must be an integer.");
+    }
+
+    private static bool Bool(JsonObject? args, string name, bool defaultValue)
+    {
+        if (args?[name] is null) return defaultValue;
+        if (args[name] is JsonValue v)
+        {
+            if (v.TryGetValue<bool>(out var b)) return b;
+            if (v.TryGetValue<string>(out var s) && bool.TryParse(s, out var parsed)) return parsed;
+        }
+        throw new ArgumentException($"{name} must be a boolean.");
+    }
+
+    private static IReadOnlyList<string>? ParseStringArray(JsonObject? args, string name)
+    {
+        if (args is null || !args.ContainsKey(name) || args[name] is null) return null;
+        if (args[name] is not JsonArray arr)
+        {
+            throw new ArgumentException($"{name} must be an array of strings.");
+        }
+        var result = new List<string>(arr.Count);
+        foreach (var node in arr)
+        {
+            if (node is null) continue;
+            if (node is JsonValue v && v.TryGetValue<string>(out var s))
+            {
+                if (!string.IsNullOrWhiteSpace(s)) result.Add(s.Trim());
+            }
+            else
+            {
+                throw new ArgumentException($"{name} entries must be strings.");
+            }
+        }
+        return result;
     }
 
     private DateTimeOffset? ParseLocalTime(string text)
@@ -472,6 +734,112 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
                     ["id"] = new JsonObject { ["type"] = "string", ["description"] = "Schedule id from schedule_create or schedule_list." },
                 },
                 ["required"] = new JsonArray("id"),
+            }),
+        Tool(
+            "work_item_create",
+            "Create a work item (to-do, active task, or decision request) on this bot's Home panel. Saved with the bot and shown immediately in the right panel.",
+            new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["title"] = new JsonObject { ["type"] = "string", ["description"] = "Concise title of the work item." },
+                    ["status"] = new JsonObject
+                    {
+                        ["type"] = "string",
+                        ["enum"] = new JsonArray("planned", "working", "needsYou", "done", "canceled"),
+                        ["description"] = "Initial status (default: planned). Use needsYou when the owner needs to decide or act.",
+                    },
+                    ["question"] = new JsonObject { ["type"] = "string", ["description"] = "Optional details, description, or question for the owner." },
+                    ["options"] = new JsonObject
+                    {
+                        ["type"] = "array",
+                        ["items"] = new JsonObject { ["type"] = "string" },
+                        ["description"] = "Optional quick-action choice buttons shown when status is needsYou (e.g. [\"Merge\", \"Hold\"]).",
+                    },
+                    ["meta"] = new JsonObject { ["type"] = "string", ["description"] = "Optional short note or resolution metadata." },
+                },
+                ["required"] = new JsonArray("title"),
+            }),
+        Tool(
+            "work_item_list",
+            "List this bot's work items with their ids, numbers, statuses, titles, details, and options.",
+            new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["status"] = new JsonObject
+                    {
+                        ["type"] = "string",
+                        ["enum"] = new JsonArray("planned", "working", "needsYou", "done", "canceled"),
+                        ["description"] = "Optional status filter.",
+                    },
+                    ["include_closed"] = new JsonObject
+                    {
+                        ["type"] = "boolean",
+                        ["description"] = "Include done and canceled items when status is omitted (default: true).",
+                    },
+                },
+            }),
+        Tool(
+            "work_item_update",
+            "Update an existing work item of this bot (title, status, details/question, options, or note/meta). Identify the item by id or number.",
+            new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["id"] = new JsonObject { ["type"] = "string", ["description"] = "Work item id from work_item_create or work_item_list." },
+                    ["number"] = new JsonObject { ["type"] = "integer", ["description"] = "Work item # number (alternative to id)." },
+                    ["title"] = new JsonObject { ["type"] = "string", ["description"] = "New title." },
+                    ["status"] = new JsonObject
+                    {
+                        ["type"] = "string",
+                        ["enum"] = new JsonArray("planned", "working", "needsYou", "done", "canceled"),
+                        ["description"] = "New status.",
+                    },
+                    ["question"] = new JsonObject { ["type"] = "string", ["description"] = "New details or question (pass empty string to clear)." },
+                    ["options"] = new JsonObject
+                    {
+                        ["type"] = "array",
+                        ["items"] = new JsonObject { ["type"] = "string" },
+                        ["description"] = "Replace quick-action choice buttons (pass [] to clear).",
+                    },
+                    ["meta"] = new JsonObject { ["type"] = "string", ["description"] = "New note or resolution metadata (pass empty string to clear)." },
+                },
+            }),
+        Tool(
+            "work_item_set_status",
+            "Change the status of one of this bot's work items (planned, working, needsYou, done, canceled). Identify the item by id or number.",
+            new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["id"] = new JsonObject { ["type"] = "string", ["description"] = "Work item id." },
+                    ["number"] = new JsonObject { ["type"] = "integer", ["description"] = "Work item # number (alternative to id)." },
+                    ["status"] = new JsonObject
+                    {
+                        ["type"] = "string",
+                        ["enum"] = new JsonArray("planned", "working", "needsYou", "done", "canceled"),
+                        ["description"] = "Target status.",
+                    },
+                    ["meta"] = new JsonObject { ["type"] = "string", ["description"] = "Optional resolution note (pass empty string to clear)." },
+                },
+                ["required"] = new JsonArray("status"),
+            }),
+        Tool(
+            "work_item_delete",
+            "Permanently delete one of this bot's work items by id or number.",
+            new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["id"] = new JsonObject { ["type"] = "string", ["description"] = "Work item id." },
+                    ["number"] = new JsonObject { ["type"] = "integer", ["description"] = "Work item # number (alternative to id)." },
+                },
             }));
 
     private static JsonObject Tool(string name, string description, JsonObject inputSchema) => new()

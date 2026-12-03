@@ -1873,6 +1873,62 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         }
     }
 
+    public Task<BotWorkItemMessage> CreateBotItemAsync(CreateBotItemMessage request) => OnUi(() =>
+    {
+        var bots = RequireBots();
+        FindBot(bots, request.BotId);
+        if (string.IsNullOrWhiteSpace(request.Title))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "Work item title is required.");
+        }
+        var status = ParseWorkItemStatusOrThrow(request.Status, defaultStatus: BotWorkItemStatus.Planned);
+        var created = bots.AddWorkItem(request.BotId, request.Title, status, request.Question, request.Options, request.ChatId, request.Meta)
+            ?? throw new RemoteException(RemoteProtocol.InvalidParams, "The work item could not be created.");
+        return ToBotWorkItemMessage(created);
+    });
+
+    public Task<BotWorkItemMessage> UpdateBotItemAsync(UpdateBotItemMessage request) => OnUi(() =>
+    {
+        var bots = RequireBots();
+        var bot = FindBot(bots, request.BotId);
+        if (bot.Items.All(i => i.Id != request.ItemId))
+        {
+            throw new RemoteException(RemoteMethods.NotFound, "The work item does not exist on the host.");
+        }
+        if (request.Title is not null && string.IsNullOrWhiteSpace(request.Title))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "Work item title cannot be empty.");
+        }
+        BotWorkItemStatus? status = string.IsNullOrWhiteSpace(request.Status)
+            ? null
+            : ParseWorkItemStatusOrThrow(request.Status);
+        var updated = bots.UpdateWorkItem(
+            request.BotId,
+            request.ItemId,
+            title: request.Title,
+            status: status,
+            question: request.Question,
+            updateQuestion: request.UpdateQuestion,
+            options: request.Options,
+            updateOptions: request.UpdateOptions,
+            meta: request.Meta,
+            updateMeta: request.UpdateMeta)
+            ?? throw new RemoteException(RemoteMethods.NotFound, "The work item does not exist on the host.");
+        return ToBotWorkItemMessage(updated);
+    });
+
+    public Task DeleteBotItemAsync(DeleteBotItemMessage request) => OnUi(() =>
+    {
+        var bots = RequireBots();
+        var bot = FindBot(bots, request.BotId);
+        if (bot.Items.All(i => i.Id != request.ItemId))
+        {
+            throw new RemoteException(RemoteMethods.NotFound, "The work item does not exist on the host.");
+        }
+        bots.DeleteWorkItem(request.BotId, request.ItemId);
+        return true;
+    });
+
     public Task ResolveBotItemAsync(ResolveBotItemMessage request) => OnUi(() =>
     {
         var bots = RequireBots();
@@ -1880,6 +1936,42 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         bots.ResolveWorkItem(request.BotId, request.ItemId, request.ChosenOption);
         return true;
     });
+
+    private static BotWorkItemStatus ParseWorkItemStatusOrThrow(string? value, BotWorkItemStatus? defaultStatus = null)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return defaultStatus ?? throw new RemoteException(RemoteProtocol.InvalidParams, "Work item status is required.");
+        }
+        return value.Trim().ToLowerInvariant() switch
+        {
+            "planned" => BotWorkItemStatus.Planned,
+            "working" => BotWorkItemStatus.Working,
+            "needsyou" or "needs_you" or "needs-you" => BotWorkItemStatus.NeedsYou,
+            "done" => BotWorkItemStatus.Done,
+            "canceled" or "cancelled" => BotWorkItemStatus.Canceled,
+            _ => throw new RemoteException(RemoteProtocol.InvalidParams, $"Unknown work item status '{value}'."),
+        };
+    }
+
+    private static BotWorkItemMessage ToBotWorkItemMessage(BotWorkItem item) => new()
+    {
+        Id = item.Id,
+        Number = item.Number,
+        Title = item.Title,
+        Status = item.Status switch
+        {
+            BotWorkItemStatus.Working => "working",
+            BotWorkItemStatus.NeedsYou => "needsYou",
+            BotWorkItemStatus.Done => "done",
+            BotWorkItemStatus.Canceled => "canceled",
+            _ => "planned",
+        },
+        Question = item.Question,
+        Options = [.. item.Options],
+        ChatId = item.ChatId,
+        Meta = item.Meta,
+    };
 
     public Task ToggleBotConnectorAsync(ToggleBotConnectorMessage request) => OnUi(() =>
     {
@@ -2256,23 +2348,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
                 HasSecret = c.HasSecret,
                 Enabled = c.Enabled,
             })],
-            Items = [.. bot.Items.Where(i => i.Status != BotWorkItemStatus.Canceled).Select(i => new BotWorkItemMessage
-            {
-                Id = i.Id,
-                Number = i.Number,
-                Title = i.Title,
-                Status = i.Status switch
-                {
-                    BotWorkItemStatus.Working => "working",
-                    BotWorkItemStatus.NeedsYou => "needsYou",
-                    BotWorkItemStatus.Done => "done",
-                    _ => "planned",
-                },
-                Question = i.Question,
-                Options = [.. i.Options],
-                ChatId = i.ChatId,
-                Meta = i.Meta,
-            })],
+            Items = [.. bot.Items.Select(ToBotWorkItemMessage)],
         };
     }
 

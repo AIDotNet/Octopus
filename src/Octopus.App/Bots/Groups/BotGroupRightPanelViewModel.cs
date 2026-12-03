@@ -140,42 +140,106 @@ public sealed partial class BotGroupTraceStepViewModel : ObservableObject
 }
 
 /// <summary>One aggregated <see cref="BotWorkItem"/> card tagged with its owning member bot.</summary>
-public sealed class BotGroupWorkItemCardViewModel
+public sealed partial class BotGroupWorkItemCardViewModel
 {
+    private readonly Func<string, string, Task>? _edit;
+    private readonly Action<string, string, BotWorkItemStatus>? _setStatus;
+    private readonly Func<string, string, Task>? _delete;
+
     public BotGroupWorkItemCardViewModel(
         BotDefinition bot,
         BotWorkItem item,
-        Action<string, string, string?> resolve)
+        Action<string, string, string?> resolve,
+        bool canManage = false,
+        Func<string, string, Task>? edit = null,
+        Action<string, string, BotWorkItemStatus>? setStatus = null,
+        Func<string, string, Task>? delete = null)
     {
         BotId = bot.Id;
         BotName = bot.Name;
         BotBrush = BotGroupUiHelpers.ParseBrush(bot.Color);
         ItemId = item.Id;
+        Number = item.Number;
         NumberText = $"#{item.Number}";
         Title = item.Title;
+        Status = item.Status;
+        IsPlanned = item.Status == BotWorkItemStatus.Planned;
+        IsWorking = item.Status == BotWorkItemStatus.Working;
         IsNeedsYou = item.Status == BotWorkItemStatus.NeedsYou;
+        IsDone = item.Status == BotWorkItemStatus.Done;
+        IsCanceled = item.Status == BotWorkItemStatus.Canceled;
+        IsClosed = IsDone || IsCanceled;
         Question = item.Question;
         HasQuestion = !string.IsNullOrWhiteSpace(item.Question);
-        StatusLabel = item.Status switch
-        {
-            BotWorkItemStatus.NeedsYou => AppLangResources.Get(AppLangResourceKind.BotStatusWorking),
-            BotWorkItemStatus.Working => AppLangResources.Get(AppLangResourceKind.BotStatusWorking),
-            _ => item.Status.ToString(),
-        };
+        Meta = item.Meta;
+        HasMeta = !string.IsNullOrWhiteSpace(item.Meta);
+        StatusLabel = BotWorkItemStatusFormatter.Label(item.Status);
         Options = [.. item.Options.Select(o => new BotWorkItemOptionViewModel(o, opt => resolve(bot.Id, item.Id, opt)))];
+        ShowOptions = IsNeedsYou && Options.Count > 0;
+        CanManage = canManage;
+        _edit = edit;
+        _setStatus = setStatus;
+        _delete = delete;
     }
 
     public string BotId { get; }
     public string BotName { get; }
     public IBrush BotBrush { get; }
     public string ItemId { get; }
+    public int Number { get; }
     public string NumberText { get; }
     public string Title { get; }
+    public BotWorkItemStatus Status { get; }
+    public bool IsPlanned { get; }
+    public bool IsWorking { get; }
     public bool IsNeedsYou { get; }
+    public bool IsDone { get; }
+    public bool IsCanceled { get; }
+    public bool IsClosed { get; }
     public string? Question { get; }
     public bool HasQuestion { get; }
+    public string? Meta { get; }
+    public bool HasMeta { get; }
     public string StatusLabel { get; }
     public IReadOnlyList<BotWorkItemOptionViewModel> Options { get; }
+    public bool ShowOptions { get; }
+    public bool CanManage { get; }
+
+    [RelayCommand]
+    private Task EditAsync() => CanManage && _edit is not null ? _edit(BotId, ItemId) : Task.CompletedTask;
+
+    [RelayCommand]
+    private Task DeleteAsync() => CanManage && _delete is not null ? _delete(BotId, ItemId) : Task.CompletedTask;
+
+    [RelayCommand]
+    private void MarkPlanned()
+    {
+        if (CanManage) _setStatus?.Invoke(BotId, ItemId, BotWorkItemStatus.Planned);
+    }
+
+    [RelayCommand]
+    private void MarkWorking()
+    {
+        if (CanManage) _setStatus?.Invoke(BotId, ItemId, BotWorkItemStatus.Working);
+    }
+
+    [RelayCommand]
+    private void MarkNeedsYou()
+    {
+        if (CanManage) _setStatus?.Invoke(BotId, ItemId, BotWorkItemStatus.NeedsYou);
+    }
+
+    [RelayCommand]
+    private void MarkDone()
+    {
+        if (CanManage) _setStatus?.Invoke(BotId, ItemId, BotWorkItemStatus.Done);
+    }
+
+    [RelayCommand]
+    private void MarkCanceled()
+    {
+        if (CanManage) _setStatus?.Invoke(BotId, ItemId, BotWorkItemStatus.Canceled);
+    }
 }
 
 /// <summary>
@@ -853,10 +917,16 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
             .ToList();
 
         var aggregated = memberBots
-            .SelectMany(b => b.Items
-                .Where(i => i.Status != BotWorkItemStatus.Canceled)
-                .Select(i => (Bot: b, Item: i)))
-            .OrderBy(pair => pair.Item.Status == BotWorkItemStatus.NeedsYou ? 0 : 1)
+            .SelectMany(b => b.Items.Select(i => (Bot: b, Item: i)))
+            .OrderBy(pair => pair.Item.Status switch
+            {
+                BotWorkItemStatus.NeedsYou => 0,
+                BotWorkItemStatus.Working => 1,
+                BotWorkItemStatus.Planned => 2,
+                BotWorkItemStatus.Done => 3,
+                BotWorkItemStatus.Canceled => 4,
+                _ => 5,
+            })
             .ThenByDescending(pair => pair.Item.Number)
             .ToList();
 
@@ -870,10 +940,40 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
             WorkItems.Add(new BotGroupWorkItemCardViewModel(
                 bot,
                 item,
-                (botId, itemId, chosen) => _bots.ResolveWorkItem(botId, itemId, chosen)));
+                (botId, itemId, chosen) => _bots.ResolveWorkItem(botId, itemId, chosen),
+                canManage: _bots.CanManageWorkItems(bot.Id),
+                edit: EditMemberWorkItemAsync,
+                setStatus: (botId, itemId, status) => _bots.SetWorkItemStatus(botId, itemId, status),
+                delete: DeleteMemberWorkItemAsync));
         }
         HasWorkItems = WorkItems.Count > 0;
         NeedsCount = needs;
+    }
+
+    private async Task EditMemberWorkItemAsync(string botId, string itemId)
+    {
+        if (!_bots.CanManageWorkItems(botId)) return;
+        var existing = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal))
+            ?.Items.FirstOrDefault(i => string.Equals(i.Id, itemId, StringComparison.Ordinal));
+        if (existing is null) return;
+        var draft = await _dialogs.AskWorkItemAsync(existing);
+        if (draft is null || _disposed) return;
+        _bots.UpdateWorkItem(botId, itemId, draft);
+    }
+
+    private async Task DeleteMemberWorkItemAsync(string botId, string itemId)
+    {
+        if (!_bots.CanManageWorkItems(botId)) return;
+        var existing = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal))
+            ?.Items.FirstOrDefault(i => string.Equals(i.Id, itemId, StringComparison.Ordinal));
+        if (existing is null) return;
+        var ok = await _dialogs.ConfirmAsync(
+            AppLangResources.Format(AppLangResourceKind.BotWorkItemDeleteConfirmTitle, existing.Number),
+            AppLangResources.Format(AppLangResourceKind.BotWorkItemDeleteConfirmBody, existing.Title),
+            AppLangResources.Get(AppLangResourceKind.BotWorkItemDelete),
+            isDanger: true);
+        if (!ok || _disposed) return;
+        _bots.DeleteWorkItem(botId, itemId);
     }
 
     private void RebuildImpactedFiles(string groupId, string? threadId)

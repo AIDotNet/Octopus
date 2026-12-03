@@ -100,7 +100,20 @@ public interface IBotService
     /// </summary>
     ProjectItem? EnsureChatOpenInBackground(string botId, string chatId);
 
-    BotWorkItem? AddWorkItem(string botId, string title, BotWorkItemStatus status = BotWorkItemStatus.Planned, string? question = null, IReadOnlyList<string>? options = null, string? chatId = null);
+    BotWorkItem? AddWorkItem(string botId, string title, BotWorkItemStatus status = BotWorkItemStatus.Planned, string? question = null, IReadOnlyList<string>? options = null, string? chatId = null, string? meta = null);
+    BotWorkItem? UpdateWorkItem(
+        string botId,
+        string itemId,
+        string? title = null,
+        BotWorkItemStatus? status = null,
+        string? question = null,
+        bool updateQuestion = false,
+        IReadOnlyList<string>? options = null,
+        bool updateOptions = false,
+        string? meta = null,
+        bool updateMeta = false);
+    BotWorkItem? SetWorkItemStatus(string botId, string itemId, BotWorkItemStatus status, string? meta = null, bool updateMeta = false);
+    bool DeleteWorkItem(string botId, string itemId);
     void ResolveWorkItem(string botId, string itemId, string? chosenOption = null);
 
     /// <summary>Opens a file from a bot's home directory as a tab inside that bot's center dock.</summary>

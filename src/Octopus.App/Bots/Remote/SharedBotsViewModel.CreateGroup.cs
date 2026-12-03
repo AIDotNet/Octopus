@@ -7,12 +7,72 @@ namespace Octopus.App.Bots.Remote;
 
 public sealed partial class SharedBotsViewModel
 {
+    internal bool CanManageHostWorkItems(string hostId) =>
+        _runtime.ClientOf(hostId)?.SupportsBotWorkItems == true;
+
     internal async Task ResolveGroupMemberItemAsync(string hostId, string botId, string itemId, string? option)
     {
         try
         {
             var client = _runtime.ClientOf(hostId) ?? throw new IOException("成员所在主机未连接。");
             await client.ResolveBotItemAsync(botId, itemId, option, _refreshLifetime.Token);
+            await RefreshHostAsync(hostId);
+        }
+        catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
+        {
+            if (!_disposed) await ShowRemoteCreationErrorAsync(e.Message);
+        }
+    }
+
+    internal async Task UpdateGroupMemberItemAsync(string hostId, string botId, string itemId, BotWorkItemDraft draft)
+    {
+        try
+        {
+            var client = _runtime.ClientOf(hostId) ?? throw new IOException("成员所在主机未连接。");
+            await client.UpdateBotItemAsync(new UpdateBotItemMessage
+            {
+                BotId = botId,
+                ItemId = itemId,
+                Title = draft.Title,
+                Status = BotWorkItemStatusFormatter.WireValue(draft.Status),
+                Question = draft.Question,
+                UpdateQuestion = true,
+                Options = [.. draft.Options],
+                UpdateOptions = true,
+            }, _refreshLifetime.Token);
+            await RefreshHostAsync(hostId);
+        }
+        catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
+        {
+            if (!_disposed) await ShowRemoteCreationErrorAsync(e.Message);
+        }
+    }
+
+    internal async Task SetGroupMemberItemStatusAsync(string hostId, string botId, string itemId, BotWorkItemStatus status)
+    {
+        try
+        {
+            var client = _runtime.ClientOf(hostId) ?? throw new IOException("成员所在主机未连接。");
+            await client.UpdateBotItemAsync(new UpdateBotItemMessage
+            {
+                BotId = botId,
+                ItemId = itemId,
+                Status = BotWorkItemStatusFormatter.WireValue(status),
+            }, _refreshLifetime.Token);
+            await RefreshHostAsync(hostId);
+        }
+        catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
+        {
+            if (!_disposed) await ShowRemoteCreationErrorAsync(e.Message);
+        }
+    }
+
+    internal async Task DeleteGroupMemberItemAsync(string hostId, string botId, string itemId)
+    {
+        try
+        {
+            var client = _runtime.ClientOf(hostId) ?? throw new IOException("成员所在主机未连接。");
+            await client.DeleteBotItemAsync(botId, itemId, _refreshLifetime.Token);
             await RefreshHostAsync(hostId);
         }
         catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)

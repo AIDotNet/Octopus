@@ -1125,6 +1125,63 @@ public sealed class DialogService(
             var result = await dialog.ShowAsync(windows.Window);
             return result is true ? model.BuildResult() : null;
         });
+
+    public Task<Octopus.App.Bots.BotWorkItemDraft?> AskWorkItemAsync(Octopus.Core.Bots.BotWorkItem? existing = null) =>
+        OnUiAsync(async () =>
+        {
+            if (windows.Window is null)
+            {
+                return null;
+            }
+
+            var model = new Octopus.App.Bots.BotWorkItemDialogViewModel(existing);
+            var view = new Octopus.App.Bots.BotWorkItemDialogView(model);
+
+            var cancelButton = new TKCode.Arc.Button
+            {
+                Content = AppLangResources.Get(AppLangResourceKind.Cancel),
+                Variant = ButtonVariant.Secondary,
+                Size = ControlSize.Small,
+            };
+            var confirmButton = new TKCode.Arc.Button
+            {
+                Content = AppLangResources.Get(existing is null ? AppLangResourceKind.BotWorkItemDialogCreate : AppLangResourceKind.Save),
+                Variant = ButtonVariant.Primary,
+                Size = ControlSize.Small,
+                IsEnabled = model.CanConfirm,
+            };
+            var actions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Spacing = 8,
+            };
+            actions.Children.Add(cancelButton);
+            actions.Children.Add(confirmButton);
+
+            var dialog = new Dialog
+            {
+                Size = ControlSize.Medium,
+                Title = AppLangResources.Get(existing is null ? AppLangResourceKind.BotWorkItemDialogCreateTitle : AppLangResourceKind.BotWorkItemDialogEditTitle),
+                Description = AppLangResources.Get(existing is null ? AppLangResourceKind.BotWorkItemDialogCreateDescription : AppLangResourceKind.BotWorkItemDialogEditDescription),
+                Content = view,
+                Actions = actions,
+            };
+            dialog.Resources[DialogSurfaceTokens.Key(DialogSurfaceTokenKind.PanelWidthMD)] = 480.0;
+
+            model.ValidationChanged += (_, _) => Dispatcher.UIThread.Post(() => confirmButton.IsEnabled = model.CanConfirm);
+            cancelButton.Click += (_, _) => dialog.Close(false);
+            confirmButton.Click += (_, _) =>
+            {
+                if (model.CanConfirm)
+                {
+                    dialog.Close(true);
+                }
+            };
+
+            var result = await dialog.ShowAsync(windows.Window);
+            return result is true ? model.BuildResult() : null;
+        });
     public Task<Octopus.App.Bots.Groups.BotGroupDialogResult?> AskNewBotGroupAsync(IReadOnlyList<Octopus.Core.Bots.BotDefinition> bots,
         Octopus.App.Bots.Groups.BotGroupSelectionOptions options) => ShowBotGroupDialogAsync(null, bots, options);
 

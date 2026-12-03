@@ -203,7 +203,6 @@ internal sealed class AgentAttentionNotifier(
 
         if (e.Kind == BotChangeKind.Items && e.Bot is { } itemBot)
         {
-            var activeNeedsYou = new HashSet<string>(StringComparer.Ordinal);
             foreach (var workItem in itemBot.Items)
             {
                 if (workItem.Status != BotWorkItemStatus.NeedsYou)
@@ -211,7 +210,6 @@ internal sealed class AgentAttentionNotifier(
                     Toast.Dismiss(window, WorkItemToastId(workItem.Id));
                     continue;
                 }
-                activeNeedsYou.Add(workItem.Id);
                 if (!_notifiedNeedsYouItems.Add(workItem.Id)) continue;
                 if (!itemBot.NotifyNeedsPermission) continue;
                 // Avoid duplicate toast if the linked chat is already in Waiting state.
@@ -223,7 +221,16 @@ internal sealed class AgentAttentionNotifier(
                 var msg = AppLangResources.Format(AppLangResourceKind.BotNotifyWaitingToast, itemBot.Name, workItem.Title);
                 ShowBotToast(window, WorkItemToastId(workItem.Id), msg, ToastKind.Warning, itemBot, targetChat, BotNotificationKind.NeedsPermission, workItem.Id);
             }
-            _notifiedNeedsYouItems.RemoveWhere(id => itemBot.Items.Any(i => i.Id == id) && !activeNeedsYou.Contains(id));
+            var stillNeedsYou = bots.Bots
+                .SelectMany(b => b.Items)
+                .Where(i => i.Status == BotWorkItemStatus.NeedsYou)
+                .Select(i => i.Id)
+                .ToHashSet(StringComparer.Ordinal);
+            foreach (var staleId in _notifiedNeedsYouItems.Where(id => !stillNeedsYou.Contains(id)).ToList())
+            {
+                Toast.Dismiss(window, WorkItemToastId(staleId));
+                _notifiedNeedsYouItems.Remove(staleId);
+            }
             return;
         }
 

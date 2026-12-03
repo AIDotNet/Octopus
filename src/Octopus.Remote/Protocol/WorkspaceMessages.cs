@@ -110,6 +110,9 @@ public static class RemoteMethods
     public const string BotChatClose = "bot/chat/close";
     public const string BotChatRename = "bot/chat/rename";
     public const string BotChatDelete = "bot/chat/delete";
+    public const string BotItemCreate = "bot/item/create";
+    public const string BotItemUpdate = "bot/item/update";
+    public const string BotItemDelete = "bot/item/delete";
     public const string BotItemResolve = "bot/item/resolve";
     public const string BotConnectorToggle = "bot/connector/toggle";
     public const string BotConnectorConfigure = "bot/connector/configure";
@@ -239,6 +242,8 @@ public static class RemoteMethods
     public const string CapabilityAgentModelDiscovery = "agent.model-discovery";
     public const string CapabilityBotAvatars = "bot.avatars";
     public const string CapabilityConditionalBotFileWrite = "bot.file.write-conditional";
+    /// <summary>The host supports creating, editing, status-changing, and deleting Bot work items (<c>bot/item/*</c>).</summary>
+    public const string CapabilityBotWorkItems = "bot.items";
     /// <summary>The host exposes multi-bot Group Rooms (<c>botGroup/*</c>).</summary>
     public const string CapabilityCrossHostBotGroups = "bot.groups.crossHost";
     public const string CapabilityBotGroups = "bot.groups";

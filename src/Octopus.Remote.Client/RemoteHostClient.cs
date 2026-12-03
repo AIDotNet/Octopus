@@ -461,6 +461,29 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public Task DeleteBotChatAsync(string botId, string chatId, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.BotChatDelete, new BotChatRefMessage { BotId = botId, ChatId = chatId }, RemoteJsonContext.Default.BotChatRefMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
 
+    public bool SupportsBotWorkItems => HostHello.Capabilities.Contains(RemoteMethods.CapabilityBotWorkItems);
+
+    public Task<BotWorkItemMessage> CreateBotItemAsync(CreateBotItemMessage request, CancellationToken cancellationToken = default)
+    {
+        if (!SupportsBotWorkItems)
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Update the host to manage shared Bot work items.");
+        return CallAsync(RemoteMethods.BotItemCreate, request, RemoteJsonContext.Default.CreateBotItemMessage, RemoteJsonContext.Default.BotWorkItemMessage, cancellationToken);
+    }
+
+    public Task<BotWorkItemMessage> UpdateBotItemAsync(UpdateBotItemMessage request, CancellationToken cancellationToken = default)
+    {
+        if (!SupportsBotWorkItems)
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Update the host to manage shared Bot work items.");
+        return CallAsync(RemoteMethods.BotItemUpdate, request, RemoteJsonContext.Default.UpdateBotItemMessage, RemoteJsonContext.Default.BotWorkItemMessage, cancellationToken);
+    }
+
+    public Task DeleteBotItemAsync(string botId, string itemId, CancellationToken cancellationToken = default)
+    {
+        if (!SupportsBotWorkItems)
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Update the host to manage shared Bot work items.");
+        return CallAsync(RemoteMethods.BotItemDelete, new DeleteBotItemMessage { BotId = botId, ItemId = itemId }, RemoteJsonContext.Default.DeleteBotItemMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
+    }
+
     public Task ResolveBotItemAsync(string botId, string itemId, string? chosenOption, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.BotItemResolve, new ResolveBotItemMessage { BotId = botId, ItemId = itemId, ChosenOption = chosenOption }, RemoteJsonContext.Default.ResolveBotItemMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
 

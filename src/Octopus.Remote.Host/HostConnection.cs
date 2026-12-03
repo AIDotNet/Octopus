@@ -421,6 +421,15 @@ internal sealed class HostConnection : IAsyncDisposable
             await _workspace.DeleteBotChatAsync(request.BotId, request.ChatId).ConfigureAwait(false);
             return new Nothing();
         });
+        _connection.Handle(RemoteMethods.BotItemCreate, json.CreateBotItemMessage, json.BotWorkItemMessage,
+            (request, _) => _workspace.CreateBotItemAsync(request));
+        _connection.Handle(RemoteMethods.BotItemUpdate, json.UpdateBotItemMessage, json.BotWorkItemMessage,
+            (request, _) => _workspace.UpdateBotItemAsync(request));
+        _connection.Handle(RemoteMethods.BotItemDelete, json.DeleteBotItemMessage, json.Nothing, async (request, _) =>
+        {
+            await _workspace.DeleteBotItemAsync(request).ConfigureAwait(false);
+            return new Nothing();
+        });
         _connection.Handle(RemoteMethods.BotItemResolve, json.ResolveBotItemMessage, json.Nothing, async (request, _) =>
         {
             await _workspace.ResolveBotItemAsync(request).ConfigureAwait(false);

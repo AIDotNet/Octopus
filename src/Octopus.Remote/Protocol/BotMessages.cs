@@ -164,6 +164,38 @@ public sealed class ResolveBotItemMessage
     public string? ChosenOption { get; set; }
 }
 
+public sealed class CreateBotItemMessage
+{
+    public string BotId { get; set; } = "";
+    public string Title { get; set; } = "";
+    /// <summary><c>planned</c>, <c>working</c>, <c>needsYou</c>, <c>done</c>, or <c>canceled</c>.</summary>
+    public string Status { get; set; } = "planned";
+    public string? Question { get; set; }
+    public List<string> Options { get; set; } = [];
+    public string? ChatId { get; set; }
+    public string? Meta { get; set; }
+}
+
+public sealed class UpdateBotItemMessage
+{
+    public string BotId { get; set; } = "";
+    public string ItemId { get; set; } = "";
+    public string? Title { get; set; }
+    public string? Status { get; set; }
+    public string? Question { get; set; }
+    public bool UpdateQuestion { get; set; }
+    public List<string>? Options { get; set; }
+    public bool UpdateOptions { get; set; }
+    public string? Meta { get; set; }
+    public bool UpdateMeta { get; set; }
+}
+
+public sealed class DeleteBotItemMessage
+{
+    public string BotId { get; set; } = "";
+    public string ItemId { get; set; } = "";
+}
+
 /// <summary>
 /// Adds a catalog connector to a Bot, or re-configures it when the Bot already has it (the new token replaces the old
 /// one). Only connectors that need no browser sign-in can be set up this way. The token is sent once, kept by the host
