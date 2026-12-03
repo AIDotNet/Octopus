@@ -726,8 +726,8 @@
                     </StackPanel>
                 </StackPanel>
 
-                <!-- Inter-agent collaboration relay strip (distinct from user-authored bubbles) -->
-                <Border IsVisible="{Binding IsCollabMessage}"
+                <!-- Inter-agent delegated task / message strip (distinct from user-authored bubbles) -->
+                <Border IsVisible="{Binding IsCollabTaskMessage}"
                         HorizontalAlignment="Stretch"
                         Margin="0,2,0,2"
                         BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
@@ -769,6 +769,57 @@
                         </arc:ExpandableContent>
                     </StackPanel>
                 </Border>
+
+                <!-- Internal collaboration bus wakeup divider (compact 1-line strip, collapsed by default; Option A) -->
+                <StackPanel IsVisible="{Binding IsCollabSignal}"
+                            HorizontalAlignment="Stretch"
+                            Margin="0,2,0,2"
+                            Spacing="4">
+                    <Button Classes="ghost"
+                            HorizontalAlignment="Left"
+                            Padding="4,2"
+                            MinHeight="22"
+                            Command="{Binding ToggleCollabSignalExpandedCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <lucide:LucideIcon Kind="CornerDownRight"
+                                               Size="11"
+                                               Opacity="0.65"
+                                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                               VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding CollabSignalSummary}"
+                                       FontSize="11.5"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                       VerticalAlignment="Center" />
+                            <lucide:LucideIcon Kind="ChevronDown"
+                                               Size="11"
+                                               Opacity="0.55"
+                                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                               VerticalAlignment="Center"
+                                               IsVisible="{Binding !IsCollabSignalExpanded}" />
+                            <lucide:LucideIcon Kind="ChevronUp"
+                                               Size="11"
+                                               Opacity="0.55"
+                                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                               VerticalAlignment="Center"
+                                               IsVisible="{Binding IsCollabSignalExpanded}" />
+                        </StackPanel>
+                    </Button>
+                    <Border IsVisible="{Binding IsCollabSignalExpanded}"
+                            HorizontalAlignment="Stretch"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            BorderThickness="2,0,0,0"
+                            Padding="10,4,6,4"
+                            Margin="6,0,0,2">
+                        <gui:TimelineSelectableTextBlock Text="{Binding DisplayText}"
+                                                         TextWrapping="Wrap"
+                                                         Cursor="IBeam"
+                                                         SelectionBrush="{arc:ArcDesignTokenResource AccentSubtle}"
+                                                         FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                         LineHeight="18"
+                                                         Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                    </Border>
+                </StackPanel>
             </Grid>
         </DataTemplate>
 

@@ -65,8 +65,20 @@ public sealed partial class UserTurnItem : AgentTimelineItem
 
     /// <summary>True when this turn was injected by the Octopus multi-agent collaboration bus rather than typed by the user.</summary>
     public bool IsCollabMessage { get; private set; }
+    /// <summary>True when this collaboration turn is an internal bus wakeup signal (reply, batch settlement, or coalesced signal) rendered as a compact collapsible single-line divider.</summary>
+    public bool IsCollabSignal { get; private set; }
+    /// <summary>True when this collaboration turn is an incoming delegated task or interjection strip (non-signal).</summary>
+    public bool IsCollabTaskMessage => IsCollabMessage && !IsCollabSignal;
     public bool IsRegularUserMessage => !IsCollabMessage;
     public string CollabHeader { get; private set; } = "";
+    /// <summary>Compact single-line label for internal collaboration bus signals.</summary>
+    public string CollabSignalSummary { get; private set; } = "";
+    /// <summary>Whether the user clicked a compact collaboration signal divider to inspect its raw payload.</summary>
+    [ObservableProperty]
+    public partial bool IsCollabSignalExpanded { get; set; }
+
+    [RelayCommand]
+    private void ToggleCollabSignalExpanded() => IsCollabSignalExpanded = !IsCollabSignalExpanded;
     /// <summary>Structured collaboration attribution preserved for remote mirrors independently of display text truncation.</summary>
     public Octopus.Remote.Protocol.AcpCollabCorrelationMessage? CollabCorrelation { get; set; }
 
@@ -103,8 +115,11 @@ public sealed partial class UserTurnItem : AgentTimelineItem
         ParseCollabMetadata();
         OnPropertyChanged(nameof(Text));
         OnPropertyChanged(nameof(IsCollabMessage));
+        OnPropertyChanged(nameof(IsCollabSignal));
+        OnPropertyChanged(nameof(IsCollabTaskMessage));
         OnPropertyChanged(nameof(IsRegularUserMessage));
         OnPropertyChanged(nameof(CollabHeader));
+        OnPropertyChanged(nameof(CollabSignalSummary));
         OnPropertyChanged(nameof(DisplayText));
         OnPropertyChanged(nameof(VisibleText));
         OnPropertyChanged(nameof(PromptText));
@@ -126,14 +141,18 @@ public sealed partial class UserTurnItem : AgentTimelineItem
         if (Octopus.Remote.Protocol.CollabEnvelope.TryParse(Text) is { } envelope)
         {
             IsCollabMessage = true;
+            IsCollabSignal = envelope.IsInternalSignal;
             CollabHeader = envelope.RawHeader;
+            CollabSignalSummary = envelope.Header.Length > 0 ? envelope.Header : envelope.RawHeader;
             _displaySource = envelope.Body.Length > 0 ? envelope.Body : envelope.RawHeader;
             _collapsedPreview = BuildCollapsedPreview(_displaySource);
             return;
         }
 
         IsCollabMessage = false;
+        IsCollabSignal = false;
         CollabHeader = "";
+        CollabSignalSummary = "";
         _displaySource = StripMentionContextBlock(Text);
         _collapsedPreview = BuildCollapsedPreview(_displaySource);
         if (!ReferenceEquals(_displaySource, Text)) RestoreMentionChips();
@@ -208,8 +227,11 @@ public sealed partial class UserTurnItem : AgentTimelineItem
             ParseCollabMetadata();
             OnPropertyChanged(nameof(Text));
             OnPropertyChanged(nameof(IsCollabMessage));
+            OnPropertyChanged(nameof(IsCollabSignal));
+            OnPropertyChanged(nameof(IsCollabTaskMessage));
             OnPropertyChanged(nameof(IsRegularUserMessage));
             OnPropertyChanged(nameof(CollabHeader));
+            OnPropertyChanged(nameof(CollabSignalSummary));
             OnPropertyChanged(nameof(DisplayText));
             OnPropertyChanged(nameof(VisibleText));
             OnPropertyChanged(nameof(PromptText));

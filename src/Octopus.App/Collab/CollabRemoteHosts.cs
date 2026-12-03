@@ -38,6 +38,21 @@ public interface ICollabRemoteHosts
     Task<CollabDeviceWorkspace> PrepareDeviceWorkspaceAsync(
         Project project, string hostId, string agentId, string branch, string baseDirectory, CancellationToken ct) =>
         throw new NotSupportedException("Branch workspaces on other computers are not available.");
+
+    Task<Octopus.App.Services.Workspaces.DeviceWorkspaceStatus> GetDeviceWorkspaceStatusAsync(
+        Project project, ProjectWorkspace workspace, CancellationToken ct) =>
+        throw new NotSupportedException("Branch workspaces on other computers are not available.");
+
+    Task<Octopus.App.Services.Workspaces.DeviceFetchResult> FetchDeviceWorkspaceAsync(
+        Project project, ProjectWorkspace workspace, bool commitDirty, CancellationToken ct) =>
+        throw new NotSupportedException("Branch workspaces on other computers are not available.");
+
+    Task<Octopus.App.Services.Workspaces.DeviceWorkspaceRemoval> RemoveDeviceWorkspaceAsync(
+        Project project, ProjectWorkspace workspace, bool force, bool deleteBranch, bool forceDeleteBranch, CancellationToken ct) =>
+        throw new NotSupportedException("Branch workspaces on other computers are not available.");
+
+    Task ForgetDeviceWorkspaceAsync(Project project, ProjectWorkspace workspace) =>
+        throw new NotSupportedException("Branch workspaces on other computers are not available.");
 }
 
 /// <summary>A branch workspace made on another computer for a delegate, recorded in the local project.</summary>
@@ -136,6 +151,33 @@ public sealed class RuntimeCollabRemoteHosts : ICollabRemoteHosts, IDisposable
         var backend = _projects.DeviceBackend(project, hostId, agentId, client);
         var tunnel = _projects.TunnelProviderFor(hostId, client, backend);
         return new CollabDeviceWorkspace(workspace, workspace.InitialHead ?? "", tunnel, tunnel is null ? null : backend);
+    }
+
+    public Task<Octopus.App.Services.Workspaces.DeviceWorkspaceStatus> GetDeviceWorkspaceStatusAsync(
+        Project project, ProjectWorkspace workspace, CancellationToken ct)
+    {
+        if (_devices is null) throw new NotSupportedException("Branch workspaces on other computers are not available.");
+        return _devices.GetStatusAsync(project, workspace, ct);
+    }
+
+    public Task<Octopus.App.Services.Workspaces.DeviceFetchResult> FetchDeviceWorkspaceAsync(
+        Project project, ProjectWorkspace workspace, bool commitDirty, CancellationToken ct)
+    {
+        if (_devices is null) throw new NotSupportedException("Branch workspaces on other computers are not available.");
+        return _devices.FetchBackAsync(project, workspace, commitDirty, cancellationToken: ct);
+    }
+
+    public Task<Octopus.App.Services.Workspaces.DeviceWorkspaceRemoval> RemoveDeviceWorkspaceAsync(
+        Project project, ProjectWorkspace workspace, bool force, bool deleteBranch, bool forceDeleteBranch, CancellationToken ct)
+    {
+        if (_devices is null) throw new NotSupportedException("Branch workspaces on other computers are not available.");
+        return _devices.RemoveAsync(project, workspace, force, deleteBranch, forceDeleteBranch, ct);
+    }
+
+    public Task ForgetDeviceWorkspaceAsync(Project project, ProjectWorkspace workspace)
+    {
+        if (_devices is null) throw new NotSupportedException("Branch workspaces on other computers are not available.");
+        return _devices.ForgetAsync(project, workspace);
     }
 
     public async Task<ICollabRemoteHost> ConnectAsync(string hostId, CancellationToken ct)

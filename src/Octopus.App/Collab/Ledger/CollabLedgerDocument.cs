@@ -87,6 +87,14 @@ internal sealed class CollabTaskDocument
     [JsonPropertyName("isolation")] public string? Isolation { get; set; }
     [JsonPropertyName("worktree_branch")] public string? WorktreeBranch { get; set; }
     [JsonPropertyName("worktree_path")] public string? WorktreePath { get; set; }
+    [JsonPropertyName("workspace_id")] public string? WorkspaceId { get; set; }
+    [JsonPropertyName("base_commit")] public string? BaseCommit { get; set; }
+    [JsonPropertyName("auto_fetch")] public bool? AutoFetch { get; set; }
+    [JsonPropertyName("fetched_local_branch")] public string? FetchedLocalBranch { get; set; }
+    [JsonPropertyName("fetched_head_sha")] public string? FetchedHeadSha { get; set; }
+    [JsonPropertyName("fetched_diff_stat")] public string? FetchedDiffStat { get; set; }
+    [JsonPropertyName("fetched_left_uncommitted")] public int? FetchedLeftUncommitted { get; set; }
+    [JsonPropertyName("auto_fetch_error")] public string? AutoFetchError { get; set; }
     [JsonPropertyName("thread_id")] public string? ThreadId { get; set; }
     [JsonPropertyName("status")] public string? Status { get; set; }
     [JsonPropertyName("activity")] public string? Activity { get; set; }

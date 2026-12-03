@@ -3,7 +3,15 @@ using Octopus.Core.Projects;
 namespace Octopus.App.Services.Workspaces;
 
 /// <summary>What another computer says about one of its branch workspaces; <see cref="Reachable"/> false: it could not be asked.</summary>
-public sealed record DeviceWorkspaceStatus(bool Reachable, bool Exists, int ChangedFiles, int RunningItems, int Ahead, string? Error = null);
+public sealed record DeviceWorkspaceStatus(
+    bool Reachable,
+    bool Exists,
+    int ChangedFiles,
+    int RunningItems,
+    int Ahead,
+    string? Error = null,
+    string? HeadSha = null,
+    string? Branch = null);
 
 /// <summary>The result of removing a workspace on another computer.</summary>
 /// <param name="Removed">The host removed it (and the record here went with it).</param>
@@ -39,6 +47,19 @@ public interface IDeviceWorkspaceOperations
     /// it is gone there or was already gone, the record and sessions here.
     /// </summary>
     Task<DeviceWorkspaceRemoval> RemoveAsync(Project project, ProjectWorkspace workspace, bool force, bool deleteBranch, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Removes the worktree on its computer with optional <paramref name="forceDeleteBranch"/> (used once commits are
+    /// verified fetched back locally so delegated <c>collab/*</c> branches do not linger on the remote host).
+    /// </summary>
+    Task<DeviceWorkspaceRemoval> RemoveAsync(
+        Project project,
+        ProjectWorkspace workspace,
+        bool force,
+        bool deleteBranch,
+        bool forceDeleteBranch,
+        CancellationToken cancellationToken = default) =>
+        RemoveAsync(project, workspace, force, deleteBranch, cancellationToken);
 
     /// <summary>The paired computers that can hold branch workspaces, online ones first.</summary>
     IReadOnlyList<WorkspaceDeviceChoice> ListDevices();

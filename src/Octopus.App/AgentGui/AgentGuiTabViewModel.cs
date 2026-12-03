@@ -636,6 +636,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public ObservableCollection<SlashCommandSuggestion> FilteredCommands => _filteredCommands;
     public ObservableCollection<FileMentionSuggestion> FilteredFiles => _filteredFiles;
     public ObservableCollection<QueuedPrompt> QueuedPrompts { get; } = [];
+    // Hidden internal lane for agent-to-agent wakeup signals (replies, completions, batch settlements).
+    // Never exposed in the user-facing QueuedPromptsTray; drained and coalesced after active turns and user prompts.
+    private readonly List<QueuedPrompt> _internalCollabQueue = [];
+    internal int PendingInternalCollabCount => _internalCollabQueue.Count;
+    private bool HasAnyPendingPrompts => QueuedPrompts.Count > 0 || _internalCollabQueue.Count > 0;
     /// <summary>Claude Code / Antigravity workflow task entries rendered in the Docked Activity Tray.</summary>
     public ObservableCollection<WorkflowTaskViewModel> WorkflowTasks { get; } = [];
     /// <summary>SubAgents dispatched during this session (Docked Activity Tray, Slide-Over Drawer & Sidebar).</summary>
@@ -812,27 +817,27 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             if (!HasStarted)
             {
                 // State starts at Connecting even before the view is ever attached; kick off the first connection now.
-                EnqueuePrompt(trimmed, [], request.ThreadId, request.TaskId, request.DeliveryId, request.ExpectReply);
+                EnqueueCollabDelivery(trimmed, request);
                 EnsureStarted();
                 tcs.TrySetResult(true);
                 return;
             }
             if (State == AgentGuiState.Connecting)
             {
-                EnqueuePrompt(trimmed, [], request.ThreadId, request.TaskId, request.DeliveryId, request.ExpectReply);
+                EnqueueCollabDelivery(trimmed, request);
                 tcs.TrySetResult(true);
                 return;
             }
             if (_session is null || State is AgentGuiState.Disconnected or AgentGuiState.Error)
             {
-                EnqueuePrompt(trimmed, [], request.ThreadId, request.TaskId, request.DeliveryId, request.ExpectReply);
+                EnqueueCollabDelivery(trimmed, request);
                 _ = ConnectAsync();
                 tcs.TrySetResult(true);
                 return;
             }
-            if (_isTurnActive || IsTurnActive)
+            if (_isTurnActive || IsTurnActive || (_pumpTask is { IsCompleted: false } && request.IsInternalWakeup))
             {
-                EnqueuePrompt(trimmed, [], request.ThreadId, request.TaskId, request.DeliveryId, request.ExpectReply);
+                EnqueueCollabDelivery(trimmed, request);
                 tcs.TrySetResult(true);
                 return;
             }
@@ -840,6 +845,22 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             tcs.TrySetResult(true);
         });
         return await tcs.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private void EnqueueCollabDelivery(string trimmedText, CollabDeliveryRequest request)
+    {
+        if (request.IsInternalWakeup)
+        {
+            _internalCollabQueue.Add(CreateQueuedPrompt(
+                trimmedText,
+                [],
+                request.ThreadId,
+                request.TaskId,
+                request.DeliveryId,
+                request.ExpectReply));
+            return;
+        }
+        EnqueuePrompt(trimmedText, [], request.ThreadId, request.TaskId, request.DeliveryId, request.ExpectReply);
     }
 
     public int CancelQueuedCollabPrompts(string? threadId = null, string? taskId = null) =>
@@ -860,6 +881,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     target.ThreadId, target.TaskId, target.DeliveryId))
                 {
                     QueuedPrompts.RemoveAt(i);
+                    ReleaseOwnedCollabDelivery(q.CollabDeliveryId);
+                    removed++;
+                }
+            }
+            for (var i = _internalCollabQueue.Count - 1; i >= 0; i--)
+            {
+                var q = _internalCollabQueue[i];
+                if (CollabDeliveryTracker.MatchesIdentity(
+                    q.CollabThreadId, q.CollabTaskId, q.CollabDeliveryId,
+                    target.ThreadId, target.TaskId, target.DeliveryId))
+                {
+                    _internalCollabQueue.RemoveAt(i);
                     ReleaseOwnedCollabDelivery(q.CollabDeliveryId);
                     removed++;
                 }
@@ -937,6 +970,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             if (!string.IsNullOrWhiteSpace(q.CollabDeliveryId)) owned.Add(q.CollabDeliveryId);
             QueuedPrompts.RemoveAt(i);
             queueChanged = true;
+        }
+
+        for (var i = _internalCollabQueue.Count - 1; i >= 0; i--)
+        {
+            var q = _internalCollabQueue[i];
+            hadAny = true;
+            if (!string.IsNullOrWhiteSpace(q.CollabDeliveryId)) owned.Add(q.CollabDeliveryId);
+            _internalCollabQueue.RemoveAt(i);
         }
 
         if (_urgentPrompt is { HasCollabIdentity: true } urgent)
@@ -2299,7 +2340,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         if (isInitialCollab && _collab?.IsInitialLaunchDeliveryCancelled(_item.Id, initialTurn) == true)
                         {
                             launch.Prompt = null;
-                            if (QueuedPrompts.Count > 0 && !_isTurnActive && !IsTurnActive)
+                            if (HasAnyPendingPrompts && !_isTurnActive && !IsTurnActive)
                             {
                                 pump = StartPumpAsync();
                             }
@@ -2322,7 +2363,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                             collabCallerLabel: initialCallerLabel,
                             collabCallerDevice: initialCallerDevice));
                     }
-                    else if (QueuedPrompts.Count > 0 && !_isTurnActive && !IsTurnActive)
+                    else if (HasAnyPendingPrompts && !_isTurnActive && !IsTurnActive)
                     {
                         pump = StartPumpAsync();
                     }
@@ -2337,7 +2378,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 Task? pump = null;
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
-                    if (!_disposed && _session is not null && QueuedPrompts.Count > 0 && !_isTurnActive && !IsTurnActive)
+                    if (!_disposed && _session is not null && HasAnyPendingPrompts && !_isTurnActive && !IsTurnActive)
                     {
                         pump = StartPumpAsync();
                     }
@@ -2848,6 +2889,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     QueuedPrompts.RemoveAt(0);
                     RefreshQueueState();
                 }
+                else if (!_manualStopRequested && State == AgentGuiState.Ready && _internalCollabQueue.Count > 0)
+                {
+                    next = DequeueCoalescedInternalCollabWakeup();
+                    if (next is null) continue;
+                }
                 else
                 {
                     break;
@@ -2858,7 +2904,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             // to ordinary user turns if the original collaboration turn already settled.
             var effectiveTurn = next.CollabTurn;
             var effectiveExpectReply = next.CollabExpectReply;
-            if (effectiveTurn is { HasIdentity: true } candidateTurn && _collab is not null)
+            var alreadyClaimedCoalesced = ReferenceEquals(next, _lastCoalescedInternalWakeup);
+            if (alreadyClaimedCoalesced) _lastCoalescedInternalWakeup = null;
+            if (!alreadyClaimedCoalesced && effectiveTurn is { HasIdentity: true } candidateTurn && _collab is not null)
             {
                 if (next.IsTransferredSteering)
                 {
@@ -2926,11 +2974,92 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 break;
             }
 
-            if (State != AgentGuiState.Ready || IsQueuePaused || QueuedPrompts.Count == 0)
+            var canDrainUserQueue = !IsQueuePaused && QueuedPrompts.Count > 0;
+            var canDrainInternalQueue = _internalCollabQueue.Count > 0;
+            if (State != AgentGuiState.Ready || (!canDrainUserQueue && !canDrainInternalQueue))
             {
                 break;
             }
         }
+    }
+
+    private QueuedPrompt? _lastCoalescedInternalWakeup;
+
+    private QueuedPrompt? DequeueCoalescedInternalCollabWakeup()
+    {
+        if (_internalCollabQueue.Count == 0) return null;
+        if (_internalCollabQueue.Count == 1)
+        {
+            var single = _internalCollabQueue[0];
+            _internalCollabQueue.RemoveAt(0);
+            return single;
+        }
+
+        // If the head wakeup expects an explicit reply, dispatch it standalone so thread/delivery attribution stays exact.
+        if (_internalCollabQueue[0].CollabExpectReply)
+        {
+            var head = _internalCollabQueue[0];
+            _internalCollabQueue.RemoveAt(0);
+            return head;
+        }
+
+        // Drain contiguous one-way internal wakeups and coalesce claimed ones into a single compact MCP-first signal turn.
+        var claimed = new List<QueuedPrompt>();
+        while (_internalCollabQueue.Count > 0 && !_internalCollabQueue[0].CollabExpectReply)
+        {
+            var candidate = _internalCollabQueue[0];
+            _internalCollabQueue.RemoveAt(0);
+            if (candidate.CollabTurn is { HasIdentity: true } turn && _collab is not null)
+            {
+                if (!_collab.TryClaimCollabDelivery(_item.Id, turn))
+                {
+                    ReleaseOwnedCollabDelivery(turn.DeliveryId);
+                    continue;
+                }
+            }
+            claimed.Add(candidate);
+        }
+
+        if (claimed.Count == 0) return null;
+        if (claimed.Count == 1)
+        {
+            _lastCoalescedInternalWakeup = claimed[0];
+            return claimed[0];
+        }
+
+        var summaries = new List<string>(claimed.Count);
+        foreach (var item in claimed)
+        {
+            var parsed = CollabEnvelope.TryParse(item.Text);
+            if (parsed is not null)
+            {
+                var firstBodyLine = parsed.Body.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+                summaries.Add(string.IsNullOrWhiteSpace(firstBodyLine)
+                    ? parsed.RawHeader
+                    : $"{parsed.RawHeader} — {(firstBodyLine.Length > 140 ? firstBodyLine[..140] + "…" : firstBodyLine)}");
+            }
+            else
+            {
+                summaries.Add(item.PreviewText);
+            }
+        }
+
+        // Keep primary delivery identity on the coalesced prompt and release extra one-way delivery ids.
+        var primary = claimed[0];
+        for (var i = 1; i < claimed.Count; i++)
+        {
+            ReleaseOwnedCollabDelivery(claimed[i].CollabDeliveryId);
+        }
+
+        var coalesced = CreateQueuedPrompt(
+            CollabEnvelope.Signal(summaries),
+            [],
+            primary.CollabThreadId,
+            primary.CollabTaskId,
+            primary.CollabDeliveryId,
+            collabExpectReply: false);
+        _lastCoalescedInternalWakeup = coalesced;
+        return coalesced;
     }
 
     private async Task ExecutePromptAsync(

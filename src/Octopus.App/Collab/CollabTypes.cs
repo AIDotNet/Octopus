@@ -164,6 +164,22 @@ public sealed class CollabTaskRecord
     public required CollabIsolationMode Isolation { get; init; }
     public string? WorktreeBranch { get; init; }
     public string? WorktreePath { get; init; }
+    /// <summary>The local project's <see cref="Octopus.Core.Projects.ProjectWorkspace.Id"/> for this delegated worktree (local or remote device).</summary>
+    public string? WorkspaceId { get; init; }
+    /// <summary>The controller's HEAD commit sha the remote device worktree was created from; null for local/shared tasks.</summary>
+    public string? BaseCommit { get; init; }
+    /// <summary>When true, automatically fetches a completed remote device worktree into local refs/heads/octopus/device/...</summary>
+    public bool AutoFetch { get; init; }
+    /// <summary>Local branch created/updated by fetch_workspace or auto_fetch (refs/heads/octopus/device/...).</summary>
+    public string? FetchedLocalBranch { get; set; }
+    /// <summary>Commit sha last fetched locally for this task's remote workspace.</summary>
+    public string? FetchedHeadSha { get; set; }
+    /// <summary>Diff stat reported by the last workspace fetch.</summary>
+    public string? FetchedDiffStat { get; set; }
+    /// <summary>Uncommitted file count left on the remote workspace at the time of the last fetch.</summary>
+    public int? FetchedLeftUncommitted { get; set; }
+    /// <summary>Error text when auto_fetch failed on completion (non-fatal; caller can retry fetch_workspace).</summary>
+    public string? AutoFetchError { get; set; }
     public string? ThreadId { get; init; }
     public CollabTaskStatus Status { get; set; } = CollabTaskStatus.Running;
     public string? LatestActivity { get; set; }
@@ -311,7 +327,12 @@ public sealed record CollabDeliveryRequest(
     Func<bool>? ShouldCommit = null,
     /// <summary>A terminal bridge rejects the prompt while its program is working instead of pasting into the turn.</summary>
     bool RequireIdle = false,
-    bool CompleteLandedPaste = false)
+    bool CompleteLandedPaste = false,
+    /// <summary>
+    /// True for internal agent-to-agent wakeup signals (replies, completions, batch settlements). GUI tabs keep these in
+    /// a hidden coalesced wakeup lane rather than the user's visible send queue (<c>QueuedPrompts</c>).
+    /// </summary>
+    bool IsInternalWakeup = false)
 {
     public CollabTurnRef Turn => new(ThreadId, TaskId, DeliveryId);
 }

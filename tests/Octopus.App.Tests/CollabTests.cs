@@ -2370,7 +2370,10 @@ public sealed class CollabTests
             tools: [.. Octopus.App.Collab.Tools.CollabToolRegistry.BuiltIn, new EchoTool(), new EchoTool("read_session")]);
 
         var names = coordinator.ListTools().Select(t => t!["name"]!.GetValue<string>()).ToList();
-        Assert.Equal(12, names.Count);
+        Assert.Equal(Octopus.App.Collab.Tools.CollabToolRegistry.BuiltIn.Count + 1, names.Count);
+        Assert.Contains("workspace_status", names);
+        Assert.Contains("fetch_workspace", names);
+        Assert.Contains("remove_workspace", names);
         Assert.Contains("echo", names);
         Assert.Single(names, n => n == "read_session");
 

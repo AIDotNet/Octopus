@@ -446,6 +446,11 @@ public sealed class RemoveWorkspaceMessage
     public bool Force { get; set; }
     /// <summary>Also deletes the branch when it is merged (never one still checked out elsewhere).</summary>
     public bool DeleteBranch { get; set; }
+    /// <summary>
+    /// Force-deletes the branch (<c>git branch -D</c>) even when unmerged on this host. Used for delegated workspaces
+    /// whose commits have already been fetched back to the controller (design/27 P4); ignored by older hosts.
+    /// </summary>
+    public bool ForceDeleteBranch { get; set; }
 }
 
 public sealed class RemoveWorkspaceResultMessage
@@ -726,6 +731,11 @@ public sealed class CreateItemMessage
     public LlmTunnelProviderMessage? TunnelProvider { get; set; }
     /// <summary>Optional per-delivery collaboration identifier for the initial delegated prompt; ignored by older hosts.</summary>
     public string? CollabDeliveryId { get; set; }
+    /// <summary>
+    /// Optional unified permission mode id (<c>default</c>, <c>acceptEdits</c>, <c>plan</c>, <c>auto</c>, <c>dontAsk</c>,
+    /// <c>full</c>); null keeps the host's default permission. Cross-device delegated agents default to <c>full</c>.
+    /// </summary>
+    public string? Permission { get; set; }
 }
 
 public sealed class ItemRefMessage
