@@ -184,6 +184,18 @@ public static partial class SessionTranscriptExporter
                         : $"{questionCard.Title} ({questionCard.ResolvedSummary})";
                     turns.Add(new SessionExportTurn("decision", qSummary));
                     break;
+
+                case UrlElicitationCardItem urlCard:
+                    var urlDetail = string.IsNullOrWhiteSpace(urlCard.Message) ? urlCard.Url : $"{urlCard.Message} ({urlCard.Url})";
+                    var urlSummary = string.IsNullOrWhiteSpace(urlCard.ResolvedSummary)
+                        ? $"{urlCard.Title}: {urlDetail}".TrimEnd(':', ' ')
+                        : $"{urlCard.Title} ({urlCard.ResolvedSummary}): {urlDetail}".TrimEnd(':', ' ');
+                    turns.Add(new SessionExportTurn("decision", urlSummary));
+                    break;
+
+                case CollapsedTurnItem:
+                case ExpandedTurnBannerItem:
+                    break;
             }
         }
 

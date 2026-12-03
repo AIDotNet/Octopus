@@ -24,7 +24,7 @@ using TKCode.Arc.Icons.Lucide;
 namespace Octopus.App.AgentGui;
 
 /// <summary>Base class for every block rendered in the lightweight Agent GUI timeline.</summary>
-public abstract class AgentTimelineItem : ObservableObject
+public closed class AgentTimelineItem : ObservableObject
 {
     /// <summary>Lightweight diagnostic summary describing this timeline item's state and footprint.</summary>
     public virtual string DiagnosticSummary => GetType().Name;
@@ -3241,7 +3241,7 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
 /// Zero cards, zero per-turn timers, lazy-mounted expanded step details.
 /// </summary>
 /// <summary>Base class for one chronological segment inside an <see cref="AssistantTurnItem"/> (Scheme A interleaved block stream).</summary>
-public abstract class AssistantSegment : ObservableObject;
+public closed class AssistantSegment : ObservableObject;
 
 /// <summary>
 /// A contiguous cluster of agent work steps (thinking, tool calls, plan updates) rendered at its exact
@@ -3679,6 +3679,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
 
         var lastMdIdx = mdIndices[^1];
         var hasToolAfterLastMd = false;
+    searchToolAfterLastMd:
         for (var i = lastMdIdx + 1; i < Segments.Count; i++)
         {
             if (Segments[i] is WorkClusterSegment wc)
@@ -3688,11 +3689,10 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
                     if (wc.Steps[j].StepKind == WorkStepKind.Tool)
                     {
                         hasToolAfterLastMd = true;
-                        break;
+                        break searchToolAfterLastMd;
                     }
                 }
             }
-            if (hasToolAfterLastMd) break;
         }
 
         List<Octopus.Remote.Protocol.AcpWorkNoteMessage>? notes = null;
@@ -3810,6 +3810,8 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
                     break;
                 case WorkClusterSegment cluster:
                     if (cluster.IsExpanded) cluster.IsExpanded = false;
+                    break;
+                case ImageSegment:
                     break;
             }
         }
@@ -4341,6 +4343,8 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
                     break;
                 case WorkClusterSegment wc:
                     wc.Seal(ReferenceEquals(wc, _activeCluster) ? DurationText : null);
+                    break;
+                case ImageSegment:
                     break;
             }
         }

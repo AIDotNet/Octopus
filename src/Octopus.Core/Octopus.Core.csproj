@@ -2,7 +2,17 @@
     <PropertyGroup>
         <IsAotCompatible>true</IsAotCompatible>
     </PropertyGroup>
-    <ItemGroup>
-        <AssemblyMetadata Include="OctopusServiceUrl" Value="$(OctopusServiceUrl)" Condition="'$(OctopusServiceUrl)' != ''" />
-    </ItemGroup>
+    <!-- Emit OctopusServiceUrl as a compile-time constant instead of AssemblyMetadataAttribute so NativeAOT/iOS trimming can never strip it (eliminates IL2045). -->
+    <Target Name="GenerateOctopusBuildEndpoints" BeforeTargets="CoreCompile">
+        <PropertyGroup>
+            <_OctopusBuildEndpointsFile>$(IntermediateOutputPath)OctopusBuildEndpoints.g.cs</_OctopusBuildEndpointsFile>
+            <_EscapedServiceUrl>$([System.String]::Copy('$(OctopusServiceUrl)').Replace('"', '""'))</_EscapedServiceUrl>
+            <_OctopusBuildEndpointsCode>namespace Octopus.Core%3B internal static class OctopusBuildEndpoints { internal const string RawOfficialServiceUrl = @"$(_EscapedServiceUrl)"%3B }</_OctopusBuildEndpointsCode>
+        </PropertyGroup>
+        <WriteLinesToFile File="$(_OctopusBuildEndpointsFile)" Lines="$(_OctopusBuildEndpointsCode)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+        <ItemGroup>
+            <Compile Include="$(_OctopusBuildEndpointsFile)" />
+            <FileWrites Include="$(_OctopusBuildEndpointsFile)" />
+        </ItemGroup>
+    </Target>
 </Project>

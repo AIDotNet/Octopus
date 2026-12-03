@@ -1,4 +1,5 @@
 using System.Reflection;
+using Octopus.Core;
 using Octopus.Mobile.Workspace;
 using Octopus.Remote.Client;
 using Octopus.Remote.Protocol;
@@ -102,11 +103,10 @@ public sealed class MobileRemote : IDisposable
 public static class MobileBuild
 {
     /// <summary>
-    /// The official service's address: the MSBuild property <c>OctopusServiceUrl</c> (Directory.Build.props), kept in
-    /// this assembly's metadata. Null while there is none.
+    /// The official service's address: the MSBuild property <c>OctopusServiceUrl</c> (Directory.Build.props), compiled
+    /// as a trim-safe constant in <see cref="ServiceEndpoints"/>. Null while there is none.
     /// </summary>
-    public static string? ServiceUrl { get; } = typeof(MobileBuild).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-        .FirstOrDefault(attribute => attribute.Key == "OctopusServiceUrl")?.Value is { Length: > 0 } url ? url : null;
+    public static string? ServiceUrl => ServiceEndpoints.OfficialServiceUrl;
 }
 
 /// <summary>

@@ -13,7 +13,7 @@ Organize terminals, 60+ AI coding agents, files, Git worktrees, SSH tunnels, and
 [![GitHub Release](https://img.shields.io/github/v/release/AIDotNet/Octopus?include_prereleases&style=flat-square)](https://github.com/AIDotNet/Octopus/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/AIDotNet/Octopus/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/AIDotNet/Octopus/actions/workflows/ci.yml)
 [![GitHub Stars](https://img.shields.io/github/stars/AIDotNet/Octopus?style=flat-square)](https://github.com/AIDotNet/Octopus/stargazers)
-[![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?style=flat-square)](https://dotnet.microsoft.com/)
+[![.NET 11](https://img.shields.io/badge/.NET-11-512BD4?style=flat-square)](https://dotnet.microsoft.com/)
 [![Avalonia 12.2](https://img.shields.io/badge/Avalonia-12.2.0-8B44AC?style=flat-square)](https://avaloniaui.net/)
 [![TKCode.Arc 1.3](https://img.shields.io/badge/TKCode.Arc-1.3.1-0EA5E9?style=flat-square)](https://docs.tkcode.si)
 
@@ -27,7 +27,7 @@ Organize terminals, 60+ AI coding agents, files, Git worktrees, SSH tunnels, and
 
 | Pillar | What Octopus Gives You |
 | --- | --- |
-| **Native Performance** | Built on .NET 10, Avalonia 12, and NativeAOT across macOS, Windows, and Linux — fast startup, low memory usage, no browser runtime. |
+| **Native Performance** | Built on .NET 11, Avalonia 12, and NativeAOT across macOS, Windows, and Linux — fast startup, low memory usage, no browser runtime. |
 | **61 Agents · Dual Mode** | Auto-detects 61 coding agent CLIs; switch seamlessly between real PTY terminals and an **ACP visual GUI** (49 agents supported) with multi-account isolation. |
 | **Zero-Knowledge Remote** | Pick up work from another computer or the Android companion app over LAN, official encrypted relay, or self-hosted server — keys never leave your device. |
 | **Extensible & Transparent** | Sandboxed JavaScript plugin engine (`Jaunt`) with explicit permission grants, built-in 92-day usage & cost billing, and ECDSA-signed updates. |
@@ -176,7 +176,7 @@ Desktop app data is stored uniformly under `.octopus` in your home directory (ex
 ## Development & Architecture
 
 ### Prerequisites
-- **.NET 10 SDK** (exact version pinned in [`global.json`](global.json)); macOS 13+ supported.
+- **.NET 11 SDK** (exact version pinned in [`global.json`](global.json)); macOS 13+ supported.
 - Optional: `android` / `ios` .NET workloads for building mobile heads in [`Octopus.Mobile.slnx`](Octopus.Mobile.slnx).
 
 ### Quick Start

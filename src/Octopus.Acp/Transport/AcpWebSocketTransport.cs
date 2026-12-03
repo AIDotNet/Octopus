@@ -87,58 +87,72 @@ public sealed class AcpWebSocketTransport : IAcpTransport
         await ConnectAsync(cancellationToken).ConfigureAwait(false);
 
         var chunk = new byte[16 * 1024];
-        using var messageBuffer = new MemoryStream(4096);
-        var prefix = new List<byte>(4096);
-
-        while (!cancellationToken.IsCancellationRequested && _socket.State is WebSocketState.Open or WebSocketState.CloseSent)
+        var messageBuffer = new MemoryStream(4096);
+        var prefix = new byte[4096];
+        try
         {
-            messageBuffer.SetLength(0);
-            prefix.Clear();
-            var oversized = false;
-            long totalBytes = 0;
-
-            WebSocketReceiveResult result;
-            do
+            while (!cancellationToken.IsCancellationRequested && _socket.State is WebSocketState.Open or WebSocketState.CloseSent)
             {
-                result = await _socket.ReceiveAsync(chunk, cancellationToken).ConfigureAwait(false);
-                if (result.MessageType == WebSocketMessageType.Close)
+                if (messageBuffer.Capacity > 64 * 1024)
                 {
-                    return;
-                }
-                if (result.Count == 0) continue;
-
-                totalBytes += result.Count;
-                if (!oversized && messageBuffer.Length + result.Count > MaxLineBytes)
-                {
-                    oversized = true;
-                    if (messageBuffer.TryGetBuffer(out var existing))
-                    {
-                        CapturePrefix(prefix, existing.AsSpan());
-                    }
-                    CapturePrefix(prefix, chunk.AsSpan(0, result.Count));
-                    messageBuffer.SetLength(0);
-                }
-                else if (oversized)
-                {
-                    CapturePrefix(prefix, chunk.AsSpan(0, result.Count));
+                    messageBuffer.Dispose();
+                    messageBuffer = new MemoryStream(4096);
                 }
                 else
                 {
-                    messageBuffer.Write(chunk, 0, result.Count);
+                    messageBuffer.SetLength(0);
                 }
+                var prefixLength = 0;
+                var oversized = false;
+                long totalBytes = 0;
+
+                ValueWebSocketReceiveResult result;
+                do
+                {
+                    result = await _socket.ReceiveAsync(chunk.AsMemory(), cancellationToken).ConfigureAwait(false);
+                    if (result.MessageType == WebSocketMessageType.Close)
+                    {
+                        return;
+                    }
+                    if (result.Count == 0) continue;
+
+                    totalBytes += result.Count;
+                    if (!oversized && messageBuffer.Length + result.Count > MaxLineBytes)
+                    {
+                        oversized = true;
+                        if (messageBuffer.TryGetBuffer(out var existing))
+                        {
+                            CapturePrefix(prefix, ref prefixLength, existing.AsSpan());
+                        }
+                        CapturePrefix(prefix, ref prefixLength, chunk.AsSpan(0, result.Count));
+                        messageBuffer.SetLength(0);
+                    }
+                    else if (oversized)
+                    {
+                        CapturePrefix(prefix, ref prefixLength, chunk.AsSpan(0, result.Count));
+                    }
+                    else
+                    {
+                        messageBuffer.Write(chunk, 0, result.Count);
+                    }
+                }
+                while (!result.EndOfMessage);
+
+                if (oversized)
+                {
+                    var pfx = Encoding.UTF8.GetString(prefix, 0, prefixLength);
+                    onOversized(new OversizedAcpLine(pfx, totalBytes, NdjsonLineFramer.TryExtractId(pfx)));
+                    continue;
+                }
+
+                if (messageBuffer.Length == 0) continue;
+
+                DispatchFrame(messageBuffer, onMessage, onOtherLine);
             }
-            while (!result.EndOfMessage);
-
-            if (oversized)
-            {
-                var pfx = Encoding.UTF8.GetString([.. prefix]);
-                onOversized(new OversizedAcpLine(pfx, totalBytes, NdjsonLineFramer.TryExtractId(pfx)));
-                continue;
-            }
-
-            if (messageBuffer.Length == 0) continue;
-
-            DispatchFrame(messageBuffer, onMessage, onOtherLine);
+        }
+        finally
+        {
+            messageBuffer.Dispose();
         }
     }
 
@@ -182,11 +196,12 @@ public sealed class AcpWebSocketTransport : IAcpTransport
         }
     }
 
-    private static void CapturePrefix(List<byte> target, ReadOnlySpan<byte> bytes)
+    private static void CapturePrefix(byte[] target, ref int length, ReadOnlySpan<byte> bytes)
     {
-        var remaining = 4096 - target.Count;
+        var remaining = target.Length - length;
         if (remaining <= 0) return;
         var take = Math.Min(remaining, bytes.Length);
-        for (var i = 0; i < take; i++) target.Add(bytes[i]);
+        bytes[..take].CopyTo(target.AsSpan(length, take));
+        length += take;
     }
 }

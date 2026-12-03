@@ -137,10 +137,7 @@ internal sealed class TerminalCommandBlockLayer : ITerminalRenderLayer
                         var fh = (foldVisEnd - foldVisStart + 1) * cellH;
                         drawingContext.FillRectangle(FoldMaskBrush, new Rect(originX, fy, viewportWidth, fh));
 
-                        var cmdPreview = string.IsNullOrWhiteSpace(block.CommandLine)
-                            ? ""
-                            : (block.CommandLine!.Length > 48 ? block.CommandLine[..48] + "…" : block.CommandLine);
-                        var ft = GetCachedFoldPillText(block.Id, block.OutputLineCount, cmdPreview, foldFontSize);
+                        var ft = GetCachedFoldPillText(block.Id, block.OutputLineCount, block.CommandLine ?? "", foldFontSize);
                         var pillW = Math.Min(viewportWidth - 16, ft.Width + 18);
                         var pillH = Math.Min(fh, Math.Max(cellH, ft.Height + 6));
                         var pillRect = new Rect(originX + 6, fy + 1, Math.Max(80, pillW), pillH);
@@ -163,9 +160,9 @@ internal sealed class TerminalCommandBlockLayer : ITerminalRenderLayer
         return label;
     }
 
-    private FormattedText GetCachedFoldPillText(long blockId, long outputLineCount, string cmdPreview, double fontSize)
+    private FormattedText GetCachedFoldPillText(long blockId, long outputLineCount, string commandLine, double fontSize)
     {
-        var key = (blockId, outputLineCount, cmdPreview);
+        var key = (blockId, outputLineCount, commandLine);
         if (_foldPillCache.TryGetValue(key, out var cached))
         {
             return cached;
@@ -174,7 +171,10 @@ internal sealed class TerminalCommandBlockLayer : ITerminalRenderLayer
         {
             _foldPillCache.Clear();
         }
-        var label = string.IsNullOrWhiteSpace(cmdPreview)
+        var cmdPreview = string.IsNullOrWhiteSpace(commandLine)
+            ? ""
+            : (commandLine.Length > 48 ? string.Concat(commandLine.AsSpan(0, 48), "…") : commandLine);
+        var label = cmdPreview.Length == 0
             ? $"▶ 已折叠 {outputLineCount} 行输出（点击左侧标记展开）"
             : $"▶ {cmdPreview} · 已折叠 {outputLineCount} 行输出（点击展开）";
         var ft = new FormattedText(

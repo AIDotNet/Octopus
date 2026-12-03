@@ -2,7 +2,7 @@
     <!-- Every package version lives here. Arc is built against one exact Avalonia version: keep all Avalonia
          packages on it, and all TKCode.Arc packages on the same Arc version. -->
     <PropertyGroup>
-        <AvaloniaVersion>12.2.0</AvaloniaVersion>
+        <AvaloniaVersion>12.2.1</AvaloniaVersion>
         <ArcVersion>1.3.3-preview.3</ArcVersion>
     </PropertyGroup>
     <ItemGroup>

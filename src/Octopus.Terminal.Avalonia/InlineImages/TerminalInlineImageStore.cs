@@ -59,7 +59,7 @@ public sealed class TerminalInlineImageStore
     public const int DefaultMaxImages = 64;
     public const int DefaultMaxPlacements = 256;
 
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly Dictionary<uint, TerminalInlineImageData> _images = [];
     private readonly List<TerminalInlineImagePlacement> _placements = [];
     private long _totalBytes;

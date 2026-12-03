@@ -39,7 +39,7 @@ public class AcpTerminalCancellationTests
                 {
                     var line = await reader.ReadLineAsync();
                     Assert.False(line is null, "Mock ACP agent reached end of input.");
-                    return JsonDocument.Parse(line!).RootElement.Clone();
+                    return JsonElement.Parse(line!);
                 }
 
                 static int RequestId(JsonElement message) => message.GetProperty("id").GetInt32();

@@ -22,7 +22,7 @@ public sealed class RemoteConnection : IAsyncDisposable
 
     private SecureChannel _channel;
     private CancellationTokenSource _channelReceiveCts = new();
-    private readonly object _transportGate = new();
+    private readonly Lock _transportGate = new();
     private TaskCompletionSource? _pendingMigration;
     private bool _receiveEnded;
     private readonly PrioritySendGate _sendGate = new();
@@ -612,7 +612,7 @@ public sealed class RemoteConnection : IAsyncDisposable
     /// </summary>
     private sealed class PrioritySendGate
     {
-        private readonly object _lock = new();
+        private readonly Lock _lock = new();
         private readonly Queue<Waiter> _high = new();
         private readonly Queue<Waiter> _normal = new();
         private bool _busy;

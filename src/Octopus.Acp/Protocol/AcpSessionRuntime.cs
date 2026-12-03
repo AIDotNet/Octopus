@@ -8,7 +8,7 @@ using Octopus.Core.Agents;
 namespace Octopus.Acp.Protocol;
 
 /// <summary>Event emitted by <see cref="AcpSessionRuntime"/> as the agent streams updates or requests input.</summary>
-public abstract record AcpRuntimeEvent
+public closed record AcpRuntimeEvent
 {
     /// <summary>True when this content event replays prior conversation history (session/load or <c>_meta.isReplay</c>).</summary>
     public bool IsReplay { get; init; }

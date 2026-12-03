@@ -221,7 +221,7 @@ internal sealed class RemoteTerminalConnection : ITerminalMirrorConnection
         {
             // Typing is using the terminal: its size becomes this view's again if another view had taken it.
             if (!_ownsSize) await ResizeAsync(_columns, _rows, claim: true).ConfigureAwait(false);
-            await _client.SendDataAsync(FrameType.Input, _channel, input.Span).ConfigureAwait(false);
+            await _client.SendDataAsync(FrameType.Input, _channel, input, cancellationToken).ConfigureAwait(false);
         }
         catch (IOException) { }
     }

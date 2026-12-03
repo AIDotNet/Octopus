@@ -297,7 +297,7 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
     {
         if (_runtime is not { } runtime) return;
         string? json = null;
-        foreach (var subscription in _subscriptions.Values)
+        foreach (var (_, subscription) in _subscriptions)
         {
             if (subscription.Event != @event || (matches is not null && !matches(subscription.Args))) continue;
             json ??= payload?.ToJsonString() ?? "null";
@@ -314,7 +314,14 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
         }
     }
 
-    public bool IsSubscribed(string @event) => _subscriptions.Values.Any(s => s.Event == @event);
+    public bool IsSubscribed(string @event)
+    {
+        foreach (var (_, subscription) in _subscriptions)
+        {
+            if (subscription.Event == @event) return true;
+        }
+        return false;
+    }
 
     // ---------------------------------------------------------------- the plugin calling the host
 

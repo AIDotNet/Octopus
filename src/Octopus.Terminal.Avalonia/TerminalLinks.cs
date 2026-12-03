@@ -52,9 +52,10 @@ public static partial class TerminalLinks
         var last = row;
         while (last + 1 < rowCount && (getRow(last).WrapsToNext || getRow(last + 1).IsContinuation)) last++;
 
-        var text = new StringBuilder();
-        var rows = new List<int>();
-        var columns = new List<int>();
+        var estimatedChars = Math.Max(64, (last - first + 1) * Math.Max(1, getRow(first).Cells.Length));
+        var text = new StringBuilder(estimatedChars);
+        List<int> rows = [with(capacity: estimatedChars)];
+        List<int> columns = [with(capacity: estimatedChars)];
         var hit = -1;
         for (var r = first; r <= last; r++)
         {
@@ -74,7 +75,8 @@ public static partial class TerminalLinks
         }
         if (hit < 0) return null;
 
-        foreach (Match match in UrlPattern().Matches(text.ToString()))
+        var lineText = text.ToString();
+        foreach (Match match in UrlPattern().Matches(lineText))
         {
             if (hit < match.Index || hit >= match.Index + match.Length) continue;
             var url = TrimTrailing(match.Value);
@@ -89,7 +91,7 @@ public static partial class TerminalLinks
             }
             return new LinkHit(url, spans);
         }
-        return pathExists is null ? null : FindPath(text.ToString(), hit, rows, columns, pathExists);
+        return pathExists is null ? null : FindPath(lineText, hit, rows, columns, pathExists);
     }
 
     private static LinkHit? FindPath(string text, int hit, List<int> rows, List<int> columns, Func<string, bool> pathExists)
@@ -104,8 +106,10 @@ public static partial class TerminalLinks
             if (LocationSuffix().Match(word) is { Success: true } location)
             {
                 path = word[..location.Index];
-                line = int.Parse(location.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
-                if (location.Groups[2].Success) column = int.Parse(location.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
+                if (int.TryParse(location.Groups[1].ValueSpan, System.Globalization.CultureInfo.InvariantCulture, out var parsedLine))
+                    line = parsedLine;
+                if (location.Groups[2].Success && int.TryParse(location.Groups[2].ValueSpan, System.Globalization.CultureInfo.InvariantCulture, out var parsedColumn))
+                    column = parsedColumn;
             }
             if (!LooksLikePath(path) || !pathExists(path)) return null;
             var spans = new List<CellSpan>();
@@ -125,26 +129,34 @@ public static partial class TerminalLinks
     private static bool LooksLikePath(string path)
     {
         if (path.Length < 2) return false;
-        if (path.AsSpan().IndexOfAny('\\', '/') >= 0) return true;
-        var dot = path.LastIndexOf('.');
-        return dot > 0 && dot < path.Length - 1 && path[(dot + 1)..].All(char.IsAsciiLetterOrDigit);
+        var span = path.AsSpan();
+        if (span.IndexOfAny('\\', '/') >= 0) return true;
+        var dot = span.LastIndexOf('.');
+        if (dot <= 0 || dot >= span.Length - 1) return false;
+        var ext = span[(dot + 1)..];
+        for (var i = 0; i < ext.Length; i++)
+        {
+            if (!char.IsAsciiLetterOrDigit(ext[i])) return false;
+        }
+        return true;
     }
 
     /// <summary>Sentence punctuation and unbalanced closing brackets at the end are not part of the link.</summary>
     public static string TrimTrailing(string url)
     {
-        while (url.Length > 0)
+        var span = url.AsSpan();
+        while (span.Length > 0)
         {
-            var last = url[^1];
-            if (".,;:!?".Contains(last) || last == '…') { url = url[..^1]; continue; }
+            var last = span[^1];
+            if (last is '.' or ',' or ';' or ':' or '!' or '?' or '…') { span = span[..^1]; continue; }
             if (last is ')' or ']' or '}')
             {
                 var open = last switch { ')' => '(', ']' => '[', _ => '{' };
-                if (url.Count(c => c == last) > url.Count(c => c == open)) { url = url[..^1]; continue; }
+                if (span.Count(last) > span.Count(open)) { span = span[..^1]; continue; }
             }
             break;
         }
-        return url;
+        return span.Length == url.Length ? url : span.ToString();
     }
 
     /// <summary>A frame row as a <see cref="LinkRow"/>.</summary>
@@ -346,9 +358,16 @@ public static partial class TerminalLinks
     private static bool IsThisHost(string host)
     {
         if (host.Length == 0 || host.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return true;
-        static string Short(string name) => name.Split('.')[0];
-        return host.Equals(HostName.Value, StringComparison.OrdinalIgnoreCase)
-            || Short(host).Equals(Short(HostName.Value), StringComparison.OrdinalIgnoreCase)
-            || Short(host).Equals(Environment.MachineName, StringComparison.OrdinalIgnoreCase);
+        static ReadOnlySpan<char> Short(ReadOnlySpan<char> name)
+        {
+            var dot = name.IndexOf('.');
+            return dot >= 0 ? name[..dot] : name;
+        }
+        var hostSpan = host.AsSpan();
+        var hostNameSpan = HostName.Value.AsSpan();
+        var shortHost = Short(hostSpan);
+        return hostSpan.Equals(hostNameSpan, StringComparison.OrdinalIgnoreCase)
+            || shortHost.Equals(Short(hostNameSpan), StringComparison.OrdinalIgnoreCase)
+            || shortHost.Equals(Environment.MachineName.AsSpan(), StringComparison.OrdinalIgnoreCase);
     }
 }

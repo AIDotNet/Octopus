@@ -143,6 +143,9 @@ public sealed class TerminalControl : Decorator
         Margin = new Thickness(0, 10, 14, 0),
         IsVisible = false,
     };
+    private readonly Action _invalidateViewIfOnScreenAction;
+    private string? _lastViewToolTip;
+    private RowSnapshot? _hoverAnchorRow;
     private FrameSnapshot? _frame;
     private LinkHit? _hoverLink;
     private ViewportPoint _hoverCell = new(-1, -1);
@@ -162,6 +165,7 @@ public sealed class TerminalControl : Decorator
 
     public TerminalControl()
     {
+        _invalidateViewIfOnScreenAction = InvalidateViewIfOnScreen;
         _view.GlyphProviders.Add(RecordCircleGlyph.Instance);
         _inlineImagesBelow = new TerminalInlineImageLayer(TerminalLayerPlacement.BelowText, () => _session?.InlineImages, () => EnableInlineImages, InvalidateViewIfOnScreen);
         _inlineImagesAbove = new TerminalInlineImageLayer(TerminalLayerPlacement.AboveText, () => _session?.InlineImages, () => EnableInlineImages, InvalidateViewIfOnScreen);
@@ -727,7 +731,7 @@ public sealed class TerminalControl : Decorator
         _session?.SetVisible(visible && IsOnScreen());
     }
 
-    private void OnInlineImagesChanged() => Dispatcher.UIThread.Post(InvalidateViewIfOnScreen, DispatcherPriority.Render);
+    private void OnInlineImagesChanged() => Dispatcher.UIThread.Post(_invalidateViewIfOnScreenAction, DispatcherPriority.Render);
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
@@ -933,7 +937,7 @@ public sealed class TerminalControl : Decorator
         }
     }
 
-    private bool IsOnScreen() => TopLevel.GetTopLevel(this) is not null && IsEffectivelyVisible;
+    private bool IsOnScreen() => _topLevel is not null && IsEffectivelyVisible;
 
     private void OnFrame(FrameSnapshot frame)
     {
@@ -974,7 +978,15 @@ public sealed class TerminalControl : Decorator
             }
             finally { _updatingScrollBar = false; }
         }
-        if (_hoverLink is not null) SetHover(FindLink(_hoverCell));
+        if (_hoverLink is not null)
+        {
+            var canReuseHover = _hoverLink.Spans.Count == 1
+                && _hoverAnchorRow is not null
+                && _hoverCell.Row >= 0
+                && _hoverCell.Row < frame.Rows.Length
+                && ReferenceEquals(frame.Rows[_hoverCell.Row], _hoverAnchorRow);
+            if (!canReuseHover) SetHover(FindLink(_hoverCell));
+        }
         if (_searchOpen)
         {
             var total = _searchQuery.Length == 0 ? 0 : frame.Search?.TotalMatches ?? 0;
@@ -1262,15 +1274,17 @@ public sealed class TerminalControl : Decorator
 
     private void UpdateCommandBlockTooltip(ViewportPoint cell)
     {
+        // Keep OSC 8 hyperlink tooltip intact while hovering a hyperlink.
+        if (_hoverLink is { IsHyperlink: true }) return;
         if (cell.Column > 1 || !EnableShellIntegration)
         {
-            ToolTip.SetTip(_view, null);
+            SetViewToolTip(null);
             return;
         }
         var block = CommandBlockAtCell(cell);
         if (block is null)
         {
-            ToolTip.SetTip(_view, null);
+            SetViewToolTip(null);
             return;
         }
         var status = block.IsRunning
@@ -1279,6 +1293,13 @@ public sealed class TerminalControl : Decorator
         var tip = string.IsNullOrWhiteSpace(block.CommandLine)
             ? status
             : $"{block.CommandLine} ({status})";
+        SetViewToolTip(tip);
+    }
+
+    private void SetViewToolTip(string? tip)
+    {
+        if (string.Equals(_lastViewToolTip, tip, StringComparison.Ordinal)) return;
+        _lastViewToolTip = tip;
         ToolTip.SetTip(_view, tip);
     }
 
@@ -1324,10 +1345,13 @@ public sealed class TerminalControl : Decorator
         }
 
         _hoverLink = link;
+        _hoverAnchorRow = link is { Spans.Count: 1 } && _frame is { } f && _hoverCell.Row >= 0 && _hoverCell.Row < f.Rows.Length
+            ? f.Rows[_hoverCell.Row]
+            : null;
         _overlay.SetLink(link);
         _view.Cursor = link is null ? null : HandCursor;
         // A program's hyperlink can say anything on the screen: show where it really goes before it is clicked.
-        ToolTip.SetTip(_view, link is { IsHyperlink: true } ? link.Url : null);
+        SetViewToolTip(link is { IsHyperlink: true } ? link.Url : null);
     }
 
     private async Task<bool> AllowPasteAsync(string text, bool bracketed)

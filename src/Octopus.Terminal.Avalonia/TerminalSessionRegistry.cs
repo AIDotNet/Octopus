@@ -10,7 +10,7 @@ namespace Octopus.Terminal.Avalonia;
 /// </summary>
 public sealed class TerminalSessionRegistry
 {
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly Dictionary<string, TerminalSession> _sessions = new(StringComparer.Ordinal);
 
     /// <summary>A session was started or closed; the argument is its key. Raised on the thread that did it.</summary>

@@ -74,13 +74,14 @@ public sealed class SelectionOverlay : Control
         if (_spans.Length + _matches.Length + _current.Length + _link.Count == 0) return;
         var m = _view.Metrics;
         var scale = m.Scaling;
+        var invScale = 1.0 / scale;
         var pad = Math.Round(_view.Padding * scale);
 
         Rect RectOf(CellSpan span) => new(
-            (pad + span.StartColumn * m.CellWidth) / scale,
-            (pad + span.Row * m.CellHeight) / scale,
-            (span.EndColumn - span.StartColumn + 1) * m.CellWidth / scale,
-            m.CellHeight / scale);
+            (pad + span.StartColumn * m.CellWidth) * invScale,
+            (pad + span.Row * m.CellHeight) * invScale,
+            (span.EndColumn - span.StartColumn + 1) * m.CellWidth * invScale,
+            m.CellHeight * invScale);
 
         foreach (var span in _matches) context.FillRectangle(MatchFill, RectOf(span), 2);
         foreach (var span in _current)
@@ -89,9 +90,9 @@ public sealed class SelectionOverlay : Control
             context.DrawRectangle(CurrentFill, CurrentPen, rect, 2, 2);
         }
         foreach (var span in _spans) context.FillRectangle(_selectionFill, RectOf(span));
-        foreach (var span in _link)
+        for (var i = 0; i < _link.Count; i++)
         {
-            var rect = RectOf(span);
+            var rect = RectOf(_link[i]);
             context.FillRectangle(LinkBrush, new Rect(rect.X, rect.Bottom - 2, rect.Width, 1));
         }
     }

@@ -47,6 +47,7 @@ public class RemoteHostConnections : IDisposable
         public IReadOnlyList<AgentMessage> Agents = [];
         public bool AgentsLoading;
         public bool AgentsRescanning;
+        public bool AgentsRefreshDirty;
         public long AgentsRefreshGeneration;
         public DateTimeOffset AgentsRescannedAt;
         public Task<IReadOnlyList<AgentMessage>>? AgentsRefreshTask;
@@ -228,7 +229,7 @@ public class RemoteHostConnections : IDisposable
         }
         if (createdTcs is not null && targetClient is not null)
         {
-            StateChanged?.Invoke(hostId);
+            AgentsChanged?.Invoke(hostId);
             _ = RunRefreshAgentsAsync(hostId, targetClient, rescan, generation, createdTcs);
         }
         return task.WaitAsync(cancellationToken);
@@ -743,12 +744,8 @@ public class RemoteHostConnections : IDisposable
             link.AgentsRescannedAt = default;
             link.AgentsRefreshTask = initialTcs.Task;
         }
-        client.WorkspaceChanged += () =>
-        {
-            _ = ReloadAgentsOnWorkspaceChangedAsync(hostId, client);
-            WorkspaceChanged?.Invoke(hostId);
-        };
-        client.AgentCatalogChanged += () => _ = ReloadAgentsOnWorkspaceChangedAsync(hostId, client);
+        client.WorkspaceChanged += () => WorkspaceChanged?.Invoke(hostId);
+        client.AgentCatalogChanged += () => InvalidateAgents(hostId, client);
         client.ItemChanged += item => ItemChanged?.Invoke(hostId, item);
         LlmProxy?.Attach(hostId, client);
         _ = client.Completion.ContinueWith(_ => OnLost(hostId, client), TaskScheduler.Default);
@@ -769,17 +766,35 @@ public class RemoteHostConnections : IDisposable
         try
         {
             using var limit = new CancellationTokenSource(AgentRefreshLimit);
-            var agents = await client.ListAgentsAsync(rescan, limit.Token).ConfigureAwait(false);
-            result = agents;
-            lock (_gate)
+            while (true)
             {
-                if (_links.TryGetValue(hostId, out var link)
-                    && ReferenceEquals(link.Client, client)
-                    && link.AgentsRefreshGeneration == generation)
+                lock (_gate)
                 {
+                    if (!_links.TryGetValue(hostId, out var link)
+                        || !ReferenceEquals(link.Client, client)
+                        || link.AgentsRefreshGeneration != generation)
+                    {
+                        return;
+                    }
+                    link.AgentsRefreshDirty = false;
+                }
+                var agents = await client.ListAgentsAsync(rescan, limit.Token).ConfigureAwait(false);
+                lock (_gate)
+                {
+                    if (!_links.TryGetValue(hostId, out var link)
+                        || !ReferenceEquals(link.Client, client)
+                        || link.AgentsRefreshGeneration != generation)
+                    {
+                        return;
+                    }
+                    // A change notification may precede the response to the request that started this read.
+                    // Never publish a snapshot that is known stale; read once more and publish that instead.
+                    if (link.AgentsRefreshDirty) continue;
                     link.Agents = agents;
                     if (rescan) link.AgentsRescannedAt = DateTimeOffset.UtcNow;
+                    result = agents;
                 }
+                return;
             }
         }
         catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
@@ -808,69 +823,33 @@ public class RemoteHostConnections : IDisposable
                 }
             }
             completion.TrySetResult(result);
-            if (notify)
-            {
-                AgentsChanged?.Invoke(hostId);
-                StateChanged?.Invoke(hostId);
-            }
+            if (notify) AgentsChanged?.Invoke(hostId);
         }
     }
 
-    private async Task ReloadAgentsOnWorkspaceChangedAsync(string hostId, RemoteHostClient client)
+    /// <summary>
+    /// The host says its agent catalog changed. When a read is in flight its result may predate the change,
+    /// so it is marked dirty and reads once more instead of publishing; otherwise a silent refresh starts.
+    /// Concurrent notifications coalesce into at most one extra read.
+    /// </summary>
+    private void InvalidateAgents(string hostId, RemoteHostClient client)
     {
-        long generation;
+        var start = false;
         lock (_gate)
         {
-            if (!_links.TryGetValue(hostId, out var link) || !ReferenceEquals(link.Client, client) || link.AgentsRescanning)
+            if (_disposed || !_links.TryGetValue(hostId, out var link) || !ReferenceEquals(link.Client, client)) return;
+            if (link.AgentsRefreshTask is not null)
             {
-                return;
+                link.AgentsRefreshDirty = true;
             }
-            generation = link.AgentsRefreshGeneration;
-        }
-        try
-        {
-            using var limit = new CancellationTokenSource(ConnectLimit);
-            var agents = await client.ListAgentsAsync(rescan: false, limit.Token).ConfigureAwait(false);
-            var changed = false;
-            lock (_gate)
+            else
             {
-                if (_links.TryGetValue(hostId, out var link)
-                    && ReferenceEquals(link.Client, client)
-                    && !link.AgentsRescanning
-                    && link.AgentsRefreshGeneration == generation)
-                {
-                    if (!AgentsEqual(link.Agents, agents))
-                    {
-                        link.Agents = agents;
-                        changed = true;
-                    }
-                }
-            }
-            if (changed)
-            {
-                AgentsChanged?.Invoke(hostId);
-                StateChanged?.Invoke(hostId);
+                start = true;
             }
         }
-        catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException) { }
+        if (start) _ = RefreshAgentsAsync(hostId, rescan: false);
     }
 
-    private static bool AgentsEqual(IReadOnlyList<AgentMessage> a, IReadOnlyList<AgentMessage> b)
-    {
-        if (a.Count != b.Count) return false;
-        for (var i = 0; i < a.Count; i++)
-        {
-            if (!string.Equals(a[i].Id, b[i].Id, StringComparison.Ordinal)
-                || !string.Equals(a[i].Name, b[i].Name, StringComparison.Ordinal)
-                || a[i].IsDefault != b[i].IsDefault
-                || a[i].SupportsAcp != b[i].SupportsAcp
-                || !string.Equals(a[i].DefaultSurface, b[i].DefaultSurface, StringComparison.Ordinal))
-            {
-                return false;
-            }
-        }
-        return true;
-    }
 
     private void OnLost(string hostId, RemoteHostClient client)
     {

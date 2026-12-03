@@ -1,7 +1,9 @@
 <Project>
     <PropertyGroup>
-        <TargetFramework>net10.0</TargetFramework>
+        <TargetFramework>net11.0</TargetFramework>
         <LangVersion>latest</LangVersion>
+        <!-- Keep macOS NativeAOT binaries stamped with minos 13.0 (matching packaging/macos/Info.plist) so macOS 13 stays launchable on .NET 11. -->
+        <AppleMinOSVersion Condition="'$(RuntimeIdentifier)' != '' And $(RuntimeIdentifier.StartsWith('osx'))">13.0</AppleMinOSVersion>
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
         <!-- 编码规范：.editorconfig 是唯一来源，这里让构建强制执行它。
@@ -9,10 +11,9 @@
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
         <!-- 依赖漏洞公告（NU1901-NU1904）随时可能新增，不应让构建突然失败；它们仍作为警告显示，需及时升级。 -->
         <WarningsNotAsErrors>$(WarningsNotAsErrors);NU1901;NU1902;NU1903;NU1904</WarningsNotAsErrors>
-        <!-- 存量裁剪问题，修复后删除这一行（只放行这两个编号，其他 IL2xxx/IL3xxx 仍是错误）：
-             IL2026 Workspace/WorkspaceView.axaml.cs 按名称反射查找 TKCode.Arc.DockTab；
-             IL2045 Octopus.Mobile/Remote/MobileRemote.cs 读取 AssemblyMetadata，iOS 裁剪会删掉该特性（ServiceUrl 可能为 null）。 -->
-        <WarningsNotAsErrors>$(WarningsNotAsErrors);IL2026;IL2045</WarningsNotAsErrors>
+        <!-- 存量裁剪问题，修复后删除这一行（只放行这一个编号，其他 IL2xxx/IL3xxx 仍是错误）：
+             IL2026 Workspace/WorkspaceView.axaml.cs 按名称反射查找 TKCode.Arc.DockTab。 -->
+        <WarningsNotAsErrors>$(WarningsNotAsErrors);IL2026</WarningsNotAsErrors>
         <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
         <AnalysisLevel>latest-recommended</AnalysisLevel>
         <!-- IDE0005（未使用的 using）只有生成 XML 文档时才在构建中报告；CS1591 等文档注释警告已在 .editorconfig 关闭。 -->
@@ -26,7 +27,7 @@
         <OctopusServiceUrl Condition="'$(OctopusServiceUrl)' == ''">https://octoterm.si</OctopusServiceUrl>
     </PropertyGroup>
     <ItemGroup Condition="'$(MSBuildProjectName)' != 'Octopus.SignalForwarder'">
-        <!-- Many projects use these types; .NET 11 carries the abstractions in its shared framework, net10.0 does not. -->
+        <!-- Shared DI container reference for desktop/host/test projects. -->
         <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     </ItemGroup>
 </Project>

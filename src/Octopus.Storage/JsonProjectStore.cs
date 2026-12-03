@@ -51,6 +51,7 @@ public sealed class JsonProjectStore(IAppPaths paths) : IProjectStore
             return document ?? new ProjectsDocument();
         }
         var hasDirtyRunConfig = false;
+    scanProjects:
         foreach (var project in document.Projects)
         {
             if (project?.RunConfigurations is not { Count: > 0 }) continue;
@@ -63,13 +64,11 @@ public sealed class JsonProjectStore(IAppPaths paths) : IProjectStore
                         if (!string.IsNullOrWhiteSpace(secretKey) && config.Env.ContainsKey(secretKey.Trim()))
                         {
                             hasDirtyRunConfig = true;
-                            break;
+                            break scanProjects;
                         }
                     }
                 }
-                if (hasDirtyRunConfig) break;
             }
-            if (hasDirtyRunConfig) break;
         }
         if (!hasDirtyRunConfig)
         {

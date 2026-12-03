@@ -110,6 +110,11 @@ public sealed class ThemeAmbientGridOverlay : Control
         }
     }
 
+    private static readonly IBrush FlatDarkBrush = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(Color.FromRgb(0x14, 0x17, 0x20));
+    private static readonly IBrush FlatLightBrush = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(Color.FromRgb(0xE6, 0xEC, 0xF5));
+    private static readonly IBrush VeilDarkBrush = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(Color.FromArgb(24, 20, 23, 32));
+    private static readonly IBrush VeilLightBrush = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(Color.FromArgb(32, 240, 244, 250));
+
     private void RenderGlassBackdrop(DrawingContext context, Rect rect, GlassEffect glass)
     {
         var isDark = ArcTheme.Manager.IsDark;
@@ -122,8 +127,7 @@ public sealed class ThemeAmbientGridOverlay : Control
         {
             if (reduceTransparency || !glass.FallbackMesh)
             {
-                var flat = isDark ? Color.FromRgb(0x14, 0x17, 0x20) : Color.FromRgb(0xE6, 0xEC, 0xF5);
-                context.FillRectangle(new SolidColorBrush(flat), rect);
+                context.FillRectangle(isDark ? FlatDarkBrush : FlatLightBrush, rect);
             }
             else
             {
@@ -157,10 +161,7 @@ public sealed class ThemeAmbientGridOverlay : Control
         // 3. Authentic macOS inactive-window breathing: slightly calmer matte veil when unfocused.
         if (!PluginThemes.IsWindowActive && nativeBackdrop && !reduceTransparency)
         {
-            var veilColor = isDark
-                ? Color.FromArgb(24, 20, 23, 32)
-                : Color.FromArgb(32, 240, 244, 250);
-            context.FillRectangle(new SolidColorBrush(veilColor), rect);
+            context.FillRectangle(isDark ? VeilDarkBrush : VeilLightBrush, rect);
         }
     }
 

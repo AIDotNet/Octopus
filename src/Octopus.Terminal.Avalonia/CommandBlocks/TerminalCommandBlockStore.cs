@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Text;
 using TKCode.Terminal.Core;
 
@@ -56,12 +57,14 @@ public sealed class TerminalCommandBlockStore
     private IReadOnlyList<TerminalCommandBlock>? _cachedSnapshot;
     private long _nextId = 1;
     private string? _pendingCommandLine;
+    private volatile bool _hasBlocks;
+    private volatile bool _hasRunningBlock;
 
     public event EventHandler? Changed;
 
-    public bool HasBlocks { get { lock (_gate) return _blocks.Count > 0; } }
+    public bool HasBlocks => _hasBlocks;
 
-    public bool HasRunningBlock { get { lock (_gate) return _blocks.Count > 0 && _blocks[^1].State == CommandState.Running; } }
+    public bool HasRunningBlock => _hasRunningBlock;
 
     public IReadOnlyList<TerminalCommandBlock> SnapshotAll()
     {
@@ -150,29 +153,53 @@ public sealed class TerminalCommandBlockStore
     {
         lock (_gate)
         {
-            for (var i = _blocks.Count - 1; i >= 0; i--)
+            var count = _blocks.Count;
+            if (count == 0) return null;
+            // Upper bound: first block whose PromptRow > absoluteRow.
+            var lo = 0;
+            var hi = count;
+            while (lo < hi)
+            {
+                var mid = lo + ((hi - lo) >> 1);
+                if (_blocks[mid].PromptRow <= absoluteRow) lo = mid + 1;
+                else hi = mid;
+            }
+            for (var i = lo - 1; i >= 0; i--)
             {
                 var b = _blocks[i];
-                var top = b.PromptRow;
                 var bottom = Math.Max(b.PromptRow, b.EndRow);
-                if (absoluteRow >= top && absoluteRow <= bottom)
+                if (absoluteRow <= bottom)
                 {
                     return GetSnapshotLocked(i);
                 }
+                // Blocks are monotonically ordered; once a previous block ends strictly before absoluteRow we can stop.
+                if (bottom < absoluteRow) break;
             }
             return null;
         }
+    }
+
+    private int FindIndexByIdLocked(long id)
+    {
+        var lo = 0;
+        var hi = _blocks.Count - 1;
+        while (lo <= hi)
+        {
+            var mid = lo + ((hi - lo) >> 1);
+            var midId = _blocks[mid].Id;
+            if (midId == id) return mid;
+            if (midId < id) lo = mid + 1;
+            else hi = mid - 1;
+        }
+        return -1;
     }
 
     public TerminalCommandBlock? FindById(long id)
     {
         lock (_gate)
         {
-            for (var i = 0; i < _blocks.Count; i++)
-            {
-                if (_blocks[i].Id == id) return GetSnapshotLocked(i);
-            }
-            return null;
+            var idx = FindIndexByIdLocked(id);
+            return idx >= 0 ? GetSnapshotLocked(idx) : null;
         }
     }
 
@@ -181,18 +208,17 @@ public sealed class TerminalCommandBlockStore
         var changed = false;
         lock (_gate)
         {
-            for (var i = 0; i < _blocks.Count; i++)
+            var idx = FindIndexByIdLocked(id);
+            if (idx >= 0)
             {
-                var block = _blocks[i];
-                if (block.Id != id) continue;
+                var block = _blocks[idx];
                 if (block.OutputStartRow is not null)
                 {
                     block.IsCollapsed = !block.IsCollapsed;
-                    _blockSnapshots[i] = null;
+                    _blockSnapshots[idx] = null;
                     _cachedSnapshot = null;
                     changed = true;
                 }
-                break;
             }
         }
         if (changed) Changed?.Invoke(this, EventArgs.Empty);
@@ -224,11 +250,16 @@ public sealed class TerminalCommandBlockStore
     {
         lock (_gate)
         {
-            for (var i = _blocks.Count - 1; i >= 0; i--)
+            // Lower bound: first block with PromptRow >= beforeAbsoluteRow.
+            var lo = 0;
+            var hi = _blocks.Count;
+            while (lo < hi)
             {
-                if (_blocks[i].PromptRow < beforeAbsoluteRow) return GetSnapshotLocked(i);
+                var mid = lo + ((hi - lo) >> 1);
+                if (_blocks[mid].PromptRow < beforeAbsoluteRow) lo = mid + 1;
+                else hi = mid;
             }
-            return null;
+            return lo > 0 ? GetSnapshotLocked(lo - 1) : null;
         }
     }
 
@@ -236,11 +267,16 @@ public sealed class TerminalCommandBlockStore
     {
         lock (_gate)
         {
-            for (var i = 0; i < _blocks.Count; i++)
+            // Upper bound: first block with PromptRow > afterAbsoluteRow.
+            var lo = 0;
+            var hi = _blocks.Count;
+            while (lo < hi)
             {
-                if (_blocks[i].PromptRow > afterAbsoluteRow) return GetSnapshotLocked(i);
+                var mid = lo + ((hi - lo) >> 1);
+                if (_blocks[mid].PromptRow <= afterAbsoluteRow) lo = mid + 1;
+                else hi = mid;
             }
-            return null;
+            return lo < _blocks.Count ? GetSnapshotLocked(lo) : null;
         }
     }
 
@@ -333,6 +369,7 @@ public sealed class TerminalCommandBlockStore
                 }
             }
             _cachedSnapshot = null;
+            RefreshFlagsLocked();
         }
         Changed?.Invoke(this, EventArgs.Empty);
     }
@@ -341,10 +378,9 @@ public sealed class TerminalCommandBlockStore
     public void OnUnknownOsc(ReadOnlySpan<byte> payload, long currentAbsoluteRow)
     {
         if (payload.IsEmpty) return;
-        var text = Encoding.UTF8.GetString(payload);
-        if (text.StartsWith("133;E;", StringComparison.Ordinal))
+        if (payload.StartsWith("133;E;"u8))
         {
-            var cmd = text[6..].Trim();
+            var cmd = Encoding.UTF8.GetString(payload[6..]).Trim();
             if (cmd.Length > 0)
             {
                 lock (_gate)
@@ -361,40 +397,47 @@ public sealed class TerminalCommandBlockStore
             return;
         }
 
-        if (!text.StartsWith("633;", StringComparison.Ordinal)) return;
-        var rest = text[4..];
-        if (rest.Length == 0) return;
+        if (!payload.StartsWith("633;"u8)) return;
+        var rest = payload[4..];
+        if (rest.IsEmpty) return;
 
         switch (rest[0])
         {
-            case 'A':
+            case (byte)'A':
                 OnSemanticPrompt(new SemanticPromptEvent(SemanticPromptKind.PromptStart, true, null, null, null), currentAbsoluteRow);
                 break;
-            case 'B':
+            case (byte)'B':
                 OnSemanticPrompt(new SemanticPromptEvent(SemanticPromptKind.InputStart, true, null, null, null), currentAbsoluteRow);
                 break;
-            case 'C':
+            case (byte)'C':
                 OnSemanticPrompt(new SemanticPromptEvent(SemanticPromptKind.OutputStart, true, null, null, null), currentAbsoluteRow);
                 break;
-            case 'D':
+            case (byte)'D':
             {
                 int? exitCode = null;
-                var semi = rest.IndexOf(';');
-                if (semi >= 0 && int.TryParse(rest[(semi + 1)..].Split(';')[0], out var parsed))
+                var semi = rest.IndexOf((byte)';');
+                if (semi >= 0)
                 {
-                    exitCode = parsed;
+                    var codeSpan = rest[(semi + 1)..];
+                    var nextSemi = codeSpan.IndexOf((byte)';');
+                    if (nextSemi >= 0) codeSpan = codeSpan[..nextSemi];
+                    if (Utf8Parser.TryParse(codeSpan, out int parsed, out var consumed) && consumed == codeSpan.Length)
+                    {
+                        exitCode = parsed;
+                    }
                 }
                 OnSemanticPrompt(new SemanticPromptEvent(SemanticPromptKind.CommandEnd, true, exitCode, null, null), currentAbsoluteRow);
                 break;
             }
-            case 'E':
+            case (byte)'E':
             {
-                var semi = rest.IndexOf(';');
+                var semi = rest.IndexOf((byte)';');
                 if (semi >= 0)
                 {
                     var body = rest[(semi + 1)..];
-                    var nonceSep = body.LastIndexOf(';');
-                    var cmd = (nonceSep > 0 ? body[..nonceSep] : body).Trim();
+                    var nonceSep = body.LastIndexOf((byte)';');
+                    var cmdSpan = nonceSep > 0 ? body[..nonceSep] : body;
+                    var cmd = Encoding.UTF8.GetString(cmdSpan).Trim();
                     if (cmd.Length > 0)
                     {
                         lock (_gate)
@@ -435,8 +478,16 @@ public sealed class TerminalCommandBlockStore
             _blockSnapshots.Clear();
             _cachedSnapshot = null;
             _pendingCommandLine = null;
+            RefreshFlagsLocked();
         }
         Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void RefreshFlagsLocked()
+    {
+        var count = _blocks.Count;
+        _hasBlocks = count > 0;
+        _hasRunningBlock = count > 0 && _blocks[count - 1].State == CommandState.Running;
     }
 
     private TerminalCommandBlock EnsureCurrentLocked(long currentAbsoluteRow)

@@ -41,7 +41,7 @@ public static class ShellIntegrationPlanner
             var env = CopyEnv(spec.Environment);
             env["OCTOPUS_SHELL_INTEGRATION"] = "1";
             var quoted = script.Replace("'", "\\'", StringComparison.Ordinal);
-            var args = new List<string>(spec.Arguments) { "-C", $"source '{quoted}'" };
+            List<string> args = [with(capacity: spec.Arguments.Count + 2), .. spec.Arguments, "-C", $"source '{quoted}'"];
             return spec with { Arguments = args, Environment = env };
         }
 
@@ -51,7 +51,7 @@ public static class ShellIntegrationPlanner
             var env = CopyEnv(spec.Environment);
             env["OCTOPUS_SHELL_INTEGRATION"] = "1";
             var quoted = script.Replace("'", "''", StringComparison.Ordinal);
-            var args = new List<string>(spec.Arguments) { "-NoExit", "-Command", $". '{quoted}'" };
+            List<string> args = [with(capacity: spec.Arguments.Count + 3), .. spec.Arguments, "-NoExit", "-Command", $". '{quoted}'"];
             return spec with { Arguments = args, Environment = env };
         }
 

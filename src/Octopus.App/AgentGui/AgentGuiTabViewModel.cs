@@ -4701,6 +4701,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
             // 3. Agents of other computers whose switch is on (design/27 §7.2): run there in a new branch workspace.
             var deviceCount = 0;
+        collectDeviceAgents:
             foreach (var device in _collab.ListDevices())
             {
                 if (!device.Online) continue;
@@ -4719,9 +4720,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         $"{device.Name}/{ag.Name}",
                         ag.AgentId,
                         Octopus.App.Plugins.PluginText.Get($"在 {device.Name} 上新建分支执行", $"Runs on {device.Name} in a new branch")));
-                    if (++deviceCount >= 6) break;
+                    if (++deviceCount >= 6) break collectDeviceAgents;
                 }
-                if (deviceCount >= 6) break;
             }
         }
         return result;

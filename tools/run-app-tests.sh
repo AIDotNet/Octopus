@@ -26,7 +26,7 @@ if [[ $build -eq 1 ]]; then
     dotnet build "$project" -c "$config" --nologo -v q || exit 1
 fi
 
-exe="$project/bin/$config/net10.0/Octopus.App.Tests"
+exe="$project/bin/$config/net11.0/Octopus.App.Tests"
 [[ -f "$exe" || -f "$exe.exe" ]] || { echo "test host not found: $exe" >&2; exit 1; }
 
 # while-read instead of mapfile: macOS ships bash 3.2.

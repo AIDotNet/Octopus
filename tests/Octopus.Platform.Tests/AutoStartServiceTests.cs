@@ -21,7 +21,7 @@ public sealed class AutoStartServiceTests : IDisposable
         var agentsDir = Path.Combine(_root, "mac-agents");
         var backend = new FakeMacLoginItemBackend();
 
-        Assert.False(new MacAutoStartService(Path.Combine(_root, "bin", "Debug", "net10.0"), agentsDir, backend).IsSupported);
+        Assert.False(new MacAutoStartService(Path.Combine(_root, "bin", "Debug", "net11.0"), agentsDir, backend).IsSupported);
         Assert.False(new MacAutoStartService("/private/var/folders/x/AppTranslocation/abc/d/Octopus.app/Contents/MacOS", agentsDir, backend).IsSupported);
         Assert.False(new MacAutoStartService("/Volumes/Octopus/Octopus.app/Contents/MacOS", agentsDir, backend).IsSupported);
     }

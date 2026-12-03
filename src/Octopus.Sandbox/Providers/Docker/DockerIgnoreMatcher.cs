@@ -119,6 +119,6 @@ internal sealed class DockerIgnoreMatcher
 
         // A match on a directory excludes its whole subtree, matching Docker's prune behavior.
         builder.Append("(?:/.*)?$");
-        return new Regex(builder.ToString(), RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        return new Regex(builder.ToString(), RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
     }
 }

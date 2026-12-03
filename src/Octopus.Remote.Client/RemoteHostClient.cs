@@ -1015,6 +1015,9 @@ public sealed class RemoteHostClient : IAsyncDisposable
 
     internal ValueTask SendDataAsync(FrameType type, uint channel, ReadOnlySpan<byte> payload) => _connection.SendDataAsync(type, channel, payload);
 
+    internal ValueTask SendDataAsync(FrameType type, uint channel, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken = default) =>
+        _connection.SendDataAsync(type, channel, payload, cancellationToken);
+
     internal uint Register(RemoteTerminalConnection terminal)
     {
         while (true)

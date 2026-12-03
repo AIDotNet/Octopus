@@ -319,13 +319,17 @@ public sealed partial class GitService
         {
             foreach (var candidate in new[] { "main", "master", "trunk" })
             {
-                var remoteCheck = await RunAsync(["-C", repositoryRoot, "rev-parse", "--verify", "-q", "refs/remotes/origin/" + candidate], null, cancellationToken).ConfigureAwait(false);
-                var localCheck = await RunAsync(["-C", repositoryRoot, "rev-parse", "--verify", "-q", "refs/heads/" + candidate], null, cancellationToken).ConfigureAwait(false);
+                var remoteRef = "refs/remotes/origin/" + candidate;
+                var localRef = "refs/heads/" + candidate;
+                var remoteTask = RunAsync(["-C", repositoryRoot, "rev-parse", "--verify", "-q", remoteRef], null, cancellationToken);
+                var localTask = RunAsync(["-C", repositoryRoot, "rev-parse", "--verify", "-q", localRef], null, cancellationToken);
+                var remoteCheck = await remoteTask.ConfigureAwait(false);
+                var localCheck = await localTask.ConfigureAwait(false);
                 if (remoteCheck is { Succeeded: true } || localCheck is { Succeeded: true })
                 {
                     branch = candidate;
-                    if (remoteCheck is { Succeeded: true }) await TryAddRefAsync("refs/remotes/origin/" + candidate, isRemote: true).ConfigureAwait(false);
-                    if (localCheck is { Succeeded: true }) await TryAddRefAsync("refs/heads/" + candidate, isRemote: false).ConfigureAwait(false);
+                    if (remoteCheck is { Succeeded: true } && seen.Add(remoteRef)) refs.Add((remoteRef, true));
+                    if (localCheck is { Succeeded: true } && seen.Add(localRef)) refs.Add((localRef, false));
                     break;
                 }
             }

@@ -1,3 +1,5 @@
+using System.Collections.Frozen;
+
 namespace Octopus.FileSystem;
 
 /// <summary>
@@ -100,13 +102,18 @@ internal sealed class TreeWatcher : IDisposable
         return false;
     }
 
-    private static bool IsNoisyDirectory(ReadOnlySpan<char> segment) =>
-        segment.Equals("node_modules", StringComparison.OrdinalIgnoreCase)
-        || segment.Equals("obj", StringComparison.OrdinalIgnoreCase)
-        || segment.Equals("__pycache__", StringComparison.OrdinalIgnoreCase)
-        || segment.Equals(".vs", StringComparison.OrdinalIgnoreCase)
-        || segment.Equals(".gradle", StringComparison.OrdinalIgnoreCase)
-        || segment.Equals(".cache", StringComparison.OrdinalIgnoreCase);
+    private static readonly FrozenSet<string> NoisyDirectories = FrozenSet.ToFrozenSet(
+        [
+            "node_modules", "obj", "bin", "dist", "build", "__pycache__",
+            ".vs", ".gradle", ".cache", ".next", ".nuxt", ".venv",
+            "vendor", "Pods", "target",
+        ],
+        StringComparer.OrdinalIgnoreCase);
+
+    private static readonly FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> NoisyDirectoryLookup =
+        NoisyDirectories.GetAlternateLookup<ReadOnlySpan<char>>();
+
+    private static bool IsNoisyDirectory(ReadOnlySpan<char> segment) => NoisyDirectoryLookup.Contains(segment);
 
     private void Flush()
     {

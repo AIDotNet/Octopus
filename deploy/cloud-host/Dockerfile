@@ -2,7 +2,7 @@
 # Build from the Octopus repository root:
 #   docker build -f deploy/cloud-host/Dockerfile -t octopus-cloud-host:dev .
 
-ARG DOTNET_SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:10.0
+ARG DOTNET_SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0
 ARG RUNTIME_BASE_IMAGE=ubuntu:24.04
 
 FROM ${DOTNET_SDK_IMAGE} AS build

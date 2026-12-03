@@ -50,6 +50,11 @@ public sealed class CalmActivityIndicator : Control
     private bool _isRegistered;
     private bool _isEffectivelyVisible;
     private Visual? _watchedAncestor;
+    private Color _cachedAccent;
+    private IBrush? _cachedAccentBrush;
+    private double _cachedRingStroke;
+    private IPen? _cachedTrackPen;
+    private IPen? _cachedArcPen;
 
     static CalmActivityIndicator()
     {
@@ -251,26 +256,39 @@ public sealed class CalmActivityIndicator : Control
         if (w <= 0.5 || h <= 0.5) return;
 
         var accent = ResolveAccentColor();
+        var baseBrush = GetCachedAccentBrush(accent);
         var elapsedSec = _isEffectivelyVisible ? SharedClock.Elapsed.TotalSeconds : 0.25;
 
         switch (Mode)
         {
             case CalmActivityMode.Ring:
-                RenderRing(context, w, h, accent, elapsedSec);
+                RenderRing(context, w, h, accent, baseBrush, elapsedSec);
                 break;
             case CalmActivityMode.PulseDot:
-                RenderPulseDot(context, w, h, accent, elapsedSec);
+                RenderPulseDot(context, w, h, baseBrush, elapsedSec);
                 break;
             case CalmActivityMode.ShimmerBar:
-                RenderShimmerBar(context, w, h, accent, elapsedSec);
+                RenderShimmerBar(context, w, h, baseBrush, elapsedSec);
                 break;
             case CalmActivityMode.Wave:
-                RenderWave(context, w, h, accent, elapsedSec);
+                RenderWave(context, w, h, baseBrush, elapsedSec);
                 break;
         }
     }
 
-    private static void RenderRing(DrawingContext context, double w, double h, Color accent, double elapsedSec)
+    private IBrush GetCachedAccentBrush(Color accent)
+    {
+        if (_cachedAccentBrush is null || _cachedAccent != accent)
+        {
+            _cachedAccent = accent;
+            _cachedAccentBrush = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(accent);
+            _cachedTrackPen = null;
+            _cachedArcPen = null;
+        }
+        return _cachedAccentBrush;
+    }
+
+    private void RenderRing(DrawingContext context, double w, double h, Color accent, IBrush baseBrush, double elapsedSec)
     {
         var size = Math.Min(w, h);
         var cx = w * 0.5;
@@ -278,9 +296,16 @@ public sealed class CalmActivityIndicator : Control
         var stroke = Math.Clamp(size * 0.17, 1.35, 2.2);
         var radius = Math.Max(1.5, (size - stroke) * 0.5);
 
+        if (_cachedTrackPen is null || _cachedArcPen is null || Math.Abs(_cachedRingStroke - stroke) > 0.01)
+        {
+            _cachedRingStroke = stroke;
+            var trackBrush = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(Color.FromArgb(0x2E, accent.R, accent.G, accent.B));
+            _cachedTrackPen = new Pen(trackBrush, stroke).ToImmutable();
+            _cachedArcPen = new Pen(baseBrush, stroke, lineCap: PenLineCap.Round).ToImmutable();
+        }
+
         // Soft full circular track underneath so the badge always feels anchored.
-        var trackBrush = new SolidColorBrush(Color.FromArgb(0x2E, accent.R, accent.G, accent.B));
-        context.DrawEllipse(null, new Pen(trackBrush, stroke), new Point(cx, cy), radius, radius);
+        context.DrawEllipse(null, _cachedTrackPen, new Point(cx, cy), radius, radius);
 
         // Smooth 1.25s unhurried rotation with gently breathing arc length (100°..230°).
         const double period = 1.25;
@@ -293,22 +318,18 @@ public sealed class CalmActivityIndicator : Control
         var startPt = new Point(cx + radius * Math.Cos(startRad), cy + radius * Math.Sin(startRad));
         var endPt = new Point(cx + radius * Math.Cos(endRad), cy + radius * Math.Sin(endRad));
 
-        var figure = new PathFigure { StartPoint = startPt, IsClosed = false, IsFilled = false };
-        figure.Segments!.Add(new ArcSegment
+        var geometry = new StreamGeometry();
+        using (var ctx = geometry.Open())
         {
-            Point = endPt,
-            Size = new Size(radius, radius),
-            IsLargeArc = sweepDeg > 180.0,
-            SweepDirection = SweepDirection.Clockwise,
-        });
-        var geometry = new PathGeometry();
-        geometry.Figures!.Add(figure);
+            ctx.BeginFigure(startPt, isFilled: false);
+            ctx.ArcTo(endPt, new Size(radius, radius), 0, isLargeArc: sweepDeg > 180.0, SweepDirection.Clockwise);
+            ctx.EndFigure(isClosed: false);
+        }
 
-        var pen = new Pen(new SolidColorBrush(accent), stroke, lineCap: PenLineCap.Round);
-        context.DrawGeometry(null, pen, geometry);
+        context.DrawGeometry(null, _cachedArcPen, geometry);
     }
 
-    private static void RenderPulseDot(DrawingContext context, double w, double h, Color accent, double elapsedSec)
+    private static void RenderPulseDot(DrawingContext context, double w, double h, IBrush baseBrush, double elapsedSec)
     {
         var size = Math.Min(w, h);
         var cx = w * 0.5;
@@ -320,41 +341,34 @@ public sealed class CalmActivityIndicator : Control
         var wave = 0.5 - 0.5 * Math.Cos(phase * Math.PI * 2.0); // 0 -> 1 -> 0 smoothly
 
         var haloRadius = size * (0.28 + 0.21 * phase);
-        var haloAlpha = (byte)Math.Round(Math.Clamp((1.0 - phase) * 0.42, 0.0, 0.42) * 255.0);
-        if (haloAlpha > 4)
+        var haloOpacity = Math.Clamp((1.0 - phase) * 0.42, 0.0, 0.42);
+        if (haloOpacity > 4.0 / 255.0)
         {
-            context.DrawEllipse(
-                new SolidColorBrush(Color.FromArgb(haloAlpha, accent.R, accent.G, accent.B)),
-                null,
-                new Point(cx, cy),
-                haloRadius,
-                haloRadius);
+            using (context.PushOpacity(haloOpacity))
+            {
+                context.DrawEllipse(baseBrush, null, new Point(cx, cy), haloRadius, haloRadius);
+            }
         }
 
         var coreRadius = size * (0.25 + 0.045 * wave);
-        var coreAlpha = (byte)Math.Round((0.76 + 0.24 * wave) * 255.0);
-        context.DrawEllipse(
-            new SolidColorBrush(Color.FromArgb(coreAlpha, accent.R, accent.G, accent.B)),
-            null,
-            new Point(cx, cy),
-            coreRadius,
-            coreRadius);
+        using (context.PushOpacity(0.76 + 0.24 * wave))
+        {
+            context.DrawEllipse(baseBrush, null, new Point(cx, cy), coreRadius, coreRadius);
+        }
     }
 
-    private static void RenderShimmerBar(DrawingContext context, double w, double h, Color accent, double elapsedSec)
+    private static void RenderShimmerBar(DrawingContext context, double w, double h, IBrush baseBrush, double elapsedSec)
     {
         var barHeight = Math.Clamp(h, 3.0, 4.5);
         var top = (h - barHeight) * 0.5;
         var radius = barHeight * 0.5;
         var trackRect = new Rect(0, top, w, barHeight);
 
-        var trackAlpha = ArcTheme.Manager.IsDark ? (byte)0x2E : (byte)0x22;
-        context.DrawRectangle(
-            new SolidColorBrush(Color.FromArgb(trackAlpha, accent.R, accent.G, accent.B)),
-            null,
-            trackRect,
-            radius,
-            radius);
+        var trackOpacity = ArcTheme.Manager.IsDark ? (0x2E / 255.0) : (0x22 / 255.0);
+        using (context.PushOpacity(trackOpacity))
+        {
+            context.DrawRectangle(baseBrush, null, trackRect, radius, radius);
+        }
 
         // Smooth 1.65s sinusoidal back-and-forth capsule sweep inside the track.
         const double period = 1.65;
@@ -365,11 +379,13 @@ public sealed class CalmActivityIndicator : Control
         var x = travel * t;
 
         var thumbRect = new Rect(x, top, thumbWidth, barHeight);
-        var thumbBrush = new SolidColorBrush(Color.FromArgb(0xCC, accent.R, accent.G, accent.B));
-        context.DrawRectangle(thumbBrush, null, thumbRect, radius, radius);
+        using (context.PushOpacity(0xCC / 255.0))
+        {
+            context.DrawRectangle(baseBrush, null, thumbRect, radius, radius);
+        }
     }
 
-    private static void RenderWave(DrawingContext context, double w, double h, Color accent, double elapsedSec)
+    private static void RenderWave(DrawingContext context, double w, double h, IBrush baseBrush, double elapsedSec)
     {
         const int barCount = 3;
         const double period = 1.25;
@@ -385,16 +401,14 @@ public sealed class CalmActivityIndicator : Control
             var phase = ((elapsedSec / period) + i * 0.18) % 1.0;
             var wave = 0.5 - 0.5 * Math.Cos(phase * Math.PI * 2.0);
             var barH = minH + (maxH - minH) * wave;
-            var alpha = (byte)Math.Round((0.52 + 0.48 * wave) * 255.0);
+            var opacity = 0.52 + 0.48 * wave;
             var x = startX + i * (barWidth + gap);
             var y = (h - barH) * 0.5;
             var r = barWidth * 0.5;
-            context.DrawRectangle(
-                new SolidColorBrush(Color.FromArgb(alpha, accent.R, accent.G, accent.B)),
-                null,
-                new Rect(x, y, barWidth, barH),
-                r,
-                r);
+            using (context.PushOpacity(opacity))
+            {
+                context.DrawRectangle(baseBrush, null, new Rect(x, y, barWidth, barH), r, r);
+            }
         }
     }
 

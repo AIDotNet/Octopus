@@ -187,7 +187,7 @@ public static class StartupTrace
             if (!string.IsNullOrEmpty(path))
             {
                 s_signalFd = NativeOpen(path, OpenWriteAppend, 0x1A4);
-                s_signalBuffer = Marshal.AllocHGlobal(256);
+                s_signalBuffer = Marshal.AllocHGlobal(SignalBufferCapacity);
             }
 
             // Self-pipe so the watcher thread blocks in the kernel with zero idle wakeups until SIGHUP actually fires.
@@ -245,11 +245,11 @@ public static class StartupTrace
             if (s_signalFd < 0 || s_signalBuffer == IntPtr.Zero) return;
             var buffer = (byte*)s_signalBuffer;
             var n = 0;
-            Append(buffer, ref n, "[signal] SIGHUP from pid=");
-            AppendInt(buffer, ref n, pid);
-            Append(buffer, ref n, " uid=");
-            AppendInt(buffer, ref n, uid);
-            Append(buffer, ref n, " (ignored)\n");
+            Append(buffer, SignalBufferCapacity, ref n, "[signal] SIGHUP from pid=");
+            AppendInt(buffer, SignalBufferCapacity, ref n, pid);
+            Append(buffer, SignalBufferCapacity, ref n, " uid=");
+            AppendInt(buffer, SignalBufferCapacity, ref n, uid);
+            Append(buffer, SignalBufferCapacity, ref n, " (ignored)\n");
             _ = NativeWrite(s_signalFd, (nint)buffer, n);
         }
         catch
@@ -258,31 +258,43 @@ public static class StartupTrace
         }
     }
 
-    private static unsafe void Append(byte* buffer, ref int n, string text)
+    private const int SignalBufferCapacity = 256;
+
+    private static unsafe void Append(byte* buffer, int capacity, ref int n, string text)
     {
-        foreach (var c in text) buffer[n++] = c > 0x7f ? (byte)'?' : (byte)c;
+        foreach (var c in text)
+        {
+            if (n >= capacity) return;
+            buffer[n++] = c > 0x7f ? (byte)'?' : (byte)c;
+        }
     }
 
-    private static unsafe void AppendInt(byte* buffer, ref int n, int value)
+    private static unsafe void AppendInt(byte* buffer, int capacity, ref int n, int value)
     {
+        if (n >= capacity) return;
+        uint magnitude;
         if (value < 0)
         {
             buffer[n++] = (byte)'-';
-            value = -value;
+            magnitude = unchecked((uint)-(long)value);
         }
-        if (value == 0)
+        else
         {
-            buffer[n++] = (byte)'0';
+            magnitude = (uint)value;
+        }
+        if (magnitude == 0)
+        {
+            if (n < capacity) buffer[n++] = (byte)'0';
             return;
         }
         var digits = stackalloc byte[10];
         var count = 0;
-        while (value > 0 && count < 10)
+        while (magnitude > 0 && count < 10)
         {
-            digits[count++] = (byte)('0' + value % 10);
-            value /= 10;
+            digits[count++] = (byte)('0' + (magnitude % 10));
+            magnitude /= 10;
         }
-        while (count > 0) buffer[n++] = digits[--count];
+        while (count > 0 && n < capacity) buffer[n++] = digits[--count];
     }
 
     private static unsafe void WatchSignalFlag()

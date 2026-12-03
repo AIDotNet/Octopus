@@ -47,7 +47,7 @@ public sealed class MiniPtyConnection : ITerminalConnection
     public ValueTask WriteAsync(ReadOnlyMemory<byte> input, CancellationToken cancellationToken = default)
     {
         if (_session.HasExited) return ValueTask.CompletedTask;
-        try { return new ValueTask(_session.WriteInputAsync(input, cancellationToken).AsTask()); }
+        try { return _session.WriteInputAsync(input, cancellationToken); }
         catch (ObjectDisposedException) { return ValueTask.CompletedTask; }
     }
 

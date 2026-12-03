@@ -89,7 +89,7 @@ public sealed class AcpStreamableHttpTransport : IAcpTransport
                     catch (OperationCanceledException) { }
                     catch (Exception ex)
                     {
-                        _incoming.Writer.TryWrite(new IncomingItem(null, $"ACP HTTP SSE response stream ended: {ex.Message}", null));
+                        _incoming.Writer.TryWrite($"ACP HTTP SSE response stream ended: {ex.Message}");
                     }
                 }
             }, CancellationToken.None);
@@ -122,17 +122,17 @@ public sealed class AcpStreamableHttpTransport : IAcpTransport
         {
             await foreach (var item in _incoming.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
             {
-                if (item.Doc is not null)
+                switch (item)
                 {
-                    onMessage(item.Doc);
-                }
-                else if (item.Oversized is not null)
-                {
-                    onOversized(item.Oversized);
-                }
-                else if (!string.IsNullOrEmpty(item.OtherLine))
-                {
-                    onOtherLine(item.OtherLine);
+                    case JsonDocument doc:
+                        onMessage(doc);
+                        break;
+                    case OversizedAcpLine oversized:
+                        onOversized(oversized);
+                        break;
+                    case string otherLine when !string.IsNullOrEmpty(otherLine):
+                        onOtherLine(otherLine);
+                        break;
                 }
             }
         }
@@ -226,7 +226,7 @@ public sealed class AcpStreamableHttpTransport : IAcpTransport
         if (byteCount > MaxLineBytes)
         {
             var prefix = trimmed.Length > 4096 ? trimmed[..4096] : trimmed;
-            _incoming.Writer.TryWrite(new IncomingItem(null, null, new OversizedAcpLine(prefix, byteCount, NdjsonLineFramer.TryExtractId(prefix))));
+            _incoming.Writer.TryWrite(new OversizedAcpLine(prefix, byteCount, NdjsonLineFramer.TryExtractId(prefix)));
             return;
         }
 
@@ -235,14 +235,14 @@ public sealed class AcpStreamableHttpTransport : IAcpTransport
             var doc = JsonDocument.Parse(trimmed);
             if (doc.RootElement.ValueKind == JsonValueKind.Object)
             {
-                _incoming.Writer.TryWrite(new IncomingItem(doc, null, null));
+                _incoming.Writer.TryWrite(doc);
                 return;
             }
             doc.Dispose();
         }
         catch (JsonException) { }
 
-        _incoming.Writer.TryWrite(new IncomingItem(null, trimmed, null));
+        _incoming.Writer.TryWrite(trimmed);
     }
 
     private void ApplyHeaders(HttpRequestMessage req)
@@ -276,5 +276,5 @@ public sealed class AcpStreamableHttpTransport : IAcpTransport
         }
     }
 
-    private sealed record IncomingItem(JsonDocument? Doc, string? OtherLine, OversizedAcpLine? Oversized);
+    private union IncomingItem(JsonDocument, string, OversizedAcpLine);
 }

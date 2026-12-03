@@ -11,6 +11,7 @@ public enum FrameCompressionKind : byte
     None = 0,
     Deflate = 1,
     Brotli = 2,
+    Zstandard = 3,
 }
 
 /// <summary>
@@ -30,12 +31,14 @@ public static class FrameCodec
     private const int MinSavingsBytes = 32;
 
     public static FrameCompressionKind ParseKind(string? name) =>
-        string.Equals(name, CompressionAlgorithms.Brotli, StringComparison.OrdinalIgnoreCase) ? FrameCompressionKind.Brotli
+        string.Equals(name, CompressionAlgorithms.Zstandard, StringComparison.OrdinalIgnoreCase) ? FrameCompressionKind.Zstandard
+        : string.Equals(name, CompressionAlgorithms.Brotli, StringComparison.OrdinalIgnoreCase) ? FrameCompressionKind.Brotli
         : string.Equals(name, CompressionAlgorithms.Deflate, StringComparison.OrdinalIgnoreCase) ? FrameCompressionKind.Deflate
         : FrameCompressionKind.None;
 
     public static string? NameOf(FrameCompressionKind kind) => kind switch
     {
+        FrameCompressionKind.Zstandard => CompressionAlgorithms.Zstandard,
         FrameCompressionKind.Brotli => CompressionAlgorithms.Brotli,
         FrameCompressionKind.Deflate => CompressionAlgorithms.Deflate,
         _ => null,
@@ -156,6 +159,13 @@ public static class FrameCodec
         var output = new byte[uncompressedLength];
         switch (kind)
         {
+            case FrameCompressionKind.Zstandard:
+                if (!ZstandardDecoder.TryDecompress(compressed, output, out var zstdWritten) || zstdWritten != output.Length)
+                {
+                    throw new IOException("A Zstandard-compressed frame failed to decompress.");
+                }
+                return output;
+
             case FrameCompressionKind.Brotli:
                 if (!BrotliDecoder.TryDecompress(compressed, output, out var brotliWritten) || brotliWritten != output.Length)
                 {
@@ -196,6 +206,10 @@ public static class FrameCodec
         if (destination.IsEmpty) return false;
         switch (kind)
         {
+            case FrameCompressionKind.Zstandard:
+                // Level 3 with 1 MiB window gives 3-5x faster real-time compression than Brotli q4 at comparable ratio.
+                return ZstandardEncoder.TryCompress(source, destination, out bytesWritten, quality: 3, windowLog2: 20);
+
             case FrameCompressionKind.Brotli:
                 // Quality 4 with window 20 gives fast, low-memory compression suitable for real-time terminal and JSON streams.
                 return BrotliEncoder.TryCompress(source, destination, out bytesWritten, quality: 4, window: 20);

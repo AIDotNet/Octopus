@@ -845,6 +845,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                 ? room.PendingDeliveries.Select(p => p.OperationId).ToHashSet(StringComparer.Ordinal)
                 : null;
             var needsRepair = false;
+        scanTurns:
             foreach (var msg in room.Messages)
             {
                 foreach (var turn in msg.Turns)
@@ -852,10 +853,9 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                     if (turn.Status == BotGroupTurnStatus.Running && (pendingOps is null || !pendingOps.Contains(turn.OperationId)))
                     {
                         needsRepair = true;
-                        break;
+                        break scanTurns;
                     }
                 }
-                if (needsRepair) break;
             }
 
             if (needsRepair)

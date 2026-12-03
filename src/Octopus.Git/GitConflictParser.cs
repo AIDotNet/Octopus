@@ -25,13 +25,54 @@ public static class GitConflictParser
     private const string MidMarker = "=======";
     private const string EndMarker = ">>>>>>>";
 
-    public static bool HasConflictMarkers(string text) => Parse(text).Count > 0;
+    public static bool HasConflictMarkers(string text)
+    {
+        if (string.IsNullOrEmpty(text) || !text.Contains(StartMarker, StringComparison.Ordinal)) return false;
+        var span = text.AsSpan();
+        var state = 0; // 0 = seeking StartMarker, 1 = seeking MidMarker, 2 = seeking EndMarker
+        var i = 0;
+        while (i <= span.Length)
+        {
+            var lineStart = i;
+            while (i < span.Length && span[i] != '\n' && span[i] != '\r') i++;
+            var line = span[lineStart..i];
+            if (i < span.Length)
+            {
+                if (span[i] == '\r' && i + 1 < span.Length && span[i + 1] == '\n') i += 2;
+                else i++;
+            }
+            else
+            {
+                i++;
+            }
+
+            if (state == 0)
+            {
+                if (line.StartsWith(StartMarker, StringComparison.Ordinal)) state = 1;
+            }
+            else if (state == 1)
+            {
+                if (line.StartsWith(MidMarker, StringComparison.Ordinal)) state = 2;
+            }
+            else if (line.StartsWith(EndMarker, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     public static IReadOnlyList<GitConflictHunk> Parse(string text)
     {
         if (string.IsNullOrEmpty(text)) return [];
-        var normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
-        var lines = normalized.Split('\n');
+        return ParseLines(SplitNormalizedLines(text));
+    }
+
+    private static string[] SplitNormalizedLines(string text) =>
+        text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+
+    private static List<GitConflictHunk> ParseLines(string[] lines)
+    {
         var hunks = new List<GitConflictHunk>();
 
         var i = 0;
@@ -98,16 +139,16 @@ public static class GitConflictParser
     /// <summary>Resolves one conflict hunk by zero-based index and returns the updated document text.</summary>
     public static string ResolveHunk(string text, int hunkIndex, GitConflictChoice choice)
     {
-        var hunks = Parse(text);
+        if (string.IsNullOrEmpty(text)) return text;
+        var lines = SplitNormalizedLines(text);
+        var hunks = ParseLines(lines);
         if (hunkIndex < 0 || hunkIndex >= hunks.Count) return text;
         var target = hunks[hunkIndex];
 
         var usesCrLf = text.Contains("\r\n", StringComparison.Ordinal);
         var newline = usesCrLf ? "\r\n" : "\n";
-        var normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
-        var lines = normalized.Split('\n');
 
-        var output = new List<string>(lines.Length);
+        List<string> output = [with(capacity: lines.Length)];
         for (var i = 0; i < lines.Length; i++)
         {
             if (i == target.StartLine - 1)
@@ -126,15 +167,15 @@ public static class GitConflictParser
     /// <summary>Resolves every conflict hunk in <paramref name="text"/> with <paramref name="choice"/>.</summary>
     public static string ResolveAll(string text, GitConflictChoice choice)
     {
-        var hunks = Parse(text);
+        if (string.IsNullOrEmpty(text)) return text;
+        var lines = SplitNormalizedLines(text);
+        var hunks = ParseLines(lines);
         if (hunks.Count == 0) return text;
 
         var usesCrLf = text.Contains("\r\n", StringComparison.Ordinal);
         var newline = usesCrLf ? "\r\n" : "\n";
-        var normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
-        var lines = normalized.Split('\n');
 
-        var output = new List<string>(lines.Length);
+        List<string> output = [with(capacity: lines.Length)];
         var hunkIdx = 0;
         for (var i = 0; i < lines.Length; i++)
         {

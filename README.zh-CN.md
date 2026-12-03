@@ -13,7 +13,7 @@
 [![GitHub Release](https://img.shields.io/github/v/release/AIDotNet/Octopus?include_prereleases&style=flat-square)](https://github.com/AIDotNet/Octopus/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/AIDotNet/Octopus/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/AIDotNet/Octopus/actions/workflows/ci.yml)
 [![GitHub Stars](https://img.shields.io/github/stars/AIDotNet/Octopus?style=flat-square)](https://github.com/AIDotNet/Octopus/stargazers)
-[![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?style=flat-square)](https://dotnet.microsoft.com/)
+[![.NET 11](https://img.shields.io/badge/.NET-11-512BD4?style=flat-square)](https://dotnet.microsoft.com/)
 [![Avalonia 12.2](https://img.shields.io/badge/Avalonia-12.2.0-8B44AC?style=flat-square)](https://avaloniaui.net/)
 [![TKCode.Arc 1.3](https://img.shields.io/badge/TKCode.Arc-1.3.1-0EA5E9?style=flat-square)](https://docs.tkcode.si)
 
@@ -27,7 +27,7 @@
 
 | 维度 | Octopus 提供的能力 |
 | --- | --- |
-| **原生高性能** | 基于 .NET 10、Avalonia 12 与 NativeAOT 原生编译，覆盖 macOS / Windows / Linux —— 启动快、内存占用低，无浏览器内核开销。 |
+| **原生高性能** | 基于 .NET 11、Avalonia 12 与 NativeAOT 原生编译，覆盖 macOS / Windows / Linux —— 启动快、内存占用低，无浏览器内核开销。 |
 | **61 款智能体 · 双模式** | 自动探测 61 款主流编码智能体 CLI；其中 **49 款支持 ACP 图形界面**，可在真终端与图形对话间无缝切换，支持多订阅账户隔离。 |
 | **零知识远程接管** | 通过局域网直连、官方密文中转或自托管服务，在另一台电脑或 Android 手机端继续操控主机 —— 私钥永不出设备。 |
 | **插件与透明安全** | 内置 `Jaunt` 独立 JS 插件引擎与细粒度授权、92 天多账户用量账单导出，以及 ECDSA P-256 签名校验的自动更新。 |
@@ -176,7 +176,7 @@
 ## 开发与架构
 
 ### 环境要求
-- **.NET 10 SDK**（具体版本见 [`global.json`](global.json)）；macOS 13 及以上可运行。
+- **.NET 11 SDK**（具体版本见 [`global.json`](global.json)）；macOS 13 及以上可运行。
 - 可选：构建移动端原生包需安装 `android` / `ios` 工作负载（见 [`Octopus.Mobile.slnx`](Octopus.Mobile.slnx)）。
 
 ### 快速运行与测试

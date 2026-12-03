@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
@@ -286,11 +287,15 @@ public sealed class SecureChannel : IAsyncDisposable
         if (message.Length > MaxMessageLength) throw new ArgumentException($"A message is at most {MaxMessageLength} bytes.", nameof(message));
         if (Volatile.Read(ref _disposed) != 0) throw new IOException("The channel is closed.");
         await _sending.WaitAsync(cancellationToken).ConfigureAwait(false);
+        byte[]? rented = null;
         try
         {
             if (Volatile.Read(ref _disposed) != 0) throw new IOException("The channel is closed.");
             // Sealed and sent under the same lock: the counter of a record is its place on the wire.
-            await _transport.SendAsync(_send.Seal(message.Span, default), cancellationToken).ConfigureAwait(false);
+            var recordLength = message.Length + TagLength;
+            rented = ArrayPool<byte>.Shared.Rent(recordLength);
+            _send.Seal(message.Span, default, rented.AsSpan(0, recordLength));
+            await _transport.SendAsync(rented.AsMemory(0, recordLength), cancellationToken).ConfigureAwait(false);
         }
         catch (ObjectDisposedException)
         {
@@ -299,6 +304,7 @@ public sealed class SecureChannel : IAsyncDisposable
         }
         finally
         {
+            if (rented is not null) ArrayPool<byte>.Shared.Return(rented);
             _sending.Release();
         }
     }
@@ -348,19 +354,25 @@ public sealed class SecureChannel : IAsyncDisposable
     /// <summary>One direction of the channel: its key and the number of the next record.</summary>
     private sealed class Direction(byte[] key) : IDisposable
     {
+        private readonly Lock _gate = new();
         private readonly AesGcm _cipher = new(key, TagLength);
         private ulong _counter;
 
         public byte[] Seal(ReadOnlySpan<byte> plaintext, ReadOnlySpan<byte> associated)
         {
             var record = new byte[plaintext.Length + TagLength];
+            Seal(plaintext, associated, record);
+            return record;
+        }
+
+        public void Seal(ReadOnlySpan<byte> plaintext, ReadOnlySpan<byte> associated, Span<byte> destination)
+        {
             Span<byte> nonce = stackalloc byte[12];
-            lock (_cipher)
+            lock (_gate)
             {
                 BinaryPrimitives.WriteUInt64BigEndian(nonce[4..], _counter++);
-                _cipher.Encrypt(nonce, plaintext, record.AsSpan(0, plaintext.Length), record.AsSpan(plaintext.Length), associated);
+                _cipher.Encrypt(nonce, plaintext, destination[..plaintext.Length], destination.Slice(plaintext.Length, TagLength), associated);
             }
-            return record;
         }
 
         public byte[] Open(ReadOnlySpan<byte> record, ReadOnlySpan<byte> associated)
@@ -368,7 +380,7 @@ public sealed class SecureChannel : IAsyncDisposable
             if (record.Length < TagLength) throw new HandshakeException(HandshakeFailure.Authentication, "A record is too short.");
             var plaintext = new byte[record.Length - TagLength];
             Span<byte> nonce = stackalloc byte[12];
-            lock (_cipher)
+            lock (_gate)
             {
                 BinaryPrimitives.WriteUInt64BigEndian(nonce[4..], _counter);
                 try

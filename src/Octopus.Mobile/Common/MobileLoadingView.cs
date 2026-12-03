@@ -37,6 +37,7 @@ public sealed class MobileLoadingView : Control
     private static readonly double[] ListTitleWidths = [0.54, 0.40, 0.62, 0.46, 0.58, 0.36];
     private static readonly double[] ListSubWidths = [0.34, 0.28, 0.42, 0.30, 0.38, 0.24];
     private static readonly double[] CodeBarWidths = [0.38, 0.68, 0.52, 0.78, 0.30, 0.64, 0.48, 0.72, 0.42, 0.58];
+    private static readonly double[] ConversationLineWidths = [0.46, 0.86, 0.78, 0.62, 0.40];
 
     private DispatcherTimer? _timer;
     private double _phase;
@@ -46,6 +47,14 @@ public sealed class MobileLoadingView : Control
     private string? _cachedCaptionText;
     private double _cachedCaptionWidth;
     private Color _cachedCaptionColor;
+    private global::Avalonia.Styling.ThemeVariant? _cachedThemeVariant;
+    private Color _cachedAccent;
+    private Color _cachedTextMuted;
+    private IBrush? _accentBrush;
+    private IBrush? _surfaceBrush;
+    private IPen? _trackPen;
+    private IPen? _arcPen;
+    private IPen? _dividerPen;
 
     static MobileLoadingView()
     {
@@ -105,10 +114,7 @@ public sealed class MobileLoadingView : Control
         var bounds = Bounds;
         if (bounds.Width <= 4 || bounds.Height <= 4) return;
 
-        var accent = ResolveColor("Accent", Color.FromRgb(0x3B, 0x82, 0xF6));
-        var surfaceMuted = ResolveColor("SurfaceMuted", Color.FromArgb(0x22, 0x88, 0x88, 0x88));
-        var textMuted = ResolveColor("TextMuted", Color.FromRgb(0x88, 0x88, 0x94));
-        var border = ResolveColor("BorderSubtle", Color.FromArgb(0x30, 0x88, 0x88, 0x88));
+        EnsureThemeBrushes();
 
         var reduced = ArcMotion.GetLevel(this) == ArcMotionLevel.Off;
         var phase = reduced ? 0.25 : _phase;
@@ -116,64 +122,78 @@ public sealed class MobileLoadingView : Control
         if (Variant == MobileLoadingVariant.Center)
         {
             var centerY = bounds.Height * 0.45;
-            DrawOrbitalBadge(context, new Point(bounds.Width / 2, centerY), accent, phase, radius: 18);
-            DrawCaption(context, bounds.Width, centerY + 34, textMuted);
+            DrawOrbitalBadge(context, new Point(bounds.Width / 2, centerY), _accentBrush!, _trackPen!, _arcPen!, phase, radius: 18);
+            DrawCaption(context, bounds.Width, centerY + 34, _cachedTextMuted);
             return;
         }
 
         // Top orbital badge + caption strip.
         var headerY = 34.0;
-        DrawOrbitalBadge(context, new Point(bounds.Width / 2, headerY), accent, phase, radius: 14);
-        var captionBottom = DrawCaption(context, bounds.Width, headerY + 26, textMuted);
+        DrawOrbitalBadge(context, new Point(bounds.Width / 2, headerY), _accentBrush!, _trackPen!, _arcPen!, phase, radius: 14);
+        var captionBottom = DrawCaption(context, bounds.Width, headerY + 26, _cachedTextMuted);
         var bodyTop = captionBottom + 18;
 
         switch (Variant)
         {
             case MobileLoadingVariant.Conversation:
-                DrawConversationSkeleton(context, bounds, bodyTop, surfaceMuted, accent, phase);
+                DrawConversationSkeleton(context, bounds, bodyTop, _surfaceBrush!, _accentBrush!, phase);
                 break;
             case MobileLoadingVariant.Code:
-                DrawCodeSkeleton(context, bounds, bodyTop, surfaceMuted, border, phase);
+                DrawCodeSkeleton(context, bounds, bodyTop, _surfaceBrush!, _dividerPen!, phase);
                 break;
             default:
-                DrawListSkeleton(context, bounds, bodyTop, surfaceMuted, border, phase);
+                DrawListSkeleton(context, bounds, bodyTop, _surfaceBrush!, _dividerPen!, phase);
                 break;
         }
     }
 
-    private static void DrawOrbitalBadge(DrawingContext context, Point center, Color accent, double phase, double radius)
+    private void EnsureThemeBrushes()
+    {
+        var variant = ActualThemeVariant;
+        if (_accentBrush is not null && Equals(_cachedThemeVariant, variant)) return;
+        _cachedThemeVariant = variant;
+
+        var accent = ResolveColor("Accent", Color.FromRgb(0x3B, 0x82, 0xF6));
+        var surfaceMuted = ResolveColor("SurfaceMuted", Color.FromArgb(0x22, 0x88, 0x88, 0x88));
+        var textMuted = ResolveColor("TextMuted", Color.FromRgb(0x88, 0x88, 0x94));
+        var border = ResolveColor("BorderSubtle", Color.FromArgb(0x30, 0x88, 0x88, 0x88));
+
+        _cachedAccent = accent;
+        _cachedTextMuted = textMuted;
+        _accentBrush = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(Color.FromRgb(accent.R, accent.G, accent.B));
+        _surfaceBrush = new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(Color.FromRgb(surfaceMuted.R, surfaceMuted.G, surfaceMuted.B));
+        _trackPen = new Pen(new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(Color.FromArgb(46, accent.R, accent.G, accent.B)), 2.2).ToImmutable();
+        _arcPen = new Pen(new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(accent), 2.4, lineCap: PenLineCap.Round).ToImmutable();
+        _dividerPen = new Pen(new global::Avalonia.Media.Immutable.ImmutableSolidColorBrush(border), 1).ToImmutable();
+    }
+
+    private static void DrawOrbitalBadge(DrawingContext context, Point center, IBrush accentBrush, IPen trackPen, IPen arcPen, double phase, double radius)
     {
         // Soft breathing outer halo.
         var breathe = 0.5 + 0.5 * Math.Sin(phase * Math.Tau);
         var haloRadius = radius + 4 + breathe * 4;
-        var haloAlpha = (byte)(22 + (int)(26 * (1.0 - breathe)));
-        context.DrawEllipse(
-            new SolidColorBrush(Color.FromArgb(haloAlpha, accent.R, accent.G, accent.B)),
-            null,
-            center,
-            haloRadius,
-            haloRadius);
+        var haloOpacity = (22.0 + 26.0 * (1.0 - breathe)) / 255.0;
+        using (context.PushOpacity(haloOpacity))
+        {
+            context.DrawEllipse(accentBrush, null, center, haloRadius, haloRadius);
+        }
 
         // Subtle track ring.
-        var trackPen = new Pen(new SolidColorBrush(Color.FromArgb(46, accent.R, accent.G, accent.B)), 2.2);
         context.DrawEllipse(null, trackPen, center, radius, radius);
 
         // Smooth rotating primary arc (110° sweep) + counter-orbiting accent dot.
         var startAngle = phase * Math.Tau;
         var sweepAngle = Math.PI * 0.62;
         var arcGeo = BuildArcGeometry(center, radius, startAngle, sweepAngle);
-        var arcPen = new Pen(new SolidColorBrush(accent), 2.4, lineCap: PenLineCap.Round);
         context.DrawGeometry(null, arcPen, arcGeo);
 
         // Inner breathing core dot.
         var coreRadius = 2.6 + breathe * 1.1;
-        var coreAlpha = (byte)(170 + (int)(85 * breathe));
-        context.DrawEllipse(
-            new SolidColorBrush(Color.FromArgb(coreAlpha, accent.R, accent.G, accent.B)),
-            null,
-            center,
-            coreRadius,
-            coreRadius);
+        var coreOpacity = (170.0 + 85.0 * breathe) / 255.0;
+        using (context.PushOpacity(coreOpacity))
+        {
+            context.DrawEllipse(accentBrush, null, center, coreRadius, coreRadius);
+        }
     }
 
     private double DrawCaption(DrawingContext context, double width, double y, Color textColor)
@@ -205,28 +225,29 @@ public sealed class MobileLoadingView : Control
         return y + _cachedCaption.Height;
     }
 
-    private static void DrawListSkeleton(DrawingContext context, Rect bounds, double top, Color baseColor, Color dividerColor, double phase)
+    private static void DrawListSkeleton(DrawingContext context, Rect bounds, double top, IBrush baseBrush, IPen dividerPen, double phase)
     {
         const double padX = 16;
         const double rowHeight = 56;
         var usableWidth = Math.Max(80, bounds.Width - padX * 2);
-        var dividerPen = new Pen(new SolidColorBrush(dividerColor), 1);
 
         var y = top;
         for (var i = 0; i < ListTitleWidths.Length && y + rowHeight <= bounds.Height + 12; i++)
         {
-            var alpha = ShimmerAlpha(phase, i * 0.14);
-            var barBrush = new SolidColorBrush(Color.FromArgb(alpha, baseColor.R, baseColor.G, baseColor.B));
-            var subBrush = new SolidColorBrush(Color.FromArgb((byte)(alpha * 0.72), baseColor.R, baseColor.G, baseColor.B));
-
-            // Leading icon square.
-            context.DrawRectangle(barBrush, null, new RoundedRect(new Rect(padX, y + 13, 28, 28), 8));
-
-            // Title & subtitle bars.
+            var opacity = ShimmerAlpha(phase, i * 0.14) / 255.0;
             var textX = padX + 40;
             var textSpace = Math.Max(40, usableWidth - 56);
-            context.DrawRectangle(barBrush, null, new RoundedRect(new Rect(textX, y + 14, textSpace * ListTitleWidths[i], 11), 5.5));
-            context.DrawRectangle(subBrush, null, new RoundedRect(new Rect(textX, y + 32, textSpace * ListSubWidths[i], 8.5), 4));
+
+            using (context.PushOpacity(opacity))
+            {
+                // Leading icon square + title bar.
+                context.DrawRectangle(baseBrush, null, new RoundedRect(new Rect(padX, y + 13, 28, 28), 8));
+                context.DrawRectangle(baseBrush, null, new RoundedRect(new Rect(textX, y + 14, textSpace * ListTitleWidths[i], 11), 5.5));
+            }
+            using (context.PushOpacity(opacity * 0.72))
+            {
+                context.DrawRectangle(baseBrush, null, new RoundedRect(new Rect(textX, y + 32, textSpace * ListSubWidths[i], 8.5), 4));
+            }
 
             // Row hairline divider.
             context.DrawLine(dividerPen, new Point(textX, y + rowHeight - 1), new Point(bounds.Width - padX, y + rowHeight - 1));
@@ -234,49 +255,54 @@ public sealed class MobileLoadingView : Control
         }
     }
 
-    private static void DrawCodeSkeleton(DrawingContext context, Rect bounds, double top, Color baseColor, Color dividerColor, double phase)
+    private static void DrawCodeSkeleton(DrawingContext context, Rect bounds, double top, IBrush baseBrush, IPen gutterPen, double phase)
     {
         const double padX = 14;
         const double rowHeight = 24;
         var usableWidth = Math.Max(80, bounds.Width - padX * 2 - 40);
-        var gutterPen = new Pen(new SolidColorBrush(dividerColor), 1);
         context.DrawLine(gutterPen, new Point(padX + 30, top), new Point(padX + 30, Math.Min(bounds.Height - 12, top + CodeBarWidths.Length * rowHeight)));
 
         var y = top + 4;
         for (var i = 0; i < CodeBarWidths.Length && y + rowHeight <= bounds.Height + 6; i++)
         {
-            var alpha = ShimmerAlpha(phase, i * 0.10);
-            var numBrush = new SolidColorBrush(Color.FromArgb((byte)(alpha * 0.65), baseColor.R, baseColor.G, baseColor.B));
-            var lineBrush = new SolidColorBrush(Color.FromArgb(alpha, baseColor.R, baseColor.G, baseColor.B));
-
-            context.DrawRectangle(numBrush, null, new RoundedRect(new Rect(padX + 4, y + 6, 18, 8), 4));
+            var opacity = ShimmerAlpha(phase, i * 0.10) / 255.0;
+            using (context.PushOpacity(opacity * 0.65))
+            {
+                context.DrawRectangle(baseBrush, null, new RoundedRect(new Rect(padX + 4, y + 6, 18, 8), 4));
+            }
             var indent = (i % 3 == 1) ? 14 : (i % 3 == 2) ? 28 : 0;
             var barW = Math.Max(28, (usableWidth - indent) * CodeBarWidths[i]);
-            context.DrawRectangle(lineBrush, null, new RoundedRect(new Rect(padX + 40 + indent, y + 5, barW, 10), 5));
+            using (context.PushOpacity(opacity))
+            {
+                context.DrawRectangle(baseBrush, null, new RoundedRect(new Rect(padX + 40 + indent, y + 5, barW, 10), 5));
+            }
             y += rowHeight;
         }
     }
 
-    private static void DrawConversationSkeleton(DrawingContext context, Rect bounds, double top, Color baseColor, Color accent, double phase)
+    private static void DrawConversationSkeleton(DrawingContext context, Rect bounds, double top, IBrush baseBrush, IBrush accentBrush, double phase)
     {
         const double padX = 16;
         var usableWidth = Math.Max(120, bounds.Width - padX * 2);
 
         // Right-aligned user bubble skeleton.
         var userW = Math.Min(220, usableWidth * 0.56);
-        var userAlpha = ShimmerAlpha(phase, 0.0);
-        var userBrush = new SolidColorBrush(Color.FromArgb((byte)(userAlpha * 0.35), accent.R, accent.G, accent.B));
-        context.DrawRectangle(userBrush, null, new RoundedRect(new Rect(bounds.Width - padX - userW, top, userW, 38), new CornerRadius(16, 16, 4, 16)));
+        var userOpacity = ShimmerAlpha(phase, 0.0) * 0.35 / 255.0;
+        using (context.PushOpacity(userOpacity))
+        {
+            context.DrawRectangle(accentBrush, null, new RoundedRect(new Rect(bounds.Width - padX - userW, top, userW, 38), new CornerRadius(16, 16, 4, 16)));
+        }
 
         // Left-aligned assistant work + text lines skeleton.
         var y = top + 56;
-        double[] widths = [0.46, 0.86, 0.78, 0.62, 0.40];
-        for (var i = 0; i < widths.Length && y + 18 <= bounds.Height; i++)
+        for (var i = 0; i < ConversationLineWidths.Length && y + 18 <= bounds.Height; i++)
         {
-            var alpha = ShimmerAlpha(phase, 0.18 + i * 0.12);
-            var brush = new SolidColorBrush(Color.FromArgb(alpha, baseColor.R, baseColor.G, baseColor.B));
+            var opacity = ShimmerAlpha(phase, 0.18 + i * 0.12) / 255.0;
             var barHeight = i == 0 ? 10 : 12;
-            context.DrawRectangle(brush, null, new RoundedRect(new Rect(padX, y, usableWidth * widths[i], barHeight), 5.5));
+            using (context.PushOpacity(opacity))
+            {
+                context.DrawRectangle(baseBrush, null, new RoundedRect(new Rect(padX, y, usableWidth * ConversationLineWidths[i], barHeight), 5.5));
+            }
             y += i == 0 ? 22 : 20;
         }
     }

@@ -97,7 +97,7 @@ public static partial class AcpProtocolParser
                 }
                 if ((TryArr(a, "vars") ?? TryArr(a, "envVars")) is { } varsEl)
                 {
-                    var envVars = new List<AcpAuthEnvVar>();
+                    List<AcpAuthEnvVar> envVars = [with(capacity: varsEl.GetArrayLength())];
                     foreach (var v in varsEl.EnumerateArray())
                     {
                         if (v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } nameStr)
@@ -162,8 +162,8 @@ public static partial class AcpProtocolParser
 
     public static List<AcpSessionConfigOption> ParseConfigOptions(JsonElement arr)
     {
-        var list = new List<AcpSessionConfigOption>();
-        if (arr.ValueKind != JsonValueKind.Array) return list;
+        if (arr.ValueKind != JsonValueKind.Array) return [];
+        List<AcpSessionConfigOption> list = [with(capacity: arr.GetArrayLength())];
         foreach (var item in arr.EnumerateArray())
         {
             if (item.ValueKind != JsonValueKind.Object) continue;
@@ -736,10 +736,12 @@ public static partial class AcpProtocolParser
         var tc = TryObj(obj, "toolCall") is { } tcEl
             ? ParseToolCallUpdate(tcEl, dialect)
             : new AcpToolCallUpdate();
-        var options = new List<AcpPermissionOption>();
-        if (TryArr(obj, "options") is { } opts)
+        List<AcpPermissionOption> options = TryArr(obj, "options") is { } opts
+            ? [with(capacity: opts.GetArrayLength())]
+            : [];
+        if (TryArr(obj, "options") is { } optsArr)
         {
-            foreach (var o in opts.EnumerateArray())
+            foreach (var o in optsArr.EnumerateArray())
             {
                 if (o.ValueKind != JsonValueKind.Object) continue;
                 var id = TryStr(o, "optionId");
@@ -1178,8 +1180,8 @@ public static partial class AcpProtocolParser
 
     public static List<AcpPlanEntry> ParsePlanEntries(JsonElement arr)
     {
-        var list = new List<AcpPlanEntry>();
-        if (arr.ValueKind != JsonValueKind.Array) return list;
+        if (arr.ValueKind != JsonValueKind.Array) return [];
+        List<AcpPlanEntry> list = [with(capacity: arr.GetArrayLength())];
         foreach (var item in arr.EnumerateArray())
         {
             if (item.ValueKind != JsonValueKind.Object) continue;
@@ -1215,8 +1217,8 @@ public static partial class AcpProtocolParser
 
     public static List<AcpAvailableCommand> ParseAvailableCommands(JsonElement arr, IAcpDialect dialect)
     {
-        var list = new List<AcpAvailableCommand>();
-        if (arr.ValueKind != JsonValueKind.Array) return list;
+        if (arr.ValueKind != JsonValueKind.Array) return [];
+        List<AcpAvailableCommand> list = [with(capacity: arr.GetArrayLength())];
         var withheld = dialect.WithheldCommands;
         foreach (var item in arr.EnumerateArray())
         {

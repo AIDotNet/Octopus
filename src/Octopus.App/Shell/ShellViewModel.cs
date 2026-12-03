@@ -511,6 +511,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         var hasAttention = Rail?.HasBotAttention == true;
         if (!hasAttention && _activity is not null)
         {
+        scanAttention:
             foreach (var project in _projects.Projects)
             {
                 foreach (var item in project.Items)
@@ -519,10 +520,9 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
                     if (act is Activity.ItemActivity.Waiting or Activity.ItemActivity.Error)
                     {
                         hasAttention = true;
-                        break;
+                        break scanAttention;
                     }
                 }
-                if (hasAttention) break;
             }
         }
         HasSidebarAttention = hasAttention;

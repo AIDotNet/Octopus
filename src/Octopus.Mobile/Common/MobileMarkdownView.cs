@@ -254,7 +254,7 @@ public sealed class MobileMarkdownView : ContentControl
 
     private void OnThrottleTick(object? sender, EventArgs e)
     {
-        StopThrottleTimer();
+        _throttleTimer?.Stop();
         if (!string.Equals(_lastRawMarkdown, Markdown, StringComparison.Ordinal))
         {
             ApplyMarkdown(forceStatic: !IsStreaming);

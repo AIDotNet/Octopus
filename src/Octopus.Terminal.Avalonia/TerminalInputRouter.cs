@@ -269,11 +269,21 @@ public sealed class TerminalInputRouter(
             // TerminalView labels wheel events as Motion; tracking modes discard those without a held button.
             // A wheel notch is a button press (64/65 in SGR), never a pointer motion.
             var mouse = e.Mouse with { Action = MouseAction.Press };
-            Span<byte> buffer = stackalloc byte[64];
-            for (var i = 0; i < notches; i++)
+            Span<byte> single = stackalloc byte[64];
+            var n = _encoder.EncodeMouse(mouse, e.Geometry, anyButtonPressed: false, single);
+            if (n > 0)
             {
-                var n = _encoder.EncodeMouse(mouse, e.Geometry, anyButtonPressed: false, buffer);
-                if (n > 0) session.Send(buffer[..n]);
+                if (notches == 1)
+                {
+                    session.Send(single[..n]);
+                }
+                else
+                {
+                    var total = n * notches;
+                    var batch = total <= 512 ? stackalloc byte[total] : new byte[total];
+                    for (var i = 0; i < notches; i++) single[..n].CopyTo(batch.Slice(i * n, n));
+                    session.Send(batch);
+                }
             }
             return;
         }
@@ -282,11 +292,15 @@ public sealed class TerminalInputRouter(
             // Full-screen program without mouse reporting: the wheel becomes arrow keys.
             var key = e.WheelDelta > 0 ? TerminalKey.ArrowUp : TerminalKey.ArrowDown;
             _encoder.Apply(modes);
-            Span<byte> buffer = stackalloc byte[32];
-            for (var i = 0; i < notches * WheelLinesPerNotch; i++)
+            Span<byte> single = stackalloc byte[32];
+            var n = _encoder.EncodeKey(new KeyInput(key, KeyAction.Press, KeyMods.None), single);
+            if (n > 0)
             {
-                var n = _encoder.EncodeKey(new KeyInput(key, KeyAction.Press, KeyMods.None), buffer);
-                if (n > 0) session.Send(buffer[..n]);
+                var repeats = notches * WheelLinesPerNotch;
+                var total = n * repeats;
+                var batch = total <= 512 ? stackalloc byte[total] : new byte[total];
+                for (var i = 0; i < repeats; i++) single[..n].CopyTo(batch.Slice(i * n, n));
+                session.Send(batch);
             }
             return;
         }

@@ -27,6 +27,7 @@ public static class RemoteProtocol
 /// <summary>Names of payload compression algorithms negotiated in <see cref="TransportNegotiation.Compression"/>.</summary>
 public static class CompressionAlgorithms
 {
+    public const string Zstandard = "zstd";
     public const string Brotli = "brotli";
     public const string Deflate = "deflate";
 }
@@ -81,7 +82,7 @@ public sealed class TransportNegotiation
     public static TransportNegotiation CreateDefault(List<TransportOffer>? transports = null) => new()
     {
         FrameVersion = RemoteProtocol.LatestVersion,
-        Compression = [CompressionAlgorithms.Brotli, CompressionAlgorithms.Deflate],
+        Compression = [CompressionAlgorithms.Zstandard, CompressionAlgorithms.Brotli, CompressionAlgorithms.Deflate],
         CompressThreshold = FrameCodec.DefaultThreshold,
         MaxChunkBytes = 64 * 1024,
         Transports = transports,

@@ -496,8 +496,8 @@ public class ProtocolTests
             var answer = await RemoteHello.SendAsync(device, deviceHello).WaitAsync(Limit);
             Assert.Equal(2, device.NegotiatedVersion);
             Assert.Equal(2, host.NegotiatedVersion);
-            Assert.Equal(FrameCompressionKind.Brotli, device.Compression);
-            Assert.Equal(FrameCompressionKind.Brotli, host.Compression);
+            Assert.Equal(FrameCompressionKind.Zstandard, device.Compression);
+            Assert.Equal(FrameCompressionKind.Zstandard, host.Compression);
             Assert.NotNull(answer.HostInfo);
             Assert.Equal("Studio", answer.HostInfo!.Name);
             Assert.Single(answer.Transport!.Transports!);
@@ -529,6 +529,7 @@ public class ProtocolTests
     }
 
     [Theory]
+    [InlineData(FrameCompressionKind.Zstandard)]
     [InlineData(FrameCompressionKind.Brotli)]
     [InlineData(FrameCompressionKind.Deflate)]
     public async Task Adaptive_frame_compression_shrinks_large_payloads_on_the_wire_and_leaves_small_ones_alone(FrameCompressionKind algorithm)
@@ -649,7 +650,7 @@ public class ProtocolTests
         earlier.Transport!.MaxPayloadBytes = null;
         var hello = await RemoteHello.SendAsync(device, earlier).WaitAsync(Limit);
         Assert.Null(hello.Transport!.MaxPayloadBytes);
-        Assert.Equal(FrameCompressionKind.Brotli, host.Compression);
+        Assert.Equal(FrameCompressionKind.Zstandard, host.Compression);
         Assert.Equal(SecureChannel.MaxMessageLength, host.MaxPayloadBytes);
         Assert.Equal(SecureChannel.MaxMessageLength, device.MaxPayloadBytes);
 

@@ -20,7 +20,7 @@
          first seconds (1.35 s to 0.28 s) and a quarter less memory (280 MB to 211 MB), at about the same download size.
          Code that reflects over types (reflection bindings, JsonValue.Create<T> of non-primitives, XAML loaded by URI)
          does not work there: use compiled bindings, JsonNode overloads and the x:Class of a XAML file instead.
-         On macOS, .NET 10 NativeAOT links with minos 12.0 on modern Xcode (CI macos-latest), running on macOS 13+. -->
+         On macOS, .NET 11 NativeAOT sets AppleMinOSVersion=13.0 (Directory.Build.props) to keep targeting macOS 13+. -->
     <PropertyGroup Condition="'$(RuntimeIdentifier)' != '' And '$(Configuration)' == 'Release'">
         <PublishAot>true</PublishAot>
         <OptimizationPreference>Speed</OptimizationPreference>

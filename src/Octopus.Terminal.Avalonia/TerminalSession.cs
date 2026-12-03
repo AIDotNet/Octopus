@@ -34,7 +34,14 @@ public sealed record TerminalPendingInputRecovery(long RecoveryId, long Generati
 /// </summary>
 public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
 {
-    private sealed class WriteItem
+    private readonly record struct WriteItem(byte[] Bytes, CollabWriteAck? Collab)
+    {
+        public TaskCompletionSource<bool>? Ack => Collab?.Ack;
+        public bool TryBeginWrite() => Collab is null || Collab.TryBeginWrite();
+        public void CancelDropped() => Collab?.CancelDropped();
+    }
+
+    private sealed class CollabWriteAck
     {
         private const int StatePending = 0;
         private const int StateStarted = 1;
@@ -43,16 +50,14 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         private int _state;
         private readonly CancellationTokenRegistration _cancelReg;
 
-        public byte[] Bytes { get; }
-        public TaskCompletionSource<bool>? Ack { get; }
+        public TaskCompletionSource<bool> Ack { get; }
 
-        public WriteItem(byte[] bytes, TaskCompletionSource<bool>? ack, CancellationToken callerCancellation)
+        public CollabWriteAck(TaskCompletionSource<bool> ack, CancellationToken callerCancellation)
         {
-            Bytes = bytes;
             Ack = ack;
-            if (ack is not null && callerCancellation.CanBeCanceled)
+            if (callerCancellation.CanBeCanceled)
             {
-                _cancelReg = callerCancellation.Register(static state => ((WriteItem)state!).TryCancelBeforeStart(), this);
+                _cancelReg = callerCancellation.Register(static state => ((CollabWriteAck)state!).TryCancelBeforeStart(), this);
             }
         }
 
@@ -67,14 +72,14 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         {
             if (Interlocked.CompareExchange(ref _state, StateCancelled, StatePending) == StatePending)
             {
-                Ack?.TrySetResult(false);
+                Ack.TrySetResult(false);
             }
         }
 
         public void CancelDropped()
         {
             _cancelReg.Dispose();
-            Ack?.TrySetResult(false);
+            Ack.TrySetResult(false);
         }
     }
 
@@ -92,7 +97,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         public Channel<WriteItem> Writes { get; } = Channel.CreateUnbounded<WriteItem>(new UnboundedChannelOptions { SingleReader = true });
         public CancellationTokenSource Cancel { get; } = new();
         public Task? WriteLoop { get; set; }
-        public object WriteGate { get; } = new();
+        public Lock WriteGate { get; } = new();
         public bool CollabSubmissionHeld;
         public long RecoveryId;
         public List<byte[]> DeferredManualWrites { get; } = [];
@@ -132,7 +137,8 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
 
     private static long s_nextRecoveryId;
 
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
+    private readonly Action _flushAction;
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly Func<string, TerminalLaunch?> _launchFactory;
     private LaunchSpec _spec;
@@ -161,7 +167,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     private static readonly TimeSpan HistoryIdleRetention = TimeSpan.FromSeconds(60);
     private const long SearchRefreshIntervalMs = 200;
 
-    private readonly object _timerGate = new();
+    private readonly Lock _timerGate = new();
     private readonly int _scrollbackLines;
     private ColorScheme _initialScheme;
     private TerminalPalette _initialPalette;
@@ -217,6 +223,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     private TerminalSession(Func<string, TerminalLaunch?> launchFactory, LaunchSpec initialSpec, ITerminalConnectionFactory factory, TerminalSize size,
         TerminalPalette palette, ColorScheme scheme, int scrollbackLines, Func<bool> isVisible)
     {
+        _flushAction = Flush;
         _launchFactory = launchFactory;
         _spec = initialSpec;
         _factory = factory;
@@ -289,7 +296,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     public bool JumpToPreviousFailedCommand()
     {
         if (!_enableShellIntegration || !_commandBlocks.HasBlocks) return false;
-        var topRow = Read(c => c.CaptureFrame(force: true)?.Scrollbar.Offset ?? 0);
+        var topRow = Volatile.Read(ref _lastScrollbarOffset);
         var failed = _commandBlocks.FindPreviousFailedBlock(topRow);
         if (failed is null) return false;
         Use(c => c.ScrollViewport(ViewportScroll.ToRow(failed.PromptRow)));
@@ -299,7 +306,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     public bool JumpToPreviousPrompt()
     {
         if (!_enableShellIntegration || !_commandBlocks.HasBlocks) return false;
-        var topRow = Read(c => c.CaptureFrame(force: true)?.Scrollbar.Offset ?? 0);
+        var topRow = Volatile.Read(ref _lastScrollbarOffset);
         var prev = _commandBlocks.FindPreviousBlock(topRow);
         if (prev is not null)
         {
@@ -313,7 +320,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     public bool JumpToNextPrompt()
     {
         if (!_enableShellIntegration || !_commandBlocks.HasBlocks) return false;
-        var topRow = Read(c => c.CaptureFrame(force: true)?.Scrollbar.Offset ?? 0);
+        var topRow = Volatile.Read(ref _lastScrollbarOffset);
         var next = _commandBlocks.FindNextBlock(topRow);
         if (next is not null)
         {
@@ -725,7 +732,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
                 link.DeferredManualWrites.Add(data);
                 return true;
             }
-            if (!link.Writes.Writer.TryWrite(new WriteItem(data, null, CancellationToken.None)))
+            if (!link.Writes.Writer.TryWrite(new WriteItem(data, null)))
             {
                 return false;
             }
@@ -738,7 +745,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     {
         var link = _link;
         if (_disposed || !_isRunning || link is null || link.Connection.Exited.IsCompleted) return false;
-        return link.Writes.Writer.TryWrite(new WriteItem(bytes.ToArray(), null, CancellationToken.None));
+        return link.Writes.Writer.TryWrite(new WriteItem(bytes.ToArray(), null));
     }
 
     /// <summary>Sends a collaboration control sequence (such as Esc interrupt) without recording manual user input.</summary>
@@ -746,7 +753,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     {
         var link = _link;
         if (_disposed || !_isRunning || link is null || link.Generation != expectedGeneration || link.Connection.Exited.IsCompleted) return false;
-        return link.Writes.Writer.TryWrite(new WriteItem(System.Text.Encoding.UTF8.GetBytes(text), null, CancellationToken.None));
+        return link.Writes.Writer.TryWrite(new WriteItem(System.Text.Encoding.UTF8.GetBytes(text), null));
     }
 
     /// <summary>
@@ -797,7 +804,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
             {
                 foreach (var data in link.DeferredManualWrites)
                 {
-                    if (link.Writes.Writer.TryWrite(new WriteItem(data, null, CancellationToken.None)))
+                    if (link.Writes.Writer.TryWrite(new WriteItem(data, null)))
                     {
                         RecordManualInputLocked(link, data);
                     }
@@ -856,7 +863,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
                 return false;
             }
             var ack = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var item = new WriteItem(System.Text.Encoding.UTF8.GetBytes(text), ack, callerCancellation);
+            var item = new WriteItem(System.Text.Encoding.UTF8.GetBytes(text), new CollabWriteAck(ack, callerCancellation));
             if (!link.Writes.Writer.TryWrite(item))
             {
                 item.CancelDropped();
@@ -1509,7 +1516,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
                         {
                             _inlineImageParser.Feed(chunk.Span);
                         }
-                        if (chunk.Span.IndexOf((byte)0x1B) >= 0)
+                        if (Volatile.Read(ref _inputModesDirty) == 0 && chunk.Span.IndexOf((byte)0x1B) >= 0)
                         {
                             Volatile.Write(ref _inputModesDirty, 1);
                         }
@@ -1599,7 +1606,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         var elapsedMs = Environment.TickCount64 - Interlocked.Read(ref _lastFlushTick);
         if (elapsedMs >= (long)MinFrameInterval.TotalMilliseconds)
         {
-            Dispatcher.UIThread.Post(Flush, DispatcherPriority.Render);
+            Dispatcher.UIThread.Post(_flushAction, DispatcherPriority.Render);
         }
         else
         {
@@ -1622,7 +1629,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
             Volatile.Write(ref _flushPending, 0);
             return;
         }
-        Dispatcher.UIThread.Post(Flush, DispatcherPriority.Render);
+        Dispatcher.UIThread.Post(_flushAction, DispatcherPriority.Render);
     }
 
     private void Flush()

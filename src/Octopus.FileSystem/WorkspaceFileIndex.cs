@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.IO.Enumeration;
 
 namespace Octopus.FileSystem;
@@ -16,17 +17,21 @@ public sealed class WorkspaceFileIndex : IWorkspaceFileIndex
 
     private static readonly TimeSpan FallbackRefreshInterval = TimeSpan.FromMinutes(5);
 
-    private static readonly HashSet<string> HardSkippedDirectories = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".git", ".svn", ".hg",
-        "node_modules", "bower_components",
-        "bin", "obj", ".vs", ".idea",
-        "dist", "dist_electron", "build", "target", "coverage",
-        ".next", ".nuxt", ".turbo", ".parcel-cache", ".svelte-kit", ".angular",
-        "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".eggs",
-        ".venv", "venv",
-        ".gradle", ".cache",
-    };
+    private static readonly FrozenSet<string> HardSkippedDirectories = FrozenSet.ToFrozenSet(
+        [
+            ".git", ".svn", ".hg",
+            "node_modules", "bower_components",
+            "bin", "obj", ".vs", ".idea",
+            "dist", "dist_electron", "build", "target", "coverage",
+            ".next", ".nuxt", ".turbo", ".parcel-cache", ".svelte-kit", ".angular",
+            "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".eggs",
+            ".venv", "venv",
+            ".gradle", ".cache",
+        ],
+        StringComparer.OrdinalIgnoreCase);
+
+    private static readonly FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> HardSkippedLookup =
+        HardSkippedDirectories.GetAlternateLookup<ReadOnlySpan<char>>();
 
     private static readonly EnumerationOptions WalkOptions = new()
     {
@@ -254,17 +259,20 @@ public sealed class WorkspaceFileIndex : IWorkspaceFileIndex
         List<string>? deferredFiles,
         int maxDeferredIgnoredFiles)
     {
-        FileSystemEnumerable<(string Name, string FullPath, bool IsDirectory, bool IsReparsePoint)> children;
+        FileSystemEnumerable<(string Name, string? FullPath, bool IsDirectory)> children;
         try
         {
-            children = new FileSystemEnumerable<(string, string, bool, bool)>(
+            children = new FileSystemEnumerable<(string, string?, bool)>(
                 dirFull,
                 static (ref FileSystemEntry e) => (
                     e.FileName.ToString(),
-                    e.ToFullPath(),
-                    e.IsDirectory,
-                    (e.Attributes & FileAttributes.ReparsePoint) != 0),
-                WalkOptions);
+                    e.IsDirectory ? e.ToFullPath() : null,
+                    e.IsDirectory),
+                WalkOptions)
+            {
+                ShouldIncludePredicate = static (ref FileSystemEntry e) =>
+                    !e.IsDirectory || ((e.Attributes & FileAttributes.ReparsePoint) == 0 && !HardSkippedLookup.Contains(e.FileName)),
+            };
         }
         catch (Exception)
         {
@@ -274,7 +282,7 @@ public sealed class WorkspaceFileIndex : IWorkspaceFileIndex
         using var enumerator = children.GetEnumerator();
         while (entries.Count < limit)
         {
-            (string Name, string FullPath, bool IsDirectory, bool IsReparsePoint) item;
+            (string Name, string? FullPath, bool IsDirectory) item;
             try
             {
                 if (!enumerator.MoveNext()) break;
@@ -287,19 +295,17 @@ public sealed class WorkspaceFileIndex : IWorkspaceFileIndex
 
             if (item.IsDirectory)
             {
-                if (item.IsReparsePoint || HardSkippedDirectories.Contains(item.Name)) continue;
-
                 var childRel = dirRel.Length == 0 ? item.Name : $"{dirRel}/{item.Name}";
                 if (!inIgnoredSubtree && ignore.IsIgnored(childRel, item.Name, isDirectory: true))
                 {
                     if (maxDeferredIgnoredFiles > 0)
                     {
-                        deferredDirQueue.Enqueue((item.FullPath, childRel));
+                        deferredDirQueue.Enqueue((item.FullPath!, childRel));
                     }
                     continue;
                 }
 
-                dirQueue.Enqueue((item.FullPath, childRel));
+                dirQueue.Enqueue((item.FullPath!, childRel));
                 continue;
             }
 

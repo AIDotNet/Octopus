@@ -28,21 +28,21 @@ public sealed partial class ModelPriceCatalog : IDisposable
         ["anthropic", "openai", "google", "xai", "deepseek", "xiaomi", "moonshotai", "zhipuai", "minimax", "mistral", "cohere", "alibaba"];
 
     /// <summary>The stand-in until the first sync: id pattern, input, output, cache read (checked 2026-11-15).</summary>
-    private static readonly (Regex Pattern, double Input, double Output, double CacheRead)[] Builtin =
+    private static readonly (Regex Pattern, ModelPrice Price)[] Builtin =
     [
-        (new Regex(@"^claude-(fable|mythos)-5[-.]2"), 8, 40, 0.2),
-        (new Regex(@"^claude-(fable|mythos)-5[-.]1"), 10, 50, 0.25),
-        (new Regex(@"^claude-(fable|mythos)-5\b"), 10, 50, 1),
-        (new Regex(@"^claude-opus-5[-.]5"), 4, 20, 0.2),
-        (new Regex(@"^claude-opus-5\b"), 5, 25, 0.5),
-        (new Regex(@"^claude-opus-4[-.][5-9]"), 5, 25, 0.5),
-        (new Regex(@"^claude-opus-4\b"), 15, 75, 1.5),
-        (new Regex(@"^claude-sonnet-5[-.]5"), 2, 10, 0.1),
-        (new Regex(@"^claude-sonnet-5\b"), 2, 10, 0.2),
-        (new Regex(@"^claude-sonnet-4"), 3, 15, 0.3),
-        (new Regex(@"^claude-haiku-5[-.]5"), 0.1, 0.5, 0.01),
-        (new Regex(@"^claude-haiku-4"), 1, 5, 0.1),
-        (new Regex(@"^gpt-6[-.]1-sol"), 2, 10, 0.1),
+        (BuiltinClaudeFable52(), new ModelPrice(8, 40, 0.2, 8 * 1.25)),
+        (BuiltinClaudeFable51(), new ModelPrice(10, 50, 0.25, 10 * 1.25)),
+        (BuiltinClaudeFable5(), new ModelPrice(10, 50, 1, 10 * 1.25)),
+        (BuiltinClaudeOpus55(), new ModelPrice(4, 20, 0.2, 4 * 1.25)),
+        (BuiltinClaudeOpus5(), new ModelPrice(5, 25, 0.5, 5 * 1.25)),
+        (BuiltinClaudeOpus45Plus(), new ModelPrice(5, 25, 0.5, 5 * 1.25)),
+        (BuiltinClaudeOpus4(), new ModelPrice(15, 75, 1.5, 15 * 1.25)),
+        (BuiltinClaudeSonnet55(), new ModelPrice(2, 10, 0.1, 2 * 1.25)),
+        (BuiltinClaudeSonnet5(), new ModelPrice(2, 10, 0.2, 2 * 1.25)),
+        (BuiltinClaudeSonnet4(), new ModelPrice(3, 15, 0.3, 3 * 1.25)),
+        (BuiltinClaudeHaiku55(), new ModelPrice(0.1, 0.5, 0.01, 0.1 * 1.25)),
+        (BuiltinClaudeHaiku4(), new ModelPrice(1, 5, 0.1, 1 * 1.25)),
+        (BuiltinGpt61Sol(), new ModelPrice(2, 10, 0.1, 2 * 1.25)),
     ];
 
     private readonly string _file;
@@ -132,22 +132,44 @@ public sealed partial class ModelPriceCatalog : IDisposable
         var models = _models;
         if (models.Count > 0)
         {
+            // Fast path: direct hit avoids all suffix regexes and candidate array allocations.
+            if (models.TryGetValue(key, out var direct)) return direct;
+
             // Claude Code writes "claude-sonnet-5.5" as well as "claude-sonnet-5-5"; GPT ids keep their dots; some ids
             // carry a release date, an effort suffix (Antigravity CLI: "gemini-4-neon-xhigh", "claude-sonnet-5-5-medium")
             // or a build variant (Grok CLI: "grok-4.7-build").
-            foreach (var variant in (string[])[key, DateSuffix().Replace(key, ""), EffortSuffix().Replace(key, ""), BuildSuffix().Replace(key, "")])
-            {
-                foreach (var candidate in (string[])[variant, DigitDot().Replace(variant, "$1-$2"), DigitDash().Replace(variant, "$1.$2")])
-                {
-                    if (models.TryGetValue(candidate, out var price)) return price;
-                }
-            }
+            if (TryFindWithVersionSeparators(models, key, out var sepMatch)) return sepMatch;
+            if (TryFindStrippedVariant(models, key, DateSuffix(), out var dateMatch)) return dateMatch;
+            if (TryFindStrippedVariant(models, key, EffortSuffix(), out var effortMatch)) return effortMatch;
+            if (TryFindStrippedVariant(models, key, BuildSuffix(), out var buildMatch)) return buildMatch;
         }
-        foreach (var (pattern, input, output, cacheRead) in Builtin)
+        foreach (var (pattern, price) in Builtin)
         {
-            if (pattern.IsMatch(key)) return new ModelPrice(input, output, cacheRead, input * 1.25);
+            if (pattern.IsMatch(key)) return price;
         }
         return null;
+    }
+
+    private static bool TryFindStrippedVariant(IReadOnlyDictionary<string, ModelPrice> models, string key, Regex suffix, out ModelPrice? price)
+    {
+        var stripped = suffix.Replace(key, "");
+        if (ReferenceEquals(stripped, key))
+        {
+            price = null;
+            return false;
+        }
+        if (models.TryGetValue(stripped, out price)) return true;
+        return TryFindWithVersionSeparators(models, stripped, out price);
+    }
+
+    private static bool TryFindWithVersionSeparators(IReadOnlyDictionary<string, ModelPrice> models, string variant, out ModelPrice? price)
+    {
+        var dashed = DigitDot().Replace(variant, "$1-$2");
+        if (!ReferenceEquals(dashed, variant) && models.TryGetValue(dashed, out price)) return true;
+        var dotted = DigitDash().Replace(variant, "$1.$2");
+        if (!ReferenceEquals(dotted, variant) && models.TryGetValue(dotted, out price)) return true;
+        price = null;
+        return false;
     }
 
     /// <summary>The catalog → { key: prices }, each model priced by its vendor, else by the price most resellers agree on.</summary>
@@ -305,4 +327,43 @@ public sealed partial class ModelPriceCatalog : IDisposable
 
     [GeneratedRegex(@"-build(?:-fast)?$")]
     private static partial Regex BuildSuffix();
+
+    [GeneratedRegex(@"^claude-(?:fable|mythos)-5[-.]2")]
+    private static partial Regex BuiltinClaudeFable52();
+
+    [GeneratedRegex(@"^claude-(?:fable|mythos)-5[-.]1")]
+    private static partial Regex BuiltinClaudeFable51();
+
+    [GeneratedRegex(@"^claude-(?:fable|mythos)-5\b")]
+    private static partial Regex BuiltinClaudeFable5();
+
+    [GeneratedRegex(@"^claude-opus-5[-.]5")]
+    private static partial Regex BuiltinClaudeOpus55();
+
+    [GeneratedRegex(@"^claude-opus-5\b")]
+    private static partial Regex BuiltinClaudeOpus5();
+
+    [GeneratedRegex(@"^claude-opus-4[-.][5-9]")]
+    private static partial Regex BuiltinClaudeOpus45Plus();
+
+    [GeneratedRegex(@"^claude-opus-4\b")]
+    private static partial Regex BuiltinClaudeOpus4();
+
+    [GeneratedRegex(@"^claude-sonnet-5[-.]5")]
+    private static partial Regex BuiltinClaudeSonnet55();
+
+    [GeneratedRegex(@"^claude-sonnet-5\b")]
+    private static partial Regex BuiltinClaudeSonnet5();
+
+    [GeneratedRegex(@"^claude-sonnet-4")]
+    private static partial Regex BuiltinClaudeSonnet4();
+
+    [GeneratedRegex(@"^claude-haiku-5[-.]5")]
+    private static partial Regex BuiltinClaudeHaiku55();
+
+    [GeneratedRegex(@"^claude-haiku-4")]
+    private static partial Regex BuiltinClaudeHaiku4();
+
+    [GeneratedRegex(@"^gpt-6[-.]1-sol")]
+    private static partial Regex BuiltinGpt61Sol();
 }

@@ -493,7 +493,7 @@ public sealed class SessionStatsStore : ISessionStatsStore, IDisposable
                 CREATE INDEX IF NOT EXISTS idx_session_stats_project_updated
                     ON session_stats (project_id, updated_at_ms DESC);
                 CREATE INDEX IF NOT EXISTS idx_session_stats_updated
-                    ON session_stats (updated_at_ms DESC);
+                    ON session_stats (updated_at_ms DESC, started_at_ms DESC);
                 """;
             ddl.ExecuteNonQuery();
             _schemaInitialized = true;
@@ -577,11 +577,14 @@ public sealed class SessionStatsStore : ISessionStatsStore, IDisposable
 
     private int PruneLocked(SqliteConnection connection, DateTimeOffset now)
     {
+        if (_retentionDays <= 0 && _maxEntries <= 0) return 0;
         var deleted = 0;
+        using var tx = connection.BeginTransaction();
         if (_retentionDays > 0)
         {
             var cutoffMs = (now - TimeSpan.FromDays(_retentionDays)).ToUnixTimeMilliseconds();
             using var ttlCmd = connection.CreateCommand();
+            ttlCmd.Transaction = tx;
             ttlCmd.CommandText = "DELETE FROM session_stats WHERE updated_at_ms < @cutoff_ms;";
             ttlCmd.Parameters.AddWithValue("@cutoff_ms", cutoffMs);
             deleted += ttlCmd.ExecuteNonQuery();
@@ -589,6 +592,7 @@ public sealed class SessionStatsStore : ISessionStatsStore, IDisposable
         if (_maxEntries > 0)
         {
             using var lruCmd = connection.CreateCommand();
+            lruCmd.Transaction = tx;
             lruCmd.CommandText = """
                 DELETE FROM session_stats
                 WHERE session_id NOT IN (
@@ -601,6 +605,7 @@ public sealed class SessionStatsStore : ISessionStatsStore, IDisposable
             lruCmd.Parameters.AddWithValue("@max_entries", _maxEntries);
             deleted += lruCmd.ExecuteNonQuery();
         }
+        tx.Commit();
         return deleted;
     }
 

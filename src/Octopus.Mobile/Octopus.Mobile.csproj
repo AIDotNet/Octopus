@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <!-- The phone app's shared part: pages, view models and the seam to a remote host (design/12-远程操作.md §9).
-         Plain net10.0, so it builds without the iOS / Android workloads; the platform heads only start it. -->
+         Plain net11.0, so it builds without the iOS / Android workloads; the platform heads only start it. -->
     <PropertyGroup>
         <IsAotCompatible>true</IsAotCompatible>
         <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
@@ -10,8 +10,6 @@
 
     <ItemGroup>
         <InternalsVisibleTo Include="Octopus.Mobile.Tests" />
-        <!-- The official service's address (Directory.Build.props), read by MobileBuild. Left out while there is none. -->
-        <AssemblyMetadata Include="OctopusServiceUrl" Value="$(OctopusServiceUrl)" Condition="'$(OctopusServiceUrl)' != ''" />
     </ItemGroup>
 
     <ItemGroup>

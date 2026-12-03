@@ -34,11 +34,47 @@ public static class TerminalPasteGuard
     /// <summary>The first <paramref name="maxLines"/> lines, each cut at <paramref name="maxColumns"/> characters.</summary>
     public static PastePreview Preview(string text, int maxLines = 6, int maxColumns = 100)
     {
-        var all = text.Split(["\r\n", "\n", "\r"], StringSplitOptions.None).ToList();
-        if (all.Count > 1 && all[^1].Length == 0) all.RemoveAt(all.Count - 1);
-        var shown = all.Take(maxLines)
-            .Select(l => l.Length > maxColumns ? l[..maxColumns] + "…" : l)
-            .ToList();
-        return new PastePreview(all.Count, shown, Math.Max(0, all.Count - shown.Count));
+        if (text.Length == 0)
+        {
+            List<string> empty = maxLines > 0 ? [""] : [];
+            return new PastePreview(1, empty, Math.Max(0, 1 - empty.Count));
+        }
+
+        var span = text.AsSpan();
+        List<string> shown = [with(capacity: Math.Max(0, maxLines))];
+        var lineCount = 0;
+        var lineStart = 0;
+        var i = 0;
+        while (i < span.Length)
+        {
+            var c = span[i];
+            if (c != '\n' && c != '\r')
+            {
+                i++;
+                continue;
+            }
+            var lineEnd = i;
+            if (c == '\r' && i + 1 < span.Length && span[i + 1] == '\n') i += 2;
+            else i++;
+
+            AddPreviewLine(span[lineStart..lineEnd], shown, maxLines, maxColumns);
+            lineCount++;
+            lineStart = i;
+        }
+
+        // Trailing line after the last line break: ignore a single empty trailing line when there is already at least one line.
+        if (lineStart < span.Length || lineCount == 0)
+        {
+            AddPreviewLine(span[lineStart..], shown, maxLines, maxColumns);
+            lineCount++;
+        }
+
+        return new PastePreview(lineCount, shown, Math.Max(0, lineCount - shown.Count));
+    }
+
+    private static void AddPreviewLine(ReadOnlySpan<char> line, List<string> shown, int maxLines, int maxColumns)
+    {
+        if (shown.Count >= maxLines) return;
+        shown.Add(line.Length > maxColumns ? string.Concat(line[..maxColumns], "…") : line.ToString());
     }
 }

@@ -586,10 +586,20 @@ public sealed class FsModule : IPluginApiModule
     };
 
     /// <summary>
-    /// Runs on the thread pool (file work never holds up the plugin's thread or the router). File errors become the
-    /// API's codes; anything else is the host's bug and propagates.
+    /// Converts file errors into API error codes while reusing the caller's ThreadPool dispatch from
+    /// <see cref="PluginHost"/> instead of double-queueing via a nested <see cref="Task.Run(Action)"/>.
     /// </summary>
-    private static Task<PluginReply> Run(PluginCall call, Func<PluginReply> action) => Task.Run(() => RunCore(action));
+    private static Task<PluginReply> Run(PluginCall call, Func<PluginReply> action)
+    {
+        try
+        {
+            return Task.FromResult(RunCore(action));
+        }
+        catch (Exception ex)
+        {
+            return Task.FromException<PluginReply>(ex);
+        }
+    }
 
     private static PluginReply RunCore(Func<PluginReply> action)
     {

@@ -126,7 +126,11 @@ public sealed partial class LauncherViewModel : ObservableObject
         _settings.Changed += (_, _) => ScheduleRefresh(invalidatePanels: true);
         _accounts?.Changed += (_, _) => ScheduleRefresh(invalidatePanels: true);
         _providers?.Changed += (_, _) => ScheduleRefresh(invalidatePanels: true);
-        _remoteRuntime?.StateChanged += OnRemoteHostStateChanged;
+        if (_remoteRuntime is { } remoteConnections)
+        {
+            remoteConnections.StateChanged += OnRemoteHostStateChanged;
+            remoteConnections.AgentsChanged += OnRemoteHostStateChanged;
+        }
         plugins?.Manager.HostChanged += (_, _) => UiContext.PostToUi(RefreshViews);
         RefreshCore(forceResetPanels: true, refreshViews: true);
     }

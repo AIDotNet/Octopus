@@ -39,7 +39,7 @@ public sealed record ConversationOption(string Id, string Label, string? Detail 
 /// One entry of a conversation's timeline. The subclass says what it is; an entry keeps its object for as long as the
 /// host keeps its id, so a page showing it keeps what was expanded or typed into it.
 /// </summary>
-public abstract partial class ConversationEntry(string id) : ObservableObject
+public closed partial class ConversationEntry(string id) : ObservableObject
 {
     /// <summary>Stable for the life of the entry on the host.</summary>
     public string Id { get; } = id;
@@ -82,7 +82,7 @@ public sealed partial class ConversationUserEntry(string id) : ConversationEntry
 public sealed record ConversationWorkNote(string Text, int BeforeToolIndex);
 
 /// <summary>Base class for one chronological segment inside a mobile <see cref="ConversationAssistantEntry"/> (ACP 2.0).</summary>
-public abstract class ConversationAssistantSegment : ObservableObject;
+public closed class ConversationAssistantSegment : ObservableObject;
 
 /// <summary>
 /// A contiguous cluster of work steps (thinking, tools, plan) rendered in-place at its exact chronological
