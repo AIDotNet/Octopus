@@ -238,7 +238,7 @@
             </StackPanel>
         </Grid>
         <!-- Row 1b: Optional group dropdown (groups are created via the Bot panel's new-group dialog) -->
-        <common:SearchableSelect x:Name="GroupSelect" EnableSearch="True"
+        <common:SearchableSelect x:Name="GroupSelect" IsVisible="{Binding CanSelectLocalGroup}" EnableSearch="True"
                                  Label="{l:AppLangResource BotDialogGroupLabel}"
                                  ItemsSource="{Binding GroupOptions}"
                                  SelectedValue="{Binding SelectedGroupId, Mode=TwoWay}" />
@@ -267,12 +267,17 @@
                                      SelectedValue="{Binding SelectedAgentId, Mode=TwoWay}" />
         </Grid>
 
+        <TextBlock Classes="hint" IsVisible="{Binding IsSshHost}" Text="{Binding SshHostHint}" TextWrapping="Wrap" />
+
         <!-- Row 3b: Optional Default Model selector (searchable + provider-tag grouped + adaptive popup width) -->
         <common:SearchableSelect x:Name="ModelSelect" EnableSearch="True" GroupByTag="True" ShowModelIcons="True"
                                  IsVisible="{Binding HasModelOptions}"
                                  Label="{l:AppLangResource BotSettingsDefaultModel}"
                                  ItemsSource="{Binding ModelOptions}"
                                  SelectedValue="{Binding SelectedModelId, Mode=TwoWay}" />
+        <arc:Input IsVisible="{Binding IsCustomModelSelected}" Size="Small"
+                   Label="{Binding CustomModelLabel}" Text="{Binding CustomModelId, Mode=TwoWay}" />
+        <TextBlock Classes="hint" IsVisible="{Binding HasRemoteModelHint}" Text="{Binding RemoteModelHint}" TextWrapping="Wrap" />
 
         <!-- Row 4: Compact starter templates -->
         <StackPanel Spacing="6">

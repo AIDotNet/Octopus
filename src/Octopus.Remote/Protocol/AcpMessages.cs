@@ -236,6 +236,13 @@ public sealed class AcpEntryMessage
     /// downgraded for v1 clients.
     /// </summary>
     public List<AcpBlockMessage>? Blocks { get; set; }
+    /// <summary>Returns a shallow copy with a different block list, preserving the remaining entry metadata.</summary>
+    public AcpEntryMessage WithBlocks(List<AcpBlockMessage>? blocks)
+    {
+        var copy = (AcpEntryMessage)MemberwiseClone();
+        copy.Blocks = blocks;
+        return copy;
+    }
     public AcpPermissionMessage? Permission { get; set; }
     public AcpQuestionMessage? Question { get; set; }
     /// <summary>Optional structured collaboration attribution preserved across display text or snapshot truncation; null for ordinary turns or older hosts.</summary>

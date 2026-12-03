@@ -34,9 +34,9 @@ public sealed class CloseConfirmation(ITabContentRegistry registry, IDialogServi
     }
 
     /// <summary>True when the app may quit: no tab has a running program or unsaved edits, or the person agreed (asked once for all).</summary>
-    public async Task<bool> ConfirmQuitAsync()
+    public async Task<bool> ConfirmQuitAsync(bool hasUnsavedSharedFile = false)
     {
-        if (await registry.AnyUnsavedChangesAsync())
+        if (hasUnsavedSharedFile || await registry.AnyUnsavedChangesAsync())
         {
             return await dialogs.ConfirmAsync(
                 AppLangResources.Get(AppLangResourceKind.QuitUnsavedTitle),

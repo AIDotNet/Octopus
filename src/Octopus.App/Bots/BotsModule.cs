@@ -30,6 +30,7 @@ internal static class BotsModule
             sp.GetRequiredService<IBotService>(),
             sp.GetRequiredService<BotScheduler>()));
         services.AddSingleton<BotPanelViewModel>();
+        services.AddSingleton<Remote.SharedBotsViewModel>();
         services.AddSingleton<BotRightPanelViewModel>();
         services.AddSingleton<Groups.BotGroupRoomViewModel>();
         services.AddSingleton<Groups.BotGroupRightPanelViewModel>();

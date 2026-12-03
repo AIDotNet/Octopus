@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Octopus.App.Bots.Groups;
+using Octopus.App.Bots.Remote;
 using Octopus.App.Common;
 using Octopus.App.Localization;
 using TKCode.Arc;
@@ -10,6 +11,34 @@ namespace Octopus.App.Bots;
 /// <summary>Builds Arc-styled right-click context menus for Bot rows, Bot chat rows, and Bot Group rows.</summary>
 internal static class BotContextMenus
 {
+    public static void AttachBotMenu(Control target, SharedBotRowViewModel node) => MenuFactory.Attach(target,
+    [
+        new(AppLangResources.Get(AppLangResourceKind.BotNewChat), node.NewChatCommand)
+        {
+            Icon = Icon(LucideIconKind.MessageSquarePlus),
+        },
+        new(AppLangResources.Get(AppLangResourceKind.BotMenuSettings), node.OpenSettingsCommand)
+        {
+            Icon = Icon(LucideIconKind.Settings),
+        },
+    ]);
+
+    public static void AttachChatMenu(Control target, SharedBotChatRowViewModel row)
+    {
+        var entries = new List<MenuFactory.Entry>
+        {
+            new(AppLangResources.Get(AppLangResourceKind.BotChatOpen), row.OpenCommand) { Icon = Icon(LucideIconKind.ArrowUpRight) },
+            new("重命名", row.RenameCommand, Glyph: ArcIcons.Pencil),
+            new("关闭会话", row.CloseChatCommand),
+        };
+        if (row.CanDelete)
+        {
+            entries.Add(new(AppLangResources.Get(AppLangResourceKind.BotChatDelete), row.DeleteChatCommand,
+                IsDestructive: true, SeparatorBefore: true, Glyph: ArcIcons.Trash2));
+        }
+        MenuFactory.Attach(target, entries);
+    }
+
     public static void AttachGroupMenu(Control target, BotGroupTreeNodeViewModel node)
     {
         var entries = new List<MenuFactory.Entry>

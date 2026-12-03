@@ -19,6 +19,8 @@ public enum MarkdownBanner
     ReadOnlyTooLarge,
     /// <summary>Read-only because the bytes are not valid UTF-8.</summary>
     ReadOnlyNotUtf8,
+    /// <summary>The owner allows this file to be viewed without editing.</summary>
+    ReadOnlyRemote,
     /// <summary>The file changed on disk while there are unsaved edits.</summary>
     DiskChanged,
     /// <summary>Saving failed.</summary>
@@ -79,7 +81,7 @@ public sealed partial class MarkdownViewerModel : FileViewerModel
     public string FolderPath => System.IO.Path.GetDirectoryName(Path) ?? "";
 
     /// <summary>Remote host metadata when this Markdown document was opened from a paired host or SSH machine.</summary>
-    public RemoteCopy? RemoteCopy => Context.Remote;
+    public RemoteCopy? RemoteCopy => Context.Remote as RemoteCopy;
 
     /// <summary>The remote folder containing this Markdown file, when opened cross-machine.</summary>
     public string? RemoteFolderPath =>
@@ -126,7 +128,7 @@ public sealed partial class MarkdownViewerModel : FileViewerModel
     [ObservableProperty] public partial bool UseCodeEditor { get; private set; }
 
     /// <summary>The file may be edited losslessly in the raw Markdown source editor: valid UTF-8, loaded, and <see cref="UseCodeEditor"/> enabled.</summary>
-    public bool CanEditSource => _isUtf8 && HasContent && UseCodeEditor;
+    public bool CanEditSource => _isUtf8 && HasContent && UseCodeEditor && !Context.IsReadOnly;
     public bool IsSourceReadOnly => !CanEditSource;
 
     [ObservableProperty] public partial MarkdownBanner Banner { get; private set; }
@@ -169,7 +171,7 @@ public sealed partial class MarkdownViewerModel : FileViewerModel
     public bool ShowUnsaved => IsDirty && IsEditableNow;
     public bool ShowSave => IsEditableNow;
     public bool BannerIsLossy => Banner == MarkdownBanner.ReadOnlyLossy;
-    public bool BannerIsInfo => Banner is MarkdownBanner.ReadOnlyTooLarge or MarkdownBanner.ReadOnlyNotUtf8;
+    public bool BannerIsInfo => Banner is MarkdownBanner.ReadOnlyTooLarge or MarkdownBanner.ReadOnlyNotUtf8 or MarkdownBanner.ReadOnlyRemote;
     public bool BannerIsDiskChanged => Banner == MarkdownBanner.DiskChanged;
     public bool BannerIsSaveFailed => Banner == MarkdownBanner.SaveFailed;
     public string LanguageName => "md";
@@ -440,7 +442,7 @@ public sealed partial class MarkdownViewerModel : FileViewerModel
         var document = prepared.Document;
         _document = document;
         Text = document.Text;
-        CanEdit = utf8 && bytes.Length <= MaxEditBytes;
+        CanEdit = utf8 && bytes.Length <= MaxEditBytes && !Context.IsReadOnly;
         if (!CanEdit)
         {
             Fidelity = null;
@@ -456,7 +458,8 @@ public sealed partial class MarkdownViewerModel : FileViewerModel
         if (!CanEdit)
         {
             _forcedEdit = false;
-            if (!utf8) SetBanner(MarkdownBanner.ReadOnlyNotUtf8, AppLangResources.Get(AppLangResourceKind.MdReadOnlyNotUtf8));
+            if (Context.IsReadOnly) SetBanner(MarkdownBanner.ReadOnlyRemote, "此文件以只读方式打开。");
+            else if (!utf8) SetBanner(MarkdownBanner.ReadOnlyNotUtf8, AppLangResources.Get(AppLangResourceKind.MdReadOnlyNotUtf8));
             else SetBanner(MarkdownBanner.ReadOnlyTooLarge, AppLangResources.Format(AppLangResourceKind.MdReadOnlyTooLarge, FileReader.FormatSize(bytes.Length)));
             return;
         }
@@ -675,7 +678,7 @@ public sealed partial class MarkdownViewerModel : FileViewerModel
         }
         SourceViewText = Text;
         // Re-assess fidelity after raw edits and sync the rich text editor if it is active.
-        CanEdit = _isUtf8 && bytes.Length <= MaxEditBytes;
+        CanEdit = _isUtf8 && bytes.Length <= MaxEditBytes && !Context.IsReadOnly;
         Fidelity = CanEdit ? MarkdownFidelity.Assess(Text) : null;
         _assessedText = Text;
         if (IsEditing && CanEdit && (_forcedEdit || Fidelity is { HasLoss: false }))

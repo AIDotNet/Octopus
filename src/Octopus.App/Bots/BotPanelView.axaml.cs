@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Input.Platform;
+using Octopus.App.Bots.Remote;
 
 namespace Octopus.App.Bots;
 
@@ -42,6 +43,10 @@ public partial class BotPanelView : UserControl
         {
             BotContextMenus.AttachBotMenu(control, node);
         }
+        else if (sender is Control remote && remote.DataContext is SharedBotRowViewModel bot)
+        {
+            BotContextMenus.AttachBotMenu(remote, bot);
+        }
     }
 
     private void OnChatRowDataContextChanged(object? sender, EventArgs e)
@@ -49,6 +54,10 @@ public partial class BotPanelView : UserControl
         if (sender is Control control && control.DataContext is BotChatRowViewModel row)
         {
             BotContextMenus.AttachChatMenu(control, row);
+        }
+        else if (sender is Control remote && remote.DataContext is SharedBotChatRowViewModel chat)
+        {
+            BotContextMenus.AttachChatMenu(remote, chat);
         }
     }
 

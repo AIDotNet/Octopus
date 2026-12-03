@@ -65,13 +65,30 @@ public sealed class RemoteFiles(IProcessRunner runner, IAppPaths paths, string? 
     public async Task<string> CopyAsync(Octopus.FileSystem.IRemoteFileTree tree, string host, string remotePath, CancellationToken cancellationToken = default)
     {
         var bytes = await tree.ReadAsync(remotePath, MaxCopyBytes, cancellationToken);
-        var name = remotePath.Split('/').LastOrDefault(s => s.Length > 0) ?? "file";
+        var name = CacheFileName(remotePath);
         var folder = Path.Combine(paths.CacheDirectory, "remote", Hash(host + "\n" + remotePath));
         Directory.CreateDirectory(folder);
         var local = Path.Combine(folder, name);
         if (File.Exists(local)) MakeWritable(local);
         await File.WriteAllBytesAsync(local, bytes, cancellationToken);
         return local;
+    }
+
+    internal static string CacheFileName(string remotePath)
+    {
+        // A host may use either separator, irrespective of the controller's OS. Never let its name become a local path.
+        var leaf = remotePath.Replace('\\', '/').Split('/').LastOrDefault(s => s.Length > 0) ?? "file";
+        var name = string.Concat(leaf.Select(c => c < ' ' || "<>:\"/\\|?*".Contains(c) ? '_' : c)).TrimEnd(' ', '.');
+        if (name.Length == 0 || name is "." or "..") return "file";
+        var stem = name.Split('.')[0];
+        if (stem.Equals("CON", StringComparison.OrdinalIgnoreCase) || stem.Equals("PRN", StringComparison.OrdinalIgnoreCase)
+            || stem.Equals("AUX", StringComparison.OrdinalIgnoreCase) || stem.Equals("NUL", StringComparison.OrdinalIgnoreCase)
+            || (stem.Length == 4 && stem[3] is >= '1' and <= '9'
+                && (stem.StartsWith("COM", StringComparison.OrdinalIgnoreCase) || stem.StartsWith("LPT", StringComparison.OrdinalIgnoreCase))))
+        {
+            name = "_" + name;
+        }
+        return name;
     }
 
     /// <summary>A short folder name for a host and a path: unique enough for the copies of one session's files.</summary>
