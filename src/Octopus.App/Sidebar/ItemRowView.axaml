@@ -7,6 +7,23 @@
              xmlns:vm="using:Octopus.App.Sidebar"
              x:Class="Octopus.App.Sidebar.ItemRowView"
              x:DataType="vm:ItemRowViewModel">
+    <UserControl.Styles>
+        <Style Selector="Border.item-drag-handle">
+            <Setter Property="Opacity" Value="0" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Button#RowButton:pointerover Border.item-drag-handle">
+            <Setter Property="Opacity" Value="0.65" />
+        </Style>
+        <Style Selector="Border.item-drag-handle:pointerover">
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+    </UserControl.Styles>
+    <Panel x:Name="RowRoot">
     <StackPanel>
     <Grid>
         <Button x:Name="RowButton" Classes="row" Classes.selected="{Binding IsActive}" Classes.waiting="{Binding IsWaiting}" Height="{DynamicResource OctopusItemRowHeight}"
@@ -23,7 +40,7 @@
                            TextTrimming="CharacterEllipsis" />
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" Margin="4,0,0,0" VerticalAlignment="Center">
                     <!-- Direct spawned child agents pill (Scheme C): compact count toggle with warning tint if any child awaits approval. -->
-                    <Button Classes="row" Height="18" VerticalAlignment="Center"
+                    <Button x:Name="SpawnedChildrenToggleButton" Classes="row" Height="18" VerticalAlignment="Center"
                             IsVisible="{Binding HasSpawnedChildren}"
                             Command="{Binding ToggleChildrenExpandedCommand}">
                         <Border Background="{arc:ArcDesignTokenResource Surface}"
@@ -90,7 +107,7 @@
                         </StackPanel>
                     </Border>
                     <!-- Subagents: de-noised compact count pill (single semantic bot icon + finished|total ratio); click to expand cards below. -->
-                    <Button Classes="row" Height="18" VerticalAlignment="Center"
+                    <Button x:Name="SubagentsToggleButton" Classes="row" Height="18" VerticalAlignment="Center"
                             IsVisible="{Binding Subagents.HasAny, FallbackValue=False}"
                             Command="{Binding Subagents.ToggleExpandedCommand, FallbackValue={x:Null}}"
                             AutomationProperties.Name="{l:AppLangResource SubagentsToggle}"
@@ -140,9 +157,25 @@
                                                   arc:Tooltip.Tip="{l:AppLangResource ItemWaitingTip}" />
                     <Ellipse Width="7" Height="7" VerticalAlignment="Center" IsVisible="{Binding HasError}"
                              Fill="{arc:ArcDesignTokenResource Danger}" />
+                    <lucide:LucideIcon Kind="Pin" Size="10.5" VerticalAlignment="Center"
+                                       IsVisible="{Binding IsPinned}"
+                                       Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                       arc:Tooltip.Tip="{l:AppLangResource ItemPinnedTip}" />
                     <Ellipse Width="6.5" Height="6.5" VerticalAlignment="Center" IsVisible="{Binding IsDone}"
                              Fill="{arc:ArcDesignTokenResource Success}"
                              arc:Tooltip.Tip="{l:AppLangResource ItemDoneTip}" />
+                    <!-- Top-level drag grip (⠿): shown on hover right on the main row, never floating beside child agents. -->
+                    <Border x:Name="DragHandle" Classes="item-drag-handle"
+                            IsVisible="{Binding CanReorder}"
+                            Background="Transparent"
+                            Width="16" Height="22"
+                            VerticalAlignment="Center"
+                            Cursor="Hand"
+                            arc:Tooltip.Tip="{l:AppLangResource DragToReorder}">
+                        <lucide:LucideIcon Kind="GripVertical" Size="12"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                    </Border>
                 </StackPanel>
             </Grid>
         </Button>
@@ -180,4 +213,12 @@
         </ContentControl.ContentTemplate>
     </ContentControl>
     </StackPanel>
+    <!-- Insertion indicator lines reused with DropMark when dragging a top-level item over this group. -->
+    <Border x:Name="BeforeLine" IsVisible="False" Height="2" CornerRadius="1" Margin="4,-1,4,0"
+            IsHitTestVisible="False" VerticalAlignment="Top"
+            Background="{arc:ArcDesignTokenResource Accent}" />
+    <Border x:Name="AfterLine" IsVisible="False" Height="2" CornerRadius="1" Margin="4,0,4,-1"
+            IsHitTestVisible="False" VerticalAlignment="Bottom"
+            Background="{arc:ArcDesignTokenResource Accent}" />
+    </Panel>
 </UserControl>

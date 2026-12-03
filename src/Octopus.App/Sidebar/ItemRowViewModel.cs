@@ -14,6 +14,10 @@ public sealed partial class ItemRowViewModel : ObservableObject
     private readonly Action<ItemRowViewModel> _moveToNewGroup;
     private readonly Func<ItemRowViewModel, Task> _close;
     private readonly Action<string, bool>? _onChildrenExpandedChanged;
+    private readonly Action<ItemRowViewModel, bool>? _setPinned;
+    private readonly Action<ItemRowViewModel>? _moveToTop;
+    private readonly Action<ItemRowViewModel>? _moveToBottom;
+    private readonly Action? _resetAutoOrder;
 
     public ItemRowViewModel(
         ProjectItem item,
@@ -24,7 +28,11 @@ public sealed partial class ItemRowViewModel : ObservableObject
         Func<ItemRowViewModel, Task> restart,
         Action<ItemRowViewModel> moveToNewGroup,
         Func<ItemRowViewModel, Task> close,
-        Action<string, bool>? onChildrenExpandedChanged = null)
+        Action<string, bool>? onChildrenExpandedChanged = null,
+        Action<ItemRowViewModel, bool>? setPinned = null,
+        Action<ItemRowViewModel>? moveToTop = null,
+        Action<ItemRowViewModel>? moveToBottom = null,
+        Action? resetAutoOrder = null)
     {
         Item = item;
         ModelName = modelName;
@@ -35,6 +43,10 @@ public sealed partial class ItemRowViewModel : ObservableObject
         _moveToNewGroup = moveToNewGroup;
         _close = close;
         _onChildrenExpandedChanged = onChildrenExpandedChanged;
+        _setPinned = setPinned;
+        _moveToTop = moveToTop;
+        _moveToBottom = moveToBottom;
+        _resetAutoOrder = resetAutoOrder;
     }
 
     public ProjectItem Item { get; }
@@ -77,6 +89,36 @@ public sealed partial class ItemRowViewModel : ObservableObject
     public bool HasSpawnedChildren => SpawnedChildren.Count > 0;
     public int SpawnedChildrenCount => SpawnedChildren.Count;
     public bool IsSpawnedChild => !string.IsNullOrEmpty(Item.ParentItemId);
+
+    /// <summary>True when this row sits at the top level of the project sidebar (not nested under a parent row in this project).</summary>
+    [ObservableProperty] public partial bool IsTopLevel { get; set; }
+
+    /// <summary>True when this row can be manually reordered or pinned in the sidebar.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanResetAutoOrder))]
+    [NotifyCanExecuteChangedFor(nameof(TogglePinCommand), nameof(ResetAutoOrderCommand))]
+    public partial bool CanReorder { get; set; }
+
+    /// <summary>True when this top-level session is pinned to the top of its project's sidebar.</summary>
+    [ObservableProperty] public partial bool IsPinned { get; set; }
+
+    /// <summary>True when the owning project is currently using manual session ordering.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanResetAutoOrder))]
+    [NotifyCanExecuteChangedFor(nameof(ResetAutoOrderCommand))]
+    public partial bool IsManualOrder { get; set; }
+
+    /// <summary>True when this row can move up to the top of its workspace and pin tier.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(MoveToTopCommand))]
+    public partial bool CanMoveToTop { get; set; }
+
+    /// <summary>True when this row can move down to the bottom of its workspace and pin tier.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(MoveToBottomCommand))]
+    public partial bool CanMoveToBottom { get; set; }
+
+    public bool CanResetAutoOrder => CanReorder && IsManualOrder;
     public string? IsolationBadge => Item.CollabIsolation switch
     {
         "worktree" => "wt",
@@ -195,6 +237,10 @@ public sealed partial class ItemRowViewModel : ObservableObject
     [RelayCommand] private void BeginRename() => IsRenaming = true;
     [RelayCommand] private Task RestartAsync() => _restart(this);
     [RelayCommand] private void MoveToNewGroup() => _moveToNewGroup(this);
+    [RelayCommand(CanExecute = nameof(CanReorder))] private void TogglePin() => _setPinned?.Invoke(this, !IsPinned);
+    [RelayCommand(CanExecute = nameof(CanMoveToTop))] private void MoveToTop() => _moveToTop?.Invoke(this);
+    [RelayCommand(CanExecute = nameof(CanMoveToBottom))] private void MoveToBottom() => _moveToBottom?.Invoke(this);
+    [RelayCommand(CanExecute = nameof(CanResetAutoOrder))] private void ResetAutoOrder() => _resetAutoOrder?.Invoke();
     [RelayCommand] private Task CloseAsync() => _close(this);
     [RelayCommand]
     private void ToggleChildrenExpanded()

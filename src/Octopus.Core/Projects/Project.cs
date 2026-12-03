@@ -60,7 +60,22 @@ public sealed class Project
     public Sandboxes.ProjectSandboxConfig? Sandbox { get; set; }
     /// <summary>Named Run/Test command configurations for this project, launched relative to the active worktree.</summary>
     public List<ProjectRunConfiguration> RunConfigurations { get; set; } = [];
+    /// <summary>Sidebar sort mode for top-level sessions (default: <see cref="ProjectItemSortMode.Auto"/>).</summary>
+    public ProjectItemSortMode ItemSortMode { get; set; } = ProjectItemSortMode.Auto;
+    /// <summary>Top-level session item ids pinned to the top of this project's sidebar, in pinned order.</summary>
+    public List<string> PinnedItemIds { get; set; } = [];
+    /// <summary>Saved manual order of top-level session item ids when <see cref="ItemSortMode"/> is <see cref="ProjectItemSortMode.Manual"/>.</summary>
+    public List<string> ManualItemOrder { get; set; } = [];
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>How top-level sessions (terminals and agents) are ordered in a project's sidebar.</summary>
+public enum ProjectItemSortMode
+{
+    /// <summary>Automatic ordering (default): pinned items first, then recent activity / natural order.</summary>
+    Auto,
+    /// <summary>User-arranged manual order preserved across restarts until reset back to <see cref="Auto"/>.</summary>
+    Manual,
 }
 
 public enum ProjectItemKind
@@ -82,6 +97,8 @@ public sealed class ProjectItem
     /// <summary>The title the user typed; shown instead of <see cref="Title"/> when set.</summary>
     public string? CustomTitle { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    /// <summary>Latest live activity timestamp used when ordering sessions in <see cref="ProjectItemSortMode.Auto"/> mode.</summary>
+    public DateTimeOffset? LastActivityAt { get; set; }
     /// <summary>
     /// Terminal and agent: its tab was closed, but the item was not. It keeps its sidebar row and keeps running; only
     /// its tab (and the controls drawing it) is gone. Activating the item opens the tab again.

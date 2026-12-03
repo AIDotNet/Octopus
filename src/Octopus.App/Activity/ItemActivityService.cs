@@ -312,6 +312,10 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
             return;
         }
         _activity[itemId] = activity;
+        if (activity is ItemActivity.Working or ItemActivity.Waiting or ItemActivity.Done)
+        {
+            _projects.TouchItemActivity(itemId, DateTimeOffset.UtcNow);
+        }
         Changed?.Invoke(this, itemId);
     }
 

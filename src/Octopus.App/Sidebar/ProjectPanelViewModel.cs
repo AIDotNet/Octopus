@@ -310,6 +310,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     public bool HasGroup => GroupName.Length > 0 && !string.Equals(GroupName, ProjectName, StringComparison.Ordinal);
     public bool NoItems => !HasWorkspaces && Items.Count == 0;
     public bool ShowFlatList => !HasWorkspaces;
+    public bool IsManualOrder => _projects.Current?.ItemSortMode == ProjectItemSortMode.Manual;
     public bool CanCreateWorkspace => HasProject && IsGitProject && _workspaces is not null;
     public string SectionHeaderText => AppLangResources.Get(HasWorkspaces ? AppLangResourceKind.WorkspaceSectionHeader : AppLangResourceKind.ItemList);
 
@@ -521,6 +522,84 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         {
             _moving = false;
         }
+        RefreshTopLevelOrderFlags();
+        OnPropertyChanged(nameof(IsManualOrder));
+    }
+
+    /// <summary>Moves top-level item <paramref name="itemId"/> (with its children) right before or after <paramref name="anchorItemId"/>.</summary>
+    public void MoveItemRelative(string itemId, string anchorItemId, bool after)
+    {
+        if (string.IsNullOrEmpty(itemId) || string.IsNullOrEmpty(anchorItemId) || string.Equals(itemId, anchorItemId, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _projects.MoveItem(itemId, anchorItemId, after);
+    }
+
+    /// <summary>Resets the current project back to automatic session ordering.</summary>
+    [RelayCommand]
+    private void ResetAutoOrder()
+    {
+        if (_projects.Current is { } project)
+        {
+            _projects.ResetItemOrder(project.Id);
+        }
+    }
+
+    private void RefreshTopLevelOrderFlags()
+    {
+        var project = _projects.Current;
+        if (project is null) return;
+        ApplyTopLevelOrderFlags(project, Items);
+    }
+
+    private static void ApplyTopLevelOrderFlags(Project project, IReadOnlyList<ItemRowViewModel> topLevelRows)
+    {
+        var canReorder = !ProjectLocation.IsOnRemoteHost(project);
+        var isManual = project.ItemSortMode == ProjectItemSortMode.Manual;
+        var tierGroups = new Dictionary<(string WorkspaceKey, bool IsPinned), List<ItemRowViewModel>>();
+
+        foreach (var row in topLevelRows)
+        {
+            var isPinned = ProjectItemOrder.IsPinned(project, row.Id);
+            row.IsTopLevel = true;
+            row.CanReorder = canReorder;
+            row.IsPinned = isPinned;
+            row.IsManualOrder = isManual;
+
+            var key = (row.Item.WorkspaceId ?? "", isPinned);
+            if (!tierGroups.TryGetValue(key, out var list))
+            {
+                list = [];
+                tierGroups[key] = list;
+            }
+            list.Add(row);
+
+            MarkChildrenNotTopLevel(row);
+        }
+
+        foreach (var siblings in tierGroups.Values)
+        {
+            for (var i = 0; i < siblings.Count; i++)
+            {
+                siblings[i].CanMoveToTop = canReorder && i > 0;
+                siblings[i].CanMoveToBottom = canReorder && i < siblings.Count - 1;
+            }
+        }
+    }
+
+    private static void MarkChildrenNotTopLevel(ItemRowViewModel parent)
+    {
+        foreach (var child in parent.SpawnedChildren)
+        {
+            child.IsTopLevel = false;
+            child.CanReorder = false;
+            child.IsPinned = false;
+            child.IsManualOrder = false;
+            child.CanMoveToTop = false;
+            child.CanMoveToBottom = false;
+            MarkChildrenNotTopLevel(child);
+        }
     }
 
     private void Rebuild()
@@ -587,13 +666,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             var rowsById = new Dictionary<string, ItemRowViewModel>(StringComparer.Ordinal);
             var orderedRows = new List<ItemRowViewModel>();
 
-            foreach (var item in project.Items)
+            foreach (var item in ProjectItemOrder.OrderSessionItems(project))
             {
-                // Open files are tabs only; the panel lists what runs (agents and terminals).
-                if (item.Kind is not (ProjectItemKind.Agent or ProjectItemKind.Terminal))
-                {
-                    continue;
-                }
                 var wsBranch = item.WorkspaceId is { } wid ? _projects.FindWorkspace(project, wid)?.Branch : null;
                 if (filter.Length > 0
                     && !item.DisplayTitle.Contains(filter, StringComparison.OrdinalIgnoreCase)
@@ -610,7 +684,11 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                     r => _workspace.RestartItemAsync(r.Id),
                     r => _workspace.MoveToNewGroup(r.Id),
                     r => _workspace.CloseItemAsync(r.Id),
-                    (id, expanded) => _childrenCollapsed[id] = !expanded);
+                    (id, expanded) => _childrenCollapsed[id] = !expanded,
+                    setPinned: (r, pinned) => _projects.SetItemPinned(r.Id, pinned),
+                    moveToTop: r => _projects.MoveItemToEdge(r.Id, toTop: true),
+                    moveToBottom: r => _projects.MoveItemToEdge(r.Id, toTop: false),
+                    resetAutoOrder: () => _projects.ResetItemOrder(project.Id));
                 row.IsChildrenExpanded = !_childrenCollapsed.GetValueOrDefault(item.Id, false);
                 row.Show(_activity.Of(item.Id));
                 row.Subagents = _subagentLists.GetValueOrDefault(item.Id);
@@ -665,6 +743,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 top.SortChildrenRunningFirst();
             }
 
+            ApplyTopLevelOrderFlags(project, nextItems);
+
             if (_collab is not null)
             {
                 foreach (var top in nextItems)
@@ -692,6 +772,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             _workspaceGroups.ReplaceAll(nextWorkspaceGroups);
         }
         OnPropertyChanged(nameof(NoItems));
+        OnPropertyChanged(nameof(IsManualOrder));
         OnPropertyChanged(nameof(CanCreateWorkspace));
         OnPropertyChanged(nameof(SectionHeaderText));
         NotifyDeviceState();
