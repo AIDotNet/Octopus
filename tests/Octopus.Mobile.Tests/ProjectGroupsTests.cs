@@ -37,9 +37,10 @@ public class ProjectGroupsTests
         Assert.True(phone.Remote.Workspace.SupportsProjectGroups(host));
         var syncedGroup = Assert.Single(host.ProjectGroups);
         Assert.Equal((coreGroup.Id, "核心产品", "#6366F1", true), (syncedGroup.Id, syncedGroup.Name, syncedGroup.Color, syncedGroup.MergeWorkspaces));
-        Assert.Equal(coreGroup.Id, host.Projects.Single(p => p.Id == coreA.Id).GroupId);
-        Assert.Equal(coreGroup.Id, host.Projects.Single(p => p.Id == coreB.Id).GroupId);
-        Assert.Null(host.Projects.Single(p => p.Id == solo.Id).GroupId);
+        Assert.True(Phone.Until(() =>
+            host.Projects.Single(p => p.Id == coreA.Id).GroupId == coreGroup.Id
+            && host.Projects.Single(p => p.Id == coreB.Id).GroupId == coreGroup.Id
+            && host.Projects.Single(p => p.Id == solo.Id).GroupId is null));
 
         // Update group name, color, and MergeWorkspaces via remote RPC.
         await phone.Remote.Workspace.UpdateProjectGroupAsync(syncedGroup, name: "核心工作区", color: "#1F9D74", mergeWorkspaces: false);

@@ -146,7 +146,7 @@ public class MobileLoginTests
             Assert.True(Phone.Until(() => vm.IsReady));
 
             vm.SignInWithGoogleCommand.Execute(null);
-            Assert.True(Phone.Until(() => vm.IsOAuthWaiting && relay.PendingCodes.Count == 1));
+            Assert.True(Phone.Until(() => vm.IsOAuthWaiting && relay.PendingCodes.Count == 1 && phone.Opened is not null));
             Assert.NotNull(phone.Opened);
             Assert.Contains("/api/auth/oauth/google/start?mobile_code=", phone.Opened!.AbsoluteUri);
 

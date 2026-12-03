@@ -103,8 +103,8 @@ public class MobileMarkdownImageTests
         var md = $"# Preview\n\n![Logo](assets/logo.png)\n\n![SameLogo]({project.Path}/assets/logo.png)\n";
         var view1 = new MobileMarkdownView
         {
-            Markdown = md,
             ImageContext = new MobileMarkdownImageContext(phone.Workspace, project, project.Path),
+            Markdown = md,
         };
         var window = new Window { Width = 390, Height = 640, Content = view1 };
         window.Show();
@@ -125,8 +125,8 @@ public class MobileMarkdownImageTests
             // Mounting a second MobileMarkdownView for the same image hits L1 memory cache with ZERO additional remote reads.
             var view2 = new MobileMarkdownView
             {
-                Markdown = "![Cached](./assets/logo.png)",
                 ImageContext = new MobileMarkdownImageContext(phone.Workspace, project, project.Path),
+                Markdown = "![Cached](./assets/logo.png)",
             };
             window.Content = view2;
             Assert.True(Phone.Until(() => view2.ArcMarkdown.IsDocumentReady));
