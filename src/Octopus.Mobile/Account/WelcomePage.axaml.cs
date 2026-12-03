@@ -5,8 +5,8 @@ using TKCode.Arc.Mobile;
 namespace Octopus.Mobile.Account;
 
 /// <summary>
-/// The first page of a phone that has not chosen how to connect: "Sign in", and the other ways
-/// (~/code/Octopus/design/mobile/01-登录与连接方式.md §3). On top of the host list it has a way back.
+/// Mandatory mobile sign-in page offering only email verification code and server-enabled third-party providers
+/// (plus native Sign in with Apple on iOS).
 /// </summary>
 public partial class WelcomePage : Page, IClosablePage
 {
@@ -22,7 +22,7 @@ public partial class WelcomePage : Page, IClosablePage
             Header = new Navbar
             {
                 ShowBack = true,
-                BackText = MobileLangResources.Get(MobileLangResourceKind.Hosts),
+                BackText = MobileLangResources.Get(MobileLangResourceKind.Back),
                 BackCommand = viewModel.BackCommand,
             };
         }

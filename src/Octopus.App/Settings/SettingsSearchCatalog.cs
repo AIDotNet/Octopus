@@ -119,6 +119,20 @@ public static class SettingsSearchCatalog
             "Sync Models", "CoWork"),
 
         // =====================================================================
+        // 2b. Wallet (wallet)
+        // =====================================================================
+        Section("wallet", "钱包", "Wallet",
+            "查看已登录设备的 CoWork 账户余额，切换计费团队并通过 Stripe 直接充值。",
+            "View your CoWork wallet balance on signed-in devices, switch billing team, and top up via Stripe.",
+            "wallet balance recharge topup top up stripe cowork payment billing 钱包 余额 充值 支付 团队"),
+        Option("wallet.recharge", "wallet", "钱包", "Wallet",
+            "CoWork 余额充值", "CoWork Balance Top Up",
+            "选择充值金额与支付币种，直接跳转 Stripe 支付并自动刷新余额。",
+            "Select an amount and currency to pay with Stripe Checkout and refresh your balance automatically.",
+            "wallet recharge top up stripe usd hkd cny balance 充值 余额 钱包 支付",
+            "Wallet", "钱包", "Top Up", "立即充值"),
+
+        // =====================================================================
         // 3. MCP Servers (mcp)
         // =====================================================================
         Section("mcp", "MCP 服务", "MCP Servers",

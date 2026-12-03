@@ -113,6 +113,7 @@
                        Classes="muted"
                        FontSize="{arc:ArcDesignTokenResource TypeXS}"
                        HorizontalAlignment="Center"
+                       TextWrapping="Wrap"
                        TextAlignment="Center" />
             <arcm:Button Name="SlowRetryButton"
                          Variant="Tinted"

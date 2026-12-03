@@ -25,9 +25,14 @@ internal sealed class MobileCoWorkService : ILlmTunnelProviderResolver, IDisposa
     private readonly SemaphoreSlim _tokenGate = new(1, 1);
     private readonly SemaphoreSlim _modelsGate = new(1, 1);
     private CoWorkDelegatedToken? _cachedToken;
+    private CoWorkIntegrationStatus? _cachedStatus;
     private List<MobileCloudModelOption>? _cachedModels;
     private DateTimeOffset _modelsFetchedAt;
     private bool _disposed;
+
+    public event Action? StatusChanged;
+
+    public CoWorkIntegrationStatus? CachedStatus => _cachedStatus;
 
     public MobileCoWorkService(RelaySession session)
     {
@@ -97,8 +102,95 @@ internal sealed class MobileCoWorkService : ILlmTunnelProviderResolver, IDisposa
     public void Invalidate()
     {
         _cachedToken = null;
+        _cachedStatus = null;
         _cachedModels = null;
         _modelsFetchedAt = default;
+        StatusChanged?.Invoke();
+    }
+
+    public async Task<CoWorkIntegrationStatus?> GetStatusAsync(CancellationToken cancellationToken = default)
+    {
+        var endpoint = await _session.GetAsync(fresh: false, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (endpoint is null)
+        {
+            _cachedStatus = null;
+            StatusChanged?.Invoke();
+            return null;
+        }
+
+        var status = await RelayCoWorkClient.GetStatusAsync(endpoint.Url, endpoint.Token, cancellationToken).ConfigureAwait(false);
+        _cachedStatus = status;
+        StatusChanged?.Invoke();
+        return status;
+    }
+
+    public async Task<CoWorkTeamsInfo?> GetTeamsAsync(CancellationToken cancellationToken = default)
+    {
+        var endpoint = await _session.GetAsync(fresh: false, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (endpoint is null)
+        {
+            return null;
+        }
+
+        return await RelayCoWorkClient.GetTeamsAsync(endpoint.Url, endpoint.Token, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<(bool Succeeded, string? SelectedTeamId, string? SelectedTeamName, string? Error)> SelectTeamAsync(
+        string teamId,
+        CancellationToken cancellationToken = default)
+    {
+        var endpoint = await _session.GetAsync(fresh: false, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (endpoint is null)
+        {
+            return (false, null, null, "not_signed_in");
+        }
+
+        var result = await RelayCoWorkClient.SelectTeamAsync(endpoint.Url, endpoint.Token, teamId, cancellationToken).ConfigureAwait(false);
+        if (result.Succeeded)
+        {
+            _cachedToken = null;
+            await GetStatusAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return result;
+    }
+
+    public async Task<CoWorkRechargeOptionsResult> GetRechargeOptionsAsync(CancellationToken cancellationToken = default)
+    {
+        var endpoint = await _session.GetAsync(fresh: false, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (endpoint is null)
+        {
+            return new CoWorkRechargeOptionsResult(false, null, "not_signed_in");
+        }
+
+        return await RelayCoWorkClient.GetRechargeOptionsAsync(endpoint.Url, endpoint.Token, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<CoWorkRechargeCheckoutResult> CreateRechargeCheckoutAsync(
+        decimal amount,
+        string? currency = null,
+        CancellationToken cancellationToken = default)
+    {
+        var endpoint = await _session.GetAsync(fresh: false, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (endpoint is null)
+        {
+            return new CoWorkRechargeCheckoutResult(false, null, "not_signed_in");
+        }
+
+        return await RelayCoWorkClient.CreateRechargeCheckoutAsync(endpoint.Url, endpoint.Token, amount, currency, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<CoWorkRechargeOrderResult> GetRechargeOrderAsync(
+        string orderNo,
+        CancellationToken cancellationToken = default)
+    {
+        var endpoint = await _session.GetAsync(fresh: false, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (endpoint is null)
+        {
+            return new CoWorkRechargeOrderResult(false, null, "not_signed_in");
+        }
+
+        return await RelayCoWorkClient.GetRechargeOrderAsync(endpoint.Url, endpoint.Token, orderNo, cancellationToken).ConfigureAwait(false);
     }
 
     public void Dispose()

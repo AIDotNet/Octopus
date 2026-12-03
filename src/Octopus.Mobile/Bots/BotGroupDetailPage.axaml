@@ -13,10 +13,6 @@
         <shell:MobileMarkdownStyles />
         <shell:MobileCardStyles />
     </arcm:Page.Styles>
-    <arcm:Page.Resources>
-        <StreamGeometry x:Key="GroupUsersGlyph">M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75</StreamGeometry>
-        <StreamGeometry x:Key="StopGlyph">M6 8a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2z</StreamGeometry>
-    </arcm:Page.Resources>
 
     <arcm:Page.Header>
         <arcm:Navbar Title="{Binding GroupName}"
@@ -28,9 +24,10 @@
                     <arcm:IconButton Name="GroupRefreshButton"
                                      Icon="{x:Static arc:ArcIcons.RefreshCw}"
                                      Command="{Binding RefreshCommand}"
+                                     IsEnabled="{Binding !IsLoading}"
                                      AutomationProperties.Name="{l:MobileLangResource Refresh}" />
                     <arcm:IconButton Name="GroupMembersButton"
-                                     Icon="{StaticResource GroupUsersGlyph}"
+                                     Icon="{x:Static arc:ArcIcons.Users}"
                                      Command="{Binding OpenMembersSheetCommand}"
                                      AutomationProperties.Name="{l:MobileLangResource BotGroupsMembersSheetTitle}" />
                 </StackPanel>
@@ -63,6 +60,7 @@
                         </ItemsControl>
                         <Button Name="NewThreadButton"
                                 Classes="wsTabBtn newBranch"
+                                IsEnabled="{Binding !IsActionBusy}"
                                 Command="{Binding CreateThreadCommand}">
                             <TextBlock Text="{l:MobileLangResource BotGroupsNewThread}" />
                         </Button>
@@ -96,6 +94,12 @@
                     <TextBlock Text="{l:MobileLangResource BotGroupsLoadEarlier}" />
                 </Button>
 
+                <!-- Loading state on initial room fetch -->
+                <common:MobileLoadingView Name="GroupLoadingView"
+                                          Variant="Conversation"
+                                          Label="{l:MobileLangResource BotGroupsLoading}"
+                                          IsVisible="{Binding ShowInitialLoading}" />
+
                 <!-- Empty transcript state -->
                 <Border Name="EmptyTranscriptCard" Classes="emptyCard" IsVisible="{Binding IsTranscriptEmpty}">
                     <TextBlock Classes="muted"
@@ -121,19 +125,21 @@
                                         IsVisible="{Binding IsOwner}">
                                     <StackPanel Spacing="4">
                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                            <TextBlock Text="{Binding AuthorLabel}"
-                                                       Foreground="White"
+                                            <TextBlock Grid.Column="0"
+                                                       Text="{Binding AuthorLabel}"
+                                                       Foreground="{arc:ArcDesignTokenResource AccentForeground}"
                                                        Opacity="0.85"
+                                                       TextTrimming="CharacterEllipsis"
                                                        FontSize="{arc:ArcDesignTokenResource TypeXS}"
                                                        FontWeight="SemiBold" />
                                             <TextBlock Grid.Column="1"
                                                        Text="{Binding TimeText}"
-                                                       Foreground="White"
+                                                       Foreground="{arc:ArcDesignTokenResource AccentForeground}"
                                                        Opacity="0.72"
                                                        FontSize="{arc:ArcDesignTokenResource TypeXS}" />
                                         </Grid>
                                         <TextBlock Text="{Binding Text}"
-                                                   Foreground="White"
+                                                   Foreground="{arc:ArcDesignTokenResource AccentForeground}"
                                                    TextWrapping="Wrap"
                                                    FontSize="{arc:ArcDesignTokenResource TypeBase}" />
                                     </StackPanel>
@@ -143,15 +149,16 @@
                                 <Border Classes="groupHandoffPill"
                                         HorizontalAlignment="Center"
                                         IsVisible="{Binding IsMentionHandoff}">
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Sparkles}" Size="12"
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                                        <arc:ArcGlyph Grid.Column="0" Data="{x:Static arc:ArcIcons.Sparkles}" Size="12"
                                                       Foreground="{arc:ArcDesignTokenResource Accent}"
                                                       VerticalAlignment="Center" />
-                                        <TextBlock Text="{Binding Text}"
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding Text}"
                                                    FontSize="{arc:ArcDesignTokenResource TypeXS}"
                                                    Foreground="{arc:ArcDesignTokenResource Accent}"
                                                    TextWrapping="Wrap" />
-                                    </StackPanel>
+                                    </Grid>
                                 </Border>
 
                                 <!-- Hop-limit pause notice card with Continue button -->
@@ -163,7 +170,7 @@
                                                    FontWeight="SemiBold"
                                                    FontSize="{arc:ArcDesignTokenResource TypeSM}"
                                                    Foreground="{arc:ArcDesignTokenResource Warning}" />
-                                        <TextBlock Classes="secondary" Text="{Binding Text}" TextWrapping="Wrap" />
+                                        <TextBlock Classes="secondary" Text="{Binding Text}" TextWrapping="Wrap" TextTrimming="None" />
                                         <arcm:Button Variant="Filled"
                                                      HorizontalAlignment="Left"
                                                      Content="{l:MobileLangResource BotGroupsContinueHandoff}"
@@ -187,9 +194,9 @@
                                                             <TextBlock Text="{Binding Initial}" />
                                                         </Border>
                                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                                <TextBlock Classes="sessionTitle" Text="{Binding BotName}" VerticalAlignment="Center" />
-                                                                <Border Classes="pill compact"
+                                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" HorizontalAlignment="Left">
+                                                                <TextBlock Grid.Column="0" Classes="sessionTitle" Text="{Binding BotName}" VerticalAlignment="Center" />
+                                                                <Border Grid.Column="1" Classes="pill compact"
                                                                         Classes.working="{Binding IsRunning}"
                                                                         Classes.error="{Binding IsFailed}"
                                                                         IsVisible="{Binding HasStatusPill}">
@@ -198,7 +205,7 @@
                                                                         <TextBlock Text="{Binding StatusText}" />
                                                                     </StackPanel>
                                                                 </Border>
-                                                            </StackPanel>
+                                                            </Grid>
                                                             <TextBlock Classes="muted" Text="{Binding TimeText}" FontSize="{arc:ArcDesignTokenResource TypeXS}" />
                                                         </StackPanel>
                                                         <Button Grid.Column="2"
@@ -237,6 +244,9 @@
                 Name="ApprovalsDock"
                 Classes="bar"
                 IsVisible="{Binding HasPendingApprovals}">
+            <ScrollViewer MaxHeight="210"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
             <StackPanel Spacing="8" Margin="8,2">
                 <TextBlock Text="{Binding PendingApprovalsHeader}"
                            FontSize="{arc:ArcDesignTokenResource TypeXS}"
@@ -252,14 +262,14 @@
                         <DataTemplate x:DataType="vm:BotGroupApprovalCardViewModel">
                             <Border Classes="botTodoStrip" Margin="0">
                                 <StackPanel Spacing="6">
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <Border Classes="guiTag">
-                                            <TextBlock Text="{Binding BotName}" />
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                                        <Border Grid.Column="0" Classes="guiTag">
+                                            <TextBlock Text="{Binding BotName}" MaxWidth="110" TextTrimming="CharacterEllipsis" />
                                         </Border>
-                                        <TextBlock Classes="sessionTitle" Text="{Binding Title}" VerticalAlignment="Center" />
-                                    </StackPanel>
-                                    <TextBlock Classes="preview" Text="{Binding Detail}" TextWrapping="Wrap" IsVisible="{Binding HasDetail}" />
-                                    <TextBlock Classes="secondary" Text="{Binding WarningMessage}" TextWrapping="Wrap" IsVisible="{Binding HasWarning}" />
+                                        <TextBlock Grid.Column="1" Classes="sessionTitle" Text="{Binding Title}" VerticalAlignment="Center" />
+                                    </Grid>
+                                    <TextBlock Classes="preview" Text="{Binding Detail}" TextWrapping="Wrap" TextTrimming="None" IsVisible="{Binding HasDetail}" />
+                                    <TextBlock Classes="secondary" Text="{Binding WarningMessage}" TextWrapping="Wrap" TextTrimming="None" IsVisible="{Binding HasWarning}" />
                                     <ItemsControl ItemsSource="{Binding Options}">
                                         <ItemsControl.ItemsPanel>
                                             <ItemsPanelTemplate>
@@ -268,7 +278,10 @@
                                         </ItemsControl.ItemsPanel>
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="vm:BotGroupApprovalOptionViewModel">
-                                                <Button Classes="botOptionBtn" Command="{Binding ChooseCommand}">
+                                                <Button Classes="botOptionBtn"
+                                                        Classes.allow="{Binding IsAllow}"
+                                                        Classes.reject="{Binding IsReject}"
+                                                        Command="{Binding ChooseCommand}">
                                                     <TextBlock Text="{Binding Label}" />
                                                 </Button>
                                             </DataTemplate>
@@ -280,6 +293,7 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
             </StackPanel>
+            </ScrollViewer>
         </Border>
 
         <!-- ReplyMode Switcher + Composer -->
@@ -329,7 +343,7 @@
                                             <TextBlock Text="{Binding Initial}" Foreground="White" FontSize="9" FontWeight="Bold"
                                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         </Border>
-                                        <TextBlock Text="{Binding BotName}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding BotName}" MaxWidth="140" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
                             </DataTemplate>
@@ -352,12 +366,14 @@
                                    MinHeight="42"
                                    MaxHeight="164"
                                    PlaceholderText="{l:MobileLangResource BotGroupsComposerPlaceholder}"
+                                   AutomationProperties.Name="{l:MobileLangResource BotGroupsComposerPlaceholder}"
                                    VerticalAlignment="Center" />
                     <arcm:IconButton Name="GroupStopButton"
                                      Grid.Column="1"
                                      Variant="Tinted"
-                                     Icon="{StaticResource StopGlyph}"
+                                     Icon="{x:Static arc:ArcIcons.Square}"
                                      Command="{Binding StopCommand}"
+                                     IsEnabled="{Binding !IsActionBusy}"
                                      IsVisible="{Binding CanStop}"
                                      AutomationProperties.Name="{l:MobileLangResource BotGroupsStop}" />
                     <arcm:IconButton Name="GroupSendButton"
@@ -379,48 +395,55 @@
                         IsOpen="{Binding IsMembersSheetOpen, Mode=TwoWay}"
                         MaxHeightFraction="0.86"
                         Title="{l:MobileLangResource BotGroupsMembersSheetTitle}">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Margin="16,4,16,24" Spacing="12">
-                        <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotGroupsNewNameLabel}" />
-                        <arcm:TextField Text="{Binding EditGroupName, Mode=TwoWay}"
-                                        PlaceholderText="{l:MobileLangResource BotGroupsNewNamePlaceholder}" />
+                <StackPanel Margin="16,4,16,24" Spacing="12">
+                    <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotGroupsNewNameLabel}" />
+                    <arcm:TextField Text="{Binding EditGroupName, Mode=TwoWay}"
+                                    PlaceholderText="{l:MobileLangResource BotGroupsNewNamePlaceholder}"
+                                    AutomationProperties.Name="{l:MobileLangResource BotGroupsNewNameLabel}" />
 
-                        <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotGroupsNewMembersLabel}" />
-                        <arcm:ListGroup ItemsSource="{Binding MemberChoices}">
-                            <arcm:ListGroup.ItemTemplate>
-                                <DataTemplate x:DataType="vm:BotGroupMemberToggleViewModel">
-                                    <arcm:ListItem>
-                                        <arcm:ListItem.Trailing>
-                                            <arcm:Switch IsChecked="{Binding IsSelected, Mode=TwoWay}" />
-                                        </arcm:ListItem.Trailing>
-                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="0,3">
-                                            <Border Grid.Column="0" Classes="badge" Background="{Binding AvatarBrush}">
-                                                <TextBlock Text="{Binding Initial}" />
-                                            </Border>
-                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                                <TextBlock Classes="sessionTitle" Text="{Binding BotName}" />
-                                                <TextBlock Classes="secondary" Text="{Binding AgentLabel}" />
-                                            </StackPanel>
-                                        </Grid>
-                                    </arcm:ListItem>
-                                </DataTemplate>
-                            </arcm:ListGroup.ItemTemplate>
-                        </arcm:ListGroup>
+                    <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotGroupsNewMembersLabel}" />
+                    <arcm:ListGroup ItemsSource="{Binding MemberChoices}">
+                        <arcm:ListGroup.ItemTemplate>
+                            <DataTemplate x:DataType="vm:BotGroupMemberToggleViewModel">
+                                <arcm:ListCell>
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="0,3">
+                                        <Border Grid.Column="0" Classes="badge" Background="{Binding AvatarBrush}">
+                                            <TextBlock Text="{Binding Initial}" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                            <TextBlock Classes="sessionTitle" Text="{Binding BotName}" />
+                                            <TextBlock Classes="secondary" Text="{Binding AgentLabel}" />
+                                        </StackPanel>
+                                        <arcm:Switch Grid.Column="2" IsChecked="{Binding IsSelected, Mode=TwoWay}" VerticalAlignment="Center" />
+                                    </Grid>
+                                </arcm:ListCell>
+                            </DataTemplate>
+                        </arcm:ListGroup.ItemTemplate>
+                    </arcm:ListGroup>
 
-                        <arcm:Button Variant="Filled"
-                                     HorizontalAlignment="Stretch"
-                                     HorizontalContentAlignment="Center"
-                                     Content="{l:MobileLangResource BotGroupsSaveMembers}"
-                                     Command="{Binding SaveMembersCommand}" />
+                    <Border Padding="12,8" CornerRadius="10"
+                            Background="{arc:ArcDesignTokenResource DangerSubtle}"
+                            IsVisible="{Binding HasError}">
+                        <TextBlock Text="{Binding ErrorMessage}"
+                                   Foreground="{arc:ArcDesignTokenResource Danger}"
+                                   TextWrapping="Wrap"
+                                   FontSize="{arc:ArcDesignTokenResource TypeSM}" />
+                    </Border>
 
-                        <arcm:Button Variant="Tinted"
-                                     HorizontalAlignment="Stretch"
-                                     HorizontalContentAlignment="Center"
-                                     Foreground="{arc:ArcDesignTokenResource Danger}"
-                                     Content="{l:MobileLangResource BotGroupsDelete}"
-                                     Command="{Binding AskDeleteGroupCommand}" />
-                    </StackPanel>
-                </ScrollViewer>
+                    <arcm:Button Variant="Filled"
+                                 HorizontalAlignment="Stretch"
+                                 HorizontalContentAlignment="Center"
+                                 IsEnabled="{Binding !IsActionBusy}"
+                                 Content="{l:MobileLangResource BotGroupsSaveMembers}"
+                                 Command="{Binding SaveMembersCommand}" />
+
+                    <arcm:Button Variant="Tinted"
+                                 HorizontalAlignment="Stretch"
+                                 HorizontalContentAlignment="Center"
+                                 Foreground="{arc:ArcDesignTokenResource Danger}"
+                                 Content="{l:MobileLangResource BotGroupsDelete}"
+                                 Command="{Binding AskDeleteGroupCommand}" />
+                </StackPanel>
             </arcm:Sheet>
 
             <!-- Delete Group Confirmation ActionSheet -->

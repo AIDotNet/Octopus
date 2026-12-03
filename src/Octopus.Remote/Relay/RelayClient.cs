@@ -73,6 +73,12 @@ public sealed class RelayException(RelayFailure failure, string message, Excepti
 
     /// <summary>The relay's own code for a <see cref="RelayFailure.Rejected"/> request, such as <c>avatar_too_large</c>.</summary>
     public string? Code { get; init; }
+
+    /// <summary>Seconds until the caller may retry (for <c>too_many_requests</c>).</summary>
+    public int? RetryAfter { get; init; }
+
+    /// <summary>Remaining verification attempts (for <c>invalid_code</c>).</summary>
+    public int? AttemptsLeft { get; init; }
 }
 
 /// <summary>Progress reported while a hibernated Octopus Cloud host is waking up for a tunnel request.</summary>

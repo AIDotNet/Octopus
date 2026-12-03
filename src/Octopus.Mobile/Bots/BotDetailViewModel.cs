@@ -41,7 +41,12 @@ public sealed class BotWorkItemRowViewModel
             ? MobileLangResources.Format(MobileLangResourceKind.BotsStatusNeeds, 1)
             : item.IsWorking
                 ? MobileLangResources.Get(MobileLangResourceKind.BotsStatusWorking)
-                : item.Status;
+                : (item.Status ?? "").ToLowerInvariant() switch
+                {
+                    "paused" => MobileLangResources.Get(MobileLangResourceKind.BotsStatusPaused),
+                    "offline" => MobileLangResources.Get(MobileLangResourceKind.BotsStatusOffline),
+                    _ => MobileLangResources.Get(MobileLangResourceKind.StatusWaiting),
+                };
         Options = [.. item.Options.Select(opt => new BotWorkItemOptionViewModel(opt, chosen => resolve(item, chosen)))];
     }
 
@@ -144,6 +149,7 @@ public sealed partial class BotConnectorRowViewModel : ObservableObject
     /// <summary>Tapping the row re-opens the token sheet for it; false for connectors the phone can't set up (OAuth, custom URLs).</summary>
     public bool CanEdit => _edit is not null;
 
+    // Do not disable via CanExecute: ListItem derives from Button and disabling it would disable its trailing Switch.
     [RelayCommand]
     private void Edit() => _edit?.Invoke(Connector);
 
@@ -607,17 +613,39 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
         await ReopenChatAsync(target);
     }
 
+    [ObservableProperty] public partial bool IsDeleteChatConfirmOpen { get; set; }
+    public string DeleteChatConfirmBody => MobileLangResources.Format(MobileLangResourceKind.BotsDeleteChatConfirmBody, MenuChatTitle);
+
+    public event Action<string>? CopyShareLinkRequested;
+
+    [RelayCommand]
+    private void RequestDeleteMenuChat()
+    {
+        if (MenuChat is null || MenuChat.IsHome) return;
+        IsChatMenuOpen = false;
+        OnPropertyChanged(nameof(DeleteChatConfirmBody));
+        IsDeleteChatConfirmOpen = true;
+    }
+
     [RelayCommand]
     private async Task DeleteMenuChatAsync()
     {
         var target = MenuChat;
         IsChatMenuOpen = false;
+        IsDeleteChatConfirmOpen = false;
         if (target is null || target.IsHome) return;
         await RunAsync(async () =>
         {
             await _workspace.DeleteBotChatAsync(target);
             RebuildChats();
         });
+    }
+
+    [RelayCommand]
+    private void CopyShareLink()
+    {
+        if (string.IsNullOrWhiteSpace(ShareLinkText)) return;
+        CopyShareLinkRequested?.Invoke(ShareLinkText);
     }
 
     [RelayCommand]
@@ -873,12 +901,26 @@ internal static class BotUiHelpers
         _ => "#5B5BD6",
     };
 
+    public static string ResolveAgentDisplayName(RemoteHost? host, string? agentId)
+    {
+        if (string.IsNullOrWhiteSpace(agentId)) return "";
+        if (host is not null)
+        {
+            foreach (var agent in host.Agents)
+            {
+                if (string.Equals(agent.Id, agentId, StringComparison.OrdinalIgnoreCase))
+                    return agent.Name;
+            }
+        }
+        return agentId;
+    }
+
     public static string FormatRelativeTime(DateTimeOffset time)
     {
         var diff = DateTimeOffset.Now - time;
-        if (diff.TotalMinutes < 1) return "刚刚";
-        if (diff.TotalHours < 1) return $"{(int)diff.TotalMinutes}m";
-        if (diff.TotalDays < 1) return $"{(int)diff.TotalHours}h";
+        if (diff.TotalMinutes < 1) return MobileLangResources.Get(MobileLangResourceKind.TimeRelativeJustNow);
+        if (diff.TotalHours < 1) return MobileLangResources.Format(MobileLangResourceKind.TimeRelativeMinutes, Math.Max(1, (int)diff.TotalMinutes));
+        if (diff.TotalDays < 1) return MobileLangResources.Format(MobileLangResourceKind.TimeRelativeHours, Math.Max(1, (int)diff.TotalHours));
         return time.ToLocalTime().ToString("MM/dd");
     }
 }

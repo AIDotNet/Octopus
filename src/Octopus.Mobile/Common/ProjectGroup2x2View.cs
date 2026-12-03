@@ -36,6 +36,8 @@ public sealed class ProjectGroup2x2View : ContentControl
     private readonly Image[] _images = new Image[4];
     private readonly TextBlock[] _initials = new TextBlock[4];
     private readonly Border _statusDot;
+    private readonly IDisposable?[] _slotTokenBindings = new IDisposable?[4];
+    private IDisposable? _statusDotBgBinding;
 
     static ProjectGroup2x2View()
     {
@@ -163,6 +165,8 @@ public sealed class ProjectGroup2x2View : ContentControl
             var txt = _initials[i];
             if (members is not null && i < members.Count)
             {
+                _slotTokenBindings[i]?.Dispose();
+                _slotTokenBindings[i] = null;
                 var project = members[i];
                 if (project.ImageBitmap is { } bmp)
                 {
@@ -182,7 +186,11 @@ public sealed class ProjectGroup2x2View : ContentControl
             }
             else
             {
-                slot.Background = new SolidColorBrush(Color.FromArgb(34, 148, 163, 184));
+                if (_slotTokenBindings[i] is null)
+                {
+                    slot.ClearValue(Border.BackgroundProperty);
+                    _slotTokenBindings[i] = ArcTokens.Bind(slot, Border.BackgroundProperty, ArcDesignTokenKind.SurfaceMuted);
+                }
                 img.Source = null;
                 img.IsVisible = false;
                 txt.Text = "";
@@ -193,19 +201,21 @@ public sealed class ProjectGroup2x2View : ContentControl
 
     private void RefreshStatus()
     {
+        _statusDotBgBinding?.Dispose();
+        _statusDotBgBinding = null;
         if (HasWaiting)
         {
-            _statusDot.Background = new SolidColorBrush(Color.Parse("#F59E0B"));
+            _statusDotBgBinding = ArcTokens.Bind(_statusDot, Border.BackgroundProperty, ArcDesignTokenKind.Warning);
             _statusDot.IsVisible = true;
         }
         else if (HasError)
         {
-            _statusDot.Background = new SolidColorBrush(Color.Parse("#EF4444"));
+            _statusDotBgBinding = ArcTokens.Bind(_statusDot, Border.BackgroundProperty, ArcDesignTokenKind.Danger);
             _statusDot.IsVisible = true;
         }
         else if (HasWorking)
         {
-            _statusDot.Background = new SolidColorBrush(Color.Parse("#6366F1"));
+            _statusDotBgBinding = ArcTokens.Bind(_statusDot, Border.BackgroundProperty, ArcDesignTokenKind.Accent);
             _statusDot.IsVisible = true;
         }
         else

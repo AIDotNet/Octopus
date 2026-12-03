@@ -37,12 +37,18 @@ public sealed partial class SessionActionsViewModel : ObservableObject
 
     [ObservableProperty] public partial bool IsRenameOpen { get; set; }
     [ObservableProperty] public partial string RenameText { get; set; }
+    [ObservableProperty] public partial bool IsRestartOpen { get; set; }
     [ObservableProperty] public partial bool IsCloseOpen { get; set; }
     [ObservableProperty] public partial bool IsBusy { get; private set; }
 
     public string CloseTitle => string.Format(MobileLangResources.Get(MobileLangResourceKind.SessionCloseTitle), Session?.Title);
+    public string RestartTitle => MobileLangResources.Format(MobileLangResourceKind.SessionRestartConfirmTitle, Session?.Title ?? "");
+    public bool CanSaveRename => !IsBusy && !string.IsNullOrWhiteSpace(RenameText);
     /// <summary>A GUI session has no terminal: no restart, and opening it shows its details.</summary>
     public bool CanRestart => Session is { IsGui: false };
+
+    partial void OnRenameTextChanged(string value) => OnPropertyChanged(nameof(CanSaveRename));
+    partial void OnIsBusyChanged(bool value) => OnPropertyChanged(nameof(CanSaveRename));
 
     /// <summary>The menu to show: its title, a line under it, and the rows. Raised by <see cref="ShowMenu"/>.</summary>
     public event Action<string, string?, IReadOnlyList<SessionMenuEntry>>? MenuRequested;
@@ -63,7 +69,7 @@ public sealed partial class SessionActionsViewModel : ObservableObject
         var entries = new List<SessionMenuEntry>(leading ?? []);
         if (includeOpen) entries.Add(new(Text(MobileLangResourceKind.SessionOpen), OpenCommand));
         entries.Add(new(Text(MobileLangResourceKind.SessionRename), BeginRenameCommand));
-        if (CanRestart) entries.Add(new(Text(MobileLangResourceKind.SessionRestart), RestartCommand));
+        if (CanRestart) entries.Add(new(Text(MobileLangResourceKind.SessionRestart), BeginRestartCommand));
         entries.Add(new(Text(MobileLangResourceKind.SessionDuplicate), DuplicateCommand));
         if (includeDetails) entries.Add(new(Text(MobileLangResourceKind.SessionDetails), ShowDetailsCommand));
         entries.Add(new(Text(MobileLangResourceKind.SessionClose), BeginCloseCommand, IsDestructive: true));
@@ -99,9 +105,18 @@ public sealed partial class SessionActionsViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void BeginRestart()
+    {
+        if (Session is not { IsGui: false } || IsBusy) return;
+        OnPropertyChanged(nameof(RestartTitle));
+        IsRestartOpen = true;
+    }
+
+    [RelayCommand]
     private async Task RestartAsync()
     {
-        if (Session is not { IsGui: false } session) return;
+        IsRestartOpen = false;
+        if (Session is not { IsGui: false } session || IsBusy) return;
         if (await RunAsync(() => _workspace.RestartSessionAsync(session))) Notice?.Invoke(Text(MobileLangResourceKind.SessionRestarted));
     }
 
@@ -109,7 +124,7 @@ public sealed partial class SessionActionsViewModel : ObservableObject
     [RelayCommand]
     private async Task DuplicateAsync()
     {
-        if (Session is not { } session) return;
+        if (Session is not { } session || IsBusy) return;
         RemoteSession? created = null;
         var request = new NewSessionRequest(
             session.AgentId,
@@ -136,13 +151,14 @@ public sealed partial class SessionActionsViewModel : ObservableObject
     private async Task ConfirmCloseAsync()
     {
         IsCloseOpen = false;
-        if (Session is not { } session) return;
+        if (Session is not { } session || IsBusy) return;
         if (await RunAsync(() => _workspace.CloseSessionAsync(session))) _closed?.Invoke(session);
     }
 
     partial void OnSessionChanged(RemoteSession? value)
     {
         OnPropertyChanged(nameof(CloseTitle));
+        OnPropertyChanged(nameof(RestartTitle));
         OnPropertyChanged(nameof(CanRestart));
     }
 

@@ -1826,6 +1826,7 @@ public sealed record ConversationPlanItem(string Content, string Status)
 {
     public bool IsCompleted => Status == "completed";
     public bool IsInProgress => Status == "in_progress";
+    public bool IsPending => !IsCompleted && !IsInProgress;
     public string StatusMark => Status switch
     {
         "completed" => "✓",
@@ -1867,9 +1868,12 @@ public sealed partial class ConversationPermissionEntry(string id) : Conversatio
 /// <summary>A button of a permission card.</summary>
 public sealed record ConversationPermissionOption(ConversationPermissionEntry Card, string Id, string Label, string? Kind)
 {
-    /// <summary>Allowing: the filled button.</summary>
-    public bool IsAllow => Kind is "allow_once";
-    public bool IsReject => Kind is "reject_once" or "reject_always";
+    /// <summary>Primary allow action: the single filled accent button (keeps "allow always" secondary to avoid two competing filled CTAs).</summary>
+    public bool IsAllow => string.Equals(Kind, "allow_once", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Kind, "allow", StringComparison.OrdinalIgnoreCase);
+    public bool IsReject => string.Equals(Kind, "reject_once", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Kind, "reject_always", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Kind, "reject", StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>The agent asks the person one or more questions.</summary>

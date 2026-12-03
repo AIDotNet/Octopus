@@ -3,6 +3,7 @@
            xmlns:shell="using:Octopus.Mobile.Shell"
            xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
            xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
+           xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
            xmlns:common="using:Octopus.Mobile.Common"
            xmlns:l="using:Octopus.Mobile.Localization"
            xmlns:vm="using:Octopus.Mobile.Files"
@@ -12,9 +13,6 @@
     <arcm:Page.Styles>
         <shell:MobileFileStyles />
     </arcm:Page.Styles>
-    <arcm:Page.Resources>
-        <StreamGeometry x:Key="WrapGlyph">M3 6h18 M3 12h15a3 3 0 1 1 0 6h-4 M16 16l-2 2 2 2 M3 18h7</StreamGeometry>
-    </arcm:Page.Resources>
 
     <arcm:Page.Header>
         <arcm:Navbar Title="{Binding Title}"
@@ -24,7 +22,7 @@
                 <arcm:IconButton Name="WrapButton"
                                  Classes="toggled"
                                  Classes.active="{Binding IsWrapped}"
-                                 Icon="{StaticResource WrapGlyph}"
+                                 Icon="{lucide:LucideGeometry Kind=WrapText}"
                                  Command="{Binding ToggleWrapCommand}"
                                  AutomationProperties.Name="{l:MobileLangResource WrapLines}" />
             </arcm:Navbar.Trailing>
@@ -35,7 +33,15 @@
         <!-- Folder (or old path for a rename) on the left, added and removed counts on the right. -->
         <Border Classes="strip" Grid.Row="0" Padding="14,5">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                <TextBlock Name="SubtitleText" Classes="secondary" Text="{Binding Subtitle}" VerticalAlignment="Center" />
+                <Grid Grid.Column="0" ColumnDefinitions="*,Auto" ColumnSpacing="5" HorizontalAlignment="Left">
+                    <TextBlock Name="SubtitleText" Grid.Column="0" Classes="secondary" Text="{Binding Subtitle}" VerticalAlignment="Center" />
+                    <arc:ArcGlyph Grid.Column="1"
+                                  Data="{x:Static arc:ArcIcons.ArrowRight}"
+                                  Size="12"
+                                  Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                  IsVisible="{Binding IsRename}"
+                                  VerticalAlignment="Center" />
+                </Grid>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <TextBlock Name="AddedCountText" Classes="diffStat added" Text="{Binding AddedText}" IsVisible="{Binding HasAdded}" />
                     <TextBlock Name="RemovedCountText" Classes="diffStat removed" Text="{Binding RemovedText}" IsVisible="{Binding HasRemoved}" />
@@ -88,8 +94,16 @@
                                       IsVisible="{Binding IsLoading}" />
 
             <Border Name="MessageCard" Classes="emptyCard" Margin="20" VerticalAlignment="Center" IsVisible="{Binding HasMessage}">
-                <TextBlock Name="MessageText" Classes="secondary" Text="{Binding Message}"
-                           TextWrapping="Wrap" TextAlignment="Center" />
+                <StackPanel Spacing="12" HorizontalAlignment="Center">
+                    <TextBlock Name="MessageText" Classes="secondary" Text="{Binding Message}"
+                               TextWrapping="Wrap" TextAlignment="Center" />
+                    <arcm:Button Name="MessageRetryButton"
+                                 Variant="Tinted"
+                                 HorizontalAlignment="Center"
+                                 Content="{l:MobileLangResource SessionLoadingRetry}"
+                                 Command="{Binding RetryCommand}"
+                                 IsVisible="{Binding ShowRetryButton}" />
+                </StackPanel>
             </Border>
         </Panel>
 

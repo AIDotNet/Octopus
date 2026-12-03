@@ -90,7 +90,10 @@ public sealed partial class RemoteHost : ObservableObject
     [ObservableProperty] public partial IReadOnlyList<AgentOption> Agents { get; set; } = [];
 
     public bool IsOnline => Link != HostLink.Offline;
-    public bool IsCloudTransitioning => IsCloud && CloudState is "starting" or "provisioning" or "stopping";
+    public bool IsCloudTransitioning => IsCloud && (
+        string.Equals(CloudState, "starting", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(CloudState, "provisioning", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(CloudState, "stopping", StringComparison.OrdinalIgnoreCase));
     public bool IsCloudHibernated => IsCloud && !IsOnline && string.Equals(CloudState, "hibernated", StringComparison.OrdinalIgnoreCase);
 
     partial void OnLinkChanged(HostLink value)

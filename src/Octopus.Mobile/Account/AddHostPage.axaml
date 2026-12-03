@@ -5,7 +5,9 @@
            xmlns:l="using:Octopus.Mobile.Localization"
            xmlns:vm="using:Octopus.Mobile.Account"
            x:Class="Octopus.Mobile.Account.AddHostPage"
-           x:DataType="vm:AddHostViewModel">
+           x:DataType="vm:AddHostViewModel"
+           IsScrollable="True"
+           AvoidKeyboard="True">
     <arcm:Page.Header>
         <arcm:Navbar Title="{l:MobileLangResource AddHost}"
                      ShowBack="True"
@@ -13,7 +15,7 @@
                      BackCommand="{Binding BackCommand}" />
     </arcm:Page.Header>
 
-    <StackPanel Margin="32,24,32,0" Spacing="18">
+    <StackPanel Margin="32,24" Spacing="18">
         <TextBlock Classes="secondary"
                    Text="{l:MobileLangResource AddHostHint}"
                    TextWrapping="Wrap"
@@ -31,6 +33,7 @@
             <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource AddHostTarget}" />
             <arcm:TextField Name="TargetInput"
                             Text="{Binding Target, Mode=TwoWay}"
+                            IsEnabled="{Binding !IsConnecting}"
                             PlaceholderText="192.168.1.20:47600"
                             AutomationProperties.Name="{l:MobileLangResource AddHostTarget}" />
         </StackPanel>

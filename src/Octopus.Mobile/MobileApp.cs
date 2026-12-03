@@ -17,6 +17,24 @@ using TKCode.Arc.Themes.Corners;
 
 namespace Octopus.Mobile;
 
+/// <summary>Outcome of invoking native iOS Sign in with Apple (<c>ASAuthorizationController</c>).</summary>
+public enum NativeAppleSignInStatus
+{
+    Succeeded,
+    Cancelled,
+    /// <summary>Native Sign in with Apple is unavailable in this runtime/signing configuration; caller may fall back to web OAuth.</summary>
+    Unavailable,
+    Failed,
+}
+
+/// <summary>Credential or status returned by native iOS Sign in with Apple.</summary>
+public sealed record NativeAppleSignInResult(
+    NativeAppleSignInStatus Status,
+    string? IdentityToken = null,
+    string? AuthorizationCode = null,
+    string? FullName = null,
+    string? ErrorMessage = null);
+
 /// <summary>
 /// What the app runs on: the hosts it shows and the account it is signed in with. A platform head sets these before
 /// Avalonia starts, from a <see cref="Remote.MobileRemote"/> on its own keystore (design/12-远程操作.md §9.6); left
@@ -26,8 +44,24 @@ public static class MobileHost
 {
     public static IRemoteWorkspace Workspace { get; set; } = new DemoWorkspace();
     public static IAccountSession Account { get; set; } = new DemoAccount();
-    /// <summary>Opens the sign-in page in the system browser; the head knows how.</summary>
+    /// <summary>Opens a web address in the system browser; the head knows how.</summary>
     public static Action<Uri> OpenBrowser { get; set; } = _ => { };
+    /// <summary>True on iOS where the login UI displays the Sign in with Apple button.</summary>
+    public static bool SupportsAppleSignIn { get; set; } = OperatingSystem.IsIOS();
+    /// <summary>
+    /// False on iOS to comply with App Store Guideline 3.1.1 (no external Stripe top-up links or recharge tiers in iOS app;
+    /// Wallet remains read-only on iOS while Android / Desktop keep full Stripe top-up).
+    /// </summary>
+    public static bool SupportsExternalTopUp { get; set; } = !OperatingSystem.IsIOS();
+    /// <summary>Platform hook for native iOS Sign in with Apple (<c>ASAuthorizationAppleIDProvider</c>).</summary>
+    public static Func<CancellationToken, Task<NativeAppleSignInResult>>? NativeAppleSignIn { get; set; }
+    /// <summary>
+    /// Optional in-app web authentication session (iOS <c>ASWebAuthenticationSession</c>). Opens <c>authorizeUrl</c>,
+    /// waits for a redirect matching <c>callbackScheme</c> (e.g. <c>octopus</c>), and returns the callback URI or null when cancelled.
+    /// </summary>
+    public static Func<Uri, string, CancellationToken, Task<Uri?>>? AuthenticateInBrowser { get; set; }
+    /// <summary>Raised when an <c>octopus://auth-callback</c> deep link returns from third-party OAuth sign-in.</summary>
+    public static event Action<Uri>? AuthCallbackReceived;
     /// <summary>The app's updater; only a head that can install a package sets one (Android). Elsewhere: no update row.</summary>
     public static Updates.MobileUpdater Updater { get; set; } = Updates.MobileUpdater.Unsupported;
 
@@ -68,9 +102,17 @@ public static class MobileHost
 
     private static readonly object DeepLinkGate = new();
     private static Uri? s_pendingDeepLink;
+    private static string? s_lastDeepLinkUri;
+    private static long s_lastDeepLinkTick;
 
     /// <summary>Raised when an actionable <c>octopus://pair</c> or <c>octopus://relay</c> deep link arrives.</summary>
     public static event Action<Uri>? DeepLinkReceived;
+
+    /// <summary>
+    /// Optional platform predicate returning true when an internal full-screen native activity (such as Android's
+    /// <c>QrScannerActivity</c>) temporarily covers the main window so <see cref="NotifyBackgrounded"/> is suppressed.
+    /// </summary>
+    public static Func<bool>? SuppressBackgroundTransition { get; set; }
 
     /// <summary>True while the mobile app is backgrounded by the OS.</summary>
     public static bool IsBackgrounded => Volatile.Read(ref s_backgrounded) != 0;
@@ -83,8 +125,10 @@ public static class MobileHost
     public static event Action? Foregrounded;
 
     /// <summary>Signals that the OS moved the app to the background; idempotent when already backgrounded.</summary>
-    public static void NotifyBackgrounded()
+    /// <param name="force">When true, bypasses <see cref="SuppressBackgroundTransition"/> (for example when an internal full-screen native activity itself is backgrounded).</param>
+    public static void NotifyBackgrounded(bool force = false)
     {
+        if (!force && SuppressBackgroundTransition?.Invoke() == true) return;
         if (Interlocked.Exchange(ref s_backgrounded, 1) != 0) return;
         MobileDiagnostics.NoteBackgrounded();
         Workspace.OnAppBackgrounded();
@@ -100,6 +144,16 @@ public static class MobileHost
         Foregrounded?.Invoke();
     }
 
+    /// <summary>Clears the deep-link deduplication window between isolated unit tests.</summary>
+    internal static void ResetDeepLinkDeduplicationForTests()
+    {
+        lock (DeepLinkGate)
+        {
+            s_lastDeepLinkUri = null;
+            s_lastDeepLinkTick = 0;
+        }
+    }
+
     /// <summary>
     /// Handles an incoming <c>octopus://</c> deep link: <c>octopus://auth-done</c> after browser sign-in,
     /// <c>octopus://pair?…</c> for direct LAN/relay pairing (for example scanned by the system camera), or
@@ -108,7 +162,23 @@ public static class MobileHost
     public static void HandleDeepLink(Uri uri)
     {
         if (!string.Equals(uri.Scheme, "octopus", StringComparison.OrdinalIgnoreCase)) return;
+        var now = Environment.TickCount64;
+        lock (DeepLinkGate)
+        {
+            if (string.Equals(s_lastDeepLinkUri, uri.AbsoluteUri, StringComparison.Ordinal)
+                && now - s_lastDeepLinkTick < 1500)
+            {
+                return;
+            }
+            s_lastDeepLinkUri = uri.AbsoluteUri;
+            s_lastDeepLinkTick = now;
+        }
         MobileDiagnostics.Info("LINK", $"Deep link received: {Octopus.Core.Common.DeepLinkRedactor.RedactUri(uri)}");
+        if (string.Equals(uri.Host, "auth-callback", StringComparison.OrdinalIgnoreCase))
+        {
+            AuthCallbackReceived?.Invoke(uri);
+            return;
+        }
         if (string.Equals(uri.Host, "auth-done", StringComparison.OrdinalIgnoreCase))
         {
             if (Account.IsSignedIn) Workspace.RefreshAsync().SafeFireAndForget("AUTH");

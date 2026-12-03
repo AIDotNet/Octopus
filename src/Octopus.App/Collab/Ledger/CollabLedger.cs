@@ -2783,7 +2783,7 @@ internal sealed class CollabLedger : IDisposable
         "task_id", "caller", "target", "agent", "title", "goal", "isolation", "worktree_branch",
         "worktree_path", "thread_id", "status", "activity", "result", "reported_summary", "delivery_id",
         "result_delivery_id", "outcome", "exit_reason", "artifacts", "modified_files", "account_id",
-        "created", "completed", "seq",
+        "remote_host", "created", "completed", "seq",
     ];
 
     private static readonly HashSet<string> ThreadFields =
@@ -2916,6 +2916,7 @@ internal sealed class CollabLedger : IDisposable
                 Artifacts = t.Artifacts.Count > 0 ? [.. t.Artifacts] : null,
                 ModifiedFiles = t.ModifiedFiles.Count > 0 ? [.. t.ModifiedFiles] : null,
                 AccountId = t.AccountId,
+                RemoteHost = t.RemoteHostId,
                 Created = t.CreatedAt,
                 Completed = t.CompletedAt,
                 Seq = t.UpdatedSeq,
@@ -3065,9 +3066,11 @@ internal sealed class CollabLedger : IDisposable
         }
         _eventSeq = Math.Max(_eventSeq, highWater);
 
+        var liveRemoteThreadIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var t in doc.Tasks)
         {
             if (t.TaskId.Length == 0) continue;
+            var remoteHostId = string.IsNullOrWhiteSpace(t.RemoteHost) ? null : t.RemoteHost.Trim();
             var task = new CollabTaskRecord
             {
                 TaskId = t.TaskId,
@@ -3091,6 +3094,7 @@ internal sealed class CollabLedger : IDisposable
                 Artifacts = t.Artifacts is { Count: > 0 } ta ? [.. ta] : [],
                 ModifiedFiles = t.ModifiedFiles is { Count: > 0 } tm ? [.. tm] : [],
                 AccountId = t.AccountId,
+                RemoteHostId = remoteHostId,
                 CreatedAt = t.Created ?? DateTimeOffset.UtcNow,
                 CompletedAt = t.Completed,
                 UpdatedSeq = t.Seq,
@@ -3098,7 +3102,19 @@ internal sealed class CollabLedger : IDisposable
             Tasks[task.TaskId] = task;
             if (!task.IsFinished)
             {
-                SetTaskStatus(task, CollabTaskStatus.Cancelled, RestartInterruptionActivity, RestartInterruptionResult);
+                if (remoteHostId is not null)
+                {
+                    // Tasks running on Octopus Cloud or another paired computer keep running when this desktop
+                    // restarts; keep them open so CollabCoordinator can re-attach and resume tracking.
+                    if (!string.IsNullOrWhiteSpace(task.ThreadId))
+                    {
+                        liveRemoteThreadIds.Add(task.ThreadId);
+                    }
+                }
+                else
+                {
+                    SetTaskStatus(task, CollabTaskStatus.Cancelled, RestartInterruptionActivity, RestartInterruptionResult);
+                }
             }
         }
 
@@ -3144,7 +3160,10 @@ internal sealed class CollabLedger : IDisposable
             }
             Threads[thread.ThreadId] = thread;
             IndexThreadLocked(thread);
-            if (thread.Status == CollabThreadStatus.Active) SetThreadStatus(thread, CollabThreadStatus.Interrupted);
+            if (thread.Status == CollabThreadStatus.Active && !liveRemoteThreadIds.Contains(thread.ThreadId))
+            {
+                SetThreadStatus(thread, CollabThreadStatus.Interrupted);
+            }
         }
 
         foreach (var (caller, entries) in doc.Seen)

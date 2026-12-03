@@ -10,9 +10,9 @@
         <Setter Property="Padding" Value="12,6,12,8" />
     </Style>
     <Style Selector="Button.sessionCircleBtn">
-        <Setter Property="Width" Value="38" />
-        <Setter Property="Height" Value="38" />
-        <Setter Property="CornerRadius" Value="19" />
+        <Setter Property="Width" Value="42" />
+        <Setter Property="Height" Value="42" />
+        <Setter Property="CornerRadius" Value="21" />
         <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
         <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
         <Setter Property="BorderThickness" Value="1" />
@@ -40,7 +40,7 @@
         <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Accent}" />
     </Style>
     <Style Selector="Button.sessionPillBtn">
-        <Setter Property="MinHeight" Value="38" />
+        <Setter Property="MinHeight" Value="42" />
         <Setter Property="CornerRadius" Value="12" />
         <Setter Property="Padding" Value="6,3" />
         <Setter Property="Background" Value="Transparent" />
@@ -96,7 +96,8 @@
     <Style Selector="Button.popoverRow">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="CornerRadius" Value="9" />
-        <Setter Property="Padding" Value="9,8" />
+        <Setter Property="Padding" Value="9,10" />
+        <Setter Property="MinHeight" Value="44" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
@@ -119,8 +120,8 @@
         <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
     </Style>
     <Style Selector="Button.popoverMiniBtn">
-        <Setter Property="MinWidth" Value="34" />
-        <Setter Property="Height" Value="26" />
+        <Setter Property="MinWidth" Value="40" />
+        <Setter Property="Height" Value="36" />
         <Setter Property="CornerRadius" Value="7" />
         <Setter Property="Padding" Value="8,0" />
         <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
@@ -159,5 +160,8 @@
     <Style Selector="Border.sessionSheetCard.current">
         <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
         <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+    </Style>
+    <Style Selector="Button.cardHeaderBtn:pressed Border.sessionSheetCard">
+        <Setter Property="Opacity" Value="0.72" />
     </Style>
 </Styles>

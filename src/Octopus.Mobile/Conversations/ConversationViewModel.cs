@@ -1077,9 +1077,21 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         }
     }
 
+    [ObservableProperty] public partial bool IsClearQueueConfirmOpen { get; set; }
+    public string ClearQueueConfirmBody => MobileLangResources.Format(MobileLangResourceKind.ConversationQueueClearConfirmBody, QueuedPrompts.Count);
+
+    [RelayCommand]
+    private void RequestClearQueued()
+    {
+        if (_conversation is null || !HasQueued) return;
+        OnPropertyChanged(nameof(ClearQueueConfirmBody));
+        IsClearQueueConfirmOpen = true;
+    }
+
     [RelayCommand]
     private async Task ClearQueuedAsync()
     {
+        IsClearQueueConfirmOpen = false;
         if (_conversation is null || !HasQueued) return;
         try
         {

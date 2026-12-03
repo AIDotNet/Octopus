@@ -20,7 +20,9 @@
                 <arcm:IconButton Name="HubRefreshButton"
                                  Icon="{x:Static arc:ArcIcons.RefreshCw}"
                                  Command="{Binding RefreshActiveTabCommand}"
-                                 IsVisible="{Binding !IsSessionsTab}" />
+                                 IsVisible="{Binding ShowRefreshButton}"
+                                 IsEnabled="{Binding !IsRefreshingTab}"
+                                 AutomationProperties.Name="{l:MobileLangResource Refresh}" />
             </arcm:Navbar.Trailing>
         </arcm:Navbar>
     </arcm:Page.Header>
@@ -41,18 +43,25 @@
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" HorizontalAlignment="Left">
                         <TextBlock Grid.Column="0" Text="{Binding Title}" FontSize="{arc:ArcDesignTokenResource TypeLG}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                         <Border Grid.Column="1" Classes="branchTag" IsVisible="{Binding HasDefaultBranch}">
-                            <TextBlock Text="{Binding DefaultBranch}" />
+                            <TextBlock Text="{Binding DefaultBranch}" MaxWidth="100" TextTrimming="CharacterEllipsis" />
                         </Border>
                     </Grid>
                     <TextBlock Classes="projectCardPath" Text="{Binding Subtitle}" />
                 </StackPanel>
-                <Button Grid.Column="2" Classes="chipBtn active" VerticalAlignment="Center" Command="{Binding QuickNewTerminalCommand}">
+                <Button Grid.Column="2" Classes="chipBtn active" VerticalAlignment="Center"
+                        IsEnabled="{Binding !IsCreatingSession}"
+                        Command="{Binding QuickNewTerminalCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="4">
                         <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Plus}" Size="12" VerticalAlignment="Center" />
                         <TextBlock Text="{l:MobileLangResource ProjectActionSession}" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
             </Grid>
+        </Border>
+
+        <!-- Session creation error notice -->
+        <Border Classes="alertCard danger" Margin="16,0" IsVisible="{Binding HasSessionError}">
+            <TextBlock Text="{Binding SessionError}" Foreground="{arc:ArcDesignTokenResource Danger}" TextWrapping="Wrap" />
         </Border>
 
         <!-- 4-tab Hub Segmented Switcher (Sessions | Files | Git | Branches) -->
@@ -107,12 +116,17 @@
 
         <!-- Tab 1: Files -->
         <StackPanel Name="HubFilesTab" Spacing="10" IsVisible="{Binding IsFilesTab}">
-            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,12" IsVisible="{Binding IsLoadingFiles}">
-                <arc:ArcSpinner />
-                <TextBlock Classes="secondary" Text="{l:MobileLangResource LoadingFiles}" VerticalAlignment="Center" />
-            </StackPanel>
+            <common:MobileLoadingView Variant="List"
+                                      Label="{l:MobileLangResource LoadingFiles}"
+                                      IsVisible="{Binding IsLoadingFiles}" />
             <Border Classes="alertCard danger" Margin="16,0" IsVisible="{Binding HasFilesError}">
-                <TextBlock Text="{Binding FilesError}" Foreground="{arc:ArcDesignTokenResource Danger}" TextWrapping="Wrap" />
+                <StackPanel Spacing="8">
+                    <TextBlock Text="{Binding FilesError}" Foreground="{arc:ArcDesignTokenResource Danger}" TextWrapping="Wrap" />
+                    <arcm:Button Variant="Tinted"
+                                 HorizontalAlignment="Left"
+                                 Content="{l:MobileLangResource SessionLoadingRetry}"
+                                 Command="{Binding RefreshActiveTabCommand}" />
+                </StackPanel>
             </Border>
             <arcm:ListGroup ItemsSource="{Binding Files}" IsVisible="{Binding HasFiles}">
                 <arcm:ListGroup.ItemTemplate>
@@ -132,6 +146,9 @@
                     </DataTemplate>
                 </arcm:ListGroup.ItemTemplate>
             </arcm:ListGroup>
+            <Border Classes="emptyCard" Margin="16,0" IsVisible="{Binding IsFilesEmpty}">
+                <TextBlock Classes="muted" Text="{l:MobileLangResource FilesEmpty}" TextWrapping="Wrap" TextAlignment="Center" />
+            </Border>
             <arcm:Button Margin="16,0"
                          Variant="Tinted"
                          HorizontalAlignment="Stretch"
@@ -143,12 +160,17 @@
 
         <!-- Tab 2: Git Changes -->
         <StackPanel Name="HubChangesTab" Spacing="10" IsVisible="{Binding IsChangesTab}">
-            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,12" IsVisible="{Binding IsLoadingChanges}">
-                <arc:ArcSpinner />
-                <TextBlock Classes="secondary" Text="{l:MobileLangResource LoadingChanges}" VerticalAlignment="Center" />
-            </StackPanel>
+            <common:MobileLoadingView Variant="List"
+                                      Label="{l:MobileLangResource LoadingChanges}"
+                                      IsVisible="{Binding IsLoadingChanges}" />
             <Border Classes="alertCard danger" Margin="16,0" IsVisible="{Binding HasChangesError}">
-                <TextBlock Text="{Binding ChangesError}" Foreground="{arc:ArcDesignTokenResource Danger}" TextWrapping="Wrap" />
+                <StackPanel Spacing="8">
+                    <TextBlock Text="{Binding ChangesError}" Foreground="{arc:ArcDesignTokenResource Danger}" TextWrapping="Wrap" />
+                    <arcm:Button Variant="Tinted"
+                                 HorizontalAlignment="Left"
+                                 Content="{l:MobileLangResource SessionLoadingRetry}"
+                                 Command="{Binding RefreshActiveTabCommand}" />
+                </StackPanel>
             </Border>
             <arcm:ListGroup ItemsSource="{Binding Changes}" IsVisible="{Binding HasChanges}">
                 <arcm:ListGroup.ItemTemplate>
@@ -167,7 +189,10 @@
                 </arcm:ListGroup.ItemTemplate>
             </arcm:ListGroup>
             <Border Classes="emptyCard" Margin="16,0" IsVisible="{Binding IsChangesClean}">
-                <TextBlock Classes="muted" Text="{l:MobileLangResource ProjectHubNoChanges}" TextAlignment="Center" />
+                <TextBlock Classes="muted" Text="{l:MobileLangResource ProjectHubNoChanges}" TextWrapping="Wrap" TextAlignment="Center" />
+            </Border>
+            <Border Classes="emptyCard" Margin="16,0" IsVisible="{Binding IsChangesNotRepo}">
+                <TextBlock Classes="muted" Text="{l:MobileLangResource ChangesNotRepository}" TextWrapping="Wrap" TextAlignment="Center" />
             </Border>
             <arcm:Button Margin="16,0"
                          Variant="Tinted"
@@ -186,6 +211,7 @@
                         <arcm:ListItem Icon="{x:Static arc:ArcIcons.GitBranch}"
                                        Content="{Binding Title}"
                                        Subtitle="{Binding Subtitle}"
+                                       ShowChevron="True"
                                        Command="{Binding OpenFilesCommand}">
                             <arcm:ListItem.Trailing>
                                 <Button Classes="chipBtn" Command="{Binding OpenChangesCommand}">

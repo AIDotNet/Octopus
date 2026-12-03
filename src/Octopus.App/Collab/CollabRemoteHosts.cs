@@ -20,6 +20,13 @@ public interface ICollabRemoteHosts
     /// <summary>Asks the sidebar to bring that host's projects in line (a delegate was started there).</summary>
     void RequestSync(string hostId);
 
+    /// <summary>Raised when a paired host or Octopus Cloud finishes connecting, so restored remote delegations can re-attach.</summary>
+    event Action<string>? HostConnected
+    {
+        add { }
+        remove { }
+    }
+
     /// <summary>Paired desktop computers, with whether they are connected and the agents they offered when last connected.</summary>
     IReadOnlyList<Tools.CollabDeviceInfo> ListDevices() => [];
 
@@ -79,53 +86,87 @@ public interface ICollabRemoteHost
 }
 
 /// <summary>The real hosts: the desktop's device-side connections (<see cref="RemoteClientRuntime"/>).</summary>
-public sealed class RuntimeCollabRemoteHosts(
-    RemoteClientRuntime runtime,
-    RemoteProjects? projects,
-    Octopus.App.Services.Workspaces.IDeviceWorkspaceOperations? devices = null) : ICollabRemoteHosts
+public sealed class RuntimeCollabRemoteHosts : ICollabRemoteHosts, IDisposable
 {
+    private readonly RemoteClientRuntime _runtime;
+    private readonly RemoteProjects? _projects;
+    private readonly Octopus.App.Services.Workspaces.IDeviceWorkspaceOperations? _devices;
+    // One adapter per live client, so every remote session of a host shares one AcpUpdated subscription.
+    private readonly ConditionalWeakTable<RemoteHostClient, ClientAdapter> _adapters = new();
+
+    public RuntimeCollabRemoteHosts(
+        RemoteClientRuntime runtime,
+        RemoteProjects? projects,
+        Octopus.App.Services.Workspaces.IDeviceWorkspaceOperations? devices = null)
+    {
+        _runtime = runtime;
+        _projects = projects;
+        _devices = devices;
+        _runtime.StateChanged += OnRuntimeStateChanged;
+    }
+
+    public event Action<string>? HostConnected;
+
+    private void OnRuntimeStateChanged(string hostId)
+    {
+        if (_runtime.StateOf(hostId) == RemoteHostState.Connected)
+        {
+            HostConnected?.Invoke(hostId);
+        }
+    }
+
     public IReadOnlyList<Tools.CollabDeviceInfo> ListDevices() =>
     [
-        .. runtime.Hosts.Peers
+        .. _runtime.Hosts.Peers
             .Where(p => p.Kind == Octopus.Remote.Security.DeviceKind.Desktop)
             .Select(p => new Tools.CollabDeviceInfo(
                 p.Id,
                 p.Name,
-                runtime.StateOf(p.Id) == RemoteHostState.Connected,
-                [.. runtime.AgentsOf(p.Id).Select(a => new Tools.CollabDeviceAgentInfo(a.Id, a.Name, a.IsDefault))])),
+                _runtime.StateOf(p.Id) == RemoteHostState.Connected,
+                [.. _runtime.AgentsOf(p.Id).Select(a => new Tools.CollabDeviceAgentInfo(a.Id, a.Name, a.IsDefault))])),
     ];
 
     public async Task<CollabDeviceWorkspace> PrepareDeviceWorkspaceAsync(
         Project project, string hostId, string agentId, string branch, string baseDirectory, CancellationToken ct)
     {
-        if (devices is null || projects is null) throw new NotSupportedException("Branch workspaces on other computers are not available.");
-        var made = await devices.CreateDelegatedAsync(project, hostId, branch, baseDirectory, ct).ConfigureAwait(false);
+        if (_devices is null || _projects is null) throw new NotSupportedException("Branch workspaces on other computers are not available.");
+        var made = await _devices.CreateDelegatedAsync(project, hostId, branch, baseDirectory, ct).ConfigureAwait(false);
         if (made is not { Succeeded: true, Workspace: { } workspace }) throw new InvalidOperationException(made.Error ?? "The branch workspace could not be made.");
-        var client = await runtime.ConnectAsync(hostId).WaitAsync(ct).ConfigureAwait(false);
-        var backend = projects.DeviceBackend(project, hostId, agentId, client);
-        var tunnel = projects.TunnelProviderFor(hostId, client, backend);
+        var client = await ConnectClientAsync(hostId, ct).ConfigureAwait(false);
+        var backend = _projects.DeviceBackend(project, hostId, agentId, client);
+        var tunnel = _projects.TunnelProviderFor(hostId, client, backend);
         return new CollabDeviceWorkspace(workspace, workspace.InitialHead ?? "", tunnel, tunnel is null ? null : backend);
     }
 
-    // One adapter per live client, so every remote session of a host shares one AcpUpdated subscription.
-    private readonly ConditionalWeakTable<RemoteHostClient, ClientAdapter> _adapters = new();
-
     public async Task<ICollabRemoteHost> ConnectAsync(string hostId, CancellationToken ct)
     {
-        var client = await runtime.ConnectAsync(hostId).WaitAsync(ct).ConfigureAwait(false);
+        var client = await ConnectClientAsync(hostId, ct).ConfigureAwait(false);
         return _adapters.GetValue(client, c => new ClientAdapter(c));
     }
 
-    public string HostName(string hostId) => runtime.HostName(hostId);
+    private Task<RemoteHostClient> ConnectClientAsync(string hostId, CancellationToken ct)
+    {
+        var task = _runtime.Hosts.Find(hostId) is not null
+            ? _runtime.ConnectAsync(hostId)
+            : _runtime.ConnectCloudAsync(hostId);
+        return task.WaitAsync(ct);
+    }
+
+    public string HostName(string hostId) => _runtime.HostName(hostId);
 
     public void RequestSync(string hostId)
     {
-        if (projects is null) return;
+        if (_projects is null) return;
         _ = Task.Run(async () =>
         {
-            try { await projects.SyncHostAsync(hostId).ConfigureAwait(false); }
+            try { await _projects.SyncHostAsync(hostId).ConfigureAwait(false); }
             catch { /* the sidebar catches up on the host's next change */ }
         });
+    }
+
+    public void Dispose()
+    {
+        _runtime.StateChanged -= OnRuntimeStateChanged;
     }
 
     private sealed class ClientAdapter : ICollabRemoteHost

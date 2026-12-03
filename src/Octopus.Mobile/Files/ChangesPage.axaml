@@ -20,6 +20,7 @@
                 <arcm:IconButton Name="RefreshButton"
                                  Icon="{x:Static arc:ArcIcons.RefreshCw}"
                                  Command="{Binding RefreshCommand}"
+                                 IsEnabled="{Binding CanRefresh}"
                                  AutomationProperties.Name="{l:MobileLangResource Refresh}" />
             </arcm:Navbar.Trailing>
         </arcm:Navbar>
@@ -32,7 +33,7 @@
                 <TextBlock Name="CountHeaderText"
                            Grid.Column="1"
                            Classes="muted"
-                           FontSize="12"
+                           FontSize="{arc:ArcDesignTokenResource TypeXS}"
                            Text="{Binding CountText}"
                            IsVisible="{Binding HasAnyRows}"
                            VerticalAlignment="Center" />
@@ -97,12 +98,22 @@
                                       IsVisible="{Binding IsLoading}" />
 
             <Border Name="ErrorCard" Classes="alertCard danger" Margin="16,12" VerticalAlignment="Top" IsVisible="{Binding HasError}">
-                <TextBlock Name="ErrorText" Text="{Binding ErrorText}" TextWrapping="Wrap" />
+                <StackPanel Spacing="8">
+                    <TextBlock Name="ErrorText" Text="{Binding ErrorText}" TextWrapping="Wrap" />
+                    <arcm:Button Variant="Tinted"
+                                 HorizontalAlignment="Left"
+                                 Content="{l:MobileLangResource SessionLoadingRetry}"
+                                 Command="{Binding RefreshCommand}" />
+                </StackPanel>
             </Border>
 
             <TextBlock Name="EmptyText" Classes="muted" Text="{l:MobileLangResource ChangesEmpty}"
                        HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20,36" TextWrapping="Wrap" TextAlignment="Center"
                        IsVisible="{Binding IsEmpty}" />
+
+            <TextBlock Name="SearchEmptyText" Classes="muted" Text="{l:MobileLangResource ChangesSearchEmpty}"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20,36" TextWrapping="Wrap" TextAlignment="Center"
+                       IsVisible="{Binding IsSearchEmpty}" />
 
             <TextBlock Name="NotRepositoryText" Classes="muted" Text="{l:MobileLangResource ChangesNotRepository}"
                        HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20,36" TextWrapping="Wrap" TextAlignment="Center"

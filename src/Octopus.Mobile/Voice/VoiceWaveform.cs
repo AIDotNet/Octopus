@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using TKCode.Arc.DesignTokens;
 
 namespace Octopus.Mobile.Voice;
 
@@ -14,7 +15,7 @@ public sealed class VoiceWaveform : Control
         AvaloniaProperty.Register<VoiceWaveform, double>(nameof(Level));
 
     public static readonly StyledProperty<IBrush?> BarBrushProperty =
-        AvaloniaProperty.Register<VoiceWaveform, IBrush?>(nameof(BarBrush), Brushes.White);
+        AvaloniaProperty.Register<VoiceWaveform, IBrush?>(nameof(BarBrush));
 
     private const double BarWidth = 3;
     private const double Gap = 2.5;
@@ -42,6 +43,11 @@ public sealed class VoiceWaveform : Control
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
+        if (change.Property == IsVisibleProperty && !IsVisible)
+        {
+            ResetHistory();
+            return;
+        }
         if (change.Property != LevelProperty) return;
         _newest = (_newest + 1) % _history.Length;
         // A little smoothing against the bars jumping on every chunk.
@@ -50,10 +56,31 @@ public sealed class VoiceWaveform : Control
         InvalidateVisual();
     }
 
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        ResetHistory();
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    /// <summary>Clears previous utterance peaks so the next recording starts flat.</summary>
+    public void ResetHistory()
+    {
+        Array.Clear(_history);
+        _newest = 0;
+        InvalidateVisual();
+    }
+
     public override void Render(DrawingContext context)
     {
         var brush = BarBrush;
-        if (brush is null) return;
+        if (brush is null)
+        {
+            if (this.TryFindResource(ArcDesignTokenKind.Accent, ActualThemeVariant, out var token))
+            {
+                brush = token as IBrush ?? (token is Color c ? new SolidColorBrush(c) : null);
+            }
+            brush ??= Brushes.Gray;
+        }
         var height = Bounds.Height;
         var count = Math.Min(_history.Length, (int)((Bounds.Width + Gap) / (BarWidth + Gap)));
         if (count <= 0 || height <= 0) return;

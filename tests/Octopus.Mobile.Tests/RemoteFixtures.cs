@@ -123,19 +123,19 @@ internal sealed class RealPhone : IDisposable
     public T Model<T>() where T : class => Assert.IsType<T>(Shell.Top!.DataContext);
 
     /// <summary>
-    /// Signs in at the official service the way a person does: "Sign in" on the welcome page (from the list of a phone
-    /// used without an account, by way of its "Sign in"), the code, the browser's part played by the test.
+    /// Signs in at the official service through the rewritten email verification-code flow on the login page.
     /// </summary>
     public void SignIn(FakeRelay relay, string account = "ada")
     {
-        if (Shell.Top is HostsPage) Model<HostsViewModel>().SignInCommand.Execute(null);
         var welcome = Model<WelcomeViewModel>();
-        var flow = welcome.SignIn;
-        welcome.SignInCommand.Execute(null);
-        Assert.True(Phone.Until(() => flow.HasCode || flow.HasError), "the page shows a code");
-        Assert.True(flow.ErrorText is null, "signing in could not start: " + flow.ErrorText);
-        Assert.True(relay.Approve(flow.UserCode!, account));
-        Assert.True(Phone.Until(() => Shell.Top is HostsPage && Remote.Account.IsSignedIn), "the host list replaces the welcome page");
+        Assert.True(Phone.Until(() => welcome.IsReady), "login providers loaded");
+        welcome.Email = $"{account}@example.com";
+        welcome.SendCodeCommand.Execute(null);
+        Assert.True(Phone.Until(() => welcome.IsCodeStep || welcome.HasError), "email code step opened");
+        Assert.True(welcome.ErrorText is null, "sending email code failed: " + welcome.ErrorText);
+        Assert.NotNull(relay.LastEmailCode);
+        welcome.Code = relay.LastEmailCode!;
+        Assert.True(Phone.Until(() => Shell.Top is HostsPage && Remote.Account.IsSignedIn), "the host list replaces the login page: " + welcome.ErrorText);
     }
 
     /// <summary>Pairs with a computer of the account the way a person does: its row, the number, "Allow" on the computer.</summary>

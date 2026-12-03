@@ -198,64 +198,551 @@ public sealed partial class SignInFlow : ObservableObject, IDisposable
 }
 
 /// <summary>
-/// The first page of a phone that is neither signed in nor used without an account: "Sign in" (at the official
-/// service, without asking for anything), and the other two ways to connect. The same page, with a way back and
-/// without the local-network row, is what "Sign in" opens from the host list of a phone used without an account.
+/// Mandatory mobile sign-in page: discovers enabled sign-in methods from the server (<c>GET /api/config</c>) and
+/// offers only Email (6-digit verification code) and third-party OAuth (GitHub, Google, plus Sign in with Apple on iOS).
 /// </summary>
 public sealed partial class WelcomeViewModel : ObservableObject, IDisposable
 {
+    private const int CodeLength = 6;
     private readonly IAccountSession _account;
-    private readonly IRemoteWorkspace _workspace;
     private readonly INavigator _navigator;
+    private readonly Action<Uri> _openBrowser;
+    private CancellationTokenSource? _loadCts;
+    private CancellationTokenSource? _authCts;
+    private CancellationTokenSource? _resendTimerCts;
+    private RelayOAuthLogin? _activeOAuth;
+    private TaskCompletionSource<Uri?>? _oauthCallbackTcs;
+    private DateTimeOffset _resendAvailableAt;
+    private bool _disposed;
 
-    /// <param name="isOnTop">On top of the host list rather than the first page.</param>
+    /// <param name="isOnTop">On top of another page rather than the root login page.</param>
     public WelcomeViewModel(IAccountSession account, IRemoteWorkspace workspace, INavigator navigator, Action<Uri> openBrowser, bool isOnTop = false)
     {
+        _ = workspace;
         _account = account;
-        _workspace = workspace;
         _navigator = navigator;
+        _openBrowser = openBrowser;
         IsOnTop = isOnTop;
-        SignIn = new SignInFlow(account, openBrowser);
-        SignIn.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName is not (nameof(SignInFlow.IsIdle) or nameof(SignInFlow.HasCode))) return;
-            IsCodeSheetOpen = SignIn.HasCode;
-            OnPropertyChanged(nameof(IsChoosing));
-            SignInCommand.NotifyCanExecuteChanged();
-        };
+        ErrorText = account.SignInEnded ? MobileLangResources.Get(MobileLangResourceKind.SignInEnded) : null;
+        _ = LoadProvidersAsync();
     }
 
-    public SignInFlow SignIn { get; }
     public bool IsOnTop { get; }
-    /// <summary>Bottom sheet holding the 8-char verification code; dismissing it cancels sign-in.</summary>
-    [ObservableProperty] public partial bool IsCodeSheetOpen { get; set; }
-    /// <summary>This build knows the official service: "Sign in" goes there. Otherwise it asks for an address.</summary>
-    public bool HasOfficialServer => _account.OfficialServer is not null;
-    /// <summary>Short display host of the official service (e.g. "octoterm.si").</summary>
-    public string? OfficialHost => FormatHost(_account.OfficialServer);
-    public string SignInButtonText => OfficialHost is { Length: > 0 } host
-        ? MobileLangResources.Format(MobileLangResourceKind.SignInWithOfficial, host)
-        : MobileLangResources.Get(MobileLangResourceKind.SignInStart);
-    public string RelayFeatureText => OfficialHost is { Length: > 0 } host
-        ? MobileLangResources.Format(MobileLangResourceKind.WelcomeFeatureRelay, host)
-        : MobileLangResources.Get(MobileLangResourceKind.WelcomeFeatureRelayGeneric);
-    public bool ShowsHighlights => !IsOnTop;
-    /// <summary>"Local network": not where the person already uses the app that way.</summary>
-    public bool ShowsLocal => !IsOnTop;
-    /// <summary>True when this platform provides a native QR code scanner.</summary>
-    public bool CanScanQr => MobileHost.ScanQrCode is not null;
-    /// <summary>Quick QR scan row on the initial welcome page when the device has a camera.</summary>
-    public bool ShowsScanQr => ShowsLocal && CanScanQr;
-    /// <summary>"Custom service" as a row of its own: only when "Sign in" does not lead there anyway.</summary>
-    public bool ShowsCustom => HasOfficialServer;
-    public bool ShowsOtherWays => ShowsScanQr || ShowsLocal || ShowsCustom;
-    /// <summary>The buttons are showing rather than the code.</summary>
-    public bool IsChoosing => !SignIn.HasCode;
-    [ObservableProperty] public partial bool IsScanning { get; private set; }
 
-    partial void OnIsCodeSheetOpenChanged(bool value)
+    [ObservableProperty] public partial bool IsLoadingProviders { get; private set; } = true;
+    [ObservableProperty] public partial bool LoadFailed { get; private set; }
+    [ObservableProperty] public partial RelayAuthProviders? Providers { get; private set; }
+    [ObservableProperty] public partial bool IsCodeStep { get; private set; }
+    [ObservableProperty] public partial string Email { get; set; } = "";
+    [ObservableProperty] public partial string Code { get; set; } = "";
+    [ObservableProperty] public partial bool IsSendingCode { get; private set; }
+    [ObservableProperty] public partial bool IsVerifyingCode { get; private set; }
+    [ObservableProperty] public partial bool IsAppleBusy { get; private set; }
+    [ObservableProperty] public partial bool IsOAuthWaiting { get; private set; }
+    [ObservableProperty] public partial string ActiveOAuthProviderName { get; private set; } = "";
+    [ObservableProperty] public partial int ResendSecondsLeft { get; private set; }
+    [ObservableProperty] public partial string? NoticeText { get; private set; }
+    [ObservableProperty] public partial string? ErrorText { get; private set; }
+
+    public bool HasError => !string.IsNullOrEmpty(ErrorText);
+    public bool HasNotice => !string.IsNullOrEmpty(NoticeText);
+    public bool HasAnyMethod => Providers is { } p && (p.Email || p.GitHub || p.Google || (p.Apple && MobileHost.SupportsAppleSignIn));
+    public bool IsReady => !IsLoadingProviders && !LoadFailed && Providers is not null && HasAnyMethod;
+    public bool HasNoMethods => !IsLoadingProviders && !LoadFailed && Providers is not null && !HasAnyMethod;
+
+    public bool ShowEmailLogin => IsReady && Providers!.Email;
+    public bool ShowAppleLogin => IsReady && Providers!.Apple && MobileHost.SupportsAppleSignIn;
+    public bool ShowGitHubLogin => IsReady && Providers!.GitHub;
+    public bool ShowGoogleLogin => IsReady && Providers!.Google;
+    public bool ShowThirdPartySection => ShowAppleLogin || ShowGitHubLogin || ShowGoogleLogin;
+    public bool ShowDivider => ShowEmailLogin && ShowThirdPartySection;
+
+    public bool IsEmailStep => IsReady && !IsCodeStep && !IsOAuthWaiting;
+    public bool ShowCodeCard => IsReady && IsCodeStep && !IsOAuthWaiting;
+    public bool IsBusy => IsSendingCode || IsVerifyingCode || IsAppleBusy || IsOAuthWaiting;
+    public bool CanInteract => !IsBusy;
+    public bool CanSendCode => ShowEmailLogin && !IsBusy;
+    public bool CanVerifyCode => ShowCodeCard && !IsBusy && Code.Length == CodeLength;
+    public bool IsResendWaiting => ResendSecondsLeft > 0;
+    public bool CanResend => ShowCodeCard && !IsBusy && !IsResendWaiting;
+    public bool CanStartThirdParty => IsReady && !IsBusy;
+
+    public string NormalizedEmailDisplay => Email.Trim();
+    public string? OfficialHost => FormatHost(_account.OfficialServer ?? _account.Server);
+    public string ServerHostDisplay => OfficialHost ?? "octoterm.si";
+    public bool HasPrivacyUrl => RelayAccountClient.ParseUrl(_account.OfficialServer ?? _account.Server) is not null;
+
+    public string SendCodeButtonText => MobileLangResources.Get(
+        IsSendingCode ? MobileLangResourceKind.LoginSendingCode : MobileLangResourceKind.LoginSendCode);
+
+    public string VerifyButtonText => MobileLangResources.Get(
+        IsVerifyingCode ? MobileLangResourceKind.LoginVerifying : MobileLangResourceKind.LoginVerify);
+
+    public string ResendButtonText => IsResendWaiting
+        ? MobileLangResources.Format(MobileLangResourceKind.LoginResendIn, ResendSecondsLeft)
+        : MobileLangResources.Get(MobileLangResourceKind.LoginResend);
+
+    public string AppleButtonText => MobileLangResources.Get(
+        IsAppleBusy ? MobileLangResourceKind.LoginAppleSigningIn : MobileLangResourceKind.LoginWithApple);
+
+    public string OAuthWaitingText => MobileLangResources.Format(MobileLangResourceKind.LoginOAuthWaiting, ActiveOAuthProviderName);
+
+    partial void OnIsLoadingProvidersChanged(bool value) => NotifyAllState();
+    partial void OnLoadFailedChanged(bool value) => NotifyAllState();
+    partial void OnProvidersChanged(RelayAuthProviders? value) => NotifyAllState();
+    partial void OnIsCodeStepChanged(bool value) => NotifyAllState();
+    partial void OnIsSendingCodeChanged(bool value) => NotifyAllState();
+    partial void OnIsVerifyingCodeChanged(bool value) => NotifyAllState();
+    partial void OnIsAppleBusyChanged(bool value) => NotifyAllState();
+    partial void OnIsOAuthWaitingChanged(bool value) => NotifyAllState();
+    partial void OnActiveOAuthProviderNameChanged(string value) => OnPropertyChanged(nameof(OAuthWaitingText));
+    partial void OnErrorTextChanged(string? value) => OnPropertyChanged(nameof(HasError));
+    partial void OnNoticeTextChanged(string? value) => OnPropertyChanged(nameof(HasNotice));
+
+    partial void OnResendSecondsLeftChanged(int value)
     {
-        if (!value && SignIn.HasCode) SignIn.Cancel();
+        OnPropertyChanged(nameof(IsResendWaiting));
+        OnPropertyChanged(nameof(CanResend));
+        OnPropertyChanged(nameof(ResendButtonText));
+        ResendCodeCommand.NotifyCanExecuteChanged();
+    }
+
+    partial void OnEmailChanged(string value)
+    {
+        if (HasError) ErrorText = null;
+        OnPropertyChanged(nameof(NormalizedEmailDisplay));
+    }
+
+    partial void OnCodeChanged(string value)
+    {
+        var digits = CleanDigits(value, CodeLength);
+        if (!string.Equals(digits, value, StringComparison.Ordinal))
+        {
+            Code = digits;
+            return;
+        }
+
+        if (HasError) ErrorText = null;
+        OnPropertyChanged(nameof(CanVerifyCode));
+        VerifyCodeCommand.NotifyCanExecuteChanged();
+
+        if (digits.Length == CodeLength && IsCodeStep && !IsBusy)
+        {
+            _ = VerifyCodeAsync();
+        }
+    }
+
+    private void NotifyAllState()
+    {
+        OnPropertyChanged(nameof(HasAnyMethod));
+        OnPropertyChanged(nameof(IsReady));
+        OnPropertyChanged(nameof(HasNoMethods));
+        OnPropertyChanged(nameof(ShowEmailLogin));
+        OnPropertyChanged(nameof(ShowAppleLogin));
+        OnPropertyChanged(nameof(ShowGitHubLogin));
+        OnPropertyChanged(nameof(ShowGoogleLogin));
+        OnPropertyChanged(nameof(ShowThirdPartySection));
+        OnPropertyChanged(nameof(ShowDivider));
+        OnPropertyChanged(nameof(IsEmailStep));
+        OnPropertyChanged(nameof(ShowCodeCard));
+        OnPropertyChanged(nameof(IsBusy));
+        OnPropertyChanged(nameof(CanInteract));
+        OnPropertyChanged(nameof(CanSendCode));
+        OnPropertyChanged(nameof(CanVerifyCode));
+        OnPropertyChanged(nameof(CanResend));
+        OnPropertyChanged(nameof(CanStartThirdParty));
+        OnPropertyChanged(nameof(SendCodeButtonText));
+        OnPropertyChanged(nameof(VerifyButtonText));
+        OnPropertyChanged(nameof(AppleButtonText));
+        SendCodeCommand.NotifyCanExecuteChanged();
+        ResendCodeCommand.NotifyCanExecuteChanged();
+        VerifyCodeCommand.NotifyCanExecuteChanged();
+        SignInWithAppleCommand.NotifyCanExecuteChanged();
+        SignInWithGitHubCommand.NotifyCanExecuteChanged();
+        SignInWithGoogleCommand.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>Loads enabled sign-in providers from the server's <c>/api/config</c>.</summary>
+    public async Task LoadProvidersAsync()
+    {
+        if (_disposed) return;
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+        var cts = _loadCts = new CancellationTokenSource();
+        IsLoadingProviders = true;
+        LoadFailed = false;
+        try
+        {
+            var providers = await _account.GetAuthProvidersAsync(cts.Token);
+            if (_disposed || cts.IsCancellationRequested) return;
+            Providers = providers;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (IOException)
+        {
+            if (!_disposed && !cts.IsCancellationRequested) LoadFailed = true;
+        }
+        finally
+        {
+            if (!_disposed && ReferenceEquals(_loadCts, cts)) IsLoadingProviders = false;
+        }
+    }
+
+    [RelayCommand]
+    private Task RetryLoadProvidersAsync() => LoadProvidersAsync();
+
+    [RelayCommand(CanExecute = nameof(CanSendCode))]
+    private Task SendCodeAsync() => SendEmailCodeCoreAsync(isResend: false);
+
+    [RelayCommand(CanExecute = nameof(CanResend))]
+    private Task ResendCodeAsync() => SendEmailCodeCoreAsync(isResend: true);
+
+    private async Task SendEmailCodeCoreAsync(bool isResend)
+    {
+        if (_disposed || IsBusy) return;
+        var address = Email.Trim();
+        if (string.IsNullOrEmpty(address))
+        {
+            ErrorText = MobileLangResources.Get(MobileLangResourceKind.LoginErrorEmptyEmail);
+            return;
+        }
+
+        if (!IsPlausibleEmail(address))
+        {
+            ErrorText = MobileLangResources.Get(MobileLangResourceKind.LoginErrorInvalidEmail);
+            return;
+        }
+
+        ErrorText = null;
+        IsSendingCode = true;
+        var cts = ResetAuthCts();
+        try
+        {
+            var result = await _account.StartEmailSignInAsync(address, cts.Token);
+            if (_disposed || cts.IsCancellationRequested) return;
+            Code = "";
+            NoticeText = MobileLangResources.Get(isResend ? MobileLangResourceKind.LoginCodeResent : MobileLangResourceKind.LoginCodeSent);
+            IsCodeStep = true;
+            StartResendCountdown(result.ResendIn);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (RelayException e)
+        {
+            if (!_disposed) ErrorText = DescribeRelayAuthError(e);
+        }
+        catch (IOException e)
+        {
+            if (!_disposed) ErrorText = string.Format(MobileLangResources.Get(MobileLangResourceKind.SignInFailed), e.Message);
+        }
+        finally
+        {
+            if (!_disposed && ReferenceEquals(_authCts, cts)) IsSendingCode = false;
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanVerifyCode))]
+    private async Task VerifyCodeAsync()
+    {
+        if (_disposed || IsBusy) return;
+        var digits = CleanDigits(Code, CodeLength);
+        if (digits.Length < CodeLength)
+        {
+            ErrorText = MobileLangResources.Get(MobileLangResourceKind.LoginErrorShortCode);
+            return;
+        }
+
+        ErrorText = null;
+        IsVerifyingCode = true;
+        var cts = ResetAuthCts();
+        try
+        {
+            await _account.VerifyEmailSignInAsync(Email.Trim(), digits, cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (RelayException e)
+        {
+            if (!_disposed)
+            {
+                Code = "";
+                ErrorText = DescribeRelayAuthError(e);
+            }
+        }
+        catch (IOException e)
+        {
+            if (!_disposed) ErrorText = string.Format(MobileLangResources.Get(MobileLangResourceKind.SignInFailed), e.Message);
+        }
+        finally
+        {
+            if (!_disposed && ReferenceEquals(_authCts, cts)) IsVerifyingCode = false;
+        }
+    }
+
+    [RelayCommand]
+    private void ChangeEmail()
+    {
+        if (IsBusy) return;
+        StopResendCountdown();
+        IsCodeStep = false;
+        Code = "";
+        NoticeText = null;
+        ErrorText = null;
+    }
+
+    [RelayCommand(CanExecute = nameof(CanStartThirdParty))]
+    private Task SignInWithGitHubAsync() => StartOAuthAsync("github", "GitHub");
+
+    [RelayCommand(CanExecute = nameof(CanStartThirdParty))]
+    private Task SignInWithGoogleAsync() => StartOAuthAsync("google", "Google");
+
+    [RelayCommand(CanExecute = nameof(CanStartThirdParty))]
+    private async Task SignInWithAppleAsync()
+    {
+        if (_disposed || IsBusy) return;
+        ErrorText = null;
+        NoticeText = null;
+
+        if (MobileHost.NativeAppleSignIn is { } nativeApple)
+        {
+            IsAppleBusy = true;
+            var cts = ResetAuthCts();
+            var fallbackToOAuth = false;
+            try
+            {
+                var nativeResult = await nativeApple(cts.Token);
+                if (_disposed || cts.IsCancellationRequested) return;
+                switch (nativeResult.Status)
+                {
+                    case NativeAppleSignInStatus.Succeeded when !string.IsNullOrWhiteSpace(nativeResult.IdentityToken):
+                        await _account.SignInWithAppleAsync(nativeResult.IdentityToken, nativeResult.AuthorizationCode, nativeResult.FullName, cts.Token);
+                        return;
+                    case NativeAppleSignInStatus.Cancelled:
+                        return;
+                    case NativeAppleSignInStatus.Unavailable:
+                        fallbackToOAuth = true;
+                        break;
+                    default:
+                        ErrorText = !string.IsNullOrWhiteSpace(nativeResult.ErrorMessage)
+                            ? nativeResult.ErrorMessage
+                            : MobileLangResources.Get(MobileLangResourceKind.LoginErrorAppleFailed);
+                        return;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (RelayException e)
+            {
+                if (!_disposed) ErrorText = DescribeRelayAuthError(e);
+                return;
+            }
+            catch (IOException e)
+            {
+                if (!_disposed) ErrorText = string.Format(MobileLangResources.Get(MobileLangResourceKind.SignInFailed), e.Message);
+                return;
+            }
+            finally
+            {
+                if (!_disposed && ReferenceEquals(_authCts, cts)) IsAppleBusy = false;
+            }
+
+            if (fallbackToOAuth)
+            {
+                await StartOAuthAsync("apple", "Apple");
+            }
+            return;
+        }
+
+        await StartOAuthAsync("apple", "Apple");
+    }
+
+    private async Task StartOAuthAsync(string provider, string displayName)
+    {
+        if (_disposed || IsBusy) return;
+        ErrorText = null;
+        NoticeText = null;
+        ActiveOAuthProviderName = displayName;
+        IsOAuthWaiting = true;
+        var cts = ResetAuthCts();
+        var callbackTcs = new TaskCompletionSource<Uri?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _oauthCallbackTcs = callbackTcs;
+        void OnCallback(Uri uri) => callbackTcs.TrySetResult(uri);
+        MobileHost.AuthCallbackReceived += OnCallback;
+
+        try
+        {
+            var login = await _account.BeginOAuthSignInAsync(provider, cts.Token);
+            if (_disposed || cts.IsCancellationRequested) return;
+            _activeOAuth = login;
+
+            if (MobileHost.AuthenticateInBrowser is { } authInBrowser)
+            {
+                // iOS ASWebAuthenticationSession: catches octopus://auth-callback directly and dismisses the sheet.
+                var completionTask = _account.CompleteOAuthSignInAsync(login, callbackTcs.Task, cts.Token);
+                var callbackUri = await authInBrowser(login.AuthorizeUrl, "octopus", cts.Token);
+                if (_disposed || cts.IsCancellationRequested) return;
+                if (callbackUri is null)
+                {
+                    await cts.CancelAsync();
+                    return;
+                }
+
+                if (ReadCallbackError(callbackUri) is { } callbackError)
+                {
+                    await cts.CancelAsync();
+                    ErrorText = DescribeCallbackError(callbackError);
+                    return;
+                }
+
+                callbackTcs.TrySetResult(callbackUri);
+                var outcome = await completionTask;
+                HandleOAuthOutcome(outcome);
+            }
+            else
+            {
+                _openBrowser(login.AuthorizeUrl);
+                var outcome = await _account.CompleteOAuthSignInAsync(login, callbackTcs.Task, cts.Token);
+                if (_disposed || cts.IsCancellationRequested) return;
+                if (callbackTcs.Task.IsCompletedSuccessfully && ReadCallbackError(callbackTcs.Task.Result) is { } callbackError)
+                {
+                    ErrorText = DescribeCallbackError(callbackError);
+                    return;
+                }
+
+                HandleOAuthOutcome(outcome);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (RelayException e)
+        {
+            if (!_disposed && ReferenceEquals(_authCts, cts)) ErrorText = DescribeRelayAuthError(e);
+        }
+        catch (IOException e)
+        {
+            if (!_disposed && ReferenceEquals(_authCts, cts)) ErrorText = string.Format(MobileLangResources.Get(MobileLangResourceKind.SignInFailed), e.Message);
+        }
+        finally
+        {
+            MobileHost.AuthCallbackReceived -= OnCallback;
+            if (ReferenceEquals(_oauthCallbackTcs, callbackTcs)) _oauthCallbackTcs = null;
+            if (ReferenceEquals(_authCts, cts))
+            {
+                _activeOAuth = null;
+                if (!_disposed) IsOAuthWaiting = false;
+            }
+        }
+    }
+
+    private void HandleOAuthOutcome(SignInOutcome outcome)
+    {
+        if (_disposed || outcome is SignInOutcome.SignedIn or SignInOutcome.Cancelled) return;
+        ErrorText = MobileLangResources.Get(outcome switch
+        {
+            SignInOutcome.Denied => MobileLangResourceKind.LoginErrorOAuthDenied,
+            SignInOutcome.DeviceLimit => MobileLangResourceKind.LoginErrorDeviceLimit,
+            SignInOutcome.Expired => MobileLangResourceKind.SignInExpired,
+            _ => MobileLangResourceKind.LoginErrorOAuthFailed,
+        });
+    }
+
+    [RelayCommand]
+    private void ReopenOAuthBrowser()
+    {
+        if (_activeOAuth is { } oauth) _openBrowser(oauth.AuthorizeUrl);
+    }
+
+    [RelayCommand]
+    public void CancelOAuth()
+    {
+        CancelAuthCts();
+        _oauthCallbackTcs?.TrySetResult(null);
+        _activeOAuth = null;
+        IsOAuthWaiting = false;
+    }
+
+    [RelayCommand]
+    private void OpenPrivacy()
+    {
+        if (RelayAccountClient.ParseUrl(_account.OfficialServer ?? _account.Server) is { } baseUrl)
+        {
+            _openBrowser(new Uri(baseUrl, "/privacy"));
+        }
+    }
+
+    [RelayCommand]
+    private void Back()
+    {
+        CancelAuthCts();
+        _navigator.Back();
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        try { _loadCts?.Cancel(); } catch (ObjectDisposedException) { }
+        _loadCts?.Dispose();
+        CancelAuthCts();
+        StopResendCountdown();
+    }
+
+    private CancellationTokenSource ResetAuthCts()
+    {
+        CancelAuthCts();
+        return _authCts = new CancellationTokenSource();
+    }
+
+    private void CancelAuthCts()
+    {
+        try { _authCts?.Cancel(); } catch (ObjectDisposedException) { }
+        _authCts?.Dispose();
+        _authCts = null;
+    }
+
+    private void StartResendCountdown(int seconds)
+    {
+        StopResendCountdown();
+        var clamped = Math.Clamp(seconds, 1, 600);
+        _resendAvailableAt = DateTimeOffset.UtcNow.AddSeconds(clamped);
+        ResendSecondsLeft = clamped;
+        var cts = _resendTimerCts = new CancellationTokenSource();
+        _ = RunResendTimerAsync(cts);
+    }
+
+    private void StopResendCountdown()
+    {
+        try { _resendTimerCts?.Cancel(); } catch (ObjectDisposedException) { }
+        _resendTimerCts?.Dispose();
+        _resendTimerCts = null;
+        ResendSecondsLeft = 0;
+    }
+
+    private async Task RunResendTimerAsync(CancellationTokenSource cts)
+    {
+        try
+        {
+            while (!cts.IsCancellationRequested && !_disposed)
+            {
+                await Task.Delay(500, cts.Token).ConfigureAwait(false);
+                var left = Math.Max(0, (int)Math.Ceiling((_resendAvailableAt - DateTimeOffset.UtcNow).TotalSeconds));
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_disposed || !ReferenceEquals(_resendTimerCts, cts)) return;
+                    ResendSecondsLeft = left;
+                });
+                if (left <= 0) break;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     internal static string? FormatHost(string? url)
@@ -266,57 +753,75 @@ public sealed partial class WelcomeViewModel : ObservableObject, IDisposable
             : url.Trim();
     }
 
-    private bool CanSignIn => SignIn.IsIdle;
-
-    [RelayCommand(CanExecute = nameof(CanSignIn))]
-    private async Task SignInAsync()
+    private static bool IsPlausibleEmail(string email)
     {
-        if (_account.OfficialServer is { } official) await SignIn.StartAsync(official);
-        else _navigator.ShowCustomServer();
+        if (email.Length is < 3 or > 254) return false;
+        var at = email.IndexOf('@');
+        if (at <= 0 || at != email.LastIndexOf('@') || at > 64) return false;
+        var domain = email[(at + 1)..];
+        var dot = domain.IndexOf('.');
+        if (dot <= 0 || domain.EndsWith('.') || domain.Contains("..", StringComparison.Ordinal)) return false;
+        return !email.Any(c => char.IsWhiteSpace(c) || char.IsControl(c));
     }
 
-    /// <summary>
-    /// Without an account. A phone that is paired with a computer already goes straight to its list; one that is not
-    /// adds its first computer, and only then counts as used that way.
-    /// </summary>
-    [RelayCommand]
-    private void UseLocal()
+    private static string CleanDigits(string? raw, int maxLength)
     {
-        SignIn.Cancel();
-        if (_workspace.HasPairedHosts) _account.UseLocalOnly();
-        else _navigator.ShowAddHost();
+        if (string.IsNullOrEmpty(raw)) return "";
+        Span<char> buffer = stackalloc char[maxLength];
+        var count = 0;
+        foreach (var ch in raw)
+        {
+            if (char.IsAsciiDigit(ch))
+            {
+                buffer[count++] = ch;
+                if (count == maxLength) break;
+            }
+        }
+        return new string(buffer[..count]);
     }
 
-    [RelayCommand]
-    private async Task ScanQrAsync()
+    private static string? ReadCallbackError(Uri? uri)
     {
-        if (IsScanning || MobileHost.ScanQrCode is not { } scan) return;
-        SignIn.Cancel();
-        IsScanning = true;
-        string? scanned;
-        try { scanned = await scan(); }
-        finally { IsScanning = false; }
-        if (string.IsNullOrWhiteSpace(scanned)) return;
-        var trimmed = scanned.Trim();
-        if (RelayConfigLink.TryParse(trimmed) is not null) _navigator.ShowCustomServer(trimmed);
-        else _navigator.ShowAddHost(trimmed, autoConnect: true);
+        if (uri is null) return null;
+        string? status = null;
+        string? error = null;
+        foreach (var pair in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var eq = pair.IndexOf('=');
+            var key = Uri.UnescapeDataString(eq < 0 ? pair : pair[..eq]);
+            var val = eq < 0 ? "" : Uri.UnescapeDataString(pair[(eq + 1)..]);
+            if (string.Equals(key, "status", StringComparison.OrdinalIgnoreCase)) status = val;
+            else if (string.Equals(key, "error", StringComparison.OrdinalIgnoreCase)) error = val;
+        }
+        if (string.Equals(status, "error", StringComparison.OrdinalIgnoreCase)) return string.IsNullOrWhiteSpace(error) ? "oauth_failed" : error;
+        return !string.IsNullOrWhiteSpace(error) ? error : null;
     }
 
-    [RelayCommand]
-    private void UseCustom()
+    private static string DescribeCallbackError(string code) => code switch
     {
-        SignIn.Cancel();
-        _navigator.ShowCustomServer();
-    }
+        "oauth_denied" => MobileLangResources.Get(MobileLangResourceKind.LoginErrorOAuthDenied),
+        "no_verified_email" => MobileLangResources.Get(MobileLangResourceKind.LoginErrorNoVerifiedEmail),
+        "account_disabled" => MobileLangResources.Get(MobileLangResourceKind.LoginErrorAccountDisabled),
+        "device_limit" => MobileLangResources.Get(MobileLangResourceKind.LoginErrorDeviceLimit),
+        "expired_token" => MobileLangResources.Get(MobileLangResourceKind.SignInExpired),
+        _ => MobileLangResources.Get(MobileLangResourceKind.LoginErrorOAuthFailed),
+    };
 
-    [RelayCommand]
-    private void Back()
+    private static string DescribeRelayAuthError(RelayException e) => e.Code switch
     {
-        SignIn.Cancel();
-        _navigator.Back();
-    }
-
-    public void Dispose() => SignIn.Dispose();
+        "invalid_email" => MobileLangResources.Get(MobileLangResourceKind.LoginErrorInvalidEmail),
+        "invalid_code" when e.AttemptsLeft is > 0 => MobileLangResources.Format(MobileLangResourceKind.LoginErrorInvalidCodeAttempts, e.AttemptsLeft.Value),
+        "invalid_code" => MobileLangResources.Get(MobileLangResourceKind.LoginErrorInvalidCode),
+        "expired_code" => MobileLangResources.Get(MobileLangResourceKind.LoginErrorExpiredCode),
+        "too_many_requests" when e.RetryAfter is > 0 => MobileLangResources.Format(MobileLangResourceKind.LoginErrorRateLimitSeconds, e.RetryAfter.Value),
+        "too_many_requests" => MobileLangResources.Get(MobileLangResourceKind.LoginErrorRateLimit),
+        "email_unavailable" => MobileLangResources.Get(MobileLangResourceKind.LoginErrorEmailUnavailable),
+        "account_disabled" => MobileLangResources.Get(MobileLangResourceKind.LoginErrorAccountDisabled),
+        "device_limit" => MobileLangResources.Get(MobileLangResourceKind.LoginErrorDeviceLimit),
+        "no_verified_email" => MobileLangResources.Get(MobileLangResourceKind.LoginErrorNoVerifiedEmail),
+        "invalid_token" => MobileLangResources.Get(MobileLangResourceKind.LoginErrorAppleFailed),
+        _ => string.Format(MobileLangResources.Get(MobileLangResourceKind.SignInFailed), e.Message),
+    };
 }
 
 /// <summary>Signing in at a service of the person's own: its address and "Sign in", then the code to confirm in the browser.</summary>
@@ -351,7 +856,10 @@ public sealed partial class CustomServerViewModel : ObservableObject, IDisposabl
     /// <summary>The address is showing rather than the code.</summary>
     public bool IsEntering => !SignIn.HasCode;
     public bool CanScanQr => MobileHost.ScanQrCode is not null;
+    public bool CanStartScan => CanScanQr && SignIn.IsIdle && !IsScanning;
     public bool CanStart => SignIn.IsIdle && !string.IsNullOrWhiteSpace(Server);
+
+    partial void OnIsScanningChanged(bool value) => Notify();
 
     partial void OnServerChanged(string value)
     {
@@ -371,7 +879,9 @@ public sealed partial class CustomServerViewModel : ObservableObject, IDisposabl
     private void Notify()
     {
         OnPropertyChanged(nameof(CanStart));
+        OnPropertyChanged(nameof(CanStartScan));
         StartCommand.NotifyCanExecuteChanged();
+        ScanQrCommand.NotifyCanExecuteChanged();
     }
 
     [RelayCommand(CanExecute = nameof(CanStart))]
@@ -388,7 +898,7 @@ public sealed partial class CustomServerViewModel : ObservableObject, IDisposabl
         return string.IsNullOrEmpty(key) ? SignIn.StartAsync(server) : SignIn.StartWithKeyAsync(server, key);
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanStartScan))]
     private async Task ScanQrAsync()
     {
         if (IsScanning || MobileHost.ScanQrCode is not { } scan) return;
@@ -511,10 +1021,7 @@ public sealed partial class AddHostViewModel : ObservableObject, IDisposable
         switch (outcome)
         {
             case PairingOutcome.Paired:
-                // The first computer of a phone that had chosen nothing yet: from now on it is used without an account,
-                // and the shell shows its list. Otherwise the list is already under this page.
-                if (!_account.IsSignedIn && !_account.IsLocalOnly) _account.UseLocalOnly();
-                else _navigator.ShowFirst();
+                _navigator.ShowFirst();
                 break;
             case PairingOutcome.Cancelled:
                 break;

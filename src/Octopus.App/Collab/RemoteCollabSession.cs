@@ -31,6 +31,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
     private readonly List<AcpEntryMessage> _entries = [];
     private readonly List<AcpUpdateMessage> _early = [];
     private readonly List<TrackedDelivery> _trackedDeliveries = [];
+    private readonly Dictionary<string, (string? ThreadId, string? TaskId)> _manualContinuationDeliveries = new(StringComparer.Ordinal);
     private readonly HashSet<string> _bubbled = new(StringComparer.Ordinal);
     private readonly HashSet<string> _reportedAssistantIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _deferredAssistantIds = new(StringComparer.Ordinal);
@@ -208,6 +209,20 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
             return;
         }
         Evaluate();
+    }
+
+    internal void TrackManualContinuationDelivery(string? threadId, string? taskId, string deliveryId)
+    {
+        if (string.IsNullOrWhiteSpace(deliveryId)) return;
+        lock (_gate)
+        {
+            if (_disposed || _terminated) return;
+            _manualContinuationDeliveries[deliveryId] = (threadId, taskId);
+            if (!_trackedDeliveries.Any(t => MatchesTrackedDelivery(t, threadId, taskId, deliveryId)))
+            {
+                _trackedDeliveries.Add(new TrackedDelivery(threadId, taskId, deliveryId, ++_deliveryEpoch));
+            }
+        }
     }
 
     internal bool TryAttachInitialLaunch(string? threadId, string? taskId, string? deliveryId)
@@ -835,14 +850,36 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
         return string.IsNullOrEmpty(claimed) ? result : null;
     }
 
-    private static ResolvedCorrelation? ResolveEntryCorrelation(AcpEntryMessage assistant, AcpEntryMessage? user)
+    private ResolvedCorrelation? ResolveEntryCorrelation(AcpEntryMessage assistant, AcpEntryMessage? user)
     {
         if (assistant.Collab is { } assistantCollab)
         {
+            if (!assistantCollab.ExpectsReply
+                && !string.IsNullOrWhiteSpace(assistantCollab.DeliveryId)
+                && _manualContinuationDeliveries.TryGetValue(assistantCollab.DeliveryId, out var manualAssistant))
+            {
+                return new ResolvedCorrelation(
+                    assistantCollab.ThreadId ?? manualAssistant.ThreadId,
+                    assistantCollab.TaskId ?? manualAssistant.TaskId,
+                    assistantCollab.DeliveryId,
+                    ExpectsReply: true,
+                    assistantCollab.Deferred);
+            }
             return new ResolvedCorrelation(assistantCollab.ThreadId, assistantCollab.TaskId, assistantCollab.DeliveryId, assistantCollab.ExpectsReply, assistantCollab.Deferred);
         }
         if (user?.Collab is { } userCollab)
         {
+            if (!userCollab.ExpectsReply
+                && !string.IsNullOrWhiteSpace(userCollab.DeliveryId)
+                && _manualContinuationDeliveries.TryGetValue(userCollab.DeliveryId, out var manualUser))
+            {
+                return new ResolvedCorrelation(
+                    userCollab.ThreadId ?? manualUser.ThreadId,
+                    userCollab.TaskId ?? manualUser.TaskId,
+                    userCollab.DeliveryId,
+                    ExpectsReply: true,
+                    userCollab.Deferred);
+            }
             return new ResolvedCorrelation(userCollab.ThreadId, userCollab.TaskId, userCollab.DeliveryId, userCollab.ExpectsReply, userCollab.Deferred);
         }
         if (user is not null && CollabEnvelope.TryExtractCorrelation(user.Text) is { } parsed)
@@ -1138,6 +1175,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
             {
                 _freshLaunchPending = false;
                 _trackedDeliveries.Clear();
+                _manualContinuationDeliveries.Clear();
                 _deferredAssistantIds.Clear();
                 _progressAssistantSignatures.Clear();
                 MarkPreExistingAssistantsSeenLocked(preserveTrackedDeliveries: false);
@@ -1314,7 +1352,9 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
             if (entry.Kind is not (AcpEntryKinds.User or AcpEntryKinds.Assistant)) continue;
             if (entry.Collab is { } collab)
             {
-                if (collab.ExpectsReply && MatchesTrackedDelivery(tracked, collab.ThreadId, collab.TaskId, collab.DeliveryId))
+                var expectsReply = collab.ExpectsReply
+                    || (!string.IsNullOrWhiteSpace(collab.DeliveryId) && _manualContinuationDeliveries.ContainsKey(collab.DeliveryId));
+                if (expectsReply && MatchesTrackedDelivery(tracked, collab.ThreadId, collab.TaskId, collab.DeliveryId))
                 {
                     return true;
                 }
@@ -1350,7 +1390,9 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
             {
                 if (entry.Collab is { } userCollab)
                 {
-                    return userCollab.ExpectsReply && CollabDeliveryTracker.MatchesIdentity(userCollab.ThreadId, userCollab.TaskId, userCollab.DeliveryId, threadId, taskId, deliveryId);
+                    var expectsReply = userCollab.ExpectsReply
+                        || (!string.IsNullOrWhiteSpace(userCollab.DeliveryId) && _manualContinuationDeliveries.ContainsKey(userCollab.DeliveryId));
+                    return expectsReply && CollabDeliveryTracker.MatchesIdentity(userCollab.ThreadId, userCollab.TaskId, userCollab.DeliveryId, threadId, taskId, deliveryId);
                 }
                 if (CollabEnvelope.TryExtractCorrelation(entry.Text) is { } parsed)
                 {
@@ -1407,6 +1449,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
             _reattaching = false;
             _hasSnapshot = false;
             _trackedDeliveries.Clear();
+            _manualContinuationDeliveries.Clear();
             ResetEarlyBufferLocked();
             _state = AcpStates.Error;
             _errorText = reason;
@@ -1477,6 +1520,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
             _reattaching = false;
             _hasSnapshot = false;
             _trackedDeliveries.Clear();
+            _manualContinuationDeliveries.Clear();
             ResetEarlyBufferLocked();
             disposeCtsNow = _activeBackgroundOps == 0 && !_ctsDisposed;
             if (disposeCtsNow) _ctsDisposed = true;

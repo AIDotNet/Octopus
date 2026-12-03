@@ -59,6 +59,7 @@ internal static class ShellModule
         services.AddSingleton<Octopus.App.Remote.RelayAccess>();
         services.AddSingleton<Octopus.App.Remote.CoWorkIntegrationService>();
         services.AddSingleton<Octopus.App.Remote.ICoWorkIntegrationState>(p => p.GetRequiredService<Octopus.App.Remote.CoWorkIntegrationService>());
+        services.AddSingleton<Octopus.App.Remote.ICoWorkWalletService>(p => p.GetRequiredService<Octopus.App.Remote.CoWorkIntegrationService>());
         services.AddSingleton<Octopus.Agents.Providers.ICoWorkProviderBridge>(p => p.GetRequiredService<Octopus.App.Remote.CoWorkIntegrationService>());
         services.AddSingleton<Octopus.App.Remote.RemoteClientRuntime>();
         services.AddSingleton<Octopus.App.Remote.RemoteProjects>();

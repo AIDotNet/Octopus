@@ -675,4 +675,316 @@ public class RemoteAgentGuiTests
         Assert.Equal(finalRefs, finalThread["structured_result"]!["artifacts"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray());
         fakes.ConfigureNext = null;
     }
+
+    [AvaloniaFact]
+    public void Disconnect_during_working_turn_and_reconnect_to_unfinished_ready_shows_interruption_banner()
+    {
+        var runtime = AppHost.Get<RemoteClientRuntime>();
+        var project = new Project { Name = "Octopus", Path = "/home/octo/Octopus", RemoteHost = "cloud-host-1" };
+        var item = new ProjectItem { Id = "item-interrupt-1", Kind = ProjectItemKind.Agent, AgentId = "agy", Title = "Fix #182", Surface = AgentSurface.Gui };
+
+        using var vm = new RemoteAgentGuiTabViewModel(project, item, runtime, isCloudHost: true);
+
+        // 1. Session is actively working with tool calls and no final reply yet.
+        Assert.True(vm.ApplySnapshot(new AcpSnapshotMessage
+        {
+            ItemId = item.Id,
+            Sequence = 42,
+            State = AcpStates.Working,
+            AgentName = "Antigravity CLI",
+            Entries =
+            [
+                new AcpEntryMessage { Id = "u1", Kind = AcpEntryKinds.User, Text = "Fix Issue #182" },
+                new AcpEntryMessage
+                {
+                    Id = "a1",
+                    Kind = AcpEntryKinds.Assistant,
+                    IsStreaming = true,
+                    Tools = [new AcpToolMessage { Id = "t1", Kind = "execute", Title = "dotnet test", Status = "running" }],
+                },
+            ],
+        }));
+        Assert.Equal(AgentGuiState.Working, vm.State);
+        Assert.Null(vm.ErrorBanner);
+
+        // 2. Host crashes/disconnects mid-turn, then restarts and reloads the unfinished turn as Ready with no ErrorText.
+        vm.HandleHostDisconnected();
+        Assert.Equal(AgentGuiState.Connecting, vm.State);
+
+        Assert.True(vm.ApplySnapshot(new AcpSnapshotMessage
+        {
+            ItemId = item.Id,
+            Sequence = 1,
+            State = AcpStates.Ready,
+            AgentName = "Antigravity CLI",
+            Entries =
+            [
+                new AcpEntryMessage { Id = "u1", Kind = AcpEntryKinds.User, Text = "Fix Issue #182" },
+                new AcpEntryMessage
+                {
+                    Id = "a1",
+                    Kind = AcpEntryKinds.Assistant,
+                    IsStreaming = false,
+                    Tools = [new AcpToolMessage { Id = "t1", Kind = "execute", Title = "dotnet test", Status = "completed" }],
+                },
+            ],
+        }));
+        Assert.Equal(AgentGuiState.Ready, vm.State);
+        Assert.True(vm.HasError);
+        Assert.False(string.IsNullOrWhiteSpace(vm.ErrorBanner));
+
+        // 3. A redundant Ready -> Ready metadata update must not wipe out the interruption banner.
+        Assert.True(vm.ApplyUpdate(new AcpUpdateMessage
+        {
+            ItemId = item.Id,
+            Sequence = 2,
+            State = AcpStates.Ready,
+        }));
+        Assert.True(vm.HasError);
+
+        // 4. Starting a new turn clears the interruption banner.
+        Assert.True(vm.ApplyUpdate(new AcpUpdateMessage
+        {
+            ItemId = item.Id,
+            Sequence = 3,
+            State = AcpStates.Working,
+        }));
+        Assert.False(vm.HasError);
+        Assert.Null(vm.ErrorBanner);
+    }
+
+    [AvaloniaFact]
+    public void Disconnect_during_working_turn_and_reconnect_via_connecting_then_ready_shows_interruption_banner()
+    {
+        var runtime = AppHost.Get<RemoteClientRuntime>();
+        var project = new Project { Name = "Octopus", Path = "/home/octo/Octopus", RemoteHost = "cloud-host-2" };
+        var item = new ProjectItem { Id = "item-interrupt-2", Kind = ProjectItemKind.Agent, AgentId = "agy", Title = "Fix #189", Surface = AgentSurface.Gui };
+
+        using var vm = new RemoteAgentGuiTabViewModel(project, item, runtime, isCloudHost: true);
+
+        Assert.True(vm.ApplySnapshot(new AcpSnapshotMessage
+        {
+            ItemId = item.Id,
+            Sequence = 20,
+            State = AcpStates.Working,
+            Entries =
+            [
+                new AcpEntryMessage { Id = "u1", Kind = AcpEntryKinds.User, Text = "Implement fonts" },
+                new AcpEntryMessage { Id = "a1", Kind = AcpEntryKinds.Assistant, IsStreaming = true },
+            ],
+        }));
+
+        vm.HandleHostDisconnected();
+
+        // Reconnected host is still reloading its ACP session (Connecting), then settles into Ready without a reply.
+        Assert.True(vm.ApplySnapshot(new AcpSnapshotMessage
+        {
+            ItemId = item.Id,
+            Sequence = 0,
+            State = AcpStates.Connecting,
+            Entries = [],
+        }));
+        Assert.Null(vm.ErrorBanner);
+
+        Assert.True(vm.ApplyUpdate(new AcpUpdateMessage
+        {
+            ItemId = item.Id,
+            Sequence = 1,
+            State = AcpStates.Ready,
+            Upserts =
+            [
+                new AcpEntryMessage { Id = "u1", Kind = AcpEntryKinds.User, Text = "Implement fonts" },
+                new AcpEntryMessage { Id = "a1", Kind = AcpEntryKinds.Assistant, IsStreaming = false },
+            ],
+        }));
+        Assert.Equal(AgentGuiState.Ready, vm.State);
+        Assert.True(vm.HasError);
+    }
+
+    [AvaloniaFact]
+    public void Disconnect_during_working_turn_that_finished_cleanly_does_not_show_interruption_banner()
+    {
+        var runtime = AppHost.Get<RemoteClientRuntime>();
+        var project = new Project { Name = "Octopus", Path = "/home/octo/Octopus", RemoteHost = "cloud-host-3" };
+        var item = new ProjectItem { Id = "item-interrupt-3", Kind = ProjectItemKind.Agent, AgentId = "agy", Title = "Done task", Surface = AgentSurface.Gui };
+
+        using var vm = new RemoteAgentGuiTabViewModel(project, item, runtime, isCloudHost: true);
+
+        Assert.True(vm.ApplySnapshot(new AcpSnapshotMessage
+        {
+            ItemId = item.Id,
+            Sequence = 10,
+            State = AcpStates.Working,
+            Entries =
+            [
+                new AcpEntryMessage { Id = "u1", Kind = AcpEntryKinds.User, Text = "Summarize" },
+                new AcpEntryMessage { Id = "a1", Kind = AcpEntryKinds.Assistant, IsStreaming = true },
+            ],
+        }));
+
+        vm.HandleHostDisconnected();
+
+        // Brief network blip: host did not crash and the agent finished with EndTurn + reply text.
+        Assert.True(vm.ApplySnapshot(new AcpSnapshotMessage
+        {
+            ItemId = item.Id,
+            Sequence = 15,
+            State = AcpStates.Ready,
+            Entries =
+            [
+                new AcpEntryMessage { Id = "u1", Kind = AcpEntryKinds.User, Text = "Summarize" },
+                new AcpEntryMessage
+                {
+                    Id = "a1",
+                    Kind = AcpEntryKinds.Assistant,
+                    IsStreaming = false,
+                    Text = "All done.",
+                    StopKind = AcpStopKinds.EndTurn,
+                },
+            ],
+        }));
+        Assert.Equal(AgentGuiState.Ready, vm.State);
+        Assert.False(vm.HasError);
+        Assert.Null(vm.ErrorBanner);
+    }
+
+    private sealed class StubCollabTasks(IReadOnlyList<CollabTaskRecord> tasks) : ICollabCoordinator
+    {
+        public event Action<string?>? Changed { add { } remove { } }
+        public CollabMcpServer Server => throw new NotSupportedException();
+        public bool IsEnabled => true;
+        public AcpMcpServerConfig? BuildAcpMcpServer(string itemId) => null;
+        public void RegisterGuiSession(ICollabSessionBridge bridge) { }
+        public void UnregisterGuiSession(string itemId) { }
+        public void NotifyTurnCompleted(string itemId, string? finalAssistantText) { }
+        public void NotifyTurnAborted(string itemId, string reason, bool failed, DateTimeOffset? cancelDelegationsSince = null, CollabAbortKind? kind = null) { }
+        public string? FindBatchOwnerForItem(string itemId) => null;
+        public Task<bool> CancelTaskAsync(string taskId, string reason, CancellationToken ct = default) => Task.FromResult(false);
+        public void ReportChildApproval(CollabBubbledApproval approval) { }
+        public void ClearChildApproval(string childItemId, string? approvalId = null) { }
+        public IReadOnlyList<CollabBubbledApproval> GetBubbledApprovalsForParent(string parentItemId) => [];
+        public IReadOnlyList<CollabPeerInfo> ListPeers(string callerItemId, string scope = "group") => [];
+        public IReadOnlyList<CollabAvailableAgentInfo> ListAvailableAgents() => [];
+        public IReadOnlyList<ProjectItem> GetSpawnedChildren(string parentItemId) => [];
+        public string? HostNameOf(string itemId) => null;
+        public IReadOnlyList<CollabThreadRecord> GetThreadsForItem(string itemId) => [];
+        public IReadOnlyList<CollabTaskRecord> GetTasksForItem(string itemId) => tasks;
+        public CollabThreadRecord? FindThread(string threadId) => null;
+        public Task<CollabThreadRecord?> SendUserDirectMessageAsync(string fromItemId, string targetItemId, string text, CancellationToken ct = default) => Task.FromResult<CollabThreadRecord?>(null);
+        public Task<CollabThreadRecord?> SendUserBroadcastAsync(string fromItemId, IReadOnlyList<string> targetItemIds, string text, CancellationToken ct = default) => Task.FromResult<CollabThreadRecord?>(null);
+        public Task<bool> InterjectInThreadAsync(string threadId, string text, bool extendBudget = false, CancellationToken ct = default) => Task.FromResult(false);
+        public string FormatMentionContextBlock(string callerItemId, IReadOnlyList<CollabMentionReference> mentions) => "";
+        public string? ResolveAgentAlias(string input) => null;
+    }
+
+    [AvaloniaFact]
+    public void Opening_tab_after_collab_connect_failed_surfaces_interruption_banner_when_turn_unfinished()
+    {
+        var runtime = AppHost.Get<RemoteClientRuntime>();
+        var project = new Project { Name = "Octopus", Path = "/home/octo/Octopus", RemoteHost = "cloud-host-4" };
+        var item = new ProjectItem { Id = "item-interrupt-4", Kind = ProjectItemKind.Agent, AgentId = "agy", Title = "Fix #182", Surface = AgentSurface.Gui };
+        var failedTask = new CollabTaskRecord
+        {
+            TaskId = "task_605_d34a",
+            CallerItemId = "parent-1",
+            TargetItemId = item.Id,
+            TargetAgentId = "agy",
+            Title = "Fix #182",
+            Goal = "Fix layout",
+            Isolation = CollabIsolationMode.Worktree,
+            Status = CollabTaskStatus.Failed,
+            ExitReason = CollabExitReasons.ConnectFailed,
+            ResultSummary = "Lost the connection to Octopus Cloud; the agent may still be running there.",
+        };
+        var collab = new StubCollabTasks([failedTask]);
+
+        using var vm = new RemoteAgentGuiTabViewModel(project, item, runtime, isCloudHost: true, collab: collab);
+
+        // User opens the tab AFTER the cloud host already crashed and restarted into Ready with unfinished steps.
+        Assert.True(vm.ApplySnapshot(new AcpSnapshotMessage
+        {
+            ItemId = item.Id,
+            Sequence = 1,
+            State = AcpStates.Ready,
+            Entries =
+            [
+                new AcpEntryMessage { Id = "u1", Kind = AcpEntryKinds.User, Text = "Fix layout" },
+                new AcpEntryMessage
+                {
+                    Id = "a1",
+                    Kind = AcpEntryKinds.Assistant,
+                    IsStreaming = false,
+                    Tools = [new AcpToolMessage { Id = "t1", Kind = "execute", Title = "dotnet test", Status = "completed" }],
+                },
+            ],
+        }));
+        Assert.Equal(AgentGuiState.Ready, vm.State);
+        Assert.True(vm.HasError);
+
+        // Once a new turn starts on the tab, the historical failed-task notice is dismissed and stays cleared.
+        Assert.True(vm.ApplyUpdate(new AcpUpdateMessage { ItemId = item.Id, Sequence = 2, State = AcpStates.Working }));
+        Assert.False(vm.HasError);
+        Assert.True(vm.ApplyUpdate(new AcpUpdateMessage
+        {
+            ItemId = item.Id,
+            Sequence = 3,
+            State = AcpStates.Ready,
+            Upserts =
+            [
+                new AcpEntryMessage
+                {
+                    Id = "a2",
+                    Kind = AcpEntryKinds.Assistant,
+                    IsStreaming = false,
+                    Text = "Resumed and fixed.",
+                    StopKind = AcpStopKinds.EndTurn,
+                },
+            ],
+        }));
+        Assert.False(vm.HasError);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Host_stays_busy_after_remote_client_disconnects_while_agent_turn_runs()
+    {
+        var fakes = AppHost.Get<FakeAcpSessionFactory>();
+        var turnStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishTurn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fakes.ConfigureNext = session =>
+        {
+            session.PromptHandler = async (_, _, _, token) =>
+            {
+                turnStarted.TrySetResult();
+                await finishTurn.Task.WaitAsync(token);
+                return new AcpPromptResult { StopReason = "end_turn" };
+            };
+        };
+
+        await using var host = new RemoteHostFixture();
+        var project = host.Projects.AddProject(Directory.CreateTempSubdirectory("octopus-host-busy-disconnect-").FullName);
+        var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Cloud Worker", Surface = AgentSurface.Gui };
+        host.Projects.AddItem(project, item);
+
+        var vm = Assert.IsType<AgentGuiTabViewModel>(host.HostTabs.GetOrCreate(project, item).DataContext);
+        await vm.ConnectAsync();
+        await Until(() => vm.State == AgentGuiState.Ready, "host GUI connects to fake agent");
+        Assert.False(await Task.Run(() => host.Workspace.HasActiveAgentTurns));
+
+        // Desktop attaches, starts a long-running delegated turn, and then crashes/disconnects.
+        var attachment = await Wait(host.Workspace.AttachConversationAsync(item.Id, _ => { }));
+        await host.Workspace.PromptAsync(new AcpPromptMessage { ItemId = item.Id, Text = "Run long task on cloud" });
+        await Wait(turnStarted.Task);
+        await Until(() => vm.IsTurnActive, "host agent enters Working state");
+        Assert.True(await Task.Run(() => host.Workspace.HasActiveAgentTurns));
+
+        attachment.Dispose();
+        Frames.Pump();
+
+        // Even with zero attached clients, CloudActivityReporter's background poll must still see busy=true.
+        Assert.True(await Task.Run(() => host.Workspace.HasActiveAgentTurns));
+
+        finishTurn.TrySetResult();
+        await Until(() => !vm.IsTurnActive && !vm.IsBusy, "host agent finishes turn");
+        Assert.False(await Task.Run(() => host.Workspace.HasActiveAgentTurns));
+    }
 }

@@ -13,11 +13,12 @@ public sealed partial class FileNodeViewModel : ObservableObject
     private readonly string _closedIconKey;
     private readonly string _openIconKey;
 
-    public FileNodeViewModel(FileEntry entry, string? relativePath = null)
+    public FileNodeViewModel(FileEntry entry, string? relativePath = null, FileNodeViewModel? parent = null)
     {
         Name = entry.Name;
         FullPath = entry.FullPath;
         RelativePath = relativePath;
+        Parent = parent;
         IsDirectory = entry.IsDirectory;
         IsHidden = entry.IsHidden;
         _closedIconKey = FileIcons.KeyFor(entry.Name, entry.IsDirectory, isExpanded: false);
@@ -29,6 +30,9 @@ public sealed partial class FileNodeViewModel : ObservableObject
 
     /// <summary>Slash-separated path relative to the project root, cached so git decoration avoids per-node path computation.</summary>
     public string? RelativePath { get; }
+
+    /// <summary>The parent folder row, or null for a root-level entry.</summary>
+    internal FileNodeViewModel? Parent { get; }
 
     public bool IsDirectory { get; }
     public bool IsHidden { get; }

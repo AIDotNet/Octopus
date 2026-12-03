@@ -15,6 +15,7 @@ using Octopus.App.Settings.Shortcuts;
 using Octopus.App.Settings.Skills;
 using Octopus.App.Settings.Ssh;
 using Octopus.App.Settings.Terminal;
+using Octopus.App.Settings.Wallet;
 using Octopus.App.Settings.Workspaces;
 using Octopus.App.Shell;
 using TKCode.Arc.Icons.Lucide;
@@ -54,6 +55,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             new("terminal", LucideIconKind.SquareTerminal, AppLangResourceKind.SettingsNavTerminal, () => ActivatorUtilities.CreateInstance<TerminalSettingsViewModel>(services)),
             new("ssh", LucideIconKind.Server, AppLangResourceKind.SettingsNavSsh, () => ActivatorUtilities.CreateInstance<SshSettingsViewModel>(services)),
             new("account-devices", LucideIconKind.User, AppLangResourceKind.SettingsNavAccountDevices, () => ActivatorUtilities.CreateInstance<Remote.AccountDevicesSettingsViewModel>(services)),
+            new("wallet", LucideIconKind.Wallet, () => SettingsText.Get("钱包", "Wallet"), () => ActivatorUtilities.CreateInstance<WalletSettingsViewModel>(services)),
             new("remote", LucideIconKind.MonitorSmartphone, AppLangResourceKind.SettingsNavRemote, () => ActivatorUtilities.CreateInstance<Remote.RemoteAccessSettingsViewModel>(services)),
             new("remote-hosts", LucideIconKind.Monitor, AppLangResourceKind.SettingsNavRemoteHosts, () => ActivatorUtilities.CreateInstance<Remote.RemoteHostsSettingsViewModel>(services)),
         ];

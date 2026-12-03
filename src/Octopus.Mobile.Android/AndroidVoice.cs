@@ -7,6 +7,7 @@ using Android.OS;
 using Android.Speech;
 using Android.Util;
 using Android.Views;
+using Octopus.Mobile.Localization;
 using Octopus.Mobile.Voice;
 
 namespace Octopus.Mobile.Android;
@@ -353,7 +354,7 @@ internal sealed class AndroidSpeechSession(Context context, VoiceSettings settin
                 if (_stopping)
                 {
                     if (_everReady || Current.Length > 0) _final.TrySetResult(Current);
-                    else FailSession(new DictationException(DictationErrorKind.Unavailable, error.ToString()));
+                    else FailSession(new DictationException(DictationErrorKind.Unavailable, DescribeError(error)));
                     return;
                 }
                 if (_ready)
@@ -368,7 +369,7 @@ internal sealed class AndroidSpeechSession(Context context, VoiceSettings settin
                     return;
                 }
                 if (TryFallbackToOnDevice(error.ToString())) return;
-                FailSession(new DictationException(DictationErrorKind.Unavailable, error.ToString()));
+                FailSession(new DictationException(DictationErrorKind.Unavailable, DescribeError(error)));
                 return;
             case SpeechRecognizerError.RecognizerBusy when !_stopping:
                 if (++_unreadyFailures <= 2)
@@ -377,7 +378,7 @@ internal sealed class AndroidSpeechSession(Context context, VoiceSettings settin
                     return;
                 }
                 if (TryFallbackToOnDevice(error.ToString())) return;
-                FailSession(new DictationException(DictationErrorKind.Unavailable, error.ToString()));
+                FailSession(new DictationException(DictationErrorKind.Unavailable, DescribeError(error)));
                 return;
         }
         if (!_stopping && Current.Length == 0 && ShouldFallbackToOnDevice(error) && TryFallbackToOnDevice(error.ToString()))
@@ -389,7 +390,7 @@ internal sealed class AndroidSpeechSession(Context context, VoiceSettings settin
             _final.TrySetResult(Current);
             return;
         }
-        FailSession(new DictationException(KindOf(error), error.ToString()));
+        FailSession(new DictationException(KindOf(error), DescribeError(error)));
     }
 
     private void ScheduleRestart(long delayMs, bool cancelFirst)
@@ -474,6 +475,16 @@ internal sealed class AndroidSpeechSession(Context context, VoiceSettings settin
         (int)SpeechRecognizerError.Client or (int)SpeechRecognizerError.Audio
             or ErrorLanguageNotSupported or ErrorLanguageUnavailable or ErrorCannotCheckSupport => DictationErrorKind.Unavailable,
         _ => DictationErrorKind.Provider,
+    };
+
+    // VoiceComposerViewModel.ErrorOf already applies the outer VoiceErrorNetwork / engine prefix template,
+    // so keep DescribeError concise and placeholder-free.
+    private static string DescribeError(SpeechRecognizerError error) => error switch
+    {
+        SpeechRecognizerError.InsufficientPermissions => MobileLangResources.Get(MobileLangResourceKind.VoiceErrorPermission),
+        SpeechRecognizerError.NetworkTimeout => MobileLangResources.Get(MobileLangResourceKind.VoiceErrorTimeout),
+        SpeechRecognizerError.NoMatch or SpeechRecognizerError.SpeechTimeout => MobileLangResources.Get(MobileLangResourceKind.VoiceErrorNoSpeech),
+        _ => MobileLangResources.Get(MobileLangResourceKind.StatusError),
     };
 
     private string Separator() => _settled.Length > 0 && _tail.Length > 0 && NeedsSpace(_settled[^1], _tail[0]) ? " " : "";

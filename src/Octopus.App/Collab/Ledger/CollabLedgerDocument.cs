@@ -100,6 +100,7 @@ internal sealed class CollabTaskDocument
     [JsonPropertyName("artifacts")] public List<string>? Artifacts { get; set; }
     [JsonPropertyName("modified_files")] public List<string>? ModifiedFiles { get; set; }
     [JsonPropertyName("account_id")] public string? AccountId { get; set; }
+    [JsonPropertyName("remote_host")] public string? RemoteHost { get; set; }
     [JsonPropertyName("created")] public DateTimeOffset? Created { get; set; }
     [JsonPropertyName("completed")] public DateTimeOffset? Completed { get; set; }
     [JsonPropertyName("seq")] public long Seq { get; set; }

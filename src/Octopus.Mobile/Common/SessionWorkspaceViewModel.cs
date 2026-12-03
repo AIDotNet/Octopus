@@ -52,6 +52,7 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
     [ObservableProperty] public partial bool IsBranchesSheetOpen { get; set; }
     [ObservableProperty] public partial bool IsSessionsSheetOpen { get; set; }
     [ObservableProperty] public partial bool IsLoadingBranches { get; private set; }
+    [ObservableProperty] public partial string? BranchesError { get; private set; }
 
     // Top bar status & context (updated by Session or page-specific state such as ConversationState / Terminal size).
     [ObservableProperty] public partial bool IsWorking { get; private set; }
@@ -122,6 +123,8 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
     public bool IsGitRepository => Session.Project.IsGitRepository;
     public bool ShowNotGitRepo => !Session.Project.IsGitRepository && WorkspaceBranches.Count <= 1;
     public bool HasGitBranches => GitBranches.Count > 0;
+    public bool HasBranchesError => !string.IsNullOrWhiteSpace(BranchesError);
+    public bool IsGitBranchesEmpty => IsGitRepository && !IsLoadingBranches && !HasBranchesError && GitBranches.Count == 0;
 
     public ObservableCollection<SessionBranchItemViewModel> WorkspaceBranches { get; } = [];
     public ObservableCollection<SessionGitBranchItemViewModel> GitBranches { get; } = [];
@@ -210,10 +213,23 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
     }
 
     [RelayCommand]
+    private void RequestRestart()
+    {
+        IsPopoverOpen = false;
+        if (CanRestart) Actions.BeginRestartCommand.Execute(null);
+    }
+
+    [RelayCommand]
     private void Restart()
     {
         IsPopoverOpen = false;
         if (CanRestart) Actions.RestartCommand.Execute(null);
+    }
+
+    [RelayCommand]
+    private void RetryBranches()
+    {
+        if (Session.Project.IsGitRepository) _ = LoadGitBranchesAsync();
     }
 
     [RelayCommand]
@@ -316,6 +332,8 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
         CancelBranchLoad();
         var cts = _branchesCts = new CancellationTokenSource();
         IsLoadingBranches = true;
+        BranchesError = null;
+        NotifyBranchesState();
         try
         {
             var options = await _workspace.GetWorkspaceOptionsAsync(Session.Project, cts.Token);
@@ -325,18 +343,33 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
             {
                 GitBranches.Add(new SessionGitBranchItemViewModel(branch));
             }
-            OnPropertyChanged(nameof(HasGitBranches));
+            NotifyBranchesState();
         }
         catch (OperationCanceledException)
         {
         }
-        catch (IOException)
+        catch (IOException e)
         {
+            if (!_disposed && !cts.IsCancellationRequested)
+            {
+                BranchesError = string.IsNullOrWhiteSpace(e.Message)
+                    ? MobileLangResources.Get(MobileLangResourceKind.ChangesFailed)
+                    : MobileLangResources.Format(MobileLangResourceKind.SessionBranchesFailed, e.Message);
+                NotifyBranchesState();
+            }
         }
         finally
         {
             if (ReferenceEquals(_branchesCts, cts)) IsLoadingBranches = false;
+            NotifyBranchesState();
         }
+    }
+
+    private void NotifyBranchesState()
+    {
+        OnPropertyChanged(nameof(HasGitBranches));
+        OnPropertyChanged(nameof(HasBranchesError));
+        OnPropertyChanged(nameof(IsGitBranchesEmpty));
     }
 
     private void CancelBranchLoad()

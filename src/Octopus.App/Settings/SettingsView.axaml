@@ -13,6 +13,7 @@
              xmlns:terminal="using:Octopus.App.Settings.Terminal"
              xmlns:ssh="using:Octopus.App.Settings.Ssh"
              xmlns:remote="using:Octopus.App.Settings.Remote"
+             xmlns:wallet="using:Octopus.App.Settings.Wallet"
              xmlns:appearance="using:Octopus.App.Settings.Appearance"
              xmlns:appAppearance="using:Octopus.App.Appearance"
              xmlns:shortcuts="using:Octopus.App.Settings.Shortcuts"
@@ -110,6 +111,9 @@
         </DataTemplate>
         <DataTemplate DataType="remote:AccountDevicesSettingsViewModel">
             <remote:AccountDevicesPageView />
+        </DataTemplate>
+        <DataTemplate DataType="wallet:WalletSettingsViewModel">
+            <wallet:WalletPageView />
         </DataTemplate>
         <DataTemplate DataType="remote:RemoteAccessSettingsViewModel">
             <remote:RemoteAccessPageView />

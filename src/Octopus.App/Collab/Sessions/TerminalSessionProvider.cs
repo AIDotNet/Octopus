@@ -82,7 +82,7 @@ internal sealed class TerminalSessionProvider : ICollabSessionProvider
     }
 
     public bool Handles(Project project, ProjectItem item) =>
-        !ProjectLocation.IsOnRemoteHost(project) && item.Surface != AgentSurface.Gui;
+        ExecutionTargets.For(project, item).IsLocal && item.Surface != AgentSurface.Gui;
 
     public ICollabSessionBridge? TryAttach(Project project, ProjectItem item)
     {

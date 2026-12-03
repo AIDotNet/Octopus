@@ -9,15 +9,19 @@ internal sealed class RemoteSessionProvider(
     CollabSessions sessions,
     Func<ICollabRemoteHosts?> remotes,
     ICollabCoordinator coordinator,
-    Action<string> changed) : ICollabSessionProvider
+    Action<string> changed,
+    Func<ICollabRemoteHosts?>? allRemotes = null) : ICollabSessionProvider
 {
-    public bool Handles(Project project, ProjectItem item) => ProjectLocation.IsOnRemoteHost(project);
+    public bool Handles(Project project, ProjectItem item) => ExecutionTargets.For(project, item).IsRemote;
 
     public ICollabSessionBridge? TryAttach(Project project, ProjectItem item) => null; // following one means connecting
 
     public async Task<ICollabSessionBridge?> EnsureAsync(Project project, ProjectItem item, CancellationToken ct)
     {
-        if (remotes() is not { } hosts || project.RemoteHost is not { Length: > 0 } hostId) return null;
+        var target = ExecutionTargets.For(project, item);
+        if (!target.IsRemote || target.HostId is not { Length: > 0 } hostId) return null;
+        var hosts = ProjectLocation.IsOnRemoteHost(project) ? remotes() : (allRemotes ?? remotes)();
+        if (hosts is null) return null;
         ICollabRemoteHost host;
         try
         {

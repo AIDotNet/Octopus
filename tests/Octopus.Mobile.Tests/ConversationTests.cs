@@ -667,7 +667,8 @@ public class ConversationTests
         vm.OpenModelPickerCommand.Execute(null);
         Phone.Pump();
         Assert.True(page.IsOptionSheetOpen);
-        Assert.Equal(["✓ GPT-6", "GPT-6 mini"], page.OptionSheetLabels);
+        Assert.Equal(["GPT-6", "GPT-6 mini"], page.OptionSheetLabels);
+        Assert.Equal(["GPT-6"], page.OptionSheetCheckedLabels);
 
         vm.SelectOptionCommand.Execute(new ConversationOptionChoice(ConversationOptionKind.Model, "gpt-6-mini"));
         Assert.True(Phone.Until(() => vm.Composer.Model == "gpt-6-mini"));

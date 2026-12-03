@@ -115,7 +115,7 @@ public sealed partial class BotGroupEntryItemViewModel : ObservableObject
         IsHopLimitPause = entry.PausedByHopLimit;
         AuthorLabel = entry.IsOwner
             ? MobileLangResources.Get(MobileLangResourceKind.BotGroupsYou)
-            : (entry.AuthorBotName ?? entry.RequesterBotName ?? "Bot");
+            : (entry.AuthorBotName ?? entry.RequesterBotName ?? MobileLangResources.Get(MobileLangResourceKind.BotFallbackName));
         Text = entry.Text;
         TimeText = BotUiHelpers.FormatRelativeTime(entry.CreatedAt);
         Turns = [.. entry.Turns.Select(t => new BotGroupTurnCardViewModel(t, replyAt))];
@@ -253,6 +253,7 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
     [ObservableProperty] public partial string ComposerText { get; set; } = "";
     [ObservableProperty] public partial bool IsLoading { get; private set; }
     [ObservableProperty] public partial bool IsSending { get; private set; }
+    [ObservableProperty] public partial bool IsActionBusy { get; private set; }
     [ObservableProperty] public partial bool HasEarlier { get; private set; }
     [ObservableProperty] public partial bool HasEntries { get; private set; }
     [ObservableProperty] public partial bool HasPendingApprovals { get; private set; }
@@ -269,6 +270,7 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
     public bool IsReplyModeAll => string.Equals(ReplyModeKind, "all", StringComparison.OrdinalIgnoreCase);
     public bool IsReplyModeMentions => !IsReplyModeBot && !IsReplyModeAll;
     public bool ShowTargetBotBar => IsReplyModeBot && TargetBotChoices.Count > 0;
+    public bool ShowInitialLoading => IsLoading && !HasEntries;
     public bool IsTranscriptEmpty => !IsLoading && !HasEntries;
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
     public bool CanSend => !IsSending && !string.IsNullOrWhiteSpace(ComposerText);
@@ -276,8 +278,16 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
 
     partial void OnComposerTextChanged(string value) => OnPropertyChanged(nameof(CanSend));
     partial void OnIsSendingChanged(bool value) => OnPropertyChanged(nameof(CanSend));
-    partial void OnIsLoadingChanged(bool value) => OnPropertyChanged(nameof(IsTranscriptEmpty));
-    partial void OnHasEntriesChanged(bool value) => OnPropertyChanged(nameof(IsTranscriptEmpty));
+    partial void OnIsLoadingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowInitialLoading));
+        OnPropertyChanged(nameof(IsTranscriptEmpty));
+    }
+    partial void OnHasEntriesChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowInitialLoading));
+        OnPropertyChanged(nameof(IsTranscriptEmpty));
+    }
     partial void OnErrorMessageChanged(string? value) => OnPropertyChanged(nameof(HasError));
     partial void OnReplyModeKindChanged(string value)
     {
@@ -373,6 +383,8 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
     [RelayCommand]
     private async Task StopAsync()
     {
+        if (IsActionBusy) return;
+        IsActionBusy = true;
         ErrorMessage = null;
         try
         {
@@ -383,11 +395,17 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
         {
             ErrorMessage = e.Message;
         }
+        finally
+        {
+            IsActionBusy = false;
+        }
     }
 
     [RelayCommand]
     private async Task CreateThreadAsync()
     {
+        if (IsActionBusy) return;
+        IsActionBusy = true;
         ErrorMessage = null;
         try
         {
@@ -399,6 +417,10 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
         catch (IOException e)
         {
             ErrorMessage = e.Message;
+        }
+        finally
+        {
+            IsActionBusy = false;
         }
     }
 
@@ -423,6 +445,7 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
     [RelayCommand]
     private async Task SaveMembersAsync()
     {
+        if (IsActionBusy) return;
         var selectedIds = MemberChoices.Where(m => m.IsSelected).Select(m => m.BotId).ToList();
         if (selectedIds.Count == 0)
         {
@@ -430,6 +453,7 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
             return;
         }
         var nextName = string.IsNullOrWhiteSpace(EditGroupName) ? _group.Name : EditGroupName.Trim();
+        IsActionBusy = true;
         ErrorMessage = null;
         try
         {
@@ -445,6 +469,10 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
         catch (IOException e)
         {
             ErrorMessage = e.Message;
+        }
+        finally
+        {
+            IsActionBusy = false;
         }
     }
 
@@ -519,6 +547,8 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
 
     private async Task ContinueHandoffAsync(string messageId)
     {
+        if (IsActionBusy) return;
+        IsActionBusy = true;
         ErrorMessage = null;
         try
         {
@@ -529,10 +559,16 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
         {
             ErrorMessage = e.Message;
         }
+        finally
+        {
+            IsActionBusy = false;
+        }
     }
 
     private async Task RespondApprovalAsync(string approvalId, string? optionId)
     {
+        if (IsActionBusy) return;
+        IsActionBusy = true;
         ErrorMessage = null;
         try
         {
@@ -542,6 +578,10 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
         catch (IOException e)
         {
             ErrorMessage = e.Message;
+        }
+        finally
+        {
+            IsActionBusy = false;
         }
     }
 
@@ -644,7 +684,7 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
                 bot.Id,
                 bot.Name,
                 bot.Color,
-                bot.AgentId,
+                BotUiHelpers.ResolveAgentDisplayName(_group.Host, bot.AgentId),
                 activeIds.Contains(bot.Id)));
         }
 
@@ -656,7 +696,7 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
                     member.BotId,
                     member.BotName,
                     member.BotColor,
-                    member.AgentId,
+                    BotUiHelpers.ResolveAgentDisplayName(_group.Host, member.AgentId),
                     isSelected: true));
             }
         }

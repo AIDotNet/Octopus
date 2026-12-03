@@ -1223,7 +1223,7 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string? ErrorText { get; private set; }
     public bool HasError => !string.IsNullOrEmpty(ErrorText);
     public bool ShowCloudProvider => _host.IsCloud && IsAgent && _cloudCoWorkProvider is not null;
-    public string CloudProviderText => string.IsNullOrWhiteSpace(CloudProviderName) ? "⚡ CoWork" : $"⚡ {CloudProviderName}";
+    public string CloudProviderText => string.IsNullOrWhiteSpace(CloudProviderName) ? "CoWork" : CloudProviderName;
 
     partial void OnErrorTextChanged(string? value) => OnPropertyChanged(nameof(HasError));
     partial void OnCloudProviderNameChanged(string? value)

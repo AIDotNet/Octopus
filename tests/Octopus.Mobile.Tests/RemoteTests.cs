@@ -26,31 +26,28 @@ public class RemoteTests
         await using var stranger = await Computer.StartAsync(relay, "Someone else's", account: "bob");
         using var phone = new RealPhone(relay);
 
-        // Signed out: the welcome page. "Sign in" goes to the official service (as the head set it) without asking for
-        // anything; nothing of anyone's computers is there.
+        // Signed out: the mandatory login page shows server-configured Email + third-party sign-in.
         phone.Top<WelcomePage>();
         var welcome = phone.Model<WelcomeViewModel>();
-        var page = welcome.SignIn;
-        Assert.True(welcome.HasOfficialServer);
-        Assert.True(welcome.IsChoosing);
-        Assert.False(page.HasError);
+        Assert.True(Phone.Until(() => welcome.IsReady));
+        Assert.True(welcome.ShowEmailLogin);
+        Assert.True(welcome.ShowGitHubLogin);
+        Assert.True(welcome.ShowGoogleLogin);
+        Assert.False(welcome.HasError);
         Assert.Empty(phone.Remote.Workspace.Hosts);
 
-        welcome.SignInCommand.Execute(null);
-        Assert.True(Phone.Until(() => page.HasCode), "the page shows a code");
-        Assert.Matches("^[B-Z]{4}-[B-Z]{4}$", page.UserCode!);
-        // The service's page is opened with the code in it, and the service was told this is a phone, by its name,
-        // what it runs on and which version of the app it is.
-        Assert.Equal($"{relay.Url}/device?code={page.UserCode}", phone.Opened!.ToString());
+        welcome.Email = "ada@example.com";
+        welcome.SendCodeCommand.Execute(null);
+        Assert.True(Phone.Until(() => welcome.IsCodeStep), "email code step opened: " + welcome.ErrorText);
+        Assert.NotNull(relay.LastEmailCode);
+        welcome.Code = relay.LastEmailCode!;
+
+        Assert.True(Phone.Until(() => phone.Shell.Top is HostsPage), "the host list replaces the sign-in page");
         Assert.Contains("Ada 的 iPhone", relay.LoginNames);
         Assert.Contains((RelayClientInfo.Platform, RelayClientInfo.AppVersion), relay.LoginClients);
         Assert.NotNull(RelayClientInfo.AppVersion);
         Assert.DoesNotContain('+', RelayClientInfo.AppVersion);
-        Assert.False(welcome.SignInCommand.CanExecute(null));
-        Assert.False(welcome.IsChoosing);
 
-        Assert.True(relay.Approve(page.UserCode!));
-        Assert.True(Phone.Until(() => phone.Shell.Top is HostsPage), "the host list replaces the sign-in page");
         var hosts = phone.Model<HostsViewModel>();
         Assert.Equal("Ada", hosts.AccountName);
         Assert.True(Phone.Until(() => hosts.Unpaired.Count == 1), "the account's computer is listed");
@@ -68,46 +65,46 @@ public class RemoteTests
     {
         await using var relay = new FakeRelay();
         using var phone = new RealPhone(relay);
-        // A service of the person's own: the page with the address.
-        phone.Model<WelcomeViewModel>().UseCustomCommand.Execute(null);
-        phone.Top<CustomServerPage>();
-        var page = phone.Model<CustomServerViewModel>();
-        var flow = page.SignIn;
-        Assert.Equal("", page.Server);
-        Assert.False(page.StartCommand.CanExecute(null));
+        var welcome = phone.Model<WelcomeViewModel>();
+        Assert.True(Phone.Until(() => welcome.IsReady));
 
-        // Not an address, and an address nothing answers at.
-        page.Server = "two words";
-        page.StartCommand.Execute(null);
-        Assert.True(Phone.Until(() => flow.HasError && !flow.IsStarting));
-        Assert.StartsWith("没能开始登录：", flow.ErrorText);
-        page.Server = "http://127.0.0.1:9";
-        page.StartCommand.Execute(null);
-        Assert.True(Phone.Until(() => flow.HasError && !flow.IsStarting));
-        Assert.StartsWith("没能开始登录：", flow.ErrorText);
-        Assert.True(page.IsEntering);
+        // Invalid email shows validation error without leaving email step.
+        welcome.Email = "not-an-email";
+        welcome.SendCodeCommand.Execute(null);
+        Assert.True(welcome.HasError);
+        Assert.False(welcome.IsCodeStep);
 
-        // Refused in the browser: back to the address, with the reason.
-        page.Server = relay.Url;
-        page.StartCommand.Execute(null);
-        Assert.True(Phone.Until(() => flow.HasCode));
-        Assert.False(flow.HasError);
-        Assert.False(page.IsEntering);
-        Assert.True(relay.Deny(flow.UserCode!));
-        Assert.True(Phone.Until(() => flow.HasError));
-        Assert.Equal("登录在浏览器里被拒绝了。", flow.ErrorText);
-        Assert.True(page.IsEntering);
+        // Wrong 6-digit code reports attempts left and stays on code step to retry.
+        welcome.Email = "ada@example.com";
+        welcome.SendCodeCommand.Execute(null);
+        Assert.True(Phone.Until(() => welcome.IsCodeStep));
+        var wrong = relay.LastEmailCode == "000000" ? "000001" : "000000";
+        welcome.Code = wrong;
+        Assert.True(Phone.Until(() => welcome.HasError && !welcome.IsVerifyingCode));
+        Assert.Contains("4", welcome.ErrorText);
+        Assert.True(welcome.IsCodeStep);
 
-        // Given up on the phone: no complaint. Then it works, from this page as from the welcome page.
-        page.StartCommand.Execute(null);
-        Assert.True(Phone.Until(() => flow.HasCode));
-        flow.CancelCommand.Execute(null);
-        Assert.True(page.IsEntering);
-        Assert.False(flow.HasError);
-        page.StartCommand.Execute(null);
-        Assert.True(Phone.Until(() => flow.HasCode));
-        Assert.True(relay.Approve(flow.UserCode!));
-        Assert.True(Phone.Until(() => phone.Shell.Top is HostsPage), "the host list replaces the sign-in pages");
+        // Changing back to email step and starting OAuth that gets denied shows denial error.
+        welcome.ChangeEmailCommand.Execute(null);
+        welcome.SignInWithGitHubCommand.Execute(null);
+        Assert.True(Phone.Until(() => welcome.IsOAuthWaiting && relay.PendingCodes.Count == 1));
+        Assert.True(relay.Deny(relay.PendingCodes.Single()));
+        Assert.True(Phone.Until(() => welcome.HasError && !welcome.IsOAuthWaiting));
+        Assert.True(welcome.IsEmailStep);
+
+        // Given up on the phone: no complaint. Then it works cleanly on retry.
+        welcome.SignInWithGitHubCommand.Execute(null);
+        Assert.True(Phone.Until(() => welcome.IsOAuthWaiting));
+        welcome.CancelOAuthCommand.Execute(null);
+        Assert.True(welcome.IsEmailStep);
+        Assert.False(welcome.HasError);
+
+        var beforeCodes = relay.PendingCodes.ToHashSet(StringComparer.Ordinal);
+        welcome.SignInWithGitHubCommand.Execute(null);
+        Assert.True(Phone.Until(() => welcome.IsOAuthWaiting && relay.PendingCodes.Any(c => !beforeCodes.Contains(c))));
+        var nextCode = relay.PendingCodes.First(c => !beforeCodes.Contains(c));
+        Assert.True(relay.Approve(nextCode));
+        Assert.True(Phone.Until(() => phone.Shell.Top is HostsPage), "the host list replaces the login page");
         Assert.Equal(1, phone.Shell.Stack!.Depth);
     }
 
@@ -404,7 +401,7 @@ public class RemoteTests
             Assert.True(Phone.Until(() => phone.Shell.Top is WelcomePage), "the welcome page is back");
             Assert.True(Phone.Until(() => studio.Service.Connections.Count == 0), "the connection to the computer ended");
             Assert.Empty(phone.Remote.Workspace.Hosts);
-            Assert.False(phone.Model<WelcomeViewModel>().SignIn.HasError);
+            Assert.False(phone.Model<WelcomeViewModel>().HasError);
             // Who is paired is the phone's own matter, not the account's: signing in again needs no second pairing.
             phone.SignIn(relay);
             var again = phone.Model<HostsViewModel>();
@@ -429,7 +426,7 @@ public class RemoteTests
         await phone.Remote.Workspace.RefreshAsync();
 
         Assert.True(Phone.Until(() => phone.Shell.Top is WelcomePage), "the welcome page is back");
-        Assert.Contains("登录已经失效", phone.Model<WelcomeViewModel>().SignIn.ErrorText);
+        Assert.Contains("登录已经失效", phone.Model<WelcomeViewModel>().ErrorText);
         Assert.True(Phone.Until(() => studio.Service.Connections.Count == 0), "the connection to the computer ended");
     }
 
@@ -437,19 +434,21 @@ public class RemoteTests
     public async Task Custom_server_signs_in_directly_with_a_self_hosted_setup_link_without_opening_browser()
     {
         await using var relay = new FakeRelay { SelfHostedAccessKey = "ork_mobile_self_hosted_01234567" };
-        await using var studio = await Computer.StartAsync(relay);
+        await using var selfHosted = new FakeRelay { SelfHostedAccessKey = "ork_mobile_self_hosted_01234567" };
+        await using var studio = await Computer.StartAsync(selfHosted);
         using var phone = new RealPhone(relay);
+        phone.SignIn(relay);
 
-        phone.Model<WelcomeViewModel>().UseCustomCommand.Execute(null);
+        phone.Model<HostsViewModel>().OpenCustomServerCommand.Execute(null);
         phone.Top<CustomServerPage>();
         var page = phone.Model<CustomServerViewModel>();
 
-        page.Server = $"octopus://relay?v=1&url={Uri.EscapeDataString(relay.Url)}&key={Uri.EscapeDataString(relay.SelfHostedAccessKey)}";
-        Assert.Equal(relay.Url, page.Server);
-        Assert.Equal(relay.SelfHostedAccessKey, page.AccessKey);
+        page.Server = $"octopus://relay?v=1&url={Uri.EscapeDataString(selfHosted.Url)}&key={Uri.EscapeDataString(selfHosted.SelfHostedAccessKey)}";
+        Assert.Equal(selfHosted.Url, page.Server);
+        Assert.Equal(selfHosted.SelfHostedAccessKey, page.AccessKey);
 
         page.StartCommand.Execute(null);
-        Assert.True(Phone.Until(() => phone.Shell.Top is HostsPage && phone.Remote.Account.IsSignedIn), "signed in directly to host list: " + page.SignIn.ErrorText);
+        Assert.True(Phone.Until(() => phone.Shell.Top is HostsPage && phone.Remote.Account.IsSignedIn && phone.Remote.Account.Server == selfHosted.Url), "signed in directly to self-hosted relay: " + page.SignIn.ErrorText);
         Assert.Null(phone.Opened); // browser was never opened
         var hosts = phone.Model<HostsViewModel>();
         Assert.True(Phone.Until(() => hosts.Unpaired.Any(row => row.Host.Id == studio.Identity.Id)), "host discovered on self-hosted relay");

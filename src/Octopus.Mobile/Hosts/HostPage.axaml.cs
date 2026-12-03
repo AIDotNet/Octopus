@@ -114,10 +114,26 @@ public partial class HostPage : Page, IClosablePage
     {
         var ns = _viewModel.NewSession;
         if (ns.IsOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, NewSheet, _overlayOrder);
-        if (ns.IsModelMenuOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, ModelSheet, _overlayOrder);
-        if (ns.IsBaseBranchMenuOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, BaseBranchSheet, _overlayOrder);
-        if (ns.IsExistingBranchMenuOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, ExistingBranchSheet, _overlayOrder);
-        if (ns.IsTaskMenuOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, TaskSheet, _overlayOrder);
+        if (ns.IsModelMenuOpen)
+        {
+            FillModels();
+            LazyOverlay.EnsureMounted(ActiveOverlayHost, ModelSheet, _overlayOrder);
+        }
+        if (ns.IsBaseBranchMenuOpen)
+        {
+            FillBaseBranches();
+            LazyOverlay.EnsureMounted(ActiveOverlayHost, BaseBranchSheet, _overlayOrder);
+        }
+        if (ns.IsExistingBranchMenuOpen)
+        {
+            FillExistingBranches();
+            LazyOverlay.EnsureMounted(ActiveOverlayHost, ExistingBranchSheet, _overlayOrder);
+        }
+        if (ns.IsTaskMenuOpen)
+        {
+            FillTaskOptions();
+            LazyOverlay.EnsureMounted(ActiveOverlayHost, TaskSheet, _overlayOrder);
+        }
     }
 
     private void OnGroupEditorPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -172,7 +188,8 @@ public partial class HostPage : Page, IClosablePage
             var isCurrent = string.Equals(target.GroupId, group.Id, StringComparison.Ordinal);
             MoveProjectGroupSheet.Actions.Add(new ActionSheetItem
             {
-                Content = isCurrent ? $"✓ {group.Name}" : group.Name,
+                Content = group.Name,
+                IsChecked = isCurrent,
                 Command = editor.MoveProjectToGroupCommand,
                 CommandParameter = group.Id,
             });
@@ -202,12 +219,19 @@ public partial class HostPage : Page, IClosablePage
         ModelSheet.Actions.Add(new ActionSheetItem
         {
             Content = MobileLangResources.Get(MobileLangResourceKind.NewSessionModelDefault),
+            IsChecked = string.IsNullOrEmpty(choice.SelectedModel),
             Command = choice.SelectModelCommand,
             CommandParameter = null,
         });
         foreach (var model in choice.Models)
         {
-            ModelSheet.Actions.Add(new ActionSheetItem { Content = model, Command = choice.SelectModelCommand, CommandParameter = model });
+            ModelSheet.Actions.Add(new ActionSheetItem
+            {
+                Content = model,
+                IsChecked = string.Equals(choice.SelectedModel, model, StringComparison.Ordinal),
+                Command = choice.SelectModelCommand,
+                CommandParameter = model,
+            });
         }
     }
 
@@ -220,6 +244,7 @@ public partial class HostPage : Page, IClosablePage
             BaseBranchSheet.Actions.Add(new ActionSheetItem
             {
                 Content = branch.Name,
+                IsChecked = string.Equals(choice.SelectedBaseBranch, branch.Name, StringComparison.Ordinal),
                 Command = choice.SelectBaseBranchCommand,
                 CommandParameter = branch.Name,
             });
@@ -235,6 +260,7 @@ public partial class HostPage : Page, IClosablePage
             ExistingBranchSheet.Actions.Add(new ActionSheetItem
             {
                 Content = branch.Name,
+                IsChecked = string.Equals(choice.SelectedExistingBranch?.Name, branch.Name, StringComparison.Ordinal),
                 Command = choice.SelectExistingBranchCommand,
                 CommandParameter = branch,
             });
@@ -250,6 +276,7 @@ public partial class HostPage : Page, IClosablePage
             TaskSheet.Actions.Add(new ActionSheetItem
             {
                 Content = $"{task.Key} · {task.Title}",
+                IsChecked = string.Equals(choice.SelectedTaskOption?.Key, task.Key, StringComparison.Ordinal),
                 Command = choice.SelectTaskCommand,
                 CommandParameter = task,
             });

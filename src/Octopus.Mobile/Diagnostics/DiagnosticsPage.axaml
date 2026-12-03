@@ -6,7 +6,8 @@
            xmlns:vm="using:Octopus.Mobile.Diagnostics"
            x:Class="Octopus.Mobile.Diagnostics.DiagnosticsPage"
            x:DataType="vm:DiagnosticsViewModel"
-           IsScrollable="True">
+           IsScrollable="True"
+           AvoidKeyboard="True">
     <arcm:Page.Header>
         <arcm:Navbar Title="{l:MobileLangResource DiagnosticsTitle}"
                      ShowBack="True"
@@ -24,11 +25,13 @@
     <StackPanel Margin="0,8,0,32" Spacing="16">
         <!-- 1. Explicit Opt-in Consent (OFF by default) -->
         <arcm:ListGroup Header="{l:MobileLangResource DiagnosticsConsentHeader}">
-            <arcm:ListItem Name="DiagConsentRow"
-                           Content="{l:MobileLangResource DiagnosticsConsentToggle}"
-                           Subtitle="{l:MobileLangResource DiagnosticsConsentToggleHint}">
-                <arcm:ListItem.Trailing>
-                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <arcm:ListCell Name="DiagConsentRow">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                        <TextBlock Text="{l:MobileLangResource DiagnosticsConsentToggle}" TextWrapping="Wrap" />
+                        <TextBlock Classes="secondary" Text="{l:MobileLangResource DiagnosticsConsentToggleHint}" TextWrapping="Wrap" TextTrimming="None" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <arc:Badge Name="DiagConsentBadge"
                                    Size="Small"
                                    Tone="{Binding ConsentBadgeTone}"
@@ -36,18 +39,20 @@
                         <arcm:Switch Name="DiagConsentSwitch"
                                      IsChecked="{Binding IsCollectionEnabled, Mode=TwoWay}" />
                     </StackPanel>
-                </arcm:ListItem.Trailing>
-            </arcm:ListItem>
+                </Grid>
+            </arcm:ListCell>
             <arcm:ListCell>
                 <StackPanel Spacing="4">
                     <TextBlock Name="DiagEnvSummary"
                                Classes="secondary"
                                Text="{Binding EnvironmentSummary}"
-                               TextWrapping="Wrap" />
+                               TextWrapping="Wrap"
+                               TextTrimming="None" />
                     <TextBlock Name="DiagStorageSummary"
                                Classes="muted"
                                FontSize="{arc:ArcDesignTokenResource TypeXS}"
-                               Text="{Binding StorageSummary}" />
+                               Text="{Binding StorageSummary}"
+                               TextWrapping="Wrap" />
                 </StackPanel>
             </arcm:ListCell>
         </arcm:ListGroup>
@@ -84,17 +89,22 @@
                             <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource DiagnosticsUserNoteLabel}" />
                             <arcm:TextField Name="DiagUserNoteField"
                                             Text="{Binding UserNote, Mode=TwoWay}"
-                                            PlaceholderText="{l:MobileLangResource DiagnosticsUserNotePlaceholder}" />
+                                            PlaceholderText="{l:MobileLangResource DiagnosticsUserNotePlaceholder}"
+                                            AutomationProperties.Name="{l:MobileLangResource DiagnosticsUserNoteLabel}" />
                         </StackPanel>
                     </arcm:ListCell>
-                    <arcm:ListItem Name="DiagMaskIdentifiersRow"
-                                   Content="{l:MobileLangResource DiagnosticsMaskIdentifiers}"
-                                   Subtitle="{l:MobileLangResource DiagnosticsMaskIdentifiersHint}">
-                        <arcm:ListItem.Trailing>
+                    <arcm:ListCell Name="DiagMaskIdentifiersRow">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                <TextBlock Text="{l:MobileLangResource DiagnosticsMaskIdentifiers}" TextWrapping="Wrap" />
+                                <TextBlock Classes="secondary" Text="{l:MobileLangResource DiagnosticsMaskIdentifiersHint}" TextWrapping="Wrap" TextTrimming="None" />
+                            </StackPanel>
                             <arcm:Switch Name="DiagMaskIdentifiersSwitch"
-                                         IsChecked="{Binding MaskIdentifiers, Mode=TwoWay}" />
-                        </arcm:ListItem.Trailing>
-                    </arcm:ListItem>
+                                         Grid.Column="1"
+                                         IsChecked="{Binding MaskIdentifiers, Mode=TwoWay}"
+                                         VerticalAlignment="Center" />
+                        </Grid>
+                    </arcm:ListCell>
                     <arcm:ListItem Name="DiagPreviewRow"
                                    Icon="{x:Static arc:ArcIcons.FileText}"
                                    Content="{l:MobileLangResource DiagnosticsPreviewAction}"
@@ -108,6 +118,7 @@
                                  Variant="Filled"
                                  HorizontalAlignment="Stretch"
                                  HorizontalContentAlignment="Center"
+                                 IsEnabled="{Binding !IsBusy}"
                                  Content="{l:MobileLangResource DiagnosticsExportZip}"
                                  Command="{Binding ShareBundleCommand}" />
                     <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
@@ -180,7 +191,7 @@
                 <Grid RowDefinitions="*,Auto">
                     <ScrollViewer Grid.Row="0"
                                   VerticalScrollBarVisibility="Auto"
-                                  HorizontalScrollBarVisibility="Auto">
+                                  HorizontalScrollBarVisibility="Disabled">
                         <Border Margin="16,4,16,16"
                                 Padding="12"
                                 CornerRadius="10"
@@ -193,19 +204,18 @@
                         </Border>
                     </ScrollViewer>
                     <Border Grid.Row="1" Classes="sheetFooter">
-                        <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
-                            <arc:CopyButton Grid.Column="0"
-                                            HorizontalAlignment="Stretch"
+                        <StackPanel Spacing="8">
+                            <arcm:Button Variant="Filled"
+                                         HorizontalAlignment="Stretch"
+                                         HorizontalContentAlignment="Center"
+                                         IsEnabled="{Binding !IsBusy}"
+                                         Content="{l:MobileLangResource DiagnosticsExportZip}"
+                                         Command="{Binding ShareBundleCommand}" />
+                            <arc:CopyButton HorizontalAlignment="Stretch"
                                             Value="{Binding CopyableSummary}"
                                             Label="{l:MobileLangResource DiagnosticsCopySummary}"
                                             CopiedLabel="{l:MobileLangResource DiagnosticsCopiedShort}" />
-                            <arcm:Button Grid.Column="1"
-                                         Variant="Filled"
-                                         HorizontalAlignment="Stretch"
-                                         HorizontalContentAlignment="Center"
-                                         Content="{l:MobileLangResource DiagnosticsExportZip}"
-                                         Command="{Binding ShareBundleCommand}" />
-                        </Grid>
+                        </StackPanel>
                     </Border>
                 </Grid>
             </arcm:Sheet>

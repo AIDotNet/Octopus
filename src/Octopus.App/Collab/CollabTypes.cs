@@ -184,6 +184,8 @@ public sealed class CollabTaskRecord
     public List<string> ModifiedFiles { get; set; } = [];
     /// <summary>The account this delegation was launched under; null means the launch default was not named.</summary>
     public string? AccountId { get; init; }
+    /// <summary>The paired host or Octopus Cloud device id running this task; null for tasks on this computer.</summary>
+    public string? RemoteHostId { get; init; }
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? CompletedAt { get; set; }
 

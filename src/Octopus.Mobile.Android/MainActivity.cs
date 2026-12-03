@@ -94,29 +94,59 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<MobileApp>
     /// edge-to-edge Android 15+ this leaves <c>Arc.Mobile.Page.AvoidKeyboard</c> short by the gesture bar's height.
     /// Feed the true bottom occlusion (<c>ClientSize.Height - EndRect.Y</c>) through <c>Page.KeyboardInsetSource</c>.
     /// </summary>
+    private static Avalonia.Controls.TopLevel? s_insetTopLevel;
+    private static Avalonia.Controls.Platform.IInputPane? s_insetPane;
+    private static EventHandler<Avalonia.Controls.Platform.InputPaneStateEventArgs>? s_insetHandler;
+
     private static void HookAndroidKeyboardInset()
     {
         if (Avalonia.Application.Current?.ApplicationLifetime is not Avalonia.Controls.ApplicationLifetimes.ISingleViewApplicationLifetime { MainView: { } view })
         {
             return;
         }
-        // Always subscribe to AttachedToVisualTree so if Android recreates MainActivity with a new TopLevel,
-        // keyboard inset tracking re-binds cleanly instead of holding a stale TopLevel reference.
+        // Always subscribe to AttachedToVisualTree/DetachedFromVisualTree so if Android recreates MainActivity with
+        // a new TopLevel, keyboard inset tracking re-binds cleanly without leaking the previous InputPane handler.
         view.AttachedToVisualTree += (_, _) => AttachAndroidKeyboardInset(view);
+        view.DetachedFromVisualTree += (_, _) => DetachAndroidKeyboardInset();
         if (Avalonia.Controls.TopLevel.GetTopLevel(view) is not null)
         {
             AttachAndroidKeyboardInset(view);
         }
     }
 
-    private static Avalonia.Controls.TopLevel? s_insetTopLevel;
+    private static void DetachAndroidKeyboardInset()
+    {
+        if (s_insetPane is not null && s_insetHandler is not null)
+        {
+            s_insetPane.StateChanged -= s_insetHandler;
+        }
+        s_insetPane = null;
+        s_insetHandler = null;
+        s_insetTopLevel = null;
+    }
 
     private static void AttachAndroidKeyboardInset(Avalonia.Controls.Control view)
     {
         var topLevel = Avalonia.Controls.TopLevel.GetTopLevel(view);
         var pane = topLevel?.InputPane;
         if (topLevel is null || pane is null || ReferenceEquals(s_insetTopLevel, topLevel)) return;
+
+        // On Android 11–14 without edge-to-edge, SoftInput.AdjustResize already shrinks the window above the IME.
+        // Passing null here would make TKCode.Arc.Mobile.Page fall back to TopLevel.InputPane and double-pad;
+        // install a pinned zero-inset source instead so AvoidKeyboard stays strictly at zero extra bottom inset.
+        var isEdgeToEdge = OperatingSystem.IsAndroidVersionAtLeast(35)
+            || topLevel.InsetsManager?.DisplayEdgeToEdgePreference == true;
+        DetachAndroidKeyboardInset();
         s_insetTopLevel = topLevel;
+        if (!isEdgeToEdge)
+        {
+            var zero = new TKCode.Arc.Mobile.KeyboardInsetSource();
+            zero.Set(0, TimeSpan.Zero);
+            TKCode.Arc.Mobile.Page.SetKeyboardInsetSource(view, zero);
+            return;
+        }
+
+        s_insetPane = pane;
 
         var source = new TKCode.Arc.Mobile.KeyboardInsetSource();
         TKCode.Arc.Mobile.Page.SetKeyboardInsetSource(view, source);
@@ -130,7 +160,8 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<MobileApp>
         }
 
         source.Set(TrueInset(pane.State, pane.OccludedRect), TimeSpan.Zero);
-        pane.StateChanged += (_, e) => source.Set(TrueInset(e.NewState, e.EndRect), e.AnimationDuration);
+        s_insetHandler = (_, e) => source.Set(TrueInset(e.NewState, e.EndRect), e.AnimationDuration);
+        pane.StateChanged += s_insetHandler;
     }
 
     private static void UseRealHosts(Context context)
@@ -143,7 +174,10 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<MobileApp>
         MobileHost.Workspace = remote.Workspace;
         MobileHost.Account = remote.Account;
         MobileHost.OpenBrowser = address => OpenBrowser(context, address);
+        MobileHost.SupportsAppleSignIn = false;
+        MobileHost.SupportsExternalTopUp = true;
         MobileHost.ScanQrCode = () => AndroidQrScanner.ScanAsync(context);
+        MobileHost.SuppressBackgroundTransition = static () => AndroidQrScanner.IsActive;
         MobileHost.Voice = new Voice.VoiceService(store, new AndroidSpeechDictation(context), () => new AndroidAudioCapture(),
             account: remote.GetServerAsync, signedIn: () => remote.Account.IsSignedIn);
         MobileHost.Haptic = AndroidHaptics.Perform;

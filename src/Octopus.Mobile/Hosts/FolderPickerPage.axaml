@@ -1,24 +1,25 @@
 <arcm:Page xmlns="https://github.com/avaloniaui"
            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+           xmlns:shell="using:Octopus.Mobile.Shell"
            xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
            xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
+           xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
            xmlns:common="using:Octopus.Mobile.Common"
            xmlns:l="using:Octopus.Mobile.Localization"
            xmlns:vm="using:Octopus.Mobile.Hosts"
            x:Class="Octopus.Mobile.Hosts.FolderPickerPage"
            x:DataType="vm:FolderPickerViewModel"
-           IsScrollable="True">
-    <arcm:Page.Resources>
-        <StreamGeometry x:Key="FolderPlusGlyph">M12 10v6 M9 13h6 M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z</StreamGeometry>
-    </arcm:Page.Resources>
-
+           IsScrollable="False">
+    <arcm:Page.Styles>
+        <shell:MobileFileStyles />
+    </arcm:Page.Styles>
     <arcm:Page.Header>
         <arcm:Navbar Title="{l:MobileLangResource FolderTitle}"
                      ShowBack="True"
                      BackCommand="{Binding BackCommand}">
             <arcm:Navbar.Trailing>
                 <arcm:IconButton Name="NewFolderButton"
-                                 Icon="{StaticResource FolderPlusGlyph}"
+                                 Icon="{lucide:LucideGeometry Kind=FolderPlus}"
                                  IsEnabled="{Binding CanChoose}"
                                  Command="{Binding BeginNewFolderCommand}"
                                  AutomationProperties.Name="{l:MobileLangResource FolderNew}" />
@@ -26,9 +27,9 @@
         </arcm:Navbar>
     </arcm:Page.Header>
 
-    <StackPanel Margin="0,4,0,24" Spacing="12">
+    <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8" Margin="0,4,0,0">
         <!-- Where it is: each part of the path opens that folder. -->
-        <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Margin="12,0">
+        <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Margin="12,0">
             <ItemsControl Name="Crumbs" ItemsSource="{Binding Crumbs}">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="2" /></ItemsPanelTemplate>
@@ -42,7 +43,7 @@
         </ScrollViewer>
 
         <!-- Home and the drives. -->
-        <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Margin="16,0">
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Margin="16,0">
             <ItemsControl Name="Roots" ItemsSource="{Binding Roots}">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="6" /></ItemsPanelTemplate>
@@ -55,30 +56,53 @@
             </ItemsControl>
         </ScrollViewer>
 
-        <common:MobileLoadingView Name="LoadingView"
-                                  Variant="List"
-                                  Label="{l:MobileLangResource LoadingFolders}"
-                                  IsVisible="{Binding IsLoading}" />
+        <Panel Grid.Row="2">
+            <!-- Virtualized folder list for directories with many subdirectories. -->
+            <ListBox Name="Folders"
+                     Classes="virtualList"
+                     ItemsSource="{Binding Folders}"
+                     IsVisible="{Binding HasFolders}"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto">
+                <ListBox.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <VirtualizingStackPanel />
+                    </ItemsPanelTemplate>
+                </ListBox.ItemsPanel>
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:FolderRowViewModel">
+                        <Border Classes="virtualRow">
+                            <arcm:ListItem Content="{Binding Name}"
+                                           Subtitle="{Binding Subtitle}"
+                                           Icon="{x:Static arc:ArcIcons.Folder}"
+                                           ShowChevron="True"
+                                           Command="{Binding OpenCommand}" />
+                        </Border>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
 
-        <Border Classes="alertCard danger" Margin="16,0" IsVisible="{Binding HasError}">
-            <TextBlock Name="ErrorText" Text="{Binding ErrorText}" TextWrapping="Wrap" />
-        </Border>
+            <common:MobileLoadingView Name="LoadingView"
+                                      Variant="List"
+                                      Label="{l:MobileLangResource LoadingFolders}"
+                                      IsVisible="{Binding IsLoading}" />
 
-        <arcm:ListGroup Name="Folders" ItemsSource="{Binding Folders}" IsVisible="{Binding !IsLoading}">
-            <arcm:ListGroup.ItemTemplate>
-                <DataTemplate x:DataType="vm:FolderRowViewModel">
-                    <arcm:ListItem Content="{Binding Name}"
-                                   Subtitle="{Binding Subtitle}"
-                                   Icon="{x:Static arc:ArcIcons.Folder}"
-                                   ShowChevron="True"
-                                   Command="{Binding OpenCommand}" />
-                </DataTemplate>
-            </arcm:ListGroup.ItemTemplate>
-        </arcm:ListGroup>
+            <Border Classes="alertCard danger" Margin="16,8" VerticalAlignment="Top" IsVisible="{Binding HasError}">
+                <StackPanel Spacing="8">
+                    <TextBlock Name="ErrorText" Text="{Binding ErrorText}" TextWrapping="Wrap" />
+                    <arcm:Button Variant="Tinted"
+                                 HorizontalAlignment="Left"
+                                 Content="{l:MobileLangResource SessionLoadingRetry}"
+                                 Command="{Binding RetryCommand}" />
+                </StackPanel>
+            </Border>
 
-        <TextBlock Classes="muted" Text="{l:MobileLangResource FolderEmpty}" HorizontalAlignment="Center" Margin="0,24"
-                   IsVisible="{Binding IsEmpty}" />
-    </StackPanel>
+            <TextBlock Classes="muted" Text="{l:MobileLangResource FolderEmpty}"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20,24"
+                       TextWrapping="Wrap" TextAlignment="Center"
+                       IsVisible="{Binding IsEmpty}" />
+        </Panel>
+    </Grid>
 
     <arcm:Page.Footer>
         <Border Classes="bar">
@@ -89,8 +113,9 @@
                              HorizontalAlignment="Stretch"
                              HorizontalContentAlignment="Center"
                              IsEnabled="{Binding CanChoose}"
-                             Content="{Binding ChooseText}"
-                             Command="{Binding ChooseCommand}" />
+                             Command="{Binding ChooseCommand}">
+                    <TextBlock Text="{Binding ChooseText}" TextTrimming="CharacterEllipsis" />
+                </arcm:Button>
             </StackPanel>
         </Border>
     </arcm:Page.Footer>
@@ -102,11 +127,18 @@
             <StackPanel Margin="16,4,16,16" Spacing="10">
                 <arcm:TextField Name="NewFolderField"
                                 Text="{Binding NewFolderName, Mode=TwoWay}"
-                                PlaceholderText="{l:MobileLangResource FolderNewPlaceholder}" />
+                                PlaceholderText="{l:MobileLangResource FolderNewPlaceholder}"
+                                AutomationProperties.Name="{l:MobileLangResource FolderNew}" />
+                <TextBlock Name="NewFolderErrorText"
+                           Text="{Binding NewFolderError}"
+                           Foreground="{arc:ArcDesignTokenResource Danger}"
+                           TextWrapping="Wrap"
+                           IsVisible="{Binding HasNewFolderError}" />
                 <arcm:Button Name="CreateFolderButton"
                              Variant="Filled"
                              HorizontalAlignment="Stretch"
                              HorizontalContentAlignment="Center"
+                             IsEnabled="{Binding CanCreateFolder}"
                              Content="{l:MobileLangResource FolderCreate}"
                              Command="{Binding CreateFolderCommand}" />
             </StackPanel>

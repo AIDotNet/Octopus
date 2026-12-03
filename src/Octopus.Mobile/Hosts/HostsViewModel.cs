@@ -12,6 +12,7 @@ using Octopus.Mobile.Localization;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Updates;
 using Octopus.Mobile.Workspace;
+using Octopus.Remote.Relay;
 using TKCode.Arc;
 
 namespace Octopus.Mobile.Hosts;
@@ -39,6 +40,9 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     private readonly Dictionary<RemoteHost, DeviceSwitcherRowViewModel> _deviceSwitcherRows = [];
     private readonly Dictionary<string, WorkspaceQuickChipViewModel> _quickChips = new(StringComparer.Ordinal);
     private string? _activeWorkspaceHostId;
+    private CoWorkIntegrationStatus? _walletStatus;
+    private bool _walletLoadedOnce;
+    private int _walletRefreshing;
     private bool _disposed;
 
     public HostsViewModel(IRemoteWorkspace workspace, IAccountSession account, INavigator navigator, Action<Uri>? openBrowser = null, MobileUpdater? updater = null)
@@ -58,6 +62,9 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         workspace.OtherDevices.CollectionChanged += OnOtherDevicesChanged;
         workspace.ResumingChanged += OnResumingChanged;
         workspace.CloudChanged += OnCloudChanged;
+        workspace.WalletChanged += OnWalletChanged;
+        _walletStatus = workspace.CachedCoWorkStatus;
+        if (_walletStatus is not null) _walletLoadedOnce = true;
         MobileDiagnostics.PendingNoticeChanged += OnDiagnosticsNoticeChanged;
         MobileDiagnostics.CollectionEnabledChanged += OnDiagnosticsConsentChanged;
         IsResuming = workspace.IsResuming;
@@ -156,14 +163,12 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     /// <summary>Numeric badge count for <c>arc:LiquidTabBarItem</c> on the Me tab (1 while an update waits).</summary>
     public int MeTabBadgeCount => Updater.HasNews ? 1 : 0;
 
-    private static readonly Geometry UsageBarsIcon = StreamGeometry.Parse("M18 20V10 M12 20V4 M6 20v-6");
-
     /// <summary>Contextual icon for Scheme A's detached floating glass FAB beside the bottom <c>GlassTabBar</c>.</summary>
     public Geometry HomeFabIcon => SelectedTab switch
     {
         TabBots => ArcIcons.Plus,
         TabHosts => ArcIcons.Plus,
-        TabAccount => UsageBarsIcon,
+        TabAccount => ArcIcons.ChartBar,
         _ => ArcIcons.Search,
     };
 
@@ -217,6 +222,28 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool IsAccountOpen { get; set; }
     /// <summary>The sheet of a phone used without an account ("Sign in", "Leave local network mode") is showing.</summary>
     [ObservableProperty] public partial bool IsLocalOpen { get; set; }
+    /// <summary>Confirmation dialog before hibernating/stopping the running cloud computer.</summary>
+    [ObservableProperty] public partial bool IsStopCloudConfirmOpen { get; set; }
+    /// <summary>Confirmation dialog before permanently deleting the signed-in account.</summary>
+    [ObservableProperty] public partial bool IsDeleteAccountConfirmOpen { get; set; }
+    /// <summary>True while <c>DELETE /v1/me</c> is in flight.</summary>
+    [ObservableProperty] public partial bool IsDeletingAccount { get; private set; }
+    /// <summary>Error shown if permanent account deletion failed.</summary>
+    [ObservableProperty] public partial string? DeleteAccountErrorText { get; private set; }
+
+    public bool HasDeleteAccountError => !string.IsNullOrEmpty(DeleteAccountErrorText);
+    public bool CanConfirmDeleteAccount => !IsDeletingAccount;
+    public string DeleteAccountConfirmActionText => MobileLangResources.Get(
+        IsDeletingAccount ? MobileLangResourceKind.DeleteAccountDeleting : MobileLangResourceKind.DeleteAccountConfirmAction);
+
+    partial void OnIsDeletingAccountChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanConfirmDeleteAccount));
+        OnPropertyChanged(nameof(DeleteAccountConfirmActionText));
+        ConfirmDeleteAccountCommand.NotifyCanExecuteChanged();
+    }
+
+    partial void OnDeleteAccountErrorTextChanged(string? value) => OnPropertyChanged(nameof(HasDeleteAccountError));
     /// <summary>True while background-to-foreground connection probe and snapshot recovery runs asynchronously.</summary>
     [ObservableProperty] public partial bool IsResuming { get; private set; }
     [ObservableProperty] public partial bool ShowCrashNotice { get; set; }
@@ -339,6 +366,42 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     /// <summary>Fixed for the page's life: signing in or out replaces the page.</summary>
     public bool IsSignedIn { get; }
     public bool IsSignedOut => !IsSignedIn;
+
+    public bool ShowMeWalletCard => IsSignedIn && (_walletStatus is null || _walletStatus.Enabled);
+    public bool IsWalletActive => _walletStatus is { Bound: true, Status: "active" };
+    public bool IsWalletReauth => _walletStatus is { Bound: true } s && !string.Equals(s.Status, "active", StringComparison.OrdinalIgnoreCase);
+
+    public string WalletBalanceDisplay => _walletStatus is { Bound: true, Status: "active", Wallet: { } w }
+        ? MobileWalletAmountOptionViewModel.FormatBalance(w.Currency, w.AvailableBalance)
+        : "—";
+
+    public string WalletMeSubtitle
+    {
+        get
+        {
+            if (!_walletLoadedOnce && _walletStatus is null)
+            {
+                return MobileLangResources.Get(MobileLangResourceKind.WalletMeSubtitleLoading);
+            }
+            if (_walletStatus is { Bound: true, Status: "active" } s)
+            {
+                var team = !string.IsNullOrWhiteSpace(s.SelectedTeamName)
+                    ? s.SelectedTeamName
+                    : (s.CoWorkDisplayName ?? s.CoWorkEmail ?? "CoWork");
+                return MobileLangResources.Format(MobileLangResourceKind.WalletMeSubtitleBound, team);
+            }
+            if (IsWalletReauth)
+            {
+                return MobileLangResources.Get(MobileLangResourceKind.WalletMeSubtitleReauth);
+            }
+            return MobileLangResources.Get(MobileLangResourceKind.WalletMeSubtitleUnbound);
+        }
+    }
+
+    public string WalletMeActionText => MobileLangResources.Get(
+        IsWalletActive && MobileHost.SupportsExternalTopUp
+            ? MobileLangResourceKind.WalletTopUpAction
+            : MobileLangResourceKind.WalletMeViewAction);
     public string AccountName => IsSignedIn
         ? _account.Name ?? MobileLangResources.Get(MobileLangResourceKind.Account)
         : MobileLangResources.Get(MobileLangResourceKind.NotSignedIn);
@@ -400,6 +463,10 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowUpdateBanner));
         OnPropertyChanged(nameof(HomeFabIcon));
         OnPropertyChanged(nameof(HomeFabAutomationName));
+        if (value == TabAccount && IsSignedIn)
+        {
+            _ = RefreshWalletQuietlyAsync();
+        }
     }
 
     partial void OnActiveWorkspaceHostChanged(RemoteHost? value)
@@ -541,8 +608,16 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
+    private void RequestStopCloud()
+    {
+        if (!CanStopCloud) return;
+        IsStopCloudConfirmOpen = true;
+    }
+
+    [RelayCommand]
     private async Task StopCloudAsync()
     {
+        IsStopCloudConfirmOpen = false;
         if (IsCloudBusy || CloudMachine is not { Id.Length: > 0 } m) return;
         IsCloudBusy = true;
         CloudErrorText = null;
@@ -662,6 +737,65 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         if (CoWorkBindUri is { } uri) _openBrowser(uri);
     }
 
+    [RelayCommand]
+    private void OpenWallet() => _navigator.ShowWallet();
+
+    private void OnWalletChanged()
+    {
+        if (_disposed) return;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (_disposed) return;
+            _walletStatus = _workspace.CachedCoWorkStatus;
+            _walletLoadedOnce = true;
+            NotifyWalletProperties();
+        });
+    }
+
+    public async Task RefreshWalletQuietlyAsync()
+    {
+        if (_disposed || !IsSignedIn) return;
+        if (Interlocked.Exchange(ref _walletRefreshing, 1) != 0) return;
+        try
+        {
+            var status = await _workspace.GetCoWorkStatusAsync().ConfigureAwait(false);
+            if (_disposed) return;
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (_disposed) return;
+                _walletStatus = status;
+                _walletLoadedOnce = true;
+                NotifyWalletProperties();
+            });
+        }
+        catch (Exception)
+        {
+            if (!_disposed)
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    if (_disposed) return;
+                    _walletLoadedOnce = true;
+                    NotifyWalletProperties();
+                });
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref _walletRefreshing, 0);
+        }
+    }
+
+    private void NotifyWalletProperties()
+    {
+        OnPropertyChanged(nameof(ShowMeWalletCard));
+        OnPropertyChanged(nameof(IsWalletActive));
+        OnPropertyChanged(nameof(IsWalletReauth));
+        OnPropertyChanged(nameof(WalletBalanceDisplay));
+        OnPropertyChanged(nameof(WalletMeSubtitle));
+        OnPropertyChanged(nameof(WalletMeActionText));
+    }
+
     public void SelectActiveWorkspaceHost(RemoteHost host)
     {
         _activeWorkspaceHostId = host.Id;
@@ -680,6 +814,35 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         if (AccountWebUri is { } uri) _openBrowser(uri);
     }
 
+    [RelayCommand]
+    private void RequestDeleteAccount()
+    {
+        IsAccountOpen = false;
+        DeleteAccountErrorText = null;
+        IsDeleteAccountConfirmOpen = true;
+    }
+
+    [RelayCommand(CanExecute = nameof(CanConfirmDeleteAccount))]
+    private async Task ConfirmDeleteAccountAsync()
+    {
+        if (IsDeletingAccount) return;
+        IsDeletingAccount = true;
+        DeleteAccountErrorText = null;
+        try
+        {
+            await _account.DeleteAccountAsync();
+            IsDeleteAccountConfirmOpen = false;
+        }
+        catch (IOException e)
+        {
+            DeleteAccountErrorText = MobileLangResources.Format(MobileLangResourceKind.DeleteAccountFailed, e.Message);
+        }
+        finally
+        {
+            IsDeletingAccount = false;
+        }
+    }
+
     /// <summary>Back to the welcome page. The computers stay paired.</summary>
     [RelayCommand]
     private void LeaveLocal()
@@ -693,6 +856,10 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     {
         await _workspace.RefreshAsync();
         await RefreshPendingApprovalsAsync();
+        if (IsAccountTab && IsSignedIn)
+        {
+            _ = RefreshWalletQuietlyAsync();
+        }
     }
 
     /// <summary>Fetches unresolved ACP permission/plan approvals across online paired hosts for inline Activity inbox cards.</summary>
@@ -774,6 +941,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         _workspace.OtherDevices.CollectionChanged -= OnOtherDevicesChanged;
         _workspace.ResumingChanged -= OnResumingChanged;
         _workspace.CloudChanged -= OnCloudChanged;
+        _workspace.WalletChanged -= OnWalletChanged;
         MobileDiagnostics.PendingNoticeChanged -= OnDiagnosticsNoticeChanged;
         MobileDiagnostics.CollectionEnabledChanged -= OnDiagnosticsConsentChanged;
         Updater.PropertyChanged -= OnUpdaterChanged;

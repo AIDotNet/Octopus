@@ -12,6 +12,8 @@ namespace Octopus.Mobile.Shell;
 /// <remarks>Children in order: leading, title, trailing.</remarks>
 public sealed class NavbarBarPanel : Panel
 {
+    private const double TitleGutter = 8.0;
+
     protected override Size MeasureOverride(Size availableSize)
     {
         if (Children.Count != 3) return base.MeasureOverride(availableSize);
@@ -23,14 +25,15 @@ public sealed class NavbarBarPanel : Panel
         var leadingWidth = leading.DesiredSize.Width;
         var trailingWidth = trailing.DesiredSize.Width;
 
+        var gutter = (leadingWidth > 0 ? TitleGutter : 0) + (trailingWidth > 0 ? TitleGutter : 0);
         var gap = double.IsInfinity(availableSize.Width)
             ? double.PositiveInfinity
-            : Math.Max(0, availableSize.Width - leadingWidth - trailingWidth);
+            : Math.Max(0, availableSize.Width - leadingWidth - trailingWidth - gutter);
         title.Measure(new Size(gap, availableSize.Height));
 
         var height = Math.Max(title.DesiredSize.Height, Math.Max(leading.DesiredSize.Height, trailing.DesiredSize.Height));
         var width = double.IsInfinity(availableSize.Width)
-            ? leadingWidth + title.DesiredSize.Width + trailingWidth
+            ? leadingWidth + title.DesiredSize.Width + trailingWidth + gutter
             : availableSize.Width;
         return new Size(width, height);
     }
@@ -42,11 +45,16 @@ public sealed class NavbarBarPanel : Panel
 
         var leadingWidth = Math.Min(leading.DesiredSize.Width, finalSize.Width);
         var trailingWidth = Math.Min(trailing.DesiredSize.Width, Math.Max(0, finalSize.Width - leadingWidth));
+
+        // Avalonia Panel automatically applies a horizontal mirror transform under FlowDirection.RightToLeft,
+        // so arranging in logical start-to-end coordinates handles both LTR and RTL without double-mirroring.
         leading.Arrange(new Rect(0, 0, leadingWidth, finalSize.Height));
         trailing.Arrange(new Rect(finalSize.Width - trailingWidth, 0, trailingWidth, finalSize.Height));
 
-        var gapStart = leadingWidth;
-        var gap = Math.Max(0, finalSize.Width - leadingWidth - trailingWidth);
+        var leadingGutter = leadingWidth > 0 ? TitleGutter : 0;
+        var trailingGutter = trailingWidth > 0 ? TitleGutter : 0;
+        var gapStart = leadingWidth + leadingGutter;
+        var gap = Math.Max(0, finalSize.Width - leadingWidth - trailingWidth - leadingGutter - trailingGutter);
         var titleWidth = Math.Min(title.DesiredSize.Width, gap);
 
         // Centred on the bar when that keeps it inside the gap; otherwise as close to the centre as the gap allows.

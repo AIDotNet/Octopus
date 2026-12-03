@@ -30,6 +30,7 @@ public sealed partial class FileTreeViewModel : ObservableObject
     private readonly Dictionary<string, FileNodeViewModel> _nodesByRelativePath = new(StringComparer.Ordinal);
     private readonly HashSet<FileNodeViewModel> _decoratedNodes = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<string> _inFlightDirs = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _readAheadDirs = new(StringComparer.Ordinal);
     private Dictionary<string, GitChangeKind> _changedFiles = new(StringComparer.Ordinal);
     private HashSet<string> _changedFolders = new(StringComparer.Ordinal);
     private IReadOnlyList<GitChange>? _appliedChanges;
@@ -147,6 +148,7 @@ public sealed partial class FileTreeViewModel : ObservableObject
         }
         _generation++;
         _inFlightDirs.Clear();
+        _readAheadDirs.Clear();
         SelectedNode = null;
         ContextNode = null;
         Root = snapshot.Root;
@@ -203,6 +205,7 @@ public sealed partial class FileTreeViewModel : ObservableObject
         _nodesByRelativePath.Clear();
         _decoratedNodes.Clear();
         _inFlightDirs.Clear();
+        _readAheadDirs.Clear();
         _appliedChanges = null;
         SelectedNode = null;
         ContextNode = null;
@@ -252,7 +255,7 @@ public sealed partial class FileTreeViewModel : ObservableObject
         {
             Refresh(null, populateFolders: true);
         }
-        else if (_nodes.TryGetValue(directory, out var node) && node.IsLoaded)
+        else if (_nodes.TryGetValue(directory, out var node) && (node.IsLoaded || _readAheadDirs.Contains(node.FullPath)))
         {
             Refresh(node, node.IsExpanded);
         }
@@ -267,7 +270,7 @@ public sealed partial class FileTreeViewModel : ObservableObject
         if (Root is null) return;
         var isRoot = _paths.Equals(directory, Root);
         FileNodeViewModel? target = null;
-        if (!isRoot && (!_nodes.TryGetValue(directory, out target) || !target.IsLoaded))
+        if (!isRoot && (!_nodes.TryGetValue(directory, out target) || (!target.IsLoaded && !_readAheadDirs.Contains(target.FullPath))))
         {
             return;
         }
@@ -285,7 +288,7 @@ public sealed partial class FileTreeViewModel : ObservableObject
                 Apply(null, _roots, listing);
                 PopulateFolders(_roots);
             }
-            else if (_nodes.TryGetValue(key, out var current) && current.IsLoaded)
+            else if (_nodes.TryGetValue(key, out var current) && (current.IsLoaded || _readAheadDirs.Contains(key)))
             {
                 Apply(current, current.BatchChildren, listing);
                 if (current.IsExpanded) PopulateFolders(current.BatchChildren);
@@ -324,12 +327,23 @@ public sealed partial class FileTreeViewModel : ObservableObject
         if (generation != _generation) return;
 
         Apply(null, _roots, listings[0]);
+        HashSet<BatchObservableCollection<FileNodeViewModel>>? parentsToNotify = null;
         for (var i = 1; i < targets.Count; i++)
         {
             var node = targets[i].Node!;
             if (_nodes.TryGetValue(node.FullPath, out var known) && ReferenceEquals(known, node) && node.IsLoaded)
             {
-                Apply(node, node.BatchChildren, listings[i]);
+                if (Apply(node, node.BatchChildren, listings[i], notifyParent: false) && !node.IsExpanded)
+                {
+                    (parentsToNotify ??= new(ReferenceEqualityComparer.Instance)).Add(ParentRowsOf(node));
+                }
+            }
+        }
+        if (parentsToNotify is not null)
+        {
+            foreach (var parentRows in parentsToNotify)
+            {
+                if (parentRows.Count > 0) parentRows.NotifyReset();
             }
         }
         PopulateFolders(_roots);
@@ -600,8 +614,9 @@ public sealed partial class FileTreeViewModel : ObservableObject
     }
 
     /// <summary>Brings <paramref name="rows"/> in line with <paramref name="listing"/>, keeping the rows that remain.</summary>
-    private void Apply(FileNodeViewModel? parent, BatchObservableCollection<FileNodeViewModel> rows, IReadOnlyList<FileEntry> listing)
+    private bool Apply(FileNodeViewModel? parent, BatchObservableCollection<FileNodeViewModel> rows, IReadOnlyList<FileEntry> listing, bool notifyParent = true)
     {
+        var hadChildren = rows.Count > 0;
         var existing = new Dictionary<(string, bool), FileNodeViewModel>(rows.Count);
         foreach (var node in rows)
         {
@@ -616,7 +631,7 @@ public sealed partial class FileTreeViewModel : ObservableObject
             if (!existing.Remove((entry.FullPath, entry.IsDirectory), out var node))
             {
                 var rel = string.IsNullOrEmpty(parentRelative) ? entry.Name : parentRelative + "/" + entry.Name;
-                node = new FileNodeViewModel(entry, rel);
+                node = new FileNodeViewModel(entry, rel, parent);
                 _nodes[node.FullPath] = node;
                 _nodesByRelativePath[rel] = node;
                 Decorate(node);
@@ -662,7 +677,19 @@ public sealed partial class FileTreeViewModel : ObservableObject
             }
         }
         parent?.IsLoaded = true;
+        var hasChildrenChanged = hadChildren != (rows.Count > 0);
+        // Arc TreeView only observes children of expanded folders; when a collapsed folder gains or loses children
+        // asynchronously (e.g. HostFileTree / SshFileTree or a disk watcher), notify its parent collection so its chevron updates.
+        if (notifyParent && parent is not null && !parent.IsExpanded && hasChildrenChanged)
+        {
+            var parentRows = ParentRowsOf(parent);
+            if (parentRows.Count > 0) parentRows.NotifyReset();
+        }
+        return hasChildrenChanged;
     }
+
+    private BatchObservableCollection<FileNodeViewModel> ParentRowsOf(FileNodeViewModel node) =>
+        node.Parent?.BatchChildren ?? _roots;
 
     private static readonly HashSet<string> SkipReadAhead = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -678,7 +705,7 @@ public sealed partial class FileTreeViewModel : ObservableObject
     private void PopulateFolders(BatchObservableCollection<FileNodeViewModel> rows)
     {
         var folders = rows
-            .Where(r => r is { IsDirectory: true, IsLoaded: false } && !SkipReadAhead.Contains(r.Name))
+            .Where(r => r is { IsDirectory: true, IsLoaded: false } && !SkipReadAhead.Contains(r.Name) && !_readAheadDirs.Contains(r.FullPath))
             .Take(MaxReadAheadFolders)
             .ToArray();
         if (folders.Length == 0) return;
@@ -688,26 +715,38 @@ public sealed partial class FileTreeViewModel : ObservableObject
 
     private async Task ReadAheadAsync(BatchObservableCollection<FileNodeViewModel> rows, FileNodeViewModel[] folders, IFileTreeService service, int generation)
     {
-        var listings = new IReadOnlyList<FileEntry>[folders.Length];
-        await Task.Run(() => Parallel.For(0, folders.Length, new ParallelOptions { MaxDegreeOfParallelism = ReadAheadParallelism },
-            i => listings[i] = service.List(folders[i].FullPath)));
-        // Back on the UI thread. Another project, or a folder that was read (opened) or dropped meanwhile, is left alone.
-        if (generation != _generation) return;
-        var anyPopulated = false;
-        for (var i = 0; i < folders.Length; i++)
+        for (var i = 0; i < folders.Length; i++) _readAheadDirs.Add(folders[i].FullPath);
+        try
         {
-            var folder = folders[i];
-            if (folder.IsLoaded || !_nodes.TryGetValue(folder.FullPath, out var known) || !ReferenceEquals(known, folder)) continue;
-            Apply(folder, folder.BatchChildren, listings[i]);
-            if (folder.BatchChildren.Count > 0) anyPopulated = true;
+            var listings = new IReadOnlyList<FileEntry>[folders.Length];
+            await Task.Run(() => Parallel.For(0, folders.Length, new ParallelOptions { MaxDegreeOfParallelism = ReadAheadParallelism },
+                i => listings[i] = service.List(folders[i].FullPath)));
+            // Back on the UI thread. Another project, or a folder that was read (opened) or dropped meanwhile, is left alone.
+            if (generation != _generation) return;
+            var anyPopulated = false;
+            for (var i = 0; i < folders.Length; i++)
+            {
+                var folder = folders[i];
+                if (folder.IsLoaded || !_nodes.TryGetValue(folder.FullPath, out var known) || !ReferenceEquals(known, folder)) continue;
+                Apply(folder, folder.BatchChildren, listings[i], notifyParent: false);
+                if (folder.BatchChildren.Count > 0) anyPopulated = true;
+            }
+            // The tree reads whether a row has children when it rebuilds rows; one batch Reset notifies all populated folders in O(1).
+            if (anyPopulated) rows.NotifyReset();
         }
-        // The tree reads whether a row has children when it rebuilds rows; one batch Reset notifies all populated folders in O(1).
-        if (anyPopulated) rows.NotifyReset();
+        finally
+        {
+            if (generation == _generation)
+            {
+                for (var i = 0; i < folders.Length; i++) _readAheadDirs.Remove(folders[i].FullPath);
+            }
+        }
     }
 
     private void Forget(FileNodeViewModel node)
     {
         _nodes.Remove(node.FullPath);
+        _readAheadDirs.Remove(node.FullPath);
         if (node.RelativePath is { } rel) _nodesByRelativePath.Remove(rel);
         _decoratedNodes.Remove(node);
         if (node.IsDirectory && node.BatchChildren.Count > 0)

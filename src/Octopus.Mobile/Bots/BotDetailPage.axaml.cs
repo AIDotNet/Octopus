@@ -1,7 +1,9 @@
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
+using Octopus.Mobile.Localization;
 using Octopus.Mobile.Shell;
 using TKCode.Arc.Mobile;
 
@@ -9,15 +11,36 @@ namespace Octopus.Mobile.Bots;
 
 public sealed partial class BotDetailPage : TKCode.Arc.Mobile.Page, IClosablePage
 {
+    private readonly BotDetailViewModel _model;
+
     public BotDetailPage(BotDetailViewModel model)
     {
         InitializeComponent();
+        _model = model;
         DataContext = model;
+        _model.CopyShareLinkRequested += OnCopyShareLinkRequested;
         DefaultAgentSheet.PropertyChanged += (_, e) =>
         {
             if (e.Property == Sheet.IsOpenProperty && !DefaultAgentSheet.IsOpen)
                 DefaultModelMenu.IsOpen = false;
         };
+    }
+
+    private async void OnCopyShareLinkRequested(string link)
+    {
+        try
+        {
+            var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (clipboard is not null)
+            {
+                await clipboard.SetTextAsync(link);
+                BotDetailToast.Show(MobileLangResources.Get(MobileLangResourceKind.DiagnosticsCopiedShort));
+            }
+        }
+        catch
+        {
+            // Clipboard unavailable on headless or restricted platforms.
+        }
     }
 
     private void OpenDefaultModelMenu(object? sender, RoutedEventArgs e)
@@ -49,5 +72,9 @@ public sealed partial class BotDetailPage : TKCode.Arc.Mobile.Page, IClosablePag
         }
     }
 
-    public void OnClosed() => (DataContext as IDisposable)?.Dispose();
+    public void OnClosed()
+    {
+        _model.CopyShareLinkRequested -= OnCopyShareLinkRequested;
+        (DataContext as IDisposable)?.Dispose();
+    }
 }

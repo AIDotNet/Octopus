@@ -39,6 +39,7 @@ public sealed partial class FolderPickerViewModel : ObservableObject
     [ObservableProperty] public partial string? ErrorText { get; private set; }
     [ObservableProperty] public partial bool IsNewFolderOpen { get; set; }
     [ObservableProperty] public partial string NewFolderName { get; set; }
+    [ObservableProperty] public partial string? NewFolderError { get; private set; }
 
     public ObservableCollection<FolderRowViewModel> Folders { get; } = [];
     public ObservableCollection<FolderRowViewModel> Roots { get; } = [];
@@ -46,9 +47,12 @@ public sealed partial class FolderPickerViewModel : ObservableObject
     public ObservableCollection<FolderRowViewModel> Crumbs { get; } = [];
 
     public bool HasError => !string.IsNullOrEmpty(ErrorText);
+    public bool HasNewFolderError => !string.IsNullOrEmpty(NewFolderError);
+    public bool HasFolders => !IsLoading && !HasError && Folders.Count > 0;
     public bool IsEmpty => !IsLoading && !HasError && Folders.Count == 0;
     /// <summary>A real folder is shown (not the list of drives): it can become a project and hold a new folder.</summary>
-    public bool CanChoose => Path.Length > 0 && !IsLoading && !HasError;
+    public bool CanChoose => Path.Length > 0 && !IsLoading && !IsBusy && !HasError;
+    public bool CanCreateFolder => CanChoose && !string.IsNullOrWhiteSpace(NewFolderName);
     public string FolderName => Crumbs.Count > 0 ? Crumbs[^1].Name : Path;
     public string ChooseText => string.Format(MobileLangResources.Get(MobileLangResourceKind.FolderUseAsProject), FolderName);
 
@@ -90,6 +94,9 @@ public sealed partial class FolderPickerViewModel : ObservableObject
     private void Back() => _navigator.Back();
 
     [RelayCommand]
+    private Task RetryAsync() => LoadAsync(string.IsNullOrEmpty(Path) ? null : Path);
+
+    [RelayCommand]
     private void Open(string? path) => _ = LoadAsync(path ?? "");
 
     [RelayCommand]
@@ -97,6 +104,7 @@ public sealed partial class FolderPickerViewModel : ObservableObject
     {
         if (!CanChoose) return;
         NewFolderName = "";
+        NewFolderError = null;
         IsNewFolderOpen = true;
     }
 
@@ -105,6 +113,7 @@ public sealed partial class FolderPickerViewModel : ObservableObject
     {
         if (!CanChoose || string.IsNullOrWhiteSpace(NewFolderName) || IsBusy) return;
         IsBusy = true;
+        NewFolderError = null;
         try
         {
             var created = await _workspace.CreateFolderAsync(Host, Path, NewFolderName);
@@ -113,9 +122,7 @@ public sealed partial class FolderPickerViewModel : ObservableObject
         }
         catch (IOException e)
         {
-            IsNewFolderOpen = false;
-            ErrorText = e.Message;
-            Refresh();
+            NewFolderError = e.Message;
         }
         finally
         {
@@ -149,8 +156,10 @@ public sealed partial class FolderPickerViewModel : ObservableObject
     private void Refresh()
     {
         OnPropertyChanged(nameof(HasError));
+        OnPropertyChanged(nameof(HasFolders));
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(CanChoose));
+        OnPropertyChanged(nameof(CanCreateFolder));
         OnPropertyChanged(nameof(FolderName));
         OnPropertyChanged(nameof(ChooseText));
     }
@@ -186,6 +195,9 @@ public sealed partial class FolderPickerViewModel : ObservableObject
     }
 
     partial void OnErrorTextChanged(string? value) => Refresh();
+    partial void OnIsBusyChanged(bool value) => Refresh();
+    partial void OnNewFolderNameChanged(string value) => OnPropertyChanged(nameof(CanCreateFolder));
+    partial void OnNewFolderErrorChanged(string? value) => OnPropertyChanged(nameof(HasNewFolderError));
 }
 
 /// <summary>A folder in the list, a part of the path, or a shortcut above the list.</summary>

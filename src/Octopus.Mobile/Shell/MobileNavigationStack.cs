@@ -2,6 +2,7 @@ using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Styling;
 using TKCode.Arc.Gestures;
 using TKCode.Arc.Mobile;
 using TKCode.Arc.Motion;
@@ -98,6 +99,20 @@ public sealed class MobileNavigationStack : ContentControl
     public Control? Top => _stack.Count > 0 ? _stack[^1] : null;
     public ICommand BackCommand => _backCommand;
 
+    /// <summary>Optional gate consulted before starting a left-edge swipe-back gesture (for example, to block while a modal/sheet is open).</summary>
+    public Func<bool>? CanBeginSwipeBack { get; set; }
+
+    internal bool IsTransitioning => _transition != Transition.None;
+
+    /// <summary>Evaluates whether a left-edge swipe-back gesture starting at <paramref name="x"/> is currently permitted.</summary>
+    internal bool CanStartSwipeAt(double x) =>
+        IsSwipeBackEnabled
+        && !OperatingSystem.IsAndroid()
+        && x is >= 0 and <= EdgeWidth
+        && _stack.Count > 1
+        && _transition == Transition.None
+        && (CanBeginSwipeBack?.Invoke() ?? true);
+
     public event EventHandler<MobileNavigationEventArgs>? Navigated;
 
     /// <summary>Raised when a Pop transition finishes settling and the revealed page underneath is fully at rest.</summary>
@@ -110,6 +125,7 @@ public sealed class MobileNavigationStack : ContentControl
     {
         ArgumentNullException.ThrowIfNull(page);
         Settle();
+        ClearFocusedInput();
         var prev = Top;
         _stack.Add(page);
         AttachPage(page);
@@ -139,6 +155,7 @@ public sealed class MobileNavigationStack : ContentControl
     {
         ArgumentNullException.ThrowIfNull(page);
         Settle();
+        ClearFocusedInput();
         if (_stack.Count < 2)
         {
             Push(page);
@@ -162,6 +179,7 @@ public sealed class MobileNavigationStack : ContentControl
     {
         Settle();
         if (_stack.Count < 2) return false;
+        ClearFocusedInput();
 
         var top = _stack[^1];
         var under = _stack[^2];
@@ -201,6 +219,8 @@ public sealed class MobileNavigationStack : ContentControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        UpdateDimBrush();
+        ActualThemeVariantChanged += OnActualThemeVariantChanged;
         _x?.Dispose();
         _x = new MotionValue<double>(_host, 0.0, MotionVectors.Double);
         _x.Changed += _ => Apply();
@@ -213,11 +233,7 @@ public sealed class MobileNavigationStack : ContentControl
         };
         _drag = new DragTracker(this, options)
         {
-            CanBegin = args =>
-                IsSwipeBackEnabled
-                && _stack.Count > 1
-                && _transition == Transition.None
-                && args.GetPosition(this).X <= EdgeWidth,
+            CanBegin = args => CanStartSwipeAt(args.GetPosition(this).X),
         };
         _drag.Started += (_, _) => BeginPeek();
         _drag.Moved += (_, args) => MovePeek(args.Offset.X);
@@ -227,12 +243,24 @@ public sealed class MobileNavigationStack : ContentControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        ActualThemeVariantChanged -= OnActualThemeVariantChanged;
+        Settle();
         _drag?.Dispose();
         _drag = null;
         _x?.Dispose();
         _x = null;
         base.OnDetachedFromVisualTree(e);
     }
+
+    private void OnActualThemeVariantChanged(object? sender, EventArgs e) => UpdateDimBrush();
+
+    private void UpdateDimBrush()
+    {
+        var alpha = ActualThemeVariant == ThemeVariant.Dark ? (byte)96 : (byte)46;
+        _dim.Background = new SolidColorBrush(Color.FromArgb(alpha, 0, 0, 0));
+    }
+
+    private void ClearFocusedInput() => TopLevel.GetTopLevel(this)?.FocusManager?.Focus(null);
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
@@ -334,23 +362,39 @@ public sealed class MobileNavigationStack : ContentControl
         _dim.Opacity = 1.0 - x / width;
     }
 
+    private int _transitionId;
+
     private async void Run(double target, double? velocity, Transition kind)
     {
-        if (_x is null) return;
-        if (Reduced || StackWidth() <= 0.0)
+        var id = ++_transitionId;
+        try
         {
-            _x.Jump(target);
-            Complete();
-            return;
+            if (_x is null) return;
+            if (Reduced || StackWidth() <= 0.0)
+            {
+                _x.Jump(target);
+                if (id == _transitionId && _transition == kind) Complete();
+                return;
+            }
+            if (await _x.AnimateTo(target, MotionSpec.Spring(ArcSpring.Smooth), velocity)
+                && id == _transitionId
+                && _transition == kind)
+            {
+                Complete();
+            }
         }
-        if (await _x.AnimateTo(target, MotionSpec.Spring(ArcSpring.Smooth), velocity) && _transition == kind)
+        catch
         {
-            Complete();
+            if (id == _transitionId && _transition == kind)
+            {
+                try { Complete(); } catch { }
+            }
         }
     }
 
     private void Settle()
     {
+        _transitionId++;
         if (_transition != Transition.None)
         {
             _x?.Stop();
@@ -411,7 +455,9 @@ public sealed class MobileNavigationStack : ContentControl
     private void BeginPeek()
     {
         if (_x is null || _stack.Count < 2) return;
+        if (CanBeginSwipeBack is { } canBegin && !canBegin()) return;
         Settle();
+        ClearFocusedInput();
         _under = _stack[^2];
         _sliding = _stack[^1];
         _transition = Transition.Peek;

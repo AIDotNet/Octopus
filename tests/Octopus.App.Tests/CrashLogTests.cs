@@ -148,4 +148,57 @@ public sealed class CrashLogTests : IDisposable
         Assert.True(CrashLog.TryTakeRecoveredLogSlot(20_000, out var suppressed));
         Assert.Equal(5, suppressed);
     }
+
+    [Fact]
+    public void RunGuardedMainLoop_RecoversStrayCancellationAndOrdinaryExceptionsUntilShutdown()
+    {
+        using var cts = new CancellationTokenSource();
+        var calls = 0;
+
+        var exitCode = CrashLog.RunGuardedMainLoop(
+            token =>
+            {
+                calls++;
+                if (calls == 1) throw new TaskCanceledException("stray HTTP timeout");
+                if (calls == 2) throw new InvalidOperationException("transient dispatcher bug");
+                cts.Cancel();
+                token.ThrowIfCancellationRequested();
+            },
+            cts.Token,
+            source: "Octopus.Host.MainLoop",
+            directory: _dir);
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(3, calls);
+        var files = Directory.GetFiles(_dir, "crash-*.log");
+        Assert.Equal(2, files.Length);
+        var combined = string.Join("\n", files.Select(File.ReadAllText));
+        Assert.Contains("stray HTTP timeout", combined);
+        Assert.Contains("transient dispatcher bug", combined);
+        Assert.Contains("Octopus.Host.MainLoop (recovered)", combined);
+    }
+
+    [Fact]
+    public void RunGuardedMainLoop_TerminatesWithNonZeroExitOnFatalException()
+    {
+        using var cts = new CancellationTokenSource();
+        var calls = 0;
+
+        var exitCode = CrashLog.RunGuardedMainLoop(
+            _ =>
+            {
+                calls++;
+                throw new OutOfMemoryException("corrupted heap");
+            },
+            cts.Token,
+            source: "Octopus.Host.MainLoop",
+            directory: _dir);
+
+        Assert.Equal(1, exitCode);
+        Assert.Equal(1, calls);
+        var file = Assert.Single(Directory.GetFiles(_dir, "crash-*.log"));
+        var content = File.ReadAllText(file);
+        Assert.Contains("IsTerminating: True", content);
+        Assert.Contains("corrupted heap", content);
+    }
 }

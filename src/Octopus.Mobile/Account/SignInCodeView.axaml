@@ -25,6 +25,7 @@
                            FontSize="{arc:ArcDesignTokenResource Type2XL}" />
                 <TextBlock Classes="muted"
                            Text="{Binding ServerHost}"
+                           TextTrimming="CharacterEllipsis"
                            HorizontalAlignment="Center"
                            IsVisible="{Binding HasServerHost}" />
             </StackPanel>

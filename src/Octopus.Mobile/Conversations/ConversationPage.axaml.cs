@@ -45,7 +45,7 @@ public partial class ConversationPage : Page, IClosablePage
         InitializeComponent();
         // Detach hidden overlay sheets (preserving XAML NameScope for FindControl/tests) before DataContext
         // propagates so entering a conversation pays zero template/layout cost for closed sheets.
-        _overlayOrder = [VoiceOverlay, ComposerSettingsSheet, SelectTextSheet, ExpandedComposerSheet, OptionSheet];
+        _overlayOrder = [VoiceOverlay, ComposerSettingsSheet, SelectTextSheet, ExpandedComposerSheet, OptionSheet, ClearQueueConfirmDialog];
         OverlayStagingHost.Children.Clear();
         // Every Markdown image in the conversation (replies and tool images) shows as a thumbnail, decoded at that size;
         // tapping one opens StreamMark's viewer with the full picture.
@@ -106,6 +106,10 @@ public partial class ConversationPage : Page, IClosablePage
 
     /// <summary>The option labels last shown in the picker sheet, for tests.</summary>
     public IReadOnlyList<string> OptionSheetLabels => [.. OptionSheet.Actions.Select(action => action.Content?.ToString() ?? "")];
+
+    /// <summary>The option labels currently marked checked in the picker sheet, for tests.</summary>
+    public IReadOnlyList<string> OptionSheetCheckedLabels =>
+        [.. OptionSheet.Actions.Where(action => action.IsChecked).Select(action => action.Content?.ToString() ?? "")];
 
     public void OnClosed()
     {
@@ -178,6 +182,7 @@ public partial class ConversationPage : Page, IClosablePage
         if (_viewModel.Voice.IsRecording) LazyOverlay.EnsureMounted(ActiveOverlayHost, VoiceOverlay, _overlayOrder);
         if (_viewModel.IsComposerSettingsOpen) MountComposerSettingsSheet();
         if (_viewModel.IsExpandedComposerOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, ExpandedComposerSheet, _overlayOrder);
+        if (_viewModel.IsClearQueueConfirmOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, ClearQueueConfirmDialog, _overlayOrder);
     }
 
     private void MountComposerSettingsSheet()
@@ -199,6 +204,11 @@ public partial class ConversationPage : Page, IClosablePage
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(ConversationViewModel.IsClearQueueConfirmOpen) && _viewModel.IsClearQueueConfirmOpen)
+        {
+            LazyOverlay.EnsureMounted(ActiveOverlayHost, ClearQueueConfirmDialog, _overlayOrder);
+            return;
+        }
         if (e.PropertyName == nameof(ConversationViewModel.IsComposerSettingsOpen) && _viewModel.IsComposerSettingsOpen)
         {
             MountComposerSettingsSheet();
@@ -272,10 +282,10 @@ public partial class ConversationPage : Page, IClosablePage
         OptionSheet.Actions.Clear();
         foreach (var option in options)
         {
-            var label = option.Id == current ? "✓ " + option.Label : option.Label;
             OptionSheet.Actions.Add(new ActionSheetItem
             {
-                Content = label,
+                Content = option.Label,
+                IsChecked = option.Id == current,
                 Command = _viewModel.SelectOptionCommand,
                 CommandParameter = new ConversationOptionChoice(kind, option.Id),
             });

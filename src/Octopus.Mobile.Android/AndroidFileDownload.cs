@@ -5,6 +5,7 @@ using AndroidX.Core.Content;
 using Avalonia.Controls;
 using Octopus.Mobile.Diagnostics;
 using Octopus.Mobile.Files;
+using Octopus.Mobile.Localization;
 
 namespace Octopus.Mobile.Android;
 
@@ -69,7 +70,8 @@ internal static class AndroidFileDownload
         try
         {
             await using (var source = new FileStream(sourceFilePath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, useAsync: true))
-            await using (var destination = resolver.OpenOutputStream(itemUri) ?? throw new IOException("Cannot open destination stream."))
+            await using (var destination = resolver.OpenOutputStream(itemUri)
+                ?? throw new IOException(MobileLangResources.Get(MobileLangResourceKind.FileDownloadWriteFailed)))
             {
                 await source.CopyToAsync(destination, cancellationToken).ConfigureAwait(false);
                 await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
@@ -116,7 +118,7 @@ internal static class AndroidFileDownload
         send.AddFlags(ActivityFlags.GrantReadUriPermission);
 
         var chooser = Intent.CreateChooser(send, fileName)
-            ?? throw new IOException("No app available to save or share this file.");
+            ?? throw new IOException(MobileLangResources.Get(MobileLangResourceKind.FileShareUnavailable));
         chooser.AddFlags(ActivityFlags.GrantReadUriPermission);
 
         if (MainActivity.Current is { } weak && weak.TryGetTarget(out var activity) && !activity.IsFinishing && !activity.IsDestroyed)

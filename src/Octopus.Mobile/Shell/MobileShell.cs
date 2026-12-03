@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -17,6 +18,7 @@ using Octopus.Mobile.Terminals;
 using Octopus.Mobile.Updates;
 using Octopus.Mobile.Voice;
 using Octopus.Mobile.Workspace;
+using StreamMark.Avalonia.Rendering;
 using TKCode.Arc.Mobile;
 
 namespace Octopus.Mobile.Shell;
@@ -34,6 +36,8 @@ public sealed class MobileShell : ContentControl, INavigator
     // The pages above the first one, bottom to top: the stack control only tells that a page left, not which.
     private readonly List<Control> _pages = [];
     private MobileNavigationStack? _stack;
+    private bool _accountSubscribed;
+    private (bool IsSignedIn, bool IsLocalOnly, string SignedInServer) _lastAccountState;
 
     protected override Type StyleKeyOverride => typeof(ContentControl);
 
@@ -48,15 +52,33 @@ public sealed class MobileShell : ContentControl, INavigator
         // edges: on Android 15+ (edge to edge) about a status bar's height of empty space above every header.
         TopLevel.SetAutoSafeAreaPadding(this, false);
         ApplyDensityClass();
-        account.Changed += OnAccountChanged;
+        SubscribeAccount();
         Show();
     }
 
     private TopLevel? _topLevel;
 
+    private (bool IsSignedIn, bool IsLocalOnly, string SignedInServer) CurrentAccountState() =>
+        (_account.IsSignedIn, _account.IsLocalOnly, _account.IsSignedIn ? _account.Server ?? "" : "");
+
+    private void SubscribeAccount()
+    {
+        if (_accountSubscribed) return;
+        _account.Changed += OnAccountChanged;
+        _accountSubscribed = true;
+    }
+
+    private void UnsubscribeAccount()
+    {
+        if (!_accountSubscribed) return;
+        _account.Changed -= OnAccountChanged;
+        _accountSubscribed = false;
+    }
+
     protected override void OnAttachedToVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        SubscribeAccount();
         _topLevel = TopLevel.GetTopLevel(this);
         if (_topLevel is not null)
         {
@@ -66,12 +88,14 @@ public sealed class MobileShell : ContentControl, INavigator
         MobilePreferences.Current.Changed += OnPreferencesChanged;
         ApplyDensityClass();
         MobileHost.DeepLinkReceived += OnDeepLinkReceived;
+        if (_lastAccountState != CurrentAccountState()) Show();
         if (MobileHost.TakePendingDeepLink() is { } pending) HandleDeepLink(pending);
     }
 
     protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        UnsubscribeAccount();
         MobilePreferences.Current.Changed -= OnPreferencesChanged;
         MobileHost.DeepLinkReceived -= OnDeepLinkReceived;
         if (_topLevel is not null)
@@ -99,6 +123,7 @@ public sealed class MobileShell : ContentControl, INavigator
     internal void HandleDeepLink(Uri uri)
     {
         if (!string.Equals(uri.Scheme, "octopus", StringComparison.OrdinalIgnoreCase)) return;
+        if (!_account.IsSignedIn) return;
         if (string.Equals(uri.Host, "pair", StringComparison.OrdinalIgnoreCase))
         {
             if (Top is AddHostPage) Back();
@@ -144,16 +169,68 @@ public sealed class MobileShell : ContentControl, INavigator
         return false;
     }
 
+    /// <summary>True when a fullscreen viewer, voice recording overlay, modal, sheet, dialog, popup, or popover is currently open.</summary>
+    internal bool HasOpenOverlay()
+    {
+        if (Top is not { } top) return false;
+        if (OverlayLayer.GetOverlayLayer(top) is { } overlayLayer
+            && overlayLayer.Children.Any(c => c.IsVisible && c is ImageViewer))
+        {
+            return true;
+        }
+        if (top is ConversationPage { DataContext: ConversationViewModel { Voice.IsRecording: true } })
+        {
+            return true;
+        }
+        foreach (var visual in top.GetVisualDescendants())
+        {
+            switch (visual)
+            {
+                case Popup { IsOpen: true }:
+                case ModalPage { IsOpen: true }:
+                case TKCode.Arc.Mobile.Dialog { IsOpen: true }:
+                case Sheet { IsOpen: true }:
+                case SessionWorkspaceOverlay { IsPopoverOpen: true }:
+                    return true;
+            }
+        }
+        return false;
+    }
+
     private bool TryDismissTopOverlay()
     {
         if (Top is not { } top) return false;
-        // Walk in reverse visual order so nested overlays (e.g. an ActionSheet opened on top of a Sheet) close topmost-first.
+
+        // 1. Full-screen Markdown image viewer hosted in Avalonia's TopLevel OverlayLayer.
+        if (OverlayLayer.GetOverlayLayer(top) is { } overlayLayer)
+        {
+            for (var i = overlayLayer.Children.Count - 1; i >= 0; i--)
+            {
+                if (overlayLayer.Children[i] is ImageViewer { IsVisible: true } viewer)
+                {
+                    viewer.Close();
+                    return true;
+                }
+            }
+        }
+
+        // 2. Active hold-to-talk voice recording overlay on ConversationPage.
+        if (top is ConversationPage { DataContext: ConversationViewModel { Voice.IsRecording: true } conv })
+        {
+            conv.Voice.Abort();
+            return true;
+        }
+
+        // 3. Walk in reverse visual order so nested overlays (e.g. an ActionSheet opened on top of a Sheet) close topmost-first.
         foreach (var visual in top.GetVisualDescendants().Reverse())
         {
             switch (visual)
             {
-                case Avalonia.Controls.Primitives.Popup { IsOpen: true, IsLightDismissEnabled: true } popup:
-                    popup.IsOpen = false;
+                case Popup { IsOpen: true } popup:
+                    if (popup.IsLightDismissEnabled) popup.IsOpen = false;
+                    return true;
+                case ModalPage { IsOpen: true } modal:
+                    if (modal.IsDismissible) modal.IsOpen = false;
                     return true;
                 case TKCode.Arc.Mobile.Dialog { IsOpen: true } dialog:
                     if (dialog.IsDismissible) dialog.IsOpen = false;
@@ -193,18 +270,44 @@ public sealed class MobileShell : ContentControl, INavigator
     /// <summary>The page on top of the stack.</summary>
     public Control? Top => _stack?.Top;
 
-    /// <summary>True while the first page is the host list rather than the welcome page.</summary>
-    private bool ShowsHosts => _account.IsSignedIn || _account.IsLocalOnly;
+    /// <summary>True while the first page is the host list rather than the login page (mobile requires sign-in).</summary>
+    private bool ShowsHosts => _account.IsSignedIn;
 
-    public void ShowHost(RemoteHost host) => Push(new HostPage(new HostViewModel(host, _workspace, this)));
+    public void ShowHost(RemoteHost host)
+    {
+        if (Top is HostPage { DataContext: HostViewModel existing } && ReferenceEquals(existing.Host, host)) return;
+        Push(new HostPage(new HostViewModel(host, _workspace, this)));
+    }
 
-    public void ShowBot(RemoteBot bot, BotDetailTab initialTab = BotDetailTab.Sessions) =>
+    public void ShowBot(RemoteBot bot, BotDetailTab initialTab = BotDetailTab.Sessions)
+    {
+        if (Top is BotDetailPage { DataContext: BotDetailViewModel existing }
+            && ReferenceEquals(existing.Bot, bot)
+            && existing.SelectedTab == (int)initialTab)
+        {
+            return;
+        }
         Push(new BotDetailPage(new BotDetailViewModel(bot, _workspace, this, initialTab)));
+    }
 
-    public void ShowBotGroup(RemoteBotGroup group, string? threadId = null) =>
+    public void ShowBotGroup(RemoteBotGroup group, string? threadId = null)
+    {
+        if (Top is BotGroupDetailPage { DataContext: BotGroupDetailViewModel existing }
+            && ReferenceEquals(existing.Group, group)
+            && string.Equals(existing.CurrentThreadId ?? "", threadId ?? "", StringComparison.Ordinal))
+        {
+            return;
+        }
         Push(new BotGroupDetailPage(new BotGroupDetailViewModel(group, _workspace, this, threadId)));
+    }
 
-    public void ShowSession(RemoteSession session) => Push(CreateSessionPage(session));
+    public void ShowSession(RemoteSession session)
+    {
+        if (Top is ConversationPage { DataContext: ConversationViewModel cvm } && ReferenceEquals(cvm.Session, session)) return;
+        if (Top is TerminalPage { DataContext: TerminalViewModel tvm } && ReferenceEquals(tvm.Session, session)) return;
+        if (Top is SessionDetailPage { DataContext: SessionDetailViewModel svm } && ReferenceEquals(svm.Session, session)) return;
+        Push(CreateSessionPage(session));
+    }
 
     public void ReplaceSession(RemoteSession session)
     {
@@ -215,21 +318,31 @@ public sealed class MobileShell : ContentControl, INavigator
             Push(next);
             return;
         }
+        Control? replaced;
         try
         {
-            var replaced = _stack.ReplaceTop(next);
-            if (replaced is not null)
-            {
-                _pages.Remove(replaced);
-                (replaced as IClosablePage)?.OnClosed();
-            }
+            replaced = _stack.ReplaceTop(next);
+            if (replaced is not null) _pages.Remove(replaced);
             _pages.Add(next);
             MobileDiagnostics.NotePage(next.GetType().Name);
         }
         catch (Exception ex)
         {
-            _pages.Remove(next);
+            if (!ReferenceEquals(_stack.Top, next))
+            {
+                _pages.Remove(next);
+                try { (next as IClosablePage)?.OnClosed(); } catch { }
+            }
             MobileDiagnostics.RecordCrash($"MobileShell.ReplaceSession({next.GetType().Name})", ex, isTerminating: false, isRecovered: true);
+            return;
+        }
+        if (replaced is not null)
+        {
+            try { (replaced as IClosablePage)?.OnClosed(); }
+            catch (Exception ex)
+            {
+                MobileDiagnostics.RecordCrash($"MobileShell.ReplaceSession.Close({replaced.GetType().Name})", ex, isTerminating: false, isRecovered: true);
+            }
         }
     }
 
@@ -288,23 +401,58 @@ public sealed class MobileShell : ContentControl, INavigator
     public void ShowCustomServer(string? initialLink) =>
         Push(new CustomServerPage(new CustomServerViewModel(_account, this, _openBrowser, initialLink)));
 
-    public void ShowVoiceSettings() => Push(new VoiceSettingsPage(new VoiceSettingsViewModel(MobileHost.Voice, this)));
+    public void ShowVoiceSettings()
+    {
+        if (Top is VoiceSettingsPage) return;
+        Push(new VoiceSettingsPage(new VoiceSettingsViewModel(MobileHost.Voice, this)));
+    }
 
-    public void ShowSettings() => Push(new SettingsPage(new SettingsViewModel(_workspace, _account, this, _openBrowser, _updater)));
+    public void ShowSettings()
+    {
+        if (Top is SettingsPage) return;
+        Push(new SettingsPage(new SettingsViewModel(_workspace, _account, this, _openBrowser, _updater)));
+    }
 
-    public void ShowDiagnostics() => Push(new DiagnosticsPage(_workspace, _account, this, _openBrowser));
+    public void ShowWallet()
+    {
+        if (Top is WalletPage) return;
+        Push(new WalletPage(new WalletViewModel(_workspace, _account, this, _openBrowser)));
+    }
 
-    public void ShowProjectHub(RemoteProject project, int initialTab = 0) =>
+    public void ShowDiagnostics()
+    {
+        if (Top is DiagnosticsPage) return;
+        Push(new DiagnosticsPage(_workspace, _account, this, _openBrowser));
+    }
+
+    public void ShowProjectHub(RemoteProject project, int initialTab = 0)
+    {
+        if (Top is ProjectHubPage { DataContext: ProjectHubViewModel existing }
+            && ReferenceEquals(existing.Project, project)
+            && existing.SelectedTab == initialTab)
+        {
+            return;
+        }
         Push(new ProjectHubPage(new ProjectHubViewModel(project, _workspace, this, initialTab)));
+    }
 
-    public void ShowUsage(RemoteHost? host = null) =>
+    public void ShowUsage(RemoteHost? host = null)
+    {
+        if (Top is UsagePage) return;
         Push(new UsagePage(new UsageViewModel(_workspace, this, host)));
+    }
 
-    public void ShowTunnels(RemoteHost? host = null) =>
+    public void ShowTunnels(RemoteHost? host = null)
+    {
+        if (Top is TunnelsPage) return;
         Push(new TunnelsPage(new TunnelsViewModel(_workspace, this, host)));
+    }
 
-    public void ShowDesktopSettings(RemoteHost? host = null) =>
+    public void ShowDesktopSettings(RemoteHost? host = null)
+    {
+        if (Top is DesktopSettingsPage) return;
         Push(new DesktopSettingsPage(new DesktopSettingsViewModel(_workspace, this, host)));
+    }
 
     public void ShowFirst() => _stack?.PopToRoot();
 
@@ -330,11 +478,16 @@ public sealed class MobileShell : ContentControl, INavigator
     // survives into the other.
     private void Show()
     {
+        _lastAccountState = CurrentAccountState();
         CloseAll();
         Control first = ShowsHosts
             ? new HostsPage(new HostsViewModel(_workspace, _account, this, _openBrowser, _updater))
             : new WelcomePage(new WelcomeViewModel(_account, _workspace, this, _openBrowser));
-        _stack = new MobileNavigationStack { Root = first };
+        _stack = new MobileNavigationStack
+        {
+            Root = first,
+            CanBeginSwipeBack = () => !HasOpenOverlay(),
+        };
         _stack.Navigated += OnNavigated;
         _stack.PageRevealed += OnPageRevealed;
         Content = _stack;
@@ -346,9 +499,13 @@ public sealed class MobileShell : ContentControl, INavigator
         foreach (var page in _pages) (page as IClosablePage)?.OnClosed();
         _pages.Clear();
         (_stack?.Root as IClosablePage)?.OnClosed();
-        _stack?.Navigated -= OnNavigated;
-        _stack?.PageRevealed -= OnPageRevealed;
-        _stack = null;
+        if (_stack is not null)
+        {
+            _stack.CanBeginSwipeBack = null;
+            _stack.Navigated -= OnNavigated;
+            _stack.PageRevealed -= OnPageRevealed;
+            _stack = null;
+        }
     }
 
     private static void OnPageRevealed(Control page)
@@ -380,7 +537,12 @@ public sealed class MobileShell : ContentControl, INavigator
 
     private void OnAccountChanged(object? sender, EventArgs e)
     {
-        if (Dispatcher.UIThread.CheckAccess()) Show();
-        else Dispatcher.UIThread.Post(Show);
+        void Apply()
+        {
+            if (!_accountSubscribed || _lastAccountState == CurrentAccountState()) return;
+            Show();
+        }
+        if (Dispatcher.UIThread.CheckAccess()) Apply();
+        else Dispatcher.UIThread.Post(Apply);
     }
 }

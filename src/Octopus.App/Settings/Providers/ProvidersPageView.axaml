@@ -125,6 +125,10 @@
                                         arc:Tooltip.Tip="{l:AppLangResource ExplorerRefresh}">
                                 <lucide:LucideIcon Kind="RefreshCw" Size="13" />
                             </arc:Button>
+                            <arc:Button Variant="Primary" Size="Small"
+                                        IsVisible="{Binding CanOpenWallet}"
+                                        Command="{Binding OpenWalletCommand}"
+                                        Content="{Binding CoWorkTopUpLabel}" />
                             <arc:Button Variant="Ghost" Size="Small"
                                         IsVisible="{Binding IsCoWorkBound}"
                                         IsEnabled="{Binding !IsCoWorkBusy}"

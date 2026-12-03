@@ -4,6 +4,7 @@
            xmlns:shell="using:Octopus.Mobile.Shell"
            xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
            xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
+           xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
            xmlns:voice="using:Octopus.Mobile.Voice"
            xmlns:l="using:Octopus.Mobile.Localization"
            xmlns:bots="using:Octopus.Mobile.Bots"
@@ -18,13 +19,6 @@
         <shell:MobileHostsExtrasStyles />
     </arcm:Page.Styles>
     <arcm:Page.Resources>
-        <StreamGeometry x:Key="GroupUsersGlyph">M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75</StreamGeometry>
-        <StreamGeometry x:Key="SettingsGlyph">M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z</StreamGeometry>
-        <StreamGeometry x:Key="SearchGlyph">M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.35-4.35</StreamGeometry>
-        <StreamGeometry x:Key="UsageChartGlyph">M18 20V10 M12 20V4 M6 20v-6</StreamGeometry>
-        <StreamGeometry x:Key="TunnelLinkGlyph">M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71 M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71</StreamGeometry>
-        <StreamGeometry x:Key="SlidersGlyph">M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M1 14h6 M9 8h6 M17 16h6</StreamGeometry>
-        <StreamGeometry x:Key="CloudGlyph">M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z</StreamGeometry>
         <!-- One computer row (desktop or Octopus Cloud): how it is reached, and a pill with status or wake/pair action. -->
         <DataTemplate x:Key="HostRow" x:DataType="vm:HostRowViewModel">
             <arcm:ListItem Icon="{Binding RowIcon}"
@@ -140,13 +134,13 @@
                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <!-- Global Quick Search across hosts, groups, projects, sessions & bots -->
                     <arcm:IconButton Name="NavSearchButton"
-                                     Icon="{StaticResource SearchGlyph}"
+                                     Icon="{x:Static arc:ArcIcons.Search}"
                                      Command="{Binding OpenQuickSearchCommand}"
                                      AutomationProperties.Name="{l:MobileLangResource GlobalSearchTitle}"
                                      IsVisible="{Binding ShowSearchAction}" />
                     <!-- Quick new group + import link + create Bot on Bots tab -->
                     <arcm:IconButton Name="NavNewGroupButton"
-                                     Icon="{StaticResource GroupUsersGlyph}"
+                                     Icon="{x:Static arc:ArcIcons.Users}"
                                      Command="{Binding Bots.OpenNewGroupCommand}"
                                      AutomationProperties.Name="{l:MobileLangResource BotGroupsNewButton}"
                                      IsVisible="{Binding IsBotsTab}" />
@@ -166,14 +160,6 @@
                                      Command="{Binding AddHostCommand}"
                                      AutomationProperties.Name="{l:MobileLangResource AddHost}"
                                      IsVisible="{Binding IsHostsTab}" />
-                    <!-- Without an account: a reminder on Activity & Computers that leads to the Me tab -->
-                    <Panel IsVisible="{Binding !IsAccountTab}">
-                        <arcm:Button Name="SignedOutButton"
-                                     Variant="Plain"
-                                     Content="{l:MobileLangResource NotSignedIn}"
-                                     Command="{Binding SelectAccountTabCommand}"
-                                     IsVisible="{Binding IsSignedOut}" />
-                    </Panel>
                     <!-- Connection badge on Me tab -->
                     <Border Classes="pill"
                             Classes.success="{Binding IsSignedIn}"
@@ -339,30 +325,6 @@
         <Panel Name="TabsStagingHost" IsVisible="False">
         <!-- ==================== Tab 0: Activity (动态收件箱) ==================== -->
         <StackPanel Name="ActivityTabContent" Spacing="18">
-            <!-- Cloud relay upgrade banner when in local-only mode -->
-            <Border Name="LocalUpgradeBanner"
-                    Classes="alertCard"
-                    Margin="16,4,16,0"
-                    IsVisible="{Binding IsSignedOut}">
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                    <StackPanel Spacing="2" VerticalAlignment="Center">
-                        <TextBlock Text="{l:MobileLangResource UpgradeBannerTitle}"
-                                   FontSize="{arc:ArcDesignTokenResource TypeSM}"
-                                   FontWeight="SemiBold"
-                                   Foreground="{arc:ArcDesignTokenResource Accent}" />
-                        <TextBlock Classes="secondary"
-                                   Text="{Binding UpgradeBannerHint}"
-                                   TextWrapping="Wrap" />
-                    </StackPanel>
-                    <arcm:Button Name="UpgradeSignInButton"
-                                 Grid.Column="1"
-                                 Variant="Filled"
-                                 VerticalAlignment="Center"
-                                 Content="{l:MobileLangResource SignInStart}"
-                                 Command="{Binding SignInCommand}" />
-                </Grid>
-            </Border>
-
             <!-- Active Desktop Workspace Hero Card: Device Switcher Pill + 1-tap project/group jump chips -->
             <Border Name="ActiveWorkspaceCard"
                     Classes="workspaceQuickCard"
@@ -378,7 +340,7 @@
                                 <Border Grid.Column="0" Width="30" Height="30" CornerRadius="9"
                                         Background="{arc:ArcDesignTokenResource Accent}">
                                     <TextBlock Text="{Binding ActiveWorkspaceHostInitial}"
-                                               Foreground="White"
+                                               Foreground="{arc:ArcDesignTokenResource AccentForeground}"
                                                FontSize="13"
                                                FontWeight="Bold"
                                                HorizontalAlignment="Center"
@@ -558,7 +520,7 @@
                         IsVisible="{Binding ShowCloudProvisionCard}">
                     <StackPanel Spacing="10">
                         <StackPanel Orientation="Horizontal" Spacing="8">
-                            <arc:ArcGlyph Data="{StaticResource CloudGlyph}" Size="18"
+                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Cloud}" Size="18"
                                           Foreground="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" />
                             <TextBlock Text="{l:MobileLangResource CloudFreeTitle}"
                                        FontSize="{arc:ArcDesignTokenResource TypeLG}"
@@ -853,12 +815,12 @@
                                                                 <TextBlock Text="{Binding AgentInitial}" />
                                                             </Border>
                                                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                                                    <TextBlock Classes="sessionTitle" Text="{Binding Title}" VerticalAlignment="Center" />
-                                                                    <Border Classes="guiTag" IsVisible="{Binding IsHome}">
+                                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" HorizontalAlignment="Left">
+                                                                    <TextBlock Grid.Column="0" Classes="sessionTitle" Text="{Binding Title}" VerticalAlignment="Center" />
+                                                                    <Border Grid.Column="1" Classes="guiTag" IsVisible="{Binding IsHome}">
                                                                         <TextBlock Text="{l:MobileLangResource BotsHomeChatTag}" />
                                                                     </Border>
-                                                                </StackPanel>
+                                                                </Grid>
                                                                 <TextBlock Classes="secondary" Text="{Binding Subtitle}" />
                                                             </StackPanel>
                                                         </Grid>
@@ -871,17 +833,21 @@
                                     <!-- Footer quick actions: All Sessions / Connectors / Settings / + New chat -->
                                     <Border Classes="projectCardFooter">
                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
-                                                <Button Classes="projectFooterBtn" Command="{Binding OpenSessionsCommand}">
-                                                    <TextBlock Text="{Binding AllSessionsButtonText}" />
-                                                </Button>
-                                                <Button Classes="projectFooterBtn" Command="{Binding OpenConnectorsCommand}">
-                                                    <TextBlock Text="{Binding ConnectorsButtonText}" />
-                                                </Button>
-                                                <Button Classes="projectFooterBtn" Command="{Binding OpenSettingsCommand}">
-                                                    <TextBlock Text="{l:MobileLangResource BotsSettingsShort}" />
-                                                </Button>
-                                            </StackPanel>
+                                            <ScrollViewer Grid.Column="0"
+                                                          HorizontalScrollBarVisibility="Hidden"
+                                                          VerticalScrollBarVisibility="Disabled">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <Button Classes="projectFooterBtn" Command="{Binding OpenSessionsCommand}">
+                                                        <TextBlock Text="{Binding AllSessionsButtonText}" />
+                                                    </Button>
+                                                    <Button Classes="projectFooterBtn" Command="{Binding OpenConnectorsCommand}">
+                                                        <TextBlock Text="{Binding ConnectorsButtonText}" />
+                                                    </Button>
+                                                    <Button Classes="projectFooterBtn" Command="{Binding OpenSettingsCommand}">
+                                                        <TextBlock Text="{l:MobileLangResource BotsSettingsShort}" />
+                                                    </Button>
+                                                </StackPanel>
+                                            </ScrollViewer>
                                             <Button Grid.Column="1" Classes="projectFooterBtn primary" Command="{Binding NewChatCommand}">
                                                 <StackPanel Orientation="Horizontal" Spacing="4">
                                                     <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Plus}" Size="12" VerticalAlignment="Center" />
@@ -944,7 +910,7 @@
                     IsVisible="{Binding ShowCloudProvisionCard}">
                 <StackPanel Spacing="10">
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <arc:ArcGlyph Data="{StaticResource CloudGlyph}" Size="18"
+                        <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Cloud}" Size="18"
                                       Foreground="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" />
                         <TextBlock Text="{l:MobileLangResource CloudFreeTitle}"
                                    FontSize="{arc:ArcDesignTokenResource TypeLG}"
@@ -1048,27 +1014,58 @@
                 </Grid>
             </Border>
 
-            <!-- Signed-out / local-only sign-in invitation card -->
-            <Border Name="MeSignInCard"
+            <!-- Dedicated CoWork Wallet card inside Me tab (signed-in devices) -->
+            <Border Name="MeWalletCard"
                     Classes="surfaceCard"
-                    Margin="16,4,16,0"
-                    IsVisible="{Binding IsSignedOut}">
-                <StackPanel Spacing="12">
-                    <StackPanel Spacing="4">
-                        <TextBlock Text="{l:MobileLangResource MeSignInCardTitle}"
-                                   FontSize="{arc:ArcDesignTokenResource TypeLG}"
-                                   FontWeight="SemiBold" />
-                        <TextBlock Classes="secondary"
-                                   Text="{l:MobileLangResource MeSignInCardHint}"
-                                   TextWrapping="Wrap" />
-                    </StackPanel>
-                    <arcm:Button Name="MeSignInButton"
+                    Margin="16,0"
+                    IsVisible="{Binding ShowMeWalletCard}">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                    <Border Width="40"
+                            Height="40"
+                            CornerRadius="12"
+                            Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                            VerticalAlignment="Center">
+                        <lucide:LucideIcon Kind="Wallet"
+                                           Size="18"
+                                           Foreground="{arc:ArcDesignTokenResource Accent}"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center" />
+                    </Border>
+                    <Button Grid.Column="1"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Padding="0"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Left"
+                            VerticalAlignment="Center"
+                            Command="{Binding OpenWalletCommand}">
+                        <StackPanel Spacing="2">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBlock Text="{l:MobileLangResource WalletTitle}"
+                                           FontSize="{arc:ArcDesignTokenResource TypeBase}"
+                                           FontWeight="SemiBold"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Name="MeWalletBalanceText"
+                                           Text="{Binding WalletBalanceDisplay}"
+                                           FontSize="{arc:ArcDesignTokenResource TypeLG}"
+                                           FontWeight="Bold"
+                                           Foreground="{arc:ArcDesignTokenResource Accent}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock Classes="secondary"
+                                       FontSize="12"
+                                       Text="{Binding WalletMeSubtitle}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </Button>
+                    <arcm:Button Name="MeWalletTopUpButton"
+                                 Grid.Column="2"
                                  Variant="Filled"
-                                 HorizontalAlignment="Stretch"
-                                 HorizontalContentAlignment="Center"
-                                 Content="{Binding SignInButtonText}"
-                                 Command="{Binding SignInCommand}" />
-                </StackPanel>
+                                 Padding="14,8"
+                                 VerticalAlignment="Center"
+                                 Content="{Binding WalletMeActionText}"
+                                 Command="{Binding OpenWalletCommand}" />
+                </Grid>
             </Border>
 
             <!-- Octopus Cloud status & lifecycle card inside Me tab -->
@@ -1078,7 +1075,7 @@
                     IsVisible="{Binding ShowMeCloudCard}">
                 <StackPanel Spacing="10">
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-                        <arc:ArcGlyph Data="{StaticResource CloudGlyph}" Size="18"
+                        <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Cloud}" Size="18"
                                       Foreground="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" />
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                             <TextBlock Text="{Binding CloudMachineName}"
@@ -1142,8 +1139,9 @@
                                          IsVisible="{Binding CanStartCloud}" />
                             <arcm:Button Name="MeStopCloudButton"
                                          Variant="Tinted"
+                                         Foreground="{arc:ArcDesignTokenResource Danger}"
                                          Content="{l:MobileLangResource CloudStopButton}"
-                                         Command="{Binding StopCloudCommand}"
+                                         Command="{Binding RequestStopCloudCommand}"
                                          IsVisible="{Binding CanStopCloud}" />
                         </Panel>
                     </Grid>
@@ -1160,12 +1158,12 @@
                 <Button Name="MeUsageTile" Grid.Row="0" Grid.Column="0" Classes="meModuleTile" Command="{Binding OpenUsageCommand}">
                     <StackPanel Spacing="7">
                         <Border Classes="meTileIcon">
-                            <arc:ArcGlyph Data="{StaticResource UsageChartGlyph}" Size="16"
+                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ChartBar}" Size="16"
                                           Foreground="{arc:ArcDesignTokenResource Accent}"
                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <StackPanel Spacing="1">
-                            <TextBlock Text="{l:MobileLangResource MeModuleUsage}" FontWeight="SemiBold" FontSize="{arc:ArcDesignTokenResource TypeSM}" />
+                            <TextBlock Text="{l:MobileLangResource MeModuleUsage}" FontWeight="SemiBold" FontSize="{arc:ArcDesignTokenResource TypeSM}" TextTrimming="CharacterEllipsis" />
                             <TextBlock Classes="secondary" FontSize="11" Text="{l:MobileLangResource MeModuleUsageHint}" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                     </StackPanel>
@@ -1173,12 +1171,12 @@
                 <Button Name="MeTunnelsTile" Grid.Row="0" Grid.Column="1" Classes="meModuleTile" Command="{Binding OpenTunnelsCommand}">
                     <StackPanel Spacing="7">
                         <Border Classes="meTileIcon">
-                            <arc:ArcGlyph Data="{StaticResource TunnelLinkGlyph}" Size="16"
+                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Link}" Size="16"
                                           Foreground="{arc:ArcDesignTokenResource Accent}"
                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <StackPanel Spacing="1">
-                            <TextBlock Text="{l:MobileLangResource MeModuleTunnels}" FontWeight="SemiBold" FontSize="{arc:ArcDesignTokenResource TypeSM}" />
+                            <TextBlock Text="{l:MobileLangResource MeModuleTunnels}" FontWeight="SemiBold" FontSize="{arc:ArcDesignTokenResource TypeSM}" TextTrimming="CharacterEllipsis" />
                             <TextBlock Classes="secondary" FontSize="11" Text="{l:MobileLangResource MeModuleTunnelsHint}" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                     </StackPanel>
@@ -1186,12 +1184,12 @@
                 <Button Name="MeDesktopSettingsTile" Grid.Row="1" Grid.Column="0" Classes="meModuleTile" Command="{Binding OpenDesktopSettingsCommand}">
                     <StackPanel Spacing="7">
                         <Border Classes="meTileIcon">
-                            <arc:ArcGlyph Data="{StaticResource SlidersGlyph}" Size="16"
+                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.SlidersHorizontal}" Size="16"
                                           Foreground="{arc:ArcDesignTokenResource Accent}"
                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <StackPanel Spacing="1">
-                            <TextBlock Text="{l:MobileLangResource MeModuleDesktopSettings}" FontWeight="SemiBold" FontSize="{arc:ArcDesignTokenResource TypeSM}" />
+                            <TextBlock Text="{l:MobileLangResource MeModuleDesktopSettings}" FontWeight="SemiBold" FontSize="{arc:ArcDesignTokenResource TypeSM}" TextTrimming="CharacterEllipsis" />
                             <TextBlock Classes="secondary" FontSize="11" Text="{l:MobileLangResource MeModuleDesktopSettingsHint}" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                     </StackPanel>
@@ -1199,12 +1197,12 @@
                 <Button Name="MeQuickSearchTile" Grid.Row="1" Grid.Column="1" Classes="meModuleTile" Command="{Binding OpenQuickSearchCommand}">
                     <StackPanel Spacing="7">
                         <Border Classes="meTileIcon">
-                            <arc:ArcGlyph Data="{StaticResource SearchGlyph}" Size="16"
+                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Search}" Size="16"
                                           Foreground="{arc:ArcDesignTokenResource Accent}"
                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <StackPanel Spacing="1">
-                            <TextBlock Text="{l:MobileLangResource MeModuleQuickSearch}" FontWeight="SemiBold" FontSize="{arc:ArcDesignTokenResource TypeSM}" />
+                            <TextBlock Text="{l:MobileLangResource MeModuleQuickSearch}" FontWeight="SemiBold" FontSize="{arc:ArcDesignTokenResource TypeSM}" TextTrimming="CharacterEllipsis" />
                             <TextBlock Classes="secondary" FontSize="11" Text="{l:MobileLangResource MeModuleQuickSearchHint}" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                     </StackPanel>
@@ -1232,7 +1230,7 @@
             <StackPanel Spacing="10">
                 <arcm:ListGroup Name="MeSettingsGroup" Header="{l:MobileLangResource MeSectionAbout}">
                     <arcm:ListItem Name="MeSettingsRow"
-                                   Icon="{StaticResource SettingsGlyph}"
+                                   Icon="{x:Static arc:ArcIcons.Settings}"
                                    Content="{l:MobileLangResource SettingsTitle}"
                                    Subtitle="{l:MobileLangResource SettingsEntrySubtitle}"
                                    ShowChevron="True"
@@ -1253,7 +1251,6 @@
                                    Icon="{x:Static arc:ArcIcons.RefreshCw}"
                                    Content="{l:MobileLangResource UpdateRowTitle}"
                                    Subtitle="{Binding Updater.StatusText}"
-                                   ShowChevron="{Binding !Updater.IsBusy}"
                                    Command="{Binding Updater.ActCommand}"
                                    IsVisible="{Binding Updater.IsSupported}">
                         <arcm:ListItem.Trailing>
@@ -1299,25 +1296,27 @@
                 </Border>
             </StackPanel>
 
-            <!-- Sign out / Leave local-only mode -->
-            <Panel Margin="16,0">
+            <!-- Sign out & permanent account deletion -->
+            <StackPanel Margin="16,0" Spacing="10" IsVisible="{Binding IsSignedIn}">
+                <arc:Alert Name="MeDeleteAccountErrorAlert"
+                           Tone="Danger"
+                           Content="{Binding DeleteAccountErrorText}"
+                           IsVisible="{Binding HasDeleteAccountError}" />
                 <arcm:Button Name="MeSignOutButton"
                              Variant="Tinted"
                              HorizontalAlignment="Stretch"
                              HorizontalContentAlignment="Center"
                              Foreground="{arc:ArcDesignTokenResource Danger}"
                              Content="{l:MobileLangResource SignOut}"
-                             Command="{Binding SignOutCommand}"
-                             IsVisible="{Binding IsSignedIn}" />
-                <arcm:Button Name="MeLeaveLocalButton"
-                             Variant="Tinted"
+                             Command="{Binding OpenAccountCommand}" />
+                <arcm:Button Name="MeDeleteAccountButton"
+                             Variant="Plain"
                              HorizontalAlignment="Stretch"
                              HorizontalContentAlignment="Center"
                              Foreground="{arc:ArcDesignTokenResource Danger}"
-                             Content="{l:MobileLangResource LeaveLocal}"
-                             Command="{Binding LeaveLocalCommand}"
-                             IsVisible="{Binding IsSignedOut}" />
-            </Panel>
+                             Content="{l:MobileLangResource DeleteAccount}"
+                             Command="{Binding RequestDeleteAccountCommand}" />
+            </StackPanel>
         </StackPanel>
         </Panel>
             </StackPanel>
@@ -1397,17 +1396,38 @@
                 <arcm:ActionSheetItem Content="{l:MobileLangResource SignOut}"
                                       IsDestructive="True"
                                       Command="{Binding SignOutCommand}" />
-            </arcm:ActionSheet>
-            <arcm:ActionSheet Name="LocalSheet"
-                              IsOpen="{Binding IsLocalOpen, Mode=TwoWay}"
-                              Title="{Binding AccountName}"
-                              CancelText="{l:MobileLangResource Cancel}">
-                <arcm:ActionSheetItem Content="{l:MobileLangResource SignInStart}"
-                                      Command="{Binding SignInCommand}" />
-                <arcm:ActionSheetItem Content="{l:MobileLangResource LeaveLocal}"
+                <arcm:ActionSheetItem Content="{l:MobileLangResource DeleteAccount}"
                                       IsDestructive="True"
-                                      Command="{Binding LeaveLocalCommand}" />
+                                      Command="{Binding RequestDeleteAccountCommand}" />
             </arcm:ActionSheet>
+
+            <!-- Permanent account deletion confirmation dialog (App Store Guideline 5.1.1(v)) -->
+            <arcm:Dialog Name="DeleteAccountConfirmDialog"
+                         IsOpen="{Binding IsDeleteAccountConfirmOpen, Mode=TwoWay}"
+                         IsDismissible="True"
+                         Title="{l:MobileLangResource DeleteAccountConfirmTitle}"
+                         Message="{l:MobileLangResource DeleteAccountConfirmBody}">
+                <arcm:Button Content="{l:MobileLangResource Cancel}" Variant="Plain" />
+                <arcm:Button Name="ConfirmDeleteAccountButton"
+                             Content="{Binding DeleteAccountConfirmActionText}"
+                             Variant="Filled"
+                             arcm:Dialog.IsDestructive="True"
+                             Command="{Binding ConfirmDeleteAccountCommand}" />
+            </arcm:Dialog>
+
+            <!-- Cloud computer stop confirmation dialog -->
+            <arcm:Dialog Name="StopCloudConfirmDialog"
+                         IsOpen="{Binding IsStopCloudConfirmOpen, Mode=TwoWay}"
+                         IsDismissible="True"
+                         Title="{l:MobileLangResource CloudStopConfirmTitle}"
+                         Message="{l:MobileLangResource CloudStopConfirmBody}">
+                <arcm:Button Content="{l:MobileLangResource Cancel}" Variant="Plain" />
+                <arcm:Button Name="ConfirmStopCloudButton"
+                             Content="{l:MobileLangResource CloudStopButton}"
+                             Variant="Filled"
+                             arcm:Dialog.IsDestructive="True"
+                             Command="{Binding StopCloudCommand}" />
+            </arcm:Dialog>
 
             <!-- Active Desktop Workspace Device Switcher Sheet -->
             <arcm:Sheet Name="DeviceSwitcherSheet"
@@ -1456,7 +1476,8 @@
                         <arcm:IconButton Grid.Column="1"
                                          Icon="{x:Static arc:ArcIcons.X}"
                                          Command="{Binding ClearCommand}"
-                                         IsVisible="{Binding !!Query}" />
+                                         IsVisible="{Binding !!Query}"
+                                         AutomationProperties.Name="{l:MobileLangResource SettingsClearSearch}" />
                     </Grid>
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Margin="0,0,0,24" Spacing="10">
@@ -1500,65 +1521,62 @@
                         IsOpen="{Binding IsNewGroupOpen, Mode=TwoWay}"
                         MaxHeightFraction="0.88"
                         Title="{l:MobileLangResource BotGroupsNewTitle}">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Margin="16,4,16,24" Spacing="12">
-                        <TextBlock Classes="secondary" IsVisible="{Binding HasNoOnlineHosts}"
-                                   Text="{l:MobileLangResource BotsNoOnlineHostHint}" TextWrapping="Wrap" />
+                <StackPanel Margin="16,4,16,24" Spacing="12">
+                    <TextBlock Classes="secondary" IsVisible="{Binding HasNoOnlineHosts}"
+                               Text="{l:MobileLangResource BotsNoOnlineHostHint}" TextWrapping="Wrap" />
 
-                        <StackPanel Spacing="6" IsVisible="{Binding HasOnlineHosts}">
-                            <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewBotHostLabel}" />
-                            <ListBox Classes="chipPicker"
-                                     ItemsSource="{Binding OnlineHostNames}"
-                                     SelectedIndex="{Binding SelectedGroupHostIndex, Mode=TwoWay}" />
-                        </StackPanel>
-
-                        <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotGroupsNewNameLabel}" />
-                        <arcm:TextField Text="{Binding NewGroupName, Mode=TwoWay}"
-                                        PlaceholderText="{l:MobileLangResource BotGroupsNewNamePlaceholder}" />
-
-                        <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotGroupsNewMembersLabel}" />
-                        <arcm:ListGroup ItemsSource="{Binding NewGroupMemberChoices}"
-                                        IsVisible="{Binding HasNewGroupMemberChoices}">
-                            <arcm:ListGroup.ItemTemplate>
-                                <DataTemplate x:DataType="bots:BotGroupMemberToggleViewModel">
-                                    <arcm:ListItem>
-                                        <arcm:ListItem.Trailing>
-                                            <arcm:Switch IsChecked="{Binding IsSelected, Mode=TwoWay}" />
-                                        </arcm:ListItem.Trailing>
-                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="0,3">
-                                            <Border Grid.Column="0" Classes="badge" Background="{Binding AvatarBrush}">
-                                                <TextBlock Text="{Binding Initial}" />
-                                            </Border>
-                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
-                                                <TextBlock Classes="sessionTitle" Text="{Binding BotName}" />
-                                                <TextBlock Classes="secondary" Text="{Binding AgentLabel}" />
-                                            </StackPanel>
-                                        </Grid>
-                                    </arcm:ListItem>
-                                </DataTemplate>
-                            </arcm:ListGroup.ItemTemplate>
-                        </arcm:ListGroup>
-                        <Border Classes="emptyCard" IsVisible="{Binding HasNoNewGroupMemberChoices}">
-                            <TextBlock Classes="muted" Text="{l:MobileLangResource BotGroupsNewMembersEmpty}" TextWrapping="Wrap" />
-                        </Border>
-
-                        <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotGroupsNewReplyModeLabel}" />
-                        <arcm:Segmented ItemsSource="{Binding GroupReplyModeLabels}"
-                                        SelectedIndex="{Binding SelectedGroupReplyModeIndex, Mode=TwoWay}" />
-
-                        <TextBlock Text="{Binding ErrorMessage}"
-                                   Foreground="{arc:ArcDesignTokenResource Danger}"
-                                   IsVisible="{Binding HasError}"
-                                   TextWrapping="Wrap"
-                                   FontSize="{arc:ArcDesignTokenResource TypeSM}" />
-
-                        <arcm:Button Variant="Filled"
-                                     HorizontalAlignment="Stretch"
-                                     HorizontalContentAlignment="Center"
-                                     Content="{l:MobileLangResource BotGroupsNewCreate}"
-                                     Command="{Binding ConfirmCreateGroupCommand}" />
+                    <StackPanel Spacing="6" IsVisible="{Binding HasOnlineHosts}">
+                        <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewBotHostLabel}" />
+                        <ListBox Classes="chipPicker"
+                                 ItemsSource="{Binding OnlineHostNames}"
+                                 SelectedIndex="{Binding SelectedGroupHostIndex, Mode=TwoWay}" />
                     </StackPanel>
-                </ScrollViewer>
+
+                    <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotGroupsNewNameLabel}" />
+                    <arcm:TextField Text="{Binding NewGroupName, Mode=TwoWay}"
+                                    PlaceholderText="{l:MobileLangResource BotGroupsNewNamePlaceholder}"
+                                    AutomationProperties.Name="{l:MobileLangResource BotGroupsNewNameLabel}" />
+
+                    <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotGroupsNewMembersLabel}" />
+                    <arcm:ListGroup ItemsSource="{Binding NewGroupMemberChoices}"
+                                    IsVisible="{Binding HasNewGroupMemberChoices}">
+                        <arcm:ListGroup.ItemTemplate>
+                            <DataTemplate x:DataType="bots:BotGroupMemberToggleViewModel">
+                                <arcm:ListCell>
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="0,3">
+                                        <Border Grid.Column="0" Classes="badge" Background="{Binding AvatarBrush}">
+                                            <TextBlock Text="{Binding Initial}" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                            <TextBlock Classes="sessionTitle" Text="{Binding BotName}" />
+                                            <TextBlock Classes="secondary" Text="{Binding AgentLabel}" />
+                                        </StackPanel>
+                                        <arcm:Switch Grid.Column="2" IsChecked="{Binding IsSelected, Mode=TwoWay}" VerticalAlignment="Center" />
+                                    </Grid>
+                                </arcm:ListCell>
+                            </DataTemplate>
+                        </arcm:ListGroup.ItemTemplate>
+                    </arcm:ListGroup>
+                    <Border Classes="emptyCard" IsVisible="{Binding HasNoNewGroupMemberChoices}">
+                        <TextBlock Classes="muted" Text="{l:MobileLangResource BotGroupsNewMembersEmpty}" TextWrapping="Wrap" />
+                    </Border>
+
+                    <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotGroupsNewReplyModeLabel}" />
+                    <arcm:Segmented ItemsSource="{Binding GroupReplyModeLabels}"
+                                    SelectedIndex="{Binding SelectedGroupReplyModeIndex, Mode=TwoWay}" />
+
+                    <TextBlock Text="{Binding ErrorMessage}"
+                               Foreground="{arc:ArcDesignTokenResource Danger}"
+                               IsVisible="{Binding HasError}"
+                               TextWrapping="Wrap"
+                               FontSize="{arc:ArcDesignTokenResource TypeSM}" />
+
+                    <arcm:Button Variant="Filled"
+                                 HorizontalAlignment="Stretch"
+                                 HorizontalContentAlignment="Center"
+                                 Content="{l:MobileLangResource BotGroupsNewCreate}"
+                                 Command="{Binding ConfirmCreateGroupCommand}" />
+                </StackPanel>
             </arcm:Sheet>
 
             <!-- New Bot Sheet -->
@@ -1568,43 +1586,56 @@
                         IsOpen="{Binding IsNewBotOpen, Mode=TwoWay}"
                         MaxHeightFraction="0.88"
                         Title="{l:MobileLangResource BotsNewBotTitle}">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Margin="16,4,16,24" Spacing="12">
-                        <TextBlock Classes="secondary" IsVisible="{Binding HasNoOnlineHosts}"
-                                   Text="{l:MobileLangResource BotsNoOnlineHostHint}" TextWrapping="Wrap" />
+                <StackPanel Margin="16,4,16,24" Spacing="12">
+                    <TextBlock Classes="secondary" IsVisible="{Binding HasNoOnlineHosts}"
+                               Text="{l:MobileLangResource BotsNoOnlineHostHint}" TextWrapping="Wrap" />
 
-                        <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewBotNameLabel}" />
-                        <arcm:TextField Text="{Binding NewBotName, Mode=TwoWay}"
-                                        PlaceholderText="{l:MobileLangResource BotsNewBotNamePlaceholder}" />
+                    <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewBotNameLabel}" />
+                    <arcm:TextField Text="{Binding NewBotName, Mode=TwoWay}"
+                                    PlaceholderText="{l:MobileLangResource BotsNewBotNamePlaceholder}"
+                                    AutomationProperties.Name="{l:MobileLangResource BotsNewBotNameLabel}" />
 
-                        <StackPanel Spacing="6" IsVisible="{Binding HasOnlineHosts}">
-                            <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewBotHostLabel}" />
-                            <ListBox Classes="chipPicker"
-                                     ItemsSource="{Binding OnlineHostNames}"
-                                     SelectedIndex="{Binding SelectedHostIndex, Mode=TwoWay}" />
-                        </StackPanel>
-
-                        <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewBotAgentLabel}" />
+                    <StackPanel Spacing="6" IsVisible="{Binding HasOnlineHosts}">
+                        <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewBotHostLabel}" />
                         <ListBox Classes="chipPicker"
-                                 ItemsSource="{Binding AvailableAgentNames}"
-                                 SelectedIndex="{Binding SelectedAgentIndex, Mode=TwoWay}" />
-
-                        <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewBotTemplateLabel}" />
-                        <ListBox Classes="chipPicker"
-                                 ItemsSource="{Binding TemplateLabels}"
-                                 SelectedIndex="{Binding SelectedTemplateIndex, Mode=TwoWay}" />
-
-                        <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewBotSoulLabel}" />
-                        <arcm:TextField Text="{Binding NewBotSoul, Mode=TwoWay}"
-                                        PlaceholderText="{l:MobileLangResource BotsNewBotSoulPlaceholder}" />
-
-                        <arcm:Button Variant="Filled"
-                                     HorizontalAlignment="Stretch"
-                                     HorizontalContentAlignment="Center"
-                                     Content="{l:MobileLangResource BotsNewBotCreate}"
-                                     Command="{Binding ConfirmCreateBotCommand}" />
+                                 ItemsSource="{Binding OnlineHostNames}"
+                                 SelectedIndex="{Binding SelectedHostIndex, Mode=TwoWay}" />
                     </StackPanel>
-                </ScrollViewer>
+
+                    <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewBotAgentLabel}" />
+                    <ListBox Classes="chipPicker"
+                             ItemsSource="{Binding AvailableAgentNames}"
+                             SelectedIndex="{Binding SelectedAgentIndex, Mode=TwoWay}" />
+
+                    <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewBotTemplateLabel}" />
+                    <ListBox Classes="chipPicker"
+                             ItemsSource="{Binding TemplateLabels}"
+                             SelectedIndex="{Binding SelectedTemplateIndex, Mode=TwoWay}" />
+
+                    <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewBotSoulLabel}" />
+                    <arcm:TextArea Text="{Binding NewBotSoul, Mode=TwoWay}"
+                                   AcceptsReturn="True"
+                                   TextWrapping="Wrap"
+                                   MinLines="3"
+                                   MinHeight="84"
+                                   MaxHeight="160"
+                                   ShowClearButton="False"
+                                   VerticalContentAlignment="Top"
+                                   PlaceholderText="{l:MobileLangResource BotsNewBotSoulPlaceholder}"
+                                   AutomationProperties.Name="{l:MobileLangResource BotsNewBotSoulLabel}" />
+
+                    <TextBlock Text="{Binding ErrorMessage}"
+                               Foreground="{arc:ArcDesignTokenResource Danger}"
+                               IsVisible="{Binding HasError}"
+                               TextWrapping="Wrap"
+                               FontSize="{arc:ArcDesignTokenResource TypeSM}" />
+
+                    <arcm:Button Variant="Filled"
+                                 HorizontalAlignment="Stretch"
+                                 HorizontalContentAlignment="Center"
+                                 Content="{l:MobileLangResource BotsNewBotCreate}"
+                                 Command="{Binding ConfirmCreateBotCommand}" />
+                </StackPanel>
             </arcm:Sheet>
 
             <!-- Import Bot from octopus://bot/import Link Sheet -->
@@ -1623,7 +1654,8 @@
 
                     <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsImportLinkLabel}" />
                     <arcm:TextField Text="{Binding ImportLink, Mode=TwoWay}"
-                                    PlaceholderText="{l:MobileLangResource BotsImportLinkPlaceholder}" />
+                                    PlaceholderText="{l:MobileLangResource BotsImportLinkPlaceholder}"
+                                    AutomationProperties.Name="{l:MobileLangResource BotsImportLinkLabel}" />
 
                     <TextBlock Text="{Binding ErrorMessage}"
                                Foreground="{arc:ArcDesignTokenResource Danger}"
@@ -1634,6 +1666,7 @@
                     <arcm:Button Variant="Filled"
                                  HorizontalAlignment="Stretch"
                                  HorizontalContentAlignment="Center"
+                                 IsEnabled="{Binding CanImportBot}"
                                  Content="{l:MobileLangResource BotsImportConfirm}"
                                  Command="{Binding ConfirmImportBotCommand}" />
                 </StackPanel>
@@ -1653,7 +1686,14 @@
 
                     <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource BotsNewChatTitleLabel}" />
                     <arcm:TextField Text="{Binding QuickChatTitle, Mode=TwoWay}"
-                                    PlaceholderText="{l:MobileLangResource BotsNewChatTitlePlaceholder}" />
+                                    PlaceholderText="{l:MobileLangResource BotsNewChatTitlePlaceholder}"
+                                    AutomationProperties.Name="{l:MobileLangResource BotsNewChatTitleLabel}" />
+
+                    <TextBlock Text="{Binding ErrorMessage}"
+                               Foreground="{arc:ArcDesignTokenResource Danger}"
+                               IsVisible="{Binding HasError}"
+                               TextWrapping="Wrap"
+                               FontSize="{arc:ArcDesignTokenResource TypeSM}" />
 
                     <arcm:Button Variant="Filled"
                                  HorizontalAlignment="Stretch"

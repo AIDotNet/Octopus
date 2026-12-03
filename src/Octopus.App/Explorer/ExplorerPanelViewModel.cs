@@ -1255,8 +1255,8 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
             UpdateBusy();
         }
         if (version != Volatile.Read(ref _version)) return;
-        Files.Load(root, tree);
         _watch = tree.Watch(root, OnDirectoryChanged);
+        Files.Load(root, tree);
         RemoteStatus = tree.Status;
         if (git is null) return;
 

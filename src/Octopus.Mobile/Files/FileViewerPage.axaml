@@ -3,6 +3,7 @@
            xmlns:shell="using:Octopus.Mobile.Shell"
            xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
            xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
+           xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
            xmlns:common="using:Octopus.Mobile.Common"
            xmlns:l="using:Octopus.Mobile.Localization"
            xmlns:vm="using:Octopus.Mobile.Files"
@@ -13,10 +14,6 @@
         <shell:MobileMarkdownStyles />
         <shell:MobileFileStyles />
     </arcm:Page.Styles>
-    <arcm:Page.Resources>
-        <StreamGeometry x:Key="WrapGlyph">M3 6h18 M3 12h15a3 3 0 1 1 0 6h-4 M16 16l-2 2 2 2 M3 18h7</StreamGeometry>
-        <StreamGeometry x:Key="EyeGlyph">M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z</StreamGeometry>
-    </arcm:Page.Resources>
 
     <arcm:Page.Header>
         <arcm:Navbar Title="{Binding Title}"
@@ -27,14 +24,14 @@
                     <arcm:IconButton Name="PreviewToggleButton"
                                      Classes="toggled"
                                      Classes.active="{Binding IsMarkdownPreview}"
-                                     Icon="{StaticResource EyeGlyph}"
+                                     Icon="{x:Static arc:ArcIcons.Eye}"
                                      Command="{Binding TogglePreviewCommand}"
                                      IsVisible="{Binding ShowPreviewToggle}"
                                      AutomationProperties.Name="{l:MobileLangResource FilePreviewToggle}" />
                     <arcm:IconButton Name="WrapButton"
                                      Classes="toggled"
                                      Classes.active="{Binding IsWrapped}"
-                                     Icon="{StaticResource WrapGlyph}"
+                                     Icon="{lucide:LucideGeometry Kind=WrapText}"
                                      Command="{Binding ToggleWrapCommand}"
                                      IsVisible="{Binding ShowWrapButton}"
                                      AutomationProperties.Name="{l:MobileLangResource WrapLines}" />
@@ -53,7 +50,21 @@
         <Grid RowDefinitions="Auto,*,Auto,Auto">
             <!-- Where the file lives, read-only, and its line count or image dimensions once read. -->
             <Border Classes="strip" Grid.Row="0" Padding="14,5">
-                <TextBlock Name="SubtitleText" Classes="secondary" Text="{Binding Subtitle}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBlock Name="SubtitleText"
+                               Grid.Column="0"
+                               Classes="secondary"
+                               Text="{Binding LocationText}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                    <TextBlock Name="MetaText"
+                               Grid.Column="1"
+                               Classes="muted"
+                               FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                               Text="{Binding MetaText}"
+                               IsVisible="{Binding HasMetaText}"
+                               VerticalAlignment="Center" />
+                </Grid>
             </Border>
 
             <Panel Grid.Row="1">
@@ -66,23 +77,23 @@
                                           Ground="{arc:ArcDesignTokenResource SurfaceMuted}" />
                     <Border Grid.Row="1" Classes="bar" Padding="12,8">
                         <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <arcm:Button Name="ZoomOutButton"
-                                         Variant="Tinted"
-                                         Content="−"
-                                         Command="{Binding ZoomOutCommand}"
-                                         IsEnabled="{Binding CanZoomOut}"
-                                         AutomationProperties.Name="{l:MobileLangResource FileImageZoomOut}" />
+                            <arcm:IconButton Name="ZoomOutButton"
+                                             Variant="Tinted"
+                                             Icon="{x:Static arc:ArcIcons.ZoomOut}"
+                                             Command="{Binding ZoomOutCommand}"
+                                             IsEnabled="{Binding CanZoomOut}"
+                                             AutomationProperties.Name="{l:MobileLangResource FileImageZoomOut}" />
                             <arcm:Button Name="ZoomFitButton"
                                          Variant="Tinted"
                                          Content="{Binding ZoomLabel}"
                                          Command="{Binding ResetZoomCommand}"
                                          AutomationProperties.Name="{l:MobileLangResource FileImageZoomFit}" />
-                            <arcm:Button Name="ZoomInButton"
-                                         Variant="Tinted"
-                                         Content="+"
-                                         Command="{Binding ZoomInCommand}"
-                                         IsEnabled="{Binding CanZoomIn}"
-                                         AutomationProperties.Name="{l:MobileLangResource FileImageZoomIn}" />
+                            <arcm:IconButton Name="ZoomInButton"
+                                             Variant="Tinted"
+                                             Icon="{x:Static arc:ArcIcons.ZoomIn}"
+                                             Command="{Binding ZoomInCommand}"
+                                             IsEnabled="{Binding CanZoomIn}"
+                                             AutomationProperties.Name="{l:MobileLangResource FileImageZoomIn}" />
                         </StackPanel>
                     </Border>
                 </Grid>
@@ -135,6 +146,12 @@
                     <StackPanel Spacing="12" HorizontalAlignment="Center">
                         <TextBlock Name="MessageText" Classes="secondary" Text="{Binding Message}"
                                    TextWrapping="Wrap" TextAlignment="Center" />
+                        <arcm:Button Name="MessageRetryButton"
+                                     Variant="Tinted"
+                                     HorizontalAlignment="Center"
+                                     Content="{l:MobileLangResource SessionLoadingRetry}"
+                                     Command="{Binding RetryCommand}"
+                                     IsVisible="{Binding ShowRetryButton}" />
                         <arcm:Button Name="MessageDownloadButton"
                                      Variant="Tinted"
                                      HorizontalAlignment="Center"

@@ -4389,6 +4389,9 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     /// <summary>Updates this turn in place from a host <see cref="Octopus.Remote.Protocol.AcpEntryMessage"/> snapshot/delta.</summary>
     internal void SyncFromRemote(Octopus.Remote.Protocol.AcpEntryMessage message)
     {
+        StopReason = string.IsNullOrWhiteSpace(message.StopReason) ? null : message.StopReason.Trim();
+        StopKind = string.IsNullOrWhiteSpace(message.StopKind) ? null : message.StopKind.Trim();
+
         var wasStreaming = IsStreaming;
         var hadWork = HasWorkArea;
         var hadExpandable = CanExpandWork;

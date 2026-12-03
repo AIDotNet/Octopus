@@ -5,7 +5,9 @@
            xmlns:l="using:Octopus.Mobile.Localization"
            xmlns:vm="using:Octopus.Mobile.Account"
            x:Class="Octopus.Mobile.Account.CustomServerPage"
-           x:DataType="vm:CustomServerViewModel">
+           x:DataType="vm:CustomServerViewModel"
+           IsScrollable="True"
+           AvoidKeyboard="True">
     <arcm:Page.Header>
         <arcm:Navbar Title="{l:MobileLangResource UseCustom}"
                      ShowBack="True"
@@ -13,27 +15,37 @@
                      BackCommand="{Binding BackCommand}" />
     </arcm:Page.Header>
 
-    <StackPanel VerticalAlignment="Center" Margin="32,0" Spacing="18">
+    <StackPanel VerticalAlignment="Center" Margin="32,24" Spacing="18">
         <TextBlock Text="{l:MobileLangResource SignInTitle}"
                    FontSize="{arc:ArcDesignTokenResource TypeXL}"
                    FontWeight="{arc:ArcDesignTokenResource WeightMedium}"
                    HorizontalAlignment="Center" />
 
         <!-- First: which service, and "Sign in". -->
-        <StackPanel Spacing="18" IsVisible="{Binding IsEntering}">
+        <StackPanel Spacing="14" IsVisible="{Binding IsEntering}">
             <TextBlock Classes="secondary"
                        Text="{l:MobileLangResource SignInServerHint}"
                        TextWrapping="Wrap"
                        TextTrimming="None"
                        TextAlignment="Center" />
-            <arcm:TextField Name="ServerInput"
-                            Text="{Binding Server, Mode=TwoWay}"
-                            PlaceholderText="octopus.example.com"
-                            AutomationProperties.Name="{l:MobileLangResource SignInServer}" />
-            <arcm:TextField Name="AccessKeyInput"
-                            Text="{Binding AccessKey, Mode=TwoWay}"
-                            PlaceholderText="{l:MobileLangResource SignInAccessKeyPlaceholder}"
-                            AutomationProperties.Name="{l:MobileLangResource SignInAccessKey}" />
+            <StackPanel Spacing="6">
+                <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource SignInServer}" />
+                <arcm:TextField Name="ServerInput"
+                                Text="{Binding Server, Mode=TwoWay}"
+                                IsEnabled="{Binding SignIn.IsIdle}"
+                                PlaceholderText="octopus.example.com"
+                                AutomationProperties.Name="{l:MobileLangResource SignInServer}" />
+            </StackPanel>
+            <StackPanel Spacing="6">
+                <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource SignInAccessKey}" />
+                <arcm:TextField Name="AccessKeyInput"
+                                Text="{Binding AccessKey, Mode=TwoWay}"
+                                IsEnabled="{Binding SignIn.IsIdle}"
+                                PasswordChar="•"
+                                TextInputOptions.IsSensitive="True"
+                                PlaceholderText="{l:MobileLangResource SignInAccessKeyPlaceholder}"
+                                AutomationProperties.Name="{l:MobileLangResource SignInAccessKey}" />
+            </StackPanel>
             <arcm:Button Name="StartButton"
                          Variant="Filled"
                          HorizontalAlignment="Stretch"
