@@ -153,7 +153,7 @@ public sealed partial class BotChannelDetailViewModel : ObservableObject
     private readonly BotChannelRuntime _runtime;
     private readonly Action _goBack;
     private readonly Action<string> _copyToClipboard;
-    private readonly Action<string> _removeChannel;
+    private readonly Func<string, Task> _removeChannel;
     private bool _hydrating;
 
     public BotChannelDetailViewModel(
@@ -164,7 +164,7 @@ public sealed partial class BotChannelDetailViewModel : ObservableObject
         BotChannelRuntime runtime,
         Action goBack,
         Action<string> copyToClipboard,
-        Action<string> removeChannel)
+        Func<string, Task> removeChannel)
     {
         BotId = botId;
         BindingId = bindingId;
@@ -218,6 +218,8 @@ public sealed partial class BotChannelDetailViewModel : ObservableObject
     [ObservableProperty] public partial string RunningDeviceLabel { get; private set; } = "Local";
     [ObservableProperty] public partial string ProvidedByLabel { get; private set; } = "";
     [ObservableProperty] public partial bool ShowLowActivityHint { get; private set; }
+    [ObservableProperty] public partial bool HasOwners { get; private set; }
+    [ObservableProperty] public partial bool HasAllowedUsers { get; private set; }
     [ObservableProperty] public partial bool HasPendingRequests { get; private set; }
     [ObservableProperty] public partial bool HasConversations { get; private set; }
     [ObservableProperty] public partial string SelectedGroupPolicy { get; set; } = ChannelGroupPolicies.Mention;
@@ -278,8 +280,10 @@ public sealed partial class BotChannelDetailViewModel : ObservableObject
 
             Owners.Clear();
             foreach (var o in binding.Access.Owners) Owners.Add($"{o.DisplayLabel} ({o.Id})");
+            HasOwners = Owners.Count > 0;
             AllowedUsers.Clear();
             foreach (var a in binding.Access.Allowed) AllowedUsers.Add($"{a.DisplayLabel} ({a.Id})");
+            HasAllowedUsers = AllowedUsers.Count > 0;
 
             PendingRequests.Clear();
             var now = DateTimeOffset.UtcNow;
@@ -374,5 +378,5 @@ public sealed partial class BotChannelDetailViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void Remove() => _removeChannel(BindingId);
+    private Task RemoveAsync() => _removeChannel(BindingId);
 }

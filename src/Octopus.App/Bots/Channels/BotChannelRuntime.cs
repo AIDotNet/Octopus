@@ -1195,6 +1195,28 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         return JsonBotChannelStore.DeleteCredentialsBundleAsync(_secrets, bindingId, ct, legacyKeys);
     }
 
+    /// <summary>
+    /// Stops any live connection, deletes stored credentials, clears runtime status, and deletes the channel state file.
+    /// Safe to invoke when removing a single channel binding or deleting an entire Bot.
+    /// </summary>
+    public async Task CleanupBindingAsync(string bindingId, string? providerId = null, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(bindingId)) return;
+        CancelPendingRestart(bindingId);
+        _restartAttempts.TryRemove(bindingId, out _);
+        if (_connections.TryGetValue(bindingId, out var conn))
+        {
+            await StopConnectionInternalAsync(conn).ConfigureAwait(false);
+        }
+        _statuses.TryRemove(bindingId, out _);
+        try
+        {
+            await DeleteCredentialsAsync(bindingId, providerId, ct).ConfigureAwait(false);
+        }
+        catch { }
+        _store.Delete(bindingId);
+    }
+
     public string BuildSanitizedDiagnostics(string bindingId)
     {
         var (bot, binding) = FindBotAndBinding(bindingId);

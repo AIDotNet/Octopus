@@ -711,6 +711,30 @@
                                         <TextBlock Classes="body" Text="{l:AppLangResource BotChannelDetailGroupPolicy}" VerticalAlignment="Center" />
                                         <arc:Select Grid.Column="1" ItemsSource="{Binding GroupPolicyOptions}" SelectedValue="{Binding SelectedGroupPolicy, Mode=TwoWay}" />
                                     </Grid>
+                                    <StackPanel IsVisible="{Binding HasOwners}" Spacing="4">
+                                        <TextBlock Classes="hint" FontWeight="SemiBold" Text="{l:AppLangResource BotChannelDetailOwners}" />
+                                        <ItemsControl ItemsSource="{Binding Owners}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="x:String">
+                                                    <Border Padding="8,4" Margin="0,2" CornerRadius="6" Background="{arc:ArcDesignTokenResource SurfaceMuted}">
+                                                        <TextBlock Classes="body" FontSize="12" Text="{Binding}" TextTrimming="CharacterEllipsis" />
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                    <StackPanel IsVisible="{Binding HasAllowedUsers}" Spacing="4">
+                                        <TextBlock Classes="hint" FontWeight="SemiBold" Text="{l:AppLangResource BotChannelDetailAllowed}" />
+                                        <ItemsControl ItemsSource="{Binding AllowedUsers}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="x:String">
+                                                    <Border Padding="8,4" Margin="0,2" CornerRadius="6" Background="{arc:ArcDesignTokenResource SurfaceMuted}">
+                                                        <TextBlock Classes="body" FontSize="12" Text="{Binding}" TextTrimming="CharacterEllipsis" />
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
                                     <StackPanel IsVisible="{Binding HasPendingRequests}" Spacing="4">
                                         <TextBlock Classes="hint" FontWeight="SemiBold" Text="{l:AppLangResource BotChannelDetailPendingRequests}" />
                                         <ItemsControl ItemsSource="{Binding PendingRequests}">

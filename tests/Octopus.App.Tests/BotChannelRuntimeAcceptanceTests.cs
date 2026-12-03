@@ -106,7 +106,7 @@ public sealed class BotChannelRuntimeAcceptanceTests : IAsyncDisposable
     }
 
     private async Task<(BotChannelRuntime Runtime, BotService Bots, JsonBotChannelStore ChannelStore, PluginManager Plugins, MemorySecretStore Secrets, BotDefinition Bot, BotChannelBinding Binding)>
-        CreateHarnessAsync(string echoCapabilitiesJson, string whoCanAsk = "only_you", int mergeWindowMs = 0)
+        CreateHarnessAsync(string echoCapabilitiesJson, string whoCanAsk = "only_you", int mergeWindowMs = 0, string authFieldsJson = "[]")
     {
         var paths = new TempPaths(_root);
         Directory.CreateDirectory(paths.DataDirectory);
@@ -134,7 +134,7 @@ public sealed class BotChannelRuntimeAcceptanceTests : IAsyncDisposable
                 "title": "Echo",
                 "icon": "lucide:radio",
                 "description": "In-memory echo test channel",
-                "auth": { "kind": "form", "fields": [] },
+                "auth": { "kind": "form", "fields": {{authFieldsJson}} },
                 "capabilities": {{echoCapabilitiesJson}}
               }
             ]
@@ -590,6 +590,138 @@ public sealed class BotChannelRuntimeAcceptanceTests : IAsyncDisposable
 
         var timedOutDecision = await resolvedTcs.Task.WaitAsync(TimeSpan.FromSeconds(3), ct);
         Assert.Equal("reject_once", timedOutDecision);
+    }
+
+    [Fact]
+    public async Task UiLifecycle_RewiresClosedTab_ValidatesWizard_FiltersPendingBadge_AndCleansSecrets()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var caps = """
+        {
+          "conversations": ["dm"],
+          "ingress": "poll",
+          "text": { "format": "markdown", "maxLength": 1000 },
+          "streaming": { "mode": "none", "update": "full", "minIntervalMs": 1000, "groupMinIntervalMs": 1000, "maxUpdates": 10, "maxDurationSec": 60, "idleExpireSec": 0 }
+        }
+        """;
+        var authFields = """[{ "key": "token", "type": "secret", "label": "Bot Token" }]""";
+
+        var (runtime, bots, channelStore, plugins, secrets, bot, activeBinding) = await CreateHarnessAsync(caps, whoCanAsk: "only_you", mergeWindowMs: 0, authFieldsJson: authFields);
+        await using var _ = runtime;
+        await using var __ = plugins;
+        using var ___ = channelStore;
+
+        // 1. TotalNeedsAttentionCount ignores disabled channels and expired pending requests.
+        bots.MutateChannels(bot.Id, list =>
+        {
+            var ch = list.First(c => c.Id == activeBinding.Id);
+            ch.Access.PendingRequests.Add(new ChannelPendingRequest { Code = "VALID-1", Sender = new ChannelIdentity { Id = "u1" }, ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(30) });
+            ch.Access.PendingRequests.Add(new ChannelPendingRequest { Code = "EXPIRED-1", Sender = new ChannelIdentity { Id = "u2" }, ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-5) });
+            list.Add(new BotChannelBinding
+            {
+                Id = "ch_disabled1",
+                ProviderId = "octopus.channel-echo/echo",
+                DisplayName = "Echo Disabled",
+                Enabled = false,
+                Access = new ChannelAccess
+                {
+                    PendingRequests =
+                    [
+                        new ChannelPendingRequest { Code = "DISABLED-1", Sender = new ChannelIdentity { Id = "u3" }, ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(30) },
+                    ],
+                },
+            });
+            return true;
+        });
+        Assert.Equal(1, bots.TotalNeedsAttentionCount());
+
+        // 2. WireTarget re-wires when a new tab instance with the same ItemId replaces a closed tab.
+        var sentFinals = new ConcurrentQueue<string>();
+        using var turnBridge = new ChannelTurnBridge(
+            bots,
+            channelStore,
+            (_, cmd, _) =>
+            {
+                if (cmd["op"]?.GetValue<string>() == "send")
+                {
+                    sentFinals.Enqueue(cmd["text"]?.GetValue<string>() ?? "");
+                }
+                return Task.FromResult(new ChannelSendResult(true, MessageId: "m-1"));
+            },
+            _ => new ChannelCapabilities { Streaming = new ChannelStreamingCapabilities { Mode = "none" } },
+            _ => "octopus.channel-echo");
+
+        var approvalSent = new ConcurrentQueue<string>();
+        using var approvalBridge = new ChannelApprovalBridge(
+            bots,
+            turnBridge,
+            (_, cmd, _) =>
+            {
+                approvalSent.Enqueue(cmd["text"]?.GetValue<string>() ?? "");
+                return Task.FromResult(new ChannelSendResult(true, MessageId: "ap-1"));
+            },
+            _ => new ChannelCapabilities(),
+            (_, _) => "dm:owner");
+
+        var oldTab = new FakeTurnTarget("chat-reopen-1");
+        turnBridge.WireTarget(oldTab);
+        approvalBridge.WireTarget(oldTab);
+
+        var newTab = new FakeTurnTarget("chat-reopen-1");
+        turnBridge.WireTarget(newTab);
+        approvalBridge.WireTarget(newTab);
+
+        turnBridge.RegisterOrigin(new ChannelTurnOrigin(
+            "op-reopen", bot.Id, activeBinding.Id, activeBinding.ProviderId, "Echo", "dm:owner", "Owner",
+            IsGroup: false, "owner", "Owner", IsOwner: true, "in-1", newTab.ItemId, DateTimeOffset.UtcNow));
+
+        // Events on the old (closed) tab must be ignored; events on the new (reopened) tab must be handled.
+        oldTab.EmitStart("op-reopen");
+        Assert.False(turnBridge.TryGetActiveOriginForChat(newTab.ItemId, out var ignoredOrigin));
+        Assert.Null(ignoredOrigin);
+
+        newTab.EmitStart("op-reopen");
+        Assert.True(turnBridge.TryGetActiveOriginForChat(newTab.ItemId, out var activeOrigin));
+        Assert.NotNull(activeOrigin);
+
+        newTab.EmitApproval(new AgentGuiPendingApproval(
+            "ap-reopen-1",
+            newTab.ItemId,
+            "Run script",
+            "echo hi",
+            null,
+            [new AcpPermissionOption { OptionId = "allow", Name = "Allow", Kind = "allow_once" }],
+            _ => { }));
+        await WaitUntilAsync(() => Task.FromResult(!approvalSent.IsEmpty), 3000);
+
+        newTab.EmitFinish("op-reopen", "Reopened tab final reply");
+        await WaitUntilAsync(() => Task.FromResult(sentFinals.Any(t => t.Contains("Reopened tab final reply"))), 3000);
+
+        // 3. Setup wizard blocks Step 2 -> Step 3 when required form fields are blank, and CleanupBindingAsync removes secrets & state.
+        using var wizard = new ChannelSetupDialogViewModel(bot, bots, runtime);
+        var provider = Assert.Single(wizard.Providers);
+        wizard.SelectProvider(provider);
+        Assert.Equal(2, wizard.Step);
+
+        wizard.NextToStep3Command.Execute(null);
+        Assert.Equal(2, wizard.Step);
+        Assert.True(wizard.HasError);
+        Assert.Contains("Token", wizard.StatusMessage ?? "", StringComparison.OrdinalIgnoreCase);
+
+        wizard.AuthFields[0].Value = "tok_valid_123";
+        wizard.NextToStep3Command.Execute(null);
+        Assert.Equal(3, wizard.Step);
+        Assert.False(wizard.HasError);
+
+        // Save credentials & state, then verify CleanupBindingAsync deletes both.
+        await runtime.SaveCredentialsAsync(activeBinding.Id, new Dictionary<string, string> { ["token"] = "tok_secret_xyz" }, ct);
+        channelStore.Update(activeBinding.Id, d => d.DailyTurnCount = 5);
+        channelStore.Flush();
+        Assert.NotEmpty(await JsonBotChannelStore.LoadCredentialsBundleAsync(secrets, activeBinding.Id, ct));
+
+        await runtime.CleanupBindingAsync(activeBinding.Id, activeBinding.ProviderId, ct);
+        Assert.Empty(await JsonBotChannelStore.LoadCredentialsBundleAsync(secrets, activeBinding.Id, ct));
+        Assert.Equal(0, channelStore.Read(activeBinding.Id).DailyTurnCount);
     }
 
     private static async Task WaitUntilAsync(Func<Task<bool>> predicate, int timeoutMs = 8000)

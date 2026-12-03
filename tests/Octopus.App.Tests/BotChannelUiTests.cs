@@ -168,4 +168,13 @@ public sealed class BotChannelUiTests
         card.IsEnabled = false;
         Assert.True(toggled);
     }
+
+    [Fact]
+    public void BotCatalog_SlackConnectorDescribesMcpToolUsageNotChannel()
+    {
+        var slack = BotCatalog.FindConnectorApp("slack");
+        Assert.NotNull(slack);
+        Assert.Contains("MCP", slack!.DescriptionZh, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("MCP", slack.DescriptionEn, StringComparison.OrdinalIgnoreCase);
+    }
 }

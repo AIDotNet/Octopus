@@ -1636,6 +1636,7 @@ public sealed class BotService : IBotService
             var now = DateTimeOffset.UtcNow;
             foreach (var ch in bot.Channels)
             {
+                if (!ch.Enabled) continue;
                 botCount += ch.Access.PendingRequests.Count(r => r.ExpiresAt > now);
             }
             foreach (var chat in bot.Chats)

@@ -303,7 +303,9 @@ public sealed class BotScheduleTests
         Assert.True(badTime["isError"]?.GetValue<bool>());
 
         var names = BotScheduleMcpServer.BuildToolSchemas().Select(t => t!["name"]!.GetValue<string>()).ToList();
-        Assert.Equal(["schedule_create", "schedule_list", "schedule_delete"], names);
+        Assert.Equal(
+            ["schedule_create", "schedule_list", "schedule_delete", "channel_send_file", "channel_send_message", "channel_list_conversations"],
+            names);
     }
 
     // ---- Bot home ----

@@ -676,6 +676,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         _bots.Changed -= OnBotsChanged;
         _activity?.Changed -= OnActivityChanged;
         _providers?.Changed -= OnProvidersChanged;
+        _channelRuntime?.StatusChanged -= OnChannelStatusChanged;
         ArcLanguage.Changed -= OnLanguageChanged;
         DisposeConnectors();
         CancelModelDiscovery();
@@ -1362,7 +1363,9 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             BotStatusLine = $"{BotStatusText} · {BotAgentName}";
         }
 
+        var now = DateTimeOffset.UtcNow;
         NeedsCount = bot.Items.Count(i => i.Status == BotWorkItemStatus.NeedsYou)
+            + bot.Channels.Where(c => c.Enabled).Sum(c => c.Access.PendingRequests.Count(r => r.ExpiresAt > now))
             + bot.Chats.Where(c => c.Kind != BotChatKind.GroupMember)
                 .Count(c => c.Status == BotChatStatus.NeedsYou || (Activity is not null && Activity.Of(c.Id) == ItemActivity.Waiting));
 
@@ -1674,8 +1677,26 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         if (ok)
         {
             IsSettingsOpen = false;
-            if (remote is null) _bots.DeleteBot(bot.Id);
-            else await _shared!.RunPanelActionAsync(remote, (client, ct) => client.DeleteBotAsync(bot.Id, ct));
+            if (remote is null)
+            {
+                var channels = bot.Channels.ToArray();
+                _bots.DeleteBot(bot.Id);
+                foreach (var ch in channels)
+                {
+                    if (_channelRuntime is not null)
+                    {
+                        await _channelRuntime.CleanupBindingAsync(ch.Id, ch.ProviderId);
+                    }
+                    else
+                    {
+                        _channelStore?.Delete(ch.Id);
+                    }
+                }
+            }
+            else
+            {
+                await _shared!.RunPanelActionAsync(remote, (client, ct) => client.DeleteBotAsync(bot.Id, ct));
+            }
         }
     }
 
@@ -1828,12 +1849,31 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
                 }
                 catch { }
             },
-            removeChannel: id =>
-            {
-                _bots.MutateChannels(botId, list => list.RemoveAll(c => string.Equals(c.Id, id, StringComparison.Ordinal)) > 0);
-                _channelStore.Delete(id);
-                SelectedChannelDetail = null;
-            });
+            removeChannel: id => RemoveChannelAsync(botId, id));
+    }
+
+    private async Task RemoveChannelAsync(string botId, string bindingId)
+    {
+        var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
+        var binding = bot?.Channels.FirstOrDefault(c => string.Equals(c.Id, bindingId, StringComparison.Ordinal));
+        var label = binding?.DisplayName ?? bindingId;
+        var confirmed = await _dialogs.ConfirmAsync(
+            $"{AppLangResources.Get(AppLangResourceKind.BotChannelRemove)}: {label}",
+            label,
+            AppLangResources.Get(AppLangResourceKind.BotChannelRemove),
+            isDanger: true);
+        if (!confirmed) return;
+
+        _bots.MutateChannels(botId, list => list.RemoveAll(c => string.Equals(c.Id, bindingId, StringComparison.Ordinal)) > 0);
+        if (_channelRuntime is not null)
+        {
+            await _channelRuntime.CleanupBindingAsync(bindingId, binding?.ProviderId);
+        }
+        else
+        {
+            _channelStore?.Delete(bindingId);
+        }
+        SelectedChannelDetail = null;
     }
 
     [RelayCommand]

@@ -31,6 +31,7 @@ public sealed class ChannelTurnBridge : IDisposable
     private readonly ConcurrentDictionary<string, ActiveStreamSession> _streamsByOpId = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ChannelOutboundReceipt> _receiptsByOpId = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, IChannelTurnTarget> _wiredTargets = new(StringComparer.Ordinal);
+    private readonly object _wireGate = new();
 
     public event Action<ChannelOutboundReceipt>? ReceiptUpdated;
     public event Action<string, string, string>? DeliveryFailedPermanently;
@@ -72,11 +73,22 @@ public sealed class ChannelTurnBridge : IDisposable
 
     public void WireTarget(IChannelTurnTarget target)
     {
-        if (!_wiredTargets.TryAdd(target.ItemId, target)) return;
-        target.TurnStarted += OnTurnStarted;
-        target.TurnStreaming += OnTurnStreaming;
-        target.TurnActivity += OnTurnActivity;
-        target.TurnFinished += OnTurnFinished;
+        lock (_wireGate)
+        {
+            if (_wiredTargets.TryGetValue(target.ItemId, out var existing))
+            {
+                if (ReferenceEquals(existing, target)) return;
+                existing.TurnStarted -= OnTurnStarted;
+                existing.TurnStreaming -= OnTurnStreaming;
+                existing.TurnActivity -= OnTurnActivity;
+                existing.TurnFinished -= OnTurnFinished;
+            }
+            _wiredTargets[target.ItemId] = target;
+            target.TurnStarted += OnTurnStarted;
+            target.TurnStreaming += OnTurnStreaming;
+            target.TurnActivity += OnTurnActivity;
+            target.TurnFinished += OnTurnFinished;
+        }
     }
 
     /// <summary>Notifies an active stream that the turn paused waiting for approval so short-lived streams finalize cleanly.</summary>

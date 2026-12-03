@@ -23,6 +23,7 @@ public sealed class ChannelApprovalBridge : IDisposable
     private readonly TimeSpan _timeout;
 
     private readonly ConcurrentDictionary<string, IChannelTurnTarget> _wiredTargets = new(StringComparer.Ordinal);
+    private readonly object _wireGate = new();
     private readonly ConcurrentDictionary<string, TrackedApproval> _byApprovalId = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<(string BindingId, int Number), TrackedApproval> _byNumber = new();
     private int _nextNumber;
@@ -64,9 +65,18 @@ public sealed class ChannelApprovalBridge : IDisposable
 
     public void WireTarget(IChannelTurnTarget target)
     {
-        if (!_wiredTargets.TryAdd(target.ItemId, target)) return;
-        target.PermissionApprovalAdded += OnApprovalAdded;
-        target.PermissionApprovalCleared += OnApprovalCleared;
+        lock (_wireGate)
+        {
+            if (_wiredTargets.TryGetValue(target.ItemId, out var existing))
+            {
+                if (ReferenceEquals(existing, target)) return;
+                existing.PermissionApprovalAdded -= OnApprovalAdded;
+                existing.PermissionApprovalCleared -= OnApprovalCleared;
+            }
+            _wiredTargets[target.ItemId] = target;
+            target.PermissionApprovalAdded += OnApprovalAdded;
+            target.PermissionApprovalCleared += OnApprovalCleared;
+        }
     }
 
     /// <summary>Returns a short notice like <c>"Telegram"</c> when <paramref name="approvalId"/> was also forwarded to a channel.</summary>

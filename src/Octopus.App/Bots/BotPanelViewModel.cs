@@ -860,8 +860,9 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
             }
 
             var chatVms = new List<BotChatRowViewModel>(orderedChats.Count);
+            var now = DateTimeOffset.UtcNow;
             var needs = bot.Items.Count(i => i.Status == BotWorkItemStatus.NeedsYou)
-                + bot.Channels.Sum(c => c.Access.PendingRequests.Count);
+                + bot.Channels.Where(c => c.Enabled).Sum(c => c.Access.PendingRequests.Count(r => r.ExpiresAt > now));
             var working = bot.Items.Any(i => i.Status == BotWorkItemStatus.Working);
 
             foreach (var chat in orderedChats)
@@ -1187,7 +1188,16 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
             isDanger: true);
         if (ok)
         {
+            var bot = _bots.Bots.FirstOrDefault(b => b.Id == node.BotId);
+            var channels = bot?.Channels.ToArray() ?? [];
             _bots.DeleteBot(node.BotId);
+            if (_channelRuntime is not null)
+            {
+                foreach (var ch in channels)
+                {
+                    await _channelRuntime.CleanupBindingAsync(ch.Id, ch.ProviderId);
+                }
+            }
         }
     }
 

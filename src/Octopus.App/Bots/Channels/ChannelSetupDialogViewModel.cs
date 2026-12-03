@@ -126,8 +126,14 @@ public sealed partial class ChannelSetupDialogViewModel : ObservableObject, IDis
     [ObservableProperty] public partial string? VerifiedAccountId { get; set; }
     [ObservableProperty] public partial bool IsVerifying { get; set; }
     [ObservableProperty] public partial bool IsVerified { get; set; }
-    [ObservableProperty] public partial string? StatusMessage { get; set; }
-    [ObservableProperty] public partial bool HasError { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasStatusMessage), nameof(HasInfoStatus))]
+    public partial string? StatusMessage { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasInfoStatus))]
+    public partial bool HasError { get; set; }
+    public bool HasStatusMessage => !string.IsNullOrWhiteSpace(StatusMessage);
+    public bool HasInfoStatus => HasStatusMessage && !HasError;
 
     // QR auth state
     [ObservableProperty] public partial QrCodeMatrix? QrMatrix { get; set; }
@@ -230,6 +236,7 @@ public sealed partial class ChannelSetupDialogViewModel : ObservableObject, IDis
     private async Task VerifyAsync()
     {
         if (SelectedProvider is null || IsVerifying) return;
+        if (!ValidateConnectionStep()) return;
         IsVerifying = true;
         HasError = false;
         StatusMessage = AppLangResources.Get(AppLangResourceKind.BotChannelWizardVerifying);
@@ -268,17 +275,46 @@ public sealed partial class ChannelSetupDialogViewModel : ObservableObject, IDis
         }
     }
 
+    public bool ValidateConnectionStep()
+    {
+        if (SelectedProvider is null) return false;
+        if (IsQrAuth)
+        {
+            if (string.IsNullOrWhiteSpace(_qrToken) && !IsVerified)
+            {
+                HasError = true;
+                StatusMessage = "Please complete QR code login before continuing.";
+                return false;
+            }
+            HasError = false;
+            return true;
+        }
+
+        var missing = AuthFields
+            .Where(f => string.IsNullOrWhiteSpace(f.Value))
+            .Select(f => f.Label)
+            .ToList();
+        if (missing.Count > 0)
+        {
+            HasError = true;
+            StatusMessage = $"Required field(s) missing: {string.Join(", ", missing)}";
+            return false;
+        }
+        HasError = false;
+        return true;
+    }
+
     [RelayCommand]
     private void NextToStep3()
     {
-        if (SelectedProvider is null) return;
+        if (!ValidateConnectionStep()) return;
         Step = 3;
     }
 
     [RelayCommand]
     private async Task FinishAsync()
     {
-        if (SelectedProvider is null) return;
+        if (!ValidateConnectionStep() || SelectedProvider is null) return;
         var binding = new BotChannelBinding
         {
             ProviderId = SelectedProvider.ProviderId,

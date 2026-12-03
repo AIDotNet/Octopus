@@ -783,7 +783,7 @@ public sealed class FeishuChannelPluginTests : IAsyncDisposable
         await WaitUntilAsync(() => server.ApiCalls.Count(c => c.Method == "POST" && c.Path == "/open-apis/cardkit/v1/cards") > cardsBeforeGroup, 10000, ct);
         // Verify multi-chunk final reply STILL closes the CardKit streaming card (PATCH /settings streaming_mode:false) AND sends follow-up chunk(s)!
         await WaitUntilAsync(() => server.ApiCalls.Count(c => c.Method == "PATCH" && c.Path.Contains("/cardkit/v1/cards/") && c.RawBody.Contains("streaming_mode")) > patchesBeforeGroup, 10000, ct);
-        Assert.Contains(server.ApiCalls, c => c.Method == "POST" && c.Path.Contains("/im/v1/messages") && c.RawBody.Contains("(2/"));
+        await WaitUntilAsync(() => server.ApiCalls.Any(c => c.Method == "POST" && c.Path.Contains("/im/v1/messages") && c.RawBody.Contains("(2/")), 10000, ct);
         Assert.DoesNotContain(targets.Values.SelectMany(t => t.Delivered), d => d.Text.Contains("chatter without mention"));
     }
 
