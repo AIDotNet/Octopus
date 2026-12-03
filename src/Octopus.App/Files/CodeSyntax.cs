@@ -1,7 +1,6 @@
 using System.Collections.Frozen;
 using System.Collections.Immutable;
 using StreamMark.Core.Highlighting;
-using StreamMark.Highlighting.TextMate;
 using TKCode.Arc;
 
 namespace Octopus.App.Files;
@@ -25,69 +24,51 @@ public enum SyntaxRole : byte
 public readonly record struct SyntaxSpan(int Start, int Length, SyntaxRole Role);
 
 /// <summary>
-/// Tokens from the same shared engine <c>arc:CodeBlock</c> uses (<see cref="ArcHighlighting.SharedHighlighter"/>,
-/// avoiding a duplicate TextMate grammar registry and Oniguruma native heap), in a Light+ session. Arc's own wrapper over
-/// it, <c>TKCode.Arc.CodeBlockHighlighter</c>, is internal; what it adds is the table that reads a Light+ token color back
-/// as one of Arc's nine roles. The colors themselves come from Arc's public <c>CodeBlock</c> design tokens, so they follow
-/// the theme.
+/// Tokens from the same shared pure-.NET Monarch engine <c>arc:CodeBlock</c> and <c>arc:Markdown</c> use
+/// (installed by <c>UseArcHighlighting()</c> and exposed through <see cref="MarkdownHighlightPlugin.Highlighter"/>),
+/// avoiding any duplicate grammar registry. Arc's own <c>CodeBlockSyntaxKind</c> is internal; what this adapter adds
+/// is the reverse lookup table from Arc's Light palette colors back to <see cref="SyntaxRole"/> so <see cref="CodeView"/>
+/// follows the active theme's <c>CodeBlock</c> design tokens.
 /// </summary>
 public static class CodeSyntax
 {
-    private enum Family { Code, Markup, Json, Yaml, Css }
+    private enum Family { Code, Markup }
 
-    // Light+ foreground colors (0xAARRGGBB) as TextMateSharp reports them for VS Code's Light+ theme.
+    // Arc's Light syntax role colors (0xAARRGGBB) from TKCode.Arc.CodeBlockSyntaxColors.Get(kind, dark: false).
     private static readonly FrozenDictionary<uint, SyntaxRole> Roles = new Dictionary<uint, SyntaxRole>
     {
-        [0xFF008000] = SyntaxRole.Comment,
-        [0xFFA31515] = SyntaxRole.String,
-        [0xFF811F3F] = SyntaxRole.String,
-        [0xFFD16969] = SyntaxRole.String,
-        [0xFFEE0000] = SyntaxRole.String,
-        [0xFF098658] = SyntaxRole.Number,
-        [0xFF0000FF] = SyntaxRole.Keyword,
-        [0xFFAF00DB] = SyntaxRole.Keyword,
-        [0xFF267F99] = SyntaxRole.Type,
-        [0xFF795E26] = SyntaxRole.Function,
-        [0xFFFF0000] = SyntaxRole.Property,
-        [0xFF800000] = SyntaxRole.Tag,
+        [0xFF7D7D7D] = SyntaxRole.Comment,
+        [0xFF006B2D] = SyntaxRole.String,
+        [0xFF9D4700] = SyntaxRole.Number,
+        [0xFF584CAD] = SyntaxRole.Keyword,
+        [0xFF00628B] = SyntaxRole.Type,
+        [0xFF852E2C] = SyntaxRole.Function,
+        [0xFF6E4C00] = SyntaxRole.Property,
+        [0xFF585858] = SyntaxRole.Punctuation,
     }.ToFrozenDictionary();
 
     private const string PunctuationCharacters = "{}[]();,.<>:=+*/!?|&-";
 
-    private static TextMateSyntaxHighlighter Engine => ArcHighlighting.SharedHighlighter;
+    internal static ISyntaxHighlighter SharedHighlighter { get; } = new MarkdownHighlightPlugin().Highlighter;
 
-    /// <summary>Whether TextMate has a grammar for the language identifier.</summary>
-    public static bool Supports(string? language) => !string.IsNullOrWhiteSpace(language) && Engine.SupportsLanguage(language);
+    /// <summary>Whether the shared highlighter has a grammar for the language identifier.</summary>
+    public static bool Supports(string? language) => !string.IsNullOrWhiteSpace(language) && SharedHighlighter.SupportsLanguage(language);
 
     /// <summary>An incremental session (one thread at a time), or null for a language without a grammar.</summary>
     public static IHighlightSession? CreateSession(string? language) =>
-        Supports(language) ? Engine.CreateSession(language!, HighlightThemeKind.Light) : null;
+        Supports(language) ? SharedHighlighter.CreateSession(language!, HighlightThemeKind.Light) : null;
 
     private static Family FamilyOf(string? language) => language switch
     {
         "xml" or "html" or "axaml" or "vue" or "svelte" or "astro" => Family.Markup,
-        "json" => Family.Json,
-        "yaml" => Family.Yaml,
-        "css" or "scss" or "less" => Family.Css,
         _ => Family.Code,
     };
 
     private static SyntaxRole RoleOf(uint foreground, Family family)
     {
         if (foreground == 0) return SyntaxRole.None;
-        switch (family)
-        {
-            case Family.Markup when foreground == 0xFF0000FF:
-                return SyntaxRole.String;
-            case Family.Json when foreground is 0xFF0451A5 or 0xFF267F99:
-                return SyntaxRole.Property;
-            case Family.Yaml when foreground == 0xFF800000:
-                return SyntaxRole.Property;
-            case Family.Yaml when foreground == 0xFF0000FF:
-                return SyntaxRole.String;
-            case Family.Css when foreground == 0xFF267F99:
-                return SyntaxRole.Property;
-        }
+        // Type and Tag share 0xFF00628B in Arc's palette; disambiguate markup languages to Tag.
+        if (family == Family.Markup && foreground == 0xFF00628B) return SyntaxRole.Tag;
         return Roles.GetValueOrDefault(foreground);
     }
 

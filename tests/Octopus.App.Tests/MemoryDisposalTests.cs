@@ -399,7 +399,7 @@ public class MemoryDisposalTests
 
         Assert.True(CodeSyntax.Supports("cs"));
         Assert.NotNull(CodeSyntax.CreateSession("cs"));
-        Assert.NotNull(ArcHighlighting.SharedHighlighter);
+        Assert.NotNull(CodeSyntax.SharedHighlighter);
     }
 
     private sealed class ManualIdleClock : TimeProvider
