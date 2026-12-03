@@ -4,6 +4,7 @@ using Avalonia.Headless.XUnit;
 using Octopus.Acp.Protocol;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Groups;
+using Octopus.App.Bots.Remote;
 using Octopus.App.Collab;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
@@ -433,6 +434,55 @@ public sealed class BotWorkItemTests
         var ex = await Assert.ThrowsAsync<RemoteException>(() =>
             workspace.DeleteBotItemAsync(new DeleteBotItemMessage { BotId = bot.Id, ItemId = created.Id }));
         Assert.Equal(RemoteMethods.NotFound, ex.Code);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task McpServer_GroupMemberChat_CanCreateAndListWorkItems()
+    {
+        var bots = AppHost.Get<IBotService>();
+        var bot = bots.CreateBot(new NewBotRequest("GroupBot", "claude", "#2f9e63", "blank", null));
+        var groupChat = bots.CreateGroupMemberChat(bot.Id, "group-1", "thread-1", "GroupBot");
+        Assert.NotNull(groupChat);
+        Assert.False(groupChat!.IsOpen);
+        Assert.Equal(BotChatKind.GroupMember, groupChat.Kind);
+
+        using var server = new BotScheduleMcpServer(bots, AppHost.Get<BotScheduler>());
+        var created = await server.CallOnUiAsync(groupChat.Id, "work_item_create", new JsonObject
+        {
+            ["title"] = "Follow up on group review",
+            ["status"] = "working",
+        });
+        Assert.Null(created["isError"]);
+        Assert.Contains("#1", TextOf(created));
+
+        var listed = await server.CallOnUiAsync(groupChat.Id, "work_item_list", new JsonObject());
+        Assert.Null(listed["isError"]);
+        Assert.Contains("Follow up on group review", TextOf(listed));
+
+        // Closing the group member chat revokes MCP access.
+        bots.CloseChat(bot.Id, groupChat.Id);
+        var rejected = await server.CallOnUiAsync(groupChat.Id, "work_item_list", new JsonObject());
+        Assert.True(rejected["isError"]?.GetValue<bool>());
+    }
+
+    [Fact]
+    public void SharedBotSnapshot_ParsesWireStatusAliasesCorrectly()
+    {
+        var def = SharedBotSnapshot.ToDefinition("host-1", new BotMessage
+        {
+            Id = "b1",
+            Name = "RemoteBot",
+            Items =
+            [
+                new BotWorkItemMessage { Id = "i1", Number = 1, Title = "One", Status = "needs_you" },
+                new BotWorkItemMessage { Id = "i2", Number = 2, Title = "Two", Status = "cancelled" },
+                new BotWorkItemMessage { Id = "i3", Number = 3, Title = "Three", Status = "working" },
+            ],
+        });
+
+        Assert.Equal(BotWorkItemStatus.NeedsYou, def.Items[0].Status);
+        Assert.Equal(BotWorkItemStatus.Canceled, def.Items[1].Status);
+        Assert.Equal(BotWorkItemStatus.Working, def.Items[2].Status);
     }
 
     private static string TextOf(JsonObject result) => result["content"]![0]!["text"]!.GetValue<string>();

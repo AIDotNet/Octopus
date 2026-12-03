@@ -406,6 +406,8 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
     private bool ValidHostRefresh(string hostId, int version) => !_disposed && Hosts.Any(h => h.HostId == hostId)
         && _hostRefreshVersions.GetValueOrDefault(hostId) == version;
 
+    internal event EventHandler<string>? HostSnapshotChanged;
+
     internal void ApplyHostSnapshot(string hostId, IReadOnlyList<BotMessage> messages)
     {
         if (Hosts.FirstOrDefault(h => h.HostId == hostId) is not { } host) return;
@@ -424,6 +426,7 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
         }
         host.ApplyBotFilter();
         RebuildFlatBots();
+        HostSnapshotChanged?.Invoke(this, hostId);
         foreach (var row in host.Bots) LoadAvatar(row);
         if (selectedId is null) return;
         _applying = true;

@@ -270,7 +270,7 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
         {
             foreach (var chat in bot.Chats)
             {
-                if (chat.IsOpen && chat.Status != BotChatStatus.Closed)
+                if (IsEligibleChat(chat))
                 {
                     next[chat.Id] = bot.Id;
                 }
@@ -311,22 +311,30 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
 
     private void BumpChatCloseEpochLocked(string chatId) =>
         _chatCloseEpochs[chatId] = _chatCloseEpochs.GetValueOrDefault(chatId) + 1;
+    private static bool IsEligibleChat(BotChat chat) =>
+        chat.Status != BotChatStatus.Closed && (chat.IsOpen || chat.Kind == BotChatKind.GroupMember);
+
     private BotDefinition? FindOpenBotByChatId(string chatId)
     {
         if (string.IsNullOrWhiteSpace(chatId)) return null;
         var bot = _bots.FindBotByChatId(chatId);
         if (bot is null) return null;
         var chat = bot.Chats.FirstOrDefault(c => string.Equals(c.Id, chatId, StringComparison.Ordinal));
-        return chat is { IsOpen: true } && chat.Status != BotChatStatus.Closed ? bot : null;
+        return chat is not null && IsEligibleChat(chat) ? bot : null;
     }
 
     public async Task<JsonObject> CallToolAsync(string callerItemId, string toolName, JsonObject? arguments, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (Dispatcher.UIThread.CheckAccess())
         {
             return await CallOnUiAsync(callerItemId, toolName, arguments).ConfigureAwait(true);
         }
-        return await Dispatcher.UIThread.InvokeAsync(() => CallOnUiAsync(callerItemId, toolName, arguments)).WaitAsync(cancellationToken).ConfigureAwait(false);
+        return await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return CallOnUiAsync(callerItemId, toolName, arguments);
+        }).WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     internal Task<JsonObject> CallOnUiAsync(string callerItemId, string toolName, JsonObject? args)

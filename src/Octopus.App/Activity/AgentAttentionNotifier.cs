@@ -198,6 +198,7 @@ internal sealed class AgentAttentionNotifier(
                 foreach (var chat in updatedBot.Chats) Toast.Dismiss(window, FailedToastId(chat.Id));
                 foreach (var schedule in updatedBot.Schedules) Toast.Dismiss(window, ScheduleFailedToastId(schedule.Id));
             }
+            PruneStaleWorkItemToasts(window);
             return;
         }
 
@@ -221,16 +222,7 @@ internal sealed class AgentAttentionNotifier(
                 var msg = AppLangResources.Format(AppLangResourceKind.BotNotifyWaitingToast, itemBot.Name, workItem.Title);
                 ShowBotToast(window, WorkItemToastId(workItem.Id), msg, ToastKind.Warning, itemBot, targetChat, BotNotificationKind.NeedsPermission, workItem.Id);
             }
-            var stillNeedsYou = bots.Bots
-                .SelectMany(b => b.Items)
-                .Where(i => i.Status == BotWorkItemStatus.NeedsYou)
-                .Select(i => i.Id)
-                .ToHashSet(StringComparer.Ordinal);
-            foreach (var staleId in _notifiedNeedsYouItems.Where(id => !stillNeedsYou.Contains(id)).ToList())
-            {
-                Toast.Dismiss(window, WorkItemToastId(staleId));
-                _notifiedNeedsYouItems.Remove(staleId);
-            }
+            PruneStaleWorkItemToasts(window);
             return;
         }
 
@@ -308,6 +300,21 @@ internal sealed class AgentAttentionNotifier(
         projects.ActivateItem(itemId);
         // The window may be hidden in the tray or minimized.
         tray.ShowWindow();
+    }
+
+    private void PruneStaleWorkItemToasts(TopLevel window)
+    {
+        if (bots is null || _notifiedNeedsYouItems.Count == 0) return;
+        var stillNeedsYou = bots.Bots
+            .SelectMany(b => b.Items)
+            .Where(i => i.Status == BotWorkItemStatus.NeedsYou)
+            .Select(i => i.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var staleId in _notifiedNeedsYouItems.Where(id => !stillNeedsYou.Contains(id)).ToList())
+        {
+            Toast.Dismiss(window, WorkItemToastId(staleId));
+            _notifiedNeedsYouItems.Remove(staleId);
+        }
     }
 
     private void GoToBotChat(string botId, BotChat? chat)

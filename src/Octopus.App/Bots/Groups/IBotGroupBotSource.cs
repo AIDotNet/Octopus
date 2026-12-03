@@ -43,7 +43,33 @@ internal sealed class LocalBotGroupBotSource(IBotService bots, IBotGroupService?
     }).ToArray();
     private IReadOnlyList<BotGroupBotOption> CurrentOptions => shared?.GetLocalGroupMemberOptions(groups?.CurrentGroup)
         ?? new BotGroupSelectionOptions(bots.Bots.Select(b => new BotGroupBotOption(b, "本机")).ToArray(), groups?.CurrentGroup).Members;
-    public event EventHandler<BotChangedEventArgs>? Changed { add => bots.Changed += value; remove => bots.Changed -= value; }
+    private EventHandler<BotChangedEventArgs>? _changed;
+
+    public event EventHandler<BotChangedEventArgs>? Changed
+    {
+        add
+        {
+            var wasEmpty = _changed is null;
+            _changed += value;
+            if (wasEmpty && _changed is not null)
+            {
+                bots.Changed += OnLocalBotsChanged;
+                shared?.HostSnapshotChanged += OnRemoteHostSnapshotChanged;
+            }
+        }
+        remove
+        {
+            _changed -= value;
+            if (_changed is null)
+            {
+                bots.Changed -= OnLocalBotsChanged;
+                shared?.HostSnapshotChanged -= OnRemoteHostSnapshotChanged;
+            }
+        }
+    }
+
+    private void OnLocalBotsChanged(object? sender, BotChangedEventArgs e) => _changed?.Invoke(this, e);
+    private void OnRemoteHostSnapshotChanged(object? sender, string hostId) => _changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Items));
     public void SelectBot(string botId)
     {
         if (BotGroupMemberIdentity.TryParse(botId, out var hostId, out var rawId))

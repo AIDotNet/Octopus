@@ -69,7 +69,7 @@ internal static class SharedBotSnapshot
             Options = i.Options,
             ChatId = i.ChatId,
             Meta = i.Meta,
-            Status = Enum.TryParse<BotWorkItemStatus>(i.Status, true, out var status) ? status : BotWorkItemStatus.Planned,
+            Status = BotWorkItemStatusFormatter.ParseWireValue(i.Status),
         }).ToList(),
         Connectors = message.Connectors.Select(c => new BotConnectorBinding
         {
