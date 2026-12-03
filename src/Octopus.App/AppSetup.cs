@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Avalonia;
+using Avalonia.Media;
 using Octopus.App.Appearance;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
@@ -16,6 +17,13 @@ namespace Octopus.App;
 /// </summary>
 public static class AppSetup
 {
+    /// <summary>
+    /// Bundled SFNT fallback for Avalonia's <c>$Default</c> font family (#211).
+    /// Prevents Linux setups where Skia's platform default is empty and <c>SystemFonts[0]</c> resolves to an
+    /// unreadable Type 1-only family (e.g. Bitstream Charter) from throwing during text shaping.
+    /// </summary>
+    public const string DefaultFontFamilyName = "fonts:Inter#Inter";
+
     // TKCode.Arc.Special 1.3.2-preview.5 does not yet expose UseBranchGraph() on ArcSpecialBuilder.
     // Calling the generated theme factory directly via .NET 10 UnsafeAccessorType keeps NativeAOT trimming
     // able to drop the other ~124 unused Special controls instead of rooting the entire 8.9 MB assembly.
@@ -27,6 +35,10 @@ public static class AppSetup
     public static AppBuilder UseArcApp(this AppBuilder builder) =>
         builder.WithInterFont()
                .WithArcFonts()
+               .With(new FontManagerOptions
+               {
+                   DefaultFamilyName = DefaultFontFamilyName,
+               })
                .UseArc(arc => arc
                    .UseLanguages(AppLanguages.Initial, AppLanguages.Supported)
                    .UseArcMarkdown()     // Markdown rendering for AgentTimelineView, MarkdownViewerView and UpdateNotesView

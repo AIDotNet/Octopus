@@ -40,6 +40,10 @@ RUN --mount=type=cache,id=octopus-nuget,target=/root/.nuget/packages \
 
 FROM ${RUNTIME_BASE_IMAGE} AS runtime
 ARG DEBIAN_FRONTEND=noninteractive
+ARG APP_VERSION=1.0.0
+ARG BASE_IMAGE_VERSION=2026.12.04
+
+LABEL org.octopus.base-image-version="${BASE_IMAGE_VERSION}"
 
 # Base developer toolchain + Avalonia Skia runtime libraries (libfontconfig1, libicu, etc.).
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -96,20 +100,24 @@ RUN mkdir -p "${FNM_DIR}" "${NPM_CONFIG_PREFIX}" "${UV_PYTHON_INSTALL_DIR}" \
     && chown -R octo:octo /usr/local/share/octo-tools
 
 COPY --from=build /out/host /opt/octopus-host
-RUN ln -sf /opt/octopus-host/octopus-host /usr/local/bin/octopus-host \
-    && chmod +x /opt/octopus-host/octopus-host /opt/octopus-host/octopus-signal \
-    && mkdir -p /var/lib/octopus \
-    && chown octo:octo /var/lib/octopus \
+COPY deploy/cloud-host/octopus-supervisor.sh /usr/local/bin/octopus-supervisor
+RUN printf '%s\n' "${APP_VERSION}" > /opt/octopus-host/version.txt \
+    && printf '%s\n' "${BASE_IMAGE_VERSION}" > /etc/octopus-base-image-version \
+    && ln -sf /opt/octopus-host/octopus-host /usr/local/bin/octopus-host \
+    && chmod +x /opt/octopus-host/octopus-host /opt/octopus-host/octopus-signal /usr/local/bin/octopus-supervisor \
+    && mkdir -p /var/lib/octopus/runtime/releases /var/lib/octopus/runtime/staging \
+    && chown -R octo:octo /var/lib/octopus \
     && chmod 0700 /var/lib/octopus
 
 ENV HOME=/home/octo \
     LANG=en_US.UTF-8 \
     LC_ALL=en_US.UTF-8 \
     OCTOPUS_DATA_DIR=/var/lib/octopus \
+    OCTOPUS_RUNTIME_DIR=/var/lib/octopus/runtime \
     PATH="/usr/local/share/octo-tools/npm/bin:/home/octo/.local/bin:/home/octo/.local/share/fnm/aliases/default/bin:${PATH}"
 
 USER octo
 WORKDIR /home/octo
 VOLUME ["/home/octo"]
 
-ENTRYPOINT ["/opt/octopus-host/octopus-host"]
+ENTRYPOINT ["/usr/local/bin/octopus-supervisor"]

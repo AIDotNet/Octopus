@@ -1184,6 +1184,8 @@
     <unit id="AgentGuiQuickPromptTests"><segment><source>Run tests and investigate failures</source><target state="translated">运行测试并排查失败</target></segment></unit>
     <unit id="AgentGuiOpenDiff"><segment><source>View diff tab</source><target state="translated">在 Diff 标签查看</target></segment></unit>
     <unit id="AgentGuiReusePrompt"><segment><source>Edit and resend</source><target state="translated">编辑重发</target></segment></unit>
+    <unit id="AgentGuiEditingMessage"><segment><source>Editing message — sending replaces it and later turns</source><target state="translated">正在编辑消息 — 发送后将替换原消息及后续回复</target></segment></unit>
+    <unit id="AgentGuiCancelEditMessage"><segment><source>Cancel editing</source><target state="translated">取消编辑</target></segment></unit>
     <unit id="AgentGuiUserTurnExpand"><segment><source>Show more</source><target state="translated">展开</target></segment></unit>
     <unit id="AgentGuiUserTurnCollapse"><segment><source>Show less</source><target state="translated">收起</target></segment></unit>
     <unit id="AgentGuiPastedImageLabel"><segment><source>Image{0}</source><target state="translated">图{0}</target></segment></unit>
@@ -1932,6 +1934,26 @@
     <unit id="AccountCloudStageStartingContainer"><segment><source>Starting cloud container…</source><target state="translated">正在启动云容器…</target></segment></unit>
     <unit id="AccountCloudStageWaitingHost"><segment><source>Waiting for Octopus Host to come online…</source><target state="translated">正在等待云主机上线…</target></segment></unit>
     <unit id="AccountCloudStageStoppingContainer"><segment><source>Saving workspace &amp; hibernating…</source><target state="translated">正在保存数据并休眠…</target></segment></unit>
+    <unit id="AccountCloudUpdateBadgeHot"><segment><source>Update available</source><target state="translated">有可用更新</target></segment></unit>
+    <unit id="AccountCloudUpdateBadgeRebuild"><segment><source>Image update</source><target state="translated">有系统镜像更新</target></segment></unit>
+    <unit id="AccountCloudUpdatingBadge"><segment><source>Updating…</source><target state="translated">正在热更新…</target></segment></unit>
+    <unit id="AccountCloudUpdateTitleHot"><segment><source>New Octopus Host available ({0} → {1})</source><target state="translated">发现新版 Octopus Host（{0} → {1}）</target></segment></unit>
+    <unit id="AccountCloudUpdateTitleHotSimple"><segment><source>New Octopus Host available ({0})</source><target state="translated">发现新版 Octopus Host（{0}）</target></segment></unit>
+    <unit id="AccountCloudUpdateDescHot"><segment><source>Isolated hot update restarts only Octopus Host without rebooting the cloud server. Installed packages, tmux, background services and device identity stay intact.</source><target state="translated">支持隔离热更新：仅重启 Octopus Host 服务，不重启云服务器容器，已安装软件、tmux、后台服务与设备标识均保留。</target></segment></unit>
+    <unit id="AccountCloudUpdateBusyWarn"><segment><source>An agent task is currently running; consider updating when idle.</source><target state="translated">当前有运行中的 Agent 任务，建议等任务完成后再更新。</target></segment></unit>
+    <unit id="AccountCloudUpdateStartFirstHint"><segment><source>Start the cloud computer first to apply an isolated hot update.</source><target state="translated">请先启动云主机，再执行隔离热更新。</target></segment></unit>
+    <unit id="AccountCloudUpdateTitleRebuild"><segment><source>System image update available ({0} → {1})</source><target state="translated">发现系统镜像更新（{0} → {1}）</target></segment></unit>
+    <unit id="AccountCloudUpdateTitleRebuildSimple"><segment><source>New system image available</source><target state="translated">发现新版系统镜像</target></segment></unit>
+    <unit id="AccountCloudUpdateDescLegacy"><segment><source>This container runs on a legacy image. Upgrading once enables future zero-restart hot updates (/home/octo is preserved).</source><target state="translated">当前运行在旧版容器镜像上，一次性升级系统镜像后将启用后续零重启热更新（/home/octo 数据保留）。</target></segment></unit>
+    <unit id="AccountCloudUpdateDescBaseImage"><segment><source>A newer base system image is available. Upgrading rebuilds the container OS layer while preserving /home/octo.</source><target state="translated">底层基础系统镜像已更新，升级将重建容器系统层（/home/octo 数据保留）。</target></segment></unit>
+    <unit id="AccountCloudUpdateNowHot"><segment><source>Hot update</source><target state="translated">立即热更新</target></segment></unit>
+    <unit id="AccountCloudUpdateNowRebuild"><segment><source>Upgrade image</source><target state="translated">升级系统镜像</target></segment></unit>
+    <unit id="AccountCloudConfirmUpdateHot"><segment><source>Only Octopus Host will hot-reload (2–5s reconnect). The cloud server container will not restart and background services stay up. Continue?</source><target state="translated">将仅热更新 Octopus Host 服务（约 2~5 秒瞬断重连），不会重启云服务器容器，已安装软件与后台服务不受影响。确认继续？</target></segment></unit>
+    <unit id="AccountCloudConfirmUpdateRebuild"><segment><source>Upgrading rebuilds the container OS layer from the latest image while preserving /home/octo. Continue?</source><target state="translated">升级系统镜像将用最新镜像重建容器系统层，/home/octo 数据完整保留，升级后将支持后续隔离热更新。确认继续？</target></segment></unit>
+    <unit id="AccountCloudUpdateProgressDownloading"><segment><source>Downloading and verifying Octopus Host ({0})…</source><target state="translated">正在下载并校验新版 Octopus Host（{0}）…</target></segment></unit>
+    <unit id="AccountCloudUpdateProgressRestarting"><segment><source>Hot-reloading Octopus Host ({0}) without restarting container…</source><target state="translated">正在切换并热重启 Octopus Host（{0}），容器不重启…</target></segment></unit>
+    <unit id="AccountCloudUpdateProgressGeneric"><segment><source>Starting isolated hot update ({0})…</source><target state="translated">正在下发隔离热更新（{0}）…</target></segment></unit>
+    <unit id="AccountCloudUpdateFailed"><segment><source>Last hot update failed: {0}</source><target state="translated">上次热更新失败：{0}</target></segment></unit>
     <unit id="DeviceCloudHibernated"><segment><source>Hibernated · Click to wake</source><target state="translated">已休眠 · 点击唤醒</target></segment></unit>
     <unit id="DeviceCloudStarting"><segment><source>Waking cloud computer…</source><target state="translated">正在唤醒云主机…</target></segment></unit>
     <unit id="DeviceCloudProvisioning"><segment><source>Provisioning cloud computer…</source><target state="translated">正在开通云主机…</target></segment></unit>

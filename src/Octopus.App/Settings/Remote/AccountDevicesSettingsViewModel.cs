@@ -339,6 +339,57 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
     public bool IsCloudRunning => CloudMachine is { State: "running" };
     public bool IsCloudHibernated => CloudMachine is { State: "hibernated" };
     public bool IsCloudTransitioning => CloudMachine is { State: "provisioning" or "starting" or "stopping" };
+    public bool IsCloudHotUpdating => CloudMachine?.UpdateState is "updating" or "downloading" or "restarting";
+    public bool IsCloudUpdateModeHot => string.Equals(CloudMachine?.UpdateMode, "hot", StringComparison.OrdinalIgnoreCase);
+    public bool HasCloudUpdate => CloudMachine is { UpdateAvailable: true } && !IsCloudHotUpdating;
+    public bool CanUpdateCloud => !IsCloudBusy && !IsCloudTransitioning && !IsCloudHotUpdating && HasCloudUpdate
+        && (!IsCloudUpdateModeHot || (IsCloudRunning && CloudMachine is { Online: true }));
+    public string CloudUpdateBadgeText => IsCloudHotUpdating
+        ? AppLangResources.Get(AppLangResourceKind.AccountCloudUpdatingBadge)
+        : IsCloudUpdateModeHot
+            ? AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateBadgeHot)
+            : AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateBadgeRebuild);
+    public string CloudUpdateTitle => CloudMachine is not { UpdateAvailable: true } m
+        ? ""
+        : IsCloudUpdateModeHot
+            ? (!string.IsNullOrWhiteSpace(m.CurrentVersion) && !string.IsNullOrWhiteSpace(m.LatestVersion)
+                ? string.Format(AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateTitleHot), m.CurrentVersion, m.LatestVersion)
+                : string.Format(AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateTitleHotSimple), m.LatestVersion ?? ""))
+            : (!string.IsNullOrWhiteSpace(m.CurrentVersion) && !string.IsNullOrWhiteSpace(m.LatestVersion)
+                ? string.Format(AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateTitleRebuild), m.CurrentVersion, m.LatestVersion)
+                : AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateTitleRebuildSimple));
+    public string CloudUpdateDescription
+    {
+        get
+        {
+            if (CloudMachine is not { UpdateAvailable: true } m) return "";
+            if (IsCloudUpdateModeHot)
+            {
+                var desc = AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateDescHot);
+                if (m.AgentBusy) desc += " " + AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateBusyWarn);
+                if (!IsCloudRunning || !m.Online) desc += " " + AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateStartFirstHint);
+                return desc;
+            }
+
+            return m.HotUpdateSupported
+                ? AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateDescBaseImage)
+                : AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateDescLegacy);
+        }
+    }
+    public string CloudUpdateActionText => IsCloudUpdateModeHot
+        ? AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateNowHot)
+        : AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateNowRebuild);
+    public string CloudUpdateProgressText => CloudMachine?.UpdateState switch
+    {
+        "downloading" => string.Format(AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateProgressDownloading), CloudMachine.UpdateTargetVersion ?? CloudMachine.LatestVersion ?? ""),
+        "restarting" => string.Format(AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateProgressRestarting), CloudMachine.UpdateTargetVersion ?? CloudMachine.LatestVersion ?? ""),
+        "updating" => string.Format(AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateProgressGeneric), CloudMachine.UpdateTargetVersion ?? CloudMachine.LatestVersion ?? ""),
+        _ => "",
+    };
+    public bool HasCloudUpdateError => string.Equals(CloudMachine?.UpdateState, "failed", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(CloudMachine?.UpdateError);
+    public string CloudUpdateErrorText => HasCloudUpdateError
+        ? string.Format(AppLangResources.Get(AppLangResourceKind.AccountCloudUpdateFailed), CloudMachine!.UpdateError)
+        : "";
     public bool IsCloudFailed => string.Equals(CloudMachine?.State, "failed", StringComparison.OrdinalIgnoreCase);
     public bool IsCloudThrottled => CloudMachine is { Throttled: true };
     public string? CloudMachineErrorText => FormatCloudLastError(CloudMachine);
@@ -354,6 +405,8 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
     public bool HasPendingCloudConfirm => !string.IsNullOrEmpty(PendingCloudConfirm);
     public string CloudConfirmPrompt => PendingCloudConfirm switch
     {
+        "update-hot" => AppLangResources.Get(AppLangResourceKind.AccountCloudConfirmUpdateHot),
+        "update-rebuild" => AppLangResources.Get(AppLangResourceKind.AccountCloudConfirmUpdateRebuild),
         "reset" => AppLangResources.Get(AppLangResourceKind.AccountCloudConfirmReset),
         "delete" => AppLangResources.Get(AppLangResourceKind.AccountCloudConfirmDelete),
         _ => "",
@@ -404,6 +457,17 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
         OnPropertyChanged(nameof(IsCloudRunning));
         OnPropertyChanged(nameof(IsCloudHibernated));
         OnPropertyChanged(nameof(IsCloudTransitioning));
+        OnPropertyChanged(nameof(IsCloudHotUpdating));
+        OnPropertyChanged(nameof(IsCloudUpdateModeHot));
+        OnPropertyChanged(nameof(HasCloudUpdate));
+        OnPropertyChanged(nameof(CanUpdateCloud));
+        OnPropertyChanged(nameof(CloudUpdateBadgeText));
+        OnPropertyChanged(nameof(CloudUpdateTitle));
+        OnPropertyChanged(nameof(CloudUpdateDescription));
+        OnPropertyChanged(nameof(CloudUpdateActionText));
+        OnPropertyChanged(nameof(CloudUpdateProgressText));
+        OnPropertyChanged(nameof(HasCloudUpdateError));
+        OnPropertyChanged(nameof(CloudUpdateErrorText));
         OnPropertyChanged(nameof(IsCloudFailed));
         OnPropertyChanged(nameof(IsCloudThrottled));
         OnPropertyChanged(nameof(CloudMachineErrorText));
@@ -453,6 +517,9 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
     }
 
     [RelayCommand]
+    private void RequestUpdateCloud() => PendingCloudConfirm = IsCloudUpdateModeHot ? "update-hot" : "update-rebuild";
+
+    [RelayCommand]
     private void RequestResetCloud() => PendingCloudConfirm = "reset";
 
     [RelayCommand]
@@ -468,7 +535,20 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
         PendingCloudConfirm = null;
         if (CloudMachine is not { } m) return;
         var previousDeviceId = m.DeviceId;
-        if (action == "reset")
+        if (action == "update-hot")
+        {
+            // Isolated in-place hot update preserves container & device identity (no device retirement needed).
+            await RunCloudActionAsync(ep => RelayCloudClient.UpdateMachineAsync(ep, m.Id, "hot"));
+        }
+        else if (action == "update-rebuild")
+        {
+            await RunCloudActionAsync(ep => RelayCloudClient.UpdateMachineAsync(ep, m.Id, "rebuild"));
+            if (CloudErrorText is null && !string.IsNullOrWhiteSpace(previousDeviceId))
+            {
+                await CleanupRetiredCloudHostAsync(previousDeviceId);
+            }
+        }
+        else if (action == "reset")
         {
             await RunCloudActionAsync(ep => RelayCloudClient.ResetMachineAsync(ep, m.Id));
             if (CloudErrorText is null && !string.IsNullOrWhiteSpace(previousDeviceId))
@@ -607,7 +687,7 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
 
     private void EnsureCloudPolling()
     {
-        if (!IsCloudTransitioning || CloudMachine is not { } machine)
+        if ((!IsCloudTransitioning && !IsCloudHotUpdating) || CloudMachine is not { } machine)
         {
             StopCloudPolling();
             return;
@@ -641,13 +721,14 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
                 {
                     CloudMachine = updated;
                     _cloud?.AcceptSnapshot(true, updated);
-                    if (!IsCloudTransitioning)
+                    if (!IsCloudTransitioning && !IsCloudHotUpdating)
                     {
                         StopCloudPolling();
                         Reloaded = LoadDevicesAsync();
                     }
                 });
-                if (updated.State is not ("provisioning" or "starting" or "stopping")) break;
+                var stillHotUpdating = updated.UpdateState is "updating" or "downloading" or "restarting";
+                if (updated.State is not ("provisioning" or "starting" or "stopping") && !stillHotUpdating) break;
             }
         }
         catch (Exception e) when (e is OperationCanceledException or RelayException)

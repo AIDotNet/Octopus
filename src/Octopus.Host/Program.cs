@@ -71,7 +71,12 @@ internal static class Program
                 .SetupWithoutStarting();
 
             using var deviceTrust = new AccountDeviceTrust(AppHost.Get<RelayAccess>());
-            var startupTask = Task.Run(() => StartHostAsync(options, deviceTrust, cts.Token), cts.Token);
+            var hotReloadRequested = 0;
+            var startupTask = Task.Run(() => StartHostAsync(options, deviceTrust, () =>
+            {
+                Interlocked.Exchange(ref hotReloadRequested, 1);
+                cts.Cancel();
+            }, cts.Token), cts.Token);
             _ = startupTask.ContinueWith(
                 t =>
                 {
@@ -100,7 +105,7 @@ internal static class Program
             }
 
             ShutdownHost();
-            return exitCode;
+            return Volatile.Read(ref hotReloadRequested) == 1 ? CloudHostUpdater.HotReloadExitCode : exitCode;
         }
         catch (Exception ex)
         {
@@ -109,12 +114,13 @@ internal static class Program
         }
     }
 
-    private static async Task StartHostAsync(CloudHostOptions options, AccountDeviceTrust deviceTrust, CancellationToken cancellationToken)
+    private static async Task StartHostAsync(CloudHostOptions options, AccountDeviceTrust deviceTrust, Action requestHotReload, CancellationToken cancellationToken)
     {
         var settings = AppHost.Get<ISettingsStore>();
         var relay = AppHost.Get<RelayAccess>();
         var hostRuntime = AppHost.Get<RemoteHostRuntime>();
         var projects = AppHost.Get<Octopus.App.Services.IProjectService>();
+        using var updater = new CloudHostUpdater(options, hostRuntime, requestHotReload);
 
         // Seed standard shell init files when a fresh persistent volume is mounted over /home/octo so bash login shells
         // source ~/.bashrc (where manual CLI installers typically append PATH exports).
@@ -149,6 +155,15 @@ internal static class Program
         hostRuntime.Changed += () =>
         {
             Console.WriteLine($"[octopus-host] relay state={hostRuntime.RelayState?.ToString() ?? "off"} error={hostRuntime.RelayError ?? "none"}");
+            if (hostRuntime.RelayState == RelayLinkState.Online)
+            {
+                updater.MarkBootHealthy();
+            }
+        };
+
+        hostRuntime.RelayHostUpdateRequested += request =>
+        {
+            _ = Task.Run(() => updater.ApplyUpdateAsync(request, cancellationToken), CancellationToken.None);
         };
 
         // Apply cloud host presets before connecting.
@@ -183,7 +198,7 @@ internal static class Program
         var service = await hostRuntime.GetAsync().ConfigureAwait(false);
         await hostRuntime.ApplyAsync().ConfigureAwait(false);
 
-        Console.WriteLine($"[octopus-host] ready deviceId={service.Identity.Id} name=\"{hostRuntime.DeviceName}\" relay={relay.Url} account={relay.Account?.Id ?? "unsigned"} trustAccount={options.TrustAccountDevices}");
+        Console.WriteLine($"[octopus-host] ready deviceId={service.Identity.Id} name=\"{hostRuntime.DeviceName}\" version={updater.CurrentVersion} hotUpdate={updater.HotUpdateSupported} baseImage={updater.BaseImageVersion ?? "legacy"} relay={relay.Url} account={relay.Account?.Id ?? "unsigned"} trustAccount={options.TrustAccountDevices}");
         if (options.PrintAccessPassword)
         {
             var password = await hostRuntime.GetAccessPasswordAsync().ConfigureAwait(false);
@@ -194,7 +209,7 @@ internal static class Program
         _ = CloudPreviewSkillWriter.WriteWithRetryAsync(relay, options.MachineId, cancellationToken);
 
         // Keep the 30-day refresh token rotating and report activity heartbeats while the cloud host stays up.
-        using var activityReporter = new CloudActivityReporter(hostRuntime, service);
+        using var activityReporter = new CloudActivityReporter(hostRuntime, service, updater);
         await Task.WhenAll(
             relay.KeepFreshAsync(TimeSpan.FromHours(12), cancellationToken),
             activityReporter.RunAsync(cancellationToken)).ConfigureAwait(false);

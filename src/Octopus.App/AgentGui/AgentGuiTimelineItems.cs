@@ -34,16 +34,23 @@ public closed class AgentTimelineItem : ObservableObject
 public sealed partial class UserTurnItem : AgentTimelineItem
 {
     private readonly Action<string>? _onReuse;
+    private readonly Action<UserTurnItem>? _onEdit;
 
     /// <param name="trustLocalAttachmentFiles">
     /// True only for a prompt this user just composed on this machine, whose attached files they chose themselves; the
     /// full-size preview of such a picture then reuses that file instead of storing another copy. Anything replayed from an
     /// agent or a remote host must leave it false: its paths are text, never opened.
     /// </param>
-    public UserTurnItem(string text, IReadOnlyList<AcpPromptAttachment>? attachments = null, Action<string>? onReuse = null, bool trustLocalAttachmentFiles = false)
+    public UserTurnItem(
+        string text,
+        IReadOnlyList<AcpPromptAttachment>? attachments = null,
+        Action<string>? onReuse = null,
+        bool trustLocalAttachmentFiles = false,
+        Action<UserTurnItem>? onEdit = null)
     {
         Text = text;
         _onReuse = onReuse;
+        _onEdit = onEdit;
         ParseCollabMetadata();
         if (attachments is { Count: > 0 })
         {
@@ -107,6 +114,13 @@ public sealed partial class UserTurnItem : AgentTimelineItem
     /// <summary>Message id from a replayed <c>user_message_chunk</c>, used to stitch chunks together.</summary>
     public string? MessageId { get; init; }
 
+    /// <summary>ACP session cursor captured immediately before this user turn was sent (for native cursor fork on edit-and-resend).</summary>
+    public string? BeforeTurnCursorId { get; set; }
+
+    /// <summary>True while this user turn is currently loaded into the composer for edit-and-resend (#215).</summary>
+    [ObservableProperty]
+    public partial bool IsBeingEdited { get; set; }
+
     /// <summary>Appends a replayed chunk of the same user message.</summary>
     public void Append(string delta)
     {
@@ -128,12 +142,20 @@ public sealed partial class UserTurnItem : AgentTimelineItem
 
     public ObservableCollection<AttachmentChipViewModel> Attachments { get; } = [];
     public bool HasAttachments => Attachments.Count > 0;
-    public bool CanReuse => !IsCollabMessage && _onReuse is not null && !string.IsNullOrWhiteSpace(PromptText);
+    public bool CanReuse => !IsCollabMessage && (_onEdit is not null || _onReuse is not null) && !string.IsNullOrWhiteSpace(PromptText);
 
     [RelayCommand]
     private void Reuse()
     {
-        if (CanReuse) _onReuse!(PromptText);
+        if (!CanReuse) return;
+        if (_onEdit is not null)
+        {
+            _onEdit(this);
+        }
+        else
+        {
+            _onReuse!(PromptText);
+        }
     }
 
     private void ParseCollabMetadata()
@@ -183,19 +205,29 @@ public sealed partial class UserTurnItem : AgentTimelineItem
         $"User(chars={_displaySource.Length}, attachments={Attachments.Count}, collab={IsCollabMessage}, expanded={IsExpanded})";
 
     private const string MentionBlockOpen = "<octopus-mentions>";
+    internal const string EditedContextOpen = "<octopus-edited-context>";
+    internal const string EditedContextClose = "</octopus-edited-context>";
 
     [GeneratedRegex(@"<(session|agent)(?: order=""\d+"")? id=""([^""]*)"" label=""([^""]*)""(?: agent=""([^""]*)"")?")]
     private static partial Regex MentionEntryRegex();
 
     /// <summary>
-    /// Drops the mention context block appended to a sent prompt (<c>CollabCoordinator.FormatMentionContextBlock</c>);
-    /// live turns never show it, but <c>session/load</c> replays the prompt as the agent received it. A block still
-    /// streaming in (no closing tag yet) is dropped too.
+    /// Drops internal Octopus wrapper blocks appended/prepended to a sent prompt (<c>&lt;octopus-mentions&gt;</c>
+    /// and <c>&lt;octopus-edited-context&gt;</c>); live turns never show them, but <c>session/load</c> replays the
+    /// prompt as the agent received it. A block still streaming in (no closing tag yet) is dropped too.
     /// </summary>
     private static string StripMentionContextBlock(string text)
     {
-        var at = text.LastIndexOf("\n" + MentionBlockOpen, StringComparison.Ordinal);
-        return at < 0 ? text : text[..at].TrimEnd();
+        var result = text;
+        if (result.StartsWith(EditedContextOpen, StringComparison.Ordinal))
+        {
+            var closeIdx = result.IndexOf(EditedContextClose, EditedContextOpen.Length, StringComparison.Ordinal);
+            result = closeIdx < 0
+                ? ""
+                : result[(closeIdx + EditedContextClose.Length)..].TrimStart('\r', '\n');
+        }
+        var at = result.LastIndexOf("\n" + MentionBlockOpen, StringComparison.Ordinal);
+        return at < 0 ? result : result[..at].TrimEnd();
     }
 
     /// <summary>Rebuilds session / agent chips of a replayed turn from its mention block (live turns already have them).</summary>

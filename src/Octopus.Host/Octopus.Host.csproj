@@ -14,6 +14,10 @@
         <ProjectReference Include="../Octopus.App/Octopus.App.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+        <InternalsVisibleTo Include="Octopus.App.Tests" />
+    </ItemGroup>
+
     <!-- Copy the signal forwarder beside octopus-host so agents launched inside the cloud host report signals. -->
     <Target Name="CopySignalForwarderToHost" AfterTargets="Build">
         <ItemGroup>
