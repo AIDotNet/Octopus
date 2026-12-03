@@ -39,13 +39,8 @@ public partial class ItemRowView : UserControl
         if (source is null) return true;
         if (_model is null || !_model.CanReorder || _model.IsRenaming) return true;
 
-        // If the press landed inside a nested child ItemRowView or the SubagentListView, never drag the parent from it.
-        var closestRow = source.FindAncestorOfType<ItemRowView>(includeSelf: true);
-        if (!ReferenceEquals(closestRow, this)) return true;
-
-        if (source.FindAncestorOfType<SubagentListView>(includeSelf: true) is not null) return true;
-
-        if (ReferenceEquals(source, Editor) || Editor.IsVisualAncestorOf(source)) return true;
+        // Only initiate top-level drag from the primary RowButton (excluding SpawnedChildren gutter, SubagentListView, and Editor).
+        if (!ReferenceEquals(source, RowButton) && !RowButton.IsVisualAncestorOf(source)) return true;
 
         // Ignore secondary toggle buttons inside the row (children pill / subagent pill), but allow RowButton and DragHandle.
         var button = source.FindAncestorOfType<Avalonia.Controls.Button>(includeSelf: true);

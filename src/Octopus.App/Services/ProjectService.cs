@@ -1829,7 +1829,10 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     public void AddItem(Project project, ProjectItem item, bool activate = true)
     {
         project.Items.Add(item);
-        ProjectItemOrder.TrackAddedItem(project, item);
+        if (!ProjectLocation.IsOnRemoteHost(project))
+        {
+            ProjectItemOrder.TrackAddedItem(project, item);
+        }
         if (!activate)
         {
             Raise(ProjectChangeKind.Items, project, item);
@@ -1850,7 +1853,10 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         }
         var position = project.Items.IndexOf(item);
         project.Items.Remove(item);
-        ProjectItemOrder.TrackRemovedItem(project, itemId);
+        if (!ProjectLocation.IsOnRemoteHost(project))
+        {
+            ProjectItemOrder.TrackRemovedItem(project, itemId);
+        }
         _restored.Remove(itemId);
         if (project.ActiveItemId == itemId)
         {
@@ -1893,7 +1899,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     {
         var project = FindProjectOf(itemId);
         var item = project?.Items.FirstOrDefault(i => i.Id == itemId);
-        if (project is null || item is null || itemId == anchorItemId || project.Items.All(i => i.Id != anchorItemId))
+        if (project is null || item is null || ProjectLocation.IsOnRemoteHost(project) || itemId == anchorItemId || project.Items.All(i => i.Id != anchorItemId))
         {
             return;
         }
@@ -1919,7 +1925,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     {
         var project = FindProjectOf(itemId);
         var item = project?.Items.FirstOrDefault(i => i.Id == itemId);
-        if (project is null || item is null) return;
+        if (project is null || item is null || ProjectLocation.IsOnRemoteHost(project)) return;
         if (ProjectItemOrder.MoveTopLevelItemToEdge(project, itemId, toTop))
         {
             Raise(ProjectChangeKind.Order, project, item);
@@ -1930,7 +1936,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     {
         var project = FindProjectOf(itemId);
         var item = project?.Items.FirstOrDefault(i => i.Id == itemId);
-        if (project is null || item is null) return;
+        if (project is null || item is null || ProjectLocation.IsOnRemoteHost(project)) return;
         if (ProjectItemOrder.SetItemPinned(project, itemId, pinned))
         {
             Raise(ProjectChangeKind.Order, project, item);
@@ -1940,7 +1946,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     public void ResetItemOrder(string projectId)
     {
         var project = Find(projectId);
-        if (project is null) return;
+        if (project is null || ProjectLocation.IsOnRemoteHost(project)) return;
         if (ProjectItemOrder.ResetToAutoOrder(project))
         {
             Raise(ProjectChangeKind.Order, project);
@@ -1951,20 +1957,19 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     {
         var project = FindProjectOf(itemId);
         var item = project?.Items.FirstOrDefault(i => i.Id == itemId);
-        if (project is null || item is null || !ProjectItemOrder.IsSession(item)) return;
+        if (project is null || item is null || ProjectLocation.IsOnRemoteHost(project) || !ProjectItemOrder.IsSession(item)) return;
         if (item.LastActivityAt is { } previous && timestamp <= previous) return;
 
         var shouldSave = item.LastActivityAt is null || timestamp - item.LastActivityAt.Value >= TimeSpan.FromSeconds(30);
         item.LastActivityAt = timestamp;
 
-        if (!ProjectLocation.IsOnRemoteHost(project)
-            && project.ItemSortMode == ProjectItemSortMode.Auto
+        if (project.ItemSortMode == ProjectItemSortMode.Auto
             && ProjectItemOrder.ReapplyAutoOrder(project))
         {
             Raise(ProjectChangeKind.Order, project, item, save: shouldSave);
             return;
         }
-        if (shouldSave && !ProjectLocation.IsOnRemoteHost(project))
+        if (shouldSave)
         {
             ScheduleSave();
         }
@@ -2138,19 +2143,36 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     private static bool SyncProjectOrderMetadata(Project existing, RemoteProjectSnapshot snapshot)
     {
         var changed = false;
-        if (snapshot.ItemSortMode is { } mode && existing.ItemSortMode != mode)
+        if (snapshot.ItemSortMode is { } mode)
         {
-            existing.ItemSortMode = mode;
+            if (existing.ItemSortMode != mode)
+            {
+                existing.ItemSortMode = mode;
+                changed = true;
+            }
+            // When the host publishes ItemSortMode, null pin/manual lists mean empty (e.g. last pin removed or reset to Auto).
+            var pins = snapshot.PinnedItemIds ?? [];
+            if (!existing.PinnedItemIds.SequenceEqual(pins, StringComparer.Ordinal))
+            {
+                existing.PinnedItemIds = [.. pins];
+                changed = true;
+            }
+            var manual = mode == ProjectItemSortMode.Manual ? snapshot.ManualItemOrder ?? [] : [];
+            if (!existing.ManualItemOrder.SequenceEqual(manual, StringComparer.Ordinal))
+            {
+                existing.ManualItemOrder = [.. manual];
+                changed = true;
+            }
+            return changed;
+        }
+        if (snapshot.PinnedItemIds is { } legacyPins && !existing.PinnedItemIds.SequenceEqual(legacyPins, StringComparer.Ordinal))
+        {
+            existing.PinnedItemIds = [.. legacyPins];
             changed = true;
         }
-        if (snapshot.PinnedItemIds is { } pins && !existing.PinnedItemIds.SequenceEqual(pins, StringComparer.Ordinal))
+        if (snapshot.ManualItemOrder is { } legacyManual && !existing.ManualItemOrder.SequenceEqual(legacyManual, StringComparer.Ordinal))
         {
-            existing.PinnedItemIds = [.. pins];
-            changed = true;
-        }
-        if (snapshot.ManualItemOrder is { } manual && !existing.ManualItemOrder.SequenceEqual(manual, StringComparer.Ordinal))
-        {
-            existing.ManualItemOrder = [.. manual];
+            existing.ManualItemOrder = [.. legacyManual];
             changed = true;
         }
         return changed;

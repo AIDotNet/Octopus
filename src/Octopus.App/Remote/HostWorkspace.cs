@@ -2415,8 +2415,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             OriginUrl = isGit ? Octopus.Git.RepoIdentity.ReadOriginUrl(project.Path) : null,
             RepoKey = isGit ? Octopus.Git.RepoIdentity.KeyOf(project.Path) : null,
             ItemSortMode = project.ItemSortMode == ProjectItemSortMode.Manual ? "manual" : "auto",
-            PinnedItemIds = project.PinnedItemIds.Count > 0 ? [.. project.PinnedItemIds] : null,
-            ManualItemOrder = project.ItemSortMode == ProjectItemSortMode.Manual && project.ManualItemOrder.Count > 0 ? [.. project.ManualItemOrder] : null,
+            PinnedItemIds = [.. project.PinnedItemIds],
+            ManualItemOrder = project.ItemSortMode == ProjectItemSortMode.Manual ? [.. project.ManualItemOrder] : [],
         };
     }
 

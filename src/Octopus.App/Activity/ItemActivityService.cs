@@ -279,7 +279,7 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
         _signals?.ForgetItem(itemId);
     }
 
-    public void ReportRemote(string itemId, ItemActivity activity) => Set(itemId, activity);
+    public void ReportRemote(string itemId, ItemActivity activity) => Set(itemId, activity, touchActivity: false);
 
     public void ReportStatus(string itemId, ItemActivity activity) => Set(itemId, activity);
 
@@ -298,7 +298,7 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
     }
 
     /// <param name="finished">Going from working to idle is a finished turn, unless the item is on screen.</param>
-    private void Set(string itemId, ItemActivity activity, bool finished = true)
+    private void Set(string itemId, ItemActivity activity, bool finished = true, bool touchActivity = true)
     {
         var before = Of(itemId);
         if (finished && activity == ItemActivity.Idle)
@@ -312,7 +312,7 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
             return;
         }
         _activity[itemId] = activity;
-        if (activity is ItemActivity.Working or ItemActivity.Waiting or ItemActivity.Done)
+        if (touchActivity && activity is ItemActivity.Working or ItemActivity.Waiting or ItemActivity.Done)
         {
             _projects.TouchItemActivity(itemId, DateTimeOffset.UtcNow);
         }

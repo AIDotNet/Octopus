@@ -424,5 +424,92 @@ public class ItemOrderTests
         service.ReconcileRemoteItemOrder(mirrored, ["item-b", "item-a"]);
 
         Assert.Equal(["item-b", "item-a"], mirrored.Items.Select(i => i.Id).ToArray());
+        // Adding mirrored items one-by-one must not wipe host-provided pin or manual order metadata.
+        Assert.Equal(["item-b"], mirrored.PinnedItemIds);
+        Assert.Equal(["item-b", "item-a"], mirrored.ManualItemOrder);
+
+        // Unpinning the last item and resetting Manual -> Auto on host clears client metadata even when snapshot lists are null/empty.
+        service.SyncRemoteHost(
+            "host-1",
+            [
+                new RemoteProjectSnapshot(
+                    RemoteId: "rp-1",
+                    Path: "/srv/demo",
+                    Name: "Demo",
+                    Color: null,
+                    Icon: null,
+                    RemoteImage: null,
+                    CachedImage: null,
+                    RemoteGroupId: null,
+                    Workspaces: null,
+                    ItemSortMode: ProjectItemSortMode.Auto,
+                    PinnedItemIds: null,
+                    ManualItemOrder: null),
+            ]);
+        Assert.Equal(ProjectItemSortMode.Auto, mirrored.ItemSortMode);
+        Assert.Empty(mirrored.PinnedItemIds);
+        Assert.Empty(mirrored.ManualItemOrder);
+
+        // TouchItemActivity / local reorder calls on a remote mirrored project are ignored so host order stays authoritative.
+        var hostTime = new DateTimeOffset(2026, 4, 1, 10, 0, 0, TimeSpan.Zero);
+        itemA.LastActivityAt = hostTime;
+        service.TouchItemActivity(itemA.Id, hostTime.AddHours(1));
+        Assert.Equal(hostTime, itemA.LastActivityAt);
+        service.SetItemPinned(itemA.Id, true);
+        Assert.Empty(mirrored.PinnedItemIds);
+    }
+
+    [Fact]
+    public void Noop_move_in_auto_mode_does_not_switch_to_manual()
+    {
+        var project = new Project { Name = "Demo", Path = "/tmp/demo" };
+        var a = new ProjectItem { Id = "a", Kind = ProjectItemKind.Agent, Title = "A", LastActivityAt = new DateTimeOffset(2026, 4, 1, 12, 0, 0, TimeSpan.Zero) };
+        var b = new ProjectItem { Id = "b", Kind = ProjectItemKind.Agent, Title = "B", LastActivityAt = new DateTimeOffset(2026, 4, 1, 11, 0, 0, TimeSpan.Zero) };
+        project.Items.AddRange([a, b]);
+
+        var changed = ProjectItemOrder.MoveTopLevelItem(project, b.Id, a.Id, after: true);
+        Assert.False(changed);
+        Assert.Equal(ProjectItemSortMode.Auto, project.ItemSortMode);
+    }
+
+    [Fact]
+    public void Cyclic_parent_references_never_drop_sessions()
+    {
+        var project = new Project { Name = "Cycle", Path = "/tmp/cycle" };
+        var a = new ProjectItem { Id = "a", Kind = ProjectItemKind.Agent, Title = "A", ParentItemId = "b" };
+        var b = new ProjectItem { Id = "b", Kind = ProjectItemKind.Agent, Title = "B", ParentItemId = "a" };
+        project.Items.AddRange([a, b]);
+
+        var ordered = ProjectItemOrder.OrderSessionItems(project);
+        Assert.Equal(2, ordered.Count);
+        Assert.Equal(["a", "b"], ordered.Select(i => i.Id).ToArray());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Filter_matching_only_child_keeps_child_non_top_level_and_non_reorderable()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-filter-child-").FullName;
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(dir);
+            var parent = new ProjectItem { Id = "p1", Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Parent Lead" };
+            var child = new ProjectItem { Id = "c1", Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "UniqueChildWorker", ParentItemId = "p1" };
+            projects.AddItem(project, parent, activate: false);
+            projects.AddItem(project, child, activate: false);
+
+            var panel = AppHost.Get<ShellViewModel>().Panel;
+            panel.Filter = "UniqueChildWorker";
+            Frames.Pump();
+
+            var row = Assert.Single(panel.Items);
+            Assert.Equal("c1", row.Id);
+            Assert.False(row.IsTopLevel);
+            Assert.False(row.CanReorder);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
     }
 }

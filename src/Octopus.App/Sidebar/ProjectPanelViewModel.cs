@@ -506,12 +506,31 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         {
             return;
         }
+        var project = _projects.Current;
+        var down = newIndex > oldIndex;
+        var movingRow = _flatItems.Count == _items.Count && !ReferenceEquals(_items[newIndex], _flatItems[newIndex])
+            ? _items[oldIndex]
+            : _items[newIndex];
+        var anchorCandidate = _flatItems.Count == _items.Count && !ReferenceEquals(_items[newIndex], _flatItems[newIndex])
+            ? _items[newIndex]
+            : _items[down ? newIndex - 1 : newIndex + 1];
+
+        if (project is null
+            || ProjectLocation.IsOnRemoteHost(project)
+            || !movingRow.CanReorder
+            || !anchorCandidate.IsTopLevel
+            || movingRow.IsPinned != anchorCandidate.IsPinned)
+        {
+            // Revert any in-place mutation ReorderableList already applied to FlatItems.
+            Rebuild();
+            return;
+        }
+
         // ReorderableList mutates its bound FlatItems collection in-place; mirror that move into Items before saving.
         if (_flatItems.Count == _items.Count && !ReferenceEquals(_items[newIndex], _flatItems[newIndex]))
         {
             _items.Move(oldIndex, newIndex);
         }
-        var down = newIndex > oldIndex;
         var anchor = Items[down ? newIndex - 1 : newIndex + 1];
         _moving = true;
         try
@@ -561,6 +580,19 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
 
         foreach (var row in topLevelRows)
         {
+            var isTopLevel = ProjectItemOrder.IsTopLevelSession(project, row.Item);
+            if (!isTopLevel)
+            {
+                row.IsTopLevel = false;
+                row.CanReorder = false;
+                row.IsPinned = false;
+                row.IsManualOrder = isManual;
+                row.CanMoveToTop = false;
+                row.CanMoveToBottom = false;
+                MarkChildrenNotTopLevel(row);
+                continue;
+            }
+
             var isPinned = ProjectItemOrder.IsPinned(project, row.Id);
             row.IsTopLevel = true;
             row.CanReorder = canReorder;
@@ -666,7 +698,10 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             var rowsById = new Dictionary<string, ItemRowViewModel>(StringComparer.Ordinal);
             var orderedRows = new List<ItemRowViewModel>();
 
-            foreach (var item in ProjectItemOrder.OrderSessionItems(project))
+            var sessionItems = ProjectLocation.IsOnRemoteHost(project)
+                ? project.Items.Where(ProjectItemOrder.IsSession)
+                : ProjectItemOrder.OrderSessionItems(project);
+            foreach (var item in sessionItems)
             {
                 var wsBranch = item.WorkspaceId is { } wid ? _projects.FindWorkspace(project, wid)?.Branch : null;
                 if (filter.Length > 0

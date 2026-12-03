@@ -456,7 +456,11 @@ public partial class ProjectPanelView : UserControl
         }
 
         // Dropping on empty space below items in the same list/workspace places the item at the end of its tier.
-        if (source?.FindAncestorOfType<WorkspaceGroupView>(includeSelf: true)?.DataContext is WorkspaceGroupViewModel wsGroup)
+        if (source?.FindAncestorOfType<ScrollArea>(includeSelf: true) is null)
+        {
+            return null;
+        }
+        if (source.FindAncestorOfType<WorkspaceGroupView>(includeSelf: true)?.DataContext is WorkspaceGroupViewModel wsGroup)
         {
             var expectedWsId = wsGroup.IsDefault ? null : wsGroup.WorkspaceId;
             if (!string.Equals(draggedVm.Item.WorkspaceId, expectedWsId, StringComparison.Ordinal))

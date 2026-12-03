@@ -235,6 +235,10 @@ public static class ProjectItemOrder
 
         var newOrderIds = orderedRoots.Select(i => i.Id).ToList();
         var orderChanged = !previousOrderIds.SequenceEqual(newOrderIds, StringComparer.Ordinal);
+        if (!orderChanged)
+        {
+            return false;
+        }
 
         if (movingPinned)
         {
@@ -423,8 +427,14 @@ public static class ProjectItemOrder
             var item = project.Items[i];
             if (!IsSession(item)) continue;
             indexById[item.Id] = i;
+        }
 
-            var root = ResolveRoot(item, sessionsById);
+        for (var i = 0; i < project.Items.Count; i++)
+        {
+            var item = project.Items[i];
+            if (!IsSession(item)) continue;
+
+            var root = ResolveRoot(item, sessionsById, indexById);
             if (ReferenceEquals(root, item))
             {
                 topLevel.Add(item);
@@ -444,14 +454,36 @@ public static class ProjectItemOrder
         return (topLevel, descendantsByRoot, indexById);
     }
 
-    private static ProjectItem ResolveRoot(ProjectItem item, Dictionary<string, ProjectItem> sessionsById)
+    private static ProjectItem ResolveRoot(
+        ProjectItem item,
+        Dictionary<string, ProjectItem> sessionsById,
+        Dictionary<string, int> indexById)
     {
         var current = item;
-        var visited = new HashSet<string>(StringComparer.Ordinal) { current.Id };
+        var path = new List<ProjectItem> { current };
+        var visitedIndex = new Dictionary<string, int>(StringComparer.Ordinal) { [current.Id] = 0 };
         while (!string.IsNullOrEmpty(current.ParentItemId)
-            && sessionsById.TryGetValue(current.ParentItemId, out var parent)
-            && visited.Add(parent.Id))
+            && sessionsById.TryGetValue(current.ParentItemId, out var parent))
         {
+            if (visitedIndex.TryGetValue(parent.Id, out var cycleStart))
+            {
+                // Break cycles deterministically by electing the earliest item in project.Items as root so no session is dropped.
+                var elected = path[cycleStart];
+                var bestIndex = indexById.GetValueOrDefault(elected.Id, int.MaxValue);
+                for (var k = cycleStart + 1; k < path.Count; k++)
+                {
+                    var candidate = path[k];
+                    var candidateIndex = indexById.GetValueOrDefault(candidate.Id, int.MaxValue);
+                    if (candidateIndex < bestIndex)
+                    {
+                        bestIndex = candidateIndex;
+                        elected = candidate;
+                    }
+                }
+                return elected;
+            }
+            visitedIndex[parent.Id] = path.Count;
+            path.Add(parent);
             current = parent;
         }
         return current;
