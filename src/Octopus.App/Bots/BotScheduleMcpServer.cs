@@ -348,7 +348,7 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
                 "schedule_list" => Task.FromResult(List(bot.Id)),
                 "schedule_delete" => Task.FromResult(Delete(bot.Id, Str(args, "id"))),
                 "channel_send_file" => ChannelSendFileAsync(callerItemId, args),
-                "channel_send_message" => ChannelSendMessageAsync(bot.Id, args),
+                "channel_send_message" => ChannelSendMessageAsync(bot.Id, callerItemId, args),
                 "channel_list_conversations" => Task.FromResult(ChannelListConversations(bot.Id)),
                 _ => Task.FromResult(Error($"Unknown tool: {toolName}")),
             };
@@ -369,13 +369,13 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
         return ok ? Text(message) : Error(message);
     }
 
-    private async Task<JsonObject> ChannelSendMessageAsync(string botId, JsonObject? args)
+    private async Task<JsonObject> ChannelSendMessageAsync(string botId, string callerChatId, JsonObject? args)
     {
         var text = Str(args, "text");
         if (string.IsNullOrWhiteSpace(text)) return Error("text is required.");
         var runtime = _channelRuntime?.Invoke();
         if (runtime is null) return Error("Channel runtime is unavailable.");
-        var (ok, message) = await runtime.SendProactiveMessageAsync(botId, text, Str(args, "conversation")).ConfigureAwait(false);
+        var (ok, message) = await runtime.SendProactiveMessageAsync(botId, text, Str(args, "conversation"), callerChatId).ConfigureAwait(false);
         return ok ? Text(message) : Error(message);
     }
 

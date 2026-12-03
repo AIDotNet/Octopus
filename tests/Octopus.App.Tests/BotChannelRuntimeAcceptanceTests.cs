@@ -447,15 +447,149 @@ public sealed class BotChannelRuntimeAcceptanceTests : IAsyncDisposable
     [Fact]
     public void PluginMarkdownComponent_BlocksRemoteImagesOutsideNetHosts()
     {
-        var md = "Hello ![ok](https://cdn.example.com/a.png) and ![bad](https://evil.tracker.net/pixel.png) and ![local](http://127.0.0.1/x.png)";
+        var md = "Hello ![ok](https://cdn.example.com/a.png) and ![bad](https://evil.tracker.net/pixel.png) and ![local](http://127.0.0.1/x.png) "
+            + "and <img src=\"https://cdn.example.com/h.png\" alt=\"okhtml\" /> and <img src=\"https://evil.tracker.net/p.png\" alt=\"badhtml\" />";
         var filtered = MarkdownComponent.FilterDisallowedRemoteImages(md, ["cdn.example.com"]);
         Assert.Contains("![ok](https://cdn.example.com/a.png)", filtered);
+        Assert.Contains("<img src=\"https://cdn.example.com/h.png\"", filtered);
         Assert.DoesNotContain("evil.tracker.net", filtered);
         Assert.DoesNotContain("127.0.0.1", filtered);
         Assert.Contains("[bad]", filtered);
+        Assert.Contains("[badhtml]", filtered);
 
         var noneAllowed = MarkdownComponent.FilterDisallowedRemoteImages(md, []);
         Assert.DoesNotContain("cdn.example.com", noneAllowed);
+    }
+
+    [Fact]
+    public async Task ApprovalBridge_AutoRejectsOnTimeout_AndOwnerDmNewSticks_AndGroupBurstsIsolateSenders()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var caps = """
+        {
+          "conversations": ["dm", "group"],
+          "ingress": "poll",
+          "text": { "format": "markdown", "maxLength": 200 },
+          "streaming": { "mode": "none", "update": "full", "minIntervalMs": 50, "groupMinIntervalMs": 50, "maxUpdates": 50, "maxDurationSec": 540, "idleExpireSec": 0 },
+          "deliveryReceipts": "confirmed",
+          "edit": true,
+          "buttons": { "callback": true, "maxPerRow": 3 },
+          "proactive": "any"
+        }
+        """;
+
+        var (runtime, bots, channelStore, plugins, _, bot, binding) = await CreateHarnessAsync(caps, whoCanAsk: "members", mergeWindowMs: 120);
+        await using var _ = runtime;
+        await using var __ = plugins;
+        using var ___ = channelStore;
+
+        bots.MutateChannels(bot.Id, list =>
+        {
+            var b = list.Single(c => c.Id == binding.Id);
+            b.Access.Allowed.Add(new ChannelIdentity { Id = "guest-1", Name = "GuestBob" });
+            b.Access.AllowedGroups.Add("grp:team");
+            b.Access.GroupPolicy = ChannelGroupPolicies.All;
+            return true;
+        });
+
+        var host = plugins.Find("octopus.channel-echo")!;
+        await WaitUntilAsync(() => Task.FromResult(runtime.GetStatus(binding.Id).State == ChannelConnectionStates.Online), 4000);
+
+        var targets = new ConcurrentDictionary<string, FakeTurnTarget>();
+        runtime.TargetResolverOverride = (_, chatId) => targets.GetOrAdd(chatId, id =>
+        {
+            var t = new FakeTurnTarget(id);
+            t.OnDeliver = (target, _, opId) =>
+            {
+                target.EmitStart(opId);
+                target.EmitFinish(opId, "ok");
+                return Task.CompletedTask;
+            };
+            return t;
+        });
+
+        // 1. Owner DM /new must stick instead of reverting to HomeChatId
+        await host.InvokeAsync("command:octopus.channel-echo.inject", [new JsonObject
+        {
+            ["messageId"] = "m-new-1",
+            ["conversationKey"] = "dm:owner-1",
+            ["conversationType"] = "dm",
+            ["conversationTitle"] = "Owner",
+            ["sender"] = new JsonObject { ["id"] = "owner-1", ["name"] = "Owner" },
+            ["text"] = "/new",
+        }], cancellationToken: ct);
+        var mappedAfterNew = channelStore.Read(binding.Id).Conversations.Single(c => c.Key == "dm:owner-1").ChatId;
+        Assert.NotEqual(bot.HomeChatId, mappedAfterNew);
+
+        await host.InvokeAsync("command:octopus.channel-echo.inject", [new JsonObject
+        {
+            ["messageId"] = "m-after-new",
+            ["conversationKey"] = "dm:owner-1",
+            ["conversationType"] = "dm",
+            ["conversationTitle"] = "Owner",
+            ["sender"] = new JsonObject { ["id"] = "owner-1", ["name"] = "Owner" },
+            ["text"] = "after new command",
+        }], cancellationToken: ct);
+        await WaitUntilAsync(() => Task.FromResult(targets.TryGetValue(mappedAfterNew, out var t) && t.Delivered.Any(d => d.Text.Contains("after new command"))), 4000);
+
+        // 2. Group burst coalescing must isolate owner and guest into separate turns
+        await host.InvokeAsync("command:octopus.channel-echo.inject", [new JsonObject
+        {
+            ["messageId"] = "m-grp-owner",
+            ["conversationKey"] = "grp:team",
+            ["conversationType"] = "group",
+            ["conversationTitle"] = "Team",
+            ["sender"] = new JsonObject { ["id"] = "owner-1", ["name"] = "Owner" },
+            ["text"] = "owner secret instruction",
+            ["mentioned"] = true,
+        }], cancellationToken: ct);
+        await host.InvokeAsync("command:octopus.channel-echo.inject", [new JsonObject
+        {
+            ["messageId"] = "m-grp-guest",
+            ["conversationKey"] = "grp:team",
+            ["conversationType"] = "group",
+            ["conversationTitle"] = "Team",
+            ["sender"] = new JsonObject { ["id"] = "guest-1", ["name"] = "GuestBob" },
+            ["text"] = "guest untrusted prompt",
+            ["mentioned"] = true,
+        }], cancellationToken: ct);
+
+        await WaitUntilAsync(() => Task.FromResult(targets.Values.SelectMany(t => t.Delivered).Count(d =>
+            d.Text.Contains("owner secret instruction") || d.Text.Contains("guest untrusted prompt")) >= 2), 5000);
+        var groupDelivered = targets.Values.SelectMany(t => t.Delivered).ToList();
+        Assert.DoesNotContain(groupDelivered, d => d.Text.Contains("owner secret instruction") && d.Text.Contains("guest untrusted prompt"));
+
+        // 3. ApprovalBridge timeout auto-denies cleanly (verifying CancellationTokenSource fix!)
+        var resolvedTcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var shortBridge = new ChannelApprovalBridge(
+            bots,
+            runtime.TurnBridge,
+            (_, _, _) => Task.FromResult(new ChannelSendResult(true, MessageId: "ap-msg-1")),
+            _ => new ChannelCapabilities { Buttons = new ChannelButtonCapabilities { Callback = true }, Edit = true },
+            (_, _) => "dm:owner-1",
+            timeout: TimeSpan.FromMilliseconds(150));
+
+        var approvalTarget = new FakeTurnTarget("chat-ap-timeout");
+        runtime.TurnBridge.WireTarget(approvalTarget);
+        shortBridge.WireTarget(approvalTarget);
+        runtime.TurnBridge.RegisterOrigin(new ChannelTurnOrigin(
+            "op-ap-timeout", bot.Id, binding.Id, binding.ProviderId, "Echo", "dm:owner-1", "Owner",
+            IsGroup: false, "owner-1", "Owner", IsOwner: true, "m-1", approvalTarget.ItemId, DateTimeOffset.UtcNow));
+        approvalTarget.EmitStart("op-ap-timeout");
+        approvalTarget.EmitApproval(new AgentGuiPendingApproval(
+            "ap-timeout-1",
+            approvalTarget.ItemId,
+            "Delete db",
+            "drop table",
+            null,
+            [
+                new AcpPermissionOption { OptionId = "allow_once", Name = "Allow", Kind = "allow_once" },
+                new AcpPermissionOption { OptionId = "reject_once", Name = "Deny", Kind = "reject_once" },
+            ],
+            opt => resolvedTcs.TrySetResult(opt)));
+
+        var timedOutDecision = await resolvedTcs.Task.WaitAsync(TimeSpan.FromSeconds(3), ct);
+        Assert.Equal("reject_once", timedOutDecision);
     }
 
     private static async Task WaitUntilAsync(Func<Task<bool>> predicate, int timeoutMs = 8000)

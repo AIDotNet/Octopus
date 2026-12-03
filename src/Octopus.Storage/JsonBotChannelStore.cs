@@ -27,7 +27,9 @@ public sealed class JsonBotChannelStore(IAppPaths paths) : IBotChannelStore, IDi
 
     public Exception? LastError { get; private set; }
 
-    public static string SecretServiceName(string bindingId) => $"Octopus/bot-channels/{bindingId.Trim()}";
+    public const string CredentialsBundleKey = "credentials";
+
+    public static string SecretServiceName(string bindingId) => $"Octopus/bot-channels/{ValidateBindingId(bindingId)}";
 
     public static Task<string?> GetSecretAsync(ISecretStore secrets, string bindingId, string key, CancellationToken ct = default) =>
         secrets.GetAsync(SecretServiceName(bindingId), key, ct);
@@ -37,6 +39,83 @@ public sealed class JsonBotChannelStore(IAppPaths paths) : IBotChannelStore, IDi
 
     public static Task DeleteSecretAsync(ISecretStore secrets, string bindingId, string key, CancellationToken ct = default) =>
         secrets.DeleteAsync(SecretServiceName(bindingId), key, ct);
+
+    /// <summary>Saves all credentials for a channel binding as a single JSON bundle under one secret key for clean deletion.</summary>
+    public static Task SaveCredentialsBundleAsync(
+        ISecretStore secrets,
+        string bindingId,
+        IReadOnlyDictionary<string, string> values,
+        CancellationToken ct = default)
+    {
+        var obj = new System.Text.Json.Nodes.JsonObject();
+        foreach (var (k, v) in values)
+        {
+            if (!string.IsNullOrWhiteSpace(k) && !string.IsNullOrWhiteSpace(v))
+            {
+                obj[k] = v;
+            }
+        }
+        if (obj.Count == 0)
+        {
+            return DeleteCredentialsBundleAsync(secrets, bindingId, ct);
+        }
+        return secrets.SetAsync(SecretServiceName(bindingId), CredentialsBundleKey, obj.ToJsonString(), ct);
+    }
+
+    /// <summary>Loads the single-key JSON credential bundle for a channel binding.</summary>
+    public static async Task<Dictionary<string, string>> LoadCredentialsBundleAsync(
+        ISecretStore secrets,
+        string bindingId,
+        CancellationToken ct = default)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        string? raw;
+        try
+        {
+            raw = await secrets.GetAsync(SecretServiceName(bindingId), CredentialsBundleKey, ct).ConfigureAwait(false);
+        }
+        catch (NotSupportedException)
+        {
+            return result;
+        }
+        if (string.IsNullOrWhiteSpace(raw)) return result;
+        try
+        {
+            if (System.Text.Json.Nodes.JsonNode.Parse(raw) is System.Text.Json.Nodes.JsonObject obj)
+            {
+                foreach (var (k, v) in obj)
+                {
+                    if (v is System.Text.Json.Nodes.JsonValue jv && jv.TryGetValue<string>(out var s))
+                    {
+                        result[k] = s;
+                    }
+                }
+            }
+        }
+        catch (JsonException) { }
+        return result;
+    }
+
+    /// <summary>Deletes the single-key JSON credential bundle (and any legacy known keys if provided).</summary>
+    public static async Task DeleteCredentialsBundleAsync(
+        ISecretStore secrets,
+        string bindingId,
+        CancellationToken ct = default,
+        IEnumerable<string>? legacyKeys = null)
+    {
+        var service = SecretServiceName(bindingId);
+        try { await secrets.DeleteAsync(service, CredentialsBundleKey, ct).ConfigureAwait(false); }
+        catch (NotSupportedException) { }
+        if (legacyKeys is not null)
+        {
+            foreach (var key in legacyKeys)
+            {
+                if (string.IsNullOrWhiteSpace(key) || string.Equals(key, CredentialsBundleKey, StringComparison.Ordinal)) continue;
+                try { await secrets.DeleteAsync(service, key, ct).ConfigureAwait(false); }
+                catch (NotSupportedException) { }
+            }
+        }
+    }
 
     public BotChannelStateDocument Read(string bindingId)
     {
@@ -246,8 +325,25 @@ public sealed class JsonBotChannelStore(IAppPaths paths) : IBotChannelStore, IDi
 
     private string FilePath(string bindingId)
     {
-        var safe = JsonBotStore.SanitizeSlug(bindingId, "channel");
-        return Path.Combine(_dir, $"{safe}.json");
+        var validId = ValidateBindingId(bindingId);
+        return Path.Combine(_dir, $"{validId}.json");
+    }
+
+    public static string ValidateBindingId(string bindingId)
+    {
+        var id = (bindingId ?? "").Trim();
+        if (id.Length == 0 || id.Length > 64)
+        {
+            throw new ArgumentException($"Invalid channel binding id \"{bindingId}\".", nameof(bindingId));
+        }
+        foreach (var ch in id)
+        {
+            if (!(char.IsAsciiLetterOrDigit(ch) || ch is '_' or '-'))
+            {
+                throw new ArgumentException($"Invalid character '{ch}' in channel binding id \"{bindingId}\".", nameof(bindingId));
+            }
+        }
+        return id;
     }
 
     public static BotChannelStateDocument Normalize(BotChannelStateDocument? doc, string bindingId, DateTimeOffset? now = null)
@@ -284,9 +380,13 @@ public sealed class JsonBotChannelStore(IAppPaths paths) : IBotChannelStore, IDi
         foreach (var entry in doc.AuditLog)
         {
             entry.Kind = entry.Kind?.Trim() ?? "";
-            if (entry.Summary is { Length: > MaxAuditSummaryChars })
+            if (!string.IsNullOrEmpty(entry.Summary))
             {
-                entry.Summary = entry.Summary[..MaxAuditSummaryChars];
+                entry.Summary = ChannelSecretRedactor.Redact(entry.Summary);
+                if (entry.Summary.Length > MaxAuditSummaryChars)
+                {
+                    entry.Summary = entry.Summary[..MaxAuditSummaryChars];
+                }
             }
         }
         if (doc.AuditLog.Count > MaxAuditEntries)

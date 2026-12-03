@@ -19,8 +19,8 @@ public static partial class ChannelSecretRedactor
     [GeneratedRegex(@"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b", RegexOptions.CultureInvariant)]
     private static partial Regex GitHubTokenRegex();
 
-    // Telegram Bot API token: <bot_id>:<35+ char secret>
-    [GeneratedRegex(@"\b\d{8,12}:[A-Za-z0-9_\-]{30,}\b", RegexOptions.CultureInvariant)]
+    // Telegram Bot API token: <bot_id>:<secret> — avoid leading \b so "/bot123456789:AA.../" URLs are also redacted!
+    [GeneratedRegex(@"(?<![0-9])\d{6,12}:[A-Za-z0-9_\-]{20,}(?![A-Za-z0-9_\-])", RegexOptions.CultureInvariant)]
     private static partial Regex TelegramTokenRegex();
 
     // Slack tokens

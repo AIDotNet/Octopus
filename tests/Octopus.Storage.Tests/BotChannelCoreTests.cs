@@ -246,12 +246,31 @@ public sealed class BotChannelCoreTests
     [Fact]
     public void SecretRedactor_RedactsTokensAndDeepLinks()
     {
-        var sample = "Use octopus://bot/import?data=secret123 and token 123456789:AAH_abcdefghijklmnopqrstuvwxyz12345 and sk-ant-1234567890abcdefghijklmno";
+        var sample = "Use octopus://bot/import?data=secret123 and https://api.telegram.org/bot123456789:AAH_abcdefghijklmnopqrstuvwxyz12345/getMe and sk-ant-1234567890abcdefghijklmno";
         var redacted = ChannelSecretRedactor.Redact(sample);
 
         Assert.DoesNotContain("secret123", redacted);
         Assert.DoesNotContain("123456789:AAH", redacted);
         Assert.DoesNotContain("sk-ant-123456", redacted);
+        Assert.Contains("/bot[REDACTED]/getMe", redacted);
         Assert.Contains("[REDACTED]", redacted);
+    }
+
+    [Fact]
+    public void MarkdownConverter_HandlesCodeInsideLinkWithoutLeakingControlChars()
+    {
+        var html = ChannelMarkdownConverter.Convert("See [`ChannelRuntime`](https://example.com/docs) now", ChannelTextFormats.TelegramHtml);
+        Assert.DoesNotContain('\0', html);
+        Assert.Equal("See <a href=\"https://example.com/docs\"><code>ChannelRuntime</code></a> now", html);
+    }
+
+    [Fact]
+    public void CommandParser_ValidatesTargetBotHandle()
+    {
+        var mine = ChannelCommandParser.Parse("/status@my_ops_bot", botHandle: "@my_ops_bot");
+        Assert.Equal(ChannelCommandKind.Status, mine.Kind);
+
+        var other = ChannelCommandParser.Parse("/status@other_bot", botHandle: "@my_ops_bot");
+        Assert.Equal(ChannelCommandKind.None, other.Kind);
     }
 }

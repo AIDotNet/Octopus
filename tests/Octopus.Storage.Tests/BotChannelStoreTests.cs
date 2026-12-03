@@ -47,7 +47,7 @@ public sealed class BotChannelStoreTests : IDisposable
         }, immediate: true);
 
         // Immediately readable from a brand-new store instance without waiting for debounce.
-        var filePath = Path.Combine(_tempDir, "bot-channels", $"{JsonBotStore.SanitizeSlug(bindingId, "channel")}.json");
+        var filePath = Path.Combine(_tempDir, "bot-channels", $"{bindingId}.json");
         Assert.True(File.Exists(filePath));
 
         using var store2 = new JsonBotChannelStore(_paths);
@@ -121,6 +121,35 @@ public sealed class BotChannelStoreTests : IDisposable
 
         await JsonBotChannelStore.DeleteSecretAsync(secrets, "ch_abc12345", "token", ct);
         Assert.Null(await JsonBotChannelStore.GetSecretAsync(secrets, "ch_abc12345", "token", ct));
+
+        // Single-key JSON credentials bundle save / load / delete
+        await JsonBotChannelStore.SaveCredentialsBundleAsync(secrets, "ch_bundle01", new Dictionary<string, string>
+        {
+            ["appId"] = "cli_123",
+            ["appSecret"] = "sec_xyz",
+        }, ct);
+        var loaded = await JsonBotChannelStore.LoadCredentialsBundleAsync(secrets, "ch_bundle01", ct);
+        Assert.Equal("cli_123", loaded["appId"]);
+        Assert.Equal("sec_xyz", loaded["appSecret"]);
+        await JsonBotChannelStore.DeleteCredentialsBundleAsync(secrets, "ch_bundle01", ct);
+        Assert.Empty(await JsonBotChannelStore.LoadCredentialsBundleAsync(secrets, "ch_bundle01", ct));
+
+        // Strict bindingId validation prevents slug collisions & path traversal
+        Assert.Throws<ArgumentException>(() => JsonBotChannelStore.ValidateBindingId("../escape"));
+        Assert.Throws<ArgumentException>(() => JsonBotChannelStore.ValidateBindingId("ch/bad"));
+
+        // Audit summary redacts secrets during normalization
+        using var store = new JsonBotChannelStore(_paths);
+        var doc = store.Update("ch_audit01", d =>
+        {
+            d.AuditLog.Add(new ChannelAuditEntry
+            {
+                Kind = "log",
+                Summary = "Failed URL https://api.telegram.org/bot123456789:AAH_abcdefghijklmnopqrstuvwxyz12345/getMe",
+            });
+        }, immediate: true);
+        Assert.DoesNotContain("AAH_abcdef", doc.AuditLog[0].Summary);
+        Assert.Contains("[REDACTED]", doc.AuditLog[0].Summary);
     }
 
     [Fact]

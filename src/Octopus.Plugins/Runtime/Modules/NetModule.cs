@@ -60,7 +60,7 @@ public sealed class NetModule : IPluginApiModule, IDisposable
         }
         var body = call.Text.Length == 0 ? null
             : call.Bool("bodyIsBase64") ? Convert.FromBase64String(call.Text) : Encoding.UTF8.GetBytes(call.Text);
-        var isChannelPlugin = call.Plugin.Manifest.Contributes.Channels.Count > 0 || grants.Has("channels");
+        var isChannelPlugin = grants.Has("channels");
         var requestedTimeoutMs = (int?)call.Long("timeoutMs");
         var maxTimeoutMs = isChannelPlugin ? MaxChannelTimeoutMs : DefaultTimeoutMs;
         var timeoutMs = requestedTimeoutMs is > 0 ? Math.Clamp(requestedTimeoutMs.Value, 1_000, maxTimeoutMs) : DefaultTimeoutMs;
@@ -79,12 +79,16 @@ public sealed class NetModule : IPluginApiModule, IDisposable
 
     private static int ResolveRequestsPerMinute(PluginHost plugin, bool isChannelPlugin)
     {
+        if (!isChannelPlugin)
+        {
+            return RequestsPerMinute;
+        }
         var budgetDetails = plugin.Grants.Details("net.budget");
         if (budgetDetails.Count > 0 && int.TryParse(budgetDetails[0], out var declared) && declared > 0)
         {
             return Math.Clamp(declared, 1, MaxChannelRequestsPerMinute);
         }
-        return isChannelPlugin ? 300 : RequestsPerMinute;
+        return 300;
     }
 
     internal async Task<PluginReply> FetchCoreAsync(
@@ -159,8 +163,13 @@ public sealed class NetModule : IPluginApiModule, IDisposable
                 }
                 if (response.StatusCode == HttpStatusCode.TooManyRequests)
                 {
-                    var wait = response.Headers.RetryAfter?.Delta ?? (response.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow) ?? TimeSpan.FromSeconds(60);
-                    _rates.GetOrAdd((pluginId, url.Host), _ => new RateWindow()).PauseUntil = DateTimeOffset.UtcNow + wait;
+                    var retryAfter = response.Headers.RetryAfter?.Delta
+                        ?? (response.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow);
+                    if (retryAfter is { } wait && wait > TimeSpan.Zero)
+                    {
+                        var clamped = wait > TimeSpan.FromSeconds(60) ? TimeSpan.FromSeconds(60) : wait;
+                        _rates.GetOrAdd((pluginId, url.Host), _ => new RateWindow()).PauseUntil = DateTimeOffset.UtcNow + clamped;
+                    }
                 }
                 byte[] bytes;
                 try
@@ -245,7 +254,7 @@ public sealed class NetModule : IPluginApiModule, IDisposable
         return false;
     }
 
-    private static bool IsLoopbackAddress(IPAddress address)
+    internal static bool IsLoopbackAddress(IPAddress address)
     {
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
         return IPAddress.IsLoopback(address);

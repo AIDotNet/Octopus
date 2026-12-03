@@ -74,12 +74,18 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         public DateTimeOffset StartedAt { get; set; } = DateTimeOffset.UtcNow;
     }
 
+    private sealed class BurstBucket
+    {
+        public List<InboundEnvelopeItem> Items { get; } = [];
+        public CancellationTokenSource? Timer { get; set; }
+    }
+
     private sealed class ConversationPipeline
     {
         public SemaphoreSlim SerialGate { get; } = new(1, 1);
         public Lock BurstLock { get; } = new();
-        public List<InboundEnvelopeItem> BurstBuffer { get; } = [];
-        public CancellationTokenSource? BurstTimer { get; set; }
+        // Bucketed by senderId so guest and owner messages are never coalesced into the same prompt!
+        public Dictionary<string, BurstBucket> BurstBuckets { get; } = new(StringComparer.Ordinal);
         public int ActiveCount;
         public string? ActiveChatId { get; set; }
     }
@@ -445,6 +451,10 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         {
             return new JsonObject { ["ok"] = false, ["reason"] = "unknown_binding" };
         }
+        if (!IsPluginOwnerOfBinding(plugin, binding))
+        {
+            return new JsonObject { ["ok"] = false, ["reason"] = "unauthorized_plugin" };
+        }
 
         var kind = (eventPayload["kind"]?.GetValue<string>() ?? "message").Trim().ToLowerInvariant();
         var convKey = eventPayload["conversationKey"]?.GetValue<string>() ?? eventPayload["chatId"]?.GetValue<string>() ?? "";
@@ -495,12 +505,12 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         {
             _store.Update(binding.Id, doc =>
             {
-                doc.PluginState[$"ownerDm:{sender.Id}"] = JsonSerializer.SerializeToElement(convKey);
+                doc.PluginState[$"ownerDm:{sender.Id}"] = ParseJsonElement(JsonValue.Create(convKey)!.ToJsonString());
             });
         }
 
         // Parse slash commands early so `/pair <code>` works for strangers before access denial!
-        var parsedCmd = ChannelCommandParser.Parse(text);
+        var parsedCmd = ChannelCommandParser.Parse(text, binding.AccountId);
         if (parsedCmd.Kind == ChannelCommandKind.Pair)
         {
             await HandlePairCommandAsync(bot, binding, convKey, sender, parsedCmd.Argument, messageId, cancellationToken).ConfigureAwait(false);
@@ -580,7 +590,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
     public void OnStatus(PluginHost plugin, string connId, string state, string? detail)
     {
         var (bot, binding) = FindBotAndBinding(connId);
-        if (bot is null || binding is null) return;
+        if (bot is null || binding is null || !IsPluginOwnerOfBinding(plugin, binding)) return;
         var normalized = state.Trim().ToLowerInvariant();
         var isErr = normalized is ChannelConnectionStates.Error or ChannelConnectionStates.NeedsLogin or ChannelConnectionStates.Conflict;
         UpdateStatus(bot.Id, binding.Id, normalized, isErr ? null : detail, isErr ? detail : null);
@@ -603,12 +613,19 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
 
     public void OnLog(PluginHost plugin, string connId, string level, string message)
     {
+        var (_, binding) = FindBotAndBinding(connId);
+        if (binding is null || !IsPluginOwnerOfBinding(plugin, binding)) return;
         var isErr = level.Equals("error", StringComparison.OrdinalIgnoreCase);
         AppendAudit(connId, "log", ChannelSecretRedactor.Redact(message), null, null, isErr);
     }
 
     public Task<JsonNode?> GetStateAsync(PluginHost plugin, string connId, string key, CancellationToken cancellationToken)
     {
+        var (_, binding) = FindBotAndBinding(connId);
+        if (binding is null || !IsPluginOwnerOfBinding(plugin, binding))
+        {
+            return Task.FromResult<JsonNode?>(null);
+        }
         var doc = _store.Read(connId);
         if (doc.PluginState.TryGetValue(key, out var val))
         {
@@ -619,10 +636,15 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
 
     public Task SetStateAsync(PluginHost plugin, string connId, string key, JsonNode? value, CancellationToken cancellationToken)
     {
+        var (_, binding) = FindBotAndBinding(connId);
+        if (binding is null || !IsPluginOwnerOfBinding(plugin, binding))
+        {
+            return Task.CompletedTask;
+        }
         _store.Update(connId, doc =>
         {
             if (value is null) doc.PluginState.Remove(key);
-            else doc.PluginState[key] = JsonSerializer.Deserialize<JsonElement>(value.ToJsonString());
+            else doc.PluginState[key] = ParseJsonElement(value.ToJsonString());
         });
         return Task.CompletedTask;
     }
@@ -630,7 +652,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
     public (string InboxRoot, string ChannelSlug)? ResolveInbox(PluginHost plugin, string connId)
     {
         var (bot, binding) = FindBotAndBinding(connId);
-        if (bot is null || binding is null) return null;
+        if (bot is null || binding is null || !IsPluginOwnerOfBinding(plugin, binding)) return null;
         var provider = FindProvider(binding.ProviderId);
         var slug = provider?.ChannelId ?? binding.Id;
         return (_bots.GetHomePath(bot), slug);
@@ -640,13 +662,19 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
 
     private void ScheduleBurstFlush(string botId, string bindingId, ConversationPipeline pipeline, InboundEnvelopeItem item, int mergeMs)
     {
+        var senderBucketKey = string.IsNullOrWhiteSpace(item.Sender.Id) ? "__anon__" : item.Sender.Id;
         lock (pipeline.BurstLock)
         {
-            pipeline.BurstBuffer.Add(item);
-            pipeline.BurstTimer?.Cancel();
-            pipeline.BurstTimer?.Dispose();
+            if (!pipeline.BurstBuckets.TryGetValue(senderBucketKey, out var bucket))
+            {
+                bucket = new BurstBucket();
+                pipeline.BurstBuckets[senderBucketKey] = bucket;
+            }
+            bucket.Items.Add(item);
+            bucket.Timer?.Cancel();
+            bucket.Timer?.Dispose();
             var cts = new CancellationTokenSource();
-            pipeline.BurstTimer = cts;
+            bucket.Timer = cts;
             _ = Task.Run(async () =>
             {
                 try
@@ -655,9 +683,10 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
                     List<InboundEnvelopeItem> batch;
                     lock (pipeline.BurstLock)
                     {
-                        if (pipeline.BurstBuffer.Count == 0) return;
-                        batch = [.. pipeline.BurstBuffer];
-                        pipeline.BurstBuffer.Clear();
+                        if (!pipeline.BurstBuckets.TryGetValue(senderBucketKey, out var current) || current.Items.Count == 0) return;
+                        batch = [.. current.Items];
+                        current.Items.Clear();
+                        current.Timer = null;
                     }
                     await ProcessCoalescedBatchAsync(botId, bindingId, pipeline, batch).ConfigureAwait(false);
                 }
@@ -686,26 +715,38 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         {
             // Step 5: Session mapping
             var isGroup = last.ConversationType is "group" or "thread";
-            var chatId = ResolveOrCreateChatId(bot, binding, last.ConversationKey, last.ConversationType, last.ConversationTitle, last.IsOwner);
+            var chatId = await ResolveOrCreateChatIdAsync(bot, binding, last.ConversationKey, last.ConversationType, last.ConversationTitle, last.IsOwner).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(chatId)) return;
             pipeline.ActiveChatId = chatId;
 
-            // Step 6: Resolve attachments
+            // Step 6: Resolve attachments (only MediaModule-verified FileRefs may supply local paths; reject .. / absolute paths)
             var envelopeAttachments = new List<ChannelPromptAttachment>();
             var fullPaths = new List<string>();
+            var inboxRoot = Path.GetFullPath(Path.Combine(_bots.GetHomePath(bot), "inbox"));
             foreach (var msg in batch)
             {
                 foreach (var att in msg.Attachments)
                 {
-                    var full = att.FullPath;
-                    var rel = att.RelativePath;
+                    string? full = null;
+                    string? rel = null;
                     if (!string.IsNullOrWhiteSpace(att.FileRef)
                         && _media.TryResolveDownloadedFile(att.FileRef, out var resolvedFull, out var resolvedRel, out _))
                     {
-                        full = resolvedFull;
-                        rel = resolvedRel;
+                        if (IsUnderDirectory(resolvedFull, inboxRoot) && File.Exists(resolvedFull))
+                        {
+                            full = resolvedFull;
+                            rel = SanitizeSafeRelativePath(resolvedRel);
+                        }
                     }
-                    if (!string.IsNullOrWhiteSpace(full) && File.Exists(full))
+                    else if (!string.IsNullOrWhiteSpace(att.RelativePath))
+                    {
+                        var safeRel = SanitizeSafeRelativePath(att.RelativePath);
+                        if (safeRel is not null)
+                        {
+                            rel = safeRel;
+                        }
+                    }
+                    if (!string.IsNullOrWhiteSpace(full))
                     {
                         fullPaths.Add(full);
                     }
@@ -748,7 +789,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
                 ChatId: chatId,
                 CreatedAt: _time.GetUtcNow());
 
-            var target = ResolveTurnTarget(bot, chatId);
+            var target = await ResolveTurnTargetAsync(bot, chatId).ConfigureAwait(false);
             if (target is null)
             {
                 await SendSimpleReplyAsync(binding.Id, last.ConversationKey, "无法打开 Bot 会话（可能正在终端模式下运行）。", last.MessageId, CancellationToken.None).ConfigureAwait(false);
@@ -794,7 +835,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         }
     }
 
-    private string? ResolveOrCreateChatId(
+    private async Task<string?> ResolveOrCreateChatIdAsync(
         BotDefinition bot,
         BotChannelBinding binding,
         string conversationKey,
@@ -802,13 +843,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         string conversationTitle,
         bool isOwner)
     {
-        var isGroup = conversationType is "group" or "thread";
-        if (!isGroup && isOwner && binding.Routing.OwnerDmToHome && !string.IsNullOrWhiteSpace(bot.HomeChatId))
-        {
-            UpsertConversationRecord(binding.Id, conversationKey, conversationType, conversationTitle, bot.HomeChatId!);
-            return bot.HomeChatId;
-        }
-
+        // Always check existing conversation mapping FIRST so Owner DM `/new` overrides stick instead of snapping back to Home.
         var state = _store.Read(binding.Id);
         var existing = state.Conversations.FirstOrDefault(c => string.Equals(c.Key, conversationKey, StringComparison.Ordinal));
         if (existing is { ChatId.Length: > 0 } && bot.Chats.Any(c => string.Equals(c.Id, existing.ChatId, StringComparison.Ordinal)))
@@ -817,9 +852,16 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
             return existing.ChatId;
         }
 
+        var isGroup = conversationType is "group" or "thread";
+        if (!isGroup && isOwner && binding.Routing.OwnerDmToHome && !string.IsNullOrWhiteSpace(bot.HomeChatId))
+        {
+            UpsertConversationRecord(binding.Id, conversationKey, conversationType, conversationTitle, bot.HomeChatId!);
+            return bot.HomeChatId;
+        }
+
         var providerTitle = FindProvider(binding.ProviderId)?.Title ?? binding.DisplayName;
         var title = string.IsNullOrWhiteSpace(conversationTitle) ? providerTitle : $"{providerTitle} · {conversationTitle}";
-        var created = _bots.CreateChannelChat(bot.Id, binding.Id, conversationKey, title, activate: false);
+        var created = await RunOnUiAsync(() => _bots.CreateChannelChat(bot.Id, binding.Id, conversationKey, title, activate: false)).ConfigureAwait(false);
         if (created is null) return null;
 
         UpsertConversationRecord(binding.Id, conversationKey, conversationType, conversationTitle, created.Id);
@@ -853,17 +895,20 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         });
     }
 
-    private IChannelTurnTarget? ResolveTurnTarget(BotDefinition bot, string chatId)
+    private async Task<IChannelTurnTarget?> ResolveTurnTargetAsync(BotDefinition bot, string chatId)
     {
         if (TargetResolverOverride is { } over)
         {
             return over(bot, chatId);
         }
-        var item = _bots.EnsureChatOpenInBackground(bot.Id, chatId);
-        if (item is null) return null;
-        var project = _bots.GetBackingProject(bot);
-        var control = _tabs()?.GetOrCreate(project, item);
-        return control?.DataContext is AgentGuiTabViewModel vm ? new AgentGuiChannelTurnTarget(vm) : null;
+        return await RunOnUiAsync<IChannelTurnTarget?>(() =>
+        {
+            var item = _bots.EnsureChatOpenInBackground(bot.Id, chatId);
+            if (item is null) return null;
+            var project = _bots.GetBackingProject(bot);
+            var control = _tabs()?.GetOrCreate(project, item);
+            return control?.DataContext is AgentGuiTabViewModel vm ? new AgentGuiChannelTurnTarget(vm) : null;
+        }).ConfigureAwait(false);
     }
 
     // ---------------------------------------------------------------- access control & commands
@@ -920,13 +965,17 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         CancellationToken ct)
     {
         ChannelPendingRequest? created = null;
-        _bots.MutateChannels(bot.Id, list =>
+        await RunOnUiAsync(() =>
         {
-            var target = list.FirstOrDefault(c => string.Equals(c.Id, binding.Id, StringComparison.Ordinal));
-            if (target is null) return false;
-            created = ChannelPairingManager.CreateOrReusePendingRequest(target.Access, sender, convKey, sampleMessage, _time.GetUtcNow());
-            return created is not null;
-        });
+            _bots.MutateChannels(bot.Id, list =>
+            {
+                var target = list.FirstOrDefault(c => string.Equals(c.Id, binding.Id, StringComparison.Ordinal));
+                if (target is null) return false;
+                created = ChannelPairingManager.CreateOrReusePendingRequest(target.Access, sender, convKey, sampleMessage, _time.GetUtcNow());
+                return created is not null;
+            });
+            return true;
+        }).ConfigureAwait(false);
 
         var msg = created is not null
             ? $"这是私人 Bot。请把配对码 `{created.Code}` 发给主人批准，或发送 `/pair <主人提供的配对码>` 完成配对。"
@@ -950,13 +999,17 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         }
 
         ChannelPairingVerifyResult? result = null;
-        _bots.MutateChannels(bot.Id, list =>
+        await RunOnUiAsync(() =>
         {
-            var target = list.FirstOrDefault(c => string.Equals(c.Id, binding.Id, StringComparison.Ordinal));
-            if (target is null) return false;
-            result = _pairing.TryVerify(binding.Id, target.Access, sender, rawCode, _time.GetUtcNow());
-            return result.Outcome == ChannelPairingVerifyOutcome.Success;
-        });
+            _bots.MutateChannels(bot.Id, list =>
+            {
+                var target = list.FirstOrDefault(c => string.Equals(c.Id, binding.Id, StringComparison.Ordinal));
+                if (target is null) return false;
+                result = _pairing.TryVerify(binding.Id, target.Access, sender, rawCode, _time.GetUtcNow());
+                return result.Outcome == ChannelPairingVerifyOutcome.Success;
+            });
+            return true;
+        }).ConfigureAwait(false);
 
         var reply = result?.Outcome switch
         {
@@ -992,7 +1045,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
             {
                 var providerTitle = FindProvider(binding.ProviderId)?.Title ?? binding.DisplayName;
                 var title = string.IsNullOrWhiteSpace(convTitle) ? providerTitle : $"{providerTitle} · {convTitle}";
-                var fresh = _bots.CreateChannelChat(bot.Id, binding.Id, convKey, title, activate: false);
+                var fresh = await RunOnUiAsync(() => _bots.CreateChannelChat(bot.Id, binding.Id, convKey, title, activate: false)).ConfigureAwait(false);
                 if (fresh is not null)
                 {
                     UpsertConversationRecord(binding.Id, convKey, convType, convTitle, fresh.Id);
@@ -1035,15 +1088,17 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         }
     }
 
-    private Task HandleStopCommandAsync(BotDefinition bot, BotChannelBinding binding, string convKey)
+    private async Task HandleStopCommandAsync(BotDefinition bot, BotChannelBinding binding, string convKey)
     {
         if (_pipelines.TryGetValue($"{binding.Id}:{convKey}", out var pipeline)
             && !string.IsNullOrWhiteSpace(pipeline.ActiveChatId))
         {
-            var target = ResolveTurnTarget(bot, pipeline.ActiveChatId!);
-            target?.CancelActiveTurn();
+            var target = await ResolveTurnTargetAsync(bot, pipeline.ActiveChatId!).ConfigureAwait(false);
+            if (target is not null)
+            {
+                await RunOnUiAsync(() => { target.CancelActiveTurn(); return true; }).ConfigureAwait(false);
+            }
         }
-        return Task.CompletedTask;
     }
 
     // ---------------------------------------------------------------- owner management & wizard APIs
@@ -1131,19 +1186,13 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         return JsonNode.Parse(json)?.AsObject() ?? new JsonObject();
     }
 
-    public async Task SaveCredentialsAsync(string bindingId, IReadOnlyDictionary<string, string> secrets, CancellationToken ct = default)
+    public Task SaveCredentialsAsync(string bindingId, IReadOnlyDictionary<string, string> secrets, CancellationToken ct = default) =>
+        JsonBotChannelStore.SaveCredentialsBundleAsync(_secrets, bindingId, secrets, ct);
+
+    public Task DeleteCredentialsAsync(string bindingId, string? providerId = null, CancellationToken ct = default)
     {
-        foreach (var (key, value) in secrets)
-        {
-            if (string.IsNullOrWhiteSpace(value))
-            {
-                await JsonBotChannelStore.DeleteSecretAsync(_secrets, bindingId, key, ct).ConfigureAwait(false);
-            }
-            else
-            {
-                await JsonBotChannelStore.SetSecretAsync(_secrets, bindingId, key, value, ct).ConfigureAwait(false);
-            }
-        }
+        var legacyKeys = FindProvider(providerId)?.Auth.Fields.Select(f => f.Key).Concat(["token", "appId", "appSecret"]);
+        return JsonBotChannelStore.DeleteCredentialsBundleAsync(_secrets, bindingId, ct, legacyKeys);
     }
 
     public string BuildSanitizedDiagnostics(string bindingId)
@@ -1177,19 +1226,27 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         }
         var (bot, binding) = FindBotAndBinding(origin.BindingId);
         if (bot is null || binding is null) return (false, "Channel binding not found.");
+        if (!origin.IsOwner)
+        {
+            return (false, "channel_send_file is restricted to owner-initiated turns.");
+        }
+        if (string.Equals(ResolveTurnPermission(bot, binding), ChannelPermissions.ReadOnly, StringComparison.OrdinalIgnoreCase))
+        {
+            return (false, "channel_send_file is disabled when this channel is in read_only mode.");
+        }
 
-        // Validate path is inside Bot home directory OR Bot working directory.
+        // Validate path is inside Bot home directory OR Bot working directory (resolving symlinks to prevent escape).
         var homeRoot = Path.GetFullPath(_bots.GetHomePath(bot));
         var workRoot = string.IsNullOrWhiteSpace(bot.WorkingDirectory) ? homeRoot : Path.GetFullPath(bot.WorkingDirectory);
         var resolved = Path.IsPathRooted(filePath) ? Path.GetFullPath(filePath) : Path.GetFullPath(Path.Combine(workRoot, filePath));
 
-        if (!IsUnderDirectory(resolved, homeRoot) && !IsUnderDirectory(resolved, workRoot))
-        {
-            return (false, "File path must stay inside the Bot's home directory or working directory.");
-        }
         if (!File.Exists(resolved))
         {
             return (false, $"File not found: {filePath}");
+        }
+        if (!IsUnderDirectory(resolved, homeRoot) && !IsUnderDirectory(resolved, workRoot))
+        {
+            return (false, "File path must stay inside the Bot's home directory or working directory.");
         }
 
         var caps = ResolveCapabilities(binding.Id);
@@ -1218,10 +1275,30 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         return res.Ok ? (true, $"Sent {Path.GetFileName(resolved)} to {origin.PlatformName}.") : (false, res.Error ?? "Failed to send file.");
     }
 
-    public async Task<(bool Ok, string Message)> SendProactiveMessageAsync(string botId, string text, string? conversationKey, CancellationToken ct = default)
+    public async Task<(bool Ok, string Message)> SendProactiveMessageAsync(string botId, string text, string? conversationKey, string? callerChatId = null, CancellationToken ct = default)
     {
         var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
         if (bot is null) return (false, "Bot not found.");
+
+        if (!string.IsNullOrWhiteSpace(callerChatId)
+            && TurnBridge.TryGetActiveOriginForChat(callerChatId, out var activeOrigin)
+            && activeOrigin is not null)
+        {
+            if (!activeOrigin.IsOwner)
+            {
+                return (false, "channel_send_message is restricted to owner-initiated or local turns.");
+            }
+            var (_, activeBinding) = FindBotAndBinding(activeOrigin.BindingId);
+            if (activeBinding is not null
+                && string.Equals(ResolveTurnPermission(bot, activeBinding), ChannelPermissions.ReadOnly, StringComparison.OrdinalIgnoreCase))
+            {
+                return (false, "channel_send_message is disabled when this channel is in read_only mode.");
+            }
+        }
+        else if (string.Equals(bot.WhoCanAsk, "anyone", StringComparison.OrdinalIgnoreCase))
+        {
+            return (false, "channel_send_message is disabled while this Bot allows anyone (read_only mode).");
+        }
 
         BotChannelBinding? targetBinding = null;
         string? targetConv = null;
@@ -1413,8 +1490,15 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
     private async Task<JsonObject> LoadCredentialsAsync(string bindingId, ChannelProviderDescriptor provider, CancellationToken ct)
     {
         var creds = new JsonObject();
+        var bundle = await JsonBotChannelStore.LoadCredentialsBundleAsync(_secrets, bindingId, ct).ConfigureAwait(false);
+        foreach (var (k, v) in bundle)
+        {
+            creds[k] = v;
+        }
+        // Backwards-compatible fallback for legacy per-field secrets stored prior to bundle format.
         foreach (var field in provider.Auth.Fields)
         {
+            if (creds.ContainsKey(field.Key)) continue;
             try
             {
                 var val = await JsonBotChannelStore.GetSecretAsync(_secrets, bindingId, field.Key, ct).ConfigureAwait(false);
@@ -1422,8 +1506,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
             }
             catch (NotSupportedException) { }
         }
-        // Also check generic "token" / "credentials" slot for QR login flows
-        if (provider.Auth.Kind == "qr")
+        if (provider.Auth.Kind == "qr" && !creds.ContainsKey("token"))
         {
             try
             {
@@ -1500,12 +1583,90 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
 
     private static bool IsUnderDirectory(string candidateFullPath, string rootFullPath)
     {
-        var rootWithSep = rootFullPath.EndsWith(Path.DirectorySeparatorChar)
-            ? rootFullPath
-            : rootFullPath + Path.DirectorySeparatorChar;
+        var resolvedCandidate = ResolveRealPath(candidateFullPath);
+        var resolvedRoot = ResolveRealPath(rootFullPath);
+        var rootWithSep = resolvedRoot.EndsWith(Path.DirectorySeparatorChar)
+            ? resolvedRoot
+            : resolvedRoot + Path.DirectorySeparatorChar;
         var cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return string.Equals(candidateFullPath, rootFullPath, cmp)
-            || candidateFullPath.StartsWith(rootWithSep, cmp);
+        return string.Equals(resolvedCandidate, resolvedRoot, cmp)
+            || resolvedCandidate.StartsWith(rootWithSep, cmp);
+    }
+
+    private static string ResolveRealPath(string path)
+    {
+        var full = Path.GetFullPath(path);
+        try
+        {
+            if (File.Exists(full))
+            {
+                var target = File.ResolveLinkTarget(full, returnFinalTarget: true);
+                if (target is not null) full = Path.GetFullPath(target.FullName);
+            }
+            else if (Directory.Exists(full))
+            {
+                var target = Directory.ResolveLinkTarget(full, returnFinalTarget: true);
+                if (target is not null) full = Path.GetFullPath(target.FullName);
+            }
+            // Also resolve symlinked ancestor directories for the remaining path tail.
+            var parts = new Stack<string>();
+            var cursor = full;
+            while (!string.IsNullOrEmpty(cursor))
+            {
+                if (Directory.Exists(cursor))
+                {
+                    var dirTarget = Directory.ResolveLinkTarget(cursor, returnFinalTarget: true);
+                    var baseDir = dirTarget is not null ? Path.GetFullPath(dirTarget.FullName) : cursor;
+                    while (parts.Count > 0) baseDir = Path.Combine(baseDir, parts.Pop());
+                    return Path.GetFullPath(baseDir);
+                }
+                var parent = Path.GetDirectoryName(cursor);
+                if (string.IsNullOrEmpty(parent) || string.Equals(parent, cursor, StringComparison.Ordinal)) break;
+                parts.Push(Path.GetFileName(cursor));
+                cursor = parent;
+            }
+        }
+        catch { }
+        return full;
+    }
+
+    private static string? SanitizeSafeRelativePath(string? relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath)) return null;
+        var normalized = relativePath.Replace('\\', '/').Trim();
+        if (normalized.Length == 0 || normalized.StartsWith('/') || Path.IsPathRooted(normalized)) return null;
+        foreach (var seg in normalized.Split('/'))
+        {
+            if (seg == ".." || seg == "." || seg.Contains(':', StringComparison.Ordinal)) return null;
+        }
+        return normalized;
+    }
+
+    private bool IsPluginOwnerOfBinding(PluginHost plugin, BotChannelBinding binding)
+    {
+        if (_connections.TryGetValue(binding.Id, out var conn))
+        {
+            return ReferenceEquals(conn.Host, plugin)
+                || string.Equals(conn.PluginId, plugin.Id, StringComparison.Ordinal);
+        }
+        var slash = binding.ProviderId.IndexOf('/');
+        var declaredPluginId = slash > 0 ? binding.ProviderId[..slash] : binding.ProviderId;
+        return string.Equals(declaredPluginId, plugin.Id, StringComparison.Ordinal);
+    }
+
+    private static JsonElement ParseJsonElement(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.Clone();
+    }
+
+    private static Task<T> RunOnUiAsync<T>(Func<T> action)
+    {
+        if (Avalonia.Application.Current is null || Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+        {
+            return Task.FromResult(action());
+        }
+        return Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(action).GetTask();
     }
 
     private DateTimeOffset ParseEventTimestamp(JsonNode? node)
@@ -1533,10 +1694,12 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         foreach (var node in arr)
         {
             if (node is not JsonObject obj) continue;
+            // Never accept untrusted FullPath from a plugin; local paths must come from MediaModule-verified FileRefs.
+            var safeRel = SanitizeSafeRelativePath(obj["relativePath"]?.GetValue<string>());
             list.Add(new InboundAttachment(
                 FileRef: obj["ref"]?.GetValue<string>() ?? obj["fileRef"]?.GetValue<string>(),
-                RelativePath: obj["relativePath"]?.GetValue<string>(),
-                FullPath: obj["fullPath"]?.GetValue<string>(),
+                RelativePath: safeRel,
+                FullPath: null,
                 Kind: obj["kind"]?.GetValue<string>() ?? "file"));
         }
         return list;
@@ -1573,6 +1736,18 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         _bots.Changed -= OnBotsChanged;
         _plugins.HostChanged -= OnPluginHostChanged;
         foreach (var (id, _) in _restartTimers.ToArray()) CancelPendingRestart(id);
+        foreach (var (_, pipeline) in _pipelines.ToArray())
+        {
+            lock (pipeline.BurstLock)
+            {
+                foreach (var (_, bucket) in pipeline.BurstBuckets)
+                {
+                    try { bucket.Timer?.Cancel(); } catch { }
+                    bucket.Timer?.Dispose();
+                }
+                pipeline.BurstBuckets.Clear();
+            }
+        }
         foreach (var (_, conn) in _connections.ToArray())
         {
             await StopConnectionInternalAsync(conn).ConfigureAwait(false);

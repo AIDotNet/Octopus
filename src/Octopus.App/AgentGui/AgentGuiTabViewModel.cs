@@ -73,7 +73,8 @@ public sealed partial class QueuedPrompt : ObservableObject
         bool isTransferredSteering = false,
         string? collabCallerLabel = null,
         string? collabCallerDevice = null,
-        string? permissionOverride = null)
+        string? permissionOverride = null,
+        string? operationId = null)
     {
         Text = text;
         Attachments = attachments;
@@ -85,6 +86,7 @@ public sealed partial class QueuedPrompt : ObservableObject
         CollabCallerDevice = collabCallerDevice;
         IsTransferredSteering = isTransferredSteering;
         PermissionOverride = permissionOverride;
+        OperationId = operationId;
         _onSendNow = onSendNow;
         _onEdit = onEdit;
         _onMoveUp = onMoveUp;
@@ -105,6 +107,8 @@ public sealed partial class QueuedPrompt : ObservableObject
     public string? CollabCallerDevice { get; }
     /// <summary>Optional turn-level permission mode override (restored automatically after this turn finishes).</summary>
     public string? PermissionOverride { get; }
+    /// <summary>Independent non-collab operation id (e.g. channel turn opId) so channel turns never pollute Collab state.</summary>
+    public string? OperationId { get; }
     public bool HasCollabIdentity =>
         !string.IsNullOrWhiteSpace(CollabThreadId)
         || !string.IsNullOrWhiteSpace(CollabTaskId)
@@ -955,31 +959,31 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
             if (!HasStarted)
             {
-                EnqueuePrompt(trimmed, attached, collabTaskId: opId, permissionOverride: permissionOverride);
+                EnqueuePrompt(trimmed, attached, permissionOverride: permissionOverride, operationId: opId);
                 EnsureStarted();
                 tcs.TrySetResult(true);
                 return;
             }
             if (State == AgentGuiState.Connecting)
             {
-                EnqueuePrompt(trimmed, attached, collabTaskId: opId, permissionOverride: permissionOverride);
+                EnqueuePrompt(trimmed, attached, permissionOverride: permissionOverride, operationId: opId);
                 tcs.TrySetResult(true);
                 return;
             }
             if (_session is null || State is AgentGuiState.Disconnected or AgentGuiState.Error)
             {
-                EnqueuePrompt(trimmed, attached, collabTaskId: opId, permissionOverride: permissionOverride);
+                EnqueuePrompt(trimmed, attached, permissionOverride: permissionOverride, operationId: opId);
                 _ = ConnectAsync();
                 tcs.TrySetResult(true);
                 return;
             }
             if (_isTurnActive || IsTurnActive)
             {
-                EnqueuePrompt(trimmed, attached, collabTaskId: opId, permissionOverride: permissionOverride);
+                EnqueuePrompt(trimmed, attached, permissionOverride: permissionOverride, operationId: opId);
                 tcs.TrySetResult(true);
                 return;
             }
-            _ = StartPumpAsync(CreateQueuedPrompt(trimmed, attached, collabTaskId: opId, permissionOverride: permissionOverride));
+            _ = StartPumpAsync(CreateQueuedPrompt(trimmed, attached, permissionOverride: permissionOverride, operationId: opId));
             tcs.TrySetResult(true);
         });
         return await tcs.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -2652,7 +2656,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         bool isTransferredSteering = false,
         string? collabCallerLabel = null,
         string? collabCallerDevice = null,
-        string? permissionOverride = null) =>
+        string? permissionOverride = null,
+        string? operationId = null) =>
         new(
             text,
             attachments,
@@ -2668,7 +2673,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             isTransferredSteering: isTransferredSteering,
             collabCallerLabel: collabCallerLabel,
             collabCallerDevice: collabCallerDevice,
-            permissionOverride: permissionOverride);
+            permissionOverride: permissionOverride,
+            operationId: operationId);
 
     private void EnqueuePrompt(
         string text,
@@ -2679,11 +2685,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         bool collabExpectReply = false,
         string? collabCallerLabel = null,
         string? collabCallerDevice = null,
-        string? permissionOverride = null)
+        string? permissionOverride = null,
+        string? operationId = null)
     {
         QueuedPrompts.Add(CreateQueuedPrompt(text, attachments, collabThreadId, collabTaskId, collabDeliveryId,
             collabExpectReply, collabCallerLabel: collabCallerLabel, collabCallerDevice: collabCallerDevice,
-            permissionOverride: permissionOverride));
+            permissionOverride: permissionOverride, operationId: operationId));
         RefreshQueueState();
     }
 
@@ -3097,7 +3104,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
 
             _manualStopRequested = false;
-            await ExecutePromptAsync(activeSession, next.Text, next.Attachments, effectiveTurn, effectiveExpectReply, next.PermissionOverride);
+            await ExecutePromptAsync(activeSession, next.Text, next.Attachments, effectiveTurn, effectiveExpectReply, next.PermissionOverride, next.OperationId);
             next = null;
 
             // 1. An urgent "Send Now" prompt always dispatches immediately after the cancelled turn settles.
@@ -3135,7 +3142,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         IReadOnlyList<AcpPromptAttachment> attached,
         CollabTurnRef? collabTurn = null,
         bool collabExpectReply = false,
-        string? permissionOverride = null)
+        string? permissionOverride = null,
+        string? operationIdOverride = null)
     {
         string? previousPermissionId = null;
         var hasPermissionOverride = !string.IsNullOrWhiteSpace(permissionOverride);
@@ -3145,7 +3153,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             previousPermissionId = Composer.SelectedPermissionId;
             if (!string.Equals(previousPermissionId, mappedPerm, StringComparison.Ordinal))
             {
+                // Await ApplyPermissionAsync (SetModeAsync) BEFORE sending the prompt so a guest/channel turn
+                // never races against a previous elevated permission mode.
                 SetUi(() => Composer.SelectedPermissionId = mappedPerm);
+                await ApplyPermissionAsync(mappedPerm).ConfigureAwait(false);
             }
             else
             {
@@ -3158,7 +3169,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             collabTurn = collabTurn with { CallerLabel = fromLabel };
         }
-        var operationId = collabTurn?.TaskId;
+        var operationId = !string.IsNullOrWhiteSpace(operationIdOverride) ? operationIdOverride : collabTurn?.TaskId;
         var turnStartedAt = DateTimeOffset.UtcNow;
         var turnSettled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var myEpoch = Interlocked.Increment(ref _turnEpochSeq);
@@ -3472,6 +3483,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 var restorePerm = previousPermissionId;
                 SetUi(() => Composer.SelectedPermissionId = restorePerm);
+                if (!string.IsNullOrWhiteSpace(restorePerm))
+                {
+                    await ApplyPermissionAsync(restorePerm).ConfigureAwait(false);
+                }
             }
             if (!keepOwnership && collabTurn is { DeliveryId: { Length: > 0 } delId })
             {

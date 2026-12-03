@@ -27,7 +27,7 @@ public sealed record ChannelParsedCommand(
 /// </summary>
 public static class ChannelCommandParser
 {
-    public static ChannelParsedCommand Parse(string? text)
+    public static ChannelParsedCommand Parse(string? text, string? botHandle = null)
     {
         if (string.IsNullOrWhiteSpace(text)) return ChannelParsedCommand.None;
         var trimmed = text.Trim();
@@ -37,8 +37,21 @@ public static class ChannelCommandParser
         var rawCmd = firstSpace < 0 ? trimmed : trimmed[..firstSpace];
         var rest = firstSpace < 0 ? string.Empty : trimmed[(firstSpace + 1)..].Trim();
 
-        // Support Telegram group syntax "/cmd@my_bot args"
+        // Support Telegram group syntax "/cmd@my_bot args" — verify target handle matches this channel's bot when known.
         var atIdx = rawCmd.IndexOf('@');
+        if (atIdx > 0)
+        {
+            var targetHandle = rawCmd[(atIdx + 1)..].Trim();
+            if (!string.IsNullOrWhiteSpace(botHandle))
+            {
+                var expected = botHandle.Trim().TrimStart('@');
+                if (!string.IsNullOrWhiteSpace(expected)
+                    && !string.Equals(targetHandle, expected, StringComparison.OrdinalIgnoreCase))
+                {
+                    return ChannelParsedCommand.None;
+                }
+            }
+        }
         var cmd = (atIdx > 0 ? rawCmd[..atIdx] : rawCmd).ToLowerInvariant();
 
         switch (cmd)

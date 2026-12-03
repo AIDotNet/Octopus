@@ -150,4 +150,39 @@ public sealed class ChannelPluginEngineTests
         var ecbOut = CryptoModule.AesEcbDecryptBytes(aes.Key, ecbCipher);
         Assert.Equal(plain, ecbOut);
     }
+
+    [Fact]
+    public void PluginGrants_TreatsNetSocketsAsListScopedPreventingSilentEscalation()
+    {
+        var manifest = PluginManifestReader.Parse("""
+        {
+          "schema": 1,
+          "id": "acme.sock",
+          "name": "Sock",
+          "version": "1.0.0",
+          "engines": { "api": 0 },
+          "main": "main.js",
+          "permissions": {
+            "channels": true,
+            "net": { "sockets": ["a.example.com", "*.evil.example"] }
+          }
+        }
+        """, null, PluginSource.File).Manifest!;
+
+        var record = new PluginRecord
+        {
+            ScopedGrants =
+            [
+                new PluginPermissionGrant("channels", "granted", null, null),
+                new PluginPermissionGrant("net.sockets", null, ["a.example.com"], null),
+            ],
+        };
+
+        var grants = new PluginGrants(manifest, record, builtin: false);
+        var details = grants.Details("net.sockets");
+        Assert.Contains("a.example.com", details);
+        Assert.DoesNotContain("*.evil.example", details);
+        var req = manifest.Permissions.Requests.Single(r => r.Key == "net.sockets");
+        Assert.False(grants.IsGranted(req));
+    }
 }

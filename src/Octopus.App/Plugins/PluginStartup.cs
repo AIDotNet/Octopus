@@ -20,7 +20,7 @@ public static class PluginStartup
     /// </summary>
     public static bool AutoStart { get; set; } = true;
 
-    public static async Task StartAsync()
+    public static async Task StartAsync(bool applyThemes = true)
     {
         if (!AutoStart) return;
         try
@@ -125,7 +125,10 @@ public static class PluginStartup
             // Off the UI thread: reading packages and starting engines is not the window's work.
             await Task.Run(manager.StartAsync);
             await AppHost.Get<Bots.Channels.BotChannelRuntime>().StartAsync();
-            AppHost.Get<PluginThemes>().Apply();
+            if (applyThemes && Avalonia.Application.Current is not null)
+            {
+                await Dispatcher.UIThread.InvokeAsync(() => AppHost.Get<PluginThemes>().Apply());
+            }
             await manager.ProjectOpenedAsync(projects.Current?.Path);
 
             var scanner = AppHost.Get<IAgentScanner>();

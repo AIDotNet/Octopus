@@ -19,6 +19,8 @@ public sealed class SocketModule : IPluginApiModule, IDisposable
 
     private readonly Func<string, CancellationToken, Task<IPAddress[]>> _resolveHost;
     private readonly ConcurrentDictionary<string, ManagedSocket> _sockets = new(StringComparer.Ordinal);
+    private readonly Lock _slotGate = new();
+    private readonly Dictionary<PluginHost, int> _slotsByPlugin = new(ReferenceEqualityComparer.Instance);
     private long _nextId;
 
     private sealed class ManagedSocket(string id, PluginHost plugin, ClientWebSocket ws, CancellationTokenSource cts)
@@ -42,6 +44,10 @@ public sealed class SocketModule : IPluginApiModule, IDisposable
             CloseAndDispose(s);
         }
         _sockets.Clear();
+        lock (_slotGate)
+        {
+            _slotsByPlugin.Clear();
+        }
     }
 
     public void Register(PluginApiRouter router)
@@ -58,7 +64,29 @@ public sealed class SocketModule : IPluginApiModule, IDisposable
             if (ReferenceEquals(s.Plugin, plugin) && _sockets.TryRemove(id, out _))
             {
                 CloseAndDispose(s);
+                ReleaseSlot(plugin);
             }
+        }
+    }
+
+    private bool TryReserveSlot(PluginHost plugin)
+    {
+        lock (_slotGate)
+        {
+            var current = _slotsByPlugin.GetValueOrDefault(plugin);
+            if (current >= MaxSocketsPerPlugin) return false;
+            _slotsByPlugin[plugin] = current + 1;
+            return true;
+        }
+    }
+
+    private void ReleaseSlot(PluginHost plugin)
+    {
+        lock (_slotGate)
+        {
+            if (!_slotsByPlugin.TryGetValue(plugin, out var current)) return;
+            if (current <= 1) _slotsByPlugin.Remove(plugin);
+            else _slotsByPlugin[plugin] = current - 1;
         }
     }
 
@@ -74,86 +102,98 @@ public sealed class SocketModule : IPluginApiModule, IDisposable
             throw new PluginApiException("Io", $"{url.Host} resolves only to internal addresses.");
         }
 
-        // Enforce max 2 concurrent connections per plugin.
-        var activeCount = _sockets.Values.Count(s => ReferenceEquals(s.Plugin, call.Plugin));
-        if (activeCount >= MaxSocketsPerPlugin)
+        // Atomically reserve a connection slot BEFORE awaiting DNS / TCP connect to eliminate concurrent TOCTOU.
+        if (!TryReserveSlot(call.Plugin))
         {
             throw new PluginApiException("Limit", $"At most {MaxSocketsPerPlugin} concurrent socket connections are allowed.");
         }
 
-        // Resolve DNS and block SSRF private/internal addresses unless explicitly allowed localhost.
-        var allowLoopback = NetModule.AllowsLoopbackForHost(url.Host, allowedHosts);
-        var addresses = await _resolveHost(url.Host, cancellationToken).ConfigureAwait(false);
-        var usable = addresses.Where(a => !NetModule.IsInternal(a) || (allowLoopback && IPAddress.IsLoopback(a))).ToArray();
-        if (usable.Length == 0)
-        {
-            throw new PluginApiException("Io", $"{url.Host} resolves only to internal addresses.");
-        }
-
-        var ws = new ClientWebSocket();
-        if (call["headers"] is JsonObject headers)
-        {
-            foreach (var (k, v) in headers)
-            {
-                if (v is JsonValue jv && jv.TryGetValue<string>(out var text)
-                    && !k.Equals("Cookie", StringComparison.OrdinalIgnoreCase)
-                    && !k.Equals("Host", StringComparison.OrdinalIgnoreCase))
-                {
-                    ws.Options.SetRequestHeader(k, text);
-                }
-            }
-        }
-        if (call["protocols"] is JsonArray protocols)
-        {
-            foreach (var p in protocols)
-            {
-                if (p is JsonValue jv && jv.TryGetValue<string>(out var proto) && !string.IsNullOrWhiteSpace(proto))
-                {
-                    ws.Options.AddSubProtocol(proto);
-                }
-            }
-        }
-
-        var httpHandler = new SocketsHttpHandler
-        {
-            UseCookies = false,
-            Credentials = null,
-            ConnectTimeout = TimeSpan.FromSeconds(10),
-            ConnectCallback = async (ctx, ct) =>
-            {
-                var resolved = await _resolveHost(ctx.DnsEndPoint.Host, ct).ConfigureAwait(false);
-                var ok = resolved.Where(a => !NetModule.IsInternal(a) || (allowLoopback && IPAddress.IsLoopback(a))).ToArray();
-                if (ok.Length == 0) throw new HttpRequestException($"{ctx.DnsEndPoint.Host} resolves only to internal addresses.");
-                var sock = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-                try
-                {
-                    await sock.ConnectAsync(ok, ctx.DnsEndPoint.Port, ct).ConfigureAwait(false);
-                    return new NetworkStream(sock, ownsSocket: true);
-                }
-                catch
-                {
-                    sock.Dispose();
-                    throw;
-                }
-            },
-        };
-
+        var slotOwnedByManaged = false;
+        ClientWebSocket? ws = null;
         try
         {
-            using var invoker = new HttpMessageInvoker(httpHandler, disposeHandler: true);
-            await ws.ConnectAsync(url, invoker, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception e) when (e is WebSocketException or HttpRequestException or IOException)
-        {
-            ws.Dispose();
-            throw new PluginApiException("Io", e.Message);
-        }
+            // Resolve DNS and block SSRF private/internal addresses unless explicitly allowed localhost.
+            var allowLoopback = NetModule.AllowsLoopbackForHost(url.Host, allowedHosts);
+            var addresses = await _resolveHost(url.Host, cancellationToken).ConfigureAwait(false);
+            var usable = addresses.Where(a => !NetModule.IsInternal(a) || (allowLoopback && NetModule.IsLoopbackAddress(a))).ToArray();
+            if (usable.Length == 0)
+            {
+                throw new PluginApiException("Io", $"{url.Host} resolves only to internal addresses.");
+            }
 
-        var id = $"ws_{Interlocked.Increment(ref _nextId)}";
-        var managed = new ManagedSocket(id, call.Plugin, ws, new CancellationTokenSource());
-        _sockets[id] = managed;
-        _ = Task.Run(() => ReceiveLoopAsync(managed));
-        return PluginReply.Of(new JsonObject { ["id"] = id });
+            ws = new ClientWebSocket();
+            if (call["headers"] is JsonObject headers)
+            {
+                foreach (var (k, v) in headers)
+                {
+                    if (v is JsonValue jv && jv.TryGetValue<string>(out var text)
+                        && !k.Equals("Cookie", StringComparison.OrdinalIgnoreCase)
+                        && !k.Equals("Host", StringComparison.OrdinalIgnoreCase))
+                    {
+                        ws.Options.SetRequestHeader(k, text);
+                    }
+                }
+            }
+            if (call["protocols"] is JsonArray protocols)
+            {
+                foreach (var p in protocols)
+                {
+                    if (p is JsonValue jv && jv.TryGetValue<string>(out var proto) && !string.IsNullOrWhiteSpace(proto))
+                    {
+                        ws.Options.AddSubProtocol(proto);
+                    }
+                }
+            }
+
+            var httpHandler = new SocketsHttpHandler
+            {
+                UseCookies = false,
+                Credentials = null,
+                ConnectTimeout = TimeSpan.FromSeconds(10),
+                ConnectCallback = async (ctx, ct) =>
+                {
+                    var resolved = await _resolveHost(ctx.DnsEndPoint.Host, ct).ConfigureAwait(false);
+                    var ok = resolved.Where(a => !NetModule.IsInternal(a) || (allowLoopback && NetModule.IsLoopbackAddress(a))).ToArray();
+                    if (ok.Length == 0) throw new HttpRequestException($"{ctx.DnsEndPoint.Host} resolves only to internal addresses.");
+                    var sock = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+                    try
+                    {
+                        await sock.ConnectAsync(ok, ctx.DnsEndPoint.Port, ct).ConfigureAwait(false);
+                        return new NetworkStream(sock, ownsSocket: true);
+                    }
+                    catch
+                    {
+                        sock.Dispose();
+                        throw;
+                    }
+                },
+            };
+
+            try
+            {
+                using var invoker = new HttpMessageInvoker(httpHandler, disposeHandler: true);
+                await ws.ConnectAsync(url, invoker, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is WebSocketException or HttpRequestException or IOException)
+            {
+                throw new PluginApiException("Io", e.Message);
+            }
+
+            var id = $"ws_{Interlocked.Increment(ref _nextId)}";
+            var managed = new ManagedSocket(id, call.Plugin, ws, new CancellationTokenSource());
+            _sockets[id] = managed;
+            slotOwnedByManaged = true;
+            _ = Task.Run(() => ReceiveLoopAsync(managed));
+            return PluginReply.Of(new JsonObject { ["id"] = id });
+        }
+        finally
+        {
+            if (!slotOwnedByManaged)
+            {
+                ws?.Dispose();
+                ReleaseSlot(call.Plugin);
+            }
+        }
     }
 
     private async Task<PluginReply> SendAsync(PluginCall call, CancellationToken cancellationToken)
@@ -205,23 +245,29 @@ public sealed class SocketModule : IPluginApiModule, IDisposable
     private async Task<PluginReply> CloseAsync(PluginCall call, CancellationToken cancellationToken)
     {
         var id = call.RequiredString("id");
-        if (_sockets.TryRemove(id, out var managed) && ReferenceEquals(managed.Plugin, call.Plugin))
+        // Verify ownership BEFORE removing from _sockets so another plugin cannot close/evict sockets it does not own.
+        if (!_sockets.TryGetValue(id, out var existing) || !ReferenceEquals(existing.Plugin, call.Plugin))
+        {
+            return PluginReply.Empty;
+        }
+        if (_sockets.TryRemove(new KeyValuePair<string, ManagedSocket>(id, existing)))
         {
             var code = (WebSocketCloseStatus)((int?)call.Long("code") ?? (int)WebSocketCloseStatus.NormalClosure);
             var reason = call.String("reason") ?? "";
             try
             {
-                if (managed.WebSocket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+                if (existing.WebSocket.State is WebSocketState.Open or WebSocketState.CloseReceived)
                 {
                     using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     cts.CancelAfter(TimeSpan.FromSeconds(2));
-                    await managed.WebSocket.CloseAsync(code, reason, cts.Token).ConfigureAwait(false);
+                    await existing.WebSocket.CloseAsync(code, reason, cts.Token).ConfigureAwait(false);
                 }
             }
             catch { }
             finally
             {
-                CloseAndDispose(managed);
+                CloseAndDispose(existing);
+                ReleaseSlot(existing.Plugin);
             }
         }
         return PluginReply.Empty;
@@ -300,9 +346,10 @@ public sealed class SocketModule : IPluginApiModule, IDisposable
         }
         finally
         {
-            if (_sockets.TryRemove(managed.Id, out _))
+            if (_sockets.TryRemove(new KeyValuePair<string, ManagedSocket>(managed.Id, managed)))
             {
                 CloseAndDispose(managed);
+                ReleaseSlot(managed.Plugin);
             }
         }
     }

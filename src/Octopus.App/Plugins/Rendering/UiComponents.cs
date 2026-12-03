@@ -656,6 +656,12 @@ internal sealed partial class MarkdownComponent : IUiComponent
     [GeneratedRegex(@"!\[(?<alt>[^\]]*)\]\((?<url>[^)\s]+)(?<title>(?:\s+""[^""]*"")?)\)", RegexOptions.CultureInvariant)]
     private static partial Regex MarkdownImageRegex();
 
+    [GeneratedRegex(@"<img\b[^>]*?\bsrc\s*=\s*(?:""(?<url>[^""]*)""|'(?<url>[^']*)'|(?<url>[^\s>]+))[^>]*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex HtmlImageTagRegex();
+
+    [GeneratedRegex(@"\balt\s*=\s*(?:""(?<alt>[^""]*)""|'(?<alt>[^']*)')", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex HtmlAltAttrRegex();
+
     private static readonly MarkdownServices NoRemoteImageServices = new()
     {
         Plugins = AgentMarkdownLinks.DefaultPlugins,
@@ -687,22 +693,40 @@ internal sealed partial class MarkdownComponent : IUiComponent
 
     internal static string FilterDisallowedRemoteImages(string markdown, IReadOnlyList<string> allowedHosts)
     {
-        if (string.IsNullOrEmpty(markdown) || !markdown.Contains("![", StringComparison.Ordinal)) return markdown;
-        return MarkdownImageRegex().Replace(markdown, m =>
+        if (string.IsNullOrEmpty(markdown)) return markdown;
+        var result = markdown;
+        if (result.Contains("![", StringComparison.Ordinal))
         {
-            var rawUrl = m.Groups["url"].Value.Trim();
-            if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri)) return m.Value;
-            if (uri.Scheme is not ("http" or "https")) return m.Value;
+            result = MarkdownImageRegex().Replace(result, m =>
+            {
+                var rawUrl = m.Groups["url"].Value.Trim();
+                if (IsRemoteImageAllowed(rawUrl, allowedHosts)) return m.Value;
+                var alt = m.Groups["alt"].Value;
+                return string.IsNullOrWhiteSpace(alt) ? "" : $"[{alt}]";
+            });
+        }
+        if (result.Contains("<img", StringComparison.OrdinalIgnoreCase))
+        {
+            result = HtmlImageTagRegex().Replace(result, m =>
+            {
+                var rawUrl = m.Groups["url"].Value.Trim();
+                if (IsRemoteImageAllowed(rawUrl, allowedHosts)) return m.Value;
+                var altMatch = HtmlAltAttrRegex().Match(m.Value);
+                var alt = altMatch.Success ? altMatch.Groups["alt"].Value : "";
+                return string.IsNullOrWhiteSpace(alt) ? "" : $"[{alt}]";
+            });
+        }
+        return result;
+    }
 
-            var allowed = allowedHosts.Count > 0
-                && NetModule.HostAllowed(uri.Host, allowedHosts)
-                && (uri.Scheme == Uri.UriSchemeHttps || (uri.IsLoopback && NetModule.AllowsLoopbackForHost(uri.Host, allowedHosts)))
-                && (!NetModule.IsInternalHost(uri) || NetModule.AllowsLoopbackForHost(uri.Host, allowedHosts));
-
-            if (allowed) return m.Value;
-            var alt = m.Groups["alt"].Value;
-            return string.IsNullOrWhiteSpace(alt) ? "" : $"[{alt}]";
-        });
+    private static bool IsRemoteImageAllowed(string rawUrl, IReadOnlyList<string> allowedHosts)
+    {
+        if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri)) return true;
+        if (uri.Scheme is not ("http" or "https")) return true;
+        return allowedHosts.Count > 0
+            && NetModule.HostAllowed(uri.Host, allowedHosts)
+            && (uri.Scheme == Uri.UriSchemeHttps || (uri.IsLoopback && NetModule.AllowsLoopbackForHost(uri.Host, allowedHosts)))
+            && (!NetModule.IsInternalHost(uri) || NetModule.AllowsLoopbackForHost(uri.Host, allowedHosts));
     }
 }
 

@@ -1072,7 +1072,35 @@ export const media = Object.freeze({
   }, options.signal),
 });
 
+const activeSockets = new Map();
+const earlySocketEvents = new Map();
+let socketRouterStarted = false;
+
+function ensureSocketRouter() {
+  if (socketRouterStarted) return;
+  socketRouterStarted = true;
+  const route = (kind, ev) => {
+    if (!ev || !ev.id) return;
+    const entry = activeSockets.get(ev.id);
+    if (entry) {
+      entry.dispatch(kind, ev);
+      return;
+    }
+    let buf = earlySocketEvents.get(ev.id);
+    if (!buf) {
+      buf = [];
+      earlySocketEvents.set(ev.id, buf);
+    }
+    if (buf.length < 256) buf.push({ kind, ev });
+  };
+  onHost('socket.message')(ev => route('message', ev));
+  onHost('socket.close')(ev => route('close', ev));
+  onHost('socket.error')(ev => route('error', ev));
+}
+
 export async function socket(url, options = {}) {
+  // Subscribe BEFORE socket.open so frames sent immediately by the server upon handshake are never dropped.
+  ensureSocketRouter();
   const { id } = await cancellable('socket.open', {
     url,
     headers: options.headers ?? {},
@@ -1091,31 +1119,34 @@ export async function socket(url, options = {}) {
     else queue.push(item);
   };
 
-  const subMsg = onHost('socket.message')(ev => {
-    if (!ev || ev.id !== id) return;
-    const frame = ev.kind === 'binary'
-      ? { kind: 'binary', data: bytesIn(ev.base64), base64: ev.base64 }
-      : { kind: 'text', data: ev.text, text: ev.text };
-    for (const fn of [...msgListeners]) { try { fn(frame); } catch (e) { reportError(e); } }
-    pushFrame({ done: false, value: frame });
-  });
-  const subClose = onHost('socket.close')(ev => {
-    if (!ev || ev.id !== id) return;
-    closed = true;
-    cleanup();
-    for (const fn of [...closeListeners]) { try { fn(ev); } catch (e) { reportError(e); } }
-    while (waiters.length > 0) waiters.shift()({ done: true, value: ev });
-    queue.push({ done: true, value: ev });
-  });
-  const subErr = onHost('socket.error')(ev => {
-    if (!ev || ev.id !== id) return;
-    for (const fn of [...errListeners]) { try { fn(ev); } catch (e) { reportError(e); } }
-  });
-
   function cleanup() {
-    subMsg.dispose();
-    subClose.dispose();
-    subErr.dispose();
+    activeSockets.delete(id);
+    earlySocketEvents.delete(id);
+  }
+
+  function dispatch(kind, ev) {
+    if (kind === 'message') {
+      const frame = ev.kind === 'binary'
+        ? { kind: 'binary', data: bytesIn(ev.base64), base64: ev.base64 }
+        : { kind: 'text', data: ev.text, text: ev.text };
+      for (const fn of [...msgListeners]) { try { fn(frame); } catch (e) { reportError(e); } }
+      pushFrame({ done: false, value: frame });
+    } else if (kind === 'close') {
+      closed = true;
+      cleanup();
+      for (const fn of [...closeListeners]) { try { fn(ev); } catch (e) { reportError(e); } }
+      while (waiters.length > 0) waiters.shift()({ done: true, value: ev });
+      queue.push({ done: true, value: ev });
+    } else if (kind === 'error') {
+      for (const fn of [...errListeners]) { try { fn(ev); } catch (e) { reportError(e); } }
+    }
+  }
+
+  activeSockets.set(id, { dispatch });
+  const buffered = earlySocketEvents.get(id);
+  if (buffered) {
+    earlySocketEvents.delete(id);
+    for (const item of buffered) dispatch(item.kind, item.ev);
   }
 
   return Object.freeze({

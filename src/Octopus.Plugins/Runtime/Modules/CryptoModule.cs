@@ -17,8 +17,8 @@ public sealed class CryptoModule : IPluginApiModule
     {
         router.Request("crypto.hmacSha256", (call, _) =>
         {
-            var key = DecodeBase64(call.RequiredString("key"), "key");
-            var data = DecodeBase64(call.Text.Length > 0 ? call.Text : call.RequiredString("data"), "data");
+            var key = DecodeBase64(call.String("key") ?? "", "key");
+            var data = DecodeBase64(call.Text.Length > 0 ? call.Text : call.String("data") ?? "", "data");
             var mac = HMACSHA256.HashData(key, data);
             return Task.FromResult(PluginReply.Of(new JsonObject
             {
@@ -29,7 +29,7 @@ public sealed class CryptoModule : IPluginApiModule
 
         router.Request("crypto.sha256", (call, _) =>
         {
-            var data = DecodeBase64(call.Text.Length > 0 ? call.Text : call.RequiredString("data"), "data");
+            var data = DecodeBase64(call.Text.Length > 0 ? call.Text : call.String("data") ?? "", "data");
             var hash = SHA256.HashData(data);
             return Task.FromResult(PluginReply.Of(new JsonObject
             {
@@ -40,7 +40,7 @@ public sealed class CryptoModule : IPluginApiModule
 
         router.Request("crypto.sha1", (call, _) =>
         {
-            var data = DecodeBase64(call.Text.Length > 0 ? call.Text : call.RequiredString("data"), "data");
+            var data = DecodeBase64(call.Text.Length > 0 ? call.Text : call.String("data") ?? "", "data");
 #pragma warning disable CA5350 // Required by external IM webhook/signature verification protocols
             var hash = SHA1.HashData(data);
 #pragma warning restore CA5350
@@ -53,9 +53,9 @@ public sealed class CryptoModule : IPluginApiModule
 
         router.Request("crypto.aesCbcDecrypt", (call, _) =>
         {
-            var key = DecodeBase64(call.RequiredString("key"), "key");
-            var iv = DecodeBase64(call.RequiredString("iv"), "iv");
-            var data = DecodeBase64(call.Text.Length > 0 ? call.Text : call.RequiredString("data"), "data");
+            var key = DecodeBase64(call.String("key") ?? "", "key");
+            var iv = DecodeBase64(call.String("iv") ?? "", "iv");
+            var data = DecodeBase64(call.Text.Length > 0 ? call.Text : call.String("data") ?? "", "data");
             var blockSize = (int?)call.Long("blockSize") ?? 16;
             var plain = AesCbcDecryptBytes(key, iv, data, blockSize);
             return Task.FromResult(PluginReply.Of(new JsonObject { ["base64"] = Convert.ToBase64String(plain) }));
@@ -63,8 +63,8 @@ public sealed class CryptoModule : IPluginApiModule
 
         router.Request("crypto.aesEcbDecrypt", (call, _) =>
         {
-            var key = DecodeBase64(call.RequiredString("key"), "key");
-            var data = DecodeBase64(call.Text.Length > 0 ? call.Text : call.RequiredString("data"), "data");
+            var key = DecodeBase64(call.String("key") ?? "", "key");
+            var data = DecodeBase64(call.Text.Length > 0 ? call.Text : call.String("data") ?? "", "data");
             var plain = AesEcbDecryptBytes(key, data);
             return Task.FromResult(PluginReply.Of(new JsonObject { ["base64"] = Convert.ToBase64String(plain) }));
         });
@@ -142,6 +142,7 @@ public sealed class CryptoModule : IPluginApiModule
 
     private static byte[] DecodeBase64(string b64, string name)
     {
+        if (string.IsNullOrEmpty(b64)) return [];
         try
         {
             var bytes = Convert.FromBase64String(b64);

@@ -290,7 +290,8 @@ public static partial class ChannelMarkdownConverter
         escaped = ItalicStarRegex().Replace(escaped, "<i>$1</i>");
         escaped = ItalicUnderscoreRegex().Replace(escaped, "<i>$1</i>");
 
-        for (var i = 0; i < placeholders.Count; i++)
+        // Restore in reverse order so nested placeholders such as [`code`](url) expand outer links first, then inner code spans.
+        for (var i = placeholders.Count - 1; i >= 0; i--)
         {
             escaped = escaped.Replace($"\u0000CODE{i}\u0000", placeholders[i], StringComparison.Ordinal);
         }

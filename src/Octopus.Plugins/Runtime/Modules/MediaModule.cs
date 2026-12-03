@@ -296,7 +296,10 @@ public sealed class MediaModule : IPluginApiModule, IDisposable
 
         using (response)
         {
-            var respBody = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            const long maxUploadResponseBytes = 4 * 1024 * 1024;
+            await using var respStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            var respBytes = await ReadBoundedBytesAsync(respStream, maxUploadResponseBytes, cancellationToken).ConfigureAwait(false);
+            var respBody = System.Text.Encoding.UTF8.GetString(respBytes);
             var outHeaders = new JsonObject();
             foreach (var h in response.Headers.Concat(response.Content.Headers))
             {
@@ -329,7 +332,7 @@ public sealed class MediaModule : IPluginApiModule, IDisposable
             : Array.Empty<string>();
         var allowLoopback = NetModule.AllowsLoopbackForHost(context.DnsEndPoint.Host, hosts);
         var addresses = await _resolveHost(context.DnsEndPoint.Host, cancellationToken).ConfigureAwait(false);
-        var usable = addresses.Where(a => !NetModule.IsInternal(a) || (allowLoopback && IPAddress.IsLoopback(a))).ToArray();
+        var usable = addresses.Where(a => !NetModule.IsInternal(a) || (allowLoopback && NetModule.IsLoopbackAddress(a))).ToArray();
         if (usable.Length == 0)
         {
             throw new HttpRequestException($"{context.DnsEndPoint.Host} resolves only to internal addresses.");

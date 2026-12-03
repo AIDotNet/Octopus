@@ -185,11 +185,12 @@ public class App : Application
         }
         else
         {
-            // Headless / windowless startup: still run bot scheduler, bot groups, plugins, and channel runtime.
+            // Headless / windowless startup: still run bot scheduler, bot groups, plugins, and channel runtime
+            // without touching Avalonia UI theme resources on a background thread.
             StartHeadlessServices();
             if (Plugins.PluginStartup.AutoStart)
             {
-                _ = Plugins.PluginStartup.StartAsync();
+                _ = Plugins.PluginStartup.StartAsync(applyThemes: false);
             }
         }
         base.OnFrameworkInitializationCompleted();

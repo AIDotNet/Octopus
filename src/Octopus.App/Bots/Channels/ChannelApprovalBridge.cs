@@ -170,7 +170,7 @@ public sealed class ChannelApprovalBridge : IDisposable
             }
         }
 
-        var timeoutCts = new CancellationTokenSource(_timeout);
+        var timeoutCts = new CancellationTokenSource();
         var tracked = new TrackedApproval(number, approval, origin, binding, targetConv, timeoutCts);
         _byApprovalId[approval.ApprovalId] = tracked;
         _byNumber[(binding.Id, number)] = tracked;
