@@ -67,6 +67,19 @@ public static class BotShareCodec
                         VariableValue = c.VariableValue,
                     }),
             ],
+            // Export non-secret channel declarations only; credentials live in ISecretStore and settings are stripped.
+            Channels =
+            [
+                .. bot.Channels
+                    .Where(c => c.Enabled)
+                    .Select(c => new Octopus.Core.Bots.Channels.BotShareChannelDto
+                    {
+                        ProviderId = c.ProviderId,
+                        DisplayName = c.DisplayName,
+                        Permission = c.Permission,
+                        GroupPolicy = c.Access.GroupPolicy,
+                    }),
+            ],
         };
     }
 

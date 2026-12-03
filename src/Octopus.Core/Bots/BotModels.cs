@@ -287,6 +287,8 @@ public sealed class BotSharePayload
     public string? SoulMarkdown { get; set; }
     public string? MemoryMarkdown { get; set; }
     public List<BotShareConnectorDto> Connectors { get; set; } = [];
+    /// <summary>Non-secret channel metadata (credentials and private settings are stripped on export).</summary>
+    public List<BotShareChannelDto> Channels { get; set; } = [];
 }
 
 /// <summary>Single server entry written to <c>~/.octopus/bots/&lt;slug&gt;/.mcp.json</c> for CLI agents.</summary>
