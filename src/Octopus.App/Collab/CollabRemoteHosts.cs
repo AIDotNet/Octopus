@@ -103,7 +103,7 @@ public sealed class RuntimeCollabRemoteHosts(
         if (made is not { Succeeded: true, Workspace: { } workspace }) throw new InvalidOperationException(made.Error ?? "The branch workspace could not be made.");
         var client = await runtime.ConnectAsync(hostId).WaitAsync(ct).ConfigureAwait(false);
         var backend = projects.DeviceBackend(project, hostId, agentId, client);
-        var tunnel = projects.TunnelProviderFor(hostId, client, backend, projects.IsCloudHost(hostId));
+        var tunnel = projects.TunnelProviderFor(hostId, client, backend);
         return new CollabDeviceWorkspace(workspace, workspace.InitialHead ?? "", tunnel, tunnel is null ? null : backend);
     }
 

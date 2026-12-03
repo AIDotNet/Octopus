@@ -32,7 +32,6 @@ public sealed partial class LauncherViewModel : ObservableObject
     private readonly IWorkspaceManager? _workspaces;
     private readonly IModelProviderService? _providers;
     private readonly IAgentBackendResolver? _backends;
-    private readonly Remote.CloudAutoStartService? _cloud;
     private readonly Remote.RemoteClientRuntime? _remoteRuntime;
     private readonly Dictionary<string, AgentLaunchViewModel> _panels = [];
     private readonly Plugins.PluginWorkbench? _plugins;
@@ -90,7 +89,6 @@ public sealed partial class LauncherViewModel : ObservableObject
         IWorkspaceManager? workspaces = null,
         IModelProviderService? providers = null,
         IAgentBackendResolver? backends = null,
-        Remote.CloudAutoStartService? cloud = null,
         Onboarding.IOnboardingLauncher? onboarding = null,
         Remote.RemoteClientRuntime? remoteRuntime = null)
     {
@@ -100,7 +98,6 @@ public sealed partial class LauncherViewModel : ObservableObject
         _workspaces = workspaces;
         _providers = providers;
         _backends = backends;
-        _cloud = cloud;
         _remoteRuntime = remoteRuntime;
         _scanner = scanner;
         _catalog = catalog;
@@ -276,8 +273,7 @@ public sealed partial class LauncherViewModel : ObservableObject
             _providers,
             _catalog,
             _settings.Current.Agents.ProfileOf(agentId),
-            TryGetRemoteRuntime()?.ClientOf(hostId)?.SupportsLlmTunnel,
-            cloudOnly: _cloud?.IsCloudHost(hostId) ?? false);
+            TryGetRemoteRuntime()?.ClientOf(hostId)?.SupportsLlmTunnel);
 
     private void UpdateWorkspaceBanner(bool isGitProject)
     {
@@ -536,23 +532,12 @@ public sealed partial class LauncherViewModel : ObservableObject
         }
         if (isRemoteHost)
         {
-            var isCloudHost = _cloud?.IsCloudHost(project?.RemoteHost) ?? false;
             if (project?.AgentBackends is not null
                 && project.AgentBackends.TryGetValue(agentId, out var remoteRef)
                 && AgentBackendRefs.TryParseTunnel(remoteRef, out var tunnelPid)
-                && _providers?.Find(tunnelPid) is { Enabled: true, AllowRemoteTunnel: true } tunnelProv
-                && (!isCloudHost || CoWorkProviderIds.IsCoWorkProvider(tunnelProv.Id)))
+                && _providers?.Find(tunnelPid) is { Enabled: true, AllowRemoteTunnel: true } tunnelProv)
             {
                 return ($"⚡ {tunnelProv.Name}", true);
-            }
-            if (isCloudHost && _providers is not null && _catalog.Find(agentId) is { SupportsManagedProviders: true } cloudDef)
-            {
-                var coworkProv = _providers.ListCompatibleProviders(cloudDef, requireRemoteTunnel: true)
-                    .FirstOrDefault(p => CoWorkProviderIds.IsCoWorkProvider(p.Id));
-                if (coworkProv is not null)
-                {
-                    return ($"⚡ {coworkProv.Name}", true);
-                }
             }
             return (null, false);
         }
@@ -850,7 +835,6 @@ public sealed partial class LauncherViewModel : ObservableObject
         var currentProject = _projects.Current;
         var panelTargetHost = TargetHost();
         var isRemoteHost = panelTargetHost is not null;
-        var isCloudHost = isRemoteHost && (_cloud?.IsCloudHost(panelTargetHost) ?? false);
 
         IReadOnlyList<AgentAccountRecord>? accounts = null;
         string? preferredAccountId = null;
@@ -865,11 +849,6 @@ public sealed partial class LauncherViewModel : ObservableObject
         if (_providers is not null && definition.SupportsManagedProviders)
         {
             compatibleProviders = _providers.ListCompatibleProviders(definition, requireRemoteTunnel: isRemoteHost);
-            if (isCloudHost)
-            {
-                // Cloud hosts temporarily require CoWork providers exclusively.
-                compatibleProviders = compatibleProviders.Where(p => CoWorkProviderIds.IsCoWorkProvider(p.Id)).ToList();
-            }
 
             if (isRemoteHost && currentProject is { RemoteHost: null } deviceProject)
             {
@@ -878,14 +857,6 @@ public sealed partial class LauncherViewModel : ObservableObject
             else if (isRemoteHost)
             {
                 currentProject?.AgentBackends?.TryGetValue(definition.Id, out preferredBackendRef);
-                if (isCloudHost
-                    && (!AgentBackendRefs.TryParseTunnel(preferredBackendRef, out var savedPid)
-                        || !CoWorkProviderIds.IsCoWorkProvider(savedPid)))
-                {
-                    preferredBackendRef = compatibleProviders.Count > 0
-                        ? AgentBackendRefs.Tunnel(compatibleProviders[0].Id)
-                        : null;
-                }
             }
             else if (_backends is not null)
             {
@@ -966,7 +937,6 @@ public sealed partial class LauncherViewModel : ObservableObject
             isRemoteHostProject: isRemoteHost,
             onPin: _providers is null ? null : preset => _providers.PinPreset(preset),
             onOpenProviders: OpenProviderSettings,
-            requireTunnelProvider: isCloudHost,
             sandboxNotice: sandboxNotice,
             globalDefaultModel: current.DefaultModel);
         _panels[agent.Id] = panel;

@@ -1200,9 +1200,22 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         return sb.ToString();
     }
 
-    private void OnBotsChanged(object? sender, BotChangedEventArgs e) => Changed?.Invoke();
+    private void OnBotsChanged(object? sender, BotChangedEventArgs e)
+    {
+        if (e.Kind is BotChangeKind.Bots or BotChangeKind.Chats or BotChangeKind.Items or BotChangeKind.Connectors)
+        {
+            Changed?.Invoke();
+        }
+    }
 
-    private void OnBotGroupsChanged(object? sender, BotGroupChangedEventArgs e) => Changed?.Invoke();
+    private void OnBotGroupsChanged(object? sender, BotGroupChangedEventArgs e)
+    {
+        // Ignore streaming message/selection churn so bot replies do not broadcast WorkspaceChanged at 120ms to every peer.
+        if (e.Kind is BotGroupChangeKind.Groups or BotGroupChangeKind.Approvals)
+        {
+            Changed?.Invoke();
+        }
+    }
 
     private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
     {

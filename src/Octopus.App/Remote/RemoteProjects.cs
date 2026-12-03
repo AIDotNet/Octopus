@@ -156,14 +156,14 @@ public sealed class RemoteProjects : IDisposable
         if (_catalog is null || _settings is null) return null;
         return DeviceBackendDefaults.Resolve(
             agentId, project, _providers, _catalog, _settings.Current.Agents.ProfileOf(agentId),
-            client.SupportsLlmTunnel, cloudOnly: IsCloudHost(hostId));
+            client.SupportsLlmTunnel);
     }
 
     /// <summary>
     /// The provider handed to the host for a <c>tunnel:&lt;id&gt;</c> backend (with a grant bound to that host); null
     /// for any other backend. Throws when the host cannot tunnel or the provider may not be tunnelled.
     /// </summary>
-    internal LlmTunnelProviderMessage? TunnelProviderFor(string hostId, RemoteHostClient client, string? backendRef, bool isCloudHost)
+    internal LlmTunnelProviderMessage? TunnelProviderFor(string hostId, RemoteHostClient client, string? backendRef)
     {
         if (AgentBackendRefs.TryParseTunnel(backendRef, out var providerId)
             && _providers is not null
@@ -177,12 +177,6 @@ public sealed class RemoteProjects : IDisposable
             if (provider is null || !provider.Enabled || !provider.AllowRemoteTunnel)
             {
                 throw new RemoteException(RemoteMethods.NotAllowed, "The selected local model provider is disabled or does not allow remote tunneling.");
-            }
-            if (isCloudHost && !CoWorkProviderIds.IsCoWorkProvider(provider.Id))
-            {
-                throw new RemoteException(
-                    RemoteMethods.NotAllowed,
-                    "Octopus Cloud 仅支持使用 CoWork 提供商，请先绑定 CoWork 账号并同步模型。");
             }
             var grantToken = _runtime.LlmProxy.IssueGrant(hostId, provider.Id);
             return new LlmTunnelProviderMessage
@@ -245,7 +239,6 @@ public sealed class RemoteProjects : IDisposable
                 }
             }
 
-            var isCloudHost = IsCloudHostCheck?.Invoke(hostId) == true;
             var effectiveRef = launch?.BackendRef;
             if (string.IsNullOrWhiteSpace(effectiveRef)
                 && project.AgentBackends is not null
@@ -254,31 +247,13 @@ public sealed class RemoteProjects : IDisposable
                 effectiveRef = projectRef;
             }
 
-            if (isCloudHost)
-            {
-                // Cloud hosts temporarily require CoWork providers exclusively.
-                if (!AgentBackendRefs.TryParseTunnel(effectiveRef, out var requestedPid)
-                    || !CoWorkProviderIds.IsCoWorkProvider(requestedPid))
-                {
-                    var def = _catalog?.Find(agentId);
-                    var coworkProvider = (def is { SupportsManagedProviders: true } && _providers is not null
-                        ? _providers.ListCompatibleProviders(def, requireRemoteTunnel: true)
-                            .FirstOrDefault(p => CoWorkProviderIds.IsCoWorkProvider(p.Id))
-                        : null)
-                        ?? throw new RemoteException(
-                            RemoteMethods.NotAllowed,
-                            "Octopus Cloud 仅支持使用 CoWork 提供商，请先绑定 CoWork 账号并同步模型。");
-                    effectiveRef = AgentBackendRefs.Tunnel(coworkProvider.Id);
-                }
-            }
-
             if (target.IsDeviceWorkspace && launch?.BackendRef is null && !AgentBackendRefs.TryParseTunnel(effectiveRef, out _))
             {
                 // A branch workspace of a local project on that computer, with no source chosen: a provider of this
                 // one through the tunnel when one fits (D4), else that computer's own configuration.
                 effectiveRef = DeviceBackend(project, hostId, agentId, client);
             }
-            tunnelProvider = TunnelProviderFor(hostId, client, effectiveRef, isCloudHost);
+            tunnelProvider = TunnelProviderFor(hostId, client, effectiveRef);
         }
 
         var created = await client.CreateItemAsync(new CreateItemMessage

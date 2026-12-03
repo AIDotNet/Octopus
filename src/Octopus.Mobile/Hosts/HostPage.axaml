@@ -836,9 +836,11 @@
 
                             <arcm:ListGroup IsVisible="{Binding ShowCloudProvider}">
                                 <arcm:ListItem Name="CloudProviderRow"
-                                               Content="CoWork">
+                                               Content="CoWork"
+                                               Subtitle="{Binding CloudProviderText}">
                                     <arcm:ListItem.Trailing>
-                                        <TextBlock Text="{Binding CloudProviderText}" VerticalAlignment="Center" />
+                                        <arcm:Switch Name="UseCloudCoWorkSwitch"
+                                                     IsChecked="{Binding UseCloudCoWork, Mode=TwoWay}" />
                                     </arcm:ListItem.Trailing>
                                 </arcm:ListItem>
                             </arcm:ListGroup>

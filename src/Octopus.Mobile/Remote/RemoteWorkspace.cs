@@ -329,45 +329,45 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             LlmTunnelProviderMessage? tunnelProvider = null;
             var resolvedModelId = agent?.Models.FirstOrDefault(model => model.Label == request.Model)?.Id;
 
-            if (project.Host.IsCloud && agent is not null)
+            if (project.Host.IsCloud && agent is not null
+                && request.UseCoWorkProvider != false
+                && _cowork is not null
+                && _connections.LlmProxy is not null
+                && client.SupportsLlmTunnel)
             {
-                if (_cowork is null || _connections.LlmProxy is null || !client.SupportsLlmTunnel)
+                var coworkProvider = await _cowork.GetProviderForAgentAsync(agent.Id, cancellationToken).ConfigureAwait(false);
+                if (coworkProvider is not null)
                 {
-                    throw new IOException("Octopus Cloud 仅支持使用 CoWork 提供商，请先绑定 CoWork 账号。");
-                }
+                    var grantToken = _connections.LlmProxy.IssueGrant(hostId, coworkProvider.ProviderId);
+                    tunnelProvider = new LlmTunnelProviderMessage
+                    {
+                        GrantToken = grantToken,
+                        DisplayName = coworkProvider.DisplayName,
+                        Protocol = coworkProvider.Protocol,
+                        AuthEnvPreference = coworkProvider.AuthEnvPreference,
+                        IsolateConfigDir = true,
+                        Models =
+                        [
+                            .. coworkProvider.Models.Select(m => new LlmTunnelModelMessage
+                            {
+                                Id = m.Id,
+                                DisplayName = m.Label,
+                                Tier = m.Tier,
+                            }),
+                        ],
+                    };
 
-                var coworkProvider = await _cowork.GetProviderForAgentAsync(agent.Id, cancellationToken).ConfigureAwait(false)
-                    ?? throw new IOException("Octopus Cloud 仅支持使用 CoWork 提供商，请先绑定 CoWork 账号。");
-
-                var grantToken = _connections.LlmProxy.IssueGrant(hostId, coworkProvider.ProviderId);
-                tunnelProvider = new LlmTunnelProviderMessage
-                {
-                    GrantToken = grantToken,
-                    DisplayName = coworkProvider.DisplayName,
-                    Protocol = coworkProvider.Protocol,
-                    AuthEnvPreference = coworkProvider.AuthEnvPreference,
-                    IsolateConfigDir = true,
-                    Models =
-                    [
-                        .. coworkProvider.Models.Select(m => new LlmTunnelModelMessage
-                        {
-                            Id = m.Id,
-                            DisplayName = m.Label,
-                            Tier = m.Tier,
-                        }),
-                    ],
-                };
-
-                if (!string.IsNullOrWhiteSpace(request.Model))
-                {
-                    var match = coworkProvider.Models.FirstOrDefault(m =>
-                        string.Equals(m.Label, request.Model, StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(m.Id, request.Model, StringComparison.OrdinalIgnoreCase));
-                    resolvedModelId = match?.Id ?? request.Model;
-                }
-                else if (coworkProvider.Models.Count > 0)
-                {
-                    resolvedModelId = coworkProvider.Models[0].Id;
+                    if (!string.IsNullOrWhiteSpace(request.Model))
+                    {
+                        var match = coworkProvider.Models.FirstOrDefault(m =>
+                            string.Equals(m.Label, request.Model, StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(m.Id, request.Model, StringComparison.OrdinalIgnoreCase));
+                        resolvedModelId = match?.Id ?? request.Model;
+                    }
+                    else if (coworkProvider.Models.Count > 0)
+                    {
+                        resolvedModelId = coworkProvider.Models[0].Id;
+                    }
                 }
             }
 

@@ -18,22 +18,20 @@ public static class DeviceBackendDefaults
     /// compatible tunnelled provider. Null when none fits or the host cannot tunnel: the host's own configuration.
     /// </summary>
     /// <param name="hostSupportsTunnel">False when the host is known not to support tunnelling; null when unknown.</param>
-    /// <param name="cloudOnly">Octopus Cloud hosts take CoWork providers only.</param>
     public static string? Resolve(
         string agentId,
         Project? project,
         IModelProviderService? providers,
         IAgentCatalog catalog,
         AgentProfile profile,
-        bool? hostSupportsTunnel,
-        bool cloudOnly = false)
+        bool? hostSupportsTunnel)
     {
         if (providers is null || hostSupportsTunnel == false || catalog.Find(agentId) is not { SupportsManagedProviders: true } definition)
         {
             return null;
         }
         var compatible = providers.ListCompatibleProviders(definition, requireRemoteTunnel: true)
-            .Where(p => p.Enabled && p.AllowRemoteTunnel && (!cloudOnly || CoWorkProviderIds.IsCoWorkProvider(p.Id)))
+            .Where(p => p.Enabled && p.AllowRemoteTunnel)
             .ToList();
         if (compatible.Count == 0) return null;
 

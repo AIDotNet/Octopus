@@ -8,7 +8,7 @@ using Octopus.Core.Agents;
 namespace Octopus.Acp.Protocol;
 
 /// <summary>Zero-reflection <see cref="JsonElement"/> parsers and request builders for ACP schema-v1.21.0 + v2 preview.</summary>
-public static class AcpProtocolParser
+public static partial class AcpProtocolParser
 {
     public static AcpInitializeResult ParseInitialize(JsonElement root)
     {
@@ -406,9 +406,9 @@ public static class AcpProtocolParser
         if (tc.SubagentChildSessionId is null)
         {
             var outputText = tc.Stdout ?? (tc.RawOutput is { ValueKind: JsonValueKind.Object } ro2 ? TryStr(ro2, "output") : null);
-            if (!string.IsNullOrEmpty(outputText))
+            if (!string.IsNullOrEmpty(outputText) && outputText.Contains("task_id=", StringComparison.Ordinal))
             {
-                var match = System.Text.RegularExpressions.Regex.Match(outputText, @"task\(task_id=""(ses_[A-Za-z0-9]+)""");
+                var match = EmbeddedTaskSessionIdRegex().Match(outputText);
                 if (match.Success)
                 {
                     tc.SubagentChildSessionId = match.Groups[1].Value;
@@ -421,6 +421,9 @@ public static class AcpProtocolParser
         FinalizeDetachedToolPayloads(tc);
         return tc;
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"task\(task_id=""(ses_[A-Za-z0-9]+)""")]
+    private static partial System.Text.RegularExpressions.Regex EmbeddedTaskSessionIdRegex();
 
     private const int MaxClonedRawInputStringChars = 4096;
 

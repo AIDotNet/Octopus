@@ -114,16 +114,24 @@ public sealed class ItemOpener(
         }
         else if (configuration.SecretEnvKeys is { Count: > 0 } secretKeys && secrets is { IsAvailable: true })
         {
-            foreach (var rawKey in secretKeys)
+            var keys = secretKeys.Where(k => !string.IsNullOrWhiteSpace(k)).Select(k => k.Trim()).ToArray();
+            if (keys.Length > 0)
             {
-                if (string.IsNullOrWhiteSpace(rawKey)) continue;
-                var key = rawKey.Trim();
-                var secretValue = secrets.GetAsync(
-                    RunConfigSecrets.SecretServiceName,
-                    RunConfigSecrets.SecretName(project.Id, configuration.Id, key)).GetAwaiter().GetResult();
-                if (secretValue is not null)
+                var pairs = Task.Run(async () =>
                 {
-                    env[key] = secretValue;
+                    var tasks = keys.Select(async key => (
+                        Key: key,
+                        Value: await secrets.GetAsync(
+                            RunConfigSecrets.SecretServiceName,
+                            RunConfigSecrets.SecretName(project.Id, configuration.Id, key)).ConfigureAwait(false)));
+                    return await Task.WhenAll(tasks).ConfigureAwait(false);
+                }).GetAwaiter().GetResult();
+                foreach (var (key, secretValue) in pairs)
+                {
+                    if (secretValue is not null)
+                    {
+                        env[key] = secretValue;
+                    }
                 }
             }
         }
@@ -179,7 +187,7 @@ public sealed class ItemOpener(
                 {
                     try
                     {
-                        accounts.SwitchGlobalKeyringAsync(definition, targetAccount.Id).GetAwaiter().GetResult();
+                        Task.Run(() => accounts.SwitchGlobalKeyringAsync(definition, targetAccount.Id)).GetAwaiter().GetResult();
                     }
                     catch
                     {

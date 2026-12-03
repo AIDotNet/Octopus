@@ -420,8 +420,28 @@ public sealed partial class BotGroupTurnItemViewModel : ObservableObject
             {
                 return StatusLabel;
             }
-            var flat = src.Replace('\r', ' ').Replace('\n', ' ').Trim();
-            return flat.Length > 96 ? flat[..96] + "…" : flat;
+            // Scan only the leading ~96 chars without allocating two full-length Replace() copies on every 100ms streaming tick.
+            const int maxLen = 96;
+            var start = 0;
+            while (start < src.Length && char.IsWhiteSpace(src[start])) start++;
+            var end = src.Length;
+            while (end > start && char.IsWhiteSpace(src[end - 1])) end--;
+            if (start >= end) return StatusLabel;
+            var spanLen = end - start;
+            var truncated = spanLen > maxLen;
+            var copyLen = truncated ? maxLen : spanLen;
+            Span<char> buffer = stackalloc char[maxLen + 1];
+            for (var i = 0; i < copyLen; i++)
+            {
+                var c = src[start + i];
+                buffer[i] = c is '\r' or '\n' ? ' ' : c;
+            }
+            if (truncated)
+            {
+                buffer[copyLen] = '…';
+                return new string(buffer[..(copyLen + 1)]);
+            }
+            return new string(buffer[..copyLen]);
         }
     }
 
@@ -1402,9 +1422,11 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
         IReadOnlyList<string> memberNames,
         bool forceRebuild)
     {
-        // Support both append-only growth (offset == 0) and sliding-window eviction past _loadedLimit
-        // (offset > 0 when older messages slide off the front of the page) without clearing Messages.
+        // Support append-only growth (alignOffset == 0), sliding-window eviction (alignOffset > 0), AND
+        // LoadEarlier prepends (prependCount > 0 when incoming starts with older messages before Messages[0])
+        // without clearing Messages and re-parsing every Markdown block in the room.
         var alignOffset = -1;
+        var prependCount = 0;
         if (!forceRebuild && Messages.Count > 0 && incoming.Count > 0)
         {
             var firstIncomingId = incoming[0].Id;
@@ -1434,6 +1456,37 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
                 }
                 break;
             }
+
+            if (alignOffset < 0)
+            {
+                // Check LoadEarlier prepend case: Messages[0] appears at index > 0 inside incoming.
+                var firstExistingId = Messages[0].MessageId;
+                for (var p = 1; p < incoming.Count; p++)
+                {
+                    if (!string.Equals(incoming[p].Id, firstExistingId, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    if (p + Messages.Count <= incoming.Count)
+                    {
+                        var allMatch = true;
+                        for (var k = 1; k < Messages.Count; k++)
+                        {
+                            if (!string.Equals(incoming[p + k].Id, Messages[k].MessageId, StringComparison.Ordinal))
+                            {
+                                allMatch = false;
+                                break;
+                            }
+                        }
+                        if (allMatch)
+                        {
+                            alignOffset = 0;
+                            prependCount = p;
+                        }
+                    }
+                    break;
+                }
+            }
         }
 
         var anyActiveTurn = false;
@@ -1462,7 +1515,15 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
             Messages.RemoveAt(0);
         }
 
-        for (var i = 0; i < incoming.Count; i++)
+        for (var p = 0; p < prependCount; p++)
+        {
+            var msg = incoming[p];
+            if (msg.Sequence > maxSeq) maxSeq = msg.Sequence;
+            var msgVm = CreateMessageViewModel(group, msg, memberNames, ref anyActiveTurn);
+            Messages.Insert(p, msgVm);
+        }
+
+        for (var i = prependCount; i < incoming.Count; i++)
         {
             var msg = incoming[i];
             if (msg.Sequence > maxSeq) maxSeq = msg.Sequence;
@@ -1471,6 +1532,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
             {
                 var existingMsg = Messages[i];
                 existingMsg.UpdateFrom(msg, FormatPausedTargets(msg));
+                var turnsStateChanged = false;
                 foreach (var turn in msg.Turns)
                 {
                     if (turn.Status is BotGroupTurnStatus.Queued or BotGroupTurnStatus.Running)
@@ -1491,16 +1553,22 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
 
                     if (_turnsByOp.TryGetValue(turn.OperationId, out var existingTurn))
                     {
+                        var prevStatus = existingTurn.Status;
                         existingTurn.UpdateFrom(turn, preview, activity);
+                        if (prevStatus != existingTurn.Status || turn.Status is BotGroupTurnStatus.Queued or BotGroupTurnStatus.Running)
+                        {
+                            turnsStateChanged = true;
+                        }
                     }
                     else
                     {
                         var createdTurn = CreateTurnViewModel(turn, preview, activity);
                         _turnsByOp[turn.OperationId] = createdTurn;
                         existingMsg.AppendTurn(createdTurn);
+                        turnsStateChanged = true;
                     }
                 }
-                existingMsg.NotifyTurnsStateChanged();
+                if (turnsStateChanged) existingMsg.NotifyTurnsStateChanged();
             }
             else
             {

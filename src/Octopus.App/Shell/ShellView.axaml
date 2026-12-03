@@ -440,13 +440,16 @@
         <Grid x:Name="Overlay" />
 
         <!-- Global Quick Jump / Command Palette overlay (⌘P / ⌘⇧P). -->
-        <Panel IsVisible="{Binding QuickJump.IsOpen}">
-            <vm:QuickJumpOverlay x:Name="QuickJumpModal"
-                                 DataContext="{Binding QuickJump}" />
-        </Panel>
+        <vm:QuickJumpOverlay x:Name="QuickJumpModal"
+                             DataContext="{Binding QuickJump}"
+                             IsVisible="{Binding IsOpen}" />
 
-        <!-- A new version: found, downloading, ready (design/10-自动更新.md §10). Over the settings page too. -->
-        <updates:UpdateCardView x:Name="UpdateCard" DataContext="{Binding UpdateCard}"
-                                HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,24" />
+        <!-- A new version: found, downloading, ready (design/10-自动更新.md §10). Over the settings page too; built on first offer. -->
+        <common:DeferredContent IsRealized="{Binding UpdateCard.IsOpen}"
+                                HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,24">
+            <DataTemplate x:DataType="vm:ShellViewModel">
+                <updates:UpdateCardView x:Name="UpdateCard" DataContext="{Binding UpdateCard}" />
+            </DataTemplate>
+        </common:DeferredContent>
     </Grid>
 </UserControl>

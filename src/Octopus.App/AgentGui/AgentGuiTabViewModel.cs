@@ -5967,9 +5967,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (!string.Equals(prev.WorkflowTasksSummaryText, next.WorkflowTasksSummaryText, StringComparison.Ordinal)) OnPropertyChanged(nameof(WorkflowTasksSummaryText));
     }
 
-    private void OnSessionTelemetryChanged(object? sender, SessionTelemetrySnapshot? _)
+    private void OnSessionTelemetryChanged(object? sender, SessionTelemetrySnapshot? snapshot)
     {
         if (_disposed) return;
+        // Telemetry fires at 4 Hz for whichever tab is streaming; ignore snapshots belonging to other tabs.
+        if (snapshot is not null && !string.Equals(snapshot.ItemId, _item.Id, StringComparison.Ordinal)) return;
         SetUi(RefreshComposerFooterTelemetry);
     }
 
@@ -7953,6 +7955,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _activity?.ReportExit(_item.Id);
         _subagents?.ReportExit(_item.Id);
         await DisconnectInternalAsync();
+        await DisposeToolSpillStoreAsync();
     }
 
     public Task RestartAsync()
@@ -8263,7 +8266,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         UiContext.Run(() =>
         {
-            DisposeAndClearTimeline();
+            DisposeAndClearTimeline(backgroundSpillCleanup: false);
             QueuedPrompts.Clear();
             Attachments.Clear();
             FilteredCommands.Clear();
@@ -8274,14 +8277,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _promptHistory.Clear();
     }
 
-    private void DisposeAndClearTimeline()
+    private void DisposeAndClearTimeline(bool backgroundSpillCleanup = true)
     {
         foreach (var item in Timeline)
         {
             if (item is AssistantTurnItem turn) turn.Dispose();
         }
         Timeline.Clear();
-        DisposeToolSpillStore();
+        DisposeToolSpillStore(background: backgroundSpillCleanup);
     }
 
     private static void SetUi(Action action) => UiContext.Run(action);

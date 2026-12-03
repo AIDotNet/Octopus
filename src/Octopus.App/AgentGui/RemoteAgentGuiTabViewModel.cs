@@ -115,7 +115,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     public string WorkingDirectory { get; }
     public string WorkingDirectoryName { get; }
 
-    public ObservableCollection<AgentTimelineItem> Timeline { get; } = [];
+    public AgentTimelineCollection Timeline { get; } = [];
     public ObservableCollection<WorkflowTaskViewModel> WorkflowTasks { get; } = [];
     public ObservableCollection<AttachmentChipViewModel> Attachments { get; } = [];
     /// <summary>Quoted text staged above the composer; goes out as quote blocks ahead of the typed prompt.</summary>
@@ -1549,7 +1549,26 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
 
     private void ReconcileTimeline(List<AgentTimelineItem> next)
     {
-        ReconcileObservable(Timeline, next);
+        if (Timeline.Count == 0)
+        {
+            if (next.Count > 0) Timeline.AddRange(next);
+            return;
+        }
+        var common = Math.Min(Timeline.Count, next.Count);
+        for (var i = 0; i < common; i++)
+        {
+            if (!ReferenceEquals(Timeline[i], next[i])) Timeline[i] = next[i];
+        }
+        while (Timeline.Count > next.Count) Timeline.RemoveAt(Timeline.Count - 1);
+        var added = next.Count - common;
+        if (added == 1)
+        {
+            Timeline.Add(next[common]);
+        }
+        else if (added > 1)
+        {
+            Timeline.AddRange(next.GetRange(common, added));
+        }
     }
 
     private static void ReconcileObservable<T>(ObservableCollection<T> target, List<T> next)

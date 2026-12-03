@@ -94,6 +94,7 @@ public sealed partial class BotGroupTraceStepViewModel : ObservableObject
 {
     public BotGroupTraceStepViewModel(BotGroupTraceStep step)
     {
+        Step = step;
         Id = step.Id;
         IsThought = step.IsThought;
         Title = step.Title;
@@ -111,6 +112,7 @@ public sealed partial class BotGroupTraceStepViewModel : ObservableObject
         IsExpanded = step.IsRunning || step.IsFailed || !step.IsThought;
     }
 
+    internal BotGroupTraceStep Step { get; }
     public string Id { get; }
     public bool IsThought { get; }
     public string Title { get; }
@@ -507,14 +509,36 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
 
     private void RefreshInspectorSteps()
     {
-        InspectorSteps.Clear();
         if (_groups.CurrentGroup is not { } group || string.IsNullOrWhiteSpace(_inspectBotId))
         {
+            if (InspectorSteps.Count > 0) InspectorSteps.Clear();
             HasInspectorSteps = false;
             HasNoInspectorSteps = true;
             return;
         }
         var rawSteps = _groups.GetMemberTraceSteps(group.Id, _groups.CurrentThreadId, _inspectBotId!);
+        // Skip tearing down and recreating the entire ItemsControl when the trace steps have not changed.
+        if (rawSteps.Count == InspectorSteps.Count)
+        {
+            var identical = true;
+            for (var i = 0; i < rawSteps.Count; i++)
+            {
+                var cur = InspectorSteps[i].Step;
+                var next = rawSteps[i];
+                if (!Equals(cur, next))
+                {
+                    identical = false;
+                    break;
+                }
+            }
+            if (identical)
+            {
+                HasInspectorSteps = InspectorSteps.Count > 0;
+                HasNoInspectorSteps = !HasInspectorSteps;
+                return;
+            }
+        }
+        InspectorSteps.Clear();
         foreach (var step in rawSteps)
         {
             InspectorSteps.Add(new BotGroupTraceStepViewModel(step));
@@ -815,6 +839,20 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
     private void RebuildImpactedFiles(string groupId, string? threadId)
     {
         var files = _groups.GetImpactedFiles(groupId, threadId);
+        // Avoid tearing down FileBotFilters and FilteredImpactedFiles when the file list is unchanged.
+        if (files.Count == _allImpactedFiles.Count)
+        {
+            var identical = true;
+            for (var i = 0; i < files.Count; i++)
+            {
+                if (!Equals(files[i], _allImpactedFiles[i]))
+                {
+                    identical = false;
+                    break;
+                }
+            }
+            if (identical) return;
+        }
         _allImpactedFiles.Clear();
         _allImpactedFiles.AddRange(files);
         ImpactedFileCount = _allImpactedFiles.Count;

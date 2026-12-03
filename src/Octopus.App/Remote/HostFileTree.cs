@@ -217,18 +217,30 @@ public sealed class HostFileTree : IRemoteFileTree
 
     private void Listen(RemoteHostClient client)
     {
+        RemoteHostClient? previous;
         lock (_gate)
         {
             if (ReferenceEquals(_listening, client)) return;
+            previous = _listening;
             _listening = client;
         }
+        previous?.FolderChanged -= OnFolderChanged;
         client.FolderChanged += OnFolderChanged;
     }
 
-    // The host says something under the folder changed: what was read of it is read again, and source control is told.
+    private long _lastFolderRefreshTick;
+
+    // The host says something under the folder changed: coalesce bursts and cap concurrent fs/list fan-out.
     private void OnFolderChanged(string folder)
     {
-        foreach (var directory in _listed.Keys.Where(d => IsUnder(folder, d))) _ = ReadFolderAsync(directory);
+        var now = Environment.TickCount64;
+        var shouldRefreshListed = now - Interlocked.Read(ref _lastFolderRefreshTick) >= 250;
+        if (shouldRefreshListed)
+        {
+            Interlocked.Exchange(ref _lastFolderRefreshTick, now);
+            var directories = _listed.Keys.Where(d => IsUnder(folder, d)).Take(24).ToList();
+            foreach (var directory in directories) _ = ReadFolderAsync(directory);
+        }
         List<Action> callbacks;
         lock (_gate) callbacks = [.. _watchers.Where(w => w.Root == folder).Select(w => w.Changed)];
         foreach (var callback in callbacks) callback();
@@ -241,9 +253,17 @@ public sealed class HostFileTree : IRemoteFileTree
             remove();
             bool last;
             lock (tree._gate) last = tree._watchers.All(w => w.Root != root) && tree._treeWatchers.All(w => w.Root != root);
-            if (last && tree._runtime.ClientOf(tree._hostId) is { } client)
+            if (last)
             {
-                _ = client.UnwatchFolderAsync(root).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+                // Prune cached directory listings under unwatched roots so _listed never grows unbounded across projects.
+                foreach (var dir in tree._listed.Keys)
+                {
+                    if (IsUnder(root, dir)) tree._listed.TryRemove(dir, out _);
+                }
+                if (tree._runtime.ClientOf(tree._hostId) is { } client)
+                {
+                    _ = client.UnwatchFolderAsync(root).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+                }
             }
         }
     }

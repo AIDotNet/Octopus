@@ -1216,15 +1216,22 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool LaunchAsGui { get; set; }
     [ObservableProperty] public partial bool IsModelMenuOpen { get; set; }
     [ObservableProperty] public partial bool IsBusy { get; private set; }
+    private MobileCloudProviderOption? _cloudCoWorkProvider;
     [ObservableProperty] public partial string? CloudProviderName { get; private set; }
+    [ObservableProperty] public partial bool UseCloudCoWork { get; set; } = true;
     /// <summary>Why the session could not be started on the host; null when nothing went wrong.</summary>
     [ObservableProperty] public partial string? ErrorText { get; private set; }
     public bool HasError => !string.IsNullOrEmpty(ErrorText);
-    public bool ShowCloudProvider => _host.IsCloud && IsAgent;
+    public bool ShowCloudProvider => _host.IsCloud && IsAgent && _cloudCoWorkProvider is not null;
     public string CloudProviderText => string.IsNullOrWhiteSpace(CloudProviderName) ? "⚡ CoWork" : $"⚡ {CloudProviderName}";
 
     partial void OnErrorTextChanged(string? value) => OnPropertyChanged(nameof(HasError));
-    partial void OnCloudProviderNameChanged(string? value) => OnPropertyChanged(nameof(CloudProviderText));
+    partial void OnCloudProviderNameChanged(string? value)
+    {
+        OnPropertyChanged(nameof(ShowCloudProvider));
+        OnPropertyChanged(nameof(CloudProviderText));
+    }
+    partial void OnUseCloudCoWorkChanged(bool value) => ApplyActiveModels();
     partial void OnLaunchAsGuiChanged(bool value) => OnPropertyChanged(nameof(StartButtonText));
 
     private AgentOption? Agent => SelectedKind >= 0 && SelectedKind < _host.Agents.Count ? _host.Agents[SelectedKind] : null;
@@ -1416,7 +1423,8 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
                 agent is null || string.IsNullOrWhiteSpace(Prompt) ? null : Prompt,
                 targetWorkspaceId,
                 injectTaskPrompt,
-                launchAsGui);
+                launchAsGui,
+                UseCoWorkProvider: _host.IsCloud && agent is not null ? UseCloudCoWork : null);
             var session = await _workspace.CreateSessionAsync(project, request);
             IsOpen = false;
             _created(session);
@@ -1705,11 +1713,12 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
     }
 
     // The model and effort lists are those of the chosen agent; a terminal has neither.
-    // On Octopus Cloud hosts, agents default to the CoWork provider and its live model list.
+    // On Octopus Cloud hosts, CoWork is offered as an optional provider when available.
     private void ReadAgent()
     {
         CancelCoWorkLoad();
         var agent = Agent;
+        _cloudCoWorkProvider = null;
         Models.Clear();
         Efforts.Clear();
         CloudProviderName = null;
@@ -1736,6 +1745,32 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
         }
     }
 
+    private void ApplyActiveModels()
+    {
+        var agent = Agent;
+        Models.Clear();
+        if (_host.IsCloud && UseCloudCoWork && _cloudCoWorkProvider is { } provider)
+        {
+            foreach (var model in provider.Models) Models.Add(model.Label);
+            if (Models.Count > 0 && (SelectedModel is null || !Models.Contains(SelectedModel)))
+            {
+                SelectedModel = Models[0];
+            }
+        }
+        else
+        {
+            if (agent is not null)
+            {
+                foreach (var model in agent.Models) Models.Add(model);
+            }
+            if (SelectedModel is not null && !Models.Contains(SelectedModel))
+            {
+                SelectedModel = null;
+            }
+        }
+        OnPropertyChanged(nameof(ModelText));
+    }
+
     private async Task LoadCloudCoWorkModelsAsync(string agentId)
     {
         var cts = new CancellationTokenSource();
@@ -1744,23 +1779,17 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
         {
             var provider = await _workspace.GetCloudCoWorkProviderAsync(_host, agentId, cts.Token);
             if (cts.IsCancellationRequested || Agent?.Id != agentId) return;
+            _cloudCoWorkProvider = provider;
             if (provider is null)
             {
                 CloudProviderName = null;
+                OnPropertyChanged(nameof(ShowCloudProvider));
                 return;
             }
 
             CloudProviderName = provider.DisplayName;
-            Models.Clear();
-            foreach (var model in provider.Models)
-            {
-                Models.Add(model.Label);
-            }
-            if (Models.Count > 0 && (SelectedModel is null || !Models.Contains(SelectedModel)))
-            {
-                SelectedModel = Models[0];
-            }
-            OnPropertyChanged(nameof(ModelText));
+            OnPropertyChanged(nameof(ShowCloudProvider));
+            ApplyActiveModels();
         }
         catch (OperationCanceledException)
         {

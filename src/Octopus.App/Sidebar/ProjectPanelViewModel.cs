@@ -230,10 +230,14 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     }
 
     private readonly BatchObservableCollection<ItemRowViewModel> _items = [];
+    private readonly BatchObservableCollection<ItemRowViewModel> _flatItems = [];
     private readonly BatchObservableCollection<WorkspaceGroupViewModel> _workspaceGroups = [];
 
     /// <summary>The project's terminals and agents in one list, in the order the user arranged them.</summary>
     public ObservableCollection<ItemRowViewModel> Items => _items;
+
+    /// <summary>Flat list bound by the non-workspace ItemsControl; stays empty when <see cref="HasWorkspaces"/> is true so hidden containers aren't materialized twice.</summary>
+    public ObservableCollection<ItemRowViewModel> FlatItems => _flatItems;
 
     /// <summary>Workspace groups (default folder + git worktrees) shown when the project has branch workspaces.</summary>
     public ObservableCollection<WorkspaceGroupViewModel> WorkspaceGroups => _workspaceGroups;
@@ -497,9 +501,14 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     /// </summary>
     public void CommitMove(int oldIndex, int newIndex)
     {
-        if (oldIndex == newIndex || newIndex < 0 || newIndex >= Items.Count || Items.Count < 2)
+        if (oldIndex == newIndex || oldIndex < 0 || newIndex < 0 || oldIndex >= _items.Count || newIndex >= _items.Count || _items.Count < 2)
         {
             return;
+        }
+        // ReorderableList mutates its bound FlatItems collection in-place; mirror that move into Items before saving.
+        if (_flatItems.Count == _items.Count && !ReferenceEquals(_items[newIndex], _flatItems[newIndex]))
+        {
+            _items.Move(oldIndex, newIndex);
         }
         var down = newIndex > oldIndex;
         var anchor = Items[down ? newIndex - 1 : newIndex + 1];
@@ -672,6 +681,11 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         if (_items.Count > 0 || nextItems.Count > 0)
         {
             _items.ReplaceAll(nextItems);
+        }
+        var nextFlatItems = HasWorkspaces ? [] : nextItems;
+        if (_flatItems.Count > 0 || nextFlatItems.Count > 0)
+        {
+            _flatItems.ReplaceAll(nextFlatItems);
         }
         if (_workspaceGroups.Count > 0 || nextWorkspaceGroups.Count > 0)
         {
@@ -1033,13 +1047,17 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
 
     private void UpdateActivityRecursive(string itemId)
     {
-        if (FindRowRecursive(itemId) is { } row)
-        {
-            row.Show(_activity.Of(itemId));
-        }
         foreach (var top in Items)
         {
-            if (top.HasSpawnedChildren) top.NotifyChildrenChanged();
+            if (top.FindRecursive(itemId) is { } row)
+            {
+                row.Show(_activity.Of(itemId));
+                if (!ReferenceEquals(row, top) && top.HasSpawnedChildren)
+                {
+                    top.NotifyChildrenChanged();
+                }
+                return;
+            }
         }
     }
 
