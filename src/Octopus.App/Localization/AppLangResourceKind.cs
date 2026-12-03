@@ -2148,4 +2148,7 @@ public enum AppLangResourceKind
     SettingsBackupRestoreConfirm,
     SettingsBackupOverwriteWarning,
     SettingsBackupChecklistTitle,
+    AgentGuiCopy,
+    AgentGuiCopyAsMarkdown,
+    AgentGuiSelectAll,
 }

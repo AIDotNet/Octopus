@@ -1134,6 +1134,10 @@ public partial class AgentTimelineView : UserControl
     {
         base.OnDetachedFromVisualTree(e);
         HideSelectionBar();
+        _activeContextMenu?.Close(returnFocus: false);
+        _activeContextMenu = null;
+        _selectionPointerDown = false;
+        _crossDragging = false;
         _isAttached = false;
         _pointerPressedInTimeline = false;
         UnsubscribeSource();

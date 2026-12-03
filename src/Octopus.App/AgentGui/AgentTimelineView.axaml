@@ -534,11 +534,11 @@
                                                     <TextBlock FontSize="11" Text="{x:Static gui:AgentGuiLabels.ExpandPlan}" VerticalAlignment="Center" />
                                                 </StackPanel>
                                             </Button>
-                                            <arc:CopyButton IsIconOnly="True"
-                                                            VerticalAlignment="Center"
-                                                            Value="{Binding CopyablePlanMarkdown}"
-                                                            AutomationProperties.Name="{x:Static gui:AgentGuiLabels.CopyPlan}"
-                                                            arc:Tooltip.Tip="{x:Static gui:AgentGuiLabels.CopyPlan}" />
+                                            <gui:RichCopyButton VerticalAlignment="Center"
+                                                                Format="Markdown"
+                                                                Value="{Binding CopyablePlanMarkdown}"
+                                                                AutomationProperties.Name="{x:Static gui:AgentGuiLabels.CopyPlan}"
+                                                                arc:Tooltip.Tip="{x:Static gui:AgentGuiLabels.CopyPlan}" />
                                         </StackPanel>
                                         <ItemsControl ItemsSource="{Binding PlanEntries}" IsVisible="{Binding HasPlanEntries}">
                                             <ItemsControl.ItemsPanel>
@@ -597,12 +597,12 @@
                                     <TextBlock FontSize="11" Text="{x:Static gui:AgentGuiLabels.ExpandPlan}" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
-                            <arc:CopyButton IsIconOnly="True"
-                                            IsVisible="{Binding HasPlanMarkdown}"
-                                            VerticalAlignment="Center"
-                                            Value="{Binding PlanMarkdown}"
-                                            AutomationProperties.Name="{x:Static gui:AgentGuiLabels.CopyPlan}"
-                                            arc:Tooltip.Tip="{x:Static gui:AgentGuiLabels.CopyPlan}" />
+                            <gui:RichCopyButton IsVisible="{Binding HasPlanMarkdown}"
+                                                VerticalAlignment="Center"
+                                                Format="Markdown"
+                                                Value="{Binding PlanMarkdown}"
+                                                AutomationProperties.Name="{x:Static gui:AgentGuiLabels.CopyPlan}"
+                                                arc:Tooltip.Tip="{x:Static gui:AgentGuiLabels.CopyPlan}" />
                         </StackPanel>
                     </Grid>
                     <arc:ScrollArea IsVisible="{Binding HasPlanMarkdown}" MaxHeight="220" Orientation="Vertical" FadeLength="0">
@@ -696,11 +696,13 @@
                                                    IsExpanded="{Binding IsExpanded, Mode=TwoWay}"
                                                    MoreLabel="{l:AppLangResource AgentGuiUserTurnExpand}"
                                                    LessLabel="{l:AppLangResource AgentGuiUserTurnCollapse}">
-                                <SelectableTextBlock Text="{Binding VisibleText}"
-                                                     TextWrapping="Wrap"
-                                                     FontSize="{arc:ArcDesignTokenResource TypeSM}"
-                                                     LineHeight="19"
-                                                     Foreground="{arc:ArcDesignTokenResource Foreground}" />
+                                <gui:TimelineSelectableTextBlock Text="{Binding VisibleText}"
+                                                                 TextWrapping="Wrap"
+                                                                 Cursor="IBeam"
+                                                                 SelectionBrush="{arc:ArcDesignTokenResource AccentSubtle}"
+                                                                 FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                                                                 LineHeight="19"
+                                                                 Foreground="{arc:ArcDesignTokenResource Foreground}" />
                             </arc:ExpandableContent>
                         </StackPanel>
                     </Border>
@@ -716,11 +718,11 @@
                                     arc:Tooltip.Tip="{l:AppLangResource AgentGuiReusePrompt}">
                             <lucide:LucideIcon Kind="Pencil" Size="11" />
                         </arc:Button>
-                        <arc:CopyButton IsIconOnly="True"
-                                        VerticalAlignment="Center"
-                                        Value="{Binding Text}"
-                                        AutomationProperties.Name="{l:AppLangResource AgentGuiCopyPrompt}"
-                                        arc:Tooltip.Tip="{l:AppLangResource AgentGuiCopyPrompt}" />
+                        <gui:RichCopyButton VerticalAlignment="Center"
+                                            Format="PlainText"
+                                            Value="{Binding PromptText}"
+                                            AutomationProperties.Name="{l:AppLangResource AgentGuiCopyPrompt}"
+                                            arc:Tooltip.Tip="{l:AppLangResource AgentGuiCopyPrompt}" />
                     </StackPanel>
                 </StackPanel>
 
@@ -745,23 +747,25 @@
                                        TextTrimming="CharacterEllipsis"
                                        Foreground="{arc:ArcDesignTokenResource TextMuted}"
                                        VerticalAlignment="Center" />
-                            <arc:CopyButton Grid.Column="2"
-                                            IsIconOnly="True"
-                                            VerticalAlignment="Center"
-                                            Opacity="0.65"
-                                            Value="{Binding Text}"
-                                            AutomationProperties.Name="{l:AppLangResource AgentGuiCopyPrompt}"
-                                            arc:Tooltip.Tip="{l:AppLangResource AgentGuiCopyPrompt}" />
+                            <gui:RichCopyButton Grid.Column="2"
+                                                VerticalAlignment="Center"
+                                                Opacity="0.65"
+                                                Format="PlainText"
+                                                Value="{Binding Text}"
+                                                AutomationProperties.Name="{l:AppLangResource AgentGuiCopyPrompt}"
+                                                arc:Tooltip.Tip="{l:AppLangResource AgentGuiCopyPrompt}" />
                         </Grid>
                         <arc:ExpandableContent Lines="8"
                                                IsExpanded="{Binding IsExpanded, Mode=TwoWay}"
                                                MoreLabel="{l:AppLangResource AgentGuiUserTurnExpand}"
                                                LessLabel="{l:AppLangResource AgentGuiUserTurnCollapse}">
-                            <SelectableTextBlock Text="{Binding VisibleText}"
-                                                 TextWrapping="Wrap"
-                                                 FontSize="{arc:ArcDesignTokenResource TypeXS}"
-                                                 LineHeight="18"
-                                                 Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                            <gui:TimelineSelectableTextBlock Text="{Binding VisibleText}"
+                                                             TextWrapping="Wrap"
+                                                             Cursor="IBeam"
+                                                             SelectionBrush="{arc:ArcDesignTokenResource AccentSubtle}"
+                                                             FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                             LineHeight="18"
+                                                             Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
                         </arc:ExpandableContent>
                     </StackPanel>
                 </Border>
@@ -916,16 +920,21 @@
                     </ItemsControl.ItemsPanel>
                 </ItemsControl>
 
-                <!-- Unobtrusive copy action once response finishes -->
+                <!-- Unobtrusive copy actions once response finishes -->
                 <StackPanel IsVisible="{Binding CanCopyReply}"
                             Orientation="Horizontal"
                             Spacing="4"
                             Margin="0,-4,0,0"
                             Opacity="0.65">
-                    <arc:CopyButton IsIconOnly="True"
-                                    Value="{Binding CopyReplyValue}"
-                                    AutomationProperties.Name="{l:AppLangResource AgentGuiCopyReply}"
-                                    arc:Tooltip.Tip="{l:AppLangResource AgentGuiCopyReply}" />
+                    <gui:RichCopyButton Format="Markdown"
+                                        Value="{Binding CopyReplyValue}"
+                                        AutomationProperties.Name="{l:AppLangResource AgentGuiCopyReply}"
+                                        arc:Tooltip.Tip="{l:AppLangResource AgentGuiCopyReply}" />
+                    <gui:RichCopyButton Format="RawMarkdown"
+                                        IconKind="FileCode2"
+                                        Value="{Binding CopyReplyValue}"
+                                        AutomationProperties.Name="{l:AppLangResource AgentGuiCopyAsMarkdown}"
+                                        arc:Tooltip.Tip="{l:AppLangResource AgentGuiCopyAsMarkdown}" />
                 </StackPanel>
 
                 <!-- Reassuring live loading status & rotating i18n whimsical phrases at the bottom while working -->
@@ -976,10 +985,12 @@
                         BorderBrush="{arc:ArcDesignTokenResource Danger}"
                         BorderThickness="2,0,0,0"
                         Padding="10,2,0,2">
-                    <SelectableTextBlock Text="{Binding ErrorText}"
-                                         FontSize="12.5"
-                                         TextWrapping="Wrap"
-                                         Foreground="{arc:ArcDesignTokenResource Danger}" />
+                    <gui:TimelineSelectableTextBlock Text="{Binding ErrorText}"
+                                                     FontSize="12.5"
+                                                     Cursor="IBeam"
+                                                     SelectionBrush="{arc:ArcDesignTokenResource AccentSubtle}"
+                                                     TextWrapping="Wrap"
+                                                     Foreground="{arc:ArcDesignTokenResource Danger}" />
                 </Border>
             </StackPanel>
         </DataTemplate>

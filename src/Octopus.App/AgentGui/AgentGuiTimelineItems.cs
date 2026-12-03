@@ -107,6 +107,7 @@ public sealed partial class UserTurnItem : AgentTimelineItem
         OnPropertyChanged(nameof(CollabHeader));
         OnPropertyChanged(nameof(DisplayText));
         OnPropertyChanged(nameof(VisibleText));
+        OnPropertyChanged(nameof(PromptText));
         OnPropertyChanged(nameof(CanReuse));
     }
 
@@ -211,6 +212,7 @@ public sealed partial class UserTurnItem : AgentTimelineItem
             OnPropertyChanged(nameof(CollabHeader));
             OnPropertyChanged(nameof(DisplayText));
             OnPropertyChanged(nameof(VisibleText));
+            OnPropertyChanged(nameof(PromptText));
             OnPropertyChanged(nameof(CanReuse));
         }
 
