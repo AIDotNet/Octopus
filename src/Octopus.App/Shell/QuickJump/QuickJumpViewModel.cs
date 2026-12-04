@@ -348,12 +348,12 @@ public sealed partial class QuickJumpViewModel : ObservableObject, IDisposable
 
     private List<QuickJumpHitViewModel> BuildEntityAndFileHits(string query)
     {
-        var ranked = new List<RankedHit>(48);
+        List<RankedHit> ranked = [with(capacity: 48)];
         var hasQuery = query.Length > 0;
         var currentProjectId = _projects.Current?.Id;
 
         // 1. Live / open sessions across projects (Waiting / Error / Working / Done prioritized)
-        var liveSessionIds = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> liveSessionIds = [with(StringComparer.Ordinal)];
         foreach (var project in _projects.Projects)
         {
             foreach (var item in project.Items)
@@ -706,7 +706,7 @@ public sealed partial class QuickJumpViewModel : ObservableObject, IDisposable
     {
         var commands = BuildCommandCatalog();
         var hasQuery = query.Length > 0;
-        var ranked = new List<RankedHit>(commands.Count);
+        List<RankedHit> ranked = [with(capacity: commands.Count)];
 
         foreach (var cmd in commands)
         {

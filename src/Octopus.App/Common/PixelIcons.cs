@@ -47,8 +47,8 @@ public sealed class PixelIcon
     private static List<PixelRect> Merge(uint[] rows)
     {
         var done = new List<PixelRect>();
-        var open = new List<PixelRect>(8);
-        var next = new List<PixelRect>(8);
+        List<PixelRect> open = [with(capacity: 8)];
+        List<PixelRect> next = [with(capacity: 8)];
         for (var y = 0; y < Size; y++)
         {
             var row = rows[y];

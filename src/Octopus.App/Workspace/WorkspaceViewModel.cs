@@ -19,17 +19,24 @@ namespace Octopus.App.Workspace;
 /// </summary>
 public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCommands
 {
+    internal const int MaxWarmInactiveAgentDocks = 2;
+
     private readonly IProjectService _projects;
     private readonly ITabContentRegistry _registry;
     private readonly IItemOpener _opener;
     private readonly CloseConfirmation _confirmation;
     private readonly Dictionary<string, ProjectDockController> _controllers = [];
     private readonly Dictionary<string, BotDockController> _botControllers = [];
+    /// <summary>Inactive project/bot dock controllers currently holding warm agent GUI views (oldest first).</summary>
+    private readonly List<object> _warmInactiveAgentDocks = [];
     private readonly Activity.IItemActivityService? _activity;
     private readonly IBotService? _bots;
     private readonly IBotGroupService? _botGroups;
     private string? _lastLayoutSubjectId;
     private bool _isWindowVisible = true;
+
+    /// <summary>Raised when an agent GUI view is detached while the main window is visible.</summary>
+    internal event Action? ForegroundAgentViewDetached;
 
     public WorkspaceViewModel(
         IProjectService projects,
@@ -200,7 +207,9 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         foreach (var gone in _controllers.Keys.Where(id => _projects.Projects.All(p => p.Id != id)).ToList())
         {
             _controllers.Remove(gone, out var controller);
-            var layout = controller!.Layout;
+            _warmInactiveAgentDocks.Remove(controller!);
+            controller!.ForegroundAgentViewDetached -= OnControllerForegroundAgentViewDetached;
+            var layout = controller.Layout;
             controller.Dispose();
             LayoutDisposed?.Invoke(this, layout);
         }
@@ -209,7 +218,9 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
             foreach (var goneBot in _botControllers.Keys.Where(id => _bots.Bots.All(b => b.Id != id)).ToList())
             {
                 _botControllers.Remove(goneBot, out var botController);
-                var layout = botController!.Layout;
+                _warmInactiveAgentDocks.Remove(botController!);
+                botController!.ForegroundAgentViewDetached -= OnControllerForegroundAgentViewDetached;
+                var layout = botController.Layout;
                 botController.Dispose();
                 LayoutDisposed?.Invoke(this, layout);
             }
@@ -223,6 +234,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         {
             foreach (var controller in _controllers.Values) controller.SetActive(false);
             foreach (var controller in _botControllers.Values) controller.SetActive(false);
+            SyncWarmInactiveAgentDocks(activeController: null);
             HasProject = false;
             IsGroupRoomActive = SharedBots?.HasSelectedGroup == true;
             CurrentLayout = null;
@@ -238,6 +250,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
             if (_botGroups?.CurrentGroup is not null && GroupRoom is not null)
             {
                 foreach (var botController in _botControllers.Values) botController.SetActive(false);
+                SyncWarmInactiveAgentDocks(activeController: null);
                 HasProject = true;
                 IsGroupRoomActive = true;
                 LastLayoutSwitchDirection = 0;
@@ -251,6 +264,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
             if (currentBot is null)
             {
                 foreach (var botController in _botControllers.Values) botController.SetActive(false);
+                SyncWarmInactiveAgentDocks(activeController: null);
                 LastLayoutSwitchDirection = 0;
                 _lastLayoutSubjectId = null;
                 CurrentLayout = null;
@@ -277,6 +291,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
             _lastLayoutSubjectId = botSubjectId;
             CurrentLayout = existingBot.Layout;
             existingBot.SetActive(true);
+            SyncWarmInactiveAgentDocks(activeController: existingBot);
             if (botChanged)
             {
                 existingBot.ActivateCurrent();
@@ -292,6 +307,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         if (current is null)
         {
             foreach (var controller in _controllers.Values) controller.SetActive(false);
+            SyncWarmInactiveAgentDocks(activeController: null);
             LastLayoutSwitchDirection = 0;
             _lastLayoutSubjectId = null;
             CurrentLayout = null;
@@ -316,15 +332,80 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         _lastLayoutSubjectId = projectSubjectId;
         CurrentLayout = existing.Layout;
         existing.SetActive(true);
+        SyncWarmInactiveAgentDocks(activeController: existing);
         if (changed)
         {
             existing.ActivateCurrent();
         }
     }
 
+    private void SyncWarmInactiveAgentDocks(object? activeController)
+    {
+        if (activeController is not null)
+        {
+            _warmInactiveAgentDocks.Remove(activeController);
+        }
+
+        foreach (var controller in _controllers.Values)
+        {
+            if (ReferenceEquals(controller, activeController)) continue;
+            if (controller.HasLiveAgentViews)
+            {
+                if (!_warmInactiveAgentDocks.Contains(controller))
+                {
+                    _warmInactiveAgentDocks.Add(controller);
+                }
+            }
+            else
+            {
+                _warmInactiveAgentDocks.Remove(controller);
+            }
+        }
+
+        foreach (var botController in _botControllers.Values)
+        {
+            if (ReferenceEquals(botController, activeController)) continue;
+            if (botController.HasLiveAgentViews)
+            {
+                if (!_warmInactiveAgentDocks.Contains(botController))
+                {
+                    _warmInactiveAgentDocks.Add(botController);
+                }
+            }
+            else
+            {
+                _warmInactiveAgentDocks.Remove(botController);
+            }
+        }
+
+        while (_warmInactiveAgentDocks.Count > MaxWarmInactiveAgentDocks)
+        {
+            var evicted = _warmInactiveAgentDocks[0];
+            _warmInactiveAgentDocks.RemoveAt(0);
+            switch (evicted)
+            {
+                case ProjectDockController projectDock:
+                    projectDock.DetachInactiveAgentViewsNow();
+                    break;
+                case BotDockController botDock:
+                    botDock.DetachInactiveAgentViewsNow();
+                    break;
+            }
+        }
+    }
+
+    private void OnControllerForegroundAgentViewDetached()
+    {
+        if (_isWindowVisible)
+        {
+            ForegroundAgentViewDetached?.Invoke();
+        }
+    }
+
     private ProjectDockController Create(Project project)
     {
         var controller = new ProjectDockController(project, _projects, _registry, _confirmation, () => _opener.OpenTerminal(), new EmptyProjectView { DataContext = EmptyState }, _activity);
+        controller.ForegroundAgentViewDetached += OnControllerForegroundAgentViewDetached;
         if (!_isWindowVisible)
         {
             controller.SetWindowVisible(false);
@@ -340,6 +421,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
             Description = AppLangResources.Get(AppLangResourceKind.BotWorkspaceEmptyHint),
             Icon = ArcIcons.Sparkles,
         });
+        controller.ForegroundAgentViewDetached += OnControllerForegroundAgentViewDetached;
         if (!_isWindowVisible)
         {
             controller.SetWindowVisible(false);
@@ -420,17 +502,18 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
     }
 
     /// <summary>Detaches heavy tab views across all project and bot docks while the main window is hidden.</summary>
-    public int TrimForBackground(bool includeCleanFiles)
+    public int TrimForBackground(bool includeCleanFiles, bool includeActiveAgentViews = true)
     {
         if (_isWindowVisible) return 0;
+        _warmInactiveAgentDocks.Clear();
         var trimmed = 0;
         foreach (var controller in _controllers.Values)
         {
-            trimmed += controller.TrimForBackground(includeCleanFiles);
+            trimmed += controller.TrimForBackground(includeCleanFiles, includeActiveAgentViews);
         }
         foreach (var controller in _botControllers.Values)
         {
-            trimmed += controller.TrimForBackground(includeCleanFiles);
+            trimmed += controller.TrimForBackground(includeCleanFiles, includeActiveAgentViews);
         }
         return trimmed;
     }
@@ -446,8 +529,10 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         _botGroups?.Changed -= OnBotGroupsChanged;
         SharedBots?.PropertyChanged -= OnSharedBotsChanged;
         SharedBots?.Dispose();
+        _warmInactiveAgentDocks.Clear();
         foreach (var controller in _controllers.Values)
         {
+            controller.ForegroundAgentViewDetached -= OnControllerForegroundAgentViewDetached;
             var layout = controller.Layout;
             controller.Dispose();
             LayoutDisposed?.Invoke(this, layout);
@@ -455,6 +540,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         _controllers.Clear();
         foreach (var controller in _botControllers.Values)
         {
+            controller.ForegroundAgentViewDetached -= OnControllerForegroundAgentViewDetached;
             var layout = controller.Layout;
             controller.Dispose();
             LayoutDisposed?.Invoke(this, layout);
@@ -583,7 +669,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
             primaryError = ExceptionDispatchInfo.Capture(ex);
         }
 
-        var cleanupTasks = new List<Task>(2);
+        List<Task> cleanupTasks = [with(capacity: 2)];
         if (captured is not null)
         {
             try { cleanupTasks.Add(captured()); }

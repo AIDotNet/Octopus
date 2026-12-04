@@ -415,7 +415,7 @@ public sealed partial class GhCliPullRequestProvider(
     private static IReadOnlyList<PullRequestCheck> MapChecks(List<GhCheckRollupDto>? rollup)
     {
         if (rollup is null || rollup.Count == 0) return [];
-        var list = new List<PullRequestCheck>(rollup.Count);
+        List<PullRequestCheck> list = [with(capacity: rollup.Count)];
         foreach (var item in rollup)
         {
             var name = !string.IsNullOrWhiteSpace(item.Name)

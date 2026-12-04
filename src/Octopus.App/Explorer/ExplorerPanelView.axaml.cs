@@ -174,7 +174,7 @@ public partial class ExplorerPanelView : UserControl
     private void SyncOptions()
     {
         var visiblePlugins = Model.VisiblePluginPanels;
-        var wanted = new List<ToggleGroupOption>(4 + visiblePlugins.Count);
+        List<ToggleGroupOption> wanted = [with(capacity: 4 + visiblePlugins.Count)];
         if (Model.HasProject)
         {
             wanted.Add(_filesOption);
@@ -209,7 +209,7 @@ public partial class ExplorerPanelView : UserControl
 
         if (visiblePlugins.Count > 0 || _pluginTabVisuals.Count > 0 || _pluginHosts.Count > 0)
         {
-            var activePluginIds = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> activePluginIds = [with(StringComparer.Ordinal)];
             foreach (var panel in visiblePlugins)
             {
                 activePluginIds.Add(panel.Id);

@@ -187,7 +187,7 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
     /// Ensures the local proxy is running, fetches live CoWork models, and registers/updates the CoWork managed
     /// providers (<c>cowork-anthropic</c>, <c>cowork-openai-responses</c>, <c>cowork-openai-chat</c>).
     /// </summary>
-    public async Task<(bool Succeeded, int ModelCount, string? Error)> SyncProvidersAsync(CancellationToken cancellationToken = default)
+    public async Task<ProviderSyncResult> SyncProvidersAsync(CancellationToken cancellationToken = default)
     {
         await _syncGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -195,7 +195,7 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
             var upstream = await FetchUpstreamTokenAsync(forceRefresh: false, cancellationToken).ConfigureAwait(false);
             if (upstream is null)
             {
-                return (false, 0, Status?.Error ?? "cowork_not_bound");
+                return new ProviderSyncFailed(Status?.Error ?? "cowork_not_bound");
             }
 
             _proxy.EnsureStarted();
@@ -248,7 +248,7 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
             }, newApiKey: null, cancellationToken).ConfigureAwait(false);
 
             Changed?.Invoke(this, EventArgs.Empty);
-            return (true, discovered.Count, null);
+            return new ProviderSyncOk(discovered.Count);
         }
         finally
         {
@@ -323,7 +323,7 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
 
     private static async Task<List<ManagedModelSpec>> FetchCoWorkModelsAsync(CoWorkGatewayUpstream upstream, CancellationToken cancellationToken)
     {
-        var list = new List<ManagedModelSpec>();
+        List<ManagedModelSpec> list = [with(capacity: 32)];
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
@@ -385,23 +385,43 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
             var id = m.Id;
             if (isAnthropic)
             {
-                return id.Contains("claude", StringComparison.OrdinalIgnoreCase)
-                    || IsDomesticMultiProtocolModel(id);
+                return IsNativeAnthropicModel(id) || IsDomesticMultiProtocolModel(id);
             }
             if (isOpenAi)
             {
-                return id.StartsWith("gpt", StringComparison.OrdinalIgnoreCase)
-                    || id.StartsWith("o1", StringComparison.OrdinalIgnoreCase)
-                    || id.StartsWith("o3", StringComparison.OrdinalIgnoreCase)
-                    || id.StartsWith("o4", StringComparison.OrdinalIgnoreCase)
-                    || id.Contains("codex", StringComparison.OrdinalIgnoreCase)
-                    || IsDomesticMultiProtocolModel(id);
+                return IsNativeOpenAiModel(id) || IsDomesticMultiProtocolModel(id);
             }
             return true;
         }).ToList();
 
-        return filtered.Count > 0 ? filtered : all.Take(20).ToList();
+        if (filtered.Count == 0)
+        {
+            return all.Take(20).ToList();
+        }
+
+        // Put native protocol models ahead of domestic multi-protocol models so agents without an explicit model
+        // override (e.g. Codex CLI using cowork-openai-responses) default to a native model rather than DeepSeek/Qwen.
+        if (isAnthropic)
+        {
+            return [.. filtered.Where(m => IsNativeAnthropicModel(m.Id)), .. filtered.Where(m => !IsNativeAnthropicModel(m.Id))];
+        }
+        if (isOpenAi)
+        {
+            return [.. filtered.Where(m => IsNativeOpenAiModel(m.Id)), .. filtered.Where(m => !IsNativeOpenAiModel(m.Id))];
+        }
+
+        return filtered;
     }
+
+    private static bool IsNativeAnthropicModel(string id) =>
+        id.Contains("claude", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsNativeOpenAiModel(string id) =>
+        id.StartsWith("gpt", StringComparison.OrdinalIgnoreCase)
+        || id.StartsWith("o1", StringComparison.OrdinalIgnoreCase)
+        || id.StartsWith("o3", StringComparison.OrdinalIgnoreCase)
+        || id.StartsWith("o4", StringComparison.OrdinalIgnoreCase)
+        || id.Contains("codex", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// DeepSeek and domestic models on CoWork gateway support Anthropic, OpenAI Chat, and OpenAI Responses protocols.
@@ -484,7 +504,8 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
 
     private async Task RemoveManagedProvidersAsync(CancellationToken cancellationToken)
     {
-        foreach (var id in new[] { CoWorkProviderIds.Anthropic, CoWorkProviderIds.OpenAIResponses, CoWorkProviderIds.OpenAIChat })
+        string[] managedIds = [CoWorkProviderIds.Anthropic, CoWorkProviderIds.OpenAIResponses, CoWorkProviderIds.OpenAIChat];
+        foreach (var id in managedIds)
         {
             await _providers.RemoveAsync(id, cancellationToken).ConfigureAwait(false);
         }

@@ -271,7 +271,7 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
     {
         // Build the immutable open-chat snapshot on the mutating/UI thread so background ACP startup calls never
         // enumerate live mutable List<T> collections in JsonBotStore.Current.Bots.
-        var next = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> next = [with(StringComparer.Ordinal)];
         foreach (var bot in _bots.Bots)
         {
             foreach (var chat in bot.Chats)
@@ -700,7 +700,7 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
         {
             throw new ArgumentException($"{name} must be an array of strings.");
         }
-        var result = new List<string>(arr.Count);
+        List<string> result = [with(capacity: arr.Count)];
         foreach (var node in arr)
         {
             if (node is null) continue;

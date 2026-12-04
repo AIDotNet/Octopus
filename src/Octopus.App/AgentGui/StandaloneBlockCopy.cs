@@ -242,7 +242,7 @@ public static class StandaloneBlockCopy
                     : component.Raw ?? "";
             case FootnotesBlock footnotes:
                 if (footnotes.Footnotes.IsDefaultOrEmpty) return "";
-                var fnParts = new List<string>(footnotes.Footnotes.Length);
+                List<string> fnParts = [with(capacity: footnotes.Footnotes.Length)];
                 for (var i = 0; i < footnotes.Footnotes.Length; i++)
                 {
                     var fn = footnotes.Footnotes[i];
@@ -261,7 +261,7 @@ public static class StandaloneBlockCopy
     private static string ExtractPlainChildren(ImmutableArray<MarkdownBlock> children, int listDepth)
     {
         if (children.IsDefaultOrEmpty) return "";
-        var parts = new List<string>(children.Length);
+        List<string> parts = [with(capacity: children.Length)];
         for (var i = 0; i < children.Length; i++)
         {
             var text = ExtractPlainBlockText(children[i], listDepth);
@@ -273,7 +273,7 @@ public static class StandaloneBlockCopy
     private static string ExtractPlainListText(ListBlock list, int listDepth)
     {
         if (list.Items.IsDefaultOrEmpty) return "";
-        var lines = new List<string>(list.Items.Length);
+        List<string> lines = [with(capacity: list.Items.Length)];
         var indent = new string(' ', listDepth * 2);
         for (var i = 0; i < list.Items.Length; i++)
         {

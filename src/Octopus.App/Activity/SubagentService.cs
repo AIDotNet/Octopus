@@ -208,7 +208,7 @@ public sealed class SubagentService : ISubagentService, IDisposable
 
     private void Apply(List<(PollWork Work, SubagentProgress Progress)> results)
     {
-        var changed = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> changed = [with(StringComparer.Ordinal)];
         foreach (var (work, progress) in results)
         {
             if (_trackers.TryGetValue(work.ItemId, out var tracker) && ReferenceEquals(tracker, work.Tracker)

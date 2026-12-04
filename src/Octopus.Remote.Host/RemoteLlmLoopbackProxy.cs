@@ -449,7 +449,7 @@ public sealed class RemoteLlmLoopbackProxy : IAsyncDisposable
         var method = requestParts[0].ToUpperInvariant();
         var target = requestParts[1];
 
-        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string> headers = [with(StringComparer.OrdinalIgnoreCase)];
         long contentLength = 0;
         var isChunked = false;
         var expectContinue = false;

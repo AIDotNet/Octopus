@@ -315,7 +315,7 @@ public sealed class SessionStatsStore : ISessionStatsStore, IDisposable
             .Where(static id => !string.IsNullOrWhiteSpace(id))
             .Distinct(StringComparer.Ordinal)
             .ToList();
-        var result = new Dictionary<string, SessionStatsRecord>(StringComparer.Ordinal);
+        Dictionary<string, SessionStatsRecord> result = [with(StringComparer.Ordinal)];
         if (ids.Count == 0) return result;
 
         lock (_gate)

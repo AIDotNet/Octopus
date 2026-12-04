@@ -233,7 +233,7 @@ public sealed class WorkspaceFileIndex : IWorkspaceFileIndex
         if (!Directory.Exists(root)) return [];
 
         var ignore = GitIgnoreMatcher.Load(root);
-        var entries = new List<IndexedFileEntry>(512);
+        List<IndexedFileEntry> entries = [with(capacity: 512)];
         var primaryQueue = new Queue<(string FullPath, string RelativePath)>();
         var deferredDirs = new Queue<(string FullPath, string RelativePath)>();
         var deferredFiles = new List<string>();

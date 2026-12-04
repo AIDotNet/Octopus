@@ -500,7 +500,7 @@ public sealed class FsModule : IPluginApiModule
     private IEnumerable<(string Directory, string? Key)> AgentDirectories(string agentId)
     {
         if (_agents.Find(agentId) is not { } definition) yield break;
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
         var resolved = SignalAccounts.ResolveDirectory(definition, null, _home);
         if (resolved.Length > 0)
         {

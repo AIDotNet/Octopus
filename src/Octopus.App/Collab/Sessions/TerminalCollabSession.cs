@@ -567,7 +567,7 @@ internal sealed class TerminalCollabSession(
             if (!byGeneration.Remove(generation.Value, out var genSet)) return null;
             if (byGeneration.Count == 0) _acceptedDeliveriesBySession.Remove(session);
             if (genSet.Count == 0) return null;
-            var result = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> result = [with(StringComparer.Ordinal)];
             genSet.CopyTo(result);
             return result;
         }

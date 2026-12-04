@@ -160,7 +160,7 @@ public sealed class ClaudeSessionSource : ISessionSource
         string? cwd = null, custom = null, ai = null, firstPrompt = null, lastUser = null, lastAssistant = null, model = null, branch = null;
         DateTimeOffset? started = null, updated = null;
         var prompts = 0;
-        var assistantIds = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> assistantIds = [with(StringComparer.Ordinal)];
         var anonymousAssistant = 0;
         var any = false;
         ReadRecords(path, cancellationToken, root =>
@@ -223,8 +223,8 @@ public sealed class ClaudeSessionSource : ISessionSource
     private static List<SessionTurn> ReadTurns(string filePath, CancellationToken cancellationToken)
     {
         var turns = new List<TurnBuilder>();
-        var assistantByMessage = new Dictionary<string, TurnBuilder>(StringComparer.Ordinal);
-        var toolByUse = new Dictionary<string, TurnBuilder>(StringComparer.Ordinal);
+        Dictionary<string, TurnBuilder> assistantByMessage = [with(StringComparer.Ordinal)];
+        Dictionary<string, TurnBuilder> toolByUse = [with(StringComparer.Ordinal)];
         ReadRecords(filePath, cancellationToken, root =>
         {
             var type = StringOf(root, "type");

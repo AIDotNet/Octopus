@@ -145,7 +145,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
         }
 
         var groupId = Guid.NewGuid().ToString("N");
-        var members = new List<BotGroupMember>(resolvedBots.Count);
+        List<BotGroupMember> members = [with(capacity: resolvedBots.Count)];
         foreach (var bot in resolvedBots)
         {
             members.Add(CreateMember(bot.Id, references.GetValueOrDefault(bot.Id), groupId, null, $"{name} (Group)"));
@@ -358,7 +358,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                 ?? throw new InvalidOperationException("Bot group not found.");
 
             var threadId = Guid.NewGuid().ToString("N");
-            var members = new List<BotGroupMember>(group.Members.Count);
+            List<BotGroupMember> members = [with(capacity: group.Members.Count)];
             foreach (var m in group.Members)
             {
                 members.Add(CreateMember(m.BotId, m.Source, group.Id, threadId, $"{group.Name} · Thread"));
@@ -505,7 +505,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
 
         // NormalizeRoom sorts by sequence. Stop once the requested page and any previously opened history are covered.
         var messages = room.Messages;
-        var page = new List<BotGroupMessage>(Math.Min(clampedLimit, messages.Count));
+        List<BotGroupMessage> page = [with(capacity: Math.Min(clampedLimit, messages.Count))];
         var hasEarlier = false;
         for (var i = messages.Count - 1; i >= 0; i--)
         {
@@ -715,7 +715,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
         {
             var group = FindGroup(groupId);
             if (group is null) return;
-            var roomIds = new List<string?>(1 + group.Threads.Count) { null };
+            List<string?> roomIds = [with(capacity: 1 + group.Threads.Count), null];
             foreach (var thread in group.Threads)
             {
                 roomIds.Add(thread.Id);
@@ -1291,7 +1291,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
 
         public static RoomDigest Of(BotGroupRoomDocument doc)
         {
-            var busy = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> busy = [with(StringComparer.Ordinal)];
             var messages = doc.Messages;
             for (var i = 0; i < messages.Count; i++)
             {
@@ -1479,7 +1479,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
 
     private static string FormatTraceToolBody(ToolCallItemViewModel tool)
     {
-        var parts = new List<string>(3);
+        List<string> parts = [with(capacity: 3)];
         if (!string.IsNullOrWhiteSpace(tool.CommandText))
         {
             parts.Add(tool.CommandText!.Trim());
@@ -2286,7 +2286,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
     private static List<BotGroupFileChange> NormalizeFileChanges(IReadOnlyList<BotGroupFileChange> source)
     {
         var byPath = new Dictionary<string, BotGroupFileChange>(StringComparer.OrdinalIgnoreCase);
-        var list = new List<BotGroupFileChange>(source.Count);
+        List<BotGroupFileChange> list = [with(capacity: source.Count)];
         foreach (var raw in source)
         {
             if (string.IsNullOrWhiteSpace(raw.Path))
@@ -2644,7 +2644,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
         if (targets.Count == 0) return;
 
         var seen = new HashSet<(string ChatId, string RoomKey)>();
-        var tasks = new List<Task>(targets.Count);
+        List<Task> tasks = [with(capacity: targets.Count)];
         foreach (var target in targets)
         {
             if (!seen.Add((target.ChatId, target.RoomKey))) continue;
@@ -2711,7 +2711,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
         out Dictionary<string, string> contexts)
     {
         contexts = new Dictionary<string, string>(StringComparer.Ordinal);
-        var turns = new List<BotGroupTurn>(targetBotIds.Count);
+        List<BotGroupTurn> turns = [with(capacity: targetBotIds.Count)];
         foreach (var botId in targetBotIds)
         {
             var member = roomMembers.FirstOrDefault(m => string.Equals(m.BotId, botId, StringComparison.Ordinal));
@@ -2863,7 +2863,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
 
     private IReadOnlyList<BotGroupNamedMember> ResolveNamedMembers(IReadOnlyList<BotGroupMember> members)
     {
-        var list = new List<BotGroupNamedMember>(members.Count);
+        List<BotGroupNamedMember> list = [with(capacity: members.Count)];
         foreach (var m in members)
         {
             var bot = ResolveMemberBot(m);

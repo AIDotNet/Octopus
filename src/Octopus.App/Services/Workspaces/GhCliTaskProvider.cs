@@ -138,7 +138,7 @@ public sealed class GhCliTaskProvider(IProcessRunner runner, IExecutableLocator 
         {
             var raw = JsonSerializer.Deserialize(json, GhCliJsonContext.Default.ListGhRawMergedPr);
             if (raw is null) return [];
-            var items = new List<PullRequestMergeInfo>(raw.Count);
+            List<PullRequestMergeInfo> items = [with(capacity: raw.Count)];
             foreach (var entry in raw)
             {
                 if (entry.Number <= 0 || string.IsNullOrWhiteSpace(entry.HeadRefName)) continue;
@@ -193,7 +193,7 @@ public sealed class GhCliTaskProvider(IProcessRunner runner, IExecutableLocator 
         {
             var raw = JsonSerializer.Deserialize(json, GhCliJsonContext.Default.ListGhRawItem);
             if (raw is null) return [];
-            var items = new List<RemoteTaskItem>(raw.Count);
+            List<RemoteTaskItem> items = [with(capacity: raw.Count)];
             foreach (var entry in raw)
             {
                 if (entry.Number <= 0 || string.IsNullOrWhiteSpace(entry.Title)) continue;

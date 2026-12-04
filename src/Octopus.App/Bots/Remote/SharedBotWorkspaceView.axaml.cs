@@ -222,7 +222,7 @@ public partial class SharedBotWorkspaceView : UserControl
                 _owner = owner;
                 ResetLayout();
             }
-            var desired = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> desired = [with(StringComparer.Ordinal)];
             foreach (var chat in model.Chats.Where(c => owner is not null && (c.Message.IsOpen || ReferenceEquals(c, model.SelectedChat))))
             {
                 var key = "chat:" + chat.Id;

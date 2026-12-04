@@ -444,7 +444,7 @@ internal sealed partial class CloudHostUpdater : IDisposable
         var releasesRoot = Path.Combine(_runtimeDir, "releases");
         if (!Directory.Exists(releasesRoot)) return;
 
-        var keep = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> keep = [with(StringComparer.Ordinal)];
         AddResolvedTarget(keep, Path.Combine(_runtimeDir, "current"));
         AddResolvedTarget(keep, Path.Combine(_runtimeDir, "previous"));
 

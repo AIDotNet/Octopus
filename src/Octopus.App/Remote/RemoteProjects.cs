@@ -604,9 +604,9 @@ public sealed class RemoteProjects : IDisposable
                 .ToList()
             : null;
 
-        var projectSnapshots = new List<RemoteProjectSnapshot>(remoteProjects.Count);
+        List<RemoteProjectSnapshot> projectSnapshots = [with(capacity: remoteProjects.Count)];
         var missingIcons = new List<(string RemoteProjectId, string RemoteImageKey, string LocalFileName)>();
-        var activeLocalImages = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> activeLocalImages = [with(StringComparer.Ordinal)];
 
         foreach (var rp in remoteProjects)
         {

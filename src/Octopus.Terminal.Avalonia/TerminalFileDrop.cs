@@ -35,7 +35,7 @@ public static class TerminalFileDrop
     {
         var items = data.TryGetFiles();
         if (items is null || items.Length == 0) return [];
-        var paths = new List<string>(items.Length);
+        List<string> paths = [with(capacity: items.Length)];
         foreach (var item in items)
         {
             var local = item.TryGetLocalPath();

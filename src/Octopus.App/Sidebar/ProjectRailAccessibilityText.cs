@@ -33,7 +33,7 @@ internal static class ProjectRailAccessibilityText
 
     public static string FormatActivityStatus(bool needsInput, bool hasError, bool isWorking, bool isDone)
     {
-        var parts = new List<string>(4);
+        List<string> parts = [with(capacity: 4)];
         if (needsInput) parts.Add(Get("等待输入", "Waiting"));
         if (hasError) parts.Add(Get("错误", "Error"));
         if (isWorking) parts.Add(Get("运行中", "Working"));
@@ -49,7 +49,7 @@ internal static class ProjectRailAccessibilityText
 
     public static string FormatProjectHelpText(string name, bool isCurrent, bool needsInput, bool hasError, bool isWorking, bool isDone, bool canMoveUp, bool canMoveDown)
     {
-        var parts = new List<string>(4);
+        List<string> parts = [with(capacity: 4)];
         if (isCurrent) parts.Add(Get("当前项目", "Current project"));
         var status = FormatActivityStatus(needsInput, hasError, isWorking, isDone);
         if (!string.IsNullOrEmpty(status))

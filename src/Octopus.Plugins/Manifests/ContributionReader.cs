@@ -770,7 +770,7 @@ internal sealed class ContributionReader(string pluginId, string? packageDirecto
             source.Log.Error(source.At("version"), "static binary source requires version");
         }
 
-        var targets = new Dictionary<string, BinaryTargetSpec>(StringComparer.Ordinal);
+        Dictionary<string, BinaryTargetSpec> targets = [with(StringComparer.Ordinal)];
         if (source.Object("targets") is not { } targetsObj)
         {
             source.Log.Error(source.At("targets"), "must declare at least one platform target");

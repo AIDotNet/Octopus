@@ -223,7 +223,7 @@ public sealed class AgentSessionService : IAgentSessionService
         }
 
         var batches = await Task.WhenAll(tasks).ConfigureAwait(false);
-        var merged = new Dictionary<string, AgentSessionInfo>(StringComparer.Ordinal);
+        Dictionary<string, AgentSessionInfo> merged = [with(StringComparer.Ordinal)];
         foreach (var batch in batches)
         {
             foreach (var item in batch)

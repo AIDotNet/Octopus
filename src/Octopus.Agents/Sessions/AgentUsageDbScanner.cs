@@ -121,7 +121,7 @@ public static class AgentUsageDbScanner
             cmd.Parameters.AddWithValue("$limit", limit + 1);
 
             var rows = new List<UsageDbRow>();
-            var seenInBatch = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> seenInBatch = [with(StringComparer.Ordinal)];
             var maxRowId = afterRowId;
             var fetched = 0;
 

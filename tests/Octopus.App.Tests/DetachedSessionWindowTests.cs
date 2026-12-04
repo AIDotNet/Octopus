@@ -77,7 +77,6 @@ public sealed class DetachedSessionWindowTests
 
         Assert.True(vm.IsNormalMode);
         Assert.False(vm.IsMiniCapsule);
-        Assert.True(vm.ShowStandaloneCloseButton);
 
         vm.TogglePinCommand.Execute(null);
         Assert.True(vm.IsPinned);

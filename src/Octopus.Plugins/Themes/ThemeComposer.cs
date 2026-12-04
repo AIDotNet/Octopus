@@ -64,11 +64,11 @@ public static class ThemeComposer
         string? accent = null, uiFont = null, monoFont = null;
         double? corners = null, fontScale = null;
         ThemeDensity? density = null;
-        var colors = new Dictionary<string, string>(StringComparer.Ordinal);
-        var workbench = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> colors = [with(StringComparer.Ordinal)];
+        Dictionary<string, string> workbench = [with(StringComparer.Ordinal)];
         var controls = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
-        var syntax = new Dictionary<string, string>(StringComparer.Ordinal);
-        var app = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> syntax = [with(StringComparer.Ordinal)];
+        Dictionary<string, string> app = [with(StringComparer.Ordinal)];
         TerminalColors? terminal = null;
         ThemeChrome? chrome = null;
         ThemeEffects? effects = null;

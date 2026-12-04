@@ -36,7 +36,7 @@ public static class ProjectItemOrder
         var sessionsById = BuildSessionMap(project);
         if (!sessionsById.TryGetValue(itemId, out var current)) return null;
 
-        var visited = new HashSet<string>(StringComparer.Ordinal) { current.Id };
+        HashSet<string> visited = [with(StringComparer.Ordinal), current.Id];
         while (!string.IsNullOrEmpty(current.ParentItemId)
             && sessionsById.TryGetValue(current.ParentItemId, out var parent)
             && visited.Add(parent.Id))
@@ -56,7 +56,7 @@ public static class ProjectItemOrder
         var (topLevel, descendantsByRoot, indexById) = BuildTopLevelGroups(project);
         if (topLevel.Count <= 1) return topLevel;
 
-        var pinnedIndex = new Dictionary<string, int>(StringComparer.Ordinal);
+        Dictionary<string, int> pinnedIndex = [with(StringComparer.Ordinal)];
         for (var i = 0; i < project.PinnedItemIds.Count; i++)
         {
             pinnedIndex.TryAdd(project.PinnedItemIds[i], i);
@@ -74,7 +74,7 @@ public static class ProjectItemOrder
 
         if (project.ItemSortMode == ProjectItemSortMode.Manual)
         {
-            var manualIndex = new Dictionary<string, int>(StringComparer.Ordinal);
+            Dictionary<string, int> manualIndex = [with(StringComparer.Ordinal)];
             for (var i = 0; i < project.ManualItemOrder.Count; i++)
             {
                 manualIndex.TryAdd(project.ManualItemOrder[i], i);
@@ -92,7 +92,7 @@ public static class ProjectItemOrder
         }
         else
         {
-            var activityByRoot = new Dictionary<string, DateTimeOffset?>(StringComparer.Ordinal);
+            Dictionary<string, DateTimeOffset?> activityByRoot = [with(StringComparer.Ordinal)];
             foreach (var root in unpinned)
             {
                 var latest = root.LastActivityAt;
@@ -128,7 +128,7 @@ public static class ProjectItemOrder
             });
         }
 
-        var result = new List<ProjectItem>(topLevel.Count);
+        List<ProjectItem> result = [with(capacity: topLevel.Count)];
         result.AddRange(pinned);
         result.AddRange(unpinned);
         return result;
@@ -142,7 +142,7 @@ public static class ProjectItemOrder
     {
         var (_, descendantsByRoot, _) = BuildTopLevelGroups(project);
         var orderedRoots = OrderTopLevelSessions(project);
-        var ordered = new List<ProjectItem>(project.Items.Count);
+        List<ProjectItem> ordered = [with(capacity: project.Items.Count)];
         foreach (var root in orderedRoots)
         {
             ordered.Add(root);
@@ -363,7 +363,7 @@ public static class ProjectItemOrder
     private static bool ApplyTopLevelOrderToProjectItems(Project project, List<ProjectItem> orderedRoots)
     {
         var (_, descendantsByRoot, _) = BuildTopLevelGroups(project);
-        var nextItems = new List<ProjectItem>(project.Items.Count);
+        List<ProjectItem> nextItems = [with(capacity: project.Items.Count)];
         foreach (var root in orderedRoots)
         {
             nextItems.Add(root);
@@ -401,7 +401,7 @@ public static class ProjectItemOrder
 
     private static Dictionary<string, ProjectItem> BuildSessionMap(Project project)
     {
-        var map = new Dictionary<string, ProjectItem>(StringComparer.Ordinal);
+        Dictionary<string, ProjectItem> map = [with(StringComparer.Ordinal)];
         foreach (var item in project.Items)
         {
             if (IsSession(item))
@@ -418,7 +418,7 @@ public static class ProjectItemOrder
         Dictionary<string, int> IndexById) BuildTopLevelGroups(Project project)
     {
         var sessionsById = BuildSessionMap(project);
-        var indexById = new Dictionary<string, int>(StringComparer.Ordinal);
+        Dictionary<string, int> indexById = [with(StringComparer.Ordinal)];
         var topLevel = new List<ProjectItem>();
         var descendantsByRoot = new Dictionary<string, List<ProjectItem>>(StringComparer.Ordinal);
 
@@ -491,7 +491,7 @@ public static class ProjectItemOrder
 
     private static bool SanitizeIdList(List<string> ids, HashSet<string> validIds)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
         var write = 0;
         for (var read = 0; read < ids.Count; read++)
         {

@@ -81,7 +81,7 @@ public sealed class LanguageServerManager : ILanguageServerManager
         var path = await GetSearchPathAsync(cancellationToken).ConfigureAwait(false);
         return await Task.Run(() =>
         {
-            var results = new List<DetectedLanguageServer>(LanguageServerCatalog.All.Count);
+            List<DetectedLanguageServer> results = [with(capacity: LanguageServerCatalog.All.Count)];
             foreach (var spec in LanguageServerCatalog.All)
             {
                 var found = _locator.FindAll(spec.Executable, path).FirstOrDefault();

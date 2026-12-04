@@ -138,12 +138,12 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
 
                     // Clone only the MCP lists under _gate so secret-store I/O runs unlocked without
                     // serializing and deserializing the entire settings document twice.
-                    diskServers = new List<McpServerRecord>(Current.Agents.McpServers.Count);
+                    diskServers = [with(capacity: Current.Agents.McpServers.Count)];
                     foreach (var s in Current.Agents.McpServers)
                     {
                         diskServers.Add(s.Clone());
                     }
-                    diskAcpServers = new List<AcpMcpServerConfig>(Current.Agents.AcpMcpServers.Count);
+                    diskAcpServers = [with(capacity: Current.Agents.AcpMcpServers.Count)];
                     foreach (var s in Current.Agents.AcpMcpServers)
                     {
                         diskAcpServers.Add(CloneAcpServer(s));
@@ -192,7 +192,7 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
 
     private (AppSettingsModel Model, HashSet<string> ActiveSecretKeys) ReadAndMigrate()
     {
-        var emptyKeys = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> emptyKeys = [with(StringComparer.Ordinal)];
         if (!File.Exists(_path)) return (new AppSettingsModel(), emptyKeys);
 
         try
@@ -251,7 +251,7 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
 
         var diskServers = model.Agents.McpServers.Select(s => s.Clone()).ToList();
         var diskAcpServers = model.Agents.AcpMcpServers.Select(CloneAcpServer).ToList();
-        var activeKeys = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> activeKeys = [with(StringComparer.Ordinal)];
         var migratedAny = migratedLayout;
 
         RunSecretStoreSync(async () =>
@@ -315,8 +315,8 @@ public sealed class JsonSettingsStore(IAppPaths paths, ISecretStore? secrets = n
         HashSet<string> previouslyPersisted,
         out HashSet<string> nextPersisted)
     {
-        var activeKeys = new HashSet<string>(StringComparer.Ordinal);
-        var failedKeys = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> activeKeys = [with(StringComparer.Ordinal)];
+        HashSet<string> failedKeys = [with(StringComparer.Ordinal)];
 
         RunSecretStoreSync(async () =>
         {

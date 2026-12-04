@@ -98,7 +98,6 @@ public sealed partial class DetachedSessionWindowViewModel : ObservableObject, I
     public DetachedSessionKind Kind { get; }
     public double LeftInset { get; }
     public bool ShowsCaptionButtons { get; }
-    public bool ShowStandaloneCloseButton => !ShowsCaptionButtons;
     public bool HasRightPanel { get; }
 
     public string? AgentId { get; }

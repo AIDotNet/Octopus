@@ -996,7 +996,7 @@ public sealed partial class GitPanelViewModel : ObservableObject
                 ? ""
                 : string.Join(' ', new[] { status.Ahead > 0 ? $"↑{status.Ahead}" : null, status.Behind > 0 ? $"↓{status.Behind}" : null }.OfType<string>());
 
-            var groups = new List<GitChangeGroupViewModel>(4);
+            List<GitChangeGroupViewModel> groups = [with(capacity: 4)];
             var conflictedRows = status.Changes.Where(c => c.Kind == GitChangeKind.Conflicted).Select(c => new GitChangeRowViewModel(c)).ToList();
             if (conflictedRows.Count > 0)
             {
@@ -1048,7 +1048,7 @@ public sealed partial class GitPanelViewModel : ObservableObject
         }
 
         var items = new List<object>(Groups.Sum(g => g.Rows.Count + 1) + Commits.Count + 4);
-        var keys = new List<string>(items.Capacity);
+        List<string> keys = [with(capacity: items.Capacity)];
 
         items.Add(_changesHeader);
         keys.Add(IsChangesExpanded ? "sh+" : "sh-");

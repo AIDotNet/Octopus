@@ -35,7 +35,7 @@ public sealed class ProjectDockController : IDisposable
     /// <summary>Items currently hosted in standalone detached windows, mapped to their main-dock placeholder controls.</summary>
     private readonly Dictionary<string, Control> _detachedPlaceholders = new(StringComparer.Ordinal);
     private const int MaxWarmHiddenAgentViews = 2;
-    private static readonly TimeSpan InactiveProjectDetachDelay = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan InactiveProjectDetachDelay = TimeSpan.FromSeconds(60);
     private DispatcherTimer? _inactiveDetachTimer;
     private bool _syncing;
     private bool _disposed;
@@ -45,6 +45,25 @@ public sealed class ProjectDockController : IDisposable
     private readonly bool _loading;
 
     private bool IsEffectivelyActive => _active && _windowVisible;
+
+    /// <summary>Raised when an agent GUI view is detached while the main window is visible.</summary>
+    internal event Action? ForegroundAgentViewDetached;
+
+    /// <summary>True while this dock currently hosts at least one live detachable agent GUI view.</summary>
+    internal bool HasLiveAgentViews
+    {
+        get
+        {
+            foreach (var (id, pane) in _panes)
+            {
+                if (!_detachedPlaceholders.ContainsKey(id) && IsDetachableAgentView(pane.Content))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
 
     private static bool IsDetachableAgentView(object? content) =>
         content is AgentGui.AgentGuiTabView or AgentGui.RemoteAgentGuiTabView;
@@ -537,6 +556,27 @@ public sealed class ProjectDockController : IDisposable
         pane.Content = null;
         _deferredPaneIds.Add(id);
         _registry.Detach(id);
+        if (_windowVisible)
+        {
+            ForegroundAgentViewDetached?.Invoke();
+        }
+    }
+
+    /// <summary>Immediately detaches all detachable agent GUI views in this inactive project dock (e.g. cross-project LRU eviction).</summary>
+    internal int DetachInactiveAgentViewsNow()
+    {
+        if (_disposed || _active) return 0;
+        StopInactiveDetachTimer();
+        _warmHiddenAgentIds.Clear();
+        var detached = 0;
+        foreach (var id in _panes.Keys.ToList())
+        {
+            if (_detachedPlaceholders.ContainsKey(id)) continue;
+            if (!_panes.TryGetValue(id, out var pane) || !IsDetachableAgentView(pane.Content)) continue;
+            DetachAgentView(id, allowActive: true);
+            detached++;
+        }
+        return detached;
     }
 
     /// <summary>
@@ -581,11 +621,12 @@ public sealed class ProjectDockController : IDisposable
     }
 
     /// <summary>
-    /// Detaches heavy off-screen views while the main window is hidden. Local and remote agent GUI views are always
-    /// detached (their view models and sessions keep running); when <paramref name="includeCleanFiles"/> is true,
+    /// Detaches heavy off-screen views while the main window is hidden. Inactive projects and hidden tabs are always
+    /// detached (their view models and sessions keep running); when <paramref name="includeActiveAgentViews"/> is true
+    /// (deep trim), the active visible agent view is also detached; when <paramref name="includeCleanFiles"/> is true,
     /// unmodified file tabs are also released back to deferred placeholders to free editor/LSP memory.
     /// </summary>
-    public int TrimForBackground(bool includeCleanFiles)
+    public int TrimForBackground(bool includeCleanFiles, bool includeActiveAgentViews = true)
     {
         if (_disposed || _windowVisible) return 0;
         StopInactiveDetachTimer();
@@ -597,6 +638,10 @@ public sealed class ProjectDockController : IDisposable
             if (!_panes.TryGetValue(id, out var pane) || pane.Content is null) continue;
             if (IsDetachableAgentView(pane.Content))
             {
+                if (!includeActiveAgentViews && _active && (IsPaneVisibleInGroup(pane) || ReferenceEquals(pane, Layout.ActivePane)))
+                {
+                    continue;
+                }
                 DetachAgentView(id, allowActive: true);
                 trimmed++;
             }

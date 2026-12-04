@@ -193,7 +193,7 @@ public static class BotGroupContextBuilder
 
         // Serialize entries backwards from the newest entry, stopping as soon as adding an older entry exceeds the budget.
         var scratch = new ArrayBufferWriter<byte>(Math.Min(entries.Count * 256, MaxContextChars + 4096));
-        var spans = new List<(int Offset, int Length)>(Math.Min(entries.Count, 32));
+        List<(int Offset, int Length)> spans = [with(capacity: Math.Min(entries.Count, 32))];
         var totalChars = 2; // '[' and ']'
         var includedCount = 0;
 

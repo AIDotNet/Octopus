@@ -88,7 +88,7 @@ public sealed class JsonSandboxStore(IAppPaths paths) : ISandboxStore
     {
         document ??= new SandboxesDocument();
         document.Profiles ??= [];
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
         document.Profiles.RemoveAll(p =>
             p is null
             || string.IsNullOrWhiteSpace(p.Id)

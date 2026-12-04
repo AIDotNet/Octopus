@@ -174,7 +174,10 @@ public sealed class SessionHistoryTests
             SessionHistoryMetadataHelper.SortEntries([e1, e2, e3, e4], SessionHistorySortMode.MessagesDesc).Select(x => x.SessionId).ToArray());
 
         // Grouping puts current workspace first even if another workspace has a newer session, and preserves collapsed state.
-        var expanded = new Dictionary<string, bool>(StringComparer.Ordinal) { ["/repo/cit.web"] = false };
+        var expanded = new Dictionary<string, bool>(StringComparer.Ordinal)
+        {
+            [SessionHistoryMetadataHelper.NormalizePath("/repo/cit.web")] = false,
+        };
         var groups = SessionHistoryMetadataHelper.GroupByWorkspace(
             SessionHistoryMetadataHelper.SortEntries([e1, e2, e3], SessionHistorySortMode.UpdatedDesc),
             currentWorkingDirectory: "/repo/cit.api",

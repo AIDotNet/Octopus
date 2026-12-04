@@ -419,7 +419,7 @@ public static class TimelineHandoffBuilder
         }
         var keepOutput = toolIndices.Skip(Math.Max(0, toolIndices.Count - recentToolOutputs)).ToHashSet();
 
-        var blocks = new List<string>(records.Count);
+        List<string> blocks = [with(capacity: records.Count)];
         for (var i = 0; i < records.Count; i++)
         {
             var r = records[i];

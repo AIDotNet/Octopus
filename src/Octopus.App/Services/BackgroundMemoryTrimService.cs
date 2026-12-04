@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime;
 using Avalonia.Threading;
 using Octopus.App.Shell;
@@ -9,10 +10,12 @@ using SkiaSharp;
 namespace Octopus.App.Services;
 
 /// <summary>
-/// Reclaims transient GUI memory in two stages while the desktop window is hidden in the system tray or minimized:
+/// Reclaims transient GUI memory while the desktop window is hidden in the system tray/minimized or after
+/// background agent views are evicted:
 /// <list type="number">
-/// <item><description><b>Light trim</b> (default 20 s): clears the L1 Markdown bitmap RAM cache (L2 disk cache stays intact), clears decoded terminal inline-image bitmaps, detaches off-screen local/remote Agent GUI views, trims off-screen resident dock layouts, unrealizes inactive <see cref="Common.DeferredContent"/> panels, trims non-current explorer LRU caches, and purges Skia's GPU resource cache.</description></item>
-/// <item><description><b>Deep trim</b> (default 3 min): also releases clean unmodified file tabs back to deferred placeholders, detaches all resident layouts, clears all explorer and workspace file-index caches, purges Skia's font cache, runs an off-UI-thread compacting GC (including LOH), and hints the OS allocator/working set to release freed pages.</description></item>
+/// <item><description><b>Light trim</b> (default 20 s hidden): clears the L1 Markdown bitmap RAM cache (L2 disk cache stays intact), clears decoded terminal inline-image bitmaps, detaches inactive projects' and hidden tabs' Agent GUI views while keeping the single active front view warm for instant wake, trims off-screen resident dock layouts, unrealizes inactive <see cref="Common.DeferredContent"/> panels, trims non-current explorer LRU caches, purges Skia's GPU resource cache, and runs an off-UI-thread Gen2 GC + OS working-set trim.</description></item>
+/// <item><description><b>Deep trim</b> (default 3 min hidden): also detaches active Agent GUI views, releases clean unmodified file tabs back to deferred placeholders, detaches all resident layouts, clears all explorer and workspace file-index caches, purges Skia's font cache, runs an off-UI-thread LOH-compacting Gen2 GC, and hints the OS allocator/working set to release freed pages.</description></item>
+/// <item><description><b>Post-detach foreground GC</b>: when cross-project LRU eviction or idle timers detach an off-screen Agent GUI view in the foreground, schedules a debounced non-blocking background Gen2 GC so dead visual trees do not accumulate on large-RAM hosts.</description></item>
 /// </list>
 /// Restoring the window cancels all pending trim timers and re-hydrates active panes immediately.
 /// </summary>
@@ -20,6 +23,9 @@ public sealed class BackgroundMemoryTrimService : IDisposable
 {
     public static readonly TimeSpan DefaultLightTrimDelay = TimeSpan.FromSeconds(20);
     public static readonly TimeSpan DefaultDeepTrimDelay = TimeSpan.FromMinutes(3);
+    public static readonly TimeSpan DefaultPostStartupCompactionDelay = TimeSpan.FromSeconds(2);
+    public static readonly TimeSpan DefaultPostDetachCompactionDelay = TimeSpan.FromSeconds(4);
+    public static readonly TimeSpan DefaultPostDetachCompactionCooldown = TimeSpan.FromSeconds(15);
 
     private readonly WorkspaceViewModel _workspace;
     private readonly ITabContentRegistry _tabs;
@@ -28,22 +34,23 @@ public sealed class BackgroundMemoryTrimService : IDisposable
     private readonly IMemoryTrimmer _memoryTrimmer;
     private readonly TimeSpan _lightTrimDelay;
     private readonly TimeSpan _deepTrimDelay;
+    private readonly TimeSpan _postDetachDelay;
+    private readonly TimeSpan _postDetachCooldown;
     private readonly Action<bool> _purgeSkia;
     private readonly Action _collectAndTrimNative;
+    private readonly Action _collectAndTrimNativeLight;
+    private readonly Action _collectBackground;
 
     private ShellView? _shellView;
     private DispatcherTimer? _timer;
-    private TrimStage _pendingStage = TrimStage.None;
+    private TrimStage? _pendingStage;
     private bool _isWindowVisible = true;
     private int _visibilityGeneration;
+    private int _postStartupCompactionScheduled;
+    private int _postDetachGeneration;
+    private long _lastPostDetachTimestamp;
+    private int _postDetachCompactionCount;
     private bool _disposed;
-
-    private enum TrimStage
-    {
-        None,
-        Light,
-        Deep,
-    }
 
     public BackgroundMemoryTrimService(
         WorkspaceViewModel workspace,
@@ -73,7 +80,11 @@ public sealed class BackgroundMemoryTrimService : IDisposable
         TimeSpan lightTrimDelay,
         TimeSpan deepTrimDelay,
         Action<bool>? purgeSkia = null,
-        Action? collectAndTrimNative = null)
+        Action? collectAndTrimNative = null,
+        Action? collectAndTrimNativeLight = null,
+        Action? collectBackground = null,
+        TimeSpan? postDetachDelay = null,
+        TimeSpan? postDetachCooldown = null)
     {
         _workspace = workspace;
         _tabs = tabs;
@@ -82,15 +93,56 @@ public sealed class BackgroundMemoryTrimService : IDisposable
         _memoryTrimmer = memoryTrimmer ?? NoMemoryTrimmer.Instance;
         _lightTrimDelay = lightTrimDelay;
         _deepTrimDelay = deepTrimDelay;
+        _postDetachDelay = postDetachDelay ?? DefaultPostDetachCompactionDelay;
+        _postDetachCooldown = postDetachCooldown ?? DefaultPostDetachCompactionCooldown;
         _purgeSkia = purgeSkia ?? DefaultPurgeSkia;
         _collectAndTrimNative = collectAndTrimNative ?? DefaultCollectAndTrimNative;
+        _collectAndTrimNativeLight = collectAndTrimNativeLight ?? collectAndTrimNative ?? DefaultCollectAndTrimNativeLight;
+        _collectBackground = collectBackground ?? DefaultCollectBackground;
+        _workspace.ForegroundAgentViewDetached += OnForegroundAgentViewDetached;
     }
 
     internal bool IsWindowVisible => _isWindowVisible;
     internal int LightTrimCount { get; private set; }
     internal int DeepTrimCount { get; private set; }
+    internal int PostStartupCompactionCount { get; private set; }
+    internal int PostDetachCompactionCount => Volatile.Read(ref _postDetachCompactionCount);
 
     internal void AttachShellView(ShellView? view) => _shellView = view;
+
+    /// <summary>
+    /// Schedules a single off-UI-thread compacting GC + OS working-set trim once initial startup work (such as the
+    /// agent scan) settles, reclaiming transient startup allocations without detaching visible UI. Idempotent.
+    /// </summary>
+    public void SchedulePostStartupCompaction(TimeSpan? delay = null)
+    {
+        if (_disposed || Interlocked.Exchange(ref _postStartupCompactionScheduled, 1) != 0)
+        {
+            return;
+        }
+        var wait = delay ?? DefaultPostStartupCompactionDelay;
+        _ = RunPostStartupCompactionAsync(wait);
+    }
+
+    internal async Task RunPostStartupCompactionAsync(TimeSpan delay)
+    {
+        try
+        {
+            if (delay > TimeSpan.Zero)
+            {
+                await Task.Delay(delay).ConfigureAwait(false);
+            }
+            if (_disposed) return;
+            StartupTrace.Log("memory-trim:post-startup:begin");
+            _collectAndTrimNative();
+            PostStartupCompactionCount++;
+            StartupTrace.Log("memory-trim:post-startup:end");
+        }
+        catch (Exception ex)
+        {
+            StartupTrace.LogException("memory-trim:post-startup:error", ex);
+        }
+    }
 
     /// <summary>Updates window visibility and schedules or cancels background memory trimming.</summary>
     public void NotifyWindowVisible(bool visible)
@@ -111,18 +163,68 @@ public sealed class BackgroundMemoryTrimService : IDisposable
         }
 
         _workspace.SetWindowVisible(false);
-        ScheduleStage(TrimStage.Light, _lightTrimDelay);
+        ScheduleStage(new LightTrimStage(), _lightTrimDelay);
+    }
+
+    /// <summary>
+    /// Schedules a debounced, non-blocking background Gen2 GC after a foreground agent GUI view is detached so dead
+    /// visual trees do not pile up in Gen2 on large-RAM hosts.
+    /// </summary>
+    public void SchedulePostDetachCompaction(TimeSpan? delay = null)
+    {
+        if (_disposed || !_isWindowVisible)
+        {
+            return;
+        }
+        var wait = delay ?? _postDetachDelay;
+        var generation = Interlocked.Increment(ref _postDetachGeneration);
+        _ = RunPostDetachCompactionAsync(generation, wait);
+    }
+
+    private void OnForegroundAgentViewDetached() => SchedulePostDetachCompaction();
+
+    private async Task RunPostDetachCompactionAsync(int generation, TimeSpan delay)
+    {
+        try
+        {
+            if (delay > TimeSpan.Zero)
+            {
+                await Task.Delay(delay).ConfigureAwait(false);
+            }
+            if (_disposed || !_isWindowVisible || Volatile.Read(ref _postDetachGeneration) != generation)
+            {
+                return;
+            }
+            var now = Stopwatch.GetTimestamp();
+            var last = Interlocked.Read(ref _lastPostDetachTimestamp);
+            if (last != 0 && Stopwatch.GetElapsedTime(last, now) < _postDetachCooldown)
+            {
+                return;
+            }
+            if (Interlocked.CompareExchange(ref _lastPostDetachTimestamp, now, last) != last)
+            {
+                return;
+            }
+            StartupTrace.Log("memory-trim:post-detach:begin");
+            _collectBackground();
+            Interlocked.Increment(ref _postDetachCompactionCount);
+            StartupTrace.Log("memory-trim:post-detach:end");
+        }
+        catch (Exception ex)
+        {
+            StartupTrace.LogException("memory-trim:post-detach:error", ex);
+        }
     }
 
     /// <summary>Executes Stage 1 (light background trim) immediately if the window is currently hidden.</summary>
-    internal void RunLightTrimNow()
+    internal void RunLightTrimNow(bool runCompactionSynchronously = false)
     {
         if (_disposed || _isWindowVisible) return;
         StopTimer();
-        ExecuteLightTrim();
+        ExecuteLightTrim(runCompactionSynchronously);
         if (!_disposed && !_isWindowVisible)
         {
-            ScheduleStage(TrimStage.Deep, _deepTrimDelay);
+            ScheduleStage(new DeepTrimStage(), _deepTrimDelay);
         }
     }
 
@@ -138,7 +240,9 @@ public sealed class BackgroundMemoryTrimService : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _workspace.ForegroundAgentViewDetached -= OnForegroundAgentViewDetached;
         Interlocked.Increment(ref _visibilityGeneration);
+        Interlocked.Increment(ref _postDetachGeneration);
         StopTimer();
         _shellView = null;
     }
@@ -164,7 +268,7 @@ public sealed class BackgroundMemoryTrimService : IDisposable
 
     private void StopTimer()
     {
-        _pendingStage = TrimStage.None;
+        _pendingStage = null;
         if (_timer is null) return;
         _timer.Stop();
         _timer.Tick -= OnTimerTick;
@@ -179,35 +283,46 @@ public sealed class BackgroundMemoryTrimService : IDisposable
 
         switch (stage)
         {
-            case TrimStage.Light:
-                ExecuteLightTrim();
+            case LightTrimStage:
+                ExecuteLightTrim(runCompactionSynchronously: false);
                 if (!_disposed && !_isWindowVisible)
                 {
-                    ScheduleStage(TrimStage.Deep, _deepTrimDelay);
+                    ScheduleStage(new DeepTrimStage(), _deepTrimDelay);
                 }
                 break;
-            case TrimStage.Deep:
+            case DeepTrimStage:
                 ExecuteDeepTrim(runCompactionSynchronously: false);
                 break;
         }
     }
 
-    private void ExecuteLightTrim()
+    private void ExecuteLightTrim(bool runCompactionSynchronously)
     {
+        var generation = Volatile.Read(ref _visibilityGeneration);
         StartupTrace.Log("memory-trim:light:begin");
         try
         {
             _markdownImages?.ClearMemoryCache();
             _tabs.TrimVisualCaches();
-            var detached = _workspace.TrimForBackground(includeCleanFiles: false);
+            var detached = _workspace.TrimForBackground(includeCleanFiles: false, includeActiveAgentViews: false);
             _shellView?.TrimForBackground(deep: false);
             _purgeSkia(false);
             LightTrimCount++;
-            StartupTrace.Log("memory-trim:light:end", $"detached={detached}");
+            StartupTrace.Log("memory-trim:light:ui-end", $"detached={detached}");
         }
         catch (Exception ex)
         {
             StartupTrace.LogException("memory-trim:light:error", ex);
+            return;
+        }
+
+        if (runCompactionSynchronously)
+        {
+            RunLightCompactionIfStillHidden(generation);
+        }
+        else
+        {
+            _ = Task.Run(() => RunLightCompactionIfStillHidden(generation));
         }
     }
 
@@ -219,7 +334,7 @@ public sealed class BackgroundMemoryTrimService : IDisposable
         {
             _markdownImages?.ClearMemoryCache();
             _tabs.TrimVisualCaches();
-            var detached = _workspace.TrimForBackground(includeCleanFiles: true);
+            var detached = _workspace.TrimForBackground(includeCleanFiles: true, includeActiveAgentViews: true);
             _shellView?.TrimForBackground(deep: true);
             _fileIndex.Trim(keepRoot: null);
             _purgeSkia(true);
@@ -239,6 +354,24 @@ public sealed class BackgroundMemoryTrimService : IDisposable
         else
         {
             _ = Task.Run(() => RunCompactionIfStillHidden(generation));
+        }
+    }
+
+    private void RunLightCompactionIfStillHidden(int expectedGeneration)
+    {
+        if (_disposed || Volatile.Read(ref _visibilityGeneration) != expectedGeneration)
+        {
+            return;
+        }
+        try
+        {
+            StartupTrace.Log("memory-trim:light-gc:begin");
+            _collectAndTrimNativeLight();
+            StartupTrace.Log("memory-trim:light-gc:end");
+        }
+        catch (Exception ex)
+        {
+            StartupTrace.LogException("memory-trim:light-gc:error", ex);
         }
     }
 
@@ -276,6 +409,13 @@ public sealed class BackgroundMemoryTrimService : IDisposable
         }
     }
 
+    private void DefaultCollectAndTrimNativeLight()
+    {
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: false);
+        GC.WaitForPendingFinalizers();
+        _memoryTrimmer.TrimProcessMemory();
+    }
+
     private void DefaultCollectAndTrimNative()
     {
         GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
@@ -283,5 +423,12 @@ public sealed class BackgroundMemoryTrimService : IDisposable
         GC.WaitForPendingFinalizers();
         GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         _memoryTrimmer.TrimProcessMemory();
+    }
+
+    private static void DefaultCollectBackground()
+    {
+        // Non-blocking concurrent Gen2 GC reclaims detached visual trees and queues native Skia finalizers
+        // without stalling active foreground UI input.
+        GC.Collect(2, GCCollectionMode.Forced, blocking: false);
     }
 }

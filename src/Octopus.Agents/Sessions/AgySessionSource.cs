@@ -91,7 +91,7 @@ public sealed class AgySessionSource : ISessionSource
         var rows = ReadSummaryRows(dbPath, project, ct);
         if (rows.Count == 0) return [];
 
-        var result = new List<AgentSessionInfo>(rows.Count);
+        List<AgentSessionInfo> result = [with(capacity: rows.Count)];
         foreach (var row in rows)
         {
             ct.ThrowIfCancellationRequested();

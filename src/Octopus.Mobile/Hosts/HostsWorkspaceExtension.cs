@@ -289,7 +289,7 @@ public sealed partial class QuickSearchViewModel : ObservableObject
     public void Rebuild()
     {
         var q = Query.Trim();
-        var hits = new List<QuickSearchHitViewModel>(24);
+        List<QuickSearchHitViewModel> hits = [with(capacity: 24)];
         const int maxTotal = 28;
 
         bool Matches(params string?[] fields)

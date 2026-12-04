@@ -88,7 +88,7 @@ public sealed class JsonProviderStore(IAppPaths paths) : IProviderStore
     {
         document ??= new ProvidersDocument();
         document.Providers ??= [];
-        var seenProviders = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seenProviders = [with(StringComparer.Ordinal)];
         document.Providers.RemoveAll(p =>
             p is null
             || string.IsNullOrWhiteSpace(p.Id)
@@ -113,7 +113,7 @@ public sealed class JsonProviderStore(IAppPaths paths) : IProviderStore
             }
 
             provider.Models ??= [];
-            var seenModels = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> seenModels = [with(StringComparer.Ordinal)];
             provider.Models.RemoveAll(m =>
                 m is null
                 || string.IsNullOrWhiteSpace(m.Id)
@@ -140,7 +140,7 @@ public sealed class JsonProviderStore(IAppPaths paths) : IProviderStore
         }
 
         document.PinnedPresets ??= [];
-        var seenPresets = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seenPresets = [with(StringComparer.Ordinal)];
         document.PinnedPresets.RemoveAll(p =>
             p is null
             || string.IsNullOrWhiteSpace(p.Id)

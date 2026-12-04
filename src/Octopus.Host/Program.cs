@@ -4,6 +4,7 @@ using Avalonia.Headless;
 using Avalonia.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Octopus.Agents.Providers;
 using Octopus.App;
 using Octopus.App.Composition;
 using Octopus.App.Remote;
@@ -118,6 +119,8 @@ internal static class Program
     {
         var settings = AppHost.Get<ISettingsStore>();
         var relay = AppHost.Get<RelayAccess>();
+        var cowork = AppHost.Get<CoWorkIntegrationService>();
+        var providers = AppHost.Get<IModelProviderService>();
         var hostRuntime = AppHost.Get<RemoteHostRuntime>();
         var projects = AppHost.Get<Octopus.App.Services.IProjectService>();
         using var updater = new CloudHostUpdater(options, hostRuntime, requestHotReload);
@@ -188,6 +191,15 @@ internal static class Program
         if (!usable && !string.IsNullOrWhiteSpace(options.EnrollToken))
         {
             await EnrollWithRetryAsync(relay, options, cancellationToken).ConfigureAwait(false);
+        }
+
+        // Ensure CoWork managed providers (cowork-anthropic, cowork-openai-responses, cowork-openai-chat) are synced
+        // with retry on transient relay/gateway errors. Give a fresh machine a brief bounded wait so the first Codex/Claude
+        // launch immediately inherits CoWork instead of falling back to unauthenticated default CLI state.
+        var coworkSyncTask = SyncCoWorkProvidersWithRetryAsync(cowork, providers, cancellationToken);
+        if (relay.Account is not null && !HasSyncedCoWorkProviders(providers))
+        {
+            await Task.WhenAny(coworkSyncTask, Task.Delay(TimeSpan.FromSeconds(3), cancellationToken)).ConfigureAwait(false);
         }
 
         if (!string.IsNullOrWhiteSpace(options.AccessPassword))
@@ -320,6 +332,78 @@ internal static class Program
         catch (Exception ex)
         {
             Console.Error.WriteLine($"[octopus-host] failed to initialize default workspace: {ex.Message}");
+        }
+    }
+
+    private static bool HasSyncedCoWorkProviders(IModelProviderService providers) =>
+        providers.ListProviders().Any(p => CoWorkProviderIds.IsCoWorkProvider(p.Id));
+
+    private static async Task SyncCoWorkProvidersWithRetryAsync(
+        CoWorkIntegrationService cowork,
+        IModelProviderService providers,
+        CancellationToken cancellationToken)
+    {
+        if (!cowork.IsSignedIn || HasSyncedCoWorkProviders(providers))
+        {
+            return;
+        }
+
+        var delay = TimeSpan.FromSeconds(2);
+        for (var attempt = 1; attempt <= 6 && !cancellationToken.IsCancellationRequested; attempt++)
+        {
+            try
+            {
+                var status = await cowork.RefreshStatusAsync(autoSyncProviders: true, cancellationToken).ConfigureAwait(false);
+                if (HasSyncedCoWorkProviders(providers))
+                {
+                    Console.WriteLine("[octopus-host] CoWork built-in providers synced.");
+                    return;
+                }
+
+                if (status is { Bound: false } || status is { Enabled: false })
+                {
+                    return;
+                }
+
+                if (status is { Bound: true, Status: "active" })
+                {
+                    var result = await cowork.SyncProvidersAsync(cancellationToken).ConfigureAwait(false);
+                    if (result is ProviderSyncOk(var count) && HasSyncedCoWorkProviders(providers))
+                    {
+                        Console.WriteLine($"[octopus-host] CoWork built-in providers synced ({count} models).");
+                        return;
+                    }
+
+                    var err = result switch
+                    {
+                        ProviderSyncOk => "sync incomplete",
+                        ProviderSyncFailed(var error) => error,
+                    };
+                    Console.WriteLine($"[octopus-host] CoWork provider sync attempt {attempt} incomplete: {err}");
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[octopus-host] CoWork provider sync attempt {attempt} failed: {ex.Message}");
+            }
+
+            if (attempt < 6)
+            {
+                try
+                {
+                    await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+
+                delay = TimeSpan.FromSeconds(Math.Min(delay.TotalSeconds * 2, 30));
+            }
         }
     }
 

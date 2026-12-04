@@ -835,7 +835,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
 
     private void FilterMentionSuggestions(string query)
     {
-        var next = new List<ConversationMentionTarget>(12);
+        List<ConversationMentionTarget> next = [with(capacity: 12)];
         foreach (var target in _mentionTargets)
         {
             if (query.Length == 0
@@ -1445,7 +1445,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     {
         var query = ModelSearchQuery.Trim();
         var currentId = Composer.Model ?? Composer.Models.FirstOrDefault()?.Id;
-        var next = new List<ComposerModelRowViewModel>(Composer.Models.Count);
+        List<ComposerModelRowViewModel> next = [with(capacity: Composer.Models.Count)];
         foreach (var option in Composer.Models)
         {
             if (query.Length > 0

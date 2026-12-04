@@ -63,7 +63,7 @@ public sealed partial class ProbeRunner : IProbeRunner, IDisposable
             return Immediate(request, account, ProbeErrorKind.StartFailed, $"{definition.Id} is not installed");
         }
 
-        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> values = [with(StringComparer.Ordinal)];
         foreach (var (name, value) in request.Arguments ?? new Dictionary<string, string>())
         {
             values[name] = value;

@@ -719,7 +719,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         if (project is not null)
         {
             var filter = Filter.Trim();
-            var rowsById = new Dictionary<string, ItemRowViewModel>(StringComparer.Ordinal);
+            Dictionary<string, ItemRowViewModel> rowsById = [with(StringComparer.Ordinal)];
             var orderedRows = new List<ItemRowViewModel>();
 
             var sessionItems = ProjectLocation.IsOnRemoteHost(project)
@@ -805,7 +805,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             }
 
             // Nest spawned child agents directly underneath the parent agent that created them (Scheme C).
-            var nestedWorkspaceIds = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> nestedWorkspaceIds = [with(StringComparer.Ordinal)];
             foreach (var row in orderedRows)
             {
                 var nested = !string.IsNullOrEmpty(row.Item.ParentItemId)
@@ -1178,7 +1178,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             IReadOnlyList<(string Id, string Path)> snapshots,
             string? repoProjectPath)
         {
-            var issues = new Dictionary<string, WorkspacePathIssue>(StringComparer.Ordinal);
+            Dictionary<string, WorkspacePathIssue> issues = [with(StringComparer.Ordinal)];
             foreach (var (id, wsPath) in snapshots)
             {
                 var issue = WorktreeHealth.Check(wsPath, repoProjectPath);
@@ -1531,7 +1531,12 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         var definition = _catalog.Find(item.AgentId);
         if (definition is null) return null;
         var profile = _settings.Current.Agents.ProfileOf(definition.Id);
-        if (_backends is not null && ExecutionTargets.For(project, item).IsLocal)
+        var isLocal = ExecutionTargets.For(project, item).IsLocal;
+        if (!isLocal)
+        {
+            return null;
+        }
+        if (_backends is not null)
         {
             var preferredRef = !string.IsNullOrWhiteSpace(item.Launch?.BackendRef)
                 ? item.Launch!.BackendRef

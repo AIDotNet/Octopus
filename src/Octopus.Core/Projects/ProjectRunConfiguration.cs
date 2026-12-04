@@ -36,7 +36,7 @@ public sealed class ProjectRunConfiguration
                 .Distinct(StringComparer.Ordinal)
                 .ToList();
         var secretSet = new HashSet<string>(secretKeys, StringComparer.Ordinal);
-        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> env = [with(StringComparer.Ordinal)];
         if (Env is not null)
         {
             foreach (var (k, v) in Env)

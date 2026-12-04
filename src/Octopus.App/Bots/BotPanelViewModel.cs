@@ -899,7 +899,7 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
 
         BotSections.Clear();
         HasAnyChannelError = _channelRuntime?.HasAnyBotChannelError() == true;
-        var nodes = new List<BotTreeNodeViewModel>(all.Count);
+        List<BotTreeNodeViewModel> nodes = [with(capacity: all.Count)];
         foreach (var bot in all)
         {
             var botMatches = query.Length == 0 || bot.Name.Contains(query, StringComparison.OrdinalIgnoreCase);
@@ -923,7 +923,7 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
                 continue;
             }
 
-            var chatVms = new List<BotChatRowViewModel>(orderedChats.Count);
+            List<BotChatRowViewModel> chatVms = [with(capacity: orderedChats.Count)];
             var now = DateTimeOffset.UtcNow;
             var needs = bot.Items.Count(i => i.Status == BotWorkItemStatus.NeedsYou)
                 + bot.Channels.Where(c => c.Enabled).Sum(c => c.Access.PendingRequests.Count(r => r.ExpiresAt > now));

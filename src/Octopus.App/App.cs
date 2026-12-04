@@ -368,5 +368,12 @@ public class App : Application
         {
             // A failed scan only means the launcher lists no agents.
         }
+        finally
+        {
+            if (Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime)
+            {
+                AppHost.Get<BackgroundMemoryTrimService>().SchedulePostStartupCompaction();
+            }
+        }
     }
 }

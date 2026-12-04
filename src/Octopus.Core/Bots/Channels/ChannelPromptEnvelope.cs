@@ -46,7 +46,7 @@ public static class ChannelPromptEnvelope
 
         if (attachments is { Count: > 0 })
         {
-            var items = new List<string>(attachments.Count);
+            List<string> items = [with(capacity: attachments.Count)];
             foreach (var att in attachments)
             {
                 if (string.IsNullOrWhiteSpace(att.RelativePath)) continue;

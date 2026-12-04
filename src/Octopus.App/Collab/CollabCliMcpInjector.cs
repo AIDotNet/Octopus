@@ -679,7 +679,7 @@ public sealed class CollabCliMcpInjector(
 
     private HashSet<string> DeleteExplicitlyOwnedArtifacts(string dir, string itemId)
     {
-        var ownedByOther = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> ownedByOther = [with(StringComparer.Ordinal)];
         List<string> ownedByItem = [];
         lock (_ownershipFileGate)
         {

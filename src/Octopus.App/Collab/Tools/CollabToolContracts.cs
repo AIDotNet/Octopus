@@ -216,7 +216,7 @@ public readonly struct CollabToolArgs(JsonObject? args)
             error = $"'{key}' must be an array of non-blank strings; nothing was recorded.";
             return false;
         }
-        var list = new List<string>(array.Count);
+        List<string> list = [with(capacity: array.Count)];
         foreach (var item in array)
         {
             if (item is not JsonValue value || !value.TryGetValue<string>(out var text) || string.IsNullOrWhiteSpace(text))
@@ -325,7 +325,7 @@ public readonly struct CollabToolArgs(JsonObject? args)
             error = "must be an array of strings";
             return false;
         }
-        var values = new List<string>(arr.Count);
+        List<string> values = [with(capacity: arr.Count)];
         for (var i = 0; i < arr.Count; i++)
         {
             if (arr[i] is not JsonValue v || !v.TryGetValue<string>(out var value) || string.IsNullOrWhiteSpace(value))

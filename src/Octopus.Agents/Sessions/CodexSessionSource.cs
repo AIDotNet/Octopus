@@ -279,7 +279,7 @@ public sealed class CodexSessionSource : ISessionSource
         using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 64 * 1024);
         // Newer rollouts carry every message twice (response_item and event_msg): the response items win.
         var turns = new List<(SessionTurn Turn, bool FromEvent)>();
-        var calls = new Dictionary<string, int>(StringComparer.Ordinal);
+        Dictionary<string, int> calls = [with(StringComparer.Ordinal)];
         while (reader.ReadLine() is { } line)
         {
             ct.ThrowIfCancellationRequested();
@@ -478,7 +478,7 @@ public sealed class CodexSessionSource : ISessionSource
 
     private static Dictionary<string, string> ReadThreadNames(string indexPath)
     {
-        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> names = [with(StringComparer.Ordinal)];
         try
         {
             using var stream = new FileStream(indexPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);

@@ -1736,7 +1736,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             {
                 bots = RequireBots();
                 var bot = FindBot(bots, botId);
-                var ids = new HashSet<string>(StringComparer.Ordinal);
+                HashSet<string> ids = [with(StringComparer.Ordinal)];
                 foreach (var chat in bot.Chats) ids.Add(chat.Id);
                 foreach (var item in bots.GetBackingProject(bot).Items) ids.Add(item.Id);
                 return [.. ids];
@@ -1896,7 +1896,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             }
 
             var capturedTabs = new List<Func<Task>>(itemIds.Count);
-            var fallbackSessions = new List<TerminalSession>(itemIds.Count);
+            List<TerminalSession> fallbackSessions = [with(capacity: itemIds.Count)];
             ExceptionDispatchInfo? capturedError = null;
             try
             {

@@ -208,7 +208,7 @@ public static partial class TerminalLinks
     public static IReadOnlyList<string> ExtractWebUrls(int rowCount, Func<int, LinkRow> getRow, IReadOnlyList<string>? osc8Links = null)
     {
         var urls = new List<string>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
         var line = new StringBuilder();
         var r = 0;
         while (r < rowCount)

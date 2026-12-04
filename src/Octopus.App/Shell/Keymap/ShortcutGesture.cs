@@ -50,7 +50,7 @@ public static class ShortcutGesture
     public static string FormatCanonical(KeyGesture gesture)
     {
         var norm = NormalizeModifiers(gesture.KeyModifiers);
-        var parts = new List<string>(5);
+        List<string> parts = [with(capacity: 5)];
         if (norm.HasFlag(KeyModifiers.Control)) parts.Add("Ctrl");
         if (norm.HasFlag(KeyModifiers.Alt)) parts.Add("Alt");
         if (norm.HasFlag(KeyModifiers.Shift)) parts.Add("Shift");

@@ -249,7 +249,7 @@ public static class ThemeReader
 
     private static IReadOnlyDictionary<string, string> ColorMap(ManifestObject? obj, Func<string, bool> allowed, string unknownMessage)
     {
-        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> map = [with(StringComparer.Ordinal)];
         if (obj is not { } block) return map;
         foreach (var (name, _) in block.Properties())
         {

@@ -331,7 +331,7 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
             var status = await _workspace.GetChangesAsync(Project, null);
             if (_disposed) return;
             GitBranch = status.Branch ?? Project.DefaultBranch;
-            var nextChanges = new List<ProjectHubChangeRowViewModel>(status.Changes.Count);
+            List<ProjectHubChangeRowViewModel> nextChanges = [with(capacity: status.Changes.Count)];
             foreach (var change in status.Changes)
             {
                 nextChanges.Add(new ProjectHubChangeRowViewModel(change, OpenChange));
@@ -376,7 +376,7 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
     private void RebuildSessions()
     {
         foreach (var row in _sessions) row.Dispose();
-        var next = new List<SessionRowViewModel>(Project.Sessions.Count);
+        List<SessionRowViewModel> next = [with(capacity: Project.Sessions.Count)];
         foreach (var session in Project.Sessions)
         {
             next.Add(new SessionRowViewModel(session, _navigator.ShowSession));
@@ -388,7 +388,7 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
 
     private void RebuildWorkspaces()
     {
-        var next = new List<ProjectHubWorkspaceRowViewModel>(Project.Workspaces.Count);
+        List<ProjectHubWorkspaceRowViewModel> next = [with(capacity: Project.Workspaces.Count)];
         foreach (var ws in Project.Workspaces)
         {
             next.Add(new ProjectHubWorkspaceRowViewModel(

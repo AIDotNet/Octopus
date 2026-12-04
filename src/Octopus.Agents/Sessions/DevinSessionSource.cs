@@ -77,7 +77,7 @@ public sealed class DevinSessionSource : ISessionSource
                 }
             }
 
-            var result = new List<AgentSessionInfo>(rows.Count);
+            List<AgentSessionInfo> result = [with(capacity: rows.Count)];
             foreach (var row in rows)
             {
                 ct.ThrowIfCancellationRequested();
@@ -121,7 +121,7 @@ public sealed class DevinSessionSource : ISessionSource
         }
 
         var turns = new List<TurnBuilder>();
-        var tools = new Dictionary<string, TurnBuilder>(StringComparer.Ordinal);
+        Dictionary<string, TurnBuilder> tools = [with(StringComparer.Ordinal)];
         foreach (var row in ReadChainRows(connection, session.SessionId, leaf, ct))
         {
             ct.ThrowIfCancellationRequested();

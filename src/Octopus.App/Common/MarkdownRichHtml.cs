@@ -80,7 +80,7 @@ public static class MarkdownRichHtml
     public static RichTextPayload ExtractSelection(DocumentSnapshot snapshot, TextPoint start, TextPoint end)
     {
         if (snapshot is null || snapshot.Count == 0) return new RichTextPayload("", "");
-        var blocks = new List<MarkdownBlock>(snapshot.Count);
+        List<MarkdownBlock> blocks = [with(capacity: snapshot.Count)];
         foreach (var block in snapshot.Blocks)
         {
             blocks.Add(block);
@@ -99,8 +99,8 @@ public static class MarkdownRichHtml
         if (start.CompareTo(end) == 0) return new RichTextPayload("", "");
 
         var isSingleTopBlock = start.BlockKey == end.BlockKey;
-        var htmlParts = new List<(string Html, bool IsBlock)>(4);
-        var mdParts = new List<string>(4);
+        List<(string Html, bool IsBlock)> htmlParts = [with(capacity: 4)];
+        List<string> mdParts = [with(capacity: 4)];
 
         for (var i = 0; i < blocks.Count; i++)
         {
@@ -149,7 +149,7 @@ public static class MarkdownRichHtml
     public static RichTextPayload Combine(IReadOnlyList<RichTextPayload> parts)
     {
         if (parts.Count == 0) return new RichTextPayload("", "");
-        var nonEmpty = new List<RichTextPayload>(parts.Count);
+        List<RichTextPayload> nonEmpty = [with(capacity: parts.Count)];
         for (var i = 0; i < parts.Count; i++)
         {
             if (!string.IsNullOrEmpty(parts[i].PlainText) || !string.IsNullOrEmpty(parts[i].HtmlFragment))
@@ -371,7 +371,7 @@ public static class MarkdownRichHtml
     {
         if (children.IsDefaultOrEmpty) return RenderedBlock.Empty;
         var html = new StringBuilder();
-        var mdParts = new List<string>(children.Length);
+        List<string> mdParts = [with(capacity: children.Length)];
         var anyBlock = false;
         var count = 0;
 
@@ -392,8 +392,8 @@ public static class MarkdownRichHtml
     private static RenderedBlock RenderQuote(ImmutableArray<MarkdownBlock> children, string? alertTitle, ref SelectionSliceContext ctx, int listDepth)
     {
         if (children.IsDefaultOrEmpty) return RenderedBlock.Empty;
-        var htmlParts = new List<(string Html, bool IsBlock)>(children.Length);
-        var mdParts = new List<string>(children.Length);
+        List<(string Html, bool IsBlock)> htmlParts = [with(capacity: children.Length)];
+        List<string> mdParts = [with(capacity: children.Length)];
 
         for (var i = 0; i < children.Length; i++)
         {
@@ -437,7 +437,7 @@ public static class MarkdownRichHtml
         for (var i = 0; i < list.Items.Length; i++)
         {
             var item = list.Items[i];
-            var parts = new List<(RenderedBlock, bool, bool, int)>(item.Children.Length);
+            List<(RenderedBlock, bool, bool, int)> parts = [with(capacity: item.Children.Length)];
             for (var c = 0; c < item.Children.Length; c++)
             {
                 var child = item.Children[c];
@@ -479,7 +479,7 @@ public static class MarkdownRichHtml
         }
 
         var html = new StringBuilder();
-        var mdLines = new List<string>(selectedItems.Count);
+        List<string> mdLines = [with(capacity: selectedItems.Count)];
         var startNum = list.StartNumber + selectedItems[0].Index;
         if (list.IsOrdered)
         {
@@ -584,7 +584,7 @@ public static class MarkdownRichHtml
         for (var r = 0; r < table.Rows.Length; r++)
         {
             var row = table.Rows[r];
-            var rowCells = new List<(int Col, string Html, string Md)>(row.Cells.Length);
+            List<(int Col, string Html, string Md)> rowCells = [with(capacity: row.Cells.Length)];
             for (var c = 0; c < row.Cells.Length; c++)
             {
                 var cell = row.Cells[c];
