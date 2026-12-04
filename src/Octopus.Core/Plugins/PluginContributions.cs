@@ -31,6 +31,8 @@ public sealed class PluginContributions
     public IReadOnlyList<LayoutPresetContribution> LayoutPresets { get; init; } = [];
     /// <summary>Agent skill directories or <c>SKILL.md</c> files bundled by a plugin (zero code required).</summary>
     public IReadOnlyList<SkillContribution> Skills { get; init; } = [];
+    /// <summary>Host-managed external CLI/sidecar binaries downloaded on demand with mandatory SHA-256 verification.</summary>
+    public IReadOnlyList<BinaryContribution> Binaries { get; init; } = [];
 
     // ---- need code
 
@@ -323,4 +325,32 @@ public sealed record ChannelContribution(
     ChannelAuthContribution Auth,
     IReadOnlyList<ChannelSettingContribution> Settings,
     ChannelCapabilities Capabilities,
+    PluginLocalized Localized);
+
+/// <summary>Platform-specific download target for a host-managed binary (<c>contributes.binaries[].source.targets</c>).</summary>
+public sealed record BinaryTargetSpec(
+    string Archive,
+    string Format,
+    string Entry,
+    string? Sha256 = null,
+    string? Url = null);
+
+/// <summary>Remote distribution metadata for a host-managed binary (<c>contributes.binaries[].source</c>).</summary>
+public sealed record BinarySourceSpec(
+    string Type,
+    string BaseUrl,
+    string? VersionUrl,
+    string? VersionField,
+    string? Version,
+    string? ChecksumFile,
+    IReadOnlyDictionary<string, BinaryTargetSpec> Targets,
+    long MaxArchiveBytes = 128L * 1024 * 1024,
+    long MaxUnpackedBytes = 256L * 1024 * 1024);
+
+/// <summary>A host-managed external CLI or sidecar binary declared by a plugin (<c>contributes.binaries</c>).</summary>
+public sealed record BinaryContribution(
+    string Id,
+    string Title,
+    string? Description,
+    BinarySourceSpec Source,
     PluginLocalized Localized);

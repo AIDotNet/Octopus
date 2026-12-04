@@ -395,6 +395,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private bool? _desiredFast;
     private string? _confirmedModelId;
     private bool _reconnectingForModel;
+    private int _pendingConnectorReconnect;
     private bool _hasSyncedInitialPreferences;
     private readonly Dictionary<string, SubagentRunViewModel> _subagentsById = new(StringComparer.Ordinal);
     /// <summary>Child session id → subagent card, for agents that run subagents in their own sessions (OpenCode). Written on the UI thread, read from event-pump threads.</summary>
@@ -725,9 +726,43 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     SetUi(RefreshChannelSessionState);
                 }
+                else if (e.Kind == BotChangeKind.Connectors)
+                {
+                    HandleBotConnectorsChanged(e.Bot?.Id);
+                }
             };
             _bots.Changed += _onBotsChannelChanged;
         }
+    }
+
+    private void HandleBotConnectorsChanged(string? changedBotId)
+    {
+        if (_disposed || !HasStarted || _bots is null) return;
+        var ownerBot = _bots.FindBotByBackingProjectId(_project.Id);
+        if (ownerBot is null) return;
+        if (!string.IsNullOrWhiteSpace(changedBotId) && !string.Equals(changedBotId, ownerBot.Id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        SetUi(() =>
+        {
+            if (_disposed || !HasStarted) return;
+            if (_isTurnActive || IsTurnActive || State == AgentGuiState.Connecting)
+            {
+                // Defer reconnect until the active turn or in-flight connect completes so we never abort live work
+                // and never miss an update that landed after BuildAcpMcpServersAsync already ran.
+                Interlocked.Exchange(ref _pendingConnectorReconnect, 1);
+                return;
+            }
+            if (_session is null || State is AgentGuiState.Disconnected or AgentGuiState.Error || IsAuthRequired)
+            {
+                // Not connected right now; the next ConnectAsync() will automatically inject the updated connectors.
+                return;
+            }
+            Interlocked.Exchange(ref _pendingConnectorReconnect, 0);
+            _ = ConnectAsync();
+        });
     }
 
     private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
@@ -2364,6 +2399,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             var mcpServers = BotConnectorRuntime.MergeMcpServers(agentSettings.AcpMcpServers, userMcpServers);
             if (_bots?.FindBotByBackingProjectId(_project.Id) is { } ownerBot)
             {
+                Interlocked.Exchange(ref _pendingConnectorReconnect, 0);
                 var botMcpServers = await _bots.BuildAcpMcpServersAsync(ownerBot.Id, ct).ConfigureAwait(false);
                 mcpServers = BotConnectorRuntime.MergeMcpServers(mcpServers, botMcpServers);
                 // Bot chats only: the octopus-bot tools (schedules Octopus keeps and fires for any agent).
@@ -2595,6 +2631,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 _hasSyncedInitialPreferences = true;
                 await ApplyInitialLaunchPreferencesAsync(session, ct).ConfigureAwait(false);
+            }
+
+            // If Bot connectors changed while this session was starting up (after BuildAcpMcpServersAsync),
+            // reconnect immediately with the fresh MCP servers/tokens before dispatching any queued prompt.
+            if (!_disposed
+                && IsCurrentConnect(generation, attempt.Cancellation)
+                && Interlocked.Exchange(ref _pendingConnectorReconnect, 0) != 0)
+            {
+                await ConnectAsync().ConfigureAwait(false);
+                return;
             }
 
             if (!_initialPromptSent && !string.IsNullOrWhiteSpace(_item.Launch?.Prompt))
@@ -3309,6 +3355,15 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             if (_urgentPrompt is not null && State is not (AgentGuiState.Disconnected or AgentGuiState.Error))
             {
                 if (State != AgentGuiState.Ready) SetUi(() => State = AgentGuiState.Ready);
+                if (!_disposed && Interlocked.Exchange(ref _pendingConnectorReconnect, 0) != 0)
+                {
+                    var pendingUrgent = _urgentPrompt;
+                    _urgentPrompt = null;
+                    QueuedPrompts.Insert(0, pendingUrgent);
+                    RefreshQueueState();
+                    _ = ConnectAsync();
+                    break;
+                }
                 continue;
             }
 
@@ -3324,6 +3379,21 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         RefreshQueueState();
                     });
                 }
+                if (!_disposed
+                    && State == AgentGuiState.Ready
+                    && Interlocked.Exchange(ref _pendingConnectorReconnect, 0) != 0)
+                {
+                    _ = ConnectAsync();
+                }
+                break;
+            }
+
+            // 3. Reconnect before draining further prompts when Bot connectors changed mid-turn.
+            if (!_disposed
+                && State == AgentGuiState.Ready
+                && Interlocked.Exchange(ref _pendingConnectorReconnect, 0) != 0)
+            {
+                _ = ConnectAsync();
                 break;
             }
 

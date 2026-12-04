@@ -748,7 +748,7 @@ public sealed class PluginGrants
     }
 
     private static bool IsListScopedKey(string key) =>
-        key is "net" or "net.sockets" or "shell.open" or "process.run" or "process.run.devices";
+        key is "net" or "net.sockets" or "shell.open" or "process.run" or "process.run.devices" or "process.binaries" or "process.spawn";
 
     private static bool AccessCovers(string? grantedAccess, string requestedAccess)
     {

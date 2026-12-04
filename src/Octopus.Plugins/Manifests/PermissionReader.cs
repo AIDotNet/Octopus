@@ -286,21 +286,35 @@ internal static class PermissionReader
     }
 
     /// <summary>
-    /// <c>"process": {"run": ["docker", "ps"], "devices": ["local", "ssh", "remote"], "optional": false}</c>.
+    /// <c>"process": {"run": ["docker", "ps"], "binaries": ["douyin-open-cli"], "spawn": ["my-sidecar"], "devices": ["local"], "optional": false}</c>.
+    /// At least one of <c>run</c>, <c>binaries</c>, or <c>spawn</c> must list an entry.
     /// When <c>devices</c> is omitted, execution stays restricted to the local computer.
     /// </summary>
     private static void ReadProcess(ManifestObject permissions, List<PermissionRequest> requests)
     {
         if (permissions.Object("process") is not { } obj) return;
-        obj.WarnUnknown("run", "devices", "optional");
+        obj.WarnUnknown("run", "binaries", "spawn", "devices", "optional");
         var programs = obj.Strings("run").Where(s => s.Trim().Length > 0).Distinct(StringComparer.Ordinal).ToList();
-        if (programs.Count == 0)
+        var binaries = obj.Strings("binaries").Where(s => s.Trim().Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        var spawn = obj.Strings("spawn").Where(s => s.Trim().Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        if (programs.Count == 0 && binaries.Count == 0 && spawn.Count == 0)
         {
-            obj.Log.Error(obj.At("run"), "must list at least one entry");
+            obj.Log.Error(obj.Path, "process permission must list at least one entry in \"run\", \"binaries\", or \"spawn\"");
             return;
         }
         var optional = obj.Bool("optional");
-        requests.Add(new PermissionRequest("process.run", PermissionRisk.High, optional, programs));
+        if (programs.Count > 0)
+        {
+            requests.Add(new PermissionRequest("process.run", PermissionRisk.High, optional, programs));
+        }
+        if (binaries.Count > 0)
+        {
+            requests.Add(new PermissionRequest("process.binaries", PermissionRisk.High, optional, binaries));
+        }
+        if (spawn.Count > 0)
+        {
+            requests.Add(new PermissionRequest("process.spawn", PermissionRisk.High, optional, spawn));
+        }
 
         var devices = obj.Strings("devices").Select(s => s.Trim()).Where(s => s.Length > 0).Distinct(StringComparer.Ordinal).ToList();
         if (devices.Count > 0)
@@ -436,7 +450,8 @@ public static class PermissionRiskCatalog
         // highest level so an unparsed block never understates the label.
         if (token is "shell" or "system" or "clipboard" or "agents" or "mcp") return PermissionRisk.High;
 
-        if (token is "secrets" or "channels" or "unsafeeval" or "fs.external" or "fs.agentdata" or "terminal" or "process.run" or "process.run.devices" or "system.process.signal"
+        if (token is "secrets" or "channels" or "unsafeeval" or "fs.external" or "fs.agentdata" or "terminal"
+            or "process.run" or "process.run.devices" or "process.binaries" or "process.spawn" or "system.process.signal"
             or "agents.launch" or "agents.launchhooks" or "agents.sessions.control" or "agents.approval" or "mcp.servers"
             or "clipboard.read" or "clipboard:read"
             || token.StartsWith("fs.external:", StringComparison.Ordinal)
@@ -446,7 +461,9 @@ public static class PermissionRiskCatalog
             || token.StartsWith("terminal.", StringComparison.Ordinal)
             || token.StartsWith("terminal:", StringComparison.Ordinal)
             || token.StartsWith("process.run.", StringComparison.Ordinal)
-            || token.StartsWith("process.run:", StringComparison.Ordinal))
+            || token.StartsWith("process.run:", StringComparison.Ordinal)
+            || token.StartsWith("process.binaries:", StringComparison.Ordinal)
+            || token.StartsWith("process.spawn:", StringComparison.Ordinal))
         {
             return PermissionRisk.High;
         }

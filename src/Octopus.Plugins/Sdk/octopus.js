@@ -481,6 +481,7 @@ export const ui = Object.freeze({
   icon: (ref, props) => node('Icon', { ...props, icon: ref }),
   avatar: leaf('Avatar'),
   image: (src, props) => node('Image', { ...props, src }),
+  qrCode: (value, props) => node('QrCode', { ...props, value: String(value ?? '') }),
   badge: (text, props) => node('Badge', { ...props, text: String(text) }),
   progress: leaf('Progress'), spinner: leaf('Spinner'), skeleton: leaf('Skeleton'),
   alert: leaf('Alert'), emptyState: leaf('EmptyState'), kbd: (keys, props) => node('Kbd', { ...props, keys }),
@@ -1290,8 +1291,152 @@ export const channels = Object.freeze({
   },
 });
 
+const activeProcesses = new Map();
+const earlyProcessEvents = new Map();
+let processRouterStarted = false;
+
+function ensureProcessRouter() {
+  if (processRouterStarted) return;
+  processRouterStarted = true;
+  const route = (kind, ev) => {
+    if (!ev || !ev.id) return;
+    const entry = activeProcesses.get(ev.id);
+    if (entry) {
+      entry.dispatch(kind, ev);
+      return;
+    }
+    let buf = earlyProcessEvents.get(ev.id);
+    if (!buf) {
+      buf = [];
+      earlyProcessEvents.set(ev.id, buf);
+    }
+    if (buf.length < 256) buf.push({ kind, ev });
+  };
+  onHost('process.stdout')(ev => route('stdout', ev));
+  onHost('process.stderr')(ev => route('stderr', ev));
+  onHost('process.exit')(ev => route('exit', ev));
+  onHost('process.state')(ev => route('state', ev));
+}
+
+function resolveProcessTarget(target, options) {
+  if (target && typeof target === 'object') {
+    return { command: target.command, binary: target.binary };
+  }
+  if (options && options.binary) {
+    return { command: undefined, binary: options.binary };
+  }
+  return { command: target, binary: undefined };
+}
+
 export const process = Object.freeze({
-  run: (command, args, options = {}) => cancellable('process.run', { command, args, cwd: options.cwd, env: options.env, timeoutMs: options.timeoutMs, device: options.device }, options.signal, options.stdin ?? ''),
+  run: (target, args = [], options = {}) => {
+    const resolved = resolveProcessTarget(target, options);
+    return cancellable('process.run', {
+      command: resolved.command,
+      binary: resolved.binary,
+      args,
+      cwd: options.cwd,
+      env: options.env,
+      timeoutMs: options.timeoutMs,
+      device: options.device,
+    }, options.signal, options.stdin ?? '');
+  },
+  runBinary: (binaryId, args = [], options = {}) => cancellable('process.run', {
+    binary: binaryId,
+    args,
+    cwd: options.cwd,
+    env: options.env,
+    timeoutMs: options.timeoutMs,
+  }, options.signal, options.stdin ?? ''),
+  binaryStatus: id => request('process.binaryStatus', { id }),
+  ensureBinary: (id, options = {}) => cancellable('process.ensureBinary', {
+    id,
+    update: !!options.update,
+  }, options.signal),
+  removeBinary: id => request('process.removeBinary', { id }),
+  list: () => request('process.list').then(r => r?.processes ?? []),
+  async spawn(target, args = [], options = {}) {
+    ensureProcessRouter();
+    const resolved = resolveProcessTarget(target, options);
+    const info = await cancellable('process.spawn', {
+      command: resolved.command,
+      binary: resolved.binary,
+      args,
+      cwd: options.cwd,
+      env: options.env,
+      restart: options.restart ?? 'never',
+    }, options.signal);
+
+    const id = info.id;
+    let pid = info.pid ?? 0;
+    let state = info.state ?? 'running';
+    let restartCount = info.restartCount ?? 0;
+    let stopped = false;
+
+    const stdoutListeners = new Set();
+    const stderrListeners = new Set();
+    const exitListeners = new Set();
+    const stateListeners = new Set();
+
+    function cleanup() {
+      activeProcesses.delete(id);
+      earlyProcessEvents.delete(id);
+    }
+
+    function dispatch(kind, ev) {
+      if (kind === 'stdout') {
+        for (const fn of [...stdoutListeners]) { try { fn(ev.data ?? ''); } catch (e) { reportError(e); } }
+      } else if (kind === 'stderr') {
+        for (const fn of [...stderrListeners]) { try { fn(ev.data ?? ''); } catch (e) { reportError(e); } }
+      } else if (kind === 'state') {
+        pid = ev.pid ?? pid;
+        state = ev.state ?? state;
+        restartCount = ev.restartCount ?? restartCount;
+        for (const fn of [...stateListeners]) { try { fn(ev); } catch (e) { reportError(e); } }
+      } else if (kind === 'exit') {
+        restartCount = ev.restartCount ?? restartCount;
+        if (!ev.restarting) {
+          stopped = true;
+          state = ev.stopped ? 'stopped' : (ev.exitCode === 0 ? 'exited' : 'crashed');
+          cleanup();
+        } else {
+          state = 'restarting';
+        }
+        for (const fn of [...exitListeners]) { try { fn(ev); } catch (e) { reportError(e); } }
+      }
+    }
+
+    activeProcesses.set(id, { dispatch });
+    const buffered = earlyProcessEvents.get(id);
+    if (buffered) {
+      earlyProcessEvents.delete(id);
+      for (const item of buffered) dispatch(item.kind, item.ev);
+    }
+
+    return Object.freeze({
+      id,
+      target: info.target,
+      isBinary: !!info.isBinary,
+      get pid() { return pid; },
+      get state() { return state; },
+      get restartCount() { return restartCount; },
+      get stopped() { return stopped; },
+      write: data => request('process.write', { id }, String(data ?? '')),
+      closeStdin: () => request('process.closeStdin', { id }),
+      async stop() {
+        if (!stopped) {
+          stopped = true;
+          state = 'stopped';
+          cleanup();
+          try { await request('process.stop', { id }); } catch {}
+        }
+      },
+      onStdout(fn) { stdoutListeners.add(fn); return disposable(() => stdoutListeners.delete(fn)); },
+      onStderr(fn) { stderrListeners.add(fn); return disposable(() => stderrListeners.delete(fn)); },
+      onExit(fn) { exitListeners.add(fn); return disposable(() => exitListeners.delete(fn)); },
+      onState(fn) { stateListeners.add(fn); return disposable(() => stateListeners.delete(fn)); },
+    });
+  },
 });
 
 export const secrets = Object.freeze({

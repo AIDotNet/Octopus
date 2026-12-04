@@ -22,9 +22,10 @@ public static class PluginApi
     /// <item><c>2.0.0</c>: Workbench layouts/statusBar/menus, live session telemetry, terminal selection/independent themes,
     /// hosted JS MCP tools (<c>mcp.tools</c>), external/dynamic MCP servers, agent launch/context/approval hooks, session control, bundled skills.</item>
     /// <item><c>2.1.0</c>: Project groups and built-in project icon metadata.</item>
+    /// <item><c>2.2.0</c>: Host-managed external binaries (<c>contributes.binaries</c>, <c>process.binaries</c>), supervised long-lived child processes (<c>process.spawn</c>), and <c>ui.qrCode</c>/<c>ui.image</c> components.</item>
     /// </list>
     /// </summary>
-    public static readonly SemanticVersion CurrentEngineVersion = new(2, 1, 0);
+    public static readonly SemanticVersion CurrentEngineVersion = new(2, 2, 0);
 
     /// <summary>The oldest plugin engine version still supported.</summary>
     public static readonly SemanticVersion MinimumEngineVersion = new(1, 0, 0);

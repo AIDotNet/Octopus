@@ -107,6 +107,8 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
     public event EventHandler<PluginLogEntry>? Logged;
 
     public string DataDirectory => _owner.Paths.DataDirectoryOf(Id);
+    public string FilesDirectory => _owner.Paths.FilesDirectoryOf(Id);
+    public string BinariesDirectory => _owner.Paths.BinariesDirectoryOf(Id);
     public string TempDirectory => _owner.Paths.TempDirectoryOf(Id);
 
     // ---------------------------------------------------------------- lifecycle

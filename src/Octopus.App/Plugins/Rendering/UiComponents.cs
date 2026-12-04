@@ -54,6 +54,8 @@ internal static class UiComponents
         ["Code"] = new CodeComponent(),
         ["Icon"] = new IconComponent(),
         ["Avatar"] = new AvatarComponent(),
+        ["Image"] = new ImageComponent(),
+        ["QrCode"] = new QrCodeComponent(),
         ["Badge"] = new BadgeComponent(),
         ["Kbd"] = new KbdComponent(),
         ["Progress"] = new ProgressComponent(),
@@ -901,6 +903,118 @@ internal sealed class IconComponent : IUiComponent
         ToolTip.SetTip(host, tooltip);
         AutomationProperties.SetName(host, tooltip ?? "");
         host.Child = icon;
+    }
+}
+
+/// <summary>Renders a package-relative image or bounded base64 data URI (<c>ui.image(src, props)</c>).</summary>
+internal sealed class ImageComponent : IUiComponent
+{
+    private const int MaxDataUriBytes = 2 * 1024 * 1024;
+
+    public Control Create(NodeState state, UiRenderer renderer) => new Border { ClipToBounds = true };
+
+    public void Update(Control control, NodeState state, UiRenderer renderer)
+    {
+        var host = (Border)control;
+        var p = state.Props;
+        var src = Str(p, "src") ?? "";
+        var width = Num(p, "width");
+        var height = Num(p, "height");
+        var radius = Num(p, "radius") ?? 6;
+        host.CornerRadius = new CornerRadius(Math.Clamp(radius, 0, 64));
+        if (width is > 0) host.Width = Math.Clamp(width.Value, 8, 1024);
+        if (height is > 0) host.Height = Math.Clamp(height.Value, 8, 1024);
+
+        var bitmap = TryLoadBitmap(src, renderer.PackageDirectory);
+        if (bitmap is null)
+        {
+            host.Child = null;
+            return;
+        }
+        host.Child = new Image
+        {
+            Source = bitmap,
+            Stretch = Str(p, "fit") switch
+            {
+                "fill" => Stretch.Fill,
+                "cover" => Stretch.UniformToFill,
+                _ => Stretch.Uniform,
+            },
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        if (Str(p, "alt") is { Length: > 0 } alt)
+        {
+            AutomationProperties.SetName(host, alt);
+        }
+    }
+
+    private static Avalonia.Media.Imaging.Bitmap? TryLoadBitmap(string src, string? packageDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(src)) return null;
+        if (src.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
+        {
+            var comma = src.IndexOf(";base64,", StringComparison.OrdinalIgnoreCase);
+            if (comma < 0) return null;
+            var b64 = src[(comma + 8)..];
+            if (b64.Length > (MaxDataUriBytes * 4 / 3) + 16) return null;
+            try
+            {
+                var bytes = Convert.FromBase64String(b64);
+                if (bytes.Length == 0 || bytes.Length > MaxDataUriBytes) return null;
+                using var ms = new MemoryStream(bytes);
+                return new Avalonia.Media.Imaging.Bitmap(ms);
+            }
+            catch (Exception ex) when (ex is FormatException or ArgumentException or NotSupportedException)
+            {
+                return null;
+            }
+        }
+        return UiIcons.TryLoadPackageBitmap(packageDirectory, src);
+    }
+}
+
+/// <summary>Renders a scannable vector QR code (<c>ui.qrCode(value, props)</c>) via <see cref="QrCodeControl"/>.</summary>
+internal sealed class QrCodeComponent : IUiComponent
+{
+    public Control Create(NodeState state, UiRenderer renderer) => new Border
+    {
+        Background = Brushes.White,
+        CornerRadius = new CornerRadius(8),
+        Padding = new Thickness(6),
+        Child = new QrCodeControl(),
+    };
+
+    public void Update(Control control, NodeState state, UiRenderer renderer)
+    {
+        var border = (Border)control;
+        var qr = (QrCodeControl)border.Child!;
+        var p = state.Props;
+        var value = Str(p, "value") ?? "";
+        var size = Math.Clamp(Num(p, "size") ?? 180, 72, 420);
+        qr.Width = size;
+        qr.Height = size;
+        qr.QuietZone = (int)Math.Clamp(Num(p, "quietZone") ?? 3, 1, 8);
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            qr.Matrix = null;
+        }
+        else
+        {
+            try
+            {
+                qr.Matrix = Octopus.Remote.Security.QrCodeEncoder.Encode(value);
+            }
+            catch (ArgumentException)
+            {
+                qr.Matrix = null;
+            }
+        }
+        if (Str(p, "caption") is { Length: > 0 } caption)
+        {
+            ToolTip.SetTip(border, caption);
+            AutomationProperties.SetName(border, caption);
+        }
     }
 }
 
