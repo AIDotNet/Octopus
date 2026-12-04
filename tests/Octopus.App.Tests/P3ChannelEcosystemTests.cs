@@ -144,6 +144,9 @@ public sealed class P3ChannelEcosystemTests : IAsyncDisposable
             return new BotGroupRoomPage(g, threadId, list, [], HasEarlier: false);
         }
 
+        public BotGroupRoomPage ReadRoomWindow(string groupId, string? threadId, long? oldestSequence, int limit)
+            => ReadRoom(groupId, threadId, null, limit);
+
         public Task<BotGroupMessage> SendMessageAsync(string groupId, int revision, string text, string? threadId = null, string? messageId = null, CancellationToken ct = default)
         {
             ReceivedPosts.Enqueue((groupId, text));
