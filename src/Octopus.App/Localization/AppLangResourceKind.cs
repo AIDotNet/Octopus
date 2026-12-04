@@ -2378,4 +2378,12 @@ public enum AppLangResourceKind
     AgentGuiSwitchDeltaPending,
     AgentGuiSwitchDeltaDelivered,
     AgentGuiSwitchDeltaBanner,
+    AgentGuiCopied,
+    AgentGuiCopiedPartialOutput,
+    AgentGuiCopyCode,
+    AgentGuiCopyQuote,
+    AgentGuiCopyTable,
+    AgentGuiCopyTableTip,
+    AgentGuiCopyFullOutput,
+    AgentGuiCopyPartialOutputTip,
 }

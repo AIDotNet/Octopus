@@ -2332,5 +2332,13 @@
     <unit id="AgentGuiSwitchDeltaPending"><segment><source>Resumed session · delta sync ready ({0} turns)</source><target state="translated">已恢复原会话 · 待同步离开期间增量（{0} 轮）</target></segment></unit>
     <unit id="AgentGuiSwitchDeltaDelivered"><segment><source>Resumed session · delta synced ({0} turns)</source><target state="translated">已恢复原会话 · 已同步离开期间增量（{0} 轮）</target></segment></unit>
     <unit id="AgentGuiSwitchDeltaBanner"><segment><source>Resumed {0} · next message syncs interim delta from {1}</source><target state="translated">已恢复 {0} · 下条消息将同步 {1} 接手期间的增量变更</target></segment></unit>
+    <unit id="AgentGuiCopied"><segment><source>Copied</source><target state="translated">已复制</target></segment></unit>
+    <unit id="AgentGuiCopiedPartialOutput"><segment><source>Copied (partial output only)</source><target state="translated">已复制（仅保留部分输出）</target></segment></unit>
+    <unit id="AgentGuiCopyCode"><segment><source>Copy code</source><target state="translated">复制代码</target></segment></unit>
+    <unit id="AgentGuiCopyQuote"><segment><source>Copy quote</source><target state="translated">复制引用</target></segment></unit>
+    <unit id="AgentGuiCopyTable"><segment><source>Copy table</source><target state="translated">复制表格</target></segment></unit>
+    <unit id="AgentGuiCopyTableTip"><segment><source>Copy table (TSV &amp; rich HTML for spreadsheets)</source><target state="translated">复制表格（支持直接粘贴到表格软件）</target></segment></unit>
+    <unit id="AgentGuiCopyFullOutput"><segment><source>Copy full output</source><target state="translated">复制完整输出</target></segment></unit>
+    <unit id="AgentGuiCopyPartialOutputTip"><segment><source>Only partial output was retained; click to copy available output</source><target state="translated">仅保留了部分输出，点击复制当前保留内容</target></segment></unit>
   </file>
 </xliff>

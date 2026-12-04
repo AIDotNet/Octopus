@@ -424,6 +424,7 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
     private string? _fullDiffPath;
     private bool _isOutputTruncated;
     private bool _isDiffTruncated;
+    private bool _isSyncedFromRemote;
 
     public ToolCallItemViewModel(
         string toolCallId,
@@ -524,6 +525,23 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
     public bool CanViewFullOutput => _openFullOutput is not null && _isOutputTruncated;
     public bool CanViewFullDiff => _openFullDiff is not null && _isDiffTruncated;
     public bool CanExportRaw => _exportRaw is not null && (_isOutputTruncated || _isDiffTruncated);
+
+    /// <summary>
+    /// True when this tool call only retains a truncated preview (for example remote wire-truncated output or
+    /// upstream-truncated text with no full backing file on disk) (#218).
+    /// </summary>
+    public bool HasPartialOutputOnly =>
+        IsInlineStreamTruncatedWithoutSpill(Stdout, _fullStdoutPath, _isSyncedFromRemote)
+        || IsInlineStreamTruncatedWithoutSpill(Stderr, _fullStderrPath, _isSyncedFromRemote)
+        || IsInlineStreamTruncatedWithoutSpill(OutputText, _fullOutputTextPath, _isSyncedFromRemote)
+        || IsRemoteDiffTruncated();
+
+    /// <summary>Contextual tooltip for the tool-output one-click copy button (#218).</summary>
+    public string CopyOutputTooltip => HasPartialOutputOnly
+        ? AppLangResources.Get(AppLangResourceKind.AgentGuiCopyPartialOutputTip)
+        : IsOutputTruncated || IsDiffTruncated
+            ? AppLangResources.Get(AppLangResourceKind.AgentGuiCopyFullOutput)
+            : AppLangResources.Get(AppLangResourceKind.AgentGuiCopyOutput);
 
     public string DurationText => _elapsedSeconds is >= 0.1
         ? FormatShortDuration(_elapsedSeconds.Value)
@@ -739,6 +757,175 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
         }
     }
 
+    /// <summary>Maximum characters copied from spilled tool outputs/diffs to avoid OOM on huge logs (#218).</summary>
+    internal const int MaxClipboardOutputChars = ToolOutputSpillStore.DefaultMaxClipboardReadChars;
+
+    /// <summary>
+    /// Reads the complete un-truncated tool call payload (command/input, full diff, and full stdout/stderr/output
+    /// from <see cref="ToolOutputSpillStore"/> when spilled) for one-click copying (#218).
+    /// Caps reads at <paramref name="maxChars"/> to guard against multi-hundred-MB logs and reports
+    /// <see cref="StandaloneBlockCopyResult.IsPartial"/> when only a truncated preview was retained, the spill file
+    /// is no longer available (without full in-memory fallback), or the output exceeded <paramref name="maxChars"/>.
+    /// </summary>
+    public async Task<StandaloneBlockCopyResult?> ReadFullCopyableOutputAsync(
+        CancellationToken cancellationToken = default,
+        int maxChars = MaxClipboardOutputChars)
+    {
+        var isPartial = false;
+        var budget = Math.Max(1, maxChars);
+        var parts = new List<string>(5);
+
+        void AppendBoundedPart(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            var separatorCost = parts.Count > 0 ? 1 : 0;
+            if (budget <= separatorCost)
+            {
+                isPartial = true;
+                return;
+            }
+            budget -= separatorCost;
+            if (text.Length > budget)
+            {
+                var cut = budget;
+                if (cut > 0 && char.IsHighSurrogate(text[cut - 1])) cut--;
+                if (cut > 0) parts.Add(text[..cut]);
+                budget = 0;
+                isPartial = true;
+            }
+            else
+            {
+                parts.Add(text);
+                budget -= text.Length;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(CommandText))
+        {
+            AppendBoundedPart($"$ {CommandText}");
+        }
+        else if (!string.IsNullOrWhiteSpace(InputSummary))
+        {
+            AppendBoundedPart(InputSummary!);
+        }
+
+        if (_hasDiff)
+        {
+            string? diffText = null;
+            if (_fullDiffPath is not null)
+            {
+                var readLimit = Math.Max(1, budget);
+                var (spilledDiff, truncated) = await ToolOutputSpillStore.ReadBoundedAsync(_fullDiffPath, readLimit, cancellationToken);
+                if (!string.IsNullOrEmpty(spilledDiff))
+                {
+                    diffText = spilledDiff;
+                    if (truncated) isPartial = true;
+                }
+            }
+            if (string.IsNullOrEmpty(diffText))
+            {
+                if (_rawDiffs is { Count: > 0 } diffs)
+                {
+                    // Full diffs are still retained in memory; recovery is complete unless capped by budget.
+                    diffText = FormatFullDiffText(diffs);
+                }
+                else if (_remoteDiffLines is { Count: > 0 } remote)
+                {
+                    diffText = string.Join("\n", remote);
+                    if (_fullDiffPath is not null || IsRemoteDiffTruncated()) isPartial = true;
+                }
+                else if (DiffLines.Count > 0)
+                {
+                    diffText = string.Join("\n", DiffLines.Select(l => $"{l.Prefix}{l.Text}"));
+                    if (_fullDiffPath is not null) isPartial = true;
+                }
+                else if (_fullDiffPath is not null)
+                {
+                    isPartial = true;
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(diffText))
+            {
+                AppendBoundedPart(diffText);
+            }
+        }
+
+        await AppendFullStreamAsync(Stdout, _fullStdoutPath, cancellationToken, () => budget, AppendBoundedPart, () => isPartial = true);
+        await AppendFullStreamAsync(Stderr, _fullStderrPath, cancellationToken, () => budget, AppendBoundedPart, () => isPartial = true);
+        await AppendFullStreamAsync(OutputText, _fullOutputTextPath, cancellationToken, () => budget, AppendBoundedPart, () => isPartial = true);
+
+        if (parts.Count == 0) return null;
+        return new StandaloneBlockCopyResult(
+            StandaloneBlockKind.ToolOutput,
+            PlainText: string.Join("\n", parts),
+            HtmlFragment: null,
+            LanguageLabel: null,
+            IsPartial: isPartial);
+    }
+
+    private async Task AppendFullStreamAsync(
+        string? inlineText,
+        string? spillPath,
+        CancellationToken cancellationToken,
+        Func<int> getRemainingBudget,
+        Action<string> appendPart,
+        Action markPartial)
+    {
+        if (spillPath is not null)
+        {
+            var remaining = getRemainingBudget();
+            if (remaining <= 0)
+            {
+                markPartial();
+                return;
+            }
+            var (spilled, truncated) = await ToolOutputSpillStore.ReadBoundedAsync(spillPath, remaining, cancellationToken);
+            if (!string.IsNullOrEmpty(spilled))
+            {
+                if (truncated) markPartial();
+                appendPart(spilled);
+                return;
+            }
+            // Spill file missing / disposed: fall back to inline preview and inform caller it is partial.
+            markPartial();
+        }
+
+        if (!string.IsNullOrWhiteSpace(inlineText))
+        {
+            if (IsInlineStreamTruncatedWithoutSpill(inlineText, spillPath: null, _isSyncedFromRemote))
+            {
+                markPartial();
+            }
+            appendPart(inlineText);
+        }
+    }
+
+    private bool IsRemoteDiffTruncated()
+    {
+        if (!_hasDiff || _fullDiffPath is not null || _rawDiffs is { Count: > 0 }) return false;
+        if (_remoteDiffLines is not { Count: > 0 } remote) return false;
+        var changedCount = 0;
+        for (var i = 0; i < remote.Count; i++)
+        {
+            var line = remote[i];
+            if (line.Length > 0 && (line[0] == '+' || line[0] == '-')) changedCount++;
+        }
+        return AddedLines + RemovedLines > changedCount;
+    }
+
+    private static bool IsInlineStreamTruncatedWithoutSpill(string? text, string? spillPath, bool isSyncedFromRemote)
+    {
+        if (spillPath is not null || string.IsNullOrEmpty(text)) return false;
+        if (text.Contains(" chars truncated) …", StringComparison.Ordinal)) return true;
+        if (isSyncedFromRemote
+            && text[0] == '…'
+            && text.Length >= Octopus.Remote.Protocol.AcpLimits.ToolOutputChars - 2)
+        {
+            return true;
+        }
+        return false;
+    }
+
     /// <summary>
     /// Reads the complete un-truncated output across stdout/stderr/text output, loading spilled streams from disk when truncated.
     /// </summary>
@@ -823,6 +1010,8 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
             OnPropertyChanged(nameof(FullOutputPath));
             OnPropertyChanged(nameof(CanViewFullOutput));
             OnPropertyChanged(nameof(CanExportRaw));
+            OnPropertyChanged(nameof(HasPartialOutputOnly));
+            OnPropertyChanged(nameof(CopyOutputTooltip));
         }
         else if (notifyOutput && _isOutputTruncated)
         {
@@ -837,6 +1026,8 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
             OnPropertyChanged(nameof(FullDiffPath));
             OnPropertyChanged(nameof(CanViewFullDiff));
             OnPropertyChanged(nameof(CanExportRaw));
+            OnPropertyChanged(nameof(HasPartialOutputOnly));
+            OnPropertyChanged(nameof(CopyOutputTooltip));
         }
         else if (notifyDiff && _isDiffTruncated)
         {
@@ -1055,6 +1246,8 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
             OnPropertyChanged(nameof(AddedStatsText));
             OnPropertyChanged(nameof(RemovedStatsText));
             OnPropertyChanged(nameof(DiffStatsText));
+            OnPropertyChanged(nameof(HasPartialOutputOnly));
+            OnPropertyChanged(nameof(CopyOutputTooltip));
         }
         if (commandChanged)
         {
@@ -1079,6 +1272,8 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
             OnPropertyChanged(nameof(HasStdout));
             OnPropertyChanged(nameof(HasStderr));
             OnPropertyChanged(nameof(HasOutputText));
+            OnPropertyChanged(nameof(HasPartialOutputOnly));
+            OnPropertyChanged(nameof(CopyOutputTooltip));
         }
         if (exitChanged)
         {
@@ -1107,6 +1302,7 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
 
     internal void SyncFromRemote(Octopus.Remote.Protocol.AcpToolMessage message)
     {
+        _isSyncedFromRemote = true;
         var kindChanged = false;
         var titleChanged = false;
         var statusChanged = false;
@@ -1178,6 +1374,8 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
             OnPropertyChanged(nameof(AddedStatsText));
             OnPropertyChanged(nameof(RemovedStatsText));
             OnPropertyChanged(nameof(DiffStatsText));
+            OnPropertyChanged(nameof(HasPartialOutputOnly));
+            OnPropertyChanged(nameof(CopyOutputTooltip));
         }
         if (commandChanged)
         {
@@ -1197,6 +1395,8 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
         if (outputChanged)
         {
             OnPropertyChanged(nameof(HasOutputText));
+            OnPropertyChanged(nameof(HasPartialOutputOnly));
+            OnPropertyChanged(nameof(CopyOutputTooltip));
         }
         if (exitChanged)
         {
@@ -1879,6 +2079,12 @@ public sealed partial class WorkStepViewModel : ObservableObject
         _ => Tool?.CanExpand ?? false,
     };
 
+    /// <summary>True when this step represents a tool call with copyable command/diff/output content (#218).</summary>
+    public bool CanCopyToolOutput => StepKind == WorkStepKind.Tool && Tool is { HasDetails: true };
+
+    /// <summary>Dynamic tooltip forwarded from <see cref="ToolCallItemViewModel.CopyOutputTooltip"/> for collapsed tool rows (#218).</summary>
+    public string CopyToolOutputTooltip => Tool?.CopyOutputTooltip ?? AppLangResources.Get(AppLangResourceKind.AgentGuiCopyOutput);
+
     /// <summary>Lazy detail binding: returns <c>null</c> when collapsed so Avalonia instantiates zero detail controls.</summary>
     public WorkStepViewModel? ExpandedDetail => IsExpanded && CanExpand ? this : null;
 
@@ -2099,6 +2305,13 @@ public sealed partial class WorkStepViewModel : ObservableObject
         {
             _lastCanExpand = canExpand;
             OnPropertyChanged(nameof(CanExpand));
+            OnPropertyChanged(nameof(CanCopyToolOutput));
+            OnPropertyChanged(nameof(CopyToolOutputTooltip));
+        }
+        else if (StepKind == WorkStepKind.Tool)
+        {
+            OnPropertyChanged(nameof(CanCopyToolOutput));
+            OnPropertyChanged(nameof(CopyToolOutputTooltip));
         }
     }
 

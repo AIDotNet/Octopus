@@ -98,6 +98,9 @@ public sealed class ToolOutputSpillStore : IDisposable
         }
     }
 
+    /// <summary>Default maximum characters read from a spilled payload during clipboard copy to guard against OOM (#218).</summary>
+    internal const int DefaultMaxClipboardReadChars = 4 * 1024 * 1024;
+
     /// <summary>Asynchronously flushes any queued writes and reads a previously spilled payload off the caller thread.</summary>
     public static async Task<string?> ReadAllAsync(string? path, CancellationToken cancellationToken = default)
     {
@@ -113,6 +116,53 @@ public sealed class ToolOutputSpillStore : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Asynchronously flushes any queued writes and reads at most <paramref name="maxChars"/> characters from a
+    /// spilled payload without loading multi-hundred-MB files entirely into memory (#218).
+    /// </summary>
+    public static async Task<(string? Content, bool Truncated)> ReadBoundedAsync(
+        string? path,
+        int maxChars = DefaultMaxClipboardReadChars,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(path) || maxChars <= 0) return (null, false);
+        if (PathOwners.TryGetValue(path, out var owner))
+        {
+            await owner.FlushPendingAsync().ConfigureAwait(false);
+        }
+        try
+        {
+            if (!File.Exists(path)) return (null, false);
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 16 * 1024, useAsync: true);
+            using var reader = new StreamReader(stream, Utf8NoBom, detectEncodingFromByteOrderMarks: true);
+            var sb = new StringBuilder(Math.Min(maxChars, 64 * 1024));
+            var buffer = new char[Math.Min(16 * 1024, maxChars + 1)];
+            var totalRead = 0;
+            while (totalRead <= maxChars)
+            {
+                var toRead = Math.Min(buffer.Length, maxChars + 1 - totalRead);
+                var read = await reader.ReadAsync(buffer.AsMemory(0, toRead), cancellationToken).ConfigureAwait(false);
+                if (read == 0) break;
+                var keep = Math.Min(read, maxChars - totalRead);
+                if (keep > 0)
+                {
+                    sb.Append(buffer, 0, keep);
+                }
+                totalRead += read;
+            }
+            var truncated = totalRead > maxChars;
+            if (truncated && sb.Length > 0 && char.IsHighSurrogate(sb[^1]))
+            {
+                sb.Length -= 1;
+            }
+            return (sb.ToString(), truncated);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (null, false);
         }
     }
 
