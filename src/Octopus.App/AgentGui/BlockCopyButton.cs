@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Octopus.App.Common;
 using Octopus.App.Localization;
 using TKCode.Arc;
@@ -37,6 +38,7 @@ public sealed class BlockCopyButton : TKCode.Arc.Button
     private DispatcherTimer? _resetTimer;
     private bool _showingFeedback;
     private bool _lastCopiedWasPartial;
+    private int _copyGeneration;
 
     protected override Type StyleKeyOverride => typeof(TKCode.Arc.Button);
 
@@ -119,15 +121,31 @@ public sealed class BlockCopyButton : TKCode.Arc.Button
     /// <summary>Raised after content has been written to the clipboard.</summary>
     public event EventHandler<StandaloneBlockCopyResult>? Copied;
 
+    /// <summary>Raised when the brief post-copy feedback timer completes and returns the button to idle.</summary>
+    public event EventHandler? FeedbackEnded;
+
     protected override void OnClick()
     {
         base.OnClick();
-        _ = CopyAsync();
+        _ = CopySafeAsync();
+    }
+
+    private async Task CopySafeAsync()
+    {
+        try
+        {
+            await CopyAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+        }
     }
 
     /// <summary>Resolves the block payload, writes it to the clipboard, and triggers brief visual feedback.</summary>
     public async Task<StandaloneBlockCopyResult?> CopyAsync()
     {
+        var generation = ++_copyGeneration;
+
         StandaloneBlockCopyResult? result;
         if (CopyProvider is { } provider)
         {
@@ -142,6 +160,7 @@ public sealed class BlockCopyButton : TKCode.Arc.Button
             return null;
         }
 
+        if (generation != _copyGeneration || !this.IsAttachedToVisualTree()) return null;
         if (result is null || !result.HasContent) return null;
         if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return null;
 
@@ -154,6 +173,8 @@ public sealed class BlockCopyButton : TKCode.Arc.Button
             await RichClipboardWriter.WritePlainTextAsync(clipboard, result.PlainText);
         }
 
+        if (generation != _copyGeneration || !this.IsAttachedToVisualTree()) return result;
+
         ShowCopiedFeedback(result.IsPartial);
         Copied?.Invoke(this, result);
         return result;
@@ -162,6 +183,7 @@ public sealed class BlockCopyButton : TKCode.Arc.Button
     /// <summary>Displays the brief <c>✓ / Copied</c> (or partial-output) feedback state on the button.</summary>
     public void ShowCopiedFeedback(bool isPartial = false)
     {
+        if (!this.IsAttachedToVisualTree()) return;
         _showingFeedback = true;
         _lastCopiedWasPartial = isPartial;
         RefreshVisualState();
@@ -177,10 +199,20 @@ public sealed class BlockCopyButton : TKCode.Arc.Button
     /// <summary>Resets any active post-copy feedback immediately (for example when switching hovered blocks).</summary>
     public void ResetFeedback()
     {
+        _copyGeneration++;
         _resetTimer?.Stop();
         _showingFeedback = false;
         _lastCopiedWasPartial = false;
         RefreshVisualState();
+    }
+
+    /// <summary>Forces the active feedback timer to expire immediately (used by headless tests).</summary>
+    internal void ExpireFeedbackForTest()
+    {
+        if (_showingFeedback)
+        {
+            OnResetTick(null, EventArgs.Empty);
+        }
     }
 
     private void OnResetTick(object? sender, EventArgs e)
@@ -189,6 +221,7 @@ public sealed class BlockCopyButton : TKCode.Arc.Button
         _showingFeedback = false;
         _lastCopiedWasPartial = false;
         RefreshVisualState();
+        FeedbackEnded?.Invoke(this, EventArgs.Empty);
     }
 
     private void RefreshVisualState()
@@ -217,6 +250,7 @@ public sealed class BlockCopyButton : TKCode.Arc.Button
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        _copyGeneration++;
         if (_resetTimer is not null)
         {
             _resetTimer.Stop();

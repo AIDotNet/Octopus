@@ -457,4 +457,226 @@ public sealed class TimelineEdgeAutoScrollAndVirtualSelectionTests
             Dispatcher.UIThread.RunJobs();
         }
     }
+
+    [AvaloniaFact]
+    public async Task Cross_message_drag_from_external_focus_focuses_timeline_so_real_copy_shortcut_works()
+    {
+        var userTurn = new UserTurnItem("External focus user line");
+        using var assistant = CreateAssistantTurn("a1", "External focus **assistant** line");
+        var timeline = new AgentTimelineView
+        {
+            ItemsSource = new ObservableCollection<object> { userTurn, assistant },
+        };
+        var externalInput = new TextBox { Text = "composer draft", Height = 32 };
+        var host = new DockPanel();
+        DockPanel.SetDock(externalInput, Dock.Bottom);
+        host.Children.Add(externalInput);
+        host.Children.Add(timeline);
+
+        var window = new Window { Width = 720, Height = 520, Content = host };
+        window.Show();
+        try
+        {
+            var mdView = timeline.GetVisualDescendants().OfType<MarkdownView>().FirstOrDefault();
+            await WaitForAllVisibleMarkdownReadyAsync(window, timeline, expectedCount: 1);
+            mdView = timeline.GetVisualDescendants().OfType<MarkdownView>().Single();
+            var userBlock = timeline.GetVisualDescendants().OfType<SelectableTextBlock>()
+                .First(t => t.Text == "External focus user line");
+
+            // Focus starts in an external TextBox (composer), NOT inside AgentTimelineView.
+            externalInput.Focus();
+            Pump(window);
+            Assert.True(externalInput.IsFocused);
+            Assert.False(timeline.IsFocused);
+
+            var startPt = userBlock.TranslatePoint(new Point(4, userBlock.Bounds.Height / 2), window)!.Value;
+            var endPt = mdView.TranslatePoint(new Point(mdView.Bounds.Width - 4, mdView.Bounds.Height - 2), window)!.Value;
+
+            window.MouseDown(startPt, MouseButton.Left);
+            window.MouseMove(new Point(startPt.X + 10, startPt.Y + 2), RawInputModifiers.LeftMouseButton);
+            window.MouseMove(endPt, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(endPt, MouseButton.Left);
+            Pump(window);
+
+            // Real mouse-release routing MUST transfer focus to timeline so Cmd/Ctrl+C copies the selection instead of TextBox!
+            Assert.True(timeline.IsFocused, "AgentTimelineView should receive focus after cross-message drag release");
+
+            var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+            window.KeyPressQwerty(PhysicalKey.C, modifier.ToRawInputModifiers());
+            Pump(window);
+
+            var (plain, html) = await ReadClipboardDualFormatAsync(window);
+            Assert.NotNull(plain);
+            Assert.Contains("focus user line", plain);
+            Assert.Contains("assistant", plain);
+            Assert.DoesNotContain("composer draft", plain);
+            Assert.NotNull(html);
+            Assert.Contains("<strong>assistant</strong>", html);
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Preceding_control_fallback_under_collapsed_history_does_not_select_collapsed_turns()
+    {
+        var items = new ObservableCollection<AgentTimelineItem>();
+        for (var i = 0; i < 4; i++)
+        {
+            items.Add(new UserTurnItem($"CollapsedTurn-{i:D2}"));
+            items.Add(CreateAssistantTurn($"c{i}", $"CollapsedReply-{i:D2}"));
+        }
+
+        // Latest turn (turn 4) starts with a collapsed collab signal (zero visible SelectableTextBlock),
+        // so its expanded tool output (ControlFallback) is the VERY FIRST realized selectable control in the visual tree!
+        items.Add(new UserTurnItem("[Octopus Collab Reply · Thread #t1] done"));
+        var recentAssistant = new AssistantTurnItem("claude", "Claude", isReplay: false);
+        recentAssistant.UpsertToolCall(new Octopus.Acp.Protocol.AcpToolCallUpdate
+        {
+            ToolCallId = "tc-latest",
+            Kind = "execute",
+            Command = "echo recent_tool",
+            Status = "completed",
+            Stdout = "RECENT_TOOL_STDOUT",
+        });
+        recentAssistant.AppendMessage("Recent visible **answer** line");
+        recentAssistant.Complete(showDuration: false);
+        recentAssistant.IsWorkExpanded = true;
+        recentAssistant.WorkSteps.Single(s => s.IsTool).IsExpanded = true;
+        items.Add(recentAssistant);
+
+        var timeline = new AgentTimelineView
+        {
+            RecentExpandedTurnCount = 1,
+            AutoCollapseHistoricalTurns = true,
+            ItemsSource = items,
+        };
+        var window = new Window { Width = 760, Height = 640, Content = timeline };
+        window.Show();
+        try
+        {
+            await WaitForAllVisibleMarkdownReadyAsync(window, timeline, expectedCount: 1);
+            Assert.Equal(4, timeline.CollapsedTurnCount);
+
+            var toolStdout = timeline.GetVisualDescendants().OfType<SelectableTextBlock>()
+                .First(t => t.Text == "RECENT_TOOL_STDOUT");
+            var mdView = timeline.GetVisualDescendants().OfType<MarkdownView>().Single();
+
+            var startPt = toolStdout.TranslatePoint(new Point(4, toolStdout.Bounds.Height / 2), window)!.Value;
+            var endPt = mdView.TranslatePoint(new Point(mdView.Bounds.Width - 4, mdView.Bounds.Height / 2), window)!.Value;
+
+            window.MouseDown(startPt, MouseButton.Left);
+            window.MouseMove(new Point(startPt.X + 8, startPt.Y + 4), RawInputModifiers.LeftMouseButton);
+            window.MouseMove(endPt, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(endPt, MouseButton.Left);
+            Pump(window);
+
+            var payload = timeline.ReadSelectionPayload();
+            Assert.NotNull(payload);
+            Assert.Contains("TOOL_STDOUT", payload.PlainText);
+            Assert.Contains("answer", payload.PlainText);
+            Assert.DoesNotContain("CollapsedTurn-00", payload.PlainText);
+            Assert.DoesNotContain("CollapsedReply-03", payload.PlainText);
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Dragging_near_bottom_edge_when_already_at_bottom_does_not_start_idle_auto_scroll_timer()
+    {
+        var items = new ObservableCollection<object>();
+        for (var i = 0; i < 8; i++)
+        {
+            items.Add(new UserTurnItem($"Bottom check user {i:D2}"));
+            items.Add(CreateAssistantTurn($"b{i}", $"Bottom check reply {i:D2}\n\nExtra spacing paragraph {i:D2}."));
+        }
+
+        var timeline = new AgentTimelineView
+        {
+            AutoCollapseHistoricalTurns = false,
+            ItemsSource = items,
+        };
+        var window = new Window { Width = 640, Height = 260, Content = timeline };
+        window.Show();
+        try
+        {
+            await WaitForAllVisibleMarkdownReadyAsync(window, timeline, expectedCount: 8);
+            var scroller = timeline.GetVisualDescendants().OfType<ScrollArea>().First();
+            scroller.ScrollToEnd();
+            Pump(window);
+
+            var lastUser = timeline.GetVisualDescendants().OfType<SelectableTextBlock>()
+                .First(t => t.Text == "Bottom check user 07");
+            var startPt = lastUser.TranslatePoint(new Point(4, lastUser.Bounds.Height / 2), window)!.Value;
+            var bottomEdgePt = new Point(startPt.X + 40, window.Bounds.Height - 6);
+
+            window.MouseDown(startPt, MouseButton.Left);
+            window.MouseMove(new Point(startPt.X + 10, startPt.Y), RawInputModifiers.LeftMouseButton);
+            window.MouseMove(bottomEdgePt, RawInputModifiers.LeftMouseButton);
+            Pump(window);
+
+            Assert.False(timeline.IsEdgeAutoScrolling, "Already at bottom: edge auto-scroll timer must not spin idly");
+            Assert.Equal(0.0, timeline.CurrentEdgeAutoScrollVelocity);
+
+            window.MouseUp(bottomEdgePt, MouseButton.Left);
+            Pump(window);
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Collapsed_long_user_turn_tail_selection_slices_full_prompt_text_past_preview_ellipsis()
+    {
+        var longPrompt = "PREFIX-START " + string.Join("\n", Enumerable.Range(0, 60).Select(i => $"Long user line {i:D2}: " + new string('k', 35))) + " FINAL-SUFFIX-END";
+        var userTurn = new UserTurnItem(longPrompt);
+        Assert.True(userTurn.VisibleText.Length < userTurn.DisplayText.Length);
+        Assert.EndsWith("\n…", userTurn.VisibleText);
+
+        var assistant = CreateAssistantTurn("a-tail", "Assistant answer after long prompt");
+        var timeline = new AgentTimelineView
+        {
+            ItemsSource = new ObservableCollection<object> { userTurn, assistant },
+        };
+        var window = new Window { Width = 720, Height = 500, Content = timeline };
+        window.Show();
+        try
+        {
+            Pump(window);
+            var mdVm = assistant.Segments.OfType<MarkdownSegment>().Single().Block;
+            var startOffset = "PREFIX-".Length; // Before the "\n…" preview cut!
+
+            Assert.True(timeline.SelectModelRange(
+                userTurn,
+                AgentTimelineView.TimelineTargetKind.UserText,
+                startOffset,
+                null,
+                mdVm,
+                AgentTimelineView.TimelineTargetKind.MarkdownBlock,
+                0,
+                null));
+
+            var payload = timeline.ReadSelectionPayload();
+            Assert.NotNull(payload);
+            Assert.StartsWith("START ", payload.PlainText);
+            Assert.Contains("FINAL-SUFFIX-END", payload.PlainText);
+            Assert.DoesNotContain("\n…\n", payload.PlainText);
+            Assert.Contains("Assistant answer after long prompt", payload.PlainText);
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
 }

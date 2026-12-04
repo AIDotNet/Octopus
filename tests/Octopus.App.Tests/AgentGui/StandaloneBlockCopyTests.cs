@@ -550,4 +550,220 @@ public sealed class StandaloneBlockCopyTests
         Assert.NotNull(timeline.FindControl<Border>("BlockCopyOverlay"));
         Assert.NotNull(timeline.FindControl<BlockCopyButton>("BlockCopyOverlayButton"));
     }
+
+    [Fact]
+    public async Task Large_spill_file_is_safely_bounded_and_raw_diff_fallback_keeps_is_partial_false()
+    {
+        // 1. Spill file larger than clipboard safety cap truncates cleanly with IsPartial = true.
+        var spillDir1 = Path.Combine(Path.GetTempPath(), "octopus-cap-spill-" + Guid.NewGuid().ToString("N"));
+        using var spill1 = new ToolOutputSpillStore(spillDir1);
+        using var hugeTool = new ToolCallItemViewModel("t-huge", spillStore: spill1);
+        var hugeStdout = new string('A', ToolCallItemViewModel.MaxOutputChars + 5000);
+        hugeTool.Apply(new AcpToolCallUpdate
+        {
+            ToolCallId = "t-huge",
+            Kind = "execute",
+            Status = "completed",
+            Stdout = hugeStdout,
+        });
+        Assert.True(hugeTool.IsOutputTruncated);
+
+        var capped = await hugeTool.ReadFullCopyableOutputAsync(TestContext.Current.CancellationToken, maxChars: 1024);
+        Assert.NotNull(capped);
+        Assert.True(capped.IsPartial);
+        Assert.Equal(1024, capped.PlainText.Length);
+
+        // 2. Small raw diff (<16KB) with >120 lines spills to _fullDiffPath while still retaining _rawDiffs in memory.
+        //    Deleting the spill file must still recover the full diff via _rawDiffs with IsPartial = false!
+        var spillDir2 = Path.Combine(Path.GetTempPath(), "octopus-diff-fallback-" + Guid.NewGuid().ToString("N"));
+        using var spill2 = new ToolOutputSpillStore(spillDir2);
+        using var diffTool = new ToolCallItemViewModel("t-diff-mem", spillStore: spill2);
+        var oldText = string.Join("\n", Enumerable.Range(0, 140).Select(i => $"o{i}"));
+        var newText = string.Join("\n", Enumerable.Range(0, 140).Select(i => $"n{i}"));
+        Assert.True(oldText.Length + newText.Length < ToolCallItemViewModel.MaxRetainedRawDiffChars);
+
+        diffTool.Apply(new AcpToolCallUpdate
+        {
+            ToolCallId = "t-diff-mem",
+            Kind = "edit",
+            Status = "completed",
+            Diffs = [new AcpToolDiff { Path = "a.txt", OldText = oldText, NewText = newText }],
+        });
+        Assert.True(diffTool.IsDiffTruncated);
+
+        spill2.Dispose();
+        var recoveredDiff = await diffTool.ReadFullCopyableOutputAsync(TestContext.Current.CancellationToken);
+        Assert.NotNull(recoveredDiff);
+        Assert.False(recoveredDiff.IsPartial);
+        Assert.Contains("+n139", recoveredDiff.PlainText);
+
+        // 3. Collapsed WorkStepViewModel exposes dynamic CopyToolOutputTooltip matching tool state.
+        var step = WorkStepViewModel.CreateTool(hugeTool);
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.AgentGuiCopyFullOutput), step.CopyToolOutputTooltip);
+    }
+
+    [AvaloniaFact]
+    public async Task Direct_pointer_exit_scroll_resize_and_feedback_expiry_manage_overlay_cleanly()
+    {
+        var codeLines = string.Join("\n", Enumerable.Range(1, 35).Select(i => $"Console.WriteLine({i});"));
+        var markdown = $"```csharp\n{codeLines}\n```\n\n> Quoted summary block\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n"
+            + string.Join("\n\n", Enumerable.Range(1, 10).Select(i => $"Trailing filler paragraph {i} with extra lines."));
+
+        using var assistant = CreateAssistantTurn("a1", markdown);
+        var timeline = new AgentTimelineView
+        {
+            ItemsSource = new ObservableCollection<object> { assistant },
+        };
+        var window = new Window { Width = 720, Height = 320, Content = timeline };
+        window.Show();
+        try
+        {
+            await WaitForMarkdownReadyAsync(window, timeline);
+            var scroller = timeline.GetVisualDescendants().OfType<TKCode.Arc.ScrollArea>().First();
+            var overlay = timeline.FindControl<Border>("BlockCopyOverlay")!;
+            var overlayButton = timeline.FindControl<BlockCopyButton>("BlockCopyOverlayButton")!;
+            var codeView = timeline.GetVisualDescendants().OfType<CodeBlockView>().Single();
+            var quoteView = timeline.GetVisualDescendants().OfType<QuoteBlockView>().First();
+            var tableView = timeline.GetVisualDescendants().OfType<TableBlockView>().Single();
+
+            // 1. CodeBlockView 34px native header: scrolling only 3px past top MUST NOT show sticky overlay over native header.
+            scroller.Offset = new Vector(0, 0);
+            Pump(window);
+            var codeTopAtZero = codeView.TranslatePoint(new Point(0, 0), timeline)!.Value.Y;
+            scroller.Offset = new Vector(0, Math.Max(0, codeTopAtZero + 3));
+            Pump(window);
+            timeline.ShowBlockCopyOverlayFor(codeView, forceForCodeBlock: false);
+            Pump(window);
+            Assert.False(overlay.IsVisible, "Overlay must not cover native 34px code header after only 3px scroll");
+
+            // Once scrolled past the 34px native header, sticky overlay appears cleanly with language badge.
+            scroller.Offset = new Vector(0, codeTopAtZero + AgentTimelineView.CodeBlockNativeHeaderHeight + 12);
+            Pump(window);
+            timeline.ShowBlockCopyOverlayFor(codeView, forceForCodeBlock: false);
+            Pump(window);
+            Assert.True(overlay.IsVisible);
+
+            // 2. Window horizontal resize repositions overlay Margin without detaching.
+            var marginBeforeResize = overlay.Margin;
+            window.Width = 540;
+            Pump(window);
+            Assert.True(overlay.IsVisible);
+            Assert.NotEqual(marginBeforeResize.Left, overlay.Margin.Left);
+
+            // 3. Direct PointerExitedEvent hides overlay when not in feedback state.
+            var pointer = new Pointer(1, PointerType.Mouse, isPrimary: true);
+            timeline.RaiseEvent(new PointerEventArgs(InputElement.PointerExitedEvent, timeline, pointer, timeline, new Point(-10, -10), 0, PointerPointProperties.None, KeyModifiers.None));
+            Pump(window);
+            Assert.False(overlay.IsVisible);
+
+            // 4. Table overlay suppresses StreamMark's duplicate native copy IconButton and sets AgentGuiCopyTable accessible name.
+            var tableY = tableView.TranslatePoint(new Point(0, 0), timeline)!.Value.Y;
+            scroller.Offset = new Vector(0, Math.Max(0, scroller.Offset.Y + tableY - 40));
+            Pump(window);
+            timeline.ShowBlockCopyOverlayFor(tableView);
+            Pump(window);
+            Assert.True(overlay.IsVisible);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.AgentGuiCopyTable), Avalonia.Automation.AutomationProperties.GetName(overlayButton));
+            foreach (var btn in tableView.GetVisualChildren().OfType<IconButton>())
+            {
+                if (ReferenceEquals(btn.Icon, MarkdownIcons.Copy) || ReferenceEquals(btn.Icon, MarkdownIcons.Check))
+                {
+                    Assert.Equal(0.0, btn.Opacity);
+                    Assert.False(btn.IsHitTestVisible);
+                }
+            }
+
+            // 5. During copy feedback, scrolling repositions overlay with the block (not stuck), and expiry after exit hides it.
+            var quoteY = quoteView.TranslatePoint(new Point(0, 0), timeline)!.Value.Y;
+            scroller.Offset = new Vector(0, Math.Max(0, scroller.Offset.Y + quoteY - 80));
+            Pump(window);
+            timeline.ShowBlockCopyOverlayFor(quoteView);
+            Pump(window);
+            Assert.NotNull(await overlayButton.CopyAsync());
+            Assert.True(overlayButton.IsShowingCopiedFeedback);
+            var yBeforeScroll = overlay.Margin.Top;
+            scroller.Offset = new Vector(0, Math.Max(0, scroller.Offset.Y + 24));
+            Pump(window);
+            Assert.True(overlay.IsVisible);
+            Assert.NotEqual(yBeforeScroll, overlay.Margin.Top);
+
+            timeline.RaiseEvent(new PointerEventArgs(InputElement.PointerExitedEvent, timeline, pointer, timeline, new Point(-10, -10), 0, PointerPointProperties.None, KeyModifiers.None));
+            overlayButton.ExpireFeedbackForTest();
+            Pump(window);
+            Assert.False(overlay.IsVisible);
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Focus_change_escape_and_select_all_clear_stale_focused_box_and_model_selection()
+    {
+        var userTurn = new UserTurnItem("Plain user text outside box");
+        using var assistant = CreateAssistantTurn("a1", "```bash\necho STALE_BOX\n```");
+        var timeline = new AgentTimelineView
+        {
+            ItemsSource = new ObservableCollection<object> { userTurn, assistant },
+        };
+        var window = new Window { Width = 720, Height = 500, Content = timeline };
+        window.Show();
+        try
+        {
+            var mdView = await WaitForMarkdownReadyAsync(window, timeline);
+            var userBlock = timeline.GetVisualDescendants().OfType<SelectableTextBlock>().First(t => t.Text == "Plain user text outside box");
+            var codeView = timeline.GetVisualDescendants().OfType<CodeBlockView>().Single();
+            var modifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+
+            // Click inside CodeBlockView so it becomes tracked.
+            var codePt = codeView.TranslatePoint(new Point(16, codeView.Bounds.Height - 10), window)!.Value;
+            window.MouseDown(codePt, MouseButton.Left);
+            window.MouseUp(codePt, MouseButton.Left);
+            mdView.Selection.Clear();
+            Pump(window);
+
+            // Move keyboard focus directly to the unrelated user SelectableTextBlock (simulating Tab focus switch):
+            // pressing Cmd/Ctrl+C with no selection must NOT copy the stale CodeBlockView!
+            await RichClipboardWriter.WritePlainTextAsync(window.Clipboard!, "SENTINEL");
+            userBlock.ClearSelection();
+            userBlock.Focus();
+            Pump(window);
+            window.KeyPressQwerty(PhysicalKey.C, modifier.ToRawInputModifiers());
+            Pump(window);
+            var (afterTabPlain, _) = await ReadClipboardDualFormatAsync(window);
+            Assert.Equal("SENTINEL", afterTabPlain);
+
+            // Establish a cross-message model selection, then press Escape -> clears both visual and model selection.
+            Assert.True(timeline.SelectRange(0, 0, 1, 1));
+            timeline.Focus();
+            Pump(window);
+            Assert.True(timeline.HasActiveModelSelection);
+
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            Pump(window);
+            Assert.False(timeline.HasActiveModelSelection);
+            Assert.Null(timeline.ReadSelectionPayload());
+
+            // Establish cross-message selection again, focus userBlock, press Cmd/Ctrl+A then Cmd/Ctrl+C:
+            // must copy ONLY userBlock, NOT the stale cross-message selection!
+            Assert.True(timeline.SelectRange(0, 0, 1, 1));
+            userBlock.Focus();
+            Pump(window);
+            window.KeyPressQwerty(PhysicalKey.A, modifier.ToRawInputModifiers());
+            Pump(window);
+            Assert.False(timeline.HasActiveModelSelection);
+
+            window.KeyPressQwerty(PhysicalKey.C, modifier.ToRawInputModifiers());
+            Pump(window);
+            var (selectAllPlain, _) = await ReadClipboardDualFormatAsync(window);
+            Assert.Equal("Plain user text outside box", selectAllPlain);
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
 }

@@ -160,6 +160,7 @@ public partial class AgentTimelineView : UserControl
     private bool _forceScrollQueued;
     private bool _pointerPressedInTimeline;
     private bool _adjustingScroll;
+    private bool _selectionResyncQueued;
 
     public AgentTimelineView()
     {
@@ -275,6 +276,8 @@ public partial class AgentTimelineView : UserControl
         ClearWatchedActiveItems();
         ClearActiveModelSelection();
         ClearFocusedStandaloneBlock();
+        _trackedPointerBlockView = null;
+        _lastPointerPositionInTimeline = null;
         HideBlockCopyOverlay();
         StopEdgeAutoScroll();
         _manuallyExpandedAnchors.Clear();
@@ -1122,17 +1125,45 @@ public partial class AgentTimelineView : UserControl
     private void OnTopLevelPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
         _pointerPressedInTimeline = false;
-        if (_selectionPointerDown || _crossDragging || IsEdgeAutoScrolling)
+        // Run fallback cleanup only in the Bubble phase so AgentTimelineView.OnSelectionPointerReleased
+        // runs first on child Bubble and sees wasCrossDragging == true to call FocusTimelineForCopy().
+        if (e.Route == RoutingStrategies.Bubble && (_selectionPointerDown || _crossDragging || IsEdgeAutoScrolling))
         {
-            EndCrossDrag(null);
+            EndCrossDrag(e.Pointer);
         }
     }
 
     private void OnTimelineContainerPrepared(object? sender, ContainerPreparedEventArgs e)
     {
-        if (HasActiveModelSelection)
+        if (!HasActiveModelSelection || _selectionResyncQueued) return;
+        _selectionResyncQueued = true;
+
+        void RunResync()
         {
-            Dispatcher.UIThread.Post(SyncActiveSelectionToRealizedTargets, DispatcherPriority.Loaded);
+            _selectionResyncQueued = false;
+            if (_isAttached && HasActiveModelSelection)
+            {
+                SyncActiveSelectionToRealizedTargets();
+            }
+        }
+
+        if (TopLevel.GetTopLevel(this) is { } topLevel)
+        {
+            topLevel.RequestAnimationFrame(_ => RunResync());
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(RunResync, DispatcherPriority.Loaded);
+        }
+    }
+
+    protected override void OnSizeChanged(SizeChangedEventArgs e)
+    {
+        base.OnSizeChanged(e);
+        HideSelectionBar();
+        if (_isAttached)
+        {
+            RefreshBlockCopyOverlayPosition();
         }
     }
 
@@ -1155,6 +1186,9 @@ public partial class AgentTimelineView : UserControl
     {
         base.OnDetachedFromVisualTree(e);
         HideSelectionBar();
+        _trackedPointerBlockView = null;
+        _lastPointerPositionInTimeline = null;
+        _selectionResyncQueued = false;
         HideBlockCopyOverlay();
         ClearFocusedStandaloneBlock();
         DisposeEdgeAutoScrollTimer();
@@ -1173,18 +1207,15 @@ public partial class AgentTimelineView : UserControl
     private void OnTimelineScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
         // The selection moves with the text; the bar does not, so it would be left hanging in the air.
-        if (e.OffsetDelta.Y != 0)
+        if (e.OffsetDelta.Y != 0 || e.OffsetDelta.X != 0)
         {
             HideSelectionBar();
-            if (!BlockCopyOverlayButton.IsShowingCopiedFeedback)
-            {
-                HideBlockCopyOverlay();
-            }
-            if (_crossDragging && _selectionPointerDown)
+            RefreshBlockCopyOverlayPosition();
+            if (!_adjustingScroll && _crossDragging && _selectionPointerDown)
             {
                 UpdateCrossDragSelectionAt(_lastDragTimelinePoint);
             }
-            else if (HasActiveModelSelection)
+            else if (!_adjustingScroll && HasActiveModelSelection)
             {
                 SyncActiveSelectionToRealizedTargets();
             }

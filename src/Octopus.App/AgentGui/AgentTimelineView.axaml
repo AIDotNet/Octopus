@@ -527,8 +527,8 @@
                                          IsVisible="{Binding CanCopyToolOutput}"
                                          VerticalAlignment="Center"
                                          ToolCall="{Binding Tool}"
-                                         AutomationProperties.Name="{l:AppLangResource AgentGuiCopyFullOutput}"
-                                         arc:Tooltip.Tip="{l:AppLangResource AgentGuiCopyFullOutput}" />
+                                         AutomationProperties.Name="{Binding CopyToolOutputTooltip}"
+                                         arc:Tooltip.Tip="{Binding CopyToolOutputTooltip}" />
                 </Grid>
 
                 <!-- Lazy pure-text detail pane: null when collapsed so zero controls exist until clicked -->

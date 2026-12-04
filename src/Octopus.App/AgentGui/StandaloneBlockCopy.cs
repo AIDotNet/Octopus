@@ -287,21 +287,24 @@ public static class StandaloneBlockCopy
             };
             var sb = new StringBuilder();
             var wroteFirst = false;
-            for (var c = 0; c < item.Children.Length; c++)
+            if (!item.Children.IsDefaultOrEmpty)
             {
-                var child = item.Children[c];
-                var childText = ExtractPlainBlockText(child, child is ListBlock ? listDepth + 1 : listDepth);
-                if (string.IsNullOrEmpty(childText)) continue;
-                if (!wroteFirst)
+                for (var c = 0; c < item.Children.Length; c++)
                 {
-                    sb.Append(indent).Append(marker).Append(taskPrefix).Append(childText);
-                    wroteFirst = true;
-                }
-                else
-                {
-                    sb.Append('\n');
-                    if (child is not ListBlock) sb.Append(indent).Append("  ");
-                    sb.Append(childText);
+                    var child = item.Children[c];
+                    var childText = ExtractPlainBlockText(child, child is ListBlock ? listDepth + 1 : listDepth);
+                    if (string.IsNullOrEmpty(childText)) continue;
+                    if (!wroteFirst)
+                    {
+                        sb.Append(indent).Append(marker).Append(taskPrefix).Append(childText);
+                        wroteFirst = true;
+                    }
+                    else
+                    {
+                        sb.Append('\n');
+                        if (child is not ListBlock) sb.Append(indent).Append("  ");
+                        sb.Append(childText);
+                    }
                 }
             }
             if (sb.Length > 0) lines.Add(sb.ToString());
@@ -316,15 +319,21 @@ public static class StandaloneBlockCopy
         for (var i = 0; i < defList.Items.Length; i++)
         {
             var item = defList.Items[i];
-            for (var t = 0; t < item.Terms.Length; t++)
+            if (!item.Terms.IsDefaultOrEmpty)
             {
-                var term = BlockText.PlainText(item.Terms[t]);
-                if (!string.IsNullOrEmpty(term)) parts.Add(term);
+                for (var t = 0; t < item.Terms.Length; t++)
+                {
+                    var term = BlockText.PlainText(item.Terms[t]);
+                    if (!string.IsNullOrEmpty(term)) parts.Add(term);
+                }
             }
-            for (var d = 0; d < item.Definitions.Length; d++)
+            if (!item.Definitions.IsDefaultOrEmpty)
             {
-                var def = ExtractPlainBlockText(item.Definitions[d], listDepth);
-                if (!string.IsNullOrEmpty(def)) parts.Add(def);
+                for (var d = 0; d < item.Definitions.Length; d++)
+                {
+                    var def = ExtractPlainBlockText(item.Definitions[d], listDepth);
+                    if (!string.IsNullOrEmpty(def)) parts.Add(def);
+                }
             }
         }
         return string.Join("\n", parts);

@@ -757,24 +757,56 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
         }
     }
 
+    /// <summary>Maximum characters copied from spilled tool outputs/diffs to avoid OOM on huge logs (#218).</summary>
+    internal const int MaxClipboardOutputChars = ToolOutputSpillStore.DefaultMaxClipboardReadChars;
+
     /// <summary>
     /// Reads the complete un-truncated tool call payload (command/input, full diff, and full stdout/stderr/output
     /// from <see cref="ToolOutputSpillStore"/> when spilled) for one-click copying (#218).
-    /// Reports <see cref="StandaloneBlockCopyResult.IsPartial"/> when only a truncated preview was retained or the
-    /// backing spill file is no longer available.
+    /// Caps reads at <paramref name="maxChars"/> to guard against multi-hundred-MB logs and reports
+    /// <see cref="StandaloneBlockCopyResult.IsPartial"/> when only a truncated preview was retained, the spill file
+    /// is no longer available (without full in-memory fallback), or the output exceeded <paramref name="maxChars"/>.
     /// </summary>
-    public async Task<StandaloneBlockCopyResult?> ReadFullCopyableOutputAsync(CancellationToken cancellationToken = default)
+    public async Task<StandaloneBlockCopyResult?> ReadFullCopyableOutputAsync(
+        CancellationToken cancellationToken = default,
+        int maxChars = MaxClipboardOutputChars)
     {
         var isPartial = false;
+        var budget = Math.Max(1, maxChars);
         var parts = new List<string>(5);
+
+        void AppendBoundedPart(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            var separatorCost = parts.Count > 0 ? 1 : 0;
+            if (budget <= separatorCost)
+            {
+                isPartial = true;
+                return;
+            }
+            budget -= separatorCost;
+            if (text.Length > budget)
+            {
+                var cut = budget;
+                if (cut > 0 && char.IsHighSurrogate(text[cut - 1])) cut--;
+                if (cut > 0) parts.Add(text[..cut]);
+                budget = 0;
+                isPartial = true;
+            }
+            else
+            {
+                parts.Add(text);
+                budget -= text.Length;
+            }
+        }
 
         if (!string.IsNullOrWhiteSpace(CommandText))
         {
-            parts.Add($"$ {CommandText}");
+            AppendBoundedPart($"$ {CommandText}");
         }
         else if (!string.IsNullOrWhiteSpace(InputSummary))
         {
-            parts.Add(InputSummary!);
+            AppendBoundedPart(InputSummary!);
         }
 
         if (_hasDiff)
@@ -782,37 +814,45 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
             string? diffText = null;
             if (_fullDiffPath is not null)
             {
-                diffText = await ToolOutputSpillStore.ReadAllAsync(_fullDiffPath, cancellationToken);
-                if (string.IsNullOrEmpty(diffText))
+                var readLimit = Math.Max(1, budget);
+                var (spilledDiff, truncated) = await ToolOutputSpillStore.ReadBoundedAsync(_fullDiffPath, readLimit, cancellationToken);
+                if (!string.IsNullOrEmpty(spilledDiff))
                 {
-                    isPartial = true;
+                    diffText = spilledDiff;
+                    if (truncated) isPartial = true;
                 }
             }
             if (string.IsNullOrEmpty(diffText))
             {
                 if (_rawDiffs is { Count: > 0 } diffs)
                 {
+                    // Full diffs are still retained in memory; recovery is complete unless capped by budget.
                     diffText = FormatFullDiffText(diffs);
                 }
                 else if (_remoteDiffLines is { Count: > 0 } remote)
                 {
                     diffText = string.Join("\n", remote);
-                    if (IsRemoteDiffTruncated()) isPartial = true;
+                    if (_fullDiffPath is not null || IsRemoteDiffTruncated()) isPartial = true;
                 }
                 else if (DiffLines.Count > 0)
                 {
                     diffText = string.Join("\n", DiffLines.Select(l => $"{l.Prefix}{l.Text}"));
+                    if (_fullDiffPath is not null) isPartial = true;
+                }
+                else if (_fullDiffPath is not null)
+                {
+                    isPartial = true;
                 }
             }
             if (!string.IsNullOrWhiteSpace(diffText))
             {
-                parts.Add(diffText);
+                AppendBoundedPart(diffText);
             }
         }
 
-        await AppendFullStreamAsync(parts, Stdout, _fullStdoutPath, cancellationToken, () => isPartial = true);
-        await AppendFullStreamAsync(parts, Stderr, _fullStderrPath, cancellationToken, () => isPartial = true);
-        await AppendFullStreamAsync(parts, OutputText, _fullOutputTextPath, cancellationToken, () => isPartial = true);
+        await AppendFullStreamAsync(Stdout, _fullStdoutPath, cancellationToken, () => budget, AppendBoundedPart, () => isPartial = true);
+        await AppendFullStreamAsync(Stderr, _fullStderrPath, cancellationToken, () => budget, AppendBoundedPart, () => isPartial = true);
+        await AppendFullStreamAsync(OutputText, _fullOutputTextPath, cancellationToken, () => budget, AppendBoundedPart, () => isPartial = true);
 
         if (parts.Count == 0) return null;
         return new StandaloneBlockCopyResult(
@@ -824,18 +864,26 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
     }
 
     private async Task AppendFullStreamAsync(
-        List<string> parts,
         string? inlineText,
         string? spillPath,
         CancellationToken cancellationToken,
+        Func<int> getRemainingBudget,
+        Action<string> appendPart,
         Action markPartial)
     {
         if (spillPath is not null)
         {
-            var spilled = await ToolOutputSpillStore.ReadAllAsync(spillPath, cancellationToken);
+            var remaining = getRemainingBudget();
+            if (remaining <= 0)
+            {
+                markPartial();
+                return;
+            }
+            var (spilled, truncated) = await ToolOutputSpillStore.ReadBoundedAsync(spillPath, remaining, cancellationToken);
             if (!string.IsNullOrEmpty(spilled))
             {
-                parts.Add(spilled);
+                if (truncated) markPartial();
+                appendPart(spilled);
                 return;
             }
             // Spill file missing / disposed: fall back to inline preview and inform caller it is partial.
@@ -848,7 +896,7 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
             {
                 markPartial();
             }
-            parts.Add(inlineText);
+            appendPart(inlineText);
         }
     }
 
@@ -2034,6 +2082,9 @@ public sealed partial class WorkStepViewModel : ObservableObject
     /// <summary>True when this step represents a tool call with copyable command/diff/output content (#218).</summary>
     public bool CanCopyToolOutput => StepKind == WorkStepKind.Tool && Tool is { HasDetails: true };
 
+    /// <summary>Dynamic tooltip forwarded from <see cref="ToolCallItemViewModel.CopyOutputTooltip"/> for collapsed tool rows (#218).</summary>
+    public string CopyToolOutputTooltip => Tool?.CopyOutputTooltip ?? AppLangResources.Get(AppLangResourceKind.AgentGuiCopyOutput);
+
     /// <summary>Lazy detail binding: returns <c>null</c> when collapsed so Avalonia instantiates zero detail controls.</summary>
     public WorkStepViewModel? ExpandedDetail => IsExpanded && CanExpand ? this : null;
 
@@ -2255,10 +2306,12 @@ public sealed partial class WorkStepViewModel : ObservableObject
             _lastCanExpand = canExpand;
             OnPropertyChanged(nameof(CanExpand));
             OnPropertyChanged(nameof(CanCopyToolOutput));
+            OnPropertyChanged(nameof(CopyToolOutputTooltip));
         }
         else if (StepKind == WorkStepKind.Tool)
         {
             OnPropertyChanged(nameof(CanCopyToolOutput));
+            OnPropertyChanged(nameof(CopyToolOutputTooltip));
         }
     }
 

@@ -3,6 +3,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Octopus.App.Common;
 using Octopus.App.Localization;
@@ -21,15 +22,22 @@ namespace Octopus.App.AgentGui;
 public partial class AgentTimelineView
 {
     private const double BlockCopyEdgePad = 6.0;
-    private const double CodeBlockNativeHeaderHeight = 30.0;
+    private const double ScrollbarReserveRightPx = 14.0;
+    private const double TableFullscreenButtonReservePx = 28.0;
+    internal const double CodeBlockNativeHeaderHeight = 34.0;
 
     private BlockView? _hoveredBlockView;
+    private BlockView? _trackedPointerBlockView;
+    private bool _overlayForcedForCodeBlock;
+    private bool _tableOverlayRepositionQueued;
+    private TableBlockView? _tableOverlayRepositionedView;
+    private Point? _lastPointerPositionInTimeline;
     private WeakReference<Visual>? _focusedStandaloneBlock;
 
     private void InitializeBlockCopy()
     {
         AddHandler(PointerMovedEvent, OnBlockCopyPointerMoved, RoutingStrategies.Bubble, handledEventsToo: true);
-        AddHandler(PointerExitedEvent, OnBlockCopyPointerExited, RoutingStrategies.Bubble, handledEventsToo: true);
+        BlockCopyOverlayButton.FeedbackEnded += OnBlockCopyFeedbackEnded;
     }
 
     internal bool IsInsideBlockCopyOverlay(object? source) =>
@@ -46,9 +54,19 @@ public partial class AgentTimelineView
         _focusedStandaloneBlock = null;
     }
 
+    private bool IsInsideTrackedStandaloneBlock(object? source)
+    {
+        if (source is not Visual visual || _focusedStandaloneBlock is null) return false;
+        return _focusedStandaloneBlock.TryGetTarget(out var tracked)
+            && tracked.IsAttachedToVisualTree()
+            && (ReferenceEquals(visual, tracked) || tracked.IsVisualAncestorOf(visual));
+    }
+
     private void HideBlockCopyOverlay()
     {
         _hoveredBlockView = null;
+        _overlayForcedForCodeBlock = false;
+        _tableOverlayRepositionedView = null;
         if (BlockCopyOverlay.IsVisible)
         {
             BlockCopyOverlay.IsVisible = false;
@@ -58,8 +76,11 @@ public partial class AgentTimelineView
 
     private void OnBlockCopyPointerMoved(object? sender, PointerEventArgs e)
     {
+        _lastPointerPositionInTimeline = e.GetPosition(this);
+
         if (_selectionPointerDown || _crossDragging)
         {
+            _trackedPointerBlockView = null;
             HideBlockCopyOverlay();
             return;
         }
@@ -70,6 +91,7 @@ public partial class AgentTimelineView
         }
 
         var blockView = FindOverlayEligibleBlockView(e.Source as Visual);
+        _trackedPointerBlockView = blockView;
         if (blockView is null)
         {
             if (!BlockCopyOverlayButton.IsShowingCopiedFeedback)
@@ -79,21 +101,72 @@ public partial class AgentTimelineView
             return;
         }
 
+        if (!ReferenceEquals(blockView, _hoveredBlockView))
+        {
+            _overlayForcedForCodeBlock = false;
+        }
         ShowBlockCopyOverlayFor(blockView, forceForCodeBlock: false);
     }
 
-    private void OnBlockCopyPointerExited(object? sender, PointerEventArgs e)
+    protected override void OnPointerExited(PointerEventArgs e)
     {
+        base.OnPointerExited(e);
+        _lastPointerPositionInTimeline = null;
+        _trackedPointerBlockView = null;
         if (!BlockCopyOverlayButton.IsShowingCopiedFeedback)
         {
             HideBlockCopyOverlay();
         }
     }
 
+    private void OnBlockCopyFeedbackEnded(object? sender, EventArgs e)
+    {
+        _overlayForcedForCodeBlock = false;
+        var target = _hoveredBlockView ?? _trackedPointerBlockView;
+        if (target is null || !target.IsAttachedToVisualTree() || _lastPointerPositionInTimeline is not { } ptrPos)
+        {
+            HideBlockCopyOverlay();
+            return;
+        }
+
+        var overOverlay = BlockCopyOverlay.IsVisible && TryGetTargetRect(BlockCopyOverlay, out var overlayRect) && overlayRect.Contains(ptrPos);
+        var overBlock = TryGetTargetRect(target, out var blockRect) && blockRect.Contains(ptrPos);
+        if (!overOverlay && !overBlock)
+        {
+            HideBlockCopyOverlay();
+            return;
+        }
+
+        ShowBlockCopyOverlayFor(target, forceForCodeBlock: false);
+    }
+
+    /// <summary>
+    /// Recomputes sticky overlay visibility and position after timeline scroll or viewport resize (#218).
+    /// Keeps sticky code-block overlays and active copy-feedback pills anchored to their block until it scrolls out of view.
+    /// </summary>
+    internal void RefreshBlockCopyOverlayPosition()
+    {
+        var target = _hoveredBlockView ?? _trackedPointerBlockView;
+        if (target is null)
+        {
+            HideBlockCopyOverlay();
+            return;
+        }
+        if (!target.IsAttachedToVisualTree() || !target.IsEffectivelyVisible)
+        {
+            _trackedPointerBlockView = null;
+            HideBlockCopyOverlay();
+            return;
+        }
+
+        var keepCodeOverlay = _overlayForcedForCodeBlock || BlockCopyOverlayButton.IsShowingCopiedFeedback;
+        ShowBlockCopyOverlayFor(target, forceForCodeBlock: keepCodeOverlay);
+    }
+
     /// <summary>
     /// Shows and positions <see cref="BlockCopyOverlay"/> at the top-right corner of <paramref name="blockView"/>.
-    /// For code blocks, when <paramref name="forceForCodeBlock"/> is false the overlay only appears if StreamMark's
-    /// native top header bar has scrolled above the viewport so two copy buttons never overlap.
+    /// For code blocks, when <paramref name="forceForCodeBlock"/> is false the overlay only appears once StreamMark's
+    /// 34px native top header bar has scrolled above the viewport so two copy buttons never overlap.
     /// </summary>
     internal void ShowBlockCopyOverlayFor(BlockView blockView, bool forceForCodeBlock = true)
     {
@@ -110,15 +183,21 @@ public partial class AgentTimelineView
             return;
         }
 
-        var viewportRect = GetViewportRectInTimeline();
+        var viewportRect = GetEffectiveViewportRect(blockView);
+        if (viewportRect.Width <= 0 || viewportRect.Height <= 0 || !blockRect.Intersects(viewportRect))
+        {
+            HideBlockCopyOverlay();
+            return;
+        }
+
         var isCodeOrDiff = blockView is CodeBlockView or DiffBlockView;
         if (isCodeOrDiff && !forceForCodeBlock)
         {
-            // StreamMark's CodeBlockView/DiffBlockView already draws a header with language + Copy button at its top.
-            // Only show the sticky overlay when that header has scrolled above the visible viewport.
-            var nativeHeaderVisible = blockRect.Top >= viewportRect.Top - 2.0;
-            var enoughVisibleBody = blockRect.Bottom > viewportRect.Top + CodeBlockNativeHeaderHeight + 12.0;
-            if (nativeHeaderVisible || !enoughVisibleBody)
+            // StreamMark's CodeBlockView/DiffBlockView already draws a 34px header with language + Copy button.
+            // Only show the sticky overlay once that native header has scrolled out above the viewport top.
+            var nativeHeaderScrolledOut = blockRect.Top + CodeBlockNativeHeaderHeight <= viewportRect.Top + 4.0;
+            var enoughVisibleBody = blockRect.Bottom > viewportRect.Top + 36.0;
+            if (!nativeHeaderScrolledOut || !enoughVisibleBody)
             {
                 if (!BlockCopyOverlayButton.IsShowingCopiedFeedback)
                 {
@@ -130,6 +209,10 @@ public partial class AgentTimelineView
 
         var switchingBlock = !ReferenceEquals(_hoveredBlockView, blockView);
         _hoveredBlockView = blockView;
+        if (isCodeOrDiff && forceForCodeBlock)
+        {
+            _overlayForcedForCodeBlock = true;
+        }
         if (switchingBlock)
         {
             BlockCopyOverlayButton.ResetFeedback();
@@ -139,14 +222,22 @@ public partial class AgentTimelineView
         BlockCopyLanguageLabel.Text = lang ?? "";
         BlockCopyLanguageLabel.IsVisible = !string.IsNullOrEmpty(lang);
 
-        var tip = extracted.Kind switch
+        var (accessibleName, tip) = extracted.Kind switch
         {
-            StandaloneBlockKind.Code => AppLangResources.Get(AppLangResourceKind.AgentGuiCopyCode),
-            StandaloneBlockKind.Quote => AppLangResources.Get(AppLangResourceKind.AgentGuiCopyQuote),
-            StandaloneBlockKind.Table => AppLangResources.Get(AppLangResourceKind.AgentGuiCopyTableTip),
-            _ => AppLangResources.Get(AppLangResourceKind.AgentGuiCopy),
+            StandaloneBlockKind.Code => (
+                AppLangResources.Get(AppLangResourceKind.AgentGuiCopyCode),
+                AppLangResources.Get(AppLangResourceKind.AgentGuiCopyCode)),
+            StandaloneBlockKind.Quote => (
+                AppLangResources.Get(AppLangResourceKind.AgentGuiCopyQuote),
+                AppLangResources.Get(AppLangResourceKind.AgentGuiCopyQuote)),
+            StandaloneBlockKind.Table => (
+                AppLangResources.Get(AppLangResourceKind.AgentGuiCopyTable),
+                AppLangResources.Get(AppLangResourceKind.AgentGuiCopyTableTip)),
+            _ => (
+                AppLangResources.Get(AppLangResourceKind.AgentGuiCopy),
+                AppLangResources.Get(AppLangResourceKind.AgentGuiCopy)),
         };
-        AutomationProperties.SetName(BlockCopyOverlayButton, tip);
+        AutomationProperties.SetName(BlockCopyOverlayButton, accessibleName);
         Tooltip.SetTip(BlockCopyOverlayButton, tip);
 
         var capturedView = blockView;
@@ -159,12 +250,7 @@ public partial class AgentTimelineView
         var rightAnchor = Math.Min(blockRect.Right, viewportRect.Right) - BlockCopyEdgePad;
         if (blockView is TableBlockView tableView)
         {
-            // Position neatly beside StreamMark's built-in table hover buttons without overlapping them.
-            var leftmostNativeButton = FindLeftmostNativeIconButtonX(tableView);
-            if (leftmostNativeButton.HasValue)
-            {
-                rightAnchor = Math.Min(rightAnchor, leftmostNativeButton.Value - 4.0);
-            }
+            rightAnchor = SuppressDuplicateTableCopyAndComputeRightAnchor(tableView, rightAnchor);
         }
 
         var minX = Math.Max(BlockCopyEdgePad, viewportRect.Left + BlockCopyEdgePad);
@@ -179,20 +265,55 @@ public partial class AgentTimelineView
         BlockCopyOverlay.Margin = new Thickness(x, y, 0, 0);
     }
 
-    private double? FindLeftmostNativeIconButtonX(Visual blockView)
+    private double SuppressDuplicateTableCopyAndComputeRightAnchor(TableBlockView tableView, double defaultRightAnchor)
     {
-        double? minX = null;
-        foreach (var child in blockView.GetVisualChildren())
+        var rightAnchor = defaultRightAnchor;
+        var hasUnarrangedExpandButton = false;
+
+        foreach (var child in tableView.GetVisualChildren())
         {
-            if (child is IconButton { IsVisible: true } btn && btn.Bounds.Width > 0)
+            if (child is not IconButton btn) continue;
+
+            // Suppress StreamMark's built-in Markdown-only copy icon on tables so the user sees one unified
+            // TSV + rich HTML copy button without duplicate icons or overlap.
+            if (ReferenceEquals(btn.Icon, MarkdownIcons.Copy) || ReferenceEquals(btn.Icon, MarkdownIcons.Check))
             {
-                if (TryGetTargetRect(btn, out var rect))
+                if (btn.Opacity != 0.0) btn.Opacity = 0.0;
+                if (btn.IsHitTestVisible) btn.IsHitTestVisible = false;
+                continue;
+            }
+
+            if (ReferenceEquals(btn.Icon, MarkdownIcons.Expand))
+            {
+                if (btn.IsVisible && btn.Bounds.Width > 0 && TryGetTargetRect(btn, out var expandRect))
                 {
-                    minX = minX.HasValue ? Math.Min(minX.Value, rect.Left) : rect.Left;
+                    rightAnchor = Math.Min(rightAnchor, expandRect.Left - 4.0);
+                }
+                else if (btn.IsVisible)
+                {
+                    hasUnarrangedExpandButton = true;
+                    rightAnchor = Math.Min(rightAnchor, defaultRightAnchor - TableFullscreenButtonReservePx);
                 }
             }
         }
-        return minX;
+
+        if (hasUnarrangedExpandButton
+            && !_tableOverlayRepositionQueued
+            && !ReferenceEquals(_tableOverlayRepositionedView, tableView))
+        {
+            _tableOverlayRepositionQueued = true;
+            _tableOverlayRepositionedView = tableView;
+            Dispatcher.UIThread.Post(() =>
+            {
+                _tableOverlayRepositionQueued = false;
+                if (_isAttached && ReferenceEquals(_hoveredBlockView, tableView))
+                {
+                    RefreshBlockCopyOverlayPosition();
+                }
+            }, DispatcherPriority.Render);
+        }
+
+        return rightAnchor;
     }
 
     private BlockView? FindOverlayEligibleBlockView(Visual? source)
@@ -236,37 +357,37 @@ public partial class AgentTimelineView
 
     private Visual? ResolveFocusedStandaloneBlock()
     {
-        var focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as Visual;
-        if (focused is not null)
+        if (TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is not Visual focused) return null;
+
+        if (FindStandaloneBlockVisual(focused) is { } directBox)
         {
-            if (FindStandaloneBlockVisual(focused) is { } directBox)
-            {
-                return directBox;
-            }
+            return directBox;
+        }
 
-            // StreamMark's CodeBlockView/QuoteBlockView/TableBlockView are not individually focusable;
-            // clicking inside them focuses the enclosing MarkdownView or AgentTimelineView.
-            if (focused is MarkdownView focusedMarkdown)
+        // StreamMark's CodeBlockView/QuoteBlockView/TableBlockView are not individually focusable;
+        // clicking inside them focuses the enclosing MarkdownView or AgentTimelineView/ScrollArea.
+        // Never return a stale tracked box when keyboard focus has moved to another control (e.g. a sibling
+        // SelectableTextBlock or Button).
+        if (focused is MarkdownView focusedMarkdown)
+        {
+            if (_focusedStandaloneBlock is not null
+                && _focusedStandaloneBlock.TryGetTarget(out var tracked)
+                && tracked.IsAttachedToVisualTree()
+                && (ReferenceEquals(tracked, focusedMarkdown) || focusedMarkdown.IsVisualAncestorOf(tracked)))
             {
-                if (_focusedStandaloneBlock is not null
-                    && _focusedStandaloneBlock.TryGetTarget(out var tracked)
-                    && tracked.IsAttachedToVisualTree()
-                    && (ReferenceEquals(tracked, focusedMarkdown) || focusedMarkdown.IsVisualAncestorOf(tracked)))
-                {
-                    return tracked;
-                }
-                return null;
+                return tracked;
             }
+            return null;
+        }
 
-            if (ReferenceEquals(focused, this) || this.IsVisualAncestorOf(focused))
+        if (ReferenceEquals(focused, this) || ReferenceEquals(focused, _timelineScroller))
+        {
+            if (_focusedStandaloneBlock is not null
+                && _focusedStandaloneBlock.TryGetTarget(out var tracked)
+                && tracked.IsAttachedToVisualTree()
+                && this.IsVisualAncestorOf(tracked))
             {
-                if (_focusedStandaloneBlock is not null
-                    && _focusedStandaloneBlock.TryGetTarget(out var tracked)
-                    && tracked.IsAttachedToVisualTree()
-                    && this.IsVisualAncestorOf(tracked))
-                {
-                    return tracked;
-                }
+                return tracked;
             }
         }
 
@@ -282,6 +403,17 @@ public partial class AgentTimelineView
         var box = ResolveFocusedStandaloneBlock();
         if (box is null) return null;
         return await CopyStandaloneBlockVisualAsync(box);
+    }
+
+    private async Task CopyStandaloneBlockVisualSafeAsync(Visual box)
+    {
+        try
+        {
+            await CopyStandaloneBlockVisualAsync(box);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+        }
     }
 
     private async Task<StandaloneBlockCopyResult?> CopyStandaloneBlockVisualAsync(Visual box)
@@ -301,6 +433,8 @@ public partial class AgentTimelineView
             {
                 await RichClipboardWriter.WritePlainTextAsync(clipboard, result.PlainText);
             }
+
+            if (!this.IsAttachedToVisualTree() || !blockView.IsAttachedToVisualTree()) return result;
 
             ShowBlockCopyOverlayFor(blockView, forceForCodeBlock: true);
             BlockCopyOverlayButton.ShowCopiedFeedback(result.IsPartial);
@@ -331,5 +465,35 @@ public partial class AgentTimelineView
             return rect;
         }
         return new Rect(Bounds.Size);
+    }
+
+    /// <summary>
+    /// Computes the visible viewport rectangle for <paramref name="target"/> in timeline coordinates:
+    /// reserves space for the right overlay scrollbar when scrolling is active and intersects with any
+    /// nested <see cref="ScrollViewer"/> / <see cref="ScrollArea"/> enclosing <paramref name="target"/> (#218).
+    /// </summary>
+    private Rect GetEffectiveViewportRect(Visual target)
+    {
+        var rect = GetViewportRectInTimeline();
+        if (_timelineScroller is not null && _timelineScroller.Extent.Height > _timelineScroller.Viewport.Height + 0.5)
+        {
+            var shrunkWidth = Math.Max(0.0, rect.Width - ScrollbarReserveRightPx);
+            rect = new Rect(rect.X, rect.Y, shrunkWidth, rect.Height);
+        }
+
+        for (var visual = target.GetVisualParent(); visual is not null && !ReferenceEquals(visual, this); visual = visual.GetVisualParent())
+        {
+            if (ReferenceEquals(visual, _timelineScroller)) continue;
+            if (visual is ScrollViewer innerScroller && TryGetTargetRect(innerScroller, out var innerRect))
+            {
+                if (innerScroller.Extent.Height > innerScroller.Viewport.Height + 0.5)
+                {
+                    innerRect = new Rect(innerRect.X, innerRect.Y, Math.Max(0.0, innerRect.Width - ScrollbarReserveRightPx), innerRect.Height);
+                }
+                rect = rect.Intersect(innerRect);
+            }
+        }
+
+        return rect;
     }
 }
