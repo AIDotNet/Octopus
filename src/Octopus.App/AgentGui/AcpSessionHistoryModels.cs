@@ -639,8 +639,7 @@ public sealed partial class AcpSessionListEntryViewModel : ObservableObject
             }
         }
 
-        var canUpdateMutable = allowOverwriteMutable
-            || (updatedAt is { } incomingTime && (_updatedAt is null || incomingTime >= _updatedAt.Value));
+        var canUpdateMutable = allowOverwriteMutable;
 
         if (!string.IsNullOrWhiteSpace(summary))
         {

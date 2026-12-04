@@ -47,6 +47,7 @@ public sealed class BlockCopyButton : TKCode.Arc.Button
         IconKindProperty.Changed.AddClassHandler<BlockCopyButton>((b, _) => b.RefreshVisualState());
         IconSizeProperty.Changed.AddClassHandler<BlockCopyButton>((b, e) => b._icon.Size = e.GetNewValue<double>());
         IdleLabelProperty.Changed.AddClassHandler<BlockCopyButton>((b, _) => b.RefreshVisualState());
+        ToolCallProperty.Changed.AddClassHandler<BlockCopyButton>((b, _) => b.ResetFeedback());
     }
 
     public BlockCopyButton()

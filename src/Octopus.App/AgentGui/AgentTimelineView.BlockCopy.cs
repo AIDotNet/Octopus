@@ -280,6 +280,7 @@ public partial class AgentTimelineView
             {
                 if (btn.Opacity != 0.0) btn.Opacity = 0.0;
                 if (btn.IsHitTestVisible) btn.IsHitTestVisible = false;
+                if (btn.Focusable) btn.Focusable = false;
                 continue;
             }
 

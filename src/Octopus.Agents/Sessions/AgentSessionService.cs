@@ -355,7 +355,17 @@ internal static class PathKey
     {
         private static readonly StringComparison Mode = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
 
-        private static string Trim(string path) => path.Length > 1 ? path.TrimEnd('/', '\\') : path;
+        private static string Trim(string path)
+        {
+            var normalized = OperatingSystem.IsWindows() ? path.Replace('/', '\\') : path;
+            var trimmed = normalized.Length > 1 ? normalized.TrimEnd('/', '\\') : normalized;
+            if (OperatingSystem.IsWindows() && trimmed.Length == 2 && trimmed[1] == ':')
+            {
+                return trimmed + "\\";
+            }
+
+            return trimmed;
+        }
 
         public bool Equals(string? x, string? y) => x is null || y is null ? x == y : string.Equals(Trim(x), Trim(y), Mode);
 
