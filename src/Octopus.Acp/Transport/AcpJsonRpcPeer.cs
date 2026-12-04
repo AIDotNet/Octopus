@@ -31,9 +31,11 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
     private const int DefaultMaxPendingRequests = 128;
     private const int DefaultMaxIncomingRequests = 64;
 
+    private readonly record struct WriteEntry(string Line, Action? OnWritten);
+
     private readonly IAcpTransport _transport;
     private readonly AcpPeerHandlers _handlers;
-    private readonly Channel<string> _writeQueue = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+    private readonly Channel<WriteEntry> _writeQueue = Channel.CreateUnbounded<WriteEntry>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
     private readonly ConcurrentDictionary<string, PendingCall> _pending = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _incoming = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _lifecycle = new();
@@ -64,7 +66,8 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
         string method,
         JsonNode? parameters = null,
         TimeSpan? timeout = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action? onWritten = null)
     {
         if (_closedError is { } closed)
         {
@@ -123,7 +126,7 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
 
         try
         {
-            EnqueueLine(envelope.ToJsonString());
+            EnqueueLine(envelope.ToJsonString(), onWritten);
         }
         catch (Exception ex)
         {
@@ -197,14 +200,14 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
         _lifecycle.Dispose();
     }
 
-    private void EnqueueLine(string json)
+    private void EnqueueLine(string json, Action? onWritten = null)
     {
         var byteCount = Encoding.UTF8.GetByteCount(json) + 1;
         if (byteCount > _transport.MaxLineBytes)
         {
             throw new AcpException($"Outgoing ACP line exceeds max size ({byteCount} bytes).");
         }
-        if (!_writeQueue.Writer.TryWrite(json))
+        if (!_writeQueue.Writer.TryWrite(new WriteEntry(json, onWritten)))
         {
             throw _closedError ?? new AcpConnectionClosedException();
         }
@@ -226,9 +229,14 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
     {
         try
         {
-            await foreach (var line in _writeQueue.Reader.ReadAllAsync(_lifecycle.Token).ConfigureAwait(false))
+            await foreach (var entry in _writeQueue.Reader.ReadAllAsync(_lifecycle.Token).ConfigureAwait(false))
             {
-                await _transport.SendAsync(line, _lifecycle.Token).ConfigureAwait(false);
+                await _transport.SendAsync(entry.Line, _lifecycle.Token).ConfigureAwait(false);
+                if (entry.OnWritten is { } written)
+                {
+                    try { written(); }
+                    catch (Exception ex) { Diagnose($"ACP on-written listener failed: {ex.Message}"); }
+                }
             }
         }
         catch (OperationCanceledException) { }

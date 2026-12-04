@@ -446,6 +446,7 @@ public sealed class ModelProviderService : IModelProviderService
     {
         Id = p.Id,
         Name = p.Name,
+        ModelVendor = string.IsNullOrWhiteSpace(p.ModelVendor) ? null : p.ModelVendor.Trim().ToLowerInvariant(),
         Protocol = p.Protocol,
         BaseUrl = p.BaseUrl,
         AuthEnvPreference = p.AuthEnvPreference,

@@ -467,7 +467,8 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     public async Task<AcpPromptResult> PromptAsync(
         string text,
         IReadOnlyList<AcpPromptAttachment>? attachments = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action? onPromptWritten = null)
     {
         var sessionId = RequireSessionId();
         var effectiveText = RewritePromptCommand(text);
@@ -492,7 +493,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         var turnEpoch = BeginTurnTracking();
         try
         {
-            var raw = await _peer.RequestAsync("session/prompt", req, timeout: null, cancellationToken).ConfigureAwait(false);
+            var raw = await _peer.RequestAsync("session/prompt", req, timeout: null, cancellationToken, onPromptWritten).ConfigureAwait(false);
             return AcpProtocolParser.ParsePromptResult(raw);
         }
         catch (AcpAuthRequiredException)

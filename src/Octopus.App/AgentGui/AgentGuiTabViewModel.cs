@@ -75,8 +75,10 @@ public sealed partial class QueuedPrompt : ObservableObject
         string? collabCallerDevice = null,
         string? contextPreamble = null,
         string? permissionOverride = null,
-        string? operationId = null)
+        string? operationId = null,
+        IndependentJudgeWriteAuthority? independentJudgeWriteAuthority = null)
     {
+        IndependentJudgeWriteAuthority = independentJudgeWriteAuthority;
         Text = text;
         Attachments = attachments;
         CollabThreadId = collabThreadId;
@@ -113,6 +115,11 @@ public sealed partial class QueuedPrompt : ObservableObject
     public string? PermissionOverride { get; }
     /// <summary>Independent non-collab operation id (e.g. channel turn opId) so channel turns never pollute Collab state.</summary>
     public string? OperationId { get; }
+    /// <summary>
+    /// The immutable launch generation captured when this exact prompt object was validated as an expected
+    /// independent judge's initial delivery. Only the initial launch prompt carries it; manual steering never does.
+    /// </summary>
+    public IndependentJudgeWriteAuthority? IndependentJudgeWriteAuthority { get; }
     public bool HasCollabIdentity =>
         !string.IsNullOrWhiteSpace(CollabThreadId)
         || !string.IsNullOrWhiteSpace(CollabTaskId)
@@ -653,10 +660,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             : (compiler.ResolvePermission(definition, profile, settings.Current.Agents.DefaultPermission) ?? PermissionModes.Default);
         var dialect = dialects.Resolve(definition.Acp?.Dialect);
 
-        _desiredModelId = item.Launch?.Model is not null
+        _desiredModelId = item.Launch?.ModelPinned == true
             ? NormalizeLaunchOption(item.Launch.Model)
-            : NormalizeLaunchOption(profile.Model) ?? NormalizeLaunchOption(settings.Current.Agents.DefaultModel);
-        _desiredEffortId = NormalizeLaunchOption(item.Launch?.Effort is not null ? item.Launch.Effort : profile.Effort);
+            : item.Launch?.Model is not null
+                ? NormalizeLaunchOption(item.Launch.Model)
+                : NormalizeLaunchOption(profile.Model) ?? NormalizeLaunchOption(settings.Current.Agents.DefaultModel);
+        _desiredEffortId = NormalizeLaunchOption(item.Launch?.EffortPinned == true
+            ? item.Launch.Effort
+            : item.Launch?.Effort is not null ? item.Launch.Effort : profile.Effort);
         _desiredFast = item.Launch?.Fast ?? profile.Fast;
 
         Composer = new AgentComposerCapabilities(
@@ -971,6 +982,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     string? ICollabSessionBridge.LaunchedAccountId => ReadLaunchedEvidence()?.AccountId;
     string? ICollabSessionBridge.LaunchedBackendRef => ReadLaunchedEvidence()?.BackendRef;
     CollabLaunchEvidence? ICollabSessionBridge.LaunchedEvidence => ReadLaunchedEvidence();
+    long? ICollabSessionBridge.CurrentSessionGeneration => Volatile.Read(ref _credentialSessionGeneration);
     bool ICollabSessionBridge.TracksActiveTurn => true;
     bool ICollabSessionBridge.HasActiveTurn => Volatile.Read(ref _isTurnActive);
     CollabTurnRef? ICollabSessionBridge.ActiveCollabTurn => Volatile.Read(ref _isTurnActive) ? Volatile.Read(ref _activeCollabTurn) : null;
@@ -2362,6 +2374,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             // Evidence is per connection generation: the plan is known before the session is published, so a retry
             // concurrent with startup reads a coherent account identity instead of a connected session with null
             // evidence. It is republished only by this successful connect, never by a stale one.
+            var launchedVendor = resolvedProvider is not null
+                ? NormalizeLaunchedModelVendor(resolvedProvider.ModelVendor)
+                : NormalizeLaunchedModelVendor(_definition.ModelVendor);
+            var launchedVendorSource = launchedVendor is null
+                ? "unknown"
+                : resolvedProvider is not null ? "managed_provider_metadata" : "agent_catalog";
             var launchedEvidence = new LaunchedSessionEvidence(
                 generation,
                 CaptureLaunchedAccountDirectory(plan.Environment, resolvedAccountRecord),
@@ -2369,7 +2387,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 resolvedAccountId,
                 resolvedBackendRef,
                 AgentLaunchEnvironment.EffectiveHome(plan.Environment),
-                defaultAccountEnv is not null && plan.Environment.ContainsKey(defaultAccountEnv));
+                defaultAccountEnv is not null && plan.Environment.ContainsKey(defaultAccountEnv),
+                launchedVendor,
+                launchedVendorSource);
 
             var additionalDirectories = ResolveAdditionalDirectories();
             var userMcpServers = new Octopus.Agents.Mcp.McpConfigInjector().ResolveForAgent(agentSettings.McpServers, AgentId, WorkingDirectory);
@@ -2642,22 +2662,34 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                             }
                             return;
                         }
+                        var initialLaunchEvidence = isInitialCollab ? ReadLaunchedEvidence() : null;
+                        if (isInitialCollab
+                            && _collab?.ValidateIndependentJudgeLaunch(_item.Id, initialLaunchEvidence, this) is { } judgeViolation)
+                        {
+                            launch.Prompt = null;
+                            ErrorBanner = judgeViolation;
+                            OnPropertyChanged(nameof(HasErrorBanner));
+                            return;
+                        }
                         if (isInitialCollab)
                         {
                             TrackOwnedCollabDelivery(initialDeliveryId);
                         }
+                        var judgeWriteAuthority = initialLaunchEvidence is null ? null : _collab?.CaptureIndependentJudgeWriteAuthority(_item.Id, this);
                         if (_isTurnActive || IsTurnActive)
                         {
                             EnqueuePrompt(firstPrompt, [], initialThreadId, initialTaskId, initialDeliveryId,
                                 collabExpectReply: initialExpectReply,
                                 collabCallerLabel: initialCallerLabel,
-                                collabCallerDevice: initialCallerDevice);
+                                collabCallerDevice: initialCallerDevice,
+                                independentJudgeWriteAuthority: judgeWriteAuthority);
                             return;
                         }
                         pump = StartPumpAsync(CreateQueuedPrompt(firstPrompt, [], initialThreadId, initialTaskId, initialDeliveryId,
                             collabExpectReply: initialExpectReply,
                             collabCallerLabel: initialCallerLabel,
-                            collabCallerDevice: initialCallerDevice));
+                            collabCallerDevice: initialCallerDevice,
+                            independentJudgeWriteAuthority: judgeWriteAuthority));
                     }
                     else if (HasAnyPendingPrompts && !_isTurnActive && !IsTurnActive)
                     {
@@ -2799,7 +2831,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         string? collabCallerDevice = null,
         string? contextPreamble = null,
         string? permissionOverride = null,
-        string? operationId = null) =>
+        string? operationId = null,
+        IndependentJudgeWriteAuthority? independentJudgeWriteAuthority = null) =>
         new(
             text,
             attachments,
@@ -2817,7 +2850,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             collabCallerDevice: collabCallerDevice,
             contextPreamble: contextPreamble,
             permissionOverride: permissionOverride,
-            operationId: operationId);
+            operationId: operationId,
+            independentJudgeWriteAuthority: independentJudgeWriteAuthority);
 
     private void EnqueuePrompt(
         string text,
@@ -2829,11 +2863,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         string? collabCallerLabel = null,
         string? collabCallerDevice = null,
         string? permissionOverride = null,
-        string? operationId = null)
+        string? operationId = null,
+        IndependentJudgeWriteAuthority? independentJudgeWriteAuthority = null)
     {
         QueuedPrompts.Add(CreateQueuedPrompt(text, attachments, collabThreadId, collabTaskId, collabDeliveryId,
             collabExpectReply, collabCallerLabel: collabCallerLabel, collabCallerDevice: collabCallerDevice,
-            permissionOverride: permissionOverride, operationId: operationId));
+            permissionOverride: permissionOverride, operationId: operationId, independentJudgeWriteAuthority: independentJudgeWriteAuthority));
         RefreshQueueState();
     }
 
@@ -3281,7 +3316,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
 
             _manualStopRequested = false;
-            await ExecutePromptAsync(activeSession, next.Text, next.Attachments, effectiveTurn, effectiveExpectReply, next.ContextPreamble, next.PermissionOverride, next.OperationId);
+            await ExecutePromptAsync(activeSession, next.Text, next.Attachments, effectiveTurn, effectiveExpectReply, next.ContextPreamble, next.PermissionOverride, next.OperationId, next.IndependentJudgeWriteAuthority);
             next = null;
 
             // 1. An urgent "Send Now" prompt always dispatches immediately after the cancelled turn settles.
@@ -3402,7 +3437,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         bool collabExpectReply = false,
         string? contextPreamble = null,
         string? permissionOverride = null,
-        string? operationIdOverride = null)
+        string? operationIdOverride = null,
+        IndependentJudgeWriteAuthority? independentJudgeWriteAuthority = null)
     {
         string? previousPermissionId = null;
         var hasPermissionOverride = !string.IsNullOrWhiteSpace(permissionOverride);
@@ -3527,7 +3563,19 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 promptToSend += "\n\n" + string.Join("\n\n", _pluginPromptSuffixes);
             }
 
-            var promptResult = await session.PromptAsync(promptToSend, acpAttachments, _turnCts.Token);
+            Action? promptWritten = null;
+            if (_collab is not null
+                && independentJudgeWriteAuthority is { } writeAuthority
+                && collabTurn is { HasIdentity: true } submissionTurn)
+            {
+                // Only the exact initial prompt object carries the immutable originating generation captured at
+                // validation; manual steering inheriting collab ids never does. The callback runs synchronously in
+                // the transport write loop: eligibility capture there is bounded lock work, while the durable
+                // transaction it schedules never blocks shared transport progress.
+                promptWritten = () =>
+                    _collab.ConfirmIndependentJudgePromptWritten(_item.Id, submissionTurn.TaskId, submissionTurn.ThreadId, submissionTurn.DeliveryId, writeAuthority);
+            }
+            var promptResult = await session.PromptWithSubmissionCallbackAsync(promptToSend, acpAttachments, promptWritten, _turnCts.Token);
             var turnElapsedSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(telemetryStartTs).TotalSeconds;
             var stopNotice = FormatStopReasonNotice(promptResult.StopReason);
             var stopKind = ClassifyStopKind(promptResult.StopReason, _manualStopRequested);
@@ -8794,7 +8842,15 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         string? AccountId,
         string? BackendRef,
         string? Home,
-        bool AccountEnvironmentPresent);
+        bool AccountEnvironmentPresent,
+        string? ModelVendor,
+        string? ModelVendorSource);
+
+    private static string? NormalizeLaunchedModelVendor(string? raw)
+    {
+        var vendor = raw?.Trim().ToLowerInvariant();
+        return string.IsNullOrWhiteSpace(vendor) ? null : vendor;
+    }
 
     /// <summary>
     /// One coherent snapshot of the live connection's launch facts. A reconnect publishes a new generation, so a
@@ -8816,7 +8872,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 evidence.AccountId,
                 evidence.BackendRef,
                 evidence.Home,
-                evidence.AccountEnvironmentPresent);
+                evidence.AccountEnvironmentPresent,
+                evidence.ModelVendor,
+                evidence.ModelVendorSource,
+                evidence.Generation,
+                _session?.SessionId);
         }
     }
 

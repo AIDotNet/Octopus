@@ -98,6 +98,7 @@ public sealed class JsonProviderStore(IAppPaths paths) : IProviderStore
         {
             provider.Id = provider.Id.Trim();
             provider.Name = string.IsNullOrWhiteSpace(provider.Name) ? provider.Id : provider.Name.Trim();
+            provider.ModelVendor = string.IsNullOrWhiteSpace(provider.ModelVendor) ? null : provider.ModelVendor.Trim().ToLowerInvariant();
             provider.BaseUrl = (provider.BaseUrl ?? "").Trim().TrimEnd('/');
             if (string.IsNullOrWhiteSpace(provider.AuthEnvPreference)) provider.AuthEnvPreference = null;
             else provider.AuthEnvPreference = provider.AuthEnvPreference.Trim();

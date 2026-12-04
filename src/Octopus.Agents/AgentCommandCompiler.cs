@@ -64,8 +64,8 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
             args.AddRange(signals.Arguments);
         }
 
-        var model = Normalize(launch?.Model ?? profile.Model ?? request.DefaultModel);
-        var effort = Normalize(launch?.Effort ?? profile.Effort);
+        var model = Normalize(launch?.ModelPinned == true ? launch.Model : launch?.Model ?? profile.Model ?? request.DefaultModel);
+        var effort = Normalize(launch?.EffortPinned == true ? launch.Effort : launch?.Effort ?? profile.Effort);
         var fast = launch?.Fast ?? profile.Fast;
 
         // Effort only counts when the (possibly model-narrowed) options contain it.

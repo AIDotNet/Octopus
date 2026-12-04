@@ -865,7 +865,7 @@ public class RemoteAgentGuiTests
         public void ClearChildApproval(string childItemId, string? approvalId = null) { }
         public IReadOnlyList<CollabBubbledApproval> GetBubbledApprovalsForParent(string parentItemId) => [];
         public IReadOnlyList<CollabPeerInfo> ListPeers(string callerItemId, string scope = "group") => [];
-        public IReadOnlyList<CollabAvailableAgentInfo> ListAvailableAgents() => [];
+        public IReadOnlyList<CollabAvailableAgentInfo> ListAvailableAgents(string? callerItemId = null) => [];
         public IReadOnlyList<ProjectItem> GetSpawnedChildren(string parentItemId) => [];
         public string? HostNameOf(string itemId) => null;
         public IReadOnlyList<CollabThreadRecord> GetThreadsForItem(string itemId) => [];

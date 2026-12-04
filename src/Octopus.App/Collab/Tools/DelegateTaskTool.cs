@@ -62,6 +62,21 @@ public sealed class DelegateTaskTool : ICollabTool
                 ["items"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("reply_correlation", "stop_reasons") },
                 ["description"] = "Optional guarantees a delegate on another computer must have. Checked against that host before any work starts; omitted means best effort, which older hosts still serve. 'reply_correlation': the mirror follows this delivery through the host's structured turn attribution instead of the prompt text. 'stop_reasons': the host sends a typed stop kind so a manual stop, an ordinary end and a lost agent stay distinct.",
             },
+            ["source_snapshot_id"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["description"] = "Optional in-run opaque id returned by prepare_source_snapshot. Only valid for a newly spawned local agent with isolation 'worktree' or 'read_only'; the host materializes and verifies the pinned HEAD, tracked working state, and untracked payload in that independent worktree before any prompt. Preparation, non-git state, mismatch, or drift refuses the delegation instead of falling back.",
+            },
+            ["expect_independent_judge"] = new JsonObject
+            {
+                ["type"] = "boolean",
+                ["description"] = "Optional vendor-independence assertion for Arena judging. Only valid for a newly spawned local GUI read_only delegate with source_snapshot_id. The host resolves the caller and judge backends at dispatch, refuses a known same-vendor or unverifiable judge, labels an unknown-parent fallback as unchecked in the receipt, and rechecks the launched backend before the first prompt.",
+            },
+            ["dedup_key"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["description"] = "Optional caller-controlled retry correlation key. Exact pinned retries with the same request and key may reuse their in-flight receipt; omitting it intentionally creates a fresh parallel seat.",
+            },
             ["batch_id"] = new JsonObject
             {
                 ["type"] = "string",
@@ -116,6 +131,25 @@ public sealed class DelegateTaskTool : ICollabTool
         {
             return Task.FromResult(CollabToolResult.Error("'auto_fetch' must be a boolean (true or false)."));
         }
+        var sourceSnapshotId = args.PresentString("source_snapshot_id", out var sourceSnapshotPresent, out var sourceSnapshotMalformed);
+        if (sourceSnapshotMalformed)
+        {
+            return Task.FromResult(CollabToolResult.Error("'source_snapshot_id' must be a non-empty string when present; omit the property to use ordinary shared state."));
+        }
+        if (sourceSnapshotPresent && string.IsNullOrWhiteSpace(sourceSnapshotId))
+        {
+            return Task.FromResult(CollabToolResult.Error("'source_snapshot_id' must be a non-empty string when present; omit the property to use ordinary shared state."));
+        }
+        var expectIndependentJudge = args.Bool("expect_independent_judge");
+        if (args.Has("expect_independent_judge") && expectIndependentJudge is null)
+        {
+            return Task.FromResult(CollabToolResult.Error("'expect_independent_judge' must be a boolean (true or false)."));
+        }
+        var dedupKey = args.PresentString("dedup_key", out _, out var dedupMalformed);
+        if (dedupMalformed || (args.HasKey("dedup_key") && string.IsNullOrWhiteSpace(dedupKey)))
+        {
+            return Task.FromResult(CollabToolResult.Error("'dedup_key' must be a non-empty string when present."));
+        }
         return ops.DelegateTaskAsync(callerItemId, new CollabDelegateRequest(args.Str("target") ?? "", args.Str("goal") ?? "")
         {
             Title = args.Str("title"),
@@ -133,6 +167,10 @@ public sealed class DelegateTaskTool : ICollabTool
             Stage = stage,
             Permission = args.Str("permission"),
             AutoFetch = autoFetch,
+            SourceSnapshotId = sourceSnapshotId?.Trim(),
+            SourceSnapshotSpecified = sourceSnapshotPresent,
+            DedupKey = dedupKey?.Trim(),
+            ExpectIndependentJudge = expectIndependentJudge ?? false,
         }, ct);
     }
 }

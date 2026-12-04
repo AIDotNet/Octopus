@@ -186,6 +186,9 @@ public sealed class AgentBackendResolver(
             {
                 Model = launch?.Model,
                 Effort = launch?.Effort,
+                ModelPinned = launch?.ModelPinned == true,
+                EffortPinned = launch?.EffortPinned == true,
+                BackendPinned = launch?.BackendPinned == true,
                 Fast = launch?.Fast,
                 Permission = launch?.Permission,
                 AccountId = chosenAccId,
@@ -228,6 +231,12 @@ public sealed class AgentBackendResolver(
         Project? project,
         AgentLaunchOptions? launch)
     {
+        if (launch?.BackendPinned == true)
+        {
+            return !string.IsNullOrWhiteSpace(launch.BackendRef) && IsUsableBackend(definition, launch.BackendRef)
+                ? launch.BackendRef
+                : null;
+        }
         if (!string.IsNullOrWhiteSpace(launch?.BackendRef) && IsUsableBackend(definition, launch.BackendRef))
         {
             return launch.BackendRef;
@@ -242,7 +251,8 @@ public sealed class AgentBackendResolver(
 
     /// <summary>The model a launch really uses: the launch's, else the profile's, else the global default.</summary>
     public static string? ChosenModel(AgentLaunchOptions? launch, AgentProfile profile, string? defaultModel) =>
-        !string.IsNullOrWhiteSpace(launch?.Model) ? launch!.Model!
+        launch?.ModelPinned == true ? (string.IsNullOrWhiteSpace(launch.Model) ? null : launch.Model!)
+        : !string.IsNullOrWhiteSpace(launch?.Model) ? launch!.Model!
         : !string.IsNullOrWhiteSpace(profile.Model) ? profile.Model!
         : !string.IsNullOrWhiteSpace(defaultModel) ? defaultModel!
         : null;

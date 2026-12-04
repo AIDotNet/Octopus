@@ -2374,6 +2374,8 @@ public sealed class CollabTests
         Assert.Contains("workspace_status", names);
         Assert.Contains("fetch_workspace", names);
         Assert.Contains("remove_workspace", names);
+        Assert.Contains("prepare_source_snapshot", names);
+        Assert.Contains("read_delegated_artifact", names);
         Assert.Contains("echo", names);
         Assert.Single(names, n => n == "read_session");
 

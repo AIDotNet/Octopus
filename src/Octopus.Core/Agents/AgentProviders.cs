@@ -136,6 +136,8 @@ public sealed class ModelProviderRecord
 {
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
+    /// <summary>Explicit upstream model vendor when the provider record itself declares one; a wire protocol alone is not vendor evidence.</summary>
+    public string? ModelVendor { get; set; }
     public ProviderProtocol Protocol { get; set; } = ProviderProtocol.Anthropic;
     public string BaseUrl { get; set; } = "";
     /// <summary>Optional override of which API key env var to inject for <c>env</c> agents (e.g. <c>ANTHROPIC_API_KEY</c> vs <c>ANTHROPIC_AUTH_TOKEN</c>).</summary>

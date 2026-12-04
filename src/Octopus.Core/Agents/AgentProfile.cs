@@ -30,6 +30,12 @@ public sealed class AgentLaunchOptions
 {
     public string? Model { get; set; }
     public string? Effort { get; set; }
+    /// <summary>When true, <see cref="Model"/> is the complete admission-time selector even when null; no profile/default may be injected.</summary>
+    public bool ModelPinned { get; set; }
+    /// <summary>When true, <see cref="Effort"/> is the complete admission-time selector even when null; no profile value may be injected.</summary>
+    public bool EffortPinned { get; set; }
+    /// <summary>When true, <see cref="BackendRef"/> is the complete admission-time route even when null; no project/profile/default route may be injected.</summary>
+    public bool BackendPinned { get; set; }
     public bool? Fast { get; set; }
     /// <summary>Optional per-launch permission mode override (e.g. <c>plan</c> for read-only delegated agents).</summary>
     public string? Permission { get; set; }

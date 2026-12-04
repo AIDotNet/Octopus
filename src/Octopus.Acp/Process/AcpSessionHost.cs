@@ -39,6 +39,17 @@ public interface IAcpSession : IAsyncDisposable
         string text,
         IReadOnlyList<AcpPromptAttachment>? attachments = null,
         CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Prompt variant whose <paramref name="onPromptWritten"/> fires after the session/prompt request line has been
+    /// written to the agent transport. The default falls back to a plain prompt and never invokes the callback;
+    /// callers must treat a missing callback as an unsupported submission signal rather than assuming acceptance.
+    /// </summary>
+    Task<AcpPromptResult> PromptWithSubmissionCallbackAsync(
+        string text,
+        IReadOnlyList<AcpPromptAttachment>? attachments,
+        Action? onPromptWritten,
+        CancellationToken cancellationToken = default) =>
+        PromptAsync(text, attachments, cancellationToken);
     Task CancelAsync();
     Task SetModeAsync(string modeId, CancellationToken cancellationToken = default);
     Task SetModelAsync(string modelId, CancellationToken cancellationToken = default);
@@ -318,6 +329,13 @@ public sealed class AcpProcessSession : IAcpSession
         IReadOnlyList<AcpPromptAttachment>? attachments = null,
         CancellationToken cancellationToken = default) =>
         RequireRuntime().PromptAsync(text, attachments, cancellationToken);
+
+    public Task<AcpPromptResult> PromptWithSubmissionCallbackAsync(
+        string text,
+        IReadOnlyList<AcpPromptAttachment>? attachments,
+        Action? onPromptWritten,
+        CancellationToken cancellationToken = default) =>
+        RequireRuntime().PromptAsync(text, attachments, cancellationToken, onPromptWritten);
 
     public Task CancelAsync() => _runtime?.CancelAsync() ?? Task.CompletedTask;
 
@@ -626,6 +644,13 @@ public sealed class AcpRemoteSession : IAcpSession
         IReadOnlyList<AcpPromptAttachment>? attachments = null,
         CancellationToken cancellationToken = default) =>
         RequireRuntime().PromptAsync(text, attachments, cancellationToken);
+
+    public Task<AcpPromptResult> PromptWithSubmissionCallbackAsync(
+        string text,
+        IReadOnlyList<AcpPromptAttachment>? attachments,
+        Action? onPromptWritten,
+        CancellationToken cancellationToken = default) =>
+        RequireRuntime().PromptAsync(text, attachments, cancellationToken, onPromptWritten);
 
     public Task CancelAsync() => _runtime?.CancelAsync() ?? Task.CompletedTask;
 

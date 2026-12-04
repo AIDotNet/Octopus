@@ -152,6 +152,28 @@ public sealed class FakeAcpSession : IAcpSession
         return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
     }
 
+    /// <summary>When true, the submission callback is captured into <see cref="StoredSubmissionCallback"/> instead of firing inline.</summary>
+    public bool DeferSubmissionCallback { get; set; }
+    public Action? StoredSubmissionCallback { get; private set; }
+
+    public Task<AcpPromptResult> PromptWithSubmissionCallbackAsync(
+        string text,
+        IReadOnlyList<AcpPromptAttachment>? attachments,
+        Action? onPromptWritten,
+        CancellationToken cancellationToken = default)
+    {
+        // The fake has no transport; entering the prompt path is its simulated write completion.
+        if (DeferSubmissionCallback && onPromptWritten is not null)
+        {
+            StoredSubmissionCallback = onPromptWritten;
+        }
+        else
+        {
+            onPromptWritten?.Invoke();
+        }
+        return PromptAsync(text, attachments, cancellationToken);
+    }
+
     public Task CancelAsync()
     {
         CancelCount++;
