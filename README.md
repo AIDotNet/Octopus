@@ -263,3 +263,9 @@ Scan the QR code below to join the Octopus WeChat group:
     <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=AIDotNet/Octopus&type=Date" />
   </picture>
 </a>
+
+---
+
+## Optional Rust headless host
+
+An experimental, **optional** headless controlled-endpoint implemented in Rust lives at [`src/Octopus.Host.Rs/`](src/Octopus.Host.Rs/README.md). It targets protocol-v1 subsets and produces a ~1.7 MiB static Windows binary; it is **not** a replacement for the official C# `Octopus.Host`, and is not wired into `Octopus.slnx`. See the component README for build, run and Windows-service instructions, and known limitations.

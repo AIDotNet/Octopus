@@ -1,0 +1,10 @@
+/target/
+*.exe
+*.log
+/data/
+/evidence/
+*.key
+*.pem
+# Root .gitignore ignores [Bb]in/ for .NET; re-include this component's Rust binaries
+!/src/bin/
+!/src/bin/**
