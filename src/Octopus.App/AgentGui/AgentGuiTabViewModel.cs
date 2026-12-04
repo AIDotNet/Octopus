@@ -679,6 +679,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         WorkingDirectory = AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
         WorkingDirectoryName = Path.GetFileName(WorkingDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         if (string.IsNullOrEmpty(WorkingDirectoryName)) WorkingDirectoryName = WorkingDirectory;
+        _titledFromPrompt = !SessionName.IsDefaultTitle(_item.Title, AgentName, AgentId);
 
         QuickPrompts =
         [
@@ -3456,9 +3457,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
         if (!_titledFromPrompt && text.Length > 0 && !userTurn.IsCollabMessage)
         {
-            _titledFromPrompt = true;
-            var shortTitle = text.Length > 48 ? text[..48] + "…" : text;
-            _projects.SetItemTitle(_item.Id, shortTitle);
+            var shortTitle = SessionName.FromPrompt(text, maxLength: 60);
+            if (shortTitle.Length > 0)
+            {
+                _titledFromPrompt = true;
+                SetAutoTitle(shortTitle);
+            }
         }
 
         State = AgentGuiState.Working;
@@ -4131,6 +4135,20 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             OnPropertyChanged(nameof(ShowJumpToBottom));
             ScrollToBottomRequested?.Invoke(this, true);
         });
+    }
+
+    /// <summary>Updates the auto-generated title in the owning store. Bot backing items live outside <see cref="IProjectService"/>.</summary>
+    private void SetAutoTitle(string title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return;
+        }
+        if (_bots?.SetChatTitle(_item.Id, title) == true)
+        {
+            return;
+        }
+        _projects.SetItemTitle(_item.Id, title);
     }
 
     /// <summary>Persists an ACP session id in the owning store. Bot backing items live outside <see cref="IProjectService"/>.</summary>
@@ -5941,7 +5959,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             case AcpTitleUpdatedEvent title:
                 if (!string.IsNullOrWhiteSpace(title.Title))
                 {
-                    _projects.SetItemTitle(_item.Id, title.Title);
+                    if (!SessionName.IsDefaultTitle(title.Title, AgentName, AgentId))
+                    {
+                        _titledFromPrompt = true;
+                    }
+                    SetAutoTitle(title.Title);
                 }
                 return false;
 

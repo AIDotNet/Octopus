@@ -77,6 +77,9 @@ public interface IBotService
     void OpenChat(string botId, string chatId);
     void CloseChat(string botId, string chatId);
     void RenameChat(string botId, string chatId, string? customTitle);
+    /// <summary>Updates the auto-generated title of a regular bot chat without overwriting <see cref="BotChat.CustomTitle"/>.</summary>
+    /// <returns>false when <paramref name="chatId"/> does not belong to a bot chat.</returns>
+    bool SetChatTitle(string chatId, string title);
     void DeleteChat(string botId, string chatId);
     /// <summary>Persists the live or resumed agent session id of a bot chat and mirrors it into its backing item.</summary>
     /// <returns>false when the id does not belong to a bot chat.</returns>

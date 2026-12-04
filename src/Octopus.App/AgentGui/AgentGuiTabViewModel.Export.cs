@@ -140,7 +140,7 @@ public sealed partial class AgentGuiTabViewModel
         var sessionId = _session?.SessionId ?? _item.AcpSessionId;
         var model = Composer.SelectedModelId ?? _confirmedModelId ?? _desiredModelId;
         var branch = ResolveGitBranch();
-        var title = !string.IsNullOrWhiteSpace(_item.Title) ? _item.Title : $"{AgentName} ({WorkingDirectoryName})";
+        var title = !string.IsNullOrWhiteSpace(_item.DisplayTitle) ? _item.DisplayTitle : $"{AgentName} ({WorkingDirectoryName})";
 
         return new SessionExportMetadata(
             Title: title,
@@ -198,7 +198,7 @@ public sealed partial class AgentGuiTabViewModel
         if (string.IsNullOrWhiteSpace(targetPath))
         {
             if (_pickers is null) return null;
-            var baseName = SanitizeExportFileName(string.IsNullOrWhiteSpace(_item.Title) ? $"{AgentId}-session" : _item.Title);
+            var baseName = SanitizeExportFileName(string.IsNullOrWhiteSpace(_item.DisplayTitle) ? $"{AgentId}-session" : _item.DisplayTitle);
             targetPath = await _pickers.SaveFileAsync(
                 $"{baseName}.{ext}",
                 AgentGuiLabels.ExportSession,

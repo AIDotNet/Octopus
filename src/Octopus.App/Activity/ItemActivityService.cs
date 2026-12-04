@@ -100,7 +100,7 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
             if (!isAgentName || !(_sessionNamed.Contains(itemId) || _promptTitled.Contains(itemId) || HasResumedTitle(item)))
             {
                 // The item's own title; a name the user gave (CustomTitle) still shows instead.
-                _projects.SetItemTitle(itemId, title.Text);
+                SetItemTitle(itemId, title.Text);
             }
         }
         // The spinner changes frame about once a second: that is the same news every time.
@@ -134,8 +134,16 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
         !_sessionSwitched.Contains(item.Id)
         && item.Launch?.SessionId is { Length: > 0 } launched
         && (!_sessionIds.TryGetValue(item.Id, out var current) || string.Equals(current, launched, StringComparison.Ordinal))
-        && !string.IsNullOrWhiteSpace(item.Title)
-        && !string.Equals(item.Title, AgentName(item), StringComparison.OrdinalIgnoreCase);
+        && !SessionName.IsDefaultTitle(item.Title, AgentName(item), item.AgentId);
+
+    private void SetItemTitle(string itemId, string title)
+    {
+        if (_bots?.Invoke()?.SetChatTitle(itemId, title) == true)
+        {
+            return;
+        }
+        _projects.SetItemTitle(itemId, title);
+    }
 
     /// <summary>
     /// Names the session from a hook payload: the first prompt until the agent names it, then the agent's own name
@@ -162,7 +170,10 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
             }
             _sessionIds[itemId] = sessionId;
             // Persist the live session id so a restart resumes this exact conversation instead of guessing --continue.
-            _projects.SetItemSessionId(itemId, sessionId, isAcp: false);
+            if (_bots?.Invoke()?.SetChatSessionId(itemId, sessionId, isAcp: false) != true)
+            {
+                _projects.SetItemSessionId(itemId, sessionId, isAcp: false);
+            }
         }
 
         var rawPrompt = isAgy ? AgySessionSource.ExtractUserRequest(payload.Prompt) : payload.Prompt;
@@ -170,7 +181,7 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
             && SessionName.FromPrompt(rawPrompt) is { Length: > 0 } fromPrompt)
         {
             _promptTitled.Add(itemId);
-            _projects.SetItemTitle(itemId, fromPrompt);
+            SetItemTitle(itemId, fromPrompt);
         }
 
         var canReadStored = isAgy
@@ -204,13 +215,13 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
                     if (stored.Title is { Length: > 0 } aiTitle)
                     {
                         _sessionNamed.Add(itemId);
-                        _projects.SetItemTitle(itemId, aiTitle);
+                        SetItemTitle(itemId, aiTitle);
                     }
                     else if (!_sessionNamed.Contains(itemId) && !_promptTitled.Contains(itemId) && !HasResumedTitle(currentItem)
                         && SessionName.FromPrompt(stored.FallbackPrompt) is { Length: > 0 } fallback)
                     {
                         _promptTitled.Add(itemId);
-                        _projects.SetItemTitle(itemId, fallback);
+                        SetItemTitle(itemId, fallback);
                     }
                 });
             }, TaskScheduler.Default);
