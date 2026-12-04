@@ -2595,7 +2595,7 @@ public class AcpRuntimeAndPermissionTests
                 ["id"] = initDoc.RootElement.GetProperty("id").GetInt32(),
                 ["result"] = new JsonObject
                 {
-                    ["protocolVersion"] = 1,
+                    ["protocolVersion"] = 2,
                     ["agentCapabilities"] = new JsonObject
                     {
                         ["mcpCapabilities"] = new JsonObject { ["http"] = false },

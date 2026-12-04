@@ -958,11 +958,13 @@ public static partial class AcpProtocolParser
 
     public static JsonArray SerializeMcpServers(
         IReadOnlyList<AcpMcpServerConfig>? servers,
-        AcpMcpCapabilities? agentCaps)
+        AcpMcpCapabilities? agentCaps,
+        int protocolVersion)
     {
         var arr = new JsonArray();
         if (servers is not { Count: > 0 }) return arr;
         var caps = agentCaps ?? new AcpMcpCapabilities();
+        var includeStdioType = protocolVersion >= 2;
         var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         static bool IsValidHttpUrl(string? url, out string normalized)
@@ -979,7 +981,7 @@ public static partial class AcpProtocolParser
             return true;
         }
 
-        static JsonObject BuildStdioEntry(string name, string command, AcpMcpServerConfig srv)
+        static JsonObject BuildStdioEntry(string name, string command, AcpMcpServerConfig srv, bool includeType)
         {
             var argsArr = new JsonArray();
             if (srv.Args is { Count: > 0 })
@@ -1003,14 +1005,16 @@ public static partial class AcpProtocolParser
                     }
                 }
             }
-            return new JsonObject
+            var entry = new JsonObject();
+            if (includeType)
             {
-                ["type"] = "stdio",
-                ["name"] = name,
-                ["command"] = command,
-                ["args"] = argsArr,
-                ["env"] = envArr,
-            };
+                entry["type"] = "stdio";
+            }
+            entry["name"] = name;
+            entry["command"] = command;
+            entry["args"] = argsArr;
+            entry["env"] = envArr;
+            return entry;
         }
 
         foreach (var srv in servers)
@@ -1039,7 +1043,7 @@ public static partial class AcpProtocolParser
             if (transport == "stdio")
             {
                 if (command is null || !seenNames.Add(name)) continue;
-                arr.Add((JsonNode)BuildStdioEntry(name, command, srv));
+                arr.Add((JsonNode)BuildStdioEntry(name, command, srv, includeStdioType));
             }
             else if ((transport == "http" && caps.Http) || (transport == "sse" && caps.Sse))
             {
@@ -1066,7 +1070,7 @@ public static partial class AcpProtocolParser
             else if (transport == "http" && !caps.Http && command is not null)
             {
                 if (!seenNames.Add(name)) continue;
-                arr.Add((JsonNode)BuildStdioEntry(name, command, srv));
+                arr.Add((JsonNode)BuildStdioEntry(name, command, srv, includeStdioType));
             }
         }
         return arr;

@@ -20,12 +20,12 @@ public sealed class AcpMcpAutoTransportTests
             Enabled = true,
         };
 
-        var withHttp = AcpProtocolParser.SerializeMcpServers([config], new AcpMcpCapabilities { Http = true });
+        var withHttp = AcpProtocolParser.SerializeMcpServers([config], new AcpMcpCapabilities { Http = true }, AcpProtocolConstants.MaxSupportedVersion);
         Assert.Single(withHttp);
         Assert.Equal("http", withHttp[0]!["type"]?.GetValue<string>());
         Assert.Equal("http://127.0.0.1:51234/mcp", withHttp[0]!["url"]?.GetValue<string>());
 
-        var stdioOnly = AcpProtocolParser.SerializeMcpServers([config], new AcpMcpCapabilities { Http = false });
+        var stdioOnly = AcpProtocolParser.SerializeMcpServers([config], new AcpMcpCapabilities { Http = false }, AcpProtocolConstants.MaxSupportedVersion);
         Assert.Single(stdioOnly);
         Assert.Equal("stdio", stdioOnly[0]!["type"]?.GetValue<string>());
         Assert.Equal("/usr/local/bin/octopus-signal", stdioOnly[0]!["command"]?.GetValue<string>());
@@ -34,7 +34,7 @@ public sealed class AcpMcpAutoTransportTests
     [Fact]
     public void SerializeMcpServers_emits_empty_array_and_valid_typed_entries_and_filters_malformed()
     {
-        var empty = AcpProtocolParser.SerializeMcpServers(null, new AcpMcpCapabilities());
+        var empty = AcpProtocolParser.SerializeMcpServers(null, new AcpMcpCapabilities(), AcpProtocolConstants.MaxSupportedVersion);
         Assert.NotNull(empty);
         Assert.Empty(empty);
 
@@ -89,7 +89,7 @@ public sealed class AcpMcpAutoTransportTests
             },
         };
 
-        var serialized = AcpProtocolParser.SerializeMcpServers(servers, new AcpMcpCapabilities { Http = false, Sse = false });
+        var serialized = AcpProtocolParser.SerializeMcpServers(servers, new AcpMcpCapabilities { Http = false, Sse = false }, AcpProtocolConstants.MaxSupportedVersion);
         Assert.Equal(2, serialized.Count);
         foreach (var node in serialized)
         {
@@ -101,10 +101,31 @@ public sealed class AcpMcpAutoTransportTests
             Assert.IsType<System.Text.Json.Nodes.JsonArray>(obj["env"]);
         }
 
-        var withHttpCap = AcpProtocolParser.SerializeMcpServers(servers, new AcpMcpCapabilities { Http = true, Sse = false });
+        var withHttpCap = AcpProtocolParser.SerializeMcpServers(servers, new AcpMcpCapabilities { Http = true, Sse = false }, AcpProtocolConstants.MaxSupportedVersion);
         Assert.Equal(2, withHttpCap.Count);
         Assert.Equal("stdio", withHttpCap[0]!["type"]?.GetValue<string>());
         Assert.Equal("http", withHttpCap[1]!["type"]?.GetValue<string>());
         Assert.Equal("http://127.0.0.1:4321/mcp", withHttpCap[1]!["url"]?.GetValue<string>());
+    }
+
+    [Fact]
+    public void Stdio_type_discriminator_is_emitted_only_for_protocol_v2()
+    {
+        var config = new AcpMcpServerConfig
+        {
+            Name = "stdio-srv",
+            Transport = "stdio",
+            Command = "/usr/bin/mcp-stdio",
+            Enabled = true,
+        };
+
+        var v1 = AcpProtocolParser.SerializeMcpServers([config], new AcpMcpCapabilities(), AcpProtocolConstants.ProtocolVersion);
+        Assert.Single(v1);
+        Assert.Null(v1[0]!["type"]);
+        Assert.Equal("/usr/bin/mcp-stdio", v1[0]!["command"]?.GetValue<string>());
+
+        var v2 = AcpProtocolParser.SerializeMcpServers([config], new AcpMcpCapabilities(), AcpProtocolConstants.MaxSupportedVersion);
+        Assert.Single(v2);
+        Assert.Equal("stdio", v2[0]!["type"]?.GetValue<string>());
     }
 }
