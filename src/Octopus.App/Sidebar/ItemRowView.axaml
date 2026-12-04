@@ -28,6 +28,53 @@
         <Style Selector="vm|ItemRowView.dragging Border.item-drag-handle">
             <Setter Property="Opacity" Value="1" />
         </Style>
+        <Style Selector="Button#CloseItemButton">
+            <Setter Property="IsVisible" Value="False" />
+            <Setter Property="Width" Value="16" />
+            <Setter Property="Height" Value="18" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <!-- Match the adjacent drag grip: the same compact icon surface in both themes. -->
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="PART_CloseBackground"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <lucide:LucideIcon Kind="X" Size="11.5"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{TemplateBinding Foreground}" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover /template/ Border#PART_CloseBackground">
+                <Setter Property="Background" Value="{arc:ArcDesignTokenResource DangerSubtle}" />
+            </Style>
+            <Style Selector="^:pointerover">
+                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
+                <Setter Property="Opacity" Value="1" />
+            </Style>
+        </Style>
+        <Style Selector="Button#RowButton:pointerover Button#CloseItemButton">
+            <Setter Property="IsVisible" Value="True" />
+            <Setter Property="Opacity" Value="0.72" />
+        </Style>
+        <Style Selector="Button#RowButton:pointerover Button#CloseItemButton:pointerover">
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+        <Style Selector="Button#RowButton:pointerover StackPanel#StatusIndicators">
+            <Setter Property="Opacity" Value="0" />
+            <Setter Property="IsHitTestVisible" Value="False" />
+        </Style>
         <Style Selector="Border.item-lift-backdrop">
             <Setter Property="Opacity" Value="0" />
             <Setter Property="Transitions">
@@ -88,7 +135,7 @@
                     </Panel>
                     <TextBlock Grid.Column="1" Classes="body" VerticalAlignment="Center" Text="{Binding Title}"
                                TextTrimming="CharacterEllipsis" />
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" Margin="4,0,0,0" VerticalAlignment="Center">
+                    <StackPanel x:Name="StatusIndicators" Grid.Column="2" Orientation="Horizontal" Spacing="5" Margin="4,0,0,0" VerticalAlignment="Center">
                         <!-- Direct spawned child agents pill (Scheme C): compact count toggle with warning tint if any child awaits approval. -->
                         <Button x:Name="SpawnedChildrenToggleButton" Classes="row" Height="18" VerticalAlignment="Center"
                                 IsVisible="{Binding HasSpawnedChildren}"
@@ -189,6 +236,11 @@
                                  Fill="{arc:ArcDesignTokenResource Success}"
                                  arc:Tooltip.Tip="{l:AppLangResource ItemDoneTip}" />
                     </StackPanel>
+                    <!-- Sibling of the status slot: hiding the slot on hover must not hide this action. -->
+                    <Button x:Name="CloseItemButton" Grid.Column="2"
+                            Command="{Binding CloseCommand}"
+                            AutomationProperties.Name="{l:AppLangResource CloseItem}"
+                            arc:Tooltip.Tip="{l:AppLangResource CloseItem}" />
                     <!-- Hover-only overlay drag grip (zero permanent horizontal reservation). -->
                     <Border x:Name="DragHandle" Grid.Column="0" Classes="item-drag-handle"
                             IsVisible="{Binding CanReorder}"
