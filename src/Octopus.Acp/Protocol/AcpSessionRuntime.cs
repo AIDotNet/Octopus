@@ -1826,10 +1826,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             {
                 if (IsSensitiveKey(key))
                 {
-                    if (obj[key] is JsonValue)
-                    {
-                        obj[key] = "[REDACTED]";
-                    }
+                    obj[key] = "[REDACTED]";
                     continue;
                 }
                 if (obj[key] is { } child)
@@ -1855,6 +1852,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         || key.Contains("token", StringComparison.OrdinalIgnoreCase)
         || key.Contains("secret", StringComparison.OrdinalIgnoreCase)
         || key.Contains("api_key", StringComparison.OrdinalIgnoreCase)
+        || key.Contains("api-key", StringComparison.OrdinalIgnoreCase)
         || key.Contains("apikey", StringComparison.OrdinalIgnoreCase)
         || key.Contains("password", StringComparison.OrdinalIgnoreCase)
         || key.Contains("cookie", StringComparison.OrdinalIgnoreCase);

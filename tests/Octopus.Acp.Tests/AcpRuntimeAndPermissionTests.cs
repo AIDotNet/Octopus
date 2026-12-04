@@ -2569,7 +2569,11 @@ public class AcpRuntimeAndPermissionTests
                         Name = "octopus-collab",
                         Transport = "auto",
                         Url = "http://127.0.0.1:51234/mcp",
-                        Headers = new Dictionary<string, string> { ["Authorization"] = "Bearer super-secret-token" },
+                        Headers = new Dictionary<string, string>
+                        {
+                            ["Authorization"] = "Bearer super-secret-token",
+                            ["X-API-Key"] = "super-secret-api-key",
+                        },
                         Command = "/usr/local/bin/octopus-signal",
                         Args = ["--mcp"],
                         Env = new Dictionary<string, string> { ["OCTOPUS_COLLAB_TOKEN"] = "super-secret-env-token" },
@@ -2628,8 +2632,21 @@ public class AcpRuntimeAndPermissionTests
         Assert.NotEmpty(wireLines);
         Assert.Contains(wireLines, l => l.Contains("[ACP -->]", StringComparison.Ordinal) && l.Contains("session/new", StringComparison.Ordinal));
         Assert.Contains(wireLines, l => l.Contains("[ACP <--]", StringComparison.Ordinal) && l.Contains("-32603", StringComparison.Ordinal));
-        Assert.DoesNotContain(wireLines, l => l.Contains("super-secret-env-token", StringComparison.Ordinal) || l.Contains("super-secret-token", StringComparison.Ordinal));
+        Assert.DoesNotContain(wireLines, l => l.Contains("super-secret-env-token", StringComparison.Ordinal) || l.Contains("super-secret-token", StringComparison.Ordinal) || l.Contains("super-secret-api-key", StringComparison.Ordinal));
         Assert.Contains(wireLines, l => l.Contains("[REDACTED]", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Wire_log_sanitization_redacts_hyphenated_and_nested_sensitive_values()
+    {
+        const string raw = "{\"api-key\":\"plain-secret\",\"token\":{\"access_token\":\"nested-secret\"},\"headers\":[{\"name\":\"X-API-Key\",\"value\":\"header-secret\"}]}";
+
+        var sanitized = AcpSessionRuntime.SanitizeWireMessage(raw);
+
+        Assert.DoesNotContain("plain-secret", sanitized, StringComparison.Ordinal);
+        Assert.DoesNotContain("nested-secret", sanitized, StringComparison.Ordinal);
+        Assert.DoesNotContain("header-secret", sanitized, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", sanitized, StringComparison.Ordinal);
     }
 
 }
