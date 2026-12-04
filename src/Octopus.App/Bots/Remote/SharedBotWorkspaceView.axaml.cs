@@ -1,5 +1,6 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
@@ -17,6 +18,7 @@ namespace Octopus.App.Bots.Remote;
 
 public partial class SharedBotWorkspaceView : UserControl
 {
+    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)]
     private static readonly Type? DockTabType = Type.GetType("TKCode.Arc.DockTab, TKCode.Arc.Dock");
     private static readonly PropertyInfo? DockTabPaneProperty = DockTabType?.GetProperty("Pane");
 
