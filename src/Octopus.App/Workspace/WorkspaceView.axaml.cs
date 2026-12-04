@@ -1,5 +1,8 @@
+using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
@@ -7,6 +10,7 @@ using Avalonia.Styling;
 using Avalonia.VisualTree;
 using Octopus.App.Appearance;
 using Octopus.App.Common;
+using Octopus.App.Localization;
 using TKCode.Arc;
 using TKCode.Arc.Motion;
 
@@ -31,6 +35,7 @@ public partial class WorkspaceView : UserControl
 
     private static readonly Type? DockTabType = Type.GetType("TKCode.Arc.DockTab, TKCode.Arc.Dock");
     private static readonly Type? DockGroupViewType = Type.GetType("TKCode.Arc.DockGroupView, TKCode.Arc.Dock");
+    private static readonly PropertyInfo? DockTabPaneProperty = DockTabType?.GetProperty("Pane");
 
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Grid, StripAddButton> _addButtons = [];
     private readonly List<Control> _residentLayouts = [];
@@ -42,6 +47,10 @@ public partial class WorkspaceView : UserControl
     private bool _switchAnimateSpatial;
     private double _incomingStartY;
     private WorkspaceViewModel? _model;
+    private MenuSurface? _tabContextMenu;
+    private string? _renamingPaneId;
+
+    internal bool IsRenamingTab => _renamingPaneId is not null;
 
     /// <summary>
     /// The group views and their strip rows/strips as the last walk of the tree found them, with where each group was then
@@ -77,6 +86,7 @@ public partial class WorkspaceView : UserControl
         }
         LayoutUpdated += (_, _) => ApplyStrips();
         AddHandler(PointerPressedEvent, OnStripPressedTunnel, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(ContextRequestedEvent, OnTabContextRequestedTunnel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
     }
 
     /// <summary>
@@ -84,10 +94,25 @@ public partial class WorkspaceView : UserControl
     /// surprising next to a window title bar. Its drag gesture refuses to start while the layout is locked, and
     /// the press is dispatched in one go, so the layout is locked just for this press (tunnel runs before the
     /// gesture's bubble handler) and unlocked right after. Pressing a tab, its close button or the "+" is untouched.
+    /// Double-clicking a renameable session/chat tab opens the inline tab rename editor.
     /// </summary>
     private void OnStripPressedTunnel(object? sender, Avalonia.Input.PointerPressedEventArgs e)
     {
-        if (CurrentLayoutOrNull() is not { IsLocked: false } layout || e.Source is not Visual source)
+        if (e.Source is not Visual source)
+        {
+            return;
+        }
+        if (e.ClickCount == 2
+            && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed
+            && FindDockTab(source) is { } doubleClickedTab
+            && PaneOf(doubleClickedTab) is { } doubleClickedPane
+            && _model?.CanRenamePane(doubleClickedPane.Id) == true)
+        {
+            e.Handled = true;
+            BeginTabRename(doubleClickedTab, doubleClickedPane);
+            return;
+        }
+        if (CurrentLayoutOrNull() is not { IsLocked: false } layout)
         {
             return;
         }
@@ -108,6 +133,180 @@ public partial class WorkspaceView : UserControl
         layout.IsLocked = true;
         Avalonia.Threading.Dispatcher.UIThread.Post(() => layout.IsLocked = false, Avalonia.Threading.DispatcherPriority.Input);
     }
+
+    private void OnTabContextRequestedTunnel(object? sender, ContextRequestedEventArgs e)
+    {
+        if (e.Handled
+            || e.Source is not Visual source
+            || FindDockTab(source) is not { } tab
+            || PaneOf(tab) is not { } pane
+            || _model?.CanRenamePane(pane.Id) != true
+            || CurrentLayoutOrNull() is not { } layout)
+        {
+            return;
+        }
+        e.Handled = true;
+        var menu = BuildTabContextMenu(layout, tab, pane);
+        if (e.TryGetPosition(tab, out var point))
+        {
+            menu.OpenAt(tab, point, MenuOpenFocus.Surface);
+        }
+        else
+        {
+            menu.Open(tab, MenuOpenFocus.First);
+        }
+    }
+
+    internal MenuSurface BuildTabContextMenu(DockLayout layout, Control tab, DockPane pane)
+    {
+        _tabContextMenu ??= new MenuSurface { Variant = MenuSurfaceVariant.Context, ClosesOnViewportChange = true };
+        _tabContextMenu.Close(returnFocus: false);
+        _tabContextMenu.Items.Clear();
+
+        var locked = layout.IsLocked;
+        var group = pane.Group;
+
+        _tabContextMenu.Items.Add(TabMenuRow(
+            AppLangResources.Get(AppLangResourceKind.Rename),
+            enabled: true,
+            () => BeginTabRename(tab, pane),
+            ArcIcons.Pencil));
+
+        var closeRow = TabMenuRow(
+            AppLangResources.Get(AppLangResourceKind.CloseItem),
+            enabled: !locked && pane.CanClose,
+            () => layout.Close(pane),
+            ArcIcons.X);
+        closeRow.HasSeparatorBefore = true;
+        _tabContextMenu.Items.Add(closeRow);
+
+        if (group is { IsDocumentGroup: true })
+        {
+            _tabContextMenu.Items.Add(TabMenuRow(
+                AppLangResources.Get(AppLangResourceKind.TabMenuCloseOthers),
+                enabled: !locked && group.Panes.Any(p => !ReferenceEquals(p, pane) && p.CanClose),
+                () =>
+                {
+                    foreach (var other in group.Panes.Where(p => !ReferenceEquals(p, pane)).ToList())
+                    {
+                        layout.Close(other);
+                    }
+                }));
+            _tabContextMenu.Items.Add(TabMenuRow(
+                AppLangResources.Get(AppLangResourceKind.TabMenuCloseAll),
+                enabled: !locked && group.Panes.Any(p => p.CanClose),
+                () =>
+                {
+                    foreach (var p in group.Panes.ToList())
+                    {
+                        layout.Close(p);
+                    }
+                }));
+        }
+
+        if (group is not null)
+        {
+            var canMove = !locked && pane.CanMove;
+            MenuEntry[] moveRows =
+            [
+                TabMenuRow(AppLangResources.Get(AppLangResourceKind.TabMenuNewGroupLeft), canMove, () => layout.Move(pane, DockTarget.Split(group, DockPosition.Left))),
+                TabMenuRow(AppLangResources.Get(AppLangResourceKind.TabMenuNewGroupRight), canMove, () => layout.Move(pane, DockTarget.Split(group, DockPosition.Right))),
+                TabMenuRow(AppLangResources.Get(AppLangResourceKind.TabMenuNewGroupAbove), canMove, () => layout.Move(pane, DockTarget.Split(group, DockPosition.Top))),
+                TabMenuRow(AppLangResources.Get(AppLangResourceKind.TabMenuNewGroupBelow), canMove, () => layout.Move(pane, DockTarget.Split(group, DockPosition.Bottom))),
+            ];
+            var moveTo = new MenuEntry
+            {
+                Header = AppLangResources.Get(AppLangResourceKind.TabMenuMoveTo),
+                ItemsSource = moveRows,
+                IsEnabled = canMove,
+                HasSeparatorBefore = true,
+            };
+            _tabContextMenu.Items.Add(moveTo);
+        }
+
+        return _tabContextMenu;
+    }
+
+    private static MenuEntry TabMenuRow(string header, bool enabled, Action action, Geometry? icon = null)
+    {
+        var row = new MenuEntry { Header = header, IsEnabled = enabled, Icon = icon };
+        row.Click += (_, _) => action();
+        return row;
+    }
+
+    internal void BeginTabRename(Control tab, DockPane pane)
+    {
+        if (_model is null || !_model.CanRenamePane(pane.Id))
+        {
+            return;
+        }
+        _renamingPaneId = pane.Id;
+        var initial = _model.GetPaneRenameInitialTitle(pane.Id) ?? pane.Title ?? "";
+        var origin = tab.TranslatePoint(default, this) ?? new Point(StripSide + LeftInset, 4);
+        var width = Math.Max(tab.Bounds.Width, 168);
+        var x = Math.Max(4, origin.X);
+        var y = Math.Max(2, origin.Y);
+        if (Bounds.Width > 24)
+        {
+            var maxWidth = Math.Max(120, Bounds.Width - 12);
+            width = Math.Min(width, maxWidth);
+            if (x + width > Bounds.Width - 6)
+            {
+                x = Math.Max(4, Bounds.Width - width - 6);
+            }
+        }
+        TabRenameHost.Margin = new Thickness(Math.Round(x), Math.Round(y), 0, 0);
+        TabRenameHost.Width = Math.Round(width);
+        TabRenameHost.MinHeight = Math.Max(26, Math.Round(tab.Bounds.Height));
+        TabRenameHost.IsVisible = true;
+        InlineRenameHelper.BeginEdit(TabRenameInput, initial);
+    }
+
+    private void CommitTabRename(string? newTitle)
+    {
+        var paneId = _renamingPaneId;
+        if (paneId is null)
+        {
+            return;
+        }
+        _renamingPaneId = null;
+        TabRenameHost.IsVisible = false;
+        _model?.CommitPaneRename(paneId, newTitle);
+    }
+
+    internal void CancelTabRename()
+    {
+        if (_renamingPaneId is null && !TabRenameHost.IsVisible)
+        {
+            return;
+        }
+        _renamingPaneId = null;
+        TabRenameHost.IsVisible = false;
+    }
+
+    private void OnTabRenameKeyDown(object? sender, KeyEventArgs e) =>
+        InlineRenameHelper.HandleKeyDown(TabRenameInput, e, () => _renamingPaneId is not null, CommitTabRename, CancelTabRename);
+
+    private void OnTabRenameLostFocus(object? sender, RoutedEventArgs e) =>
+        InlineRenameHelper.HandleLostFocus(TabRenameInput, () => _renamingPaneId is not null, CommitTabRename);
+
+    private Control? FindDockTab(Visual source)
+    {
+        for (var v = source; v is not null && !ReferenceEquals(v, this); v = v.GetVisualParent())
+        {
+            if (v is Avalonia.Controls.Button)
+            {
+                return null;
+            }
+            if (v is Control control && IsDockTab(control))
+            {
+                return control;
+            }
+        }
+        return null;
+    }
+
+    private static DockPane? PaneOf(Control tab) => DockTabPaneProperty?.GetValue(tab) as DockPane;
 
     protected override void OnDataContextChanged(EventArgs e)
     {
@@ -216,6 +415,8 @@ public partial class WorkspaceView : UserControl
             _model.LayoutDisposed -= OnLayoutDisposed;
         }
         DisposeSwitchMotion();
+        CancelTabRename();
+        _tabContextMenu?.Close(returnFocus: false);
         ClearResidentLayouts();
         // Not kept alive by this view; found again on the next layout pass.
         _found.Clear();
@@ -298,6 +499,7 @@ public partial class WorkspaceView : UserControl
         {
             return;
         }
+        CancelTabRename();
 
         var level = ArcMotion.GetEffectiveLevel(this);
         var canAnimate = allowAnimation

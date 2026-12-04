@@ -36,8 +36,8 @@ internal static class BotContextMenus
         var entries = new List<MenuFactory.Entry>
         {
             new(AppLangResources.Get(AppLangResourceKind.BotChatOpen), row.OpenCommand) { Icon = Icon(LucideIconKind.ArrowUpRight) },
-            new("重命名", row.RenameCommand, Glyph: ArcIcons.Pencil),
-            new("关闭会话", row.CloseChatCommand),
+            new(AppLangResources.Get(AppLangResourceKind.Rename), row.RenameCommand, Glyph: ArcIcons.Pencil),
+            new(AppLangResources.Get(AppLangResourceKind.BotChatClose), row.CloseChatCommand),
         };
         if (row.CanDelete)
         {
@@ -131,6 +131,7 @@ internal static class BotContextMenus
             {
                 Icon = Icon(LucideIconKind.ArrowUpRight),
             },
+            new(AppLangResources.Get(AppLangResourceKind.Rename), row.BeginRenameCommand, Glyph: ArcIcons.Pencil),
         };
         if (row.CanDelete)
         {

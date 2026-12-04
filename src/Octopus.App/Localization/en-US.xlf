@@ -2372,5 +2372,12 @@
     <unit id="AgentGuiSessionHistoryMoreActions"><segment><source>More actions</source></segment></unit>
     <unit id="AgentGuiSessionHistoryCopiedId"><segment><source>Copied</source></segment></unit>
     <unit id="AgentGuiSessionHistoryMissingWorkspace"><segment><source>Cannot resume session: workspace directory no longer exists ({0}).</source></segment></unit>
+    <unit id="TabMenuCloseOthers"><segment><source>Close others</source></segment></unit>
+    <unit id="TabMenuCloseAll"><segment><source>Close all</source></segment></unit>
+    <unit id="TabMenuMoveTo"><segment><source>Move to</source></segment></unit>
+    <unit id="TabMenuNewGroupLeft"><segment><source>New group on the left</source></segment></unit>
+    <unit id="TabMenuNewGroupRight"><segment><source>New group on the right</source></segment></unit>
+    <unit id="TabMenuNewGroupAbove"><segment><source>New group above</source></segment></unit>
+    <unit id="TabMenuNewGroupBelow"><segment><source>New group below</source></segment></unit>
   </file>
 </xliff>

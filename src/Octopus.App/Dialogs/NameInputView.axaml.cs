@@ -1,5 +1,10 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
+using Avalonia.VisualTree;
+using TKCode.Arc;
 
 namespace Octopus.App.Dialogs;
 
@@ -19,6 +24,7 @@ public partial class NameInputView : UserControl
         if (password) NameInput.PasswordChar = '•';
         ErrorText.Text = errorText ?? "";
         ErrorText.IsVisible = !string.IsNullOrEmpty(errorText);
+        NameInput.AddHandler(KeyDownEvent, OnNameInputKeyDown, RoutingStrategies.Tunnel);
     }
 
     /// <summary>What was typed, trimmed.</summary>
@@ -28,5 +34,31 @@ public partial class NameInputView : UserControl
     {
         base.OnLoaded(e);
         NameInput.Focus();
+        if (NameInput.GetVisualDescendants().OfType<TextBox>().FirstOrDefault() is { } textBox)
+        {
+            textBox.SelectAll();
+        }
+    }
+
+    private void OnNameInputKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter)
+        {
+            return;
+        }
+        var preedit = NameInput.GetVisualDescendants().OfType<TextPresenter>().FirstOrDefault()?.PreeditText;
+        if (!string.IsNullOrEmpty(preedit))
+        {
+            return;
+        }
+        foreach (var ancestor in this.GetLogicalAncestors())
+        {
+            if (ancestor is ModalOverlay modal)
+            {
+                e.Handled = true;
+                modal.Close(true);
+                return;
+            }
+        }
     }
 }

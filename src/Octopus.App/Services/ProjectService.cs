@@ -2024,7 +2024,10 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         {
             return;
         }
-        var value = string.IsNullOrWhiteSpace(customTitle) || customTitle.Trim() == item.Title ? null : customTitle.Trim();
+        var collapsed = string.IsNullOrWhiteSpace(customTitle)
+            ? null
+            : string.Join(' ', customTitle.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var value = string.IsNullOrWhiteSpace(collapsed) || collapsed == item.Title ? null : collapsed;
         if (item.CustomTitle == value)
         {
             return;

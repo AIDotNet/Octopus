@@ -26,6 +26,7 @@ public sealed partial class SharedBotRowViewModel : IBotSidebarNode
 
 public sealed partial class SharedBotChatRowViewModel : IBotSidebarChatRow
 {
+    public bool IsRenaming => false;
     ICommand IBotSidebarChatRow.OpenCommand => OpenCommand;
 }
 

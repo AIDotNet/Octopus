@@ -42,6 +42,7 @@ public sealed partial class BotChatRowViewModel : ObservableObject
 {
     private readonly Action<BotChatRowViewModel> _open;
     private readonly Func<BotChatRowViewModel, Task> _rename;
+    private readonly Action<BotChatRowViewModel, string?>? _commitRename;
     private readonly Action<BotChatRowViewModel> _close;
     private readonly Action<BotChatRowViewModel> _delete;
 
@@ -54,7 +55,8 @@ public sealed partial class BotChatRowViewModel : ObservableObject
         Action<BotChatRowViewModel> open,
         Func<BotChatRowViewModel, Task> rename,
         Action<BotChatRowViewModel> close,
-        Action<BotChatRowViewModel> delete)
+        Action<BotChatRowViewModel> delete,
+        Action<BotChatRowViewModel, string?>? commitRename = null)
     {
         BotId = bot.Id;
         ChatId = chat.Id;
@@ -79,6 +81,7 @@ public sealed partial class BotChatRowViewModel : ObservableObject
         };
         _open = open;
         _rename = rename;
+        _commitRename = commitRename;
         _close = close;
         _delete = delete;
     }
@@ -96,6 +99,7 @@ public sealed partial class BotChatRowViewModel : ObservableObject
     public LucideIconKind Icon { get; }
 
     [ObservableProperty] public partial bool IsSelected { get; set; }
+    [ObservableProperty] public partial bool IsRenaming { get; set; }
     [ObservableProperty] public partial bool IsWorking { get; set; }
     [ObservableProperty] public partial bool NeedsYou { get; set; }
 
@@ -108,7 +112,29 @@ public sealed partial class BotChatRowViewModel : ObservableObject
     private void Open() => _open(this);
 
     [RelayCommand]
+    private void BeginRename()
+    {
+        if (_commitRename is not null)
+        {
+            IsRenaming = true;
+        }
+        else
+        {
+            _ = RenameAsync();
+        }
+    }
+
+    [RelayCommand]
     private Task RenameAsync() => _rename(this);
+
+    public void CommitRename(string? newTitle)
+    {
+        if (!IsRenaming) return;
+        IsRenaming = false;
+        _commitRename?.Invoke(this, newTitle);
+    }
+
+    public void CancelRename() => IsRenaming = false;
 
     [RelayCommand]
     private void CloseChat() => _close(this);
@@ -893,7 +919,8 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
                     },
                     rename: RenameChatAsync,
                     close: row => _bots.CloseChat(row.BotId, row.ChatId),
-                    delete: row => _bots.DeleteChat(row.BotId, row.ChatId)));
+                    delete: row => _bots.DeleteChat(row.BotId, row.ChatId),
+                    commitRename: (row, title) => _bots.RenameChat(row.BotId, row.ChatId, title)));
             }
 
             var expanded = query.Length > 0 || bot.IsExpanded;

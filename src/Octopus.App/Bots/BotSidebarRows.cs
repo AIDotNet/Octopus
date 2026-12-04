@@ -43,6 +43,7 @@ public interface IBotSidebarChatRow : INotifyPropertyChanged
     LucideIconKind Icon { get; }
     bool HostOnline { get; }
     bool IsSelected { get; }
+    bool IsRenaming { get; }
     bool NeedsYou { get; }
     bool IsWorking { get; }
     bool ShowTime { get; }

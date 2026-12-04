@@ -512,4 +512,65 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
             await content.RestartAsync();
         }
     }
+
+    /// <summary>True when the dock tab with <paramref name="paneId"/> represents a renameable session or bot chat.</summary>
+    public bool CanRenamePane(string paneId)
+    {
+        if (string.IsNullOrWhiteSpace(paneId))
+        {
+            return false;
+        }
+        if (IsBotMode && !IsSharedBotMode && _bots?.CurrentBot is { } bot)
+        {
+            return bot.Chats.Any(c => string.Equals(c.Id, paneId, StringComparison.Ordinal));
+        }
+        if (!IsBotMode && _projects.Current is { } project)
+        {
+            var item = project.Items.FirstOrDefault(i => string.Equals(i.Id, paneId, StringComparison.Ordinal));
+            return item is { Kind: ProjectItemKind.Agent or ProjectItemKind.Terminal };
+        }
+        return false;
+    }
+
+    /// <summary>Returns the editable title of a renameable pane (without transient workspace branch prefixes).</summary>
+    public string? GetPaneRenameInitialTitle(string paneId)
+    {
+        if (string.IsNullOrWhiteSpace(paneId))
+        {
+            return null;
+        }
+        if (IsBotMode && !IsSharedBotMode && _bots?.CurrentBot is { } bot)
+        {
+            return bot.Chats.FirstOrDefault(c => string.Equals(c.Id, paneId, StringComparison.Ordinal))?.DisplayTitle;
+        }
+        if (!IsBotMode && _projects.Current is { } project)
+        {
+            var item = project.Items.FirstOrDefault(i => string.Equals(i.Id, paneId, StringComparison.Ordinal));
+            return item is { Kind: ProjectItemKind.Agent or ProjectItemKind.Terminal } ? item.DisplayTitle : null;
+        }
+        return null;
+    }
+
+    /// <summary>Commits a manual rename from the top tab bar to the owning store (blank clears custom title).</summary>
+    public bool CommitPaneRename(string paneId, string? newTitle)
+    {
+        if (string.IsNullOrWhiteSpace(paneId))
+        {
+            return false;
+        }
+        if (IsBotMode && !IsSharedBotMode && _bots?.CurrentBot is { } bot
+            && bot.Chats.Any(c => string.Equals(c.Id, paneId, StringComparison.Ordinal)))
+        {
+            _bots.RenameChat(bot.Id, paneId, newTitle);
+            return true;
+        }
+        if (!IsBotMode && _projects.Current is { } project
+            && project.Items.FirstOrDefault(i => string.Equals(i.Id, paneId, StringComparison.Ordinal))
+                is { Kind: ProjectItemKind.Agent or ProjectItemKind.Terminal } item)
+        {
+            _projects.RenameItem(item.Id, newTitle);
+            return true;
+        }
+        return false;
+    }
 }

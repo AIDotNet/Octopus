@@ -2373,5 +2373,12 @@
     <unit id="AgentGuiSessionHistoryMoreActions"><segment><source>More actions</source><target state="translated">更多操作</target></segment></unit>
     <unit id="AgentGuiSessionHistoryCopiedId"><segment><source>Copied</source><target state="translated">已复制</target></segment></unit>
     <unit id="AgentGuiSessionHistoryMissingWorkspace"><segment><source>Cannot resume session: workspace directory no longer exists ({0}).</source><target state="translated">无法恢复会话：目标工作目录已不存在（{0}）。</target></segment></unit>
+    <unit id="TabMenuCloseOthers"><segment><source>Close others</source><target state="translated">关闭其他</target></segment></unit>
+    <unit id="TabMenuCloseAll"><segment><source>Close all</source><target state="translated">关闭全部</target></segment></unit>
+    <unit id="TabMenuMoveTo"><segment><source>Move to</source><target state="translated">移到</target></segment></unit>
+    <unit id="TabMenuNewGroupLeft"><segment><source>New group on the left</source><target state="translated">左侧新分组</target></segment></unit>
+    <unit id="TabMenuNewGroupRight"><segment><source>New group on the right</source><target state="translated">右侧新分组</target></segment></unit>
+    <unit id="TabMenuNewGroupAbove"><segment><source>New group above</source><target state="translated">上方新分组</target></segment></unit>
+    <unit id="TabMenuNewGroupBelow"><segment><source>New group below</source><target state="translated">下方新分组</target></segment></unit>
   </file>
 </xliff>

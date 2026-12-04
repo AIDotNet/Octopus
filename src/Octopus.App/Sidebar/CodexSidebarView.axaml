@@ -177,20 +177,30 @@
                                                                       Margin="20,0,0,2">
                                                             <ItemsControl.ItemTemplate>
                                                                 <DataTemplate x:DataType="sidebar:CodexSessionItemViewModel">
-                                                                    <Button Classes="codex-session-row" Classes.active="{Binding IsActive}"
-                                                                            Command="{Binding ActivateCommand}"
-                                                                            Margin="0,1">
-                                                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="7" VerticalAlignment="Center">
-                                                                            <lucide:LucideIcon Grid.Column="0" Kind="{Binding IconKind}" Size="12"
-                                                                                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                                                                               VerticalAlignment="Center" />
-                                                                            <TextBlock Grid.Column="1" Text="{Binding Title}"
-                                                                                       FontSize="12"
-                                                                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
-                                                                                       TextTrimming="CharacterEllipsis"
-                                                                                       VerticalAlignment="Center" />
-                                                                        </Grid>
-                                                                    </Button>
+                                                                    <Grid Margin="0,1">
+                                                                        <Button Classes="codex-session-row" Classes.active="{Binding IsActive}"
+                                                                                IsVisible="{Binding !IsRenaming}"
+                                                                                Command="{Binding ActivateCommand}"
+                                                                                DoubleTapped="OnSessionRowDoubleTapped"
+                                                                                DataContextChanged="OnSessionRowDataContextChanged">
+                                                                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="7" VerticalAlignment="Center">
+                                                                                <lucide:LucideIcon Grid.Column="0" Kind="{Binding IconKind}" Size="12"
+                                                                                                   Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                                                                   VerticalAlignment="Center" />
+                                                                                <TextBlock Grid.Column="1" Text="{Binding Title}"
+                                                                                           FontSize="12"
+                                                                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                                                           TextTrimming="CharacterEllipsis"
+                                                                                           VerticalAlignment="Center" />
+                                                                            </Grid>
+                                                                        </Button>
+                                                                        <TextBox IsVisible="{Binding IsRenaming}"
+                                                                                 FontSize="12" MinHeight="26" Padding="6,2"
+                                                                                 VerticalContentAlignment="Center"
+                                                                                 DataContextChanged="OnSessionRenameInputDataContextChanged"
+                                                                                 KeyDown="OnSessionRenameKeyDown"
+                                                                                 LostFocus="OnSessionRenameLostFocus" />
+                                                                    </Grid>
                                                                 </DataTemplate>
                                                             </ItemsControl.ItemTemplate>
                                                         </ItemsControl>
@@ -259,14 +269,25 @@
                                         <ItemsControl ItemsSource="{Binding $parent[UserControl].((sidebar:CodexSidebarViewModel)DataContext).RecentSessions}">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="sidebar:CodexSessionItemViewModel">
-                                                    <Button Classes="codex-session-row" Classes.active="{Binding IsActive}"
-                                                            Command="{Binding ActivateCommand}">
-                                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
-                                                            <lucide:LucideIcon Kind="{Binding IconKind}" Size="12" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
-                                                            <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                            <TextBlock Grid.Column="2" Text="{Binding ProjectName}" FontSize="10.5" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
-                                                        </Grid>
-                                                    </Button>
+                                                    <Grid>
+                                                        <Button Classes="codex-session-row" Classes.active="{Binding IsActive}"
+                                                                IsVisible="{Binding !IsRenaming}"
+                                                                Command="{Binding ActivateCommand}"
+                                                                DoubleTapped="OnSessionRowDoubleTapped"
+                                                                DataContextChanged="OnSessionRowDataContextChanged">
+                                                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                                                                <lucide:LucideIcon Kind="{Binding IconKind}" Size="12" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
+                                                                <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                                <TextBlock Grid.Column="2" Text="{Binding ProjectName}" FontSize="10.5" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
+                                                            </Grid>
+                                                        </Button>
+                                                        <TextBox IsVisible="{Binding IsRenaming}"
+                                                                 FontSize="12" MinHeight="26" Padding="6,2"
+                                                                 VerticalContentAlignment="Center"
+                                                                 DataContextChanged="OnSessionRenameInputDataContextChanged"
+                                                                 KeyDown="OnSessionRenameKeyDown"
+                                                                 LostFocus="OnSessionRenameLostFocus" />
+                                                    </Grid>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>

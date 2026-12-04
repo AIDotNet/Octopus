@@ -1630,7 +1630,10 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
                 {
                     if (remote is null) _bots.DeleteChat(row.BotId, row.ChatId);
                     else RemoteChat(remote, row.ChatId)?.DeleteChatCommand.Execute(null);
-                }));
+                },
+                commitRename: remote is null
+                    ? (row, title) => _bots.RenameChat(row.BotId, row.ChatId, title)
+                    : null));
         }
 
         HasNoFilteredChats = FilteredChats.Count == 0;

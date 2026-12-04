@@ -1,5 +1,7 @@
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
 using Octopus.App.Bots.Remote;
 using Octopus.App.Common;
 
@@ -71,6 +73,44 @@ public partial class BotPanelView : UserControl
         else if (sender is Control remote && remote.DataContext is SharedBotChatRowViewModel chat)
         {
             BotContextMenus.AttachChatMenu(remote, chat);
+        }
+    }
+
+    private void OnChatRowDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (sender is Control { DataContext: BotChatRowViewModel row })
+        {
+            e.Handled = true;
+            row.BeginRenameCommand.Execute(null);
+        }
+        else if (sender is Control { DataContext: SharedBotChatRowViewModel remote })
+        {
+            e.Handled = true;
+            remote.RenameCommand.Execute(null);
+        }
+    }
+
+    private void OnChatRenameInputDataContextChanged(object? sender, EventArgs e)
+    {
+        if (sender is TextBox box)
+        {
+            InlineRenameHelper.AttachAutoFocusOnVisible(box, dc => (dc as BotChatRowViewModel)?.Title);
+        }
+    }
+
+    private void OnChatRenameKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (sender is TextBox { DataContext: BotChatRowViewModel row } box)
+        {
+            InlineRenameHelper.HandleKeyDown(box, e, () => row.IsRenaming, row.CommitRename, row.CancelRename);
+        }
+    }
+
+    private void OnChatRenameLostFocus(object? sender, RoutedEventArgs e)
+    {
+        if (sender is TextBox { DataContext: BotChatRowViewModel row } box)
+        {
+            InlineRenameHelper.HandleLostFocus(box, () => row.IsRenaming, row.CommitRename);
         }
     }
 
