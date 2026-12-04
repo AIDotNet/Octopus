@@ -411,4 +411,453 @@ public sealed class AgentGuiAcpWireTests
             }
         }
     }
+
+    [AvaloniaFact]
+    public async Task CodeBuddy_queued_send_now_recovers_from_post_cancel_spurious_cancelled_and_slow_turn1_settlement()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-codebuddy-interrupt-").FullName;
+        var wire = new CodeBuddyInterruptWireSession.Server();
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+        factory.CreateOverride = (plan, callbacks) => new CodeBuddyInterruptWireSession(plan, callbacks, wire);
+        AppHost.Get<IAgentScanner>().Current.Installations.Add(new AgentInstallation { AgentId = "codebuddy", Path = "/usr/local/bin/codebuddy" });
+
+        var project = AppHost.Get<IProjectService>().AddProject(tempDir, "codebuddy-interrupt");
+        var item = AppHost.Get<IItemOpener>().OpenAgent("codebuddy", new AgentLaunchOptions
+        {
+            Surface = AgentSurface.Gui,
+        })!;
+        var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        vm.CancelGraceTimeout = TimeSpan.FromMilliseconds(60);
+        var window = new Window { Width = 1000, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready, "CodeBuddy tab did not reach Ready.");
+
+            // Scenario A (Issue #229): Turn 1 executes 2 steps, user queues "用htm比较好了", clicks ⚡ 立即发送;
+            // CodeBuddy replies cancelled to Turn 1 and spuriously returns zero-output cancelled to Turn 2's first attempt.
+            vm.InputText = "帮我做一个复杂方案";
+            var turn1Task = vm.SendPromptAsync();
+            await WaitUntilAsync(
+                () => vm.State == AgentGuiState.Working && vm.Timeline.OfType<AssistantTurnItem>().Any(t => t.ToolCalls.Count == 2),
+                "Turn 1 did not emit 2 tool steps.");
+
+            // Plain SendPromptAsync while active MUST queue without interrupting Turn 1.
+            vm.InputText = "用htm比较好了";
+            await vm.SendPromptAsync();
+            Assert.Single(vm.QueuedPrompts);
+            Assert.Equal(AgentGuiState.Working, vm.State);
+            Assert.Equal(0, wire.CancelCount);
+
+            // Click ⚡ 立即发送 on the queued item.
+            await vm.QueuedPrompts[0].SendNowCommand.ExecuteAsync(null);
+            await turn1Task;
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready && !vm.HasQueuedPrompts, "Turn 2 did not settle.");
+
+            var turnsAfterA = vm.Timeline.OfType<AssistantTurnItem>().ToList();
+            Assert.Equal(2, turnsAfterA.Count);
+            Assert.Equal(2, turnsAfterA[0].ToolCalls.Count);
+            Assert.False(turnsAfterA[0].IsStreaming);
+            Assert.False(turnsAfterA[1].IsStreaming);
+            Assert.False(turnsAfterA[1].HasError);
+            Assert.Contains("好的，已改用 HTML 输出。", turnsAfterA[1].MarkdownText);
+            Assert.Equal(2, wire.Turn2PromptAttempts);
+
+            // Scenario B: Slow Turn 3 exceeds CancelGraceTimeout (60ms), emits zombie chunk before settling at 160ms;
+            // Turn 4 must wait for Turn 3's server reply, suppress zombie text, and complete cleanly.
+            vm.InputText = "慢速任务";
+            var turn3Task = vm.SendPromptAsync();
+            await WaitUntilAsync(() => wire.SlowTurnStarted.Task.IsCompleted && vm.State == AgentGuiState.Working, "Slow Turn 3 did not start.");
+
+            vm.InputText = "立即续发任务";
+            await vm.SendPromptAsync();
+            Assert.Single(vm.QueuedPrompts);
+
+            await vm.QueuedPrompts[0].SendNowCommand.ExecuteAsync(null);
+            await turn3Task;
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready && !vm.HasQueuedPrompts, "Turn 4 did not settle.");
+
+            var turnsAfterB = vm.Timeline.OfType<AssistantTurnItem>().ToList();
+            Assert.Equal(4, turnsAfterB.Count);
+            Assert.False(turnsAfterB[3].IsStreaming);
+            Assert.False(turnsAfterB[3].HasError);
+            Assert.Contains("续发执行完成", turnsAfterB[3].MarkdownText);
+            Assert.DoesNotContain("ZOMBIE_TURN_3", turnsAfterB[3].MarkdownText);
+            Assert.False(wire.Turn4ArrivedBeforeSlowTurnReplied);
+        }
+        finally
+        {
+            factory.CreateOverride = null;
+            await vm.CloseAsync();
+            vm.Dispose();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            await wire.DisposeAsync();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Send_queued_prompt_now_while_waiting_on_permission_card_rejects_approval_and_runs_urgent_prompt()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-perm-sendnow-").FullName;
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+        var prompts = new List<string>();
+
+        factory.ConfigureNext = session =>
+        {
+            session.PromptHandler = async (s, prompt, _, ct) =>
+            {
+                prompts.Add(prompt);
+                if (prompt == "Run dangerous tool")
+                {
+                    var chosen = await s.Callbacks.OnPermissionRequest!(new AcpPermissionRequest
+                    {
+                        RequestId = "perm-sendnow",
+                        SessionId = s.SessionId ?? "s1",
+                        ToolCall = new AcpToolCallUpdate { ToolCallId = "tc-p", Kind = "execute", Title = "rm -rf tmp" },
+                        Options =
+                        [
+                            new AcpPermissionOption { OptionId = "allow", Name = "Allow", Kind = "allow_once" },
+                            new AcpPermissionOption { OptionId = "deny", Name = "Deny", Kind = "reject_once" },
+                        ],
+                    }, ct);
+                    Assert.Null(chosen);
+                    return new AcpPromptResult { StopReason = "cancelled" };
+                }
+                s.Emit(new AcpTextDeltaEvent("assistant", $"Done: {prompt}", null));
+                return new AcpPromptResult { StopReason = "end_turn" };
+            };
+        };
+
+        var project = AppHost.Get<IProjectService>().AddProject(tempDir, "perm-sendnow");
+        var item = AppHost.Get<IItemOpener>().OpenAgent("codebuddy", new AgentLaunchOptions
+        {
+            Surface = AgentSurface.Gui,
+        })!;
+        var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 1000, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready, "Tab did not reach Ready.");
+
+            vm.InputText = "Run dangerous tool";
+            var turn1Task = vm.SendPromptAsync();
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Waiting && vm.PendingApprovals.Count == 1, "Permission card did not appear.");
+
+            vm.InputText = "改做这个";
+            await vm.SendPromptAsync();
+            Assert.Single(vm.QueuedPrompts);
+            Assert.Equal(AgentGuiState.Waiting, vm.State);
+
+            await vm.QueuedPrompts[0].SendNowCommand.ExecuteAsync(null);
+            await turn1Task;
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready && !vm.HasQueuedPrompts, "Urgent turn did not finish.");
+
+            Assert.Empty(vm.PendingApprovals);
+            Assert.Equal(["Run dangerous tool", "改做这个"], prompts);
+            var lastTurn = vm.Timeline.OfType<AssistantTurnItem>().Last();
+            Assert.Contains("Done: 改做这个", lastTurn.MarkdownText);
+            Assert.False(lastTurn.HasError);
+        }
+        finally
+        {
+            factory.ConfigureNext = null;
+            await vm.CloseAsync();
+            vm.Dispose();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
+
+    private sealed class CodeBuddyInterruptWireSession : IAcpSession
+    {
+        private readonly AcpSessionRuntime _runtime;
+
+        public CodeBuddyInterruptWireSession(AcpLaunchPlan plan, AcpSessionCallbacks callbacks, Server server)
+        {
+            var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+            var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+            var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+            var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+            server.Attach(clientToAgentServer, agentToClientServer);
+            _runtime = new AcpSessionRuntime(
+                agentToClientClient,
+                clientToAgentClient,
+                new AcpSessionRuntimeOptions
+                {
+                    Dialect = new AcpDialectRegistry().Resolve(plan.DialectId),
+                    PermissionStrategy = plan.PermissionStrategy,
+                    PriorPromptSettleTimeout = TimeSpan.FromSeconds(5),
+                    PostCancelRetryDelays = [TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(20)],
+                    OnPermissionRequest = callbacks.OnPermissionRequest,
+                    OnQuestionRequest = callbacks.OnQuestionRequest,
+                    OnFormElicitationRequest = callbacks.OnFormElicitationRequest,
+                    OnUrlElicitationRequest = callbacks.OnUrlElicitationRequest,
+                });
+            _runtime.EventReceived += evt => EventReceived?.Invoke(evt);
+        }
+
+        public event Action<AcpRuntimeEvent>? EventReceived;
+        public bool IsConnected => !_runtime.IsClosed;
+        public string? SessionId => _runtime.SessionId;
+        public AcpInitializeResult? Initialized => _runtime.Initialized;
+        public AcpSessionModeState? Modes => _runtime.Modes;
+        public IReadOnlyList<AcpSessionConfigOption> ConfigOptions => _runtime.ConfigOptions;
+        public AcpSessionModelState? Models => _runtime.Models;
+        public IReadOnlyList<AcpAvailableCommand> AvailableCommands => _runtime.AvailableCommands;
+        public IAcpDialect Dialect => _runtime.Dialect;
+        public string SourceLabel => "codebuddy-interrupt-wire";
+        public string GetStderrSnapshot() => "";
+        public Task<AcpSessionStartResult> StartAsync(string workingDirectory, IReadOnlyList<string>? additionalDirectories = null, string? resumeSessionId = null, CancellationToken cancellationToken = default) =>
+            _runtime.StartSessionAsync(workingDirectory, additionalDirectories, resumeSessionId, cancellationToken);
+        public Task<AcpPromptResult> PromptAsync(string text, IReadOnlyList<AcpPromptAttachment>? attachments = null, CancellationToken cancellationToken = default) =>
+            _runtime.PromptAsync(text, attachments, cancellationToken);
+        public Task CancelAsync() => _runtime.CancelAsync();
+        public Task SetModeAsync(string modeId, CancellationToken cancellationToken = default) => _runtime.SetModeAsync(modeId, cancellationToken);
+        public Task SetModelAsync(string modelId, CancellationToken cancellationToken = default) => _runtime.SetModelAsync(modelId, cancellationToken);
+        public Task SetConfigOptionAsync(string configId, string value, CancellationToken cancellationToken = default) => _runtime.SetConfigOptionAsync(configId, value, cancellationToken);
+        public Task SetBooleanConfigOptionAsync(string configId, bool value, CancellationToken cancellationToken = default) => _runtime.SetBooleanConfigOptionAsync(configId, value, cancellationToken);
+        public async ValueTask DisposeAsync() => await _runtime.DisposeAsync();
+
+        public sealed class Server : IAsyncDisposable
+        {
+            private Stream? _input;
+            private Stream? _output;
+            private Task? _task;
+            private int _cancelCount;
+            private int _turn2PromptAttempts;
+            private volatile bool _slowTurnReplied;
+
+            public int CancelCount => Volatile.Read(ref _cancelCount);
+            public int Turn2PromptAttempts => Volatile.Read(ref _turn2PromptAttempts);
+            public bool Turn4ArrivedBeforeSlowTurnReplied { get; private set; }
+            public TaskCompletionSource SlowTurnStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public void Attach(Stream input, Stream output)
+            {
+                _input = input;
+                _output = output;
+                _task = Task.Run(() => ServeAsync(input, output));
+            }
+
+            private async Task ServeAsync(Stream input, Stream output)
+            {
+                try
+                {
+                    using var reader = new StreamReader(input, Encoding.UTF8);
+                    await using var writer = new StreamWriter(output, new UTF8Encoding(false)) { AutoFlush = true };
+                    var writeGate = new SemaphoreSlim(1, 1);
+                    async Task SendAsync(JsonObject obj)
+                    {
+                        await writeGate.WaitAsync();
+                        try { await writer.WriteLineAsync(obj.ToJsonString()); }
+                        finally { writeGate.Release(); }
+                    }
+
+                    int? activePromptId = null;
+                    string? activePromptText = null;
+
+                    while (await reader.ReadLineAsync() is { } line)
+                    {
+                        using var doc = JsonDocument.Parse(line);
+                        var root = doc.RootElement;
+                        if (!root.TryGetProperty("method", out var mEl)) continue;
+                        var method = mEl.GetString()!;
+                        var hasId = root.TryGetProperty("id", out var idEl);
+                        var id = hasId ? idEl.GetInt32() : 0;
+
+                        if (method == "initialize")
+                        {
+                            await SendAsync(new JsonObject
+                            {
+                                ["jsonrpc"] = "2.0",
+                                ["id"] = id,
+                                ["result"] = new JsonObject
+                                {
+                                    ["protocolVersion"] = 1,
+                                    ["agentInfo"] = new JsonObject { ["name"] = "codebuddy", ["version"] = "2.185.0" },
+                                    ["agentCapabilities"] = new JsonObject(),
+                                },
+                            });
+                        }
+                        else if (method == "session/new")
+                        {
+                            await SendAsync(new JsonObject
+                            {
+                                ["jsonrpc"] = "2.0",
+                                ["id"] = id,
+                                ["result"] = new JsonObject { ["sessionId"] = "cb-wire-1" },
+                            });
+                        }
+                        else if (method == "session/set_mode")
+                        {
+                            await SendAsync(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = new JsonObject() });
+                        }
+                        else if (method == "session/cancel")
+                        {
+                            Interlocked.Increment(ref _cancelCount);
+                            if (activePromptId is { } pid)
+                            {
+                                var promptText = activePromptText;
+                                activePromptId = null;
+                                activePromptText = null;
+                                if (promptText == "慢速任务")
+                                {
+                                    // Settle slower than CancelGraceTimeout (60ms) and emit a late zombie chunk first.
+                                    _ = Task.Run(async () =>
+                                    {
+                                        await Task.Delay(160);
+                                        await SendAsync(new JsonObject
+                                        {
+                                            ["jsonrpc"] = "2.0",
+                                            ["method"] = "session/update",
+                                            ["params"] = new JsonObject
+                                            {
+                                                ["sessionId"] = "cb-wire-1",
+                                                ["update"] = new JsonObject
+                                                {
+                                                    ["sessionUpdate"] = "agent_message_chunk",
+                                                    ["content"] = new JsonObject { ["type"] = "text", ["text"] = "ZOMBIE_TURN_3" },
+                                                },
+                                            },
+                                        });
+                                        _slowTurnReplied = true;
+                                        await SendAsync(new JsonObject
+                                        {
+                                            ["jsonrpc"] = "2.0",
+                                            ["id"] = pid,
+                                            ["result"] = new JsonObject { ["stopReason"] = "cancelled" },
+                                        });
+                                    });
+                                }
+                                else
+                                {
+                                    await SendAsync(new JsonObject
+                                    {
+                                        ["jsonrpc"] = "2.0",
+                                        ["id"] = pid,
+                                        ["result"] = new JsonObject { ["stopReason"] = "cancelled" },
+                                    });
+                                }
+                            }
+                        }
+                        else if (method == "session/prompt")
+                        {
+                            var text = root.GetProperty("params").GetProperty("prompt")[0].GetProperty("text").GetString() ?? "";
+                            if (text == "帮我做一个复杂方案")
+                            {
+                                activePromptId = id;
+                                activePromptText = text;
+                                for (var step = 1; step <= 2; step++)
+                                {
+                                    await SendAsync(new JsonObject
+                                    {
+                                        ["jsonrpc"] = "2.0",
+                                        ["method"] = "session/update",
+                                        ["params"] = new JsonObject
+                                        {
+                                            ["sessionId"] = "cb-wire-1",
+                                            ["update"] = new JsonObject
+                                            {
+                                                ["sessionUpdate"] = "tool_call",
+                                                ["toolCallId"] = $"tc-{step}",
+                                                ["title"] = $"Step {step}",
+                                                ["kind"] = "read",
+                                                ["status"] = "completed",
+                                            },
+                                        },
+                                    });
+                                }
+                            }
+                            else if (text == "用htm比较好了")
+                            {
+                                var attempt = Interlocked.Increment(ref _turn2PromptAttempts);
+                                if (attempt == 1)
+                                {
+                                    // Lingering cancel state right after session/cancel!
+                                    await SendAsync(new JsonObject
+                                    {
+                                        ["jsonrpc"] = "2.0",
+                                        ["id"] = id,
+                                        ["result"] = new JsonObject { ["stopReason"] = "cancelled" },
+                                    });
+                                }
+                                else
+                                {
+                                    await SendAsync(new JsonObject
+                                    {
+                                        ["jsonrpc"] = "2.0",
+                                        ["method"] = "session/update",
+                                        ["params"] = new JsonObject
+                                        {
+                                            ["sessionId"] = "cb-wire-1",
+                                            ["update"] = new JsonObject
+                                            {
+                                                ["sessionUpdate"] = "agent_message_chunk",
+                                                ["content"] = new JsonObject { ["type"] = "text", ["text"] = "好的，已改用 HTML 输出。" },
+                                            },
+                                        },
+                                    });
+                                    await SendAsync(new JsonObject
+                                    {
+                                        ["jsonrpc"] = "2.0",
+                                        ["id"] = id,
+                                        ["result"] = new JsonObject { ["stopReason"] = "end_turn" },
+                                    });
+                                }
+                            }
+                            else if (text == "慢速任务")
+                            {
+                                activePromptId = id;
+                                activePromptText = text;
+                                SlowTurnStarted.TrySetResult();
+                            }
+                            else if (text == "立即续发任务")
+                            {
+                                if (!_slowTurnReplied) Turn4ArrivedBeforeSlowTurnReplied = true;
+                                await SendAsync(new JsonObject
+                                {
+                                    ["jsonrpc"] = "2.0",
+                                    ["method"] = "session/update",
+                                    ["params"] = new JsonObject
+                                    {
+                                        ["sessionId"] = "cb-wire-1",
+                                        ["update"] = new JsonObject
+                                        {
+                                            ["sessionUpdate"] = "agent_message_chunk",
+                                            ["content"] = new JsonObject { ["type"] = "text", ["text"] = "续发执行完成" },
+                                        },
+                                    },
+                                });
+                                await SendAsync(new JsonObject
+                                {
+                                    ["jsonrpc"] = "2.0",
+                                    ["id"] = id,
+                                    ["result"] = new JsonObject { ["stopReason"] = "end_turn" },
+                                });
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+                {
+                }
+            }
+
+            public async ValueTask DisposeAsync()
+            {
+                try { _input?.Dispose(); } catch { }
+                try { _output?.Dispose(); } catch { }
+                if (_task is not null)
+                {
+                    try { await _task.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
+                }
+            }
+        }
+    }
 }

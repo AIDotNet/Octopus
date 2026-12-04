@@ -3165,6 +3165,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 await pump;
             }
         }
+        else if (_pumpTask is { IsCompleted: false } exitingPump)
+        {
+            await exitingPump;
+        }
 
         // Guard against the narrow window where the previous pump exited just as _urgentPrompt was set.
         if (!_disposed && ReferenceEquals(_urgentPrompt, urgent))
@@ -3174,20 +3178,49 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
     }
 
-    private Task StartPumpAsync(QueuedPrompt? initialPrompt = null)
+    private async Task StartPumpAsync(QueuedPrompt? initialPrompt = null)
     {
-        if (_pumpTask is { IsCompleted: false })
+        if (_pumpTask is { IsCompleted: false } existingPump)
         {
             if (initialPrompt is not null)
             {
-                QueuedPrompts.Insert(0, initialPrompt);
-                RefreshQueueState();
+                if (!IsQueuePaused)
+                {
+                    QueuedPrompts.Insert(0, initialPrompt);
+                    RefreshQueueState();
+                }
+                else
+                {
+                    await existingPump;
+                    if (_disposed || _session is null) return;
+                    await StartPumpAsync(initialPrompt);
+                    return;
+                }
             }
-            return _pumpTask;
+            await existingPump;
+            if (initialPrompt is not null && !_disposed && _session is not null
+                && (_pumpTask is null || _pumpTask.IsCompleted)
+                && QueuedPrompts.Remove(initialPrompt))
+            {
+                RefreshQueueState();
+                await StartPumpAsync(initialPrompt);
+            }
+            return;
         }
 
-        _pumpTask = RunTurnPumpAsync(initialPrompt);
-        return _pumpTask;
+        var pump = RunTurnPumpAsync(initialPrompt);
+        _pumpTask = pump;
+        try
+        {
+            await pump;
+        }
+        finally
+        {
+            if (ReferenceEquals(_pumpTask, pump))
+            {
+                _pumpTask = null;
+            }
+        }
     }
 
     private async Task RunTurnPumpAsync(QueuedPrompt? initialPrompt)
@@ -3418,6 +3451,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var operationId = !string.IsNullOrWhiteSpace(operationIdOverride) ? operationIdOverride : collabTurn?.TaskId;
         var turnStartedAt = DateTimeOffset.UtcNow;
         var turnSettled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var turnCts = new CancellationTokenSource();
+        var previousTurnCts = _turnCts;
+        _turnCts = turnCts;
+        previousTurnCts?.Dispose();
         var myEpoch = Interlocked.Increment(ref _turnEpochSeq);
         _dropLateTurnEvents = false;
         Volatile.Write(ref _cancelledTurnEpoch, 0);
@@ -3462,8 +3499,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
 
         State = AgentGuiState.Working;
-        _turnCts?.Dispose();
-        _turnCts = new CancellationTokenSource();
 
         var keepOwnership = false;
         PendingSessionHandoff? deliveredHandoff = null;
@@ -3496,7 +3531,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     if (sep <= 0) continue;
                     var providerId = pm.Path[..sep];
                     var ctxItemId = pm.Path[(sep + 2)..];
-                    var block = await _pluginAgents.ResolveContextAsync(providerId, ctxItemId, WorkingDirectory, AgentId, _turnCts.Token).ConfigureAwait(false);
+                    var block = await _pluginAgents.ResolveContextAsync(providerId, ctxItemId, WorkingDirectory, AgentId, turnCts.Token);
                     if (!string.IsNullOrWhiteSpace(block))
                     {
                         promptToSend += block;
@@ -3514,7 +3549,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 promptToSend += "\n\n" + string.Join("\n\n", _pluginPromptSuffixes);
             }
 
-            var promptResult = await session.PromptAsync(promptToSend, acpAttachments, _turnCts.Token);
+            var promptResult = await session.PromptAsync(promptToSend, acpAttachments, turnCts.Token);
             var turnElapsedSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(telemetryStartTs).TotalSeconds;
             var stopNotice = FormatStopReasonNotice(promptResult.StopReason);
             var stopKind = ClassifyStopKind(promptResult.StopReason, _manualStopRequested);
@@ -3745,7 +3780,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 SetUi(() => Composer.SelectedPermissionId = restorePerm);
                 if (!string.IsNullOrWhiteSpace(restorePerm))
                 {
-                    await ApplyPermissionAsync(restorePerm).ConfigureAwait(false);
+                    await ApplyPermissionAsync(restorePerm);
                 }
             }
             if (!keepOwnership && collabTurn is { DeliveryId: { Length: > 0 } delId })
@@ -4597,10 +4632,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var session = _session;
         if (session is null || (!_isTurnActive && !IsTurnActive)) return;
 
+        RejectAllPendingApprovals();
         if (isManualStop)
         {
             _manualStopRequested = true;
-            RejectAllPendingApprovals();
             if (_urgentPrompt is { } pendingUrgent)
             {
                 _urgentPrompt = null;
@@ -4611,13 +4646,23 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
         var turnSettled = _activeTurnSettled;
         var turnCts = _turnCts;
+        var turnEpoch = Volatile.Read(ref _currentTurnEpoch);
         if (turnSettled is null || turnSettled.Task.IsCompleted) return;
 
         // Clicking Stop a second time on the same active turn forces an immediate local abort.
+        // A concurrent Send Now wait lets the active graceful cancel settle instead of racing the agent.
         if (ReferenceEquals(_cancellingTurn, turnSettled))
         {
-            MarkCurrentTurnCancelled();
-            try { turnCts?.Cancel(); } catch (ObjectDisposedException) { }
+            if (isManualStop)
+            {
+                if (!turnSettled.Task.IsCompleted)
+                {
+                    MarkTurnCancelled(turnEpoch);
+                    try { turnCts?.Cancel(); } catch (ObjectDisposedException) { }
+                }
+                return;
+            }
+            try { await turnSettled.Task.WaitAsync(CancelGraceTimeout); } catch { }
             return;
         }
 
@@ -4641,14 +4686,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 using var graceCts = new CancellationTokenSource();
                 var delayTask = Task.Delay(CancelGraceTimeout, graceCts.Token);
                 var completed = await Task.WhenAny(settledTask, delayTask);
-                if (ReferenceEquals(completed, settledTask))
+                if (ReferenceEquals(completed, settledTask) || settledTask.IsCompleted)
                 {
                     graceCts.Cancel();
                 }
                 else
                 {
                     // Agent did not settle session/prompt within grace window -> force local RPC abort.
-                    MarkCurrentTurnCancelled();
+                    MarkTurnCancelled(turnEpoch);
                     try { turnCts?.Cancel(); } catch (ObjectDisposedException) { }
                     try { await settledTask.WaitAsync(TimeSpan.FromMilliseconds(500)); } catch { }
                 }
@@ -5553,14 +5598,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         });
     }
 
-    private void MarkCurrentTurnCancelled()
+    private void MarkTurnCancelled(long targetEpoch)
     {
-        _dropLateTurnEvents = true;
-        var epoch = Volatile.Read(ref _currentTurnEpoch);
-        if (epoch > 0)
+        if (targetEpoch <= 0 || Volatile.Read(ref _currentTurnEpoch) != targetEpoch)
         {
-            Volatile.Write(ref _cancelledTurnEpoch, epoch);
+            return;
         }
+        _dropLateTurnEvents = true;
+        Volatile.Write(ref _cancelledTurnEpoch, targetEpoch);
     }
 
     private static Task RunOnUiAsync(Action action)
