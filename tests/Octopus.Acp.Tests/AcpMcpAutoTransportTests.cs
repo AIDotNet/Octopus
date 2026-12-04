@@ -27,7 +27,84 @@ public sealed class AcpMcpAutoTransportTests
 
         var stdioOnly = AcpProtocolParser.SerializeMcpServers([config], new AcpMcpCapabilities { Http = false });
         Assert.Single(stdioOnly);
-        Assert.Null(stdioOnly[0]!["type"]);
+        Assert.Equal("stdio", stdioOnly[0]!["type"]?.GetValue<string>());
         Assert.Equal("/usr/local/bin/octopus-signal", stdioOnly[0]!["command"]?.GetValue<string>());
+    }
+
+    [Fact]
+    public void SerializeMcpServers_emits_empty_array_and_valid_typed_entries_and_filters_malformed()
+    {
+        var empty = AcpProtocolParser.SerializeMcpServers(null, new AcpMcpCapabilities());
+        Assert.NotNull(empty);
+        Assert.Empty(empty);
+
+        var servers = new List<AcpMcpServerConfig>
+        {
+            new()
+            {
+                Name = "stdio-srv",
+                Transport = "stdio",
+                Command = "/usr/bin/mcp-stdio",
+                Args = ["--flag"],
+                Env = new Dictionary<string, string> { ["TOKEN"] = "secret" },
+                Enabled = true,
+            },
+            new()
+            {
+                Name = "http-fallback-stdio",
+                Transport = "http",
+                Url = "http://127.0.0.1:4321/mcp",
+                Command = "/usr/bin/octopus-signal",
+                Args = ["--mcp"],
+                Enabled = true,
+            },
+            new()
+            {
+                Name = "malformed-unknown-transport",
+                Transport = "websocket",
+                Command = "/usr/bin/ws",
+                Url = "ws://127.0.0.1:4321",
+                Enabled = true,
+            },
+            new()
+            {
+                Name = "malformed-bad-url",
+                Transport = "http",
+                Url = "not-a-valid-url",
+                Enabled = true,
+            },
+            new()
+            {
+                Name = "malformed-no-command",
+                Transport = "stdio",
+                Command = "   ",
+                Enabled = true,
+            },
+            new()
+            {
+                Name = "disabled-srv",
+                Transport = "stdio",
+                Command = "/usr/bin/disabled",
+                Enabled = false,
+            },
+        };
+
+        var serialized = AcpProtocolParser.SerializeMcpServers(servers, new AcpMcpCapabilities { Http = false, Sse = false });
+        Assert.Equal(2, serialized.Count);
+        foreach (var node in serialized)
+        {
+            var obj = Assert.IsType<System.Text.Json.Nodes.JsonObject>(node);
+            Assert.Equal("stdio", obj["type"]?.GetValue<string>());
+            Assert.NotNull(obj["name"]?.GetValue<string>());
+            Assert.NotNull(obj["command"]?.GetValue<string>());
+            Assert.IsType<System.Text.Json.Nodes.JsonArray>(obj["args"]);
+            Assert.IsType<System.Text.Json.Nodes.JsonArray>(obj["env"]);
+        }
+
+        var withHttpCap = AcpProtocolParser.SerializeMcpServers(servers, new AcpMcpCapabilities { Http = true, Sse = false });
+        Assert.Equal(2, withHttpCap.Count);
+        Assert.Equal("stdio", withHttpCap[0]!["type"]?.GetValue<string>());
+        Assert.Equal("http", withHttpCap[1]!["type"]?.GetValue<string>());
+        Assert.Equal("http://127.0.0.1:4321/mcp", withHttpCap[1]!["url"]?.GetValue<string>());
     }
 }

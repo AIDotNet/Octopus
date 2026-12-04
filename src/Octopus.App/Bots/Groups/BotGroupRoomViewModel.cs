@@ -329,6 +329,8 @@ public sealed partial class BotGroupTurnItemViewModel : ObservableObject
     private readonly Func<string, Task> _stopBot;
     private readonly Action<string> _replyBot;
     private readonly Action<string, string> _inspectSession;
+    private readonly Func<string, string, bool, Task>? _retryTurn;
+    private readonly string _messageId;
 
     private BotGroupTurnStatus _status;
     private string _statusLabel = "";
@@ -349,7 +351,9 @@ public sealed partial class BotGroupTurnItemViewModel : ObservableObject
         BotGroupMemberLiveActivity? liveActivity,
         Func<string, Task> stopBot,
         Action<string> replyBot,
-        Action<string, string> inspectSession)
+        Action<string, string> inspectSession,
+        string messageId = "",
+        Func<string, string, bool, Task>? retryTurn = null)
     {
         OperationId = turn.OperationId;
         BotId = turn.BotId;
@@ -363,6 +367,8 @@ public sealed partial class BotGroupTurnItemViewModel : ObservableObject
         _stopBot = stopBot;
         _replyBot = replyBot;
         _inspectSession = inspectSession;
+        _messageId = messageId;
+        _retryTurn = retryTurn;
 
         _status = turn.Status;
         _statusLabel = FormatStatusLabel(turn.Status);
@@ -391,6 +397,10 @@ public sealed partial class BotGroupTurnItemViewModel : ObservableObject
     public bool IsStopped => _status == BotGroupTurnStatus.Stopped;
     public bool IsFailed => _status == BotGroupTurnStatus.Failed;
     public bool IsActive => IsQueued || IsRunning;
+    public bool CanRetry => _retryTurn is not null && !string.IsNullOrWhiteSpace(_messageId) && (IsFailed || IsStopped);
+    public bool ShowErrorRetryActions => _retryTurn is not null && !string.IsNullOrWhiteSpace(_messageId) && IsFailed;
+    public string RetryLabel => PluginText.Get("重试", "Retry");
+    public string RetryFreshSessionLabel => PluginText.Get("新会话重试", "Fresh session");
     /// <summary>Completed historical cards stay quiet; status chip only appears while active, stopped, or failed.</summary>
     public bool ShowStatusChip => !IsCompleted;
     public string StatusLabel => _statusLabel;
@@ -524,6 +534,8 @@ public sealed partial class BotGroupTurnItemViewModel : ObservableObject
                 OnPropertyChanged(nameof(IsStopped));
                 OnPropertyChanged(nameof(IsFailed));
                 OnPropertyChanged(nameof(IsActive));
+                OnPropertyChanged(nameof(CanRetry));
+                OnPropertyChanged(nameof(ShowErrorRetryActions));
                 OnPropertyChanged(nameof(ShowStatusChip));
                 OnPropertyChanged(nameof(HasLiveActivity));
             }
@@ -638,6 +650,18 @@ public sealed partial class BotGroupTurnItemViewModel : ObservableObject
 
     [RelayCommand]
     private Task StopAsync() => _stopBot(BotId);
+
+    [RelayCommand]
+    private Task RetryAsync() =>
+        _retryTurn is not null && !string.IsNullOrWhiteSpace(_messageId)
+            ? _retryTurn(_messageId, OperationId, false)
+            : Task.CompletedTask;
+
+    [RelayCommand]
+    private Task RetryFreshSessionAsync() =>
+        _retryTurn is not null && !string.IsNullOrWhiteSpace(_messageId)
+            ? _retryTurn(_messageId, OperationId, true)
+            : Task.CompletedTask;
 
     [RelayCommand]
     private void Reply() => _replyBot(BotId);
@@ -1593,7 +1617,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
                     }
                     else
                     {
-                        var createdTurn = CreateTurnViewModel(turn, preview, activity);
+                        var createdTurn = CreateTurnViewModel(msg.Id, turn, preview, activity);
                         _turnsByOp[turn.OperationId] = createdTurn;
                         existingMsg.AppendTurn(createdTurn);
                         turnsStateChanged = true;
@@ -1635,7 +1659,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
             var activity = turn.Status == BotGroupTurnStatus.Running
                 ? _groups.GetMemberLiveActivity(group.Id, _activeThreadId, turn.BotId)
                 : null;
-            var turnVm = CreateTurnViewModel(turn, preview, activity);
+            var turnVm = CreateTurnViewModel(msg.Id, turn, preview, activity);
             _turnsByOp[turn.OperationId] = turnVm;
             turnVms.Add(turnVm);
         }
@@ -1678,6 +1702,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
     }
 
     private BotGroupTurnItemViewModel CreateTurnViewModel(
+        string messageId,
         BotGroupTurn turn,
         string? preview,
         BotGroupMemberLiveActivity? liveActivity)
@@ -1699,7 +1724,22 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
             liveActivity,
             StopSingleBotAsync,
             ReplyToBot,
-            InspectMemberSessionInline);
+            InspectMemberSessionInline,
+            messageId,
+            RetryTurnAsync);
+    }
+
+    private async Task RetryTurnAsync(string messageId, string operationId, bool freshSession)
+    {
+        if (string.IsNullOrWhiteSpace(_activeGroupId)) return;
+        try
+        {
+            await _groups.RetryTurnAsync(_activeGroupId, messageId, operationId, freshSession);
+        }
+        catch (Exception ex)
+        {
+            SendErrorText = ex.Message;
+        }
     }
 
     private string? FormatPausedTargets(BotGroupMessage msg)

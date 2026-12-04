@@ -18,6 +18,8 @@ public sealed class AcpPeerHandlers
     public Action<string>? OnResponse { get; init; }
     public Action<string>? OnOtherLine { get; init; }
     public Action<string>? OnDiagnostic { get; init; }
+    /// <summary>Optional opt-in raw wire observer: (direction "-->" or "<--", jsonLine).</summary>
+    public Action<string, string>? OnWireTrace { get; init; }
     public Action<Exception>? OnClose { get; init; }
 }
 
@@ -286,6 +288,14 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
         {
             throw _closedError ?? new AcpConnectionClosedException();
         }
+        TraceWire("-->", json);
+    }
+
+    private void TraceWire(string direction, string json)
+    {
+        if (_handlers.OnWireTrace is not { } trace) return;
+        try { trace(direction, json); }
+        catch { /* Wire trace observers cannot break transport. */ }
     }
 
     private async Task TryNotifyCancelRequestAsync(long requestId)
@@ -362,6 +372,10 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
         using (doc)
         {
             if (IsClosed && !_drainingNotifications) return;
+            if (_handlers.OnWireTrace is not null)
+            {
+                TraceWire("<--", doc.RootElement.GetRawText());
+            }
             var root = doc.RootElement;
             var hasMethod = root.TryGetProperty("method", out var methodEl) && methodEl.ValueKind == JsonValueKind.String;
             var hasId = root.TryGetProperty("id", out var idEl) && idEl.ValueKind is JsonValueKind.Number or JsonValueKind.String;
