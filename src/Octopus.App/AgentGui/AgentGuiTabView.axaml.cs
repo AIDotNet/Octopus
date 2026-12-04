@@ -101,6 +101,12 @@ public partial class AgentGuiTabView : UserControl, ITabContent
             _model.IsImpactedFilesOpen = false;
             return;
         }
+        if (_model.IsSessionHistoryOpen)
+        {
+            e.Handled = true;
+            _model.IsSessionHistoryOpen = false;
+            return;
+        }
         if (_model.IsExportMenuOpen)
         {
             e.Handled = true;
@@ -152,6 +158,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         {
             _model.ScrollToBottomRequested -= OnScrollToBottom;
             _model.FocusComposerRequested -= OnFocusComposerRequested;
+            _model.CopyTextRequested -= OnCopyTextRequested;
             _model.PropertyChanged -= OnModelPropertyChanged;
         }
         _model = DataContext as AgentGuiTabViewModel;
@@ -160,6 +167,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
             SyncWorkingDirectoryBase();
             _model.ScrollToBottomRequested += OnScrollToBottom;
             _model.FocusComposerRequested += OnFocusComposerRequested;
+            _model.CopyTextRequested += OnCopyTextRequested;
             _model.PropertyChanged += OnModelPropertyChanged;
             if (_isAttached)
             {
@@ -171,6 +179,15 @@ public partial class AgentGuiTabView : UserControl, ITabContent
                     PinAndScrollToBottomOnEntry();
                 }
             }
+        }
+    }
+
+    private void OnCopyTextRequested(object? sender, string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+        {
+            _ = RichClipboardWriter.WritePlainTextAsync(clipboard, text);
         }
     }
 

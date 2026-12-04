@@ -38,10 +38,13 @@ public sealed class DevinSessionSource : ISessionSource
     public Task<IReadOnlyList<AgentSessionInfo>> ListAsync(string accountDirectory, string projectPath, CancellationToken cancellationToken = default) =>
         Task.Run<IReadOnlyList<AgentSessionInfo>>(() => List(accountDirectory, projectPath, cancellationToken), cancellationToken);
 
+    public Task<IReadOnlyList<AgentSessionInfo>> ListAllAsync(string accountDirectory, CancellationToken cancellationToken = default) =>
+        Task.Run<IReadOnlyList<AgentSessionInfo>>(() => List(accountDirectory, projectPath: null, cancellationToken), cancellationToken);
+
     public Task<SessionTranscript> ReadAsync(AgentSessionInfo session, CancellationToken cancellationToken = default) =>
         Task.Run(() => Read(session, cancellationToken), cancellationToken);
 
-    private List<AgentSessionInfo> List(string accountDirectory, string projectPath, CancellationToken ct)
+    private List<AgentSessionInfo> List(string accountDirectory, string? projectPath, CancellationToken ct)
     {
         var dbPath = Path.Combine(accountDirectory, "sessions.db");
         if (!File.Exists(dbPath)) return [];
@@ -62,9 +65,10 @@ public sealed class DevinSessionSource : ISessionSource
                 {
                     ct.ThrowIfCancellationRequested();
                     var workingDirectory = reader.IsDBNull(1) ? "" : reader.GetString(1);
-                    if (!SamePath(workingDirectory, projectPath)) continue;
+                    if (projectPath is not null && !SamePath(workingDirectory, projectPath)) continue;
                     rows.Add(new SessionRow(
                         reader.GetString(0),
+                        string.IsNullOrWhiteSpace(workingDirectory) ? null : workingDirectory,
                         reader.IsDBNull(2) ? null : reader.GetString(2),
                         reader.IsDBNull(3) ? null : reader.GetString(3),
                         reader.GetInt64(4),
@@ -90,7 +94,10 @@ public sealed class DevinSessionSource : ISessionSource
                     summary.UserCount + summary.AssistantCount,
                     summary.Model ?? row.Model,
                     GitBranch: null,
-                    dbPath));
+                    dbPath,
+                    WorkingDirectory: row.WorkingDirectory,
+                    Summary: summary.LastAssistant,
+                    SummaryRole: summary.LastAssistant is not null ? "assistant" : null));
             }
             result.Sort(static (a, b) => b.UpdatedAt.CompareTo(a.UpdatedAt));
             return result;
@@ -169,8 +176,8 @@ public sealed class DevinSessionSource : ISessionSource
         return new SessionTranscript(session, turns.ConvertAll(static t => t.Build()));
     }
 
-    private sealed record SessionRow(string Id, string? Title, string? Model, long CreatedAt, long UpdatedAt, long? MainChainId);
-    private sealed record ChainSummary(int UserCount, int AssistantCount, string? FirstPrompt, string? Model);
+    private sealed record SessionRow(string Id, string? WorkingDirectory, string? Title, string? Model, long CreatedAt, long UpdatedAt, long? MainChainId);
+    private sealed record ChainSummary(int UserCount, int AssistantCount, string? FirstPrompt, string? LastAssistant, string? Model);
     private sealed record ChainRow(long CreatedAt, string ChatMessage);
 
     private static ChainSummary ReadChainSummary(SqliteConnection connection, string sessionId, long? leaf, CancellationToken ct)
@@ -178,6 +185,7 @@ public sealed class DevinSessionSource : ISessionSource
         var users = 0;
         var assistants = 0;
         string? firstPrompt = null;
+        string? lastAssistant = null;
         string? model = null;
         using var command = ChainCommand(connection, sessionId, leaf, summary: true);
         using var reader = command.ExecuteReader();
@@ -194,9 +202,14 @@ public sealed class DevinSessionSource : ISessionSource
             {
                 assistants++;
                 if (!reader.IsDBNull(4) && reader.GetString(4) is { Length: > 0 } generationModel) model = generationModel;
+                if (!reader.IsDBNull(5) && reader.GetString(5) is { Length: > 0 } replyText)
+                {
+                    var preview = Shorten(replyText);
+                    if (!string.IsNullOrEmpty(preview)) lastAssistant = preview;
+                }
             }
         }
-        return new ChainSummary(users, assistants, firstPrompt, model);
+        return new ChainSummary(users, assistants, firstPrompt, lastAssistant, model);
     }
 
     private static List<ChainRow> ReadChainRows(SqliteConnection connection, string sessionId, long? leaf, CancellationToken ct)
@@ -223,7 +236,9 @@ public sealed class DevinSessionSource : ISessionSource
               CASE WHEN json_extract(m.chat_message, '$.role') = 'user'
                     AND json_extract(m.chat_message, '$.metadata.is_user_input') = 1
                    THEN json_extract(m.chat_message, '$.content') END,
-              json_extract(m.chat_message, '$.metadata.generation_model')
+              json_extract(m.chat_message, '$.metadata.generation_model'),
+              CASE WHEN json_extract(m.chat_message, '$.role') = 'assistant'
+                   THEN json_extract(m.chat_message, '$.content') END
               """
             : "m.created_at, m.chat_message";
         // Compaction restarts the parent chain at a fresh system prefix and copies the tail it keeps. A copied node

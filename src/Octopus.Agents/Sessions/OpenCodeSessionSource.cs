@@ -32,6 +32,9 @@ public sealed class OpenCodeSessionSource : ISessionSource
     public Task<IReadOnlyList<AgentSessionInfo>> ListAsync(string accountDirectory, string projectPath, CancellationToken cancellationToken = default) =>
         Task.Run<IReadOnlyList<AgentSessionInfo>>(() => List(accountDirectory, projectPath, cancellationToken), cancellationToken);
 
+    public Task<IReadOnlyList<AgentSessionInfo>> ListAllAsync(string accountDirectory, CancellationToken cancellationToken = default) =>
+        Task.Run<IReadOnlyList<AgentSessionInfo>>(() => List(accountDirectory, projectPath: null, cancellationToken), cancellationToken);
+
     public Task<SessionTranscript> ReadAsync(AgentSessionInfo session, CancellationToken cancellationToken = default) =>
         Task.Run(() => Read(session, cancellationToken), cancellationToken);
 
@@ -45,7 +48,7 @@ public sealed class OpenCodeSessionSource : ISessionSource
         return Path.Combine(accountDirectory, "opencode.db");
     }
 
-    private List<AgentSessionInfo> List(string accountDirectory, string projectPath, CancellationToken ct)
+    private List<AgentSessionInfo> List(string accountDirectory, string? projectPath, CancellationToken ct)
     {
         var dbPath = DatabasePath(accountDirectory);
         if (!File.Exists(dbPath)) return [];
@@ -67,9 +70,10 @@ public sealed class OpenCodeSessionSource : ISessionSource
                 {
                     ct.ThrowIfCancellationRequested();
                     var directory = reader.IsDBNull(1) ? "" : reader.GetString(1);
-                    if (!SamePath(directory, projectPath)) continue;
+                    if (projectPath is not null && !SamePath(directory, projectPath)) continue;
                     rows.Add(new SessionRow(
                         reader.GetString(0),
+                        string.IsNullOrWhiteSpace(directory) ? null : directory,
                         reader.IsDBNull(2) ? null : reader.GetString(2),
                         reader.IsDBNull(3) ? null : reader.GetString(3),
                         reader.GetInt64(4),
@@ -83,17 +87,23 @@ public sealed class OpenCodeSessionSource : ISessionSource
                 ct.ThrowIfCancellationRequested();
                 var summary = ReadMessageSummary(connection, row.Id, ct);
                 if (summary.UserCount + summary.AssistantCount == 0) continue;
+                var title = NonEmpty(row.Title) ?? Shorten(summary.FirstPrompt) ?? row.Id;
+                var preview = summary.LastAssistant;
+                var previewRole = preview is not null ? "assistant" : null;
                 result.Add(new AgentSessionInfo(
                     Id,
                     accountDirectory,
                     row.Id,
-                    NonEmpty(row.Title) ?? Shorten(summary.FirstPrompt) ?? row.Id,
+                    title,
                     UnixMilliseconds(row.CreatedAt),
                     UnixMilliseconds(row.UpdatedAt),
                     summary.UserCount + summary.AssistantCount,
                     summary.Model ?? ModelOf(row.ModelJson),
                     GitBranch: null,
-                    dbPath));
+                    dbPath,
+                    WorkingDirectory: row.Directory,
+                    Summary: preview,
+                    SummaryRole: previewRole));
             }
             result.Sort(static (a, b) => b.UpdatedAt.CompareTo(a.UpdatedAt));
             return result;
@@ -182,14 +192,15 @@ public sealed class OpenCodeSessionSource : ISessionSource
         }
     }
 
-    private sealed record SessionRow(string Id, string? Title, string? ModelJson, long CreatedAt, long UpdatedAt);
-    private sealed record MessageSummary(int UserCount, int AssistantCount, string? FirstPrompt, string? Model);
+    private sealed record SessionRow(string Id, string? Directory, string? Title, string? ModelJson, long CreatedAt, long UpdatedAt);
+    private sealed record MessageSummary(int UserCount, int AssistantCount, string? FirstPrompt, string? LastAssistant, string? Model);
 
     private static MessageSummary ReadMessageSummary(SqliteConnection connection, string sessionId, CancellationToken ct)
     {
         var users = 0;
         var assistants = 0;
         string? firstPrompt = null;
+        string? lastAssistant = null;
         string? model = null;
         using var command = connection.CreateCommand();
         command.CommandText = """
@@ -225,9 +236,13 @@ public sealed class OpenCodeSessionSource : ISessionSource
             {
                 assistants++;
                 model = Str(root, "modelID") ?? model;
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    lastAssistant = Shorten(text);
+                }
             }
         }
-        return new MessageSummary(users, assistants, firstPrompt, model);
+        return new MessageSummary(users, assistants, firstPrompt, lastAssistant, model);
     }
 
     private static SqliteConnection OpenReadOnly(string dbPath)

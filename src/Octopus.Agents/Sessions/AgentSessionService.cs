@@ -31,6 +31,18 @@ public interface IAgentSessionService
     /// <summary>The sessions of one agent in a project, every account it has on this machine.</summary>
     Task<AgentSessionGroup> ListAsync(AgentDefinition agent, string projectPath, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Lists local sessions for one agent across discovered accounts (plus optional extra directories).
+    /// When <paramref name="projectPaths"/> is null or empty, enumerates sessions across all workspaces via
+    /// <see cref="ISessionSource.ListAllAsync"/>.
+    /// </summary>
+    Task<IReadOnlyList<AgentSessionInfo>> ListLocalIndexAsync(
+        AgentDefinition agent,
+        IReadOnlyCollection<string>? projectPaths = null,
+        IReadOnlyCollection<string>? extraAccountDirectories = null,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<AgentSessionInfo>>([]);
+
     Task<SessionTranscript> ReadAsync(AgentSessionInfo session, CancellationToken cancellationToken = default);
 
     /// <summary>The ways a session of <paramref name="sourceAgentId"/> can reach <paramref name="target"/>, native first.</summary>
@@ -124,6 +136,114 @@ public sealed class AgentSessionService : IAgentSessionService
             .OrderByDescending(a => a.Sessions.Max(s => s.UpdatedAt))
             .ToList();
         return new AgentSessionGroup(agent, true, accounts);
+    }
+
+    public async Task<IReadOnlyList<AgentSessionInfo>> ListLocalIndexAsync(
+        AgentDefinition agent,
+        IReadOnlyCollection<string>? projectPaths = null,
+        IReadOnlyCollection<string>? extraAccountDirectories = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_sources.TryGetValue(agent.Id, out var source)) return [];
+        var defaultDirectory = ResolveDefaultDirectory(agent);
+        var directories = await DirectoriesAsync(agent, defaultDirectory, cancellationToken).ConfigureAwait(false);
+        var seenDirs = new HashSet<string>(directories, PathKey.Comparer);
+
+        void TryAddDir(string? candidate)
+        {
+            if (string.IsNullOrWhiteSpace(candidate)) return;
+            var normalized = SignalAccounts.NormalizeDirectory(candidate, _home);
+            if (normalized.Length > 0 && Directory.Exists(normalized) && seenDirs.Add(normalized))
+            {
+                directories.Add(normalized);
+            }
+        }
+
+        if (extraAccountDirectories is not null)
+        {
+            foreach (var extra in extraAccountDirectories) TryAddDir(extra);
+        }
+
+        if (agent.Id is PiSessionSource.OmpId or PiSessionSource.PiId)
+        {
+            TryAddDir(Environment.GetEnvironmentVariable("PI_CODING_AGENT_SESSION_DIR"));
+            TryAddDir(Environment.GetEnvironmentVariable("PI_CODING_AGENT_DIR"));
+            TryAddDir(Path.Combine(_home, ".omp", "agent"));
+            TryAddDir(Path.Combine(_home, ".pi", "agent"));
+        }
+
+        if (directories.Count == 0) return [];
+
+        var distinctPaths = projectPaths?
+            .Where(static p => !string.IsNullOrWhiteSpace(p))
+            .Distinct(PathKey.Comparer)
+            .ToList();
+
+        var tasks = new List<Task<IReadOnlyList<AgentSessionInfo>>>();
+        if (distinctPaths is { Count: > 0 })
+        {
+            foreach (var dir in directories)
+            {
+                foreach (var projectPath in distinctPaths)
+                {
+                    tasks.Add(SafeListAsync(source, dir, projectPath, cancellationToken));
+                }
+            }
+        }
+        else
+        {
+            foreach (var dir in directories)
+            {
+                tasks.Add(SafeListAllAsync(source, dir, cancellationToken));
+            }
+        }
+
+        var batches = await Task.WhenAll(tasks).ConfigureAwait(false);
+        var merged = new Dictionary<string, AgentSessionInfo>(StringComparer.Ordinal);
+        foreach (var batch in batches)
+        {
+            foreach (var item in batch)
+            {
+                if (!merged.TryGetValue(item.SessionId, out var existing) || IsRicherOrNewer(item, existing))
+                {
+                    merged[item.SessionId] = item;
+                }
+            }
+        }
+        var result = merged.Values.ToList();
+        result.Sort(static (a, b) => b.UpdatedAt.CompareTo(a.UpdatedAt));
+        return result;
+    }
+
+    private static async Task<IReadOnlyList<AgentSessionInfo>> SafeListAsync(ISessionSource source, string directory, string projectPath, CancellationToken ct)
+    {
+        try
+        {
+            return await source.ListAsync(directory, projectPath, ct).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    private static async Task<IReadOnlyList<AgentSessionInfo>> SafeListAllAsync(ISessionSource source, string directory, CancellationToken ct)
+    {
+        try
+        {
+            return await source.ListAllAsync(directory, ct).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    private static bool IsRicherOrNewer(AgentSessionInfo candidate, AgentSessionInfo existing)
+    {
+        if (candidate.UpdatedAt != existing.UpdatedAt) return candidate.UpdatedAt > existing.UpdatedAt;
+        if (candidate.MessageCount != existing.MessageCount) return candidate.MessageCount > existing.MessageCount;
+        return !string.IsNullOrWhiteSpace(candidate.Summary) && string.IsNullOrWhiteSpace(existing.Summary);
     }
 
     public Task<SessionTranscript> ReadAsync(AgentSessionInfo session, CancellationToken cancellationToken = default) =>

@@ -40,6 +40,8 @@ public sealed class ClaudeSessionSource : ISessionSource
         long WriteTicks,
         string? Cwd,
         string? Title,
+        string? Summary,
+        string? SummaryRole,
         DateTimeOffset? Started,
         DateTimeOffset? Updated,
         int MessageCount,
@@ -53,6 +55,9 @@ public sealed class ClaudeSessionSource : ISessionSource
     public Task<IReadOnlyList<AgentSessionInfo>> ListAsync(string accountDirectory, string projectPath, CancellationToken cancellationToken = default) =>
         Task.Run<IReadOnlyList<AgentSessionInfo>>(() => List(accountDirectory, projectPath, cancellationToken), cancellationToken);
 
+    public Task<IReadOnlyList<AgentSessionInfo>> ListAllAsync(string accountDirectory, CancellationToken cancellationToken = default) =>
+        Task.Run<IReadOnlyList<AgentSessionInfo>>(() => ListAll(accountDirectory, cancellationToken), cancellationToken);
+
     public Task<SessionTranscript> ReadAsync(AgentSessionInfo session, CancellationToken cancellationToken = default) =>
         Task.Run(() => new SessionTranscript(session, ReadTurnsFromFile(session.FilePath, cancellationToken)), cancellationToken);
 
@@ -65,37 +70,69 @@ public sealed class ClaudeSessionSource : ISessionSource
         var result = new List<AgentSessionInfo>();
         foreach (var folder in ClaudeProjectFolder.Candidates(accountDirectory, projectPath))
         {
-            string[] files;
-            try
-            {
-                files = Directory.GetFiles(folder, "*.jsonl", SearchOption.TopDirectoryOnly);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                continue;
-            }
-            foreach (var file in files)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var scan = ScanCached(file, cancellationToken);
-                if (scan is null || !SamePath(scan.Cwd, projectPath)) continue;
-                var sessionId = Path.GetFileNameWithoutExtension(file);
-                var fallback = new DateTimeOffset(scan.WriteTicks, TimeSpan.Zero);
-                result.Add(new AgentSessionInfo(
-                    Id,
-                    accountDirectory,
-                    sessionId,
-                    scan.Title ?? sessionId,
-                    scan.Started ?? scan.Updated ?? fallback,
-                    scan.Updated ?? fallback,
-                    scan.MessageCount,
-                    scan.Model,
-                    scan.GitBranch,
-                    file));
-            }
+            AppendFolderSessions(folder, accountDirectory, projectPath, result, cancellationToken);
         }
         result.Sort((a, b) => b.UpdatedAt.CompareTo(a.UpdatedAt));
         return result;
+    }
+
+    private List<AgentSessionInfo> ListAll(string accountDirectory, CancellationToken cancellationToken)
+    {
+        var projectsRoot = Path.Combine(accountDirectory, "projects");
+        if (!Directory.Exists(projectsRoot)) return [];
+        var result = new List<AgentSessionInfo>();
+        IEnumerable<string> folders;
+        try
+        {
+            folders = Directory.EnumerateDirectories(projectsRoot);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+        foreach (var folder in folders)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            AppendFolderSessions(folder, accountDirectory, projectPath: null, result, cancellationToken);
+        }
+        result.Sort((a, b) => b.UpdatedAt.CompareTo(a.UpdatedAt));
+        return result;
+    }
+
+    private void AppendFolderSessions(string folder, string accountDirectory, string? projectPath, List<AgentSessionInfo> result, CancellationToken cancellationToken)
+    {
+        string[] files;
+        try
+        {
+            files = Directory.GetFiles(folder, "*.jsonl", SearchOption.TopDirectoryOnly);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return;
+        }
+        foreach (var file in files)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var scan = ScanCached(file, cancellationToken);
+            if (scan is null) continue;
+            if (projectPath is not null && !SamePath(scan.Cwd, projectPath)) continue;
+            var sessionId = Path.GetFileNameWithoutExtension(file);
+            var fallback = new DateTimeOffset(scan.WriteTicks, TimeSpan.Zero);
+            result.Add(new AgentSessionInfo(
+                Id,
+                accountDirectory,
+                sessionId,
+                scan.Title ?? sessionId,
+                scan.Started ?? scan.Updated ?? fallback,
+                scan.Updated ?? fallback,
+                scan.MessageCount,
+                scan.Model,
+                scan.GitBranch,
+                file,
+                WorkingDirectory: string.IsNullOrWhiteSpace(scan.Cwd) ? null : scan.Cwd,
+                Summary: scan.Summary,
+                SummaryRole: scan.SummaryRole));
+        }
     }
 
     /// <summary>The scan of a file, from the cache while its size and write time are unchanged; null for files that cannot be read or have no messages.</summary>
@@ -120,7 +157,7 @@ public sealed class ClaudeSessionSource : ISessionSource
 
     private static Scan ScanFile(string path, long length, long ticks, CancellationToken cancellationToken)
     {
-        string? cwd = null, custom = null, ai = null, firstPrompt = null, model = null, branch = null;
+        string? cwd = null, custom = null, ai = null, firstPrompt = null, lastUser = null, lastAssistant = null, model = null, branch = null;
         DateTimeOffset? started = null, updated = null;
         var prompts = 0;
         var assistantIds = new HashSet<string>(StringComparer.Ordinal);
@@ -157,16 +194,30 @@ public sealed class ClaudeSessionSource : ISessionSource
                 {
                     prompts++;
                     firstPrompt ??= TitleFromPrompt(text) is { Length: > 0 } t ? t : null;
+                    if (TitleFromPrompt(text) is { Length: > 0 } u) lastUser = u;
                 }
                 return;
             }
             if (StringOf(message, "model") is { Length: > 0 } m && m != "<synthetic>") model = m;
-            if (AssistantText(message) is null) return;
+            if (AssistantText(message) is not { } reply) return;
+            if (TitleFromPrompt(reply) is { Length: > 0 } aPreview) lastAssistant = aPreview;
             if (StringOf(message, "id") is { Length: > 0 } id) assistantIds.Add(id);
             else anonymousAssistant++;
         });
         var title = custom ?? ai ?? firstPrompt;
-        return new Scan(length, ticks, any ? cwd ?? "" : null, title, started, updated, prompts + assistantIds.Count + anonymousAssistant, model, branch);
+        string? summary = null;
+        string? summaryRole = null;
+        if (lastAssistant is not null)
+        {
+            summary = lastAssistant;
+            summaryRole = "assistant";
+        }
+        else if (lastUser is not null && !string.Equals(lastUser, title, StringComparison.Ordinal))
+        {
+            summary = lastUser;
+            summaryRole = "user";
+        }
+        return new Scan(length, ticks, any ? cwd ?? "" : null, title, summary, summaryRole, started, updated, prompts + assistantIds.Count + anonymousAssistant, model, branch);
     }
 
     private static List<SessionTurn> ReadTurns(string filePath, CancellationToken cancellationToken)

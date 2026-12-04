@@ -1054,25 +1054,188 @@ public static partial class AcpProtocolParser
             foreach (var item in arr.EnumerateArray())
             {
                 if (item.ValueKind != JsonValueKind.Object) continue;
-                var id = TryStr(item, "sessionId");
+                var id = TryStr(item, "sessionId") ?? TryStr(item, "id");
                 if (string.IsNullOrEmpty(id)) continue;
-                DateTimeOffset? updatedAt = null;
-                if (TryStr(item, "updatedAt") is { Length: > 0 } ts
-                    && DateTimeOffset.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dto))
-                {
-                    updatedAt = dto;
-                }
+
+                var meta = TryClone(item, "_meta");
+                var scopes = CollectSessionMetadataScopes(item, meta);
+
+                var cwd = FirstNonEmptyString(scopes, "cwd", "workingDirectory", "working_directory", "directory");
+                var title = FirstNonEmptyString(scopes, "title", "name", "sessionTitle", "session_title");
+                var (summary, summaryRole) = ExtractSessionSummary(scopes);
+                var model = ExtractSessionModel(scopes);
+                var messageCount = FirstNonNegativeInt(scopes, "messageCount", "message_count", "messagesCount", "messages_count", "turnCount", "turn_count", "stepCount");
+                var gitBranch = FirstNonEmptyString(scopes, "gitBranch", "git_branch", "branch");
+                var createdAt = FirstTimestamp(scopes, "createdAt", "created_at", "startedAt", "started_at");
+                var updatedAt = FirstTimestamp(scopes, "updatedAt", "updated_at", "lastModifiedAt", "last_modified_at", "modifiedAt", "lastActivityAt", "last_activity_at", "timestamp")
+                    ?? createdAt;
+
                 result.Sessions.Add(new AcpSessionInfo
                 {
                     SessionId = id,
-                    Cwd = TryStr(item, "cwd"),
-                    Title = TryStr(item, "title"),
+                    Cwd = cwd,
+                    Title = title,
+                    Summary = summary,
+                    SummaryRole = summaryRole,
+                    Model = model,
+                    MessageCount = messageCount,
+                    GitBranch = gitBranch,
+                    CreatedAt = createdAt,
                     UpdatedAt = updatedAt,
-                    Meta = TryClone(item, "_meta"),
+                    Meta = meta,
                 });
             }
         }
         return result;
+    }
+
+    private static List<JsonElement> CollectSessionMetadataScopes(JsonElement item, JsonElement? meta)
+    {
+        var scopes = new List<JsonElement>(4) { item };
+        if (meta is { ValueKind: JsonValueKind.Object } metaObj)
+        {
+            scopes.Add(metaObj);
+            foreach (var prop in metaObj.EnumerateObject())
+            {
+                if (prop.Value.ValueKind == JsonValueKind.Object)
+                {
+                    scopes.Add(prop.Value);
+                }
+            }
+        }
+        return scopes;
+    }
+
+    private static string? FirstNonEmptyString(List<JsonElement> scopes, params string[] keys)
+    {
+        foreach (var scope in scopes)
+        {
+            foreach (var key in keys)
+            {
+                var value = TryStr(scope, key);
+                if (!string.IsNullOrWhiteSpace(value)) return value.Trim();
+            }
+        }
+        return null;
+    }
+
+    private static int? FirstNonNegativeInt(List<JsonElement> scopes, params string[] keys)
+    {
+        foreach (var scope in scopes)
+        {
+            foreach (var key in keys)
+            {
+                var value = TryInt(scope, key);
+                if (value is >= 0) return value;
+            }
+        }
+        return null;
+    }
+
+    private static DateTimeOffset? FirstTimestamp(List<JsonElement> scopes, params string[] keys)
+    {
+        foreach (var scope in scopes)
+        {
+            foreach (var key in keys)
+            {
+                if (!scope.TryGetProperty(key, out var prop)) continue;
+                if (TryParseTimestamp(prop) is { } dto) return dto;
+            }
+        }
+        return null;
+    }
+
+    private static DateTimeOffset? TryParseTimestamp(JsonElement prop)
+    {
+        if (prop.ValueKind == JsonValueKind.String)
+        {
+            var ts = prop.GetString();
+            if (!string.IsNullOrWhiteSpace(ts))
+            {
+                if (DateTimeOffset.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dto))
+                {
+                    return dto;
+                }
+                if (long.TryParse(ts, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedNum))
+                {
+                    return TryUnixTimestamp(parsedNum);
+                }
+            }
+            return null;
+        }
+        if (prop.ValueKind == JsonValueKind.Number && prop.TryGetInt64(out var num))
+        {
+            return TryUnixTimestamp(num);
+        }
+        return null;
+    }
+
+    private static DateTimeOffset? TryUnixTimestamp(long raw)
+    {
+        if (raw <= 0) return null;
+        try
+        {
+            // Threshold ~year 33658 in seconds vs year 1970+ in milliseconds.
+            return raw >= 100_000_000_000L
+                ? DateTimeOffset.FromUnixTimeMilliseconds(raw)
+                : DateTimeOffset.FromUnixTimeSeconds(raw);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return null;
+        }
+    }
+
+    private static (string? Summary, string? Role) ExtractSessionSummary(List<JsonElement> scopes)
+    {
+        var explicitRole = FirstNonEmptyString(scopes, "summaryRole", "summary_role", "lastMessageRole", "last_message_role");
+        var assistantPreview = FirstNonEmptyString(scopes, "lastAssistantMessage", "last_assistant_message", "lastReply", "last_reply");
+        if (assistantPreview is not null)
+        {
+            return (assistantPreview, explicitRole ?? "assistant");
+        }
+        var generic = FirstNonEmptyString(scopes, "summary", "preview", "lastMessage", "last_message", "description");
+        if (generic is not null)
+        {
+            return (generic, explicitRole);
+        }
+        return (null, null);
+    }
+
+    private static string? ExtractSessionModel(List<JsonElement> scopes)
+    {
+        var provider = FirstNonEmptyString(scopes, "provider", "providerId", "provider_id");
+        foreach (var scope in scopes)
+        {
+            foreach (var key in (string[])["model", "modelId", "model_id", "modelName", "model_name"])
+            {
+                if (!scope.TryGetProperty(key, out var prop)) continue;
+                if (prop.ValueKind == JsonValueKind.String && prop.GetString() is { Length: > 0 } str && !string.IsNullOrWhiteSpace(str))
+                {
+                    var trimmed = str.Trim();
+                    return FormatProviderModel(provider, trimmed);
+                }
+                if (prop.ValueKind == JsonValueKind.Object)
+                {
+                    var nestedProvider = TryStr(prop, "provider") ?? TryStr(prop, "providerId") ?? TryStr(prop, "provider_id") ?? provider;
+                    var nestedModel = TryStr(prop, "id") ?? TryStr(prop, "modelId") ?? TryStr(prop, "model_id") ?? TryStr(prop, "name");
+                    if (!string.IsNullOrWhiteSpace(nestedModel))
+                    {
+                        return FormatProviderModel(nestedProvider, nestedModel.Trim());
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static string FormatProviderModel(string? provider, string model)
+    {
+        if (string.IsNullOrWhiteSpace(provider) || model.Contains('/'))
+        {
+            return model;
+        }
+        return $"{provider.Trim()}/{model}";
     }
 
     public static AcpSessionInfoUpdate ParseSessionInfoUpdate(JsonElement obj)

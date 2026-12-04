@@ -2303,5 +2303,37 @@
     <unit id="AgentGuiEffortCycleTip"><segment><source>Reasoning Effort: {0} (click to cycle)</source></segment></unit>
     <unit id="RemoteHostInterruptedNotice"><segment><source>Connection to {0} was lost or the host restarted; the previous turn was interrupted.</source></segment></unit>
     <unit id="CollabMentionDeviceNewBranchHint"><segment><source>Runs on {0} in a new branch</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryTitle"><segment><source>Session history</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryScopeWorkspace"><segment><source>Workspace</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryScopeProject"><segment><source>Project</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryScopeAll"><segment><source>All</source></segment></unit>
+    <unit id="AgentGuiSessionHistorySearchPlaceholder"><segment><source>Search sessions…</source></segment></unit>
+    <unit id="AgentGuiSessionHistorySortUpdated"><segment><source>Last updated</source></segment></unit>
+    <unit id="AgentGuiSessionHistorySortTitle"><segment><source>Title</source></segment></unit>
+    <unit id="AgentGuiSessionHistorySortMessages"><segment><source>Most messages</source></segment></unit>
+    <unit id="AgentGuiSessionHistorySortTip"><segment><source>Sort sessions</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryRefreshedAt"><segment><source>History refreshed · {0}</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryRefreshing"><segment><source>Refreshing history…</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryEnriching"><segment><source>Loading titles &amp; summaries…</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryCount"><segment><source>{0} sessions</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryFilteredCount"><segment><source>{0} / {1} sessions</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryMessageCount"><segment><source>{0} messages</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryUntitled"><segment><source>Untitled session</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryAssistantPrefix"><segment><source>Agent: {0}</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryUserPrefix"><segment><source>You: {0}</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryCurrentBadge"><segment><source>Current</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryCurrentWorkspaceBadge"><segment><source>Current</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryOtherWorkspace"><segment><source>Other workspace</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryEmptyProject"><segment><source>No saved sessions found in this project.</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryEmptyAll"><segment><source>No saved sessions found.</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryNoMatch"><segment><source>No sessions match your search.</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryClearSearch"><segment><source>Clear search</source></segment></unit>
+    <unit id="AgentGuiSessionHistorySwitchToAll"><segment><source>Show all workspaces</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryScopeFallbackNotice"><segment><source>This agent does not support cross-workspace listing; showing local and workspace sessions.</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryResume"><segment><source>Resume session</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryCopyId"><segment><source>Copy session ID</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryCopyPath"><segment><source>Copy workspace path</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryMoreActions"><segment><source>More actions</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryCopiedId"><segment><source>Copied</source></segment></unit>
   </file>
 </xliff>
