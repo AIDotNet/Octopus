@@ -97,8 +97,8 @@ public class WindowsLoginEnvironmentTests
         var dirB = Directory.CreateTempSubdirectory("octopus-winloc-b-").FullName;
         try
         {
-            var exeA = Path.Combine(dirA, "demo.exe");
-            var exeB = Path.Combine(dirB, "demo.cmd");
+            var exeA = Path.Combine(dirA, "demo.EXE");
+            var exeB = Path.Combine(dirB, "demo.CMD");
             File.WriteAllText(exeA, "");
             File.WriteAllText(exeB, "");
 
