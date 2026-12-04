@@ -798,7 +798,8 @@ public sealed class DialogService(
                 return null;
             }
             var settings = Composition.AppHost.Get<Octopus.Storage.ISettingsStore>();
-            var model = new InspectWorkspacesViewModel(cleanup, projects, fileOpener, settings.Current.WorkspaceCleanup.DeleteMergedBranch);
+            var remoteRuntime = Composition.AppHost.Get<Octopus.App.Remote.RemoteClientRuntime>();
+            var model = new InspectWorkspacesViewModel(cleanup, projects, fileOpener, settings.Current.WorkspaceCleanup.DeleteMergedBranch, remoteRuntime);
             var view = new InspectWorkspacesView(model);
             Octopus.App.Services.Workspaces.WorkspaceCleanupRunSummary? summary = null;
 

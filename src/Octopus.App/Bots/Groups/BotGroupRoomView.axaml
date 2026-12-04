@@ -215,8 +215,8 @@
                 <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
             </Style>
             <Style Selector="^.audience-warn">
-                <Setter Property="Background" Value="#1AF5A524" />
-                <Setter Property="BorderBrush" Value="#4DF5A524" />
+                <Setter Property="Background" Value="{DynamicResource OctopusWarningTintBackground}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource OctopusWarningTintBorder}" />
                 <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Warning}" />
             </Style>
             <Style Selector="^.perm-auto">
@@ -253,7 +253,7 @@
             </Setter>
             <Style Selector="^.selected /template/ Border#PART_Tab">
                 <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Warning}" />
-                <Setter Property="Background" Value="#20F5A524" />
+                <Setter Property="Background" Value="{DynamicResource OctopusWarningTintBackground}" />
             </Style>
             <Style Selector="^.selected">
                 <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
@@ -508,7 +508,7 @@
                                                 HorizontalAlignment="Right" VerticalAlignment="Top"
                                                 Background="{arc:ArcDesignTokenResource Warning}"
                                                 BorderBrush="{arc:ArcDesignTokenResource SurfaceMuted}" BorderThickness="1.5">
-                                            <TextBlock Text="!" FontSize="8" FontWeight="Bold" Foreground="#1C1405"
+                                            <TextBlock Text="!" FontSize="8" FontWeight="Bold" Foreground="{DynamicResource OctopusWarningBadgeForeground}"
                                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         </Border>
                                     </Panel>
@@ -551,9 +551,13 @@
                            Text="{Binding OtherThreadApprovalText}"
                            TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                 <Button Grid.Column="2" Classes="turn-action" Command="{Binding JumpToOtherThreadApprovalCommand}">
-                    <TextBlock FontSize="11.5" FontWeight="SemiBold"
-                               Foreground="{arc:ArcDesignTokenResource Warning}"
-                               Text="{Binding OtherThreadApprovalGoText}" VerticalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                        <TextBlock FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="{arc:ArcDesignTokenResource Warning}"
+                                   Text="{Binding OtherThreadApprovalGoText}" VerticalAlignment="Center" />
+                        <lucide:LucideIcon Kind="ArrowRight" Size="11"
+                                           Foreground="{arc:ArcDesignTokenResource Warning}" VerticalAlignment="Center" />
+                    </StackPanel>
                 </Button>
             </Grid>
         </Border>

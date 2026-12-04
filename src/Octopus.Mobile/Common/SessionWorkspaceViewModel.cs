@@ -5,9 +5,11 @@ using System.Windows.Input;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.Core.Projects;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Workspace;
+using TKCode.Arc;
 
 namespace Octopus.Mobile.Common;
 
@@ -53,6 +55,15 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
     [ObservableProperty] public partial bool IsSessionsSheetOpen { get; set; }
     [ObservableProperty] public partial bool IsLoadingBranches { get; private set; }
     [ObservableProperty] public partial string? BranchesError { get; private set; }
+    [ObservableProperty] public partial string? BranchesNotice { get; private set; }
+    [ObservableProperty] public partial bool IsRemoveWorkspaceConfirmOpen { get; set; }
+    [ObservableProperty] public partial bool IsRemovingWorkspace { get; private set; }
+    private RemoteBranchWorkspace? _pendingRemoveWorkspace;
+
+    public bool HasBranchesNotice => !string.IsNullOrWhiteSpace(BranchesNotice);
+    public string RemoveWorkspaceConfirmBody => _pendingRemoveWorkspace is { } ws
+        ? MobileLangResources.Format(MobileLangResourceKind.WorkspaceRemoveConfirmBody, ws.DisplayName)
+        : "";
 
     // Top bar status & context (updated by Session or page-specific state such as ConversationState / Terminal size).
     [ObservableProperty] public partial bool IsWorking { get; private set; }
@@ -87,17 +98,70 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
             ? Session.WorkspaceBranch
             : Session.Project.DefaultBranch;
 
+    public string? ShortBranchName
+    {
+        get
+        {
+            var s = ProjectWorkspace.FormatShortBranchName(ActiveBranchName);
+            return string.IsNullOrEmpty(s) ? null : s;
+        }
+    }
+    public bool HasShortBranch => ShortBranchName is not null;
+
+    public RemoteBranchWorkspace? CurrentWorkspace =>
+        string.IsNullOrEmpty(Session.WorkspaceId)
+            ? null
+            : Session.Project.Workspaces.FirstOrDefault(w => w.Id == Session.WorkspaceId);
+
+    public string? OriginText => SessionRowViewModel.OriginOf(Session);
+    public bool HasOrigin => !string.IsNullOrWhiteSpace(OriginText);
+    public RemoteSession? ParentSession => ResolveParentSession();
+    public bool HasParentSession => ParentSession is not null;
+    public bool IsOnRemoteWorktree => CurrentWorkspace?.IsOnOtherDevice == true;
+    public bool ShowCrossDeviceStrip => HasOrigin || HasParentSession || IsOnRemoteWorktree;
+    public bool IsHostCloud => Session.IsExecutedRemotely ? Session.ExecutionHostIsCloud : Session.Project.Host.IsCloud;
+    public string EffectiveHostName => Session.IsExecutedRemotely ? Session.ExecutionHostName! : Session.Project.Host.Name;
+
     public string Subtitle
     {
         get
         {
-            var parts = new List<string>(3) { Session.Project.Name };
-            if (ActiveBranchName is { Length: > 0 } branch) parts.Add(branch);
-            else parts.Add(Session.Project.Host.Name);
-            if (SessionRowViewModel.OriginOf(Session) is { } origin) parts.Add(origin);
-            if (!string.IsNullOrWhiteSpace(StatusOverride)) parts.Add(StatusOverride);
-            return string.Join(" · ", parts);
+            // Keep TopBar subtitle clean (2 segments: Host · Project / shortBranch); cloud icon renders as ArcGlyph in SessionTopBar.
+            var projectSegment = ShortBranchName is { Length: > 0 } branch
+                ? $"{Session.Project.Name} / {branch}"
+                : Session.Project.Name;
+            return !string.IsNullOrWhiteSpace(StatusOverride)
+                ? $"{EffectiveHostName} · {projectSegment} · {StatusOverride}"
+                : $"{EffectiveHostName} · {projectSegment}";
         }
+    }
+
+    private RemoteSession? ResolveParentSession()
+    {
+        if (Session.ParentItemId is { Length: > 0 } parentId
+            && Session.Project.Sessions.FirstOrDefault(s => string.Equals(s.Id, parentId, StringComparison.Ordinal)) is { } localParent)
+        {
+            return localParent;
+        }
+        if (Session.OriginSessionId is { Length: > 0 } originSessionId)
+        {
+            foreach (var host in _workspace.Hosts)
+            {
+                if (!string.IsNullOrWhiteSpace(Session.OriginDeviceId)
+                    && !string.Equals(host.Id, Session.OriginDeviceId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                foreach (var project in host.Projects)
+                {
+                    if (project.Sessions.FirstOrDefault(s => string.Equals(s.Id, originSessionId, StringComparison.Ordinal)) is { } remoteParent)
+                    {
+                        return remoteParent;
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     public int OtherAttentionCount => Session.Project.Sessions.Count(s =>
@@ -253,6 +317,76 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
         Actions.BeginCloseCommand.Execute(null);
     }
 
+    [RelayCommand]
+    private void JumpToParentSession()
+    {
+        if (ParentSession is { } parent)
+        {
+            _navigator.ReplaceSession(parent);
+        }
+    }
+
+    [RelayCommand]
+    private void CancelRemoveWorkspace()
+    {
+        IsRemoveWorkspaceConfirmOpen = false;
+        _pendingRemoveWorkspace = null;
+    }
+
+    [RelayCommand]
+    private async Task ConfirmRemoveWorkspaceAsync()
+    {
+        if (IsRemovingWorkspace || _pendingRemoveWorkspace is not { } ws) return;
+        IsRemovingWorkspace = true;
+        BranchesNotice = null;
+        OnPropertyChanged(nameof(HasBranchesNotice));
+        try
+        {
+            await _workspace.RemoveWorkspaceAsync(Session.Project, ws, force: true, deleteBranch: ws.IsDelegated);
+            IsRemoveWorkspaceConfirmOpen = false;
+            _pendingRemoveWorkspace = null;
+            RebuildWorkspaceBranches();
+        }
+        catch (IOException e)
+        {
+            BranchesNotice = e.Message;
+            OnPropertyChanged(nameof(HasBranchesNotice));
+            IsRemoveWorkspaceConfirmOpen = false;
+            _pendingRemoveWorkspace = null;
+        }
+        finally
+        {
+            IsRemovingWorkspace = false;
+        }
+    }
+
+    private void RequestRemoveWorkspace(RemoteBranchWorkspace ws)
+    {
+        _pendingRemoveWorkspace = ws;
+        OnPropertyChanged(nameof(RemoveWorkspaceConfirmBody));
+        IsRemoveWorkspaceConfirmOpen = true;
+    }
+
+    private async Task FetchBackWorkspaceAsync(SessionBranchItemViewModel row, RemoteBranchWorkspace ws)
+    {
+        if (row.IsFetchingBack) return;
+        row.IsFetchingBack = true;
+        BranchesNotice = null;
+        OnPropertyChanged(nameof(HasBranchesNotice));
+        try
+        {
+            var result = await _workspace.FetchBackWorkspaceAsync(Session.Project, ws, commitDirty: true);
+            BranchesNotice = result.Succeeded
+                ? $"{MobileLangResources.Get(MobileLangResourceKind.WorkspaceFetchedBadge)}: {result.LocalBranch ?? ws.DisplayName}"
+                : result.Error ?? "Fetch back failed.";
+            OnPropertyChanged(nameof(HasBranchesNotice));
+        }
+        finally
+        {
+            row.IsFetchingBack = false;
+        }
+    }
+
     partial void OnIsBranchesSheetOpenChanged(bool value)
     {
         if (!value) CancelBranchLoad();
@@ -310,7 +444,9 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
             var subtitle = ws.HasTask && !string.IsNullOrWhiteSpace(ws.TaskTitle)
                 ? ws.TaskTitle!
                 : ws.Path;
-            WorkspaceBranches.Add(new SessionBranchItemViewModel(
+            var captured = ws;
+            SessionBranchItemViewModel? item = null;
+            item = new SessionBranchItemViewModel(
                 title: ws.DisplayName,
                 subtitle: subtitle,
                 isDefault: false,
@@ -319,8 +455,15 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
                 sessionCountText: MobileLangResources.Format(MobileLangResourceKind.ProjectSessionCount, wsSessions),
                 canBrowseFiles: CanBrowseFiles,
                 canViewChanges: CanViewChanges,
-                openFiles: () => OpenWorkspaceFiles(ws.Path),
-                openChanges: () => OpenWorkspaceChanges(ws.Path)));
+                openFiles: () => OpenWorkspaceFiles(captured.Path),
+                openChanges: () => OpenWorkspaceChanges(captured.Path),
+                isDelegated: ws.IsDelegated,
+                deviceName: ws.DeviceHostName,
+                deviceIsCloud: ws.DeviceIsCloud,
+                syncState: ws.ParsedSyncState,
+                fetchBack: ws.IsOnOtherDevice ? () => FetchBackWorkspaceAsync(item!, captured) : null,
+                remove: () => RequestRemoveWorkspace(captured));
+            WorkspaceBranches.Add(item);
         }
 
         OnPropertyChanged(nameof(ShowNotGitRepo));
@@ -442,7 +585,23 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
                 break;
             case nameof(RemoteSession.WorkspaceBranch):
             case nameof(RemoteSession.WorkspaceId):
+            case nameof(RemoteSession.OriginDevice):
+            case nameof(RemoteSession.OriginDeviceId):
+            case nameof(RemoteSession.OriginSession):
+            case nameof(RemoteSession.OriginSessionId):
+            case nameof(RemoteSession.ExecutionHostId):
+            case nameof(RemoteSession.ExecutionHostName):
+            case nameof(RemoteSession.ExecutionHostIsCloud):
+            case nameof(RemoteSession.ParentItemId):
                 OnPropertyChanged(nameof(ActiveBranchName));
+                OnPropertyChanged(nameof(ShortBranchName));
+                OnPropertyChanged(nameof(HasShortBranch));
+                OnPropertyChanged(nameof(OriginText));
+                OnPropertyChanged(nameof(HasOrigin));
+                OnPropertyChanged(nameof(ParentSession));
+                OnPropertyChanged(nameof(HasParentSession));
+                OnPropertyChanged(nameof(IsOnRemoteWorktree));
+                OnPropertyChanged(nameof(ShowCrossDeviceStrip));
                 OnPropertyChanged(nameof(Subtitle));
                 OnPropertyChanged(nameof(BranchesBadgeText));
                 if (IsBranchesSheetOpen) RebuildWorkspaceBranches();
@@ -487,6 +646,8 @@ public sealed partial class SessionBranchItemViewModel : ObservableObject
 {
     private readonly Action _openFiles;
     private readonly Action _openChanges;
+    private readonly Func<Task>? _fetchBack;
+    private readonly Action? _remove;
 
     public SessionBranchItemViewModel(
         string title,
@@ -498,7 +659,13 @@ public sealed partial class SessionBranchItemViewModel : ObservableObject
         bool canBrowseFiles,
         bool canViewChanges,
         Action openFiles,
-        Action openChanges)
+        Action openChanges,
+        bool isDelegated = false,
+        string? deviceName = null,
+        bool deviceIsCloud = false,
+        WorkspaceSyncState syncState = WorkspaceSyncState.None,
+        Func<Task>? fetchBack = null,
+        Action? remove = null)
     {
         Title = title;
         Subtitle = subtitle;
@@ -510,6 +677,12 @@ public sealed partial class SessionBranchItemViewModel : ObservableObject
         CanViewChanges = canViewChanges;
         _openFiles = openFiles;
         _openChanges = openChanges;
+        IsDelegated = isDelegated;
+        DeviceName = deviceName;
+        DeviceIsCloud = deviceIsCloud;
+        SyncState = syncState;
+        _fetchBack = fetchBack;
+        _remove = remove;
     }
 
     public string Title { get; }
@@ -517,17 +690,45 @@ public sealed partial class SessionBranchItemViewModel : ObservableObject
     public bool IsDefault { get; }
     public bool IsWorktree => !IsDefault;
     public bool IsCurrent { get; }
+    public bool IsDelegated { get; }
+    public string? DeviceName { get; }
+    public bool HasDevice => !string.IsNullOrWhiteSpace(DeviceName);
+    public bool DeviceIsCloud { get; }
+    public Geometry DeviceIcon => DeviceIsCloud ? ArcIcons.Cloud : ArcIcons.Monitor;
+    public WorkspaceSyncState SyncState { get; }
+    public string? SyncBadgeText => SyncState switch
+    {
+        WorkspaceSyncState.Fetched => MobileLangResources.Get(MobileLangResourceKind.WorkspaceFetchedBadge),
+        WorkspaceSyncState.Merged => MobileLangResources.Get(MobileLangResourceKind.WorkspaceMergedBadge),
+        WorkspaceSyncState.Unfetched or WorkspaceSyncState.Active when HasDevice => MobileLangResources.Get(MobileLangResourceKind.WorkspacePendingFetchBadge),
+        _ => null,
+    };
+    public bool HasSyncBadge => !string.IsNullOrWhiteSpace(SyncBadgeText);
+    public bool IsSyncSuccess => SyncState is WorkspaceSyncState.Fetched or WorkspaceSyncState.Merged;
     public string? TaskKey { get; }
     public bool HasTaskKey => !string.IsNullOrWhiteSpace(TaskKey);
     public string SessionCountText { get; }
     public bool CanBrowseFiles { get; }
     public bool CanViewChanges { get; }
+    public bool CanFetchBack => _fetchBack is not null;
+    public bool CanRemove => _remove is not null;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FetchBackLabel))]
+    public partial bool IsFetchingBack { get; set; }
+    public string FetchBackLabel => MobileLangResources.Get(
+        IsFetchingBack ? MobileLangResourceKind.WorkspaceFetchingBack : MobileLangResourceKind.WorkspaceFetchBackAction);
 
     [RelayCommand]
     private void BrowseFiles() => _openFiles();
 
     [RelayCommand]
     private void ViewChanges() => _openChanges();
+
+    [RelayCommand]
+    private Task FetchBackAsync() => _fetchBack is not null ? _fetchBack() : Task.CompletedTask;
+
+    [RelayCommand]
+    private void Remove() => _remove?.Invoke();
 }
 
 public sealed class SessionGitBranchItemViewModel(RemoteBranchOption branch)
@@ -566,8 +767,21 @@ public sealed partial class SessionSwitchItemViewModel : ObservableObject, IDisp
     public IBrush? Tint { get; }
     public string Title => Session.Title;
     public bool IsGui => Session.IsGui;
-    public string? BranchText => Session.WorkspaceBranch ?? Session.Project.DefaultBranch;
+    public string? BranchText
+    {
+        get
+        {
+            var raw = Session.WorkspaceBranch ?? Session.Project.DefaultBranch;
+            var s = ProjectWorkspace.FormatShortBranchName(raw);
+            return string.IsNullOrEmpty(s) ? raw : s;
+        }
+    }
     public bool HasBranch => !string.IsNullOrWhiteSpace(BranchText);
+    public string? ExecutionDeviceName => Session.IsExecutedRemotely ? Session.ExecutionHostName : null;
+    public bool HasExecutionDevice => !string.IsNullOrWhiteSpace(ExecutionDeviceName);
+    public Geometry ExecutionDeviceIcon => Session.ExecutionHostIsCloud ? ArcIcons.Cloud : ArcIcons.Monitor;
+    public string? OriginText => SessionRowViewModel.OriginOf(Session);
+    public bool HasOrigin => !string.IsNullOrWhiteSpace(OriginText);
     public string? Preview => Session.Preview ?? Session.Detail;
     public bool HasPreview => !string.IsNullOrWhiteSpace(Preview);
     public bool IsWaiting => Session.Activity == SessionActivity.Waiting;

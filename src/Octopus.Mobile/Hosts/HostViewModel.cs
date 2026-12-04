@@ -9,6 +9,7 @@ using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Workspace;
+using TKCode.Arc;
 
 namespace Octopus.Mobile.Hosts;
 
@@ -49,12 +50,19 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
         GroupEditor = new ProjectGroupEditorViewModel(host, workspace, ApplyFilters);
         host.Projects.CollectionChanged += OnProjectsChanged;
         host.ProjectGroups.CollectionChanged += OnProjectGroupsChanged;
+        _workspace.Hosts.CollectionChanged += OnWorkspaceHostsChanged;
         WatchGroups();
+        RebuildSwitcherDevices();
         Rebuild();
     }
 
     public RemoteHost Host { get; }
     public string Title => Host.Name;
+    public bool IsCloudHost => Host.IsCloud;
+    public Geometry HostIcon => Host.IsCloud ? ArcIcons.Cloud : ArcIcons.Monitor;
+    public ObservableCollection<DeviceSwitcherRowViewModel> SwitcherDevices { get; } = [];
+    [ObservableProperty] public partial bool IsDeviceSwitcherOpen { get; set; }
+    public bool CanSwitchDevices => SwitcherDevices.Count > 1;
     /// <summary>All projects of this host in order.</summary>
     public ObservableCollection<ProjectSectionViewModel> Sections { get; } = [];
     /// <summary>Projects currently matching <see cref="SearchQuery"/>, <see cref="ActiveFilter"/>, and <see cref="SelectedProjectGroupKey"/>.</summary>
@@ -206,6 +214,72 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
     private void Back() => _navigator.Back();
 
     [RelayCommand]
+    private void OpenDeviceSwitcher()
+    {
+        RebuildSwitcherDevices();
+        if (SwitcherDevices.Count > 1) IsDeviceSwitcherOpen = true;
+    }
+
+    private void RebuildSwitcherDevices()
+    {
+        var candidates = _workspace.Hosts
+            .Where(h => ReferenceEquals(h, Host)
+                || (h.IsOnline && h.IsPaired)
+                || (h.IsCloud && (h.IsOnline || h.IsCloudHibernated || h.IsCloudTransitioning)))
+            .ToList();
+        var next = new List<DeviceSwitcherRowViewModel>(candidates.Count);
+        foreach (var h in candidates)
+        {
+            next.Add(new DeviceSwitcherRowViewModel(h, ReferenceEquals(h, Host), SelectSwitcherHost));
+        }
+        MobileCollectionSync.SyncByReference(SwitcherDevices, next);
+        OnPropertyChanged(nameof(CanSwitchDevices));
+    }
+
+    private void SelectSwitcherHost(RemoteHost target)
+    {
+        IsDeviceSwitcherOpen = false;
+        if (ReferenceEquals(target, Host)) return;
+        if (!target.IsOnline && target.IsCloudHibernated)
+        {
+            _ = WakeAndReplaceHostAsync(target);
+            return;
+        }
+        if (target.IsOnline && !target.IsPaired && target.IsCloud)
+        {
+            _ = ConnectAndReplaceHostAsync(target);
+            return;
+        }
+        _navigator.ReplaceHost(target);
+    }
+
+    private async Task WakeAndReplaceHostAsync(RemoteHost target)
+    {
+        try
+        {
+            var ready = await _workspace.WakeCloudAsync(target);
+            if (ready is not null) _navigator.ReplaceHost(ready);
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException)
+        {
+        }
+    }
+
+    private async Task ConnectAndReplaceHostAsync(RemoteHost target)
+    {
+        try
+        {
+            var ready = await _workspace.ConnectCloudHostAsync(target);
+            if (ready is not null && ready.IsPaired) _navigator.ReplaceHost(ready);
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException or Octopus.Remote.Security.HandshakeException)
+        {
+        }
+    }
+
+    private void OnWorkspaceHostsChanged(object? sender, NotifyCollectionChangedEventArgs e) => RebuildSwitcherDevices();
+
+    [RelayCommand]
     private void OpenAddMenu()
     {
         // Without a project there is nothing to start a session in: straight to picking a folder.
@@ -278,6 +352,7 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
     {
         Host.Projects.CollectionChanged -= OnProjectsChanged;
         Host.ProjectGroups.CollectionChanged -= OnProjectGroupsChanged;
+        _workspace.Hosts.CollectionChanged -= OnWorkspaceHostsChanged;
         UnwatchGroups();
         UnwatchProjectProps();
         NewSession.Dispose();
@@ -629,6 +704,7 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
 public sealed partial class ProjectSectionViewModel : ObservableObject, IDisposable
 {
     public const string DefaultWorkspaceKey = "__default__";
+    public const string DelegatedWorkspaceKey = "__delegated__";
 
     private static readonly string[] FallbackPalette =
     [
@@ -644,6 +720,8 @@ public sealed partial class ProjectSectionViewModel : ObservableObject, IDisposa
     private readonly Action _onStateChanged;
     private readonly Action<RemoteProject>? _moveToGroup;
     private readonly List<RemoteSession> _watchedSessions = [];
+    private readonly Dictionary<string, bool> _parentExpandedOverrides = new(StringComparer.Ordinal);
+    private readonly List<SessionRowViewModel> _ownedDisplayedRows = [];
 
     public ProjectSectionViewModel(
         RemoteProject project,
@@ -769,7 +847,7 @@ public sealed partial class ProjectSectionViewModel : ObservableObject, IDisposa
     }
 
     private RemoteBranchWorkspace? SelectedWorkspace =>
-        SelectedWorkspaceKey is { Length: > 0 } key && key != DefaultWorkspaceKey
+        SelectedWorkspaceKey is { Length: > 0 } key && key != DefaultWorkspaceKey && key != DelegatedWorkspaceKey
             ? Project.Workspaces.FirstOrDefault(ws => ws.Id == key)
             : null;
 
@@ -892,7 +970,12 @@ public sealed partial class ProjectSectionViewModel : ObservableObject, IDisposa
         else
         {
             var knownIds = Project.Workspaces.Select(w => w.Id).ToHashSet(StringComparer.Ordinal);
-            if (SelectedWorkspaceKey is not null && SelectedWorkspaceKey != DefaultWorkspaceKey && !knownIds.Contains(SelectedWorkspaceKey))
+            var delegatedWorkspaces = Project.Workspaces.Where(w => w.IsDelegated).ToList();
+            var userWorkspaces = Project.Workspaces.Where(w => !w.IsDelegated).ToList();
+            if (SelectedWorkspaceKey is not null
+                && SelectedWorkspaceKey != DefaultWorkspaceKey
+                && (SelectedWorkspaceKey != DelegatedWorkspaceKey || delegatedWorkspaces.Count == 0)
+                && !knownIds.Contains(SelectedWorkspaceKey))
             {
                 SelectedWorkspaceKey = null;
                 _onWorkspaceSelected(Project.Id, null);
@@ -926,16 +1009,37 @@ public sealed partial class ProjectSectionViewModel : ObservableObject, IDisposa
             {
                 var wsRows = allRows.Where(x => x.Session.WorkspaceId == ws.Id).Select(x => x.Row).ToList();
                 WorkspaceGroups.Add(new MobileWorkspaceGroupViewModel(Project, ws, wsRows, () => _openNew(Project, ws.Id, false)));
+            }
 
-                var tabName = ws.HasTask ? ws.TaskKey! : ws.DisplayName;
+            // Consolidate delegated collab/* worktrees into one chip instead of flooding horizontal tabs (design/29 §5.4).
+            foreach (var ws in userWorkspaces)
+            {
+                var wsCount = allRows.Count(x => x.Session.WorkspaceId == ws.Id);
+                var tabName = ws.HasTask ? ws.TaskKey! : ws.ShortBranchName;
                 WorkspaceTabs.Add(new WorkspaceTabViewModel(
                     key: ws.Id,
-                    label: $"{tabName} {wsRows.Count}",
+                    label: $"{tabName} {wsCount}",
                     isAll: false,
                     isDefault: false,
                     isWorktree: true,
                     isSelected: SelectedWorkspaceKey == ws.Id,
                     select: SelectWorkspaceTab));
+            }
+
+            if (delegatedWorkspaces.Count > 0)
+            {
+                var delegatedIds = delegatedWorkspaces.Select(w => w.Id).ToHashSet(StringComparer.Ordinal);
+                var delegatedCount = allRows.Count(x => x.Session.WorkspaceId is { Length: > 0 } id && delegatedIds.Contains(id));
+                var chipCount = delegatedCount > 0 ? delegatedCount : delegatedWorkspaces.Count;
+                WorkspaceTabs.Add(new WorkspaceTabViewModel(
+                    key: DelegatedWorkspaceKey,
+                    label: $"{MobileLangResources.Get(MobileLangResourceKind.WorkspaceDelegatedTab)} {chipCount}",
+                    isAll: false,
+                    isDefault: false,
+                    isWorktree: false,
+                    isSelected: SelectedWorkspaceKey == DelegatedWorkspaceKey,
+                    select: SelectWorkspaceTab,
+                    isDelegated: true));
             }
         }
 
@@ -949,32 +1053,111 @@ public sealed partial class ProjectSectionViewModel : ObservableObject, IDisposa
 
     private void RebuildDisplayedSessions()
     {
-        var next = new List<SessionRowViewModel>(Sessions.Count);
+        var filtered = new List<RemoteSession>(Project.Sessions.Count);
         if (!HasWorkspaces || SelectedWorkspaceKey is null)
         {
-            next.AddRange(Sessions);
+            filtered.AddRange(Project.Sessions);
         }
         else if (SelectedWorkspaceKey == DefaultWorkspaceKey)
         {
             var knownIds = Project.Workspaces.Select(w => w.Id).ToHashSet(StringComparer.Ordinal);
-            foreach (var row in Sessions)
+            foreach (var session in Project.Sessions)
             {
-                if (string.IsNullOrEmpty(row.Session.WorkspaceId) || !knownIds.Contains(row.Session.WorkspaceId))
+                if (string.IsNullOrEmpty(session.WorkspaceId) || !knownIds.Contains(session.WorkspaceId))
                 {
-                    next.Add(row);
+                    filtered.Add(session);
+                }
+            }
+        }
+        else if (SelectedWorkspaceKey == DelegatedWorkspaceKey)
+        {
+            var delegatedIds = Project.Workspaces.Where(w => w.IsDelegated).Select(w => w.Id).ToHashSet(StringComparer.Ordinal);
+            foreach (var session in Project.Sessions)
+            {
+                if (session.WorkspaceId is { Length: > 0 } id && delegatedIds.Contains(id))
+                {
+                    filtered.Add(session);
                 }
             }
         }
         else
         {
-            foreach (var row in Sessions)
+            foreach (var session in Project.Sessions)
             {
-                if (row.Session.WorkspaceId == SelectedWorkspaceKey) next.Add(row);
+                if (session.WorkspaceId == SelectedWorkspaceKey) filtered.Add(session);
             }
         }
+
+        // 1-level parent-child folding (design/29 §5.4): group same-project children beneath their parent row.
+        var filteredIds = filtered.Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
+        var childrenByParent = new Dictionary<string, List<RemoteSession>>(StringComparer.Ordinal);
+        var nestedIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var session in filtered)
+        {
+            if (session.ParentItemId is { Length: > 0 } pid
+                && !string.Equals(pid, session.Id, StringComparison.Ordinal)
+                && filteredIds.Contains(pid))
+            {
+                if (!childrenByParent.TryGetValue(pid, out var list))
+                {
+                    list = [];
+                    childrenByParent[pid] = list;
+                }
+                list.Add(session);
+                nestedIds.Add(session.Id);
+            }
+        }
+
+        var oldOwned = _ownedDisplayedRows.ToList();
+        _ownedDisplayedRows.Clear();
+
+        var next = new List<SessionRowViewModel>(filtered.Count);
+        foreach (var session in filtered)
+        {
+            if (nestedIds.Contains(session.Id)) continue;
+            if (childrenByParent.TryGetValue(session.Id, out var children))
+            {
+                var expanded = _parentExpandedOverrides.TryGetValue(session.Id, out var saved)
+                    ? saved
+                    : children.Any(c => c.Activity != SessionActivity.Idle);
+                var parentRow = new SessionRowViewModel(
+                    session,
+                    _open,
+                    isChildRow: false,
+                    childCount: children.Count,
+                    isChildrenExpanded: expanded,
+                    toggleChildren: ToggleParentChildren);
+                _ownedDisplayedRows.Add(parentRow);
+                next.Add(parentRow);
+                if (expanded)
+                {
+                    foreach (var child in children)
+                    {
+                        var childRow = new SessionRowViewModel(child, _open, isChildRow: true);
+                        _ownedDisplayedRows.Add(childRow);
+                        next.Add(childRow);
+                    }
+                }
+            }
+            else
+            {
+                var row = new SessionRowViewModel(session, _open);
+                _ownedDisplayedRows.Add(row);
+                next.Add(row);
+            }
+        }
+
         MobileCollectionSync.SyncByReference(DisplayedSessions, next);
+        foreach (var old in oldOwned) old.Dispose();
         OnPropertyChanged(nameof(HasDisplayedSessions));
         OnPropertyChanged(nameof(IsDisplayedEmpty));
+    }
+
+    private void ToggleParentChildren(SessionRowViewModel parentRow)
+    {
+        var id = parentRow.Session.Id;
+        _parentExpandedOverrides[id] = !parentRow.IsChildrenExpanded;
+        RebuildDisplayedSessions();
     }
 
     private void UpdateCounts()
@@ -1025,6 +1208,8 @@ public sealed partial class ProjectSectionViewModel : ObservableObject, IDisposa
     private void ClearRows()
     {
         foreach (var row in Sessions) row.Dispose();
+        foreach (var row in _ownedDisplayedRows) row.Dispose();
+        _ownedDisplayedRows.Clear();
         Sessions.Clear();
         FlatSessions.Clear();
         WorkspaceGroups.Clear();
@@ -1054,13 +1239,14 @@ public sealed partial class WorkspaceTabViewModel : ObservableObject
 {
     private readonly Action<string?> _select;
 
-    public WorkspaceTabViewModel(string? key, string label, bool isAll, bool isDefault, bool isWorktree, bool isSelected, Action<string?> select)
+    public WorkspaceTabViewModel(string? key, string label, bool isAll, bool isDefault, bool isWorktree, bool isSelected, Action<string?> select, bool isDelegated = false)
     {
         Key = key;
         Label = label;
         IsAll = isAll;
         IsDefault = isDefault;
         IsWorktree = isWorktree;
+        IsDelegated = isDelegated;
         IsSelected = isSelected;
         _select = select;
     }
@@ -1070,6 +1256,7 @@ public sealed partial class WorkspaceTabViewModel : ObservableObject
     public bool IsAll { get; }
     public bool IsDefault { get; }
     public bool IsWorktree { get; }
+    public bool IsDelegated { get; }
     [ObservableProperty] public partial bool IsSelected { get; set; }
 
     [RelayCommand]

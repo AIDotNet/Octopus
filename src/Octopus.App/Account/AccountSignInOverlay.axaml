@@ -7,7 +7,7 @@
              x:Class="Octopus.App.Account.AccountSignInOverlay"
              x:DataType="vm:AccountViewModel">
     <!-- Dimmed modal backdrop; clicking outside the card closes the dialog. -->
-    <Grid Background="#78000000" PointerPressed="OnBackdropPressed">
+    <Grid Background="{DynamicResource OctopusScrimMedium}" PointerPressed="OnBackdropPressed">
         <Border x:Name="ModalCard"
                 Width="416"
                 HorizontalAlignment="Center"

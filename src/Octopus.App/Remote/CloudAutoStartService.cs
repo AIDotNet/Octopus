@@ -57,6 +57,7 @@ public sealed class CloudAutoStartService : IDisposable
         _remoteProjects?.IsCloudHostCheck = IsCloudHost;
         if (_remoteClient is not null)
         {
+            _remoteClient.IsCloudHostCheck = IsCloudHost;
             _remoteClient.CloudHostWaking += OnCloudHostWaking;
             _remoteClient.StateChanged += OnRemoteHostStateChanged;
         }

@@ -42,6 +42,8 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     private readonly Octopus.App.Remote.RemoteProjectAccess? _access;
     private readonly PluginPanels? _pluginPanels;
     private readonly IProjectService? _projectService;
+    private readonly Services.Workspaces.IWorkspaceManager? _workspaces;
+    private string? _remoteHostId;
     private string _activeDeviceKey = DeviceKeys.Local;
     private IDisposable? _watch;
     private IDisposable? _changeWatch;
@@ -95,12 +97,14 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         Octopus.App.Remote.RemoteProjectAccess? access = null,
         PluginPanels? pluginPanels = null,
         IProjectService? projectService = null,
-        SubagentPanelViewModel? subagent = null)
+        SubagentPanelViewModel? subagent = null,
+        Services.Workspaces.IWorkspaceManager? workspaces = null)
     {
         _remote = remote;
         _access = access;
         _pluginPanels = pluginPanels;
         _projectService = projectService;
+        _workspaces = workspaces;
         Files = files;
         Search = search;
         Git = gitPanel;
@@ -197,7 +201,18 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     [ObservableProperty] public partial bool IsSshProject { get; private set; }
 
     /// <summary>The project is on a computer that runs Octopus: files and git are that computer's; sessions and tunnels have no tab.</summary>
-    [ObservableProperty] public partial bool IsHostProject { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasWorkspaceBanner), nameof(IsRemoteWorkspaceBanner), nameof(RemoteBannerHeaderText), nameof(CanFetchBackWorkspace))]
+    public partial bool IsHostProject { get; private set; }
+
+    /// <summary>Display name of the remote/cloud host currently displayed in the right panel (design/29 §5.4).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasWorkspaceBanner), nameof(IsRemoteWorkspaceBanner), nameof(RemoteBannerHeaderText), nameof(CanFetchBackWorkspace))]
+    public partial string? RemoteHostName { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RemoteDeviceIconKind), nameof(RemoteBannerHeaderText))]
+    public partial bool IsRemoteHostCloud { get; private set; }
 
     /// <summary>The number of changed files, for the badge on the Git tab.</summary>
     [ObservableProperty] public partial int ChangeCount { get; private set; }
@@ -238,11 +253,43 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     public bool IsTunnelsTabRealized => _isActive && IsTunnelsTab;
     public bool IsSessionsTabRealized => _isActive && IsSessionsTab;
     public bool HasChanges => ChangeCount > 0;
-    /// <summary>Shown above Files and Git tabs when the right panel is following a non-default git worktree.</summary>
-    public bool HasWorkspaceBanner => !string.IsNullOrEmpty(WorkspaceBranch) && (IsFilesTab || IsGitTab);
+    /// <summary>Shown above Files and Git tabs when following a branch worktree or a remote/Cloud host (design/29 §5.4).</summary>
+    public bool HasWorkspaceBanner => (!string.IsNullOrEmpty(WorkspaceBranch) || IsRemoteWorkspaceBanner) && (IsFilesTab || IsGitTab);
+    public bool IsRemoteWorkspaceBanner => IsHostProject && !string.IsNullOrWhiteSpace(RemoteHostName);
+    public TKCode.Arc.Icons.Lucide.LucideIconKind RemoteDeviceIconKind => IsRemoteHostCloud
+        ? TKCode.Arc.Icons.Lucide.LucideIconKind.Cloud
+        : TKCode.Arc.Icons.Lucide.LucideIconKind.Monitor;
+    public string RemoteBannerHeaderText => IsRemoteWorkspaceBanner
+        ? AppLangResources.Format(AppLangResourceKind.ExplorerRemoteHostBanner, RemoteHostName!)
+        : "";
     public string WorkspaceBannerText => string.IsNullOrEmpty(WorkspaceBranch)
-        ? ""
+        ? (IsRemoteWorkspaceBanner ? RemoteBannerHeaderText : "")
         : AppLangResources.Format(AppLangResourceKind.WorkspaceScopeFollowing, WorkspaceBranch);
+    public bool HasWorkspaceBranchText => !string.IsNullOrEmpty(WorkspaceBranch);
+    public bool CanFetchBackWorkspace => ResolveCurrentDeviceWorkspace() is { } pair && pair.Workspace.Device?.Missing != true && _workspaces is not null;
+    public string FetchBackBannerLabel => AppLangResources.Get(AppLangResourceKind.ExplorerFetchBackShort);
+
+    private (Project Project, ProjectWorkspace Workspace)? ResolveCurrentDeviceWorkspace()
+    {
+        if (_projectService?.Current is not { } proj
+            || !ProjectLocation.IsOnThisComputer(proj)
+            || proj.ActiveItemId is not { } activeId
+            || proj.Items.FirstOrDefault(i => i.Id == activeId) is not { WorkspaceId: { Length: > 0 } wsId }
+            || _projectService.FindWorkspace(proj, wsId) is not { } ws
+            || !ws.IsOnOtherDevice())
+        {
+            return null;
+        }
+        return (proj, ws);
+    }
+
+    [RelayCommand]
+    private async Task FetchBackWorkspaceAsync()
+    {
+        if (_workspaces is null || ResolveCurrentDeviceWorkspace() is not { } pair) return;
+        await _workspaces.FetchBackFromDeviceAsync(pair.Project, pair.Workspace);
+        OnPropertyChanged(nameof(CanFetchBackWorkspace));
+    }
 
     /// <summary>The numbers next to the tab icons: changed files, running tunnels, active subagents.</summary>
     public string ChangeCountText => ChangeCount.ToString(System.Globalization.CultureInfo.CurrentCulture);
@@ -824,9 +871,15 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
 
         if (path is not null && remoteHost is not null && _access is not null)
         {
+            _remoteHostId = remoteHost;
+            RemoteHostName = _access.HostName(remoteHost);
+            IsRemoteHostCloud = _access.IsCloudHost(remoteHost);
             await SetRemoteProjectAsync(path, name, _access.TreeOfHost(remoteHost), _access.GitOfHost(remoteHost), version, isSsh: false, isHost: true, workspaceBranch, subagentKey);
             return;
         }
+        _remoteHostId = null;
+        RemoteHostName = null;
+        IsRemoteHostCloud = false;
         if (path is not null && sshHost is not null)
         {
             await SetRemoteProjectAsync(path, name, _remote.TreeFor(sshHost), null, version, isSsh: true, isHost: false, workspaceBranch, subagentKey);
@@ -1265,7 +1318,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         if (version != Volatile.Read(ref _version)) return;
         _gitLookedUp = true;
         if (repository is null) return;
-        Git.SetRepository(repository, git);
+        Git.SetRepository(repository, git, isHost ? RemoteHostName : null);
         IsGitRepository = true;
         _changeWatch = tree.WatchChanges(root, OnAnyChange, GitRefreshDelay);
         await Git.RefreshAsync(includeLog: IsGitTab);

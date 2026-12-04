@@ -279,6 +279,43 @@ public sealed class MobileShell : ContentControl, INavigator
         Push(new HostPage(new HostViewModel(host, _workspace, this)));
     }
 
+    public void ReplaceHost(RemoteHost host)
+    {
+        if (Top is HostPage { DataContext: HostViewModel existing } && ReferenceEquals(existing.Host, host)) return;
+        if (_stack is null || _stack.Depth <= 1)
+        {
+            ShowHost(host);
+            return;
+        }
+        var next = new HostPage(new HostViewModel(host, _workspace, this));
+        Control? replaced;
+        try
+        {
+            replaced = _stack.ReplaceTop(next);
+            if (replaced is not null) _pages.Remove(replaced);
+            _pages.Add(next);
+            MobileDiagnostics.NotePage(next.GetType().Name);
+        }
+        catch (Exception ex)
+        {
+            if (!ReferenceEquals(_stack.Top, next))
+            {
+                _pages.Remove(next);
+                try { next.OnClosed(); } catch { }
+            }
+            MobileDiagnostics.RecordCrash("MobileShell.ReplaceHost", ex, isTerminating: false, isRecovered: true);
+            return;
+        }
+        if (replaced is not null)
+        {
+            try { (replaced as IClosablePage)?.OnClosed(); }
+            catch (Exception ex)
+            {
+                MobileDiagnostics.RecordCrash($"MobileShell.ReplaceHost.Close({replaced.GetType().Name})", ex, isTerminating: false, isRecovered: true);
+            }
+        }
+    }
+
     public void ShowBot(RemoteBot bot, BotDetailTab initialTab = BotDetailTab.Sessions)
     {
         if (Top is BotDetailPage { DataContext: BotDetailViewModel existing }
@@ -303,6 +340,7 @@ public sealed class MobileShell : ContentControl, INavigator
 
     public void ShowSession(RemoteSession session)
     {
+        session = ResolveExecutableSession(session);
         if (Top is ConversationPage { DataContext: ConversationViewModel cvm } && ReferenceEquals(cvm.Session, session)) return;
         if (Top is TerminalPage { DataContext: TerminalViewModel tvm } && ReferenceEquals(tvm.Session, session)) return;
         if (Top is SessionDetailPage { DataContext: SessionDetailViewModel svm } && ReferenceEquals(svm.Session, session)) return;
@@ -312,6 +350,7 @@ public sealed class MobileShell : ContentControl, INavigator
     public void ReplaceSession(RemoteSession session)
     {
         if (_stack is null) return;
+        session = ResolveExecutableSession(session);
         var next = CreateSessionPage(session);
         if (_stack.Depth <= 1)
         {
@@ -358,7 +397,32 @@ public sealed class MobileShell : ContentControl, INavigator
         return new TerminalPage(new TerminalViewModel(session, _workspace, this));
     }
 
-    public void ShowConversation(RemoteSession session) => Push(new ConversationPage(new ConversationViewModel(session, _workspace, this, _openBrowser)));
+    /// <summary>
+    /// Transparent cross-host session routing (design/29 §5.4): when a user taps a mirrored cross-device session
+    /// listed under an initiator host (e.g. a Mac session whose execution host is Octopus Cloud), jump directly to
+    /// the real executing session on that host when it is already synced online.
+    /// </summary>
+    internal RemoteSession ResolveExecutableSession(RemoteSession session)
+    {
+        if (!session.IsExecutedRemotely || string.IsNullOrWhiteSpace(session.ExecutionHostId)) return session;
+        var execHost = _workspace.Hosts.FirstOrDefault(h => string.Equals(h.Id, session.ExecutionHostId, StringComparison.Ordinal));
+        if (execHost is null) return session;
+        if (execHost.IsOnline)
+        {
+            foreach (var project in execHost.Projects)
+            {
+                var real = project.Sessions.FirstOrDefault(s => string.Equals(s.Id, session.Id, StringComparison.Ordinal));
+                if (real is not null) return real;
+            }
+        }
+        return session;
+    }
+
+    public void ShowConversation(RemoteSession session)
+    {
+        session = ResolveExecutableSession(session);
+        Push(new ConversationPage(new ConversationViewModel(session, _workspace, this, _openBrowser)));
+    }
 
     public void ShowSessionDetails(RemoteSession session) => Push(new SessionDetailPage(new SessionDetailViewModel(session, _workspace, this)));
 

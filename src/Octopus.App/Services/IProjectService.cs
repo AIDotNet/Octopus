@@ -196,6 +196,16 @@ public interface IProjectService
     void RenameItem(string itemId, string? customTitle);
     /// <summary>Plugin tabs: the default title the plugin set (the user's own title still wins).</summary>
     void SetItemTitle(string itemId, string title);
+    /// <summary>Persists collaboration parent/isolation/workspace links on an existing item and notifies listeners (design/29 B2).</summary>
+    void UpdateItemCollaboration(
+        string itemId,
+        string? parentItemId,
+        string? isolation,
+        string? workspaceId = null,
+        string? workingDirectory = null,
+        Octopus.Core.Agents.AgentSurface? surface = null)
+    {
+    }
     /// <summary>Plugin tabs: the state the plugin saved to come back to; saved after a pause, nothing is redrawn.</summary>
     void SetItemViewState(string itemId, string? state);
     /// <summary>Agents: records the live or resumed session id so restarts can continue the same session; saved after a pause, nothing is redrawn.</summary>

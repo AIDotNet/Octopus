@@ -4,6 +4,68 @@
         xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
         xmlns:files="using:Octopus.App.Files"
         xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide">
+    <Styles.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <!-- Light theme adaptive semantic brushes (WCAG AA contrast on light surfaces) -->
+                <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="OctopusCloudForeground" Color="#0284C7" />
+                    <SolidColorBrush x:Key="OctopusCloudSubtle" Color="#180284C7" />
+                    <SolidColorBrush x:Key="OctopusCloudBorder" Color="#4D0284C7" />
+                    <SolidColorBrush x:Key="OctopusCloudStripBackground" Color="#120284C7" />
+                    <SolidColorBrush x:Key="OctopusCloudStripBorder" Color="#2E0284C7" />
+                    <SolidColorBrush x:Key="OctopusWarningBadgeForeground" Color="#1C1405" />
+                    <SolidColorBrush x:Key="OctopusWarningTintBackground" Color="#24D97706" />
+                    <SolidColorBrush x:Key="OctopusWarningTintBorder" Color="#55D97706" />
+                    <SolidColorBrush x:Key="OctopusSuccessTintBackground" Color="#1A16A34A" />
+                    <SolidColorBrush x:Key="OctopusSuccessStrongBackground" Color="#3816A34A" />
+                    <SolidColorBrush x:Key="OctopusDangerTintBackground" Color="#1ADC2626" />
+                    <SolidColorBrush x:Key="OctopusDangerTintBorder" Color="#4DDC2626" />
+                    <SolidColorBrush x:Key="OctopusPeerTintBackground" Color="#146366F1" />
+                    <SolidColorBrush x:Key="OctopusPeerTintBorder" Color="#3D6366F1" />
+                    <SolidColorBrush x:Key="OctopusScrimMedium" Color="#78000000" />
+                    <SolidColorBrush x:Key="OctopusScrimStrong" Color="#99000000" />
+                    <SolidColorBrush x:Key="OctopusConsoleBackground" Color="#0E1015" />
+                    <SolidColorBrush x:Key="OctopusConsoleBorder" Color="#262A34" />
+                    <SolidColorBrush x:Key="OctopusConsoleDivider" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="OctopusConsoleForeground" Color="#D8DCE6" />
+                    <SolidColorBrush x:Key="OctopusConsoleMuted" Color="#6C7384" />
+                    <SolidColorBrush x:Key="OctopusConsoleInfo" Color="#7DD3FC" />
+                    <SolidColorBrush x:Key="OctopusConsoleSuccess" Color="#4ADE80" />
+                    <SolidColorBrush x:Key="OctopusConsoleDanger" Color="#F87171" />
+                    <SolidColorBrush x:Key="OctopusConsoleDangerSoft" Color="#FCA5A5" />
+                </ResourceDictionary>
+                <!-- Dark theme adaptive semantic brushes -->
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="OctopusCloudForeground" Color="#38BDF8" />
+                    <SolidColorBrush x:Key="OctopusCloudSubtle" Color="#2438BDF8" />
+                    <SolidColorBrush x:Key="OctopusCloudBorder" Color="#5C38BDF8" />
+                    <SolidColorBrush x:Key="OctopusCloudStripBackground" Color="#1438BDF8" />
+                    <SolidColorBrush x:Key="OctopusCloudStripBorder" Color="#3338BDF8" />
+                    <SolidColorBrush x:Key="OctopusWarningBadgeForeground" Color="#1C1405" />
+                    <SolidColorBrush x:Key="OctopusWarningTintBackground" Color="#22F59E0B" />
+                    <SolidColorBrush x:Key="OctopusWarningTintBorder" Color="#4DF5A524" />
+                    <SolidColorBrush x:Key="OctopusSuccessTintBackground" Color="#1F22C55E" />
+                    <SolidColorBrush x:Key="OctopusSuccessStrongBackground" Color="#4422C55E" />
+                    <SolidColorBrush x:Key="OctopusDangerTintBackground" Color="#22EF4444" />
+                    <SolidColorBrush x:Key="OctopusDangerTintBorder" Color="#55EF4444" />
+                    <SolidColorBrush x:Key="OctopusPeerTintBackground" Color="#148B8BF5" />
+                    <SolidColorBrush x:Key="OctopusPeerTintBorder" Color="#3D8B8BF5" />
+                    <SolidColorBrush x:Key="OctopusScrimMedium" Color="#78000000" />
+                    <SolidColorBrush x:Key="OctopusScrimStrong" Color="#99000000" />
+                    <SolidColorBrush x:Key="OctopusConsoleBackground" Color="#0E1015" />
+                    <SolidColorBrush x:Key="OctopusConsoleBorder" Color="#262A34" />
+                    <SolidColorBrush x:Key="OctopusConsoleDivider" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="OctopusConsoleForeground" Color="#D8DCE6" />
+                    <SolidColorBrush x:Key="OctopusConsoleMuted" Color="#6C7384" />
+                    <SolidColorBrush x:Key="OctopusConsoleInfo" Color="#7DD3FC" />
+                    <SolidColorBrush x:Key="OctopusConsoleSuccess" Color="#4ADE80" />
+                    <SolidColorBrush x:Key="OctopusConsoleDanger" Color="#F87171" />
+                    <SolidColorBrush x:Key="OctopusConsoleDangerSoft" Color="#FCA5A5" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </Styles.Resources>
     <!-- Propagate the active interface font and base font size to every window (ArcWindow and plain Window)
          so controls without explicit FontFamily/FontSize inherit live Appearance typography changes.
          TerminalControl defines independent non-inherited FontFamily/FontSize properties and is unaffected. -->

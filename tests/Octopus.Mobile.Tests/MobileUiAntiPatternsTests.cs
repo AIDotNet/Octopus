@@ -14,6 +14,7 @@ using Octopus.Mobile.Projects;
 using Octopus.Mobile.Settings;
 using Octopus.Mobile.Workspace;
 using StreamMark.Avalonia.Rendering;
+using TKCode.Arc;
 using TKCode.Arc.Icons.Lucide;
 using TKCode.Arc.Mobile;
 using Xunit;
@@ -27,6 +28,9 @@ namespace Octopus.Mobile.Tests;
 /// </summary>
 public class MobileUiAntiPatternsTests
 {
+    private static readonly string[] ForbiddenPseudoIcons =
+        [">", "›", "▸", "▾", "↳", "→", "←", "↑", "↓", "⚡", "☁", "🖥", "🗑", "■", "⇄"];
+
     private static string FindMobileSourceRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -49,6 +53,7 @@ public class MobileUiAntiPatternsTests
         var inlineGeometries = new List<string>();
         var rawStatusMarks = new List<string>();
         var unlabeledIconButtons = new List<string>();
+        var pseudoIcons = new List<string>();
 
         foreach (var file in files)
         {
@@ -66,6 +71,16 @@ public class MobileUiAntiPatternsTests
             var doc = XDocument.Parse(text);
             foreach (var elem in doc.Descendants())
             {
+                foreach (var attr in elem.Attributes())
+                {
+                    if (attr.Name.LocalName is "Text" or "Content"
+                        && !attr.Value.StartsWith('{')
+                        && ForbiddenPseudoIcons.Any(p => attr.Value.Contains(p, StringComparison.Ordinal)))
+                    {
+                        pseudoIcons.Add($"{rel}:{elem.Name.LocalName}[{attr.Name.LocalName}=\"{attr.Value}\"]");
+                    }
+                }
+
                 if (elem.Name.LocalName != "IconButton") continue;
                 var hasAutoName = elem.Attributes().Any(a =>
                     a.Name.LocalName == "AutomationProperties.Name"
@@ -80,6 +95,41 @@ public class MobileUiAntiPatternsTests
         Assert.Empty(inlineGeometries);
         Assert.Empty(rawStatusMarks);
         Assert.Empty(unlabeledIconButtons);
+        Assert.Empty(pseudoIcons);
+    }
+
+    [Fact]
+    public void Mobile_viewmodels_do_not_embed_pseudo_icon_glyphs_in_labels()
+    {
+        var host = new RemoteHost("cloud-1", "Octopus Cloud", HostLink.Lan, isPaired: true) { IsCloud = true };
+        var project = new RemoteProject(host, "p1", "Octopus", "/workspace/Octopus");
+        var session = new RemoteSession(project, "s1", SessionKind.Agent, "Main agent")
+        {
+            AgentId = "claude",
+            Detail = "Claude",
+            WorkspaceBranch = "collab/fix-1",
+        };
+
+        using var row = new SessionRowViewModel(session, open: _ => { }, childCount: 2, isChildrenExpanded: true);
+        Assert.Equal("2", row.ChildrenBadgeText);
+        Assert.Same(ArcIcons.ChevronDown, row.ChildrenBadgeIcon);
+        Assert.DoesNotContain('▾', row.ChildrenBadgeText);
+        Assert.DoesNotContain('↳', row.ChildrenBadgeText);
+
+        using var collapsed = new SessionRowViewModel(session, open: _ => { }, childCount: 2, isChildrenExpanded: false);
+        Assert.Same(ArcIcons.ChevronRight, collapsed.ChildrenBadgeIcon);
+
+        var tab = new WorkspaceTabViewModel(
+            key: "delegated",
+            label: "Delegated (2)",
+            isAll: false,
+            isDefault: false,
+            isWorktree: false,
+            isSelected: false,
+            select: _ => { },
+            isDelegated: true);
+        Assert.True(tab.IsDelegated);
+        Assert.DoesNotContain('⚡', tab.Label);
     }
 
     [Fact]

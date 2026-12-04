@@ -306,7 +306,7 @@
             </Style>
             <Style Selector="^.danger">
                 <Setter Property="Background" Value="{arc:ArcDesignTokenResource WarningSubtle}" />
-                <Setter Property="BorderBrush" Value="#4CD98200" />
+                <Setter Property="BorderBrush" Value="{DynamicResource OctopusWarningTintBorder}" />
                 <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Warning}" />
             </Style>
             <Style Selector="^.danger:pointerover">
@@ -442,12 +442,12 @@
             </Setter>
             <Style Selector="^:pointerover">
                 <Setter Property="Opacity" Value="1" />
-                <Setter Property="Foreground" Value="#F59E0B" />
+                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Warning}" />
                 <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
             </Style>
             <Style Selector="^.pinned">
                 <Setter Property="Opacity" Value="1" />
-                <Setter Property="Foreground" Value="#F59E0B" />
+                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Warning}" />
             </Style>
         </Style>
         <Style Selector="Button.pinnedQuickChip">
@@ -606,7 +606,7 @@
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
         </Style>
         <Style Selector="TextBlock.telemetryValue.success">
-            <Setter Property="Foreground" Value="#16A34A" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
         </Style>
         <Style Selector="Button.activityChip">
             <Setter Property="Height" Value="21" />
@@ -647,24 +647,24 @@
             <Style Selector="^.danger">
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="BorderBrush" Value="Transparent" />
-                <Setter Property="Foreground" Value="#F87171" />
+                <Setter Property="Foreground" Value="{DynamicResource OctopusConsoleDanger}" />
             </Style>
             <Style Selector="^.danger:pointerover">
-                <Setter Property="Background" Value="#22EF4444" />
-                <Setter Property="BorderBrush" Value="#55EF4444" />
+                <Setter Property="Background" Value="{DynamicResource OctopusDangerTintBackground}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource OctopusDangerTintBorder}" />
             </Style>
         </Style>
         <Style Selector="SelectableTextBlock.bgLogLine">
-            <Setter Property="Foreground" Value="#D8DCE6" />
+            <Setter Property="Foreground" Value="{DynamicResource OctopusConsoleForeground}" />
         </Style>
         <Style Selector="SelectableTextBlock.bgLogLine.err">
-            <Setter Property="Foreground" Value="#F87171" />
+            <Setter Property="Foreground" Value="{DynamicResource OctopusConsoleDanger}" />
         </Style>
         <Style Selector="SelectableTextBlock.bgLogLine.ok">
-            <Setter Property="Foreground" Value="#4ADE80" />
+            <Setter Property="Foreground" Value="{DynamicResource OctopusConsoleSuccess}" />
         </Style>
         <Style Selector="SelectableTextBlock.bgLogLine.info">
-            <Setter Property="Foreground" Value="#7DD3FC" />
+            <Setter Property="Foreground" Value="{DynamicResource OctopusConsoleInfo}" />
         </Style>
 
         <!-- Refined Task List rows & progress bar -->
@@ -679,12 +679,12 @@
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
         </Style>
         <Style Selector="Border.taskRow.active">
-            <Setter Property="Background" Value="#148B8BF5" />
-            <Setter Property="BorderBrush" Value="#3D8B8BF5" />
+            <Setter Property="Background" Value="{DynamicResource OctopusPeerTintBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OctopusPeerTintBorder}" />
         </Style>
         <Style Selector="Border.taskRow.failed">
-            <Setter Property="Background" Value="#16EF4444" />
-            <Setter Property="BorderBrush" Value="#44EF4444" />
+            <Setter Property="Background" Value="{DynamicResource OctopusDangerTintBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OctopusDangerTintBorder}" />
         </Style>
         <Style Selector="Border.taskRail">
             <Setter Property="Width" Value="2.5" />
@@ -697,10 +697,10 @@
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentStrong}" />
         </Style>
         <Style Selector="Border.taskRail.done">
-            <Setter Property="Background" Value="#4422C55E" />
+            <Setter Property="Background" Value="{DynamicResource OctopusSuccessStrongBackground}" />
         </Style>
         <Style Selector="Border.taskRail.failed">
-            <Setter Property="Background" Value="#EF4444" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Danger}" />
         </Style>
         <Style Selector="TextBlock.taskIndex">
             <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
@@ -729,7 +729,7 @@
             <Setter Property="Opacity" Value="0.78" />
         </Style>
         <Style Selector="TextBlock.taskTitle.failed">
-            <Setter Property="Foreground" Value="#FCA5A5" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
             <Setter Property="FontWeight" Value="Medium" />
         </Style>
         <Style Selector="ProgressBar.taskProgress">
@@ -742,7 +742,7 @@
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
         <Style Selector="ProgressBar.taskProgress.done">
-            <Setter Property="Foreground" Value="#22C55E" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
         </Style>
         <Style Selector="ProgressBar.trayHairlineProgress">
             <Setter Property="Height" Value="2" />
@@ -753,7 +753,7 @@
             <Setter Property="HorizontalAlignment" Value="Stretch" />
         </Style>
         <Style Selector="ProgressBar.trayHairlineProgress.done">
-            <Setter Property="Foreground" Value="#22C55E" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
         </Style>
         <Style Selector="Border.taskRatioBadge">
             <Setter Property="Padding" Value="6,1" />
@@ -762,7 +762,7 @@
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
         <Style Selector="Border.taskRatioBadge.done">
-            <Setter Property="Background" Value="#1F22C55E" />
+            <Setter Property="Background" Value="{DynamicResource OctopusSuccessTintBackground}" />
         </Style>
         <Style Selector="Border.taskRatioBadge > TextBlock">
             <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
@@ -771,7 +771,7 @@
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
         </Style>
         <Style Selector="Border.taskRatioBadge.done > TextBlock">
-            <Setter Property="Foreground" Value="#22C55E" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
         </Style>
 
         <!-- Impacted files status badges (#51) -->
@@ -791,22 +791,22 @@
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
         </Style>
         <Style Selector="Border.impactBadge.add">
-            <Setter Property="Background" Value="#1F22C55E" />
+            <Setter Property="Background" Value="{DynamicResource OctopusSuccessTintBackground}" />
         </Style>
         <Style Selector="Border.impactBadge.add > TextBlock">
-            <Setter Property="Foreground" Value="#16A34A" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
         </Style>
         <Style Selector="Border.impactBadge.mod">
-            <Setter Property="Background" Value="#22F59E0B" />
+            <Setter Property="Background" Value="{DynamicResource OctopusWarningTintBackground}" />
         </Style>
         <Style Selector="Border.impactBadge.mod > TextBlock">
-            <Setter Property="Foreground" Value="#D97706" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Warning}" />
         </Style>
         <Style Selector="Border.impactBadge.del">
-            <Setter Property="Background" Value="#22EF4444" />
+            <Setter Property="Background" Value="{DynamicResource OctopusDangerTintBackground}" />
         </Style>
         <Style Selector="Border.impactBadge.del > TextBlock">
-            <Setter Property="Foreground" Value="#DC2626" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
         </Style>
 
         <!-- Compact provider filter pills inside Model Picker (#48) -->
@@ -1361,6 +1361,48 @@
 
         <!-- Urgent Bubbled Child Approvals & Inline Negotiation Thread (Collab topology lives in the bottom Activity Tray) -->
         <StackPanel Grid.Row="1" Spacing="0">
+            <!-- Incoming External Delegation Banner on Executing Device (design/29 §6.2) -->
+            <Border IsVisible="{Binding HasIncomingDelegation}"
+                    Padding="10,5"
+                    Background="{DynamicResource OctopusWarningTintBackground}"
+                    BorderBrush="{arc:ArcDesignTokenResource Warning}"
+                    BorderThickness="0,0,0,1">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <WrapPanel Grid.Column="0" Orientation="Horizontal" ItemSpacing="8" LineSpacing="3" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <lucide:LucideIcon Kind="ArrowDownLeft" Size="12" Foreground="{arc:ArcDesignTokenResource Warning}" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding IncomingOriginLabel}" FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{arc:ArcDesignTokenResource Foreground}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <Border Padding="5,1" CornerRadius="4" Background="{arc:ArcDesignTokenResource SurfaceMuted}" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding IncomingPermissionBadge}" FontSize="10.5" FontWeight="Medium"
+                                       Foreground="{arc:ArcDesignTokenResource Warning}" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <lucide:LucideIcon Kind="Zap" Size="11" IsVisible="{Binding IsIncomingTunnel}"
+                                               Foreground="{arc:ArcDesignTokenResource Warning}" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding IncomingModelSourceLabel}" FontSize="10.5"
+                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="3" IsVisible="{Binding HasIncomingFetchStatus}" VerticalAlignment="Center">
+                            <lucide:LucideIcon Kind="Check" Size="11" IsVisible="{Binding IsIncomingFetchedByOrigin}"
+                                               Foreground="{arc:ArcDesignTokenResource Success}" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding IncomingFetchStatusLabel}"
+                                       FontSize="10.5" FontWeight="Medium"
+                                       Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </WrapPanel>
+                    <arc:Button Grid.Column="1" Size="Small" Variant="Secondary" Padding="7,1" MinHeight="22"
+                                IsVisible="{Binding IsBusy}"
+                                Command="{Binding CancelTurnCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <lucide:LucideIcon Kind="Square" Size="10" Foreground="{arc:ArcDesignTokenResource Danger}" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding IncomingStopButtonLabel}" FontSize="10.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </arc:Button>
+                </Grid>
+            </Border>
+
             <!-- Bubbled Permission Approvals from direct spawned child agents -->
             <ItemsControl ItemsSource="{Binding BubbledApprovals}" IsVisible="{Binding HasBubbledApprovals}">
                 <ItemsControl.ItemTemplate>
@@ -1796,9 +1838,10 @@
                                                                                      Opacity="0.45" IsVisible="{Binding IsIdle}"
                                                                                      HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                                         </Panel>
-                                                                        <TextBlock Grid.Column="1" Text="{Binding PrefixGlyph}" IsVisible="{Binding HasPrefixGlyph}"
-                                                                                   FontSize="11" Foreground="{arc:ArcDesignTokenResource AccentStrong}"
-                                                                                   VerticalAlignment="Center" />
+                                                                        <lucide:LucideIcon Grid.Column="1" Kind="{Binding PrefixIconKind}" Size="11"
+                                                                                           IsVisible="{Binding HasPrefixGlyph}"
+                                                                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                                                           VerticalAlignment="Center" />
                                                                         <common:AgentIcon Grid.Column="2" AgentId="{Binding AgentId}" AgentName="{Binding Label}"
                                                                                           Size="13" VerticalAlignment="Center" />
                                                                         <TextBlock Grid.Column="3" Text="{Binding Label}"
@@ -1964,18 +2007,18 @@
 
                                                                 <!-- Inline Live Terminal Output -->
                                                                 <common:SmoothCollapse IsExpanded="{Binding IsLogsExpanded}">
-                                                                    <Border Background="#0E1015"
-                                                                            BorderBrush="#22FFFFFF"
+                                                                    <Border Background="{DynamicResource OctopusConsoleBackground}"
+                                                                            BorderBrush="{DynamicResource OctopusConsoleBorder}"
                                                                             BorderThickness="0,1,0,0">
                                                                         <Grid RowDefinitions="Auto,*">
                                                                             <Border Grid.Row="0" Padding="9,5"
-                                                                                    BorderBrush="#1AFFFFFF" BorderThickness="0,0,0,1">
+                                                                                    BorderBrush="{DynamicResource OctopusConsoleDivider}" BorderThickness="0,0,0,1">
                                                                                 <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="5">
                                                                                     <TextBlock Grid.Column="0"
                                                                                                Text="{Binding DisplayCommand}"
                                                                                                arc:Tooltip.Tip="{Binding DisplayCommand}"
                                                                                                FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                                                               FontSize="11" Foreground="#7DD3FC"
+                                                                                               FontSize="11" Foreground="{DynamicResource OctopusConsoleInfo}"
                                                                                                MaxLines="1" TextTrimming="CharacterEllipsis"
                                                                                                VerticalAlignment="Center" />
                                                                                     <arc:CopyButton Grid.Column="1" IsIconOnly="True"
@@ -1991,8 +2034,8 @@
                                                                                                 IsVisible="{Binding IsRunning}"
                                                                                                 Command="{Binding StopCommand}">
                                                                                         <StackPanel Orientation="Horizontal" Spacing="3">
-                                                                                            <lucide:LucideIcon Kind="Square" Size="10" Foreground="#F87171" />
-                                                                                            <TextBlock FontSize="10.5" Foreground="#FCA5A5" Text="{l:AppLangResource AgentGuiBgBashStop}" />
+                                                                                            <lucide:LucideIcon Kind="Square" Size="10" Foreground="{DynamicResource OctopusConsoleDanger}" />
+                                                                                            <TextBlock FontSize="10.5" Foreground="{DynamicResource OctopusConsoleDangerSoft}" Text="{l:AppLangResource AgentGuiBgBashStop}" />
                                                                                         </StackPanel>
                                                                                     </arc:Button>
                                                                                 </Grid>
@@ -2007,7 +2050,7 @@
                                                                                             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="7">
                                                                                                 <TextBlock Text="{Binding Timestamp}"
                                                                                                            FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                                                                           FontSize="10.5" Foreground="#6C7384" />
+                                                                                                           FontSize="10.5" Foreground="{DynamicResource OctopusConsoleMuted}" />
                                                                                                 <SelectableTextBlock Grid.Column="1"
                                                                                                                      Classes="bgLogLine"
                                                                                                                      Classes.err="{Binding IsError}"
@@ -3394,7 +3437,7 @@
         <Border x:Name="PlanPreviewModal"
                 Grid.RowSpan="4"
                 IsVisible="{Binding PlanPreview.IsOpen}"
-                Background="#88000000"
+                Background="{DynamicResource OctopusScrimMedium}"
                 Padding="24"
                 PointerPressed="OnPlanPreviewBackdropPressed">
             <ContentControl Content="{Binding ActivePlanPreview}">

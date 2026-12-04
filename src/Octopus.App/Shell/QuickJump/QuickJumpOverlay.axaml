@@ -53,7 +53,7 @@
     </UserControl.Styles>
 
     <!-- Dimmed backdrop; clicking outside the palette closes it. -->
-    <Grid Background="#68000000" PointerPressed="OnBackdropPressed">
+    <Grid Background="{DynamicResource OctopusScrimMedium}" PointerPressed="OnBackdropPressed">
         <Border x:Name="PaletteCard"
                 Width="580"
                 MaxHeight="520"

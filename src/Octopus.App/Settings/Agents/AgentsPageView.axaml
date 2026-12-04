@@ -332,24 +332,24 @@
                     <StackPanel Spacing="8">
                         <!-- Miniature Terminal (CLI) dark preview -->
                         <Border Height="{DynamicResource OctopusSettingsSurfacePreviewHeight}"
-                                Background="#13151A"
-                                BorderBrush="#262A34"
+                                Background="{DynamicResource OctopusConsoleBackground}"
+                                BorderBrush="{DynamicResource OctopusConsoleBorder}"
                                 BorderThickness="1"
                                 CornerRadius="6"
                                 Padding="8"
                                 ClipToBounds="True">
                             <StackPanel Spacing="3">
                                 <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,0,2">
-                                    <Border Width="6" Height="6" CornerRadius="3" Background="#EF4444" Opacity="0.8" />
-                                    <Border Width="6" Height="6" CornerRadius="3" Background="#F59E0B" Opacity="0.8" />
+                                    <Border Width="6" Height="6" CornerRadius="3" Background="{arc:ArcDesignTokenResource Danger}" Opacity="0.8" />
+                                    <Border Width="6" Height="6" CornerRadius="3" Background="{arc:ArcDesignTokenResource Warning}" Opacity="0.8" />
                                     <Border Width="6" Height="6" CornerRadius="3" Background="{arc:ArcDesignTokenResource Success}" Opacity="0.8" />
-                                    <TextBlock Text="zsh — 80×24" Margin="4,0,0,0" FontSize="8.5" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" Foreground="#6B7280" />
+                                    <TextBlock Text="zsh — 80×24" Margin="4,0,0,0" FontSize="8.5" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" Foreground="{DynamicResource OctopusConsoleMuted}" />
                                 </StackPanel>
-                                <TextBlock Text="$ claude --model sonnet" FontSize="9.5" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" Foreground="#E5E7EB" />
-                                <TextBlock Text="❯ Refactoring auth middleware..." FontSize="9.5" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" Foreground="#60A5FA" />
+                                <TextBlock Text="$ claude --model sonnet" FontSize="9.5" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" Foreground="{DynamicResource OctopusConsoleForeground}" />
+                                <TextBlock Text="❯ Refactoring auth middleware..." FontSize="9.5" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" Foreground="{DynamicResource OctopusConsoleInfo}" />
                                 <StackPanel Orientation="Horizontal" Spacing="3">
-                                    <TextBlock Text="  ✓ Updated src/Auth.cs (+14 -3)" FontSize="9.5" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" Foreground="#4ADE80" />
-                                    <Border Width="5" Height="10" Background="#E5E7EB" Opacity="0.75" VerticalAlignment="Center" />
+                                    <TextBlock Text="  ✓ Updated src/Auth.cs (+14 -3)" FontSize="9.5" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" Foreground="{DynamicResource OctopusConsoleSuccess}" />
+                                    <Border Width="5" Height="10" Background="{DynamicResource OctopusConsoleForeground}" Opacity="0.75" VerticalAlignment="Center" />
                                 </StackPanel>
                             </StackPanel>
                         </Border>

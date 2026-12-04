@@ -1069,7 +1069,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
     public string ImpactedFilesHeading => PluginText.Get("团队变更文件", "Team impacted files");
     public string ImpactedFilesSubheading => PluginText.Get("点击查看对应 Bot 会话", "Click to inspect bot session");
     public string MentionNudgePrefix => PluginText.Get("点选或输入 @ 指定成员：", "Pick or type @ to choose:");
-    public string OtherThreadApprovalGoText => PluginText.Get("去处理 →", "Review →");
+    public string OtherThreadApprovalGoText => PluginText.Get("去处理", "Review");
     public string AudienceTagTooltip => IsMentionRequiredWarning
         ? PluginText.Get("点击输入 @ 指定成员", "Click to insert @ and pick a member")
         : PluginText.Get("点击前往右侧设置修改群默认回复策略", "Click to change group default reply mode in Settings");

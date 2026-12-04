@@ -30,6 +30,7 @@ public sealed partial class DeviceEntryViewModel : ObservableObject
     private readonly Func<DeviceEntryViewModel, Task>? _reconnect;
     private readonly Func<DeviceEntryViewModel, Task>? _disconnect;
     private readonly Func<DeviceEntryViewModel, Task>? _remove;
+    private readonly Action<DeviceEntryViewModel>? _toggleCollabMention;
 
     public DeviceEntryViewModel(
         string key,
@@ -59,13 +60,17 @@ public sealed partial class DeviceEntryViewModel : ObservableObject
         bool isPaired = false,
         bool isOrphaned = false,
         Func<DeviceEntryViewModel, Task>? disconnect = null,
-        Func<DeviceEntryViewModel, Task>? remove = null)
+        Func<DeviceEntryViewModel, Task>? remove = null,
+        bool isCollabMentionable = false,
+        Action<DeviceEntryViewModel>? toggleCollabMention = null)
     {
         _select = select;
         _changeIcon = changeIcon;
         _reconnect = reconnect;
         _disconnect = disconnect;
         _remove = remove;
+        _toggleCollabMention = toggleCollabMention;
+        IsCollabMentionable = isCollabMentionable;
 
         Key = key;
         Kind = kind;
@@ -138,6 +143,14 @@ public sealed partial class DeviceEntryViewModel : ObservableObject
     public bool ShowInitial => !HasImage && IconKind is null && Pixel is null;
 
     public bool IsLocal => Kind == ProjectLocationKind.Local;
+    public bool IsCollabMentionable { get; }
+    public bool CanToggleCollabMention => _toggleCollabMention is not null;
+    public string CollabMentionTooltip => IsCollabMentionable
+        ? AppLangResources.Get(AppLangResourceKind.DeviceCollabMentionAllowedTip)
+        : AppLangResources.Get(AppLangResourceKind.DeviceCollabMentionAllowTip);
+
+    [RelayCommand]
+    private void ToggleCollabMention() => _toggleCollabMention?.Invoke(this);
     public bool IsRemote => Kind == ProjectLocationKind.Remote;
     public bool IsSsh => Kind == ProjectLocationKind.Ssh;
     public bool IsCloud { get; }

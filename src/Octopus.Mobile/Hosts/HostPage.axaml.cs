@@ -37,6 +37,7 @@ public partial class HostPage : Page, IClosablePage
             DissolveGroupDialog,
             MoveProjectGroupSheet,
             NewProjectGroupSheet,
+            HostDeviceSwitcherSheet,
         ];
         OverlayStagingHost.Children.Clear();
         DataContext = viewModel;
@@ -84,6 +85,7 @@ public partial class HostPage : Page, IClosablePage
     private void SyncLazyOverlays()
     {
         if (_viewModel.IsAddMenuOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, AddMenu, _overlayOrder);
+        if (_viewModel.IsDeviceSwitcherOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, HostDeviceSwitcherSheet, _overlayOrder);
         SyncNewSessionOverlays();
         SyncGroupEditorOverlays();
     }
@@ -93,6 +95,10 @@ public partial class HostPage : Page, IClosablePage
         if (e.PropertyName == nameof(HostViewModel.IsAddMenuOpen) && _viewModel.IsAddMenuOpen)
         {
             LazyOverlay.EnsureMounted(ActiveOverlayHost, AddMenu, _overlayOrder);
+        }
+        else if (e.PropertyName == nameof(HostViewModel.IsDeviceSwitcherOpen) && _viewModel.IsDeviceSwitcherOpen)
+        {
+            LazyOverlay.EnsureMounted(ActiveOverlayHost, HostDeviceSwitcherSheet, _overlayOrder);
         }
     }
 

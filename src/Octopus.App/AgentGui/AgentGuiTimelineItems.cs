@@ -1782,6 +1782,14 @@ public sealed partial class WorkStepViewModel : ObservableObject
 
     public string StatusMark => IsFailed ? "✕" : IsExpanded ? "▾" : "·";
 
+    public LucideIconKind StatusIconKind => IsFailed
+        ? LucideIconKind.X
+        : IsExpanded
+            ? LucideIconKind.ChevronDown
+            : CanExpand
+                ? LucideIconKind.ChevronRight
+                : LucideIconKind.Dot;
+
     public string Verb => StepKind switch
     {
         WorkStepKind.Thought => AppLangResources.Get(AppLangResourceKind.AgentGuiStepVerbThink),
@@ -1886,6 +1894,7 @@ public sealed partial class WorkStepViewModel : ObservableObject
             OnPropertyChanged(nameof(ThoughtText));
         }
         OnPropertyChanged(nameof(StatusMark));
+        OnPropertyChanged(nameof(StatusIconKind));
         OnPropertyChanged(nameof(ExpandedDetail));
     }
 
@@ -2043,6 +2052,7 @@ public sealed partial class WorkStepViewModel : ObservableObject
             OnPropertyChanged(nameof(IsRunning));
             OnPropertyChanged(nameof(IsCompleted));
             OnPropertyChanged(nameof(StatusMark));
+            OnPropertyChanged(nameof(StatusIconKind));
         }
         if (_lastFailed != failed)
         {
@@ -2050,6 +2060,7 @@ public sealed partial class WorkStepViewModel : ObservableObject
             OnPropertyChanged(nameof(IsFailed));
             OnPropertyChanged(nameof(IsCompleted));
             OnPropertyChanged(nameof(StatusMark));
+            OnPropertyChanged(nameof(StatusIconKind));
         }
         if (!string.Equals(_lastVerb, verb, StringComparison.Ordinal))
         {

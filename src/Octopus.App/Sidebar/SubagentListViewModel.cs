@@ -220,6 +220,7 @@ public sealed partial class SubagentCardViewModel : ObservableObject
     [ObservableProperty] public partial string Elapsed { get; private set; } = "";
     [ObservableProperty] public partial string Tip { get; private set; } = "";
     [ObservableProperty] public partial bool IsRunning { get; private set; }
+    [ObservableProperty] public partial bool HasRunningAction { get; private set; }
     [ObservableProperty] public partial bool IsDone { get; private set; }
     [ObservableProperty] public partial bool IsFailed { get; private set; }
     [ObservableProperty] public partial bool IsInterrupted { get; private set; }
@@ -238,9 +239,10 @@ public sealed partial class SubagentCardViewModel : ObservableObject
         IsDone = Run.State == SubagentState.Done;
         IsFailed = Run.State == SubagentState.Failed;
         IsInterrupted = Run.State == SubagentState.Interrupted;
+        HasRunningAction = Run.State == SubagentState.Running && Run.LastAction is not null;
         Detail = Run.State switch
         {
-            SubagentState.Running => Run.LastAction is { } action ? "→ " + action : AppLangResources.Get(AppLangResourceKind.SubagentStarting),
+            SubagentState.Running => Run.LastAction ?? AppLangResources.Get(AppLangResourceKind.SubagentStarting),
             SubagentState.Done => AppLangResources.Get(AppLangResourceKind.SubagentDone),
             SubagentState.Failed => AppLangResources.Get(AppLangResourceKind.SubagentFailed),
             _ => AppLangResources.Get(AppLangResourceKind.SubagentInterrupted),

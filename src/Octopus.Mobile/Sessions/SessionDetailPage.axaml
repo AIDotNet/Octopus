@@ -45,6 +45,18 @@
                     <TextBlock Grid.Column="1" Classes="secondary" Text="{Binding HostText}" TextTrimming="CharacterEllipsis" MaxWidth="200" HorizontalAlignment="Right" VerticalAlignment="Center" />
                 </Grid>
             </arcm:ListCell>
+            <arcm:ListCell IsVisible="{Binding HasExecutionHost}">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                    <TextBlock Grid.Column="0" Text="{l:MobileLangResource SessionExecutionHostLabel}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Classes="secondary" Text="{Binding ExecutionHostText}" Foreground="{arc:ArcDesignTokenResource Accent}" TextTrimming="CharacterEllipsis" MaxWidth="200" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                </Grid>
+            </arcm:ListCell>
+            <arcm:ListCell IsVisible="{Binding HasOrigin}">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                    <TextBlock Grid.Column="0" Text="{l:MobileLangResource SessionOriginLabel}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Classes="secondary" Text="{Binding OriginText}" Foreground="{arc:ArcDesignTokenResource Accent}" TextTrimming="CharacterEllipsis" MaxWidth="200" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                </Grid>
+            </arcm:ListCell>
             <arcm:ListCell>
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                     <TextBlock Grid.Column="0" Text="{l:MobileLangResource DetailProject}" VerticalAlignment="Center" />

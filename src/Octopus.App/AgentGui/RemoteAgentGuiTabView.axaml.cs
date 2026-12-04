@@ -99,7 +99,7 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
         _model = DataContext as RemoteAgentGuiTabViewModel;
         if (_model is not null)
         {
-            var hostId = _model.Project.RemoteHost;
+            var hostId = !string.IsNullOrWhiteSpace(_model.HostId) ? _model.HostId : _model.Project.RemoteHost;
             TimelineView.RemoteHostId = hostId;
             if (!string.IsNullOrWhiteSpace(hostId))
             {

@@ -67,7 +67,8 @@ public class SubagentListTests
         File.WriteAllText(Path.Combine(subagents, "agent-a1.jsonl"), ToolUse("Edit", """{"file_path":"/w/StudioView.axaml"}"""));
         service.PollNow();
         Frames.Pump();
-        Assert.Equal("→ Edit StudioView.axaml", list.Active[0].Detail);
+        Assert.True(list.Active[0].HasRunningAction);
+        Assert.Equal("Edit StudioView.axaml", list.Active[0].Detail);
 
         // A rebuild of the panel keeps the list (and what the user opened).
         panel.Filter = "Avalonia";

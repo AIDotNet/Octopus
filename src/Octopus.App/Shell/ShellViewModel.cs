@@ -731,6 +731,15 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
             activeBranch = deviceWorkspace.DisplayName;
         }
         else if (project is not null
+            && Octopus.Core.Projects.ProjectLocation.IsOnRemoteHost(project)
+            && project.ActiveItemId is { } remoteActiveId
+            && project.Items.FirstOrDefault(i => i.Id == remoteActiveId) is { WorkspaceId: { Length: > 0 } remoteWsId }
+            && _projects.FindWorkspace(project, remoteWsId) is { } remoteWorkspace)
+        {
+            effectivePath = remoteWorkspace.Path;
+            activeBranch = remoteWorkspace.DisplayName;
+        }
+        else if (project is not null
             && Octopus.Core.Projects.ProjectLocation.IsOnThisComputer(project)
             && project.ActiveItemId is { } activeId
             && project.Items.FirstOrDefault(i => i.Id == activeId) is { WorkspaceId: { Length: > 0 } wsId }

@@ -576,6 +576,14 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
                         || !string.Equals(prev.Name, src.Name, StringComparison.Ordinal)
                         || !string.Equals(prev.Branch, src.Branch, StringComparison.Ordinal)
                         || !string.Equals(prev.Path, src.Path, StringComparison.Ordinal)
+                        || prev.IsDelegated != src.IsDelegated
+                        || !string.Equals(prev.BaseRef, src.BaseRef, StringComparison.Ordinal)
+                        || !string.Equals(prev.OriginDeviceId, src.OriginDeviceId, StringComparison.Ordinal)
+                        || !string.Equals(prev.OriginDeviceName, src.OriginDeviceName, StringComparison.Ordinal)
+                        || !string.Equals(prev.OriginSessionTitle, src.OriginSessionTitle, StringComparison.Ordinal)
+                        || prev.SyncState != src.SyncState
+                        || !string.Equals(prev.FetchedLocalBranch, src.FetchedLocalBranch, StringComparison.Ordinal)
+                        || !string.Equals(prev.OriginFetchedHeadSha, src.OriginFetchedHeadSha, StringComparison.Ordinal)
                         || !TaskLinkEquals(prev.Task, src.Task)))
                 {
                     changed = true;
@@ -583,6 +591,14 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
                 prev.Name = src.Name;
                 prev.Branch = src.Branch;
                 prev.Path = src.Path;
+                prev.IsDelegated = src.IsDelegated;
+                prev.BaseRef = src.BaseRef;
+                prev.OriginDeviceId = src.OriginDeviceId;
+                prev.OriginDeviceName = src.OriginDeviceName;
+                prev.OriginSessionTitle = src.OriginSessionTitle;
+                prev.SyncState = src.SyncState;
+                prev.FetchedLocalBranch = src.FetchedLocalBranch;
+                prev.OriginFetchedHeadSha = src.OriginFetchedHeadSha;
                 prev.Task = src.Task;
                 merged.Add(prev);
             }
@@ -2026,6 +2042,48 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         }
         item.Title = title.Trim();
         Raise(ProjectChangeKind.ItemTitle, FindProjectOf(itemId), item);
+    }
+
+    public void UpdateItemCollaboration(
+        string itemId,
+        string? parentItemId,
+        string? isolation,
+        string? workspaceId = null,
+        string? workingDirectory = null,
+        Octopus.Core.Agents.AgentSurface? surface = null)
+    {
+        var item = FindItem(itemId);
+        if (item is null) return;
+        var changed = false;
+        if (parentItemId is not null && !string.Equals(item.ParentItemId, parentItemId, StringComparison.Ordinal))
+        {
+            item.ParentItemId = parentItemId;
+            changed = true;
+        }
+        if (isolation is not null && !string.Equals(item.CollabIsolation, isolation, StringComparison.Ordinal))
+        {
+            item.CollabIsolation = isolation;
+            changed = true;
+        }
+        if (workspaceId is not null && !string.Equals(item.WorkspaceId, workspaceId, StringComparison.Ordinal))
+        {
+            item.WorkspaceId = workspaceId;
+            changed = true;
+        }
+        if (workingDirectory is not null && !string.Equals(item.WorkingDirectory, workingDirectory, StringComparison.Ordinal))
+        {
+            item.WorkingDirectory = workingDirectory;
+            changed = true;
+        }
+        if (surface is { } s && item.Surface is null)
+        {
+            item.Surface = s;
+            changed = true;
+        }
+        if (changed)
+        {
+            Raise(ProjectChangeKind.Items, FindProjectOf(itemId), item);
+        }
     }
 
     public void SetItemViewState(string itemId, string? state)

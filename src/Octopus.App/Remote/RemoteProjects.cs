@@ -329,6 +329,11 @@ public sealed class RemoteProjects : IDisposable
                     {
                         if (!_projects.Projects.Contains(project) || !project.Workspaces.Contains(workspace)) continue;
                         var device = workspace.Device!;
+                        if (!device.IsCloud && _runtime.IsCloudHost(hostId))
+                        {
+                            device.IsCloud = true;
+                            _projects.UpdateWorkspace(project, workspace);
+                        }
                         var exists = !projectGone && known!.Contains(device.RemoteWorkspaceId);
                         _projects.SetWorkspaceDeviceMissing(project, workspace.Id, !exists);
                         var theirs = items.Where(i => i.WorkspaceId == device.RemoteWorkspaceId).ToList();
@@ -342,10 +347,10 @@ public sealed class RemoteProjects : IDisposable
                         {
                             if (_projects.FindItem(message.Id) is null)
                             {
-                                _projects.AddItem(project, NewMirror(message, workspace.Id, workspace.Path), activate: false);
+                                _projects.AddItem(project, NewMirror(message, workspace.Id, workspace.Path, suppressSelfOrigin: true), activate: false);
                                 _customTitles[message.Id] = null;
                             }
-                            Apply(message);
+                            Apply(message, suppressSelfOrigin: true);
                         }
                     }
                 }
@@ -358,13 +363,29 @@ public sealed class RemoteProjects : IDisposable
     }
 
     /// <summary>True when a local project's device workspace already shows the host's sessions of that workspace.</summary>
-    private bool IsClaimed(string hostId, string? remoteWorkspaceId) =>
-        remoteWorkspaceId is { Length: > 0 }
-        && _projects.Projects.Any(p => ProjectLocation.IsOnThisComputer(p) && ExecutionTargets.FindDeviceWorkspace(p, hostId, remoteWorkspaceId) is not null);
+    internal bool IsClaimed(string hostId, string? remoteWorkspaceId) =>
+        FindClaimedLocalWorkspace(hostId, remoteWorkspaceId) is not null;
 
-    private static ProjectItem NewMirror(ItemMessage message, string? workspaceId, string? workingDirectory)
+    /// <summary>Finds the local project and workspace that claimed a remote host's workspace (design/29 §6.1 handoff link).</summary>
+    internal (Project Project, ProjectWorkspace Workspace)? FindClaimedLocalWorkspace(string hostId, string? remoteWorkspaceId)
+    {
+        if (string.IsNullOrWhiteSpace(remoteWorkspaceId)) return null;
+        foreach (var p in _projects.Projects)
+        {
+            if (!ProjectLocation.IsOnThisComputer(p)) continue;
+            if (ExecutionTargets.FindDeviceWorkspace(p, hostId, remoteWorkspaceId) is { } ws)
+            {
+                return (p, ws);
+            }
+        }
+        return null;
+    }
+
+    private ProjectItem NewMirror(ItemMessage message, string? workspaceId, string? workingDirectory, bool suppressSelfOrigin = false)
     {
         var surface = ParseSurface(message.Surface);
+        var isSelfOrigin = suppressSelfOrigin && Octopus.Core.Agents.CollabOrigin.IsSameDevice(
+            message.OriginDeviceId, message.OriginDevice, _runtime.LocalDeviceId, _runtime.LocalDeviceName);
         return new ProjectItem
         {
             Id = message.Id,
@@ -374,8 +395,10 @@ public sealed class RemoteProjects : IDisposable
             Surface = surface,
             Launch = message.Kind == ItemKinds.Agent ? new AgentLaunchOptions { Model = message.Model, Effort = message.Effort, Surface = surface } : null,
             ParentItemId = message.ParentItemId,
-            CollabOriginDevice = message.OriginDevice,
-            CollabOriginSession = message.OriginSession,
+            CollabOriginDevice = isSelfOrigin ? null : message.OriginDevice,
+            CollabOriginDeviceId = isSelfOrigin ? null : message.OriginDeviceId,
+            CollabOriginSession = isSelfOrigin ? null : message.OriginSession,
+            CollabOriginSessionId = isSelfOrigin ? null : message.OriginSessionId,
             WorkspaceId = workspaceId,
             WorkingDirectory = workingDirectory,
         };
@@ -630,7 +653,7 @@ public sealed class RemoteProjects : IDisposable
                     {
                         continue;
                     }
-                    ApplyProjectItems(project, items.Where(i => !IsClaimed(hostId, i.WorkspaceId)).ToList());
+                    ApplyProjectItems(project, items.Where(i => string.IsNullOrWhiteSpace(i.ExecutionHostId) && !IsClaimed(hostId, i.WorkspaceId)).ToList());
                 }
                 foreach (var staleId in _customTitles.Keys.Where(id => _projects.FindItem(id) is null).ToList())
                 {
@@ -841,14 +864,24 @@ public sealed class RemoteProjects : IDisposable
     private static IReadOnlyList<ProjectWorkspace>? MapWorkspaces(List<WorkspaceMessage>? workspaces)
     {
         if (workspaces is not { Count: > 0 }) return null;
-        return
-        [
-            .. workspaces.Select(ws => new ProjectWorkspace
+        var mapped = workspaces
+            // Skip nested remote device workspaces owned by another host (design/29: those are for third-party observers like Mobile).
+            .Where(ws => string.IsNullOrWhiteSpace(ws.DeviceHostId))
+            .Select(ws => new ProjectWorkspace
             {
                 Id = ws.Id,
                 Name = ws.Name,
                 Branch = ws.Branch,
                 Path = ws.Path,
+                BaseRef = ws.BaseRef,
+                IsDelegated = ws.IsDelegated,
+                OriginDeviceId = ws.OriginDeviceId,
+                OriginDeviceName = ws.OriginDevice,
+                OriginSessionTitle = ws.OriginSession,
+                SyncState = WorkspaceSyncStates.Parse(ws.SyncState),
+                FetchedLocalBranch = ws.FetchedLocalBranch,
+                OriginFetchedHeadSha = ws.OriginFetchedHeadSha,
+                CreatedAt = ws.CreatedAt ?? DateTimeOffset.UtcNow,
                 Task = string.IsNullOrWhiteSpace(ws.TaskKind) && string.IsNullOrWhiteSpace(ws.TaskTitle) && string.IsNullOrWhiteSpace(ws.TaskUrl)
                     ? null
                     : new WorkspaceTaskLink
@@ -864,8 +897,9 @@ public sealed class RemoteProjects : IDisposable
                         Title = ws.TaskTitle ?? "",
                         Url = ws.TaskUrl,
                     },
-            }),
-        ];
+            })
+            .ToList();
+        return mapped.Count > 0 ? mapped : null;
     }
 
     // The host's list is the truth: what it no longer has goes, what it has and is missing here comes, names follow.
@@ -876,7 +910,7 @@ public sealed class RemoteProjects : IDisposable
         try { items = await client.ListItemsAsync(remoteId); }
         catch (Exception e) when (e is IOException or RemoteException) { return; }
         // A session of a workspace that a local project shows as its own is shown there only (one row per id).
-        items = await OnUi(() => items.Where(i => !IsClaimed(hostId, i.WorkspaceId)).ToList());
+        items = await OnUi(() => items.Where(i => string.IsNullOrWhiteSpace(i.ExecutionHostId) && !IsClaimed(hostId, i.WorkspaceId)).ToList());
         await OnUi(() =>
         {
             if (!_projects.Projects.Contains(project)) return;
@@ -920,15 +954,29 @@ public sealed class RemoteProjects : IDisposable
     };
 
     // One item as the host has it now: its name, and what it is doing.
-    private void Apply(ItemMessage message)
+    private void Apply(ItemMessage message, bool suppressSelfOrigin = false)
     {
         if (_projects.FindItem(message.Id) is not { } item) return;
         // Who started it, as the host knows. A parent this computer set (its own agent delegated there) is kept.
         if (message.ParentItemId is { } parent) item.ParentItemId = parent;
         if (message.OriginDevice is { } device)
         {
-            item.CollabOriginDevice = device;
-            item.CollabOriginSession = message.OriginSession;
+            var isSelfOrigin = suppressSelfOrigin && Octopus.Core.Agents.CollabOrigin.IsSameDevice(
+                message.OriginDeviceId, device, _runtime.LocalDeviceId, _runtime.LocalDeviceName);
+            if (isSelfOrigin)
+            {
+                item.CollabOriginDevice = null;
+                item.CollabOriginDeviceId = null;
+                item.CollabOriginSession = null;
+                item.CollabOriginSessionId = null;
+            }
+            else
+            {
+                item.CollabOriginDevice = device;
+                item.CollabOriginDeviceId = message.OriginDeviceId;
+                item.CollabOriginSession = message.OriginSession;
+                item.CollabOriginSessionId = message.OriginSessionId;
+            }
         }
         if (ParseSurface(message.Surface) is { } surface) item.Surface = surface;
         if (message.LastActivityAt is { } lastActivity) item.LastActivityAt = lastActivity;

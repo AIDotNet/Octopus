@@ -910,7 +910,58 @@
     </arcm:Page.DataTemplates>
 
     <arcm:Page.Header>
-        <common:SessionTopBar Name="TopBar" DataContext="{Binding WorkspaceMenu}" />
+        <StackPanel Spacing="0">
+            <common:SessionTopBar Name="TopBar" DataContext="{Binding WorkspaceMenu}" />
+            <!-- Slim 32px Cross-Device Context Strip (shown only for delegated / cross-device sessions, design/29 §5.5) -->
+            <Border Name="CrossDeviceContextStrip"
+                    IsVisible="{Binding WorkspaceMenu.ShowCrossDeviceStrip}"
+                    Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="0,1,0,1"
+                    Padding="12,5">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                    <TextBlock Grid.Column="0"
+                               Text="{Binding WorkspaceMenu.OriginText}"
+                               FontSize="11.5"
+                               Foreground="{arc:ArcDesignTokenResource Accent}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center"
+                               IsVisible="{Binding WorkspaceMenu.HasOrigin}" />
+                    <Button Grid.Column="1"
+                            Classes="plainHit"
+                            Padding="6,2"
+                            IsVisible="{Binding WorkspaceMenu.HasParentSession}"
+                            Command="{Binding WorkspaceMenu.JumpToParentSessionCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="3">
+                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ArrowUp}" Size="11"
+                                          Foreground="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" />
+                            <TextBlock Text="{l:MobileLangResource SessionBackToParent}"
+                                       FontSize="11.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{arc:ArcDesignTokenResource Accent}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button Grid.Column="2"
+                            Classes="plainHit"
+                            Padding="6,2"
+                            IsVisible="{Binding WorkspaceMenu.HasShortBranch}"
+                            Command="{Binding WorkspaceMenu.OpenBranchesCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="3">
+                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.GitBranch}" Size="11"
+                                          Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding WorkspaceMenu.ShortBranchName}"
+                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                       FontSize="11"
+                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                       MaxWidth="96"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </Border>
+        </StackPanel>
     </arcm:Page.Header>
 
     <!--

@@ -662,6 +662,18 @@ public sealed partial class CollabCoordinator
             task.AutoFetchError = null;
             _ledger.Touch(task);
         }
+        if (!string.IsNullOrWhiteSpace(task.WorkspaceId)
+            && _index.FindProjectOf(task.CallerItemId) is { } project
+            && _index.FindWorkspace(project, task.WorkspaceId) is { } workspace)
+        {
+            _ = InvokeOnUiAsync(() =>
+            {
+                workspace.SyncState = WorkspaceSyncState.Fetched;
+                workspace.FetchedLocalBranch = fetched.LocalBranch;
+                workspace.FetchedHeadSha = fetched.HeadSha;
+                _projects.UpdateWorkspace(project, workspace);
+            });
+        }
         RaiseChangedForItems(CollabChangeKind.Topology, task.CallerItemId, task.TargetItemId);
     }
 

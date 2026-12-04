@@ -19,6 +19,7 @@ public partial class SessionWorkspaceOverlay : UserControl
     private bool _popoverMounted;
     private bool _branchesMounted;
     private bool _sessionsMounted;
+    private bool _removeDialogMounted;
 
     public SessionWorkspaceOverlay()
     {
@@ -76,6 +77,7 @@ public partial class SessionWorkspaceOverlay : UserControl
             case nameof(SessionWorkspaceViewModel.IsPopoverOpen):
             case nameof(SessionWorkspaceViewModel.IsBranchesSheetOpen):
             case nameof(SessionWorkspaceViewModel.IsSessionsSheetOpen):
+            case nameof(SessionWorkspaceViewModel.IsRemoveWorkspaceConfirmOpen):
                 SyncLazyMounts();
                 break;
         }
@@ -99,6 +101,11 @@ public partial class SessionWorkspaceOverlay : UserControl
         {
             _sessionsMounted = true;
             ActiveOverlayHost.Children.Add(SessionsSheet);
+        }
+        if (!_removeDialogMounted && _vm.IsRemoveWorkspaceConfirmOpen)
+        {
+            _removeDialogMounted = true;
+            ActiveOverlayHost.Children.Add(RemoveWorkspaceConfirmDialog);
         }
     }
 

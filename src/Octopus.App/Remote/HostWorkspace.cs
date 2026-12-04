@@ -62,6 +62,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     private readonly IBotGroupService? _botGroups;
     private readonly RemoteClientRuntime? _groupPeers;
     private readonly IBotGroupRemoteRuntime? _groupMemberRuntime;
+    private readonly IDeviceWorkspaceOperations? _deviceWorkspaces;
     private readonly UsageRegistry? _usage;
     private readonly IAgentAccountService? _accounts;
     private readonly ISshHostCatalog? _sshHosts;
@@ -94,7 +95,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         IModelProviderService? providers = null, IWorkspaceCleanupService? cleanup = null,
         IPluginCatalog? pluginCatalog = null, PluginManager? pluginManager = null, IAutoStartService? autoStart = null,
         IModelDiscovery? modelDiscovery = null,
-        RemoteClientRuntime? groupPeers = null, IBotGroupRemoteRuntime? groupMemberRuntime = null)
+        RemoteClientRuntime? groupPeers = null, IBotGroupRemoteRuntime? groupMemberRuntime = null,
+        IDeviceWorkspaceOperations? deviceWorkspaces = null)
     {
         _files = files;
         _git = git;
@@ -109,6 +111,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         _botGroups = botGroups;
         _groupPeers = groupPeers;
         _groupMemberRuntime = groupMemberRuntime;
+        _deviceWorkspaces = deviceWorkspaces;
         _usage = usage;
         _accounts = accounts;
         _sshHosts = sshHosts;
@@ -330,7 +333,9 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
                 AgentId = definition.Id,
                 Title = Blank(request.Title)?.Trim() ?? definition.Name,
                 CollabOriginDevice = Blank(request.OriginDevice)?.Trim(),
+                CollabOriginDeviceId = Blank(request.OriginDeviceId)?.Trim(),
                 CollabOriginSession = Blank(request.OriginDevice) is null ? null : Blank(request.OriginSession)?.Trim(),
+                CollabOriginSessionId = Blank(request.OriginDevice) is null ? null : Blank(request.OriginSessionId)?.Trim(),
                 WorkspaceId = workspace?.Id,
                 WorkingDirectory = workspace?.Path,
                 Surface = requestedSurface,
@@ -522,17 +527,84 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             throw new RemoteException(RemoteMethods.StartFailed, result.Error ?? "Failed to create branch workspace.");
         }
         var created = result.Workspace;
-        if (request.IsDelegated && !created.IsDelegated)
+        var originDeviceName = Blank(request.OriginDevice)?.Trim();
+        var originDeviceId = Blank(request.OriginDeviceId)?.Trim();
+        var originSession = originDeviceName is null ? null : Blank(request.OriginSession)?.Trim();
+        var originSessionId = originDeviceName is null ? null : Blank(request.OriginSessionId)?.Trim();
+        if ((request.IsDelegated && !created.IsDelegated)
+            || originDeviceName is not null
+            || originDeviceId is not null)
         {
-            // Another computer's delegated task works here: cleanup keeps it while it holds unmerged work.
+            // Another computer's task works here: keep provenance and protect unmerged work from auto-cleanup (design/29 B4).
             await OnUi(() =>
             {
-                created.IsDelegated = true;
+                if (request.IsDelegated) created.IsDelegated = true;
+                if (originDeviceName is not null) created.OriginDeviceName = originDeviceName;
+                if (originDeviceId is not null) created.OriginDeviceId = originDeviceId;
+                if (originSession is not null) created.OriginSessionTitle = originSession;
+                if (originSessionId is not null) created.OriginSessionId = originSessionId;
+                if (created.SyncState == WorkspaceSyncState.None && request.IsDelegated)
+                {
+                    created.SyncState = WorkspaceSyncState.Active;
+                }
                 _projects.UpdateWorkspace(project, created);
                 return true;
             }).ConfigureAwait(false);
         }
         return ToWorkspaceMessage(created);
+    }
+
+    public async Task MarkWorkspaceFetchedAsync(WorkspaceMarkFetchedMessage request)
+    {
+        if (string.IsNullOrWhiteSpace(request.ProjectId)
+            || string.IsNullOrWhiteSpace(request.WorkspaceId)
+            || string.IsNullOrWhiteSpace(request.HeadSha))
+        {
+            return;
+        }
+        await OnUi(() =>
+        {
+            var project = _projects.Projects.FirstOrDefault(p => p.Id == request.ProjectId);
+            if (project is null || !ProjectLocation.IsOnThisComputer(project)) return false;
+            var workspace = _projects.FindWorkspace(project, request.WorkspaceId);
+            if (workspace is null) return false;
+            workspace.OriginFetchedHeadSha = request.HeadSha.Trim();
+            if (workspace.SyncState is WorkspaceSyncState.None or WorkspaceSyncState.Active or WorkspaceSyncState.Unfetched)
+            {
+                workspace.SyncState = WorkspaceSyncState.Fetched;
+            }
+            _projects.UpdateWorkspace(project, workspace);
+            return true;
+        }).ConfigureAwait(false);
+    }
+
+    public async Task<WorkspaceFetchBackResultMessage> FetchBackWorkspaceAsync(WorkspaceFetchBackMessage request)
+    {
+        if (_deviceWorkspaces is null)
+        {
+            return new WorkspaceFetchBackResultMessage { Succeeded = false, Error = "Fetching remote device workspaces is not enabled on this host." };
+        }
+        var (project, workspace) = await OnUi(() =>
+        {
+            var p = FindProject(request.ProjectId);
+            var w = _projects.FindWorkspace(p, request.WorkspaceId)
+                ?? throw new RemoteException(RemoteMethods.NotFound, "The branch workspace does not exist on the host.");
+            return (p, w);
+        }).ConfigureAwait(false);
+        if (!workspace.IsOnOtherDevice())
+        {
+            return new WorkspaceFetchBackResultMessage { Succeeded = false, Error = "Workspace is already local on this host." };
+        }
+        var fetched = await _deviceWorkspaces.FetchBackAsync(project, workspace, request.CommitDirty).ConfigureAwait(false);
+        return new WorkspaceFetchBackResultMessage
+        {
+            Succeeded = fetched.Succeeded,
+            LocalBranch = fetched.LocalBranch,
+            HeadSha = fetched.HeadSha,
+            DiffStat = fetched.DiffStat,
+            LeftUncommitted = fetched.LeftUncommitted,
+            Error = fetched.Error,
+        };
     }
 
     // Repositories for workspaces of another computer's projects (design/27-跨设备分支工作区与设备智能体.md §6.2).
@@ -2445,7 +2517,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             GroupId = project.GroupId,
             IsGitRepository = isGit,
             DefaultBranch = defaultBranch,
-            Workspaces = project.Workspaces.Count > 0 ? [.. project.Workspaces.Where(w => !w.IsOnOtherDevice()).Select(ToWorkspaceMessage)] : null,
+            Workspaces = project.Workspaces.Count > 0 ? [.. project.Workspaces.Select(ToWorkspaceMessage)] : null,
             OriginUrl = isGit ? Octopus.Git.RepoIdentity.ReadOriginUrl(project.Path) : null,
             RepoKey = isGit ? Octopus.Git.RepoIdentity.KeyOf(project.Path) : null,
             ItemSortMode = project.ItemSortMode == ProjectItemSortMode.Manual ? "manual" : "auto",
@@ -2462,6 +2534,15 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         Path = workspace.Path,
         BaseRef = workspace.BaseRef,
         IsDelegated = workspace.IsDelegated,
+        OriginDevice = workspace.OriginDeviceName,
+        OriginDeviceId = workspace.OriginDeviceId,
+        OriginSession = workspace.OriginSessionTitle,
+        DeviceHostId = workspace.Device?.HostId,
+        DeviceHostName = workspace.Device?.HostName,
+        DeviceIsCloud = workspace.Device?.IsCloud == true,
+        SyncState = WorkspaceSyncStates.ToKey(workspace.SyncState),
+        FetchedLocalBranch = workspace.FetchedLocalBranch,
+        OriginFetchedHeadSha = workspace.OriginFetchedHeadSha,
         CreatedAt = workspace.CreatedAt,
         TaskKind = workspace.Task?.Kind switch
         {
@@ -2525,33 +2606,44 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         }
     }
 
-    private ItemMessage ToMessage(Project project, ProjectItem item) => new()
+    private ItemMessage ToMessage(Project project, ProjectItem item)
     {
-        Id = item.Id,
-        ProjectId = project.Id,
-        Kind = item.Kind == ProjectItemKind.Agent ? ItemKinds.Agent : ItemKinds.Terminal,
-        Title = item.DisplayTitle,
-        AgentId = item.AgentId,
-        Model = item.Launch?.Model,
-        Effort = item.Launch?.Effort,
-        WorkspaceId = item.WorkspaceId,
-        WorkspaceBranch = item.WorkspaceId is null ? null : project.Workspaces.FirstOrDefault(w => w.Id == item.WorkspaceId)?.DisplayName,
-        Activity = _activity.Of(item.Id) switch
+        var workspace = item.WorkspaceId is null ? null : project.Workspaces.FirstOrDefault(w => w.Id == item.WorkspaceId);
+        var device = workspace?.Device;
+        var isCloud = device is not null && (device.IsCloud || _groupPeers?.IsCloudHost(device.HostId) == true);
+        return new ItemMessage
         {
-            ItemActivity.Working => ItemActivities.Working,
-            ItemActivity.Waiting => ItemActivities.Waiting,
-            ItemActivity.Error => ItemActivities.Error,
-            _ => ItemActivities.Idle,
-        },
-        IsRunning = _sessions.Find(item.Id)?.IsRunning == true,
-        Surface = IsGui(item) ? ItemSurfaces.Gui : item.Kind == ProjectItemKind.Agent ? ItemSurfaces.Terminal : null,
-        // Only a parent of the same host means anything to a device; a cross-computer parent is told by OriginDevice.
-        ParentItemId = item.ParentItemId is { } parent && project.Items.Any(i => i.Id == parent) ? parent : null,
-        OriginDevice = item.CollabOriginDevice,
-        OriginSession = item.CollabOriginSession,
-        IsPinned = ProjectItemOrder.IsPinned(project, item.Id),
-        LastActivityAt = item.LastActivityAt,
-    };
+            Id = item.Id,
+            ProjectId = project.Id,
+            Kind = item.Kind == ProjectItemKind.Agent ? ItemKinds.Agent : ItemKinds.Terminal,
+            Title = item.DisplayTitle,
+            AgentId = item.AgentId,
+            Model = item.Launch?.Model,
+            Effort = item.Launch?.Effort,
+            WorkspaceId = item.WorkspaceId,
+            WorkspaceBranch = workspace?.DisplayName,
+            Activity = _activity.Of(item.Id) switch
+            {
+                ItemActivity.Working => ItemActivities.Working,
+                ItemActivity.Waiting => ItemActivities.Waiting,
+                ItemActivity.Error => ItemActivities.Error,
+                _ => ItemActivities.Idle,
+            },
+            IsRunning = _sessions.Find(item.Id)?.IsRunning == true,
+            Surface = IsGui(item) ? ItemSurfaces.Gui : item.Kind == ProjectItemKind.Agent ? ItemSurfaces.Terminal : null,
+            // Only a parent of the same host means anything to a device; a cross-computer parent is told by OriginDevice.
+            ParentItemId = item.ParentItemId is { } parent && project.Items.Any(i => i.Id == parent) ? parent : null,
+            OriginDevice = item.CollabOriginDevice,
+            OriginDeviceId = item.CollabOriginDeviceId,
+            OriginSession = item.CollabOriginSession,
+            OriginSessionId = item.CollabOriginSessionId,
+            ExecutionHostId = device?.HostId,
+            ExecutionHostName = device?.HostName,
+            ExecutionHostIsCloud = isCloud,
+            IsPinned = ProjectItemOrder.IsPinned(project, item.Id),
+            LastActivityAt = item.LastActivityAt,
+        };
+    }
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
 

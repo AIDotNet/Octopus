@@ -60,7 +60,7 @@
             </arcm:ListItem>
         </DataTemplate>
 
-        <!-- Cross-host session row in the Activity inbox: full-width title + project-first context with compact status pill. -->
+        <!-- Cross-host session row in the Activity inbox: 3-line layout with title+status, colored execution host+project/branch, and dedicated origin/preview line. -->
         <DataTemplate x:Key="ActivitySessionRow" x:DataType="vm:ActivitySessionRowViewModel">
             <arcm:ListItem ShowChevron="True" Command="{Binding OpenCommand}">
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="11" Margin="0,5">
@@ -75,21 +75,15 @@
                         </Border>
                     </Panel>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
                             <TextBlock Grid.Column="0"
                                        Classes="sessionTitle"
                                        Text="{Binding Title}"
                                        VerticalAlignment="Center" />
                             <Border Grid.Column="1" Classes="wsPill" IsVisible="{Binding HasWorkspaceTask}">
-                                <TextBlock Text="{Binding WorkspaceTaskKey}" MaxWidth="82" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding WorkspaceTaskKey}" MaxWidth="76" TextTrimming="CharacterEllipsis" />
                             </Border>
-                        </Grid>
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                            <TextBlock Grid.Column="0"
-                                       Classes="secondary"
-                                       Text="{Binding ContextLine}"
-                                       VerticalAlignment="Center" />
-                            <Border Grid.Column="1"
+                            <Border Grid.Column="2"
                                     Classes="pill compact"
                                     Classes.waiting="{Binding IsWaiting}"
                                     Classes.working="{Binding IsWorking}"
@@ -101,6 +95,39 @@
                                 </StackPanel>
                             </Border>
                         </Grid>
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                            <Border Grid.Column="0"
+                                    CornerRadius="5"
+                                    Padding="5,1"
+                                    Background="{arc:ArcDesignTokenResource AccentSubtle}"
+                                    VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="3">
+                                    <arc:ArcGlyph Data="{Binding HostIcon}" Size="10"
+                                                  Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                  VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding HostName}"
+                                               FontSize="10.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{arc:ArcDesignTokenResource Accent}"
+                                               MaxWidth="112"
+                                               TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
+                            <TextBlock Grid.Column="1"
+                                       Classes="secondary"
+                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                       FontSize="11.5"
+                                       Text="{Binding ProjectBranchLabel}"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+                        </Grid>
+                        <TextBlock Classes="secondary"
+                                   FontSize="11"
+                                   Foreground="{arc:ArcDesignTokenResource Accent}"
+                                   Text="{Binding OriginText}"
+                                   TextTrimming="CharacterEllipsis"
+                                   IsVisible="{Binding HasOrigin}" />
                         <TextBlock Classes="preview" Text="{Binding Preview}" IsVisible="{Binding HasPreview}" />
                     </StackPanel>
                 </Grid>
@@ -339,12 +366,20 @@
                             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="9">
                                 <Border Grid.Column="0" Width="30" Height="30" CornerRadius="9"
                                         Background="{arc:ArcDesignTokenResource Accent}">
-                                    <TextBlock Text="{Binding ActiveWorkspaceHostInitial}"
-                                               Foreground="{arc:ArcDesignTokenResource AccentForeground}"
-                                               FontSize="13"
-                                               FontWeight="Bold"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center" />
+                                    <Panel>
+                                        <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Cloud}" Size="16"
+                                                      Foreground="{arc:ArcDesignTokenResource AccentForeground}"
+                                                      HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center"
+                                                      IsVisible="{Binding ActiveWorkspaceHostIsCloud}" />
+                                        <TextBlock Text="{Binding ActiveWorkspaceHostInitial}"
+                                                   Foreground="{arc:ArcDesignTokenResource AccentForeground}"
+                                                   FontSize="13"
+                                                   FontWeight="Bold"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center"
+                                                   IsVisible="{Binding !ActiveWorkspaceHostIsCloud}" />
+                                    </Panel>
                                 </Border>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
                                     <TextBlock Text="{Binding ActiveWorkspaceHostName}"
@@ -436,9 +471,39 @@
                                                 Content="{l:MobileLangResource InboxApprovalOpenSession}"
                                                 Command="{Binding OpenSessionCommand}" />
                                     </Grid>
+                                    <!-- Execution Environment Safety Header: execution host, branch, and delegation origin -->
+                                    <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="4">
+                                        <Border CornerRadius="6" Padding="6,2" Background="{arc:ArcDesignTokenResource AccentSubtle}">
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <arc:ArcGlyph Data="{Binding ExecutionHostIcon}" Size="11"
+                                                              Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                              VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding ExecutionHostName}"
+                                                           FontSize="11"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                           VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Classes="branchTag" IsVisible="{Binding HasBranch}">
+                                            <StackPanel Orientation="Horizontal" Spacing="3">
+                                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.GitBranch}" Size="10"
+                                                              Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                              VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding BranchName}" MaxWidth="110" TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </Border>
+                                        <Border CornerRadius="6" Padding="6,2" Background="{arc:ArcDesignTokenResource SurfaceMuted}" IsVisible="{Binding HasOrigin}">
+                                            <TextBlock Text="{Binding OriginText}"
+                                                       FontSize="10.5"
+                                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                       MaxWidth="160"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </Border>
+                                    </WrapPanel>
                                     <TextBlock Classes="secondary"
                                                FontSize="11.5"
-                                               Text="{Binding ContextLine}"
+                                               Text="{Binding ProjectSessionLine}"
                                                TextTrimming="CharacterEllipsis" />
                                     <Border Classes="approvalCodeBox" IsVisible="{Binding HasDetail}">
                                         <TextBlock Text="{Binding Detail}"
@@ -1125,7 +1190,7 @@
                                  Content="{Binding CloudProvisionButtonText}"
                                  Command="{Binding ProvisionCloudCommand}"
                                  IsVisible="{Binding ShowCloudProvisionCard}" />
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding HasCloudMachine}">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" IsVisible="{Binding HasCloudMachine}">
                         <arcm:Button Name="MeOpenCloudWorkspaceButton"
                                      Grid.Column="0"
                                      Variant="Filled"
@@ -1134,7 +1199,13 @@
                                      IsEnabled="{Binding CanOpenCloudWorkspace}"
                                      Content="{l:MobileLangResource CloudOpenWorkspaceButton}"
                                      Command="{Binding OpenCloudWorkspaceCommand}" />
-                        <Panel Grid.Column="1">
+                        <arcm:Button Name="MeCloudPortPreviewButton"
+                                     Grid.Column="1"
+                                     Variant="Tinted"
+                                     Content="{l:MobileLangResource CloudPortPreviewButton}"
+                                     Command="{Binding OpenCloudPreviewCommand}"
+                                     IsVisible="{Binding IsCloudRunning}" />
+                        <Panel Grid.Column="2">
                             <arcm:Button Name="MeStartCloudButton"
                                          Variant="Tinted"
                                          Content="{l:MobileLangResource CloudStartButton}"
@@ -1440,14 +1511,19 @@
                     <arcm:ListGroup ItemsSource="{Binding DeviceSwitcherRows}">
                         <arcm:ListGroup.ItemTemplate>
                             <DataTemplate x:DataType="vm:DeviceSwitcherRowViewModel">
-                                <arcm:ListItem Icon="{x:Static arc:ArcIcons.Monitor}"
+                                <arcm:ListItem Icon="{Binding RowIcon}"
                                                Content="{Binding Name}"
                                                Subtitle="{Binding Subtitle}"
                                                Command="{Binding SelectCommand}">
                                     <arcm:ListItem.Trailing>
-                                        <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Check}" Size="17"
-                                                      Foreground="{arc:ArcDesignTokenResource Accent}"
-                                                      IsVisible="{Binding IsSelected}" />
+                                        <Panel>
+                                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Check}" Size="17"
+                                                          Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                          IsVisible="{Binding IsSelected}" />
+                                            <Border Classes="pill action" IsVisible="{Binding ShowWakePill}">
+                                                <TextBlock Text="{Binding WakePillText}" />
+                                            </Border>
+                                        </Panel>
                                     </arcm:ListItem.Trailing>
                                 </arcm:ListItem>
                             </DataTemplate>
@@ -1459,6 +1535,60 @@
                                  HorizontalContentAlignment="Center"
                                  Content="{l:MobileLangResource AddHost}"
                                  Command="{Binding AddHostCommand}" />
+                </StackPanel>
+            </arcm:Sheet>
+
+            <!-- Cloud Port Preview Sheet (generates signed short-lived preview URL for listening ports) -->
+            <arcm:Sheet Name="CloudPreviewSheet"
+                        IsOpen="{Binding IsCloudPreviewOpen, Mode=TwoWay}"
+                        Title="{l:MobileLangResource CloudPortPreviewTitle}">
+                <StackPanel Margin="16,4,16,24" Spacing="12">
+                    <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource CloudPortPreviewLabel}" />
+                    <arcm:TextField Name="CloudPreviewPortField"
+                                    Text="{Binding CloudPreviewPortText, Mode=TwoWay}"
+                                    PlaceholderText="{l:MobileLangResource CloudPortPreviewPlaceholder}"
+                                    AutomationProperties.Name="{l:MobileLangResource CloudPortPreviewLabel}" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button Classes="chipBtn" Command="{Binding PickCloudPreviewPortCommand}" CommandParameter="3000">
+                            <TextBlock Text="3000" />
+                        </Button>
+                        <Button Classes="chipBtn" Command="{Binding PickCloudPreviewPortCommand}" CommandParameter="5173">
+                            <TextBlock Text="5173" />
+                        </Button>
+                        <Button Classes="chipBtn" Command="{Binding PickCloudPreviewPortCommand}" CommandParameter="8080">
+                            <TextBlock Text="8080" />
+                        </Button>
+                        <Button Classes="chipBtn" Command="{Binding PickCloudPreviewPortCommand}" CommandParameter="5237">
+                            <TextBlock Text="5237" />
+                        </Button>
+                    </StackPanel>
+                    <TextBlock Text="{Binding CloudPreviewError}"
+                               Foreground="{arc:ArcDesignTokenResource Danger}"
+                               FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                               TextWrapping="Wrap"
+                               IsVisible="{Binding HasCloudPreviewError}" />
+                    <arcm:Button Name="CreateCloudPreviewButton"
+                                 Variant="Filled"
+                                 HorizontalAlignment="Stretch"
+                                 HorizontalContentAlignment="Center"
+                                 IsEnabled="{Binding !IsCreatingCloudPreview}"
+                                 Content="{Binding CloudPreviewCreateButtonText}"
+                                 Command="{Binding CreateCloudPreviewCommand}" />
+                    <Border Classes="surfaceCard" IsVisible="{Binding HasCloudPreviewResult}">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="{Binding CloudPreviewReadyText}"
+                                       FontWeight="SemiBold"
+                                       FontSize="{arc:ArcDesignTokenResource TypeSM}" />
+                            <TextBlock Classes="projectCardPath"
+                                       Text="{Binding CloudPreviewUrl}"
+                                       TextWrapping="Wrap" />
+                            <arcm:Button Variant="Tinted"
+                                         HorizontalAlignment="Stretch"
+                                         HorizontalContentAlignment="Center"
+                                         Content="{l:MobileLangResource CloudPortPreviewOpen}"
+                                         Command="{Binding OpenCloudPreviewUrlCommand}" />
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </arcm:Sheet>
 

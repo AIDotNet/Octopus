@@ -55,13 +55,23 @@
                                 <TextBlock Text="{l:MobileLangResource GuiBadge}" />
                             </Border>
                         </Grid>
-                        <TextBlock Name="HeaderSubtitle"
-                                   Text="{Binding Subtitle}"
-                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                   FontSize="10.5"
-                                   Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                   MaxLines="1"
-                                   TextTrimming="CharacterEllipsis" />
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="4">
+                            <arc:ArcGlyph Grid.Column="0"
+                                          Data="{x:Static arc:ArcIcons.Cloud}"
+                                          Size="10.5"
+                                          Foreground="{arc:ArcDesignTokenResource Accent}"
+                                          IsVisible="{Binding IsHostCloud}"
+                                          VerticalAlignment="Center" />
+                            <TextBlock Name="HeaderSubtitle"
+                                       Grid.Column="1"
+                                       Text="{Binding Subtitle}"
+                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                       FontSize="10.5"
+                                       Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                       MaxLines="1"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+                        </Grid>
                     </StackPanel>
 
                     <arc:ArcGlyph Grid.Column="2"

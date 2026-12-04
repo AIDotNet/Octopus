@@ -43,6 +43,10 @@ public static class RemoteMethods
     public const string WorkspaceExport = "workspace/export";
     /// <summary>Streams a bundle made by <see cref="WorkspaceExport"/> to the client, then deletes it.</summary>
     public const string RepoBundleRead = "repo/bundleRead";
+    /// <summary>Records on the execution host that the originating device has fetched up to a commit SHA (design/29 anti-loss cleanup).</summary>
+    public const string WorkspaceMarkFetched = "workspace/markFetched";
+    /// <summary>Asks a controller host (e.g. from Mobile) to fetch a remote device workspace back into its local repository (design/29).</summary>
+    public const string WorkspaceFetchBack = "workspace/fetchBack";
     public const string AgentCatalog = "agent/catalog";
     public const string AgentCatalogChanged = "agent/catalogChanged";
     public const string SessionAttach = "session/attach";
@@ -392,6 +396,23 @@ public sealed class WorkspaceMessage
     public bool IsDelegated { get; set; }
     /// <summary>The device that asked for it, when another computer did (workspaces.v2).</summary>
     public string? OriginDevice { get; set; }
+    /// <summary>Immutable device id of the originating device (design/29).</summary>
+    public string? OriginDeviceId { get; set; }
+    /// <summary>Originating session label that delegated this workspace (design/29).</summary>
+    public string? OriginSession { get; set; }
+    /// <summary>
+    /// Non-null when this workspace belongs to a local project on this host but executes on another paired/cloud device
+    /// (design/29: allows third-party observers such as Mobile to show cross-device workspaces transparently).
+    /// </summary>
+    public string? DeviceHostId { get; set; }
+    public string? DeviceHostName { get; set; }
+    public bool DeviceIsCloud { get; set; }
+    /// <summary>Lifecycle sync state key (<c>preparing</c>, <c>active</c>, <c>unfetched</c>, <c>fetched</c>, <c>conflict</c>, <c>merged</c>, <c>remote_missing</c>).</summary>
+    public string? SyncState { get; set; }
+    /// <summary>Local branch ref on the controller where commits were fetched, when known.</summary>
+    public string? FetchedLocalBranch { get; set; }
+    /// <summary>Most recent commit SHA confirmed fetched by the originating device (on execution hosts).</summary>
+    public string? OriginFetchedHeadSha { get; set; }
     public DateTimeOffset? CreatedAt { get; set; }
 }
 
@@ -571,6 +592,32 @@ public sealed class RepoImportResultMessage
     public ProjectMessage? Project { get; set; }
 }
 
+/// <summary>Tells an execution host that the originating controller fetched up to <see cref="HeadSha"/> (design/29).</summary>
+public sealed class WorkspaceMarkFetchedMessage
+{
+    public string ProjectId { get; set; } = "";
+    public string WorkspaceId { get; set; } = "";
+    public string HeadSha { get; set; } = "";
+}
+
+/// <summary>Asks a controller host (e.g. from Mobile) to fetch a cross-device workspace back to the controller's local git repo.</summary>
+public sealed class WorkspaceFetchBackMessage
+{
+    public string ProjectId { get; set; } = "";
+    public string WorkspaceId { get; set; } = "";
+    public bool CommitDirty { get; set; }
+}
+
+public sealed class WorkspaceFetchBackResultMessage
+{
+    public bool Succeeded { get; set; }
+    public string? LocalBranch { get; set; }
+    public string? HeadSha { get; set; }
+    public string? DiffStat { get; set; }
+    public int LeftUncommitted { get; set; }
+    public string? Error { get; set; }
+}
+
 public sealed class CreateWorkspaceMessage
 {
     public string ProjectId { get; set; } = "";
@@ -590,7 +637,11 @@ public sealed class CreateWorkspaceMessage
     public bool IsDelegated { get; set; }
     /// <summary>The device and session that asked for it, shown on the host (workspaces.v2).</summary>
     public string? OriginDevice { get; set; }
+    /// <summary>Immutable device id of the caller computer (design/29).</summary>
+    public string? OriginDeviceId { get; set; }
     public string? OriginSession { get; set; }
+    /// <summary>Item id of the delegating session on the caller computer (design/29).</summary>
+    public string? OriginSessionId { get; set; }
 }
 
 /// <summary>One Desktop project group synced over the remote protocol (<see cref="RemoteMethods.CapabilityProjectGroups"/>).</summary>
@@ -690,8 +741,19 @@ public sealed class ItemMessage
     public string? ParentItemId { get; set; }
     /// <summary>Set when another computer's agent delegated this session: that device's name (see <see cref="CreateItemMessage.OriginDevice"/>).</summary>
     public string? OriginDevice { get; set; }
+    /// <summary>Immutable device id of <see cref="OriginDevice"/> so self-device suppression never relies on mutable display names (design/29).</summary>
+    public string? OriginDeviceId { get; set; }
     /// <summary>The delegating session on <see cref="OriginDevice"/>, as that device labels it.</summary>
     public string? OriginSession { get; set; }
+    /// <summary>The item id of the delegating session on <see cref="OriginDevice"/>, when known.</summary>
+    public string? OriginSessionId { get; set; }
+    /// <summary>
+    /// Set when this item belongs to a cross-device workspace hosted on another computer (design/29):
+    /// allows third-party observers (e.g. Mobile) to transparently attach directly to the executing host.
+    /// </summary>
+    public string? ExecutionHostId { get; set; }
+    public string? ExecutionHostName { get; set; }
+    public bool ExecutionHostIsCloud { get; set; }
     /// <summary>True when this top-level session is pinned to the top of its project's sidebar.</summary>
     public bool IsPinned { get; set; }
     /// <summary>Latest activity timestamp used for automatic sorting; null when not recorded.</summary>
@@ -725,8 +787,12 @@ public sealed class CreateItemMessage
     /// Hosts that predate it ignore it.
     /// </summary>
     public string? OriginDevice { get; set; }
+    /// <summary>Immutable device id of the caller device (design/29).</summary>
+    public string? OriginDeviceId { get; set; }
     /// <summary>The delegating session as its device labels it (<c>Claude Code · Lead</c>); with <see cref="OriginDevice"/>.</summary>
     public string? OriginSession { get; set; }
+    /// <summary>Item id of the delegating session on the caller device (design/29).</summary>
+    public string? OriginSessionId { get; set; }
     /// <summary>Optional non-secret tunnel provider descriptor when forwarding local controller API keys into this remote session.</summary>
     public LlmTunnelProviderMessage? TunnelProvider { get; set; }
     /// <summary>Optional per-delivery collaboration identifier for the initial delegated prompt; ignored by older hosts.</summary>

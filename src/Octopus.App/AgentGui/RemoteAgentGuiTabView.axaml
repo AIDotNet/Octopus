@@ -237,41 +237,137 @@
             <Setter Property="HorizontalAlignment" Value="Stretch" />
         </Style>
         <Style Selector="ProgressBar.trayHairlineProgress.done">
-            <Setter Property="Foreground" Value="#22C55E" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
+        </Style>
+        <Style Selector="Border.remoteHostPill.cloud">
+            <Setter Property="Background" Value="{DynamicResource OctopusCloudSubtle}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OctopusCloudBorder}" />
+        </Style>
+        <Style Selector="Border.remoteHostPill.peer">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+        </Style>
+        <Style Selector="TextBlock.remoteHostText.cloud">
+            <Setter Property="Foreground" Value="{DynamicResource OctopusCloudForeground}" />
+        </Style>
+        <Style Selector="TextBlock.remoteHostText.peer">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        </Style>
+        <Style Selector="Border.remoteLifecycleStrip.cloud">
+            <Setter Property="Background" Value="{DynamicResource OctopusCloudStripBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OctopusCloudStripBorder}" />
+        </Style>
+        <Style Selector="Border.remoteLifecycleStrip.peer">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
         </Style>
     </UserControl.Styles>
 
-    <Grid RowDefinitions="Auto,Auto,*,Auto" Background="{arc:ArcDesignTokenResource Background}">
-        <appearance:ThemeAmbientGridOverlay Grid.RowSpan="4" />
+    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Background="{arc:ArcDesignTokenResource Background}">
+        <appearance:ThemeAmbientGridOverlay Grid.RowSpan="5" />
 
-        <!-- Slim IDE Header Bar -->
+        <!-- Unified Remote Conversation Header Bar (design/29 §5.2) -->
         <Border Grid.Row="0"
-                Height="{DynamicResource OctopusAgentGuiHeaderHeight}"
-                Padding="10,0,6,0"
+                MinHeight="{DynamicResource OctopusAgentGuiHeaderHeight}"
+                Padding="10,4,6,4"
                 Background="{arc:ArcDesignTokenResource Background}"
                 BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                 BorderThickness="0,0,0,1">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                    <common:AgentIcon AgentId="{Binding AgentId}" AgentName="{Binding AgentName}" Size="15" VerticalAlignment="Center" />
-                    <TextBlock Text="{Binding AgentName}" FontSize="{arc:ArcDesignTokenResource TypeSM}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    <Border Padding="5,0" CornerRadius="4" Background="{arc:ArcDesignTokenResource SurfaceMuted}" VerticalAlignment="Center">
-                        <TextBlock Text="ACP" FontSize="10" FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
-                    </Border>
-                    <Border Padding="5,1" CornerRadius="4" Background="{arc:ArcDesignTokenResource AccentSubtle}" VerticalAlignment="Center"
-                            arc:Tooltip.Tip="{Binding HostName}">
+                <Grid Grid.Column="0" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,*" ColumnSpacing="6" VerticalAlignment="Center">
+                    <!-- Back-to-parent breadcrumb for cross-device delegated child sessions -->
+                    <Button Grid.Column="0" Classes="row" Padding="5,2" Height="22"
+                            IsVisible="{Binding HasParentSession}"
+                            Command="{Binding JumpToParentCommand}"
+                            arc:Tooltip.Tip="{Binding BackToParentTip}"
+                            VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                            <lucide:LucideIcon Kind="{Binding HostIcon}" Size="10.5" Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
-                            <TextBlock Text="{Binding HostName}" FontSize="10" FontWeight="SemiBold"
-                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}" MaxWidth="140" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            <lucide:LucideIcon Kind="ArrowUp" Size="11"
+                                               Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                               VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding ParentSessionTitle}"
+                                       FontSize="11" MaxWidth="135"
+                                       TextTrimming="CharacterEllipsis"
+                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                       VerticalAlignment="Center" />
                         </StackPanel>
+                    </Button>
+                    <TextBlock Grid.Column="1" Classes="hint" Text="/" IsVisible="{Binding HasParentSession}" VerticalAlignment="Center" Opacity="0.55" />
+
+                    <common:AgentIcon Grid.Column="2" AgentId="{Binding AgentId}" AgentName="{Binding AgentName}" Size="15" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="3" Text="{Binding AgentName}" FontSize="{arc:ArcDesignTokenResource TypeSM}" FontWeight="SemiBold"
+                               MaxWidth="160" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+
+                    <!-- Aligned ACP protocol pill -->
+                    <Border Grid.Column="4" Height="18" Padding="5,0" CornerRadius="4"
+                            Background="{arc:ArcDesignTokenResource SurfaceMuted}" VerticalAlignment="Center">
+                        <TextBlock Text="ACP" FontSize="10" FontWeight="SemiBold"
+                                   Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
                     </Border>
-                    <TextBlock Classes="hint" Text="·" VerticalAlignment="Center" />
-                    <TextBlock Classes="hint" Text="{Binding WorkingDirectoryName}" VerticalAlignment="Center"
-                               arc:Tooltip.Tip="{Binding WorkingDirectory}" />
-                    <TextBlock Classes="hint" Text="·" VerticalAlignment="Center" />
-                    <TextBlock Classes="hint" Text="{Binding StatusText}" VerticalAlignment="Center" />
-                </StackPanel>
+
+                    <!-- Semantic Execution Host pill (Cloud = cyan Cloud icon, Peer = accent Monitor icon) with environment flyout -->
+                    <Button Grid.Column="5" Classes="row" Padding="0" Background="Transparent" VerticalAlignment="Center"
+                            arc:Tooltip.Tip="{Binding HostConnectionDetail}">
+                        <Button.Flyout>
+                            <Flyout Placement="BottomEdgeAlignedLeft">
+                                <Border Width="270" Padding="10" CornerRadius="10"
+                                        Background="{arc:ArcDesignTokenResource Surface}"
+                                        BorderBrush="{arc:ArcDesignTokenResource Border}" BorderThickness="1">
+                                    <StackPanel Spacing="7">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <lucide:LucideIcon Kind="{Binding HostIcon}" Size="14" VerticalAlignment="Center"
+                                                               Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                                            <TextBlock Text="{Binding HostName}" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock Classes="hint" Text="{Binding HostConnectionDetail}" />
+                                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                            <lucide:LucideIcon Kind="Zap" Size="11" IsVisible="{Binding HasTunnelBadge}"
+                                                               Foreground="{arc:ArcDesignTokenResource Warning}" VerticalAlignment="Center" />
+                                            <TextBlock Classes="hint" Text="{Binding ModelSourceDetail}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock Classes="hint" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                   FontSize="10.5" Text="{Binding WorkingDirectory}" TextWrapping="Wrap" />
+                                        <arc:Button Size="Small" Variant="Secondary" HorizontalAlignment="Stretch"
+                                                    Command="{Binding SwitchToHostDeviceCommand}">
+                                            <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding SwitchToDeviceLabel}" VerticalAlignment="Center" />
+                                                <lucide:LucideIcon Kind="ArrowRight" Size="12" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </arc:Button>
+                                    </StackPanel>
+                                </Border>
+                            </Flyout>
+                        </Button.Flyout>
+                        <Border Classes="remoteHostPill" Classes.cloud="{Binding IsCloudHost}" Classes.peer="{Binding !IsCloudHost}"
+                                Height="19" Padding="6,0" CornerRadius="5" BorderThickness="1" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <lucide:LucideIcon Kind="{Binding HostIcon}" Size="10.5" VerticalAlignment="Center"
+                                                   IsVisible="{Binding IsCloudHost}" Foreground="{DynamicResource OctopusCloudForeground}" />
+                                <lucide:LucideIcon Kind="{Binding HostIcon}" Size="10.5" VerticalAlignment="Center"
+                                                   IsVisible="{Binding !IsCloudHost}" Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                                <TextBlock Classes="remoteHostText" Classes.cloud="{Binding IsCloudHost}" Classes.peer="{Binding !IsCloudHost}"
+                                           Text="{Binding HostName}" FontSize="10.5" FontWeight="SemiBold"
+                                           MaxWidth="140" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+                    </Button>
+
+                    <!-- Show directory name only when NOT showing the dedicated branch worktree lifecycle strip below -->
+                    <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center"
+                                IsVisible="{Binding !HasDeviceWorkspace}">
+                        <TextBlock Classes="hint" Text="·" VerticalAlignment="Center" />
+                        <TextBlock Classes="hint" Text="{Binding WorkingDirectoryName}" MaxWidth="140"
+                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                   arc:Tooltip.Tip="{Binding WorkingDirectory}" />
+                    </StackPanel>
+
+                    <!-- Busy spinner + trimmed status text -->
+                    <StackPanel Grid.Column="7" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <TextBlock Classes="hint" Text="·" VerticalAlignment="Center" />
+                        <arc:ArcSpinner Width="10" Height="10" IsVisible="{Binding IsBusy}" VerticalAlignment="Center" />
+                        <TextBlock Classes="hint" Text="{Binding StatusText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Grid>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
                     <Border IsVisible="{Binding HasQueued}" Padding="6,1" CornerRadius="4"
@@ -288,8 +384,62 @@
             </Grid>
         </Border>
 
-        <!-- Error Banner -->
+        <!-- Cross-Device Worktree Lifecycle Strip (design/29 §5.2): real branch, tunnel, sync state & Fetch/Clean actions -->
         <Border Grid.Row="1"
+                IsVisible="{Binding HasDeviceWorkspace}"
+                Classes="remoteLifecycleStrip"
+                Classes.cloud="{Binding IsCloudHost}"
+                Classes.peer="{Binding !IsCloudHost}"
+                Padding="10,4,8,4"
+                BorderThickness="0,0,0,1">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Border Padding="6,1" CornerRadius="4"
+                            Background="{arc:ArcDesignTokenResource Surface}"
+                            BorderBrush="{arc:ArcDesignTokenResource Border}" BorderThickness="1"
+                            arc:Tooltip.Tip="{Binding WorkingDirectory}">
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <lucide:LucideIcon Kind="GitBranch" Size="11" Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding WorkspaceBranch}" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                       FontSize="11" FontWeight="SemiBold" MaxWidth="200" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Classes="hint" FontSize="11" IsVisible="{Binding HasBaseRef}" Text="{Binding BaseRefLabel}" VerticalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" Spacing="3" IsVisible="{Binding HasTunnelBadge}" VerticalAlignment="Center">
+                        <lucide:LucideIcon Kind="Zap" Size="11" Foreground="{arc:ArcDesignTokenResource Warning}" VerticalAlignment="Center" />
+                        <TextBlock FontSize="11" FontWeight="Medium" Foreground="{arc:ArcDesignTokenResource Warning}"
+                                   Text="{Binding TunnelBadgeText}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Border IsVisible="{Binding HasSyncStatus}" Padding="6,1" CornerRadius="999"
+                            Background="{arc:ArcDesignTokenResource SurfaceMuted}" VerticalAlignment="Center">
+                        <TextBlock FontSize="10.5" FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                   Text="{Binding SyncStatusText}" VerticalAlignment="Center" />
+                    </Border>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <arc:Button Size="Small" Variant="Secondary" Padding="8,2" MinHeight="22"
+                                IsVisible="{Binding CanFetchBackWorkspace}"
+                                Command="{Binding FetchBackWorkspaceCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <lucide:LucideIcon Kind="Download" Size="11.5" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding FetchBackButtonLabel}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </arc:Button>
+                    <arc:Button Size="Small" Variant="Ghost" Padding="6,2" MinHeight="22"
+                                IsVisible="{Binding CanRemoveWorkspace}"
+                                Command="{Binding RemoveWorkspaceCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <lucide:LucideIcon Kind="Trash2" Size="11.5" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding RemoveWorkspaceButtonLabel}" FontSize="11" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </arc:Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Error Banner -->
+        <Border Grid.Row="2"
                 IsVisible="{Binding HasError}"
                 Padding="12,8"
                 Background="{arc:ArcDesignTokenResource DangerSubtle}"
@@ -306,7 +456,7 @@
         </Border>
 
         <!-- Main Timeline Area (100% shared AgentTimelineView) -->
-        <Panel Grid.Row="2">
+        <Panel Grid.Row="3">
             <gui:AgentTimelineView x:Name="TimelineView"
                                    ItemsSource="{Binding Timeline}"
                                    StreamPadding="{DynamicResource OctopusAgentGuiStreamMargin}"
@@ -328,7 +478,7 @@
         </Panel>
 
         <!-- Bottom Composer Area -->
-        <Border Grid.Row="3" Padding="{DynamicResource OctopusAgentGuiComposerMargin}">
+        <Border Grid.Row="4" Padding="{DynamicResource OctopusAgentGuiComposerMargin}">
             <StackPanel HorizontalAlignment="Stretch" Spacing="0">
                 <!-- Docked Session Tasks Tray -->
                 <Border Classes="activityTray" IsVisible="{Binding HasWorkflowTasks}">
@@ -743,9 +893,9 @@
 
         <!-- Full Script Viewer Modal -->
         <Border x:Name="ScriptPreviewModal"
-                Grid.RowSpan="4"
+                Grid.RowSpan="5"
                 IsVisible="{Binding ScriptPreview.IsOpen}"
-                Background="#88000000"
+                Background="{DynamicResource OctopusScrimMedium}"
                 Padding="24">
             <ContentControl Content="{Binding ActiveScriptPreview}">
                 <ContentControl.ContentTemplate>
@@ -795,9 +945,9 @@
 
         <!-- Plan Document Reader Modal -->
         <Border x:Name="PlanPreviewModal"
-                Grid.RowSpan="4"
+                Grid.RowSpan="5"
                 IsVisible="{Binding PlanPreview.IsOpen}"
-                Background="#88000000"
+                Background="{DynamicResource OctopusScrimMedium}"
                 Padding="24"
                 PointerPressed="OnPlanPreviewBackdropPressed">
             <ContentControl Content="{Binding ActivePlanPreview}">
@@ -836,7 +986,7 @@
 
         <!-- File Drop Highlight Overlay -->
         <Border x:Name="DropOverlay"
-                Grid.RowSpan="4"
+                Grid.RowSpan="5"
                 IsVisible="False"
                 IsHitTestVisible="False"
                 Margin="10"

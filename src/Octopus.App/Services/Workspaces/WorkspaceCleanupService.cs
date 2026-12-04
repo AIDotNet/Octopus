@@ -63,6 +63,7 @@ public sealed class WorkspaceCleanupService : IWorkspaceCleanupService
     private readonly TerminalSessionRegistry? _sessions;
     private readonly IWindowAccessor? _windows;
     private readonly WorkspaceCleanupOptions _options;
+    private readonly IDeviceWorkspaceOperations? _deviceWorkspaces;
     private readonly TimeProvider _time;
 
     private readonly SemaphoreSlim _runGate = new(1, 1);
@@ -86,7 +87,8 @@ public sealed class WorkspaceCleanupService : IWorkspaceCleanupService
         ITabContentRegistry tabs,
         TerminalSessionRegistry? sessions = null,
         IWindowAccessor? windows = null,
-        WorkspaceCleanupOptions? options = null)
+        WorkspaceCleanupOptions? options = null,
+        IDeviceWorkspaceOperations? deviceWorkspaces = null)
     {
         _projects = projects;
         _workspaces = workspaces;
@@ -98,6 +100,7 @@ public sealed class WorkspaceCleanupService : IWorkspaceCleanupService
         _sessions = sessions;
         _windows = windows;
         _options = options ?? new WorkspaceCleanupOptions();
+        _deviceWorkspaces = deviceWorkspaces;
         _time = _options.TimeProvider ?? TimeProvider.System;
     }
 
@@ -258,6 +261,70 @@ public sealed class WorkspaceCleanupService : IWorkspaceCleanupService
                 cancellationToken.ThrowIfCancellationRequested();
                 var currentWorkspace = await FindTrackedWorkspaceAsync(selection.Project, selection.Workspace.Id).ConfigureAwait(false);
                 if (currentWorkspace is null) continue;
+
+                if (currentWorkspace.IsOnOtherDevice())
+                {
+                    var remoteProtections = WorkspaceProtectionReason.None;
+                    if (currentWorkspace.IsPinned) remoteProtections |= WorkspaceProtectionReason.Pinned;
+                    var (_, runningRemoteItems, hasRemoteUnsaved) = await InspectUiStateAsync(selection.Project, currentWorkspace).ConfigureAwait(false);
+                    if (runningRemoteItems > 0) remoteProtections |= WorkspaceProtectionReason.RunningSession;
+                    if (hasRemoteUnsaved) remoteProtections |= WorkspaceProtectionReason.UnsavedEditorChanges;
+
+                    var remoteAlwaysBlocked = WorkspaceProtectionReason.Pinned | WorkspaceProtectionReason.UnsavedEditorChanges;
+                    if ((remoteProtections & remoteAlwaysBlocked) != WorkspaceProtectionReason.None
+                        || (!selection.AllowForceRemoval && remoteProtections != WorkspaceProtectionReason.None))
+                    {
+                        results.Add(new WorkspaceCleanupRemovalResult(
+                            selection.Project,
+                            currentWorkspace,
+                            Removed: false,
+                            BranchDeleted: false,
+                            SkippedDueToProtection: true,
+                            Protections: remoteProtections));
+                        continue;
+                    }
+
+                    if (_deviceWorkspaces is null)
+                    {
+                        results.Add(new WorkspaceCleanupRemovalResult(
+                            selection.Project,
+                            currentWorkspace,
+                            Removed: false,
+                            BranchDeleted: false,
+                            SkippedDueToProtection: false,
+                            Error: "Remote device workspace removal is unavailable."));
+                        continue;
+                    }
+
+                    if (currentWorkspace.Device?.Missing == true)
+                    {
+                        await _deviceWorkspaces.ForgetAsync(selection.Project, currentWorkspace).ConfigureAwait(false);
+                        results.Add(new WorkspaceCleanupRemovalResult(
+                            selection.Project,
+                            currentWorkspace,
+                            Removed: true,
+                            BranchDeleted: false,
+                            SkippedDueToProtection: false));
+                        continue;
+                    }
+
+                    var remoteRemoved = await _deviceWorkspaces.RemoveAsync(
+                        selection.Project,
+                        currentWorkspace,
+                        force: selection.AllowForceRemoval,
+                        deleteBranch: true,
+                        forceDeleteBranch: currentWorkspace.IsDelegated || selection.AllowForceRemoval,
+                        cancellationToken: cancellationToken).ConfigureAwait(false);
+
+                    results.Add(new WorkspaceCleanupRemovalResult(
+                        selection.Project,
+                        currentWorkspace,
+                        Removed: remoteRemoved.Removed,
+                        BranchDeleted: remoteRemoved.BranchDeleted,
+                        SkippedDueToProtection: remoteRemoved.Kept,
+                        Error: remoteRemoved.Error));
+                    continue;
+                }
 
                 var repoRoot = await _git.FindRepositoryRootAsync(selection.Project.Path, cancellationToken).ConfigureAwait(false);
                 if (repoRoot is null) continue;

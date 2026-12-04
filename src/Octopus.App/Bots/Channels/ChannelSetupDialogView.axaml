@@ -97,7 +97,7 @@
 
             <!-- Shared status & error banner (visible for both Form and QR auth) -->
             <Border IsVisible="{Binding HasError}" Padding="8,6" CornerRadius="6"
-                    Background="#33EF4444" BorderBrush="{arc:ArcDesignTokenResource Danger}" BorderThickness="1">
+                    Background="{DynamicResource OctopusDangerTintBackground}" BorderBrush="{arc:ArcDesignTokenResource Danger}" BorderThickness="1">
                 <TextBlock Classes="hint" Foreground="{arc:ArcDesignTokenResource Danger}" TextWrapping="Wrap" Text="{Binding StatusMessage}" />
             </Border>
             <TextBlock IsVisible="{Binding HasInfoStatus}" Classes="hint" TextWrapping="Wrap" Text="{Binding StatusMessage}" />

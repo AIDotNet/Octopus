@@ -33,6 +33,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     private readonly IItemOpener? _opener;
     private readonly IPickerService? _pickers;
     private readonly ICollabCoordinator? _collab;
+    private readonly IProjectService? _projects;
+    private readonly Services.Workspaces.IWorkspaceManager? _workspaces;
     private readonly string _hostId;
     private readonly bool _isCloudHost;
 
@@ -81,7 +83,9 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         IPickerService? pickers = null,
         bool isCloudHost = false,
         string? hostId = null,
-        ICollabCoordinator? collab = null)
+        ICollabCoordinator? collab = null,
+        IProjectService? projects = null,
+        Services.Workspaces.IWorkspaceManager? workspaces = null)
     {
         _project = project;
         _item = item;
@@ -89,10 +93,12 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         _opener = opener;
         _pickers = pickers;
         _collab = collab;
+        _projects = projects;
+        _workspaces = workspaces;
         // The host the conversation runs on: the project's, or (a workspace of a local project on another computer,
         // design/27) the workspace's.
         _hostId = hostId ?? project.RemoteHost ?? "";
-        _isCloudHost = isCloudHost;
+        _isCloudHost = isCloudHost || runtime.IsCloudHost(_hostId);
 
         AgentId = item.AgentId ?? "";
         AgentName = string.IsNullOrWhiteSpace(item.Title) ? (item.AgentId ?? "Agent") : item.Title;
@@ -116,16 +122,138 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         };
 
         _runtime.StateChanged += OnHostStateChanged;
+        _projects?.Changed += OnProjectsChanged;
     }
+
+    private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
+    {
+        if (_disposed) return;
+        Dispatcher.UIThread.Post(NotifyWorkspaceAndParentProperties);
+    }
+
+    private void NotifyWorkspaceAndParentProperties()
+    {
+        if (_disposed) return;
+        OnPropertyChanged(nameof(HasParentSession));
+        OnPropertyChanged(nameof(ParentSessionTitle));
+        OnPropertyChanged(nameof(HasDeviceWorkspace));
+        OnPropertyChanged(nameof(WorkspaceBranch));
+        OnPropertyChanged(nameof(BaseRefLabel));
+        OnPropertyChanged(nameof(HasBaseRef));
+        OnPropertyChanged(nameof(SyncStatusText));
+        OnPropertyChanged(nameof(HasSyncStatus));
+        OnPropertyChanged(nameof(CanFetchBackWorkspace));
+        OnPropertyChanged(nameof(CanRemoveWorkspace));
+    }
+
+    private ProjectWorkspace? ResolvedWorkspace =>
+        string.IsNullOrEmpty(_item.WorkspaceId)
+            ? null
+            : _project.Workspaces.FirstOrDefault(w => w.Id == _item.WorkspaceId);
+
+    private ProjectItem? ResolvedParentItem =>
+        !string.IsNullOrEmpty(_item.ParentItemId) && _projects is not null
+            ? _projects.FindItem(_item.ParentItemId)
+            : null;
 
     public Project Project => _project;
     public ProjectItem Item => _item;
     public string AgentId { get; }
+    public string HostId => _hostId;
     public string HostName { get; }
     public bool IsCloudHost => _isCloudHost;
     public LucideIconKind HostIcon => _isCloudHost ? LucideIconKind.Cloud : LucideIconKind.Monitor;
     public string WorkingDirectory { get; }
     public string WorkingDirectoryName { get; }
+
+    public bool HasParentSession => ResolvedParentItem is not null;
+    public string ParentSessionTitle => ResolvedParentItem?.DisplayTitle ?? "";
+    public string BackToParentTip => HasParentSession
+        ? AppLangResources.Format(AppLangResourceKind.RemoteBackToParentTip, ParentSessionTitle)
+        : "";
+
+    public bool HasDeviceWorkspace => ResolvedWorkspace?.IsOnOtherDevice() == true;
+    public string WorkspaceBranch => ResolvedWorkspace?.DisplayName is { Length: > 0 } b ? b : WorkingDirectoryName;
+    public string? BaseRefLabel => ResolvedWorkspace?.BaseRef is { Length: > 0 } b
+        ? AppLangResources.Format(AppLangResourceKind.RemoteBaseRefLabel, b)
+        : null;
+    public bool HasBaseRef => !string.IsNullOrEmpty(BaseRefLabel);
+
+    public string? TunnelBadgeText
+    {
+        get
+        {
+            if (_item.Launch?.BackendRef is { Length: > 0 } bref && Octopus.Core.Agents.AgentBackendRefs.TryParseTunnel(bref, out _))
+            {
+                return AppLangResources.Get(AppLangResourceKind.RemoteLocalTunnelBadge);
+            }
+            return null;
+        }
+    }
+    public bool HasTunnelBadge => !string.IsNullOrEmpty(TunnelBadgeText);
+
+    public string? SyncStatusText
+    {
+        get
+        {
+            var ws = ResolvedWorkspace;
+            if (ws is null) return null;
+            if (ws.Device?.Missing == true || ws.SyncState == WorkspaceSyncState.RemoteMissing)
+                return AppLangResources.Get(AppLangResourceKind.WorkspaceSyncRemovedRemotely);
+            return ws.SyncState switch
+            {
+                WorkspaceSyncState.Fetched => AppLangResources.Get(AppLangResourceKind.WorkspaceSyncFetched),
+                WorkspaceSyncState.Merged => AppLangResources.Get(AppLangResourceKind.WorkspaceSyncMerged),
+                WorkspaceSyncState.Conflict => AppLangResources.Get(AppLangResourceKind.WorkspaceSyncConflict),
+                WorkspaceSyncState.Unfetched => AppLangResources.Get(AppLangResourceKind.WorkspaceSyncUnfetched),
+                _ => null,
+            };
+        }
+    }
+    public bool HasSyncStatus => !string.IsNullOrEmpty(SyncStatusText);
+    public bool CanFetchBackWorkspace => HasDeviceWorkspace && ResolvedWorkspace?.Device?.Missing != true && _workspaces is not null;
+    public bool CanRemoveWorkspace => HasDeviceWorkspace && _workspaces is not null;
+    public string FetchBackButtonLabel => AppLangResources.Get(AppLangResourceKind.RemoteFetchBackButton);
+    public string RemoveWorkspaceButtonLabel => AppLangResources.Get(AppLangResourceKind.RemoteCleanButton);
+    public string SwitchToDeviceLabel => AppLangResources.Format(AppLangResourceKind.RemoteSwitchToDeviceView, HostName);
+    public string HostConnectionDetail => _runtime.StateOf(_hostId) == RemoteHostState.Connected
+        ? AppLangResources.Get(AppLangResourceKind.RemoteConnectedE2ee)
+        : AppLangResources.Get(AppLangResourceKind.RemoteDisconnected);
+    public string ModelSourceDetail => HasTunnelBadge
+        ? AppLangResources.Get(AppLangResourceKind.RemoteModelSourceTunnel)
+        : AppLangResources.Format(AppLangResourceKind.RemoteModelSourceDevice, HostName);
+
+    [RelayCommand]
+    private void JumpToParent()
+    {
+        if (ResolvedParentItem is { } parent && _projects is not null)
+        {
+            _projects.ActivateItem(parent.Id);
+        }
+    }
+
+    [RelayCommand]
+    private async Task FetchBackWorkspaceAsync()
+    {
+        if (_workspaces is null || ResolvedWorkspace is not { } ws || !ws.IsOnOtherDevice()) return;
+        await _workspaces.FetchBackFromDeviceAsync(_project, ws);
+        NotifyWorkspaceAndParentProperties();
+    }
+
+    [RelayCommand]
+    private async Task RemoveWorkspaceAsync()
+    {
+        if (_workspaces is null || ResolvedWorkspace is not { } ws || !ws.IsOnOtherDevice()) return;
+        await _workspaces.RemoveWithConfirmAsync(_project, ws);
+        NotifyWorkspaceAndParentProperties();
+    }
+
+    [RelayCommand]
+    private void SwitchToHostDevice()
+    {
+        if (_projects is null || string.IsNullOrWhiteSpace(_hostId)) return;
+        _projects.SetActiveDevice(DeviceKeys.Remote(_hostId));
+    }
 
     public AgentTimelineCollection Timeline { get; } = [];
     public ObservableCollection<WorkflowTaskViewModel> WorkflowTasks { get; } = [];
@@ -243,9 +371,9 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     public bool IsEffortBar2On => EffortBarLevel >= 2;
     public bool IsEffortBar3On => EffortBarLevel >= 3;
     public bool IsEffortBar4On => EffortBarLevel >= 4;
-    public string EffortSliderHint => Plugins.PluginText.Get("· 拖拽或左右键", "· Drag or ←/→");
+    public string EffortSliderHint => AppLangResources.Get(AppLangResourceKind.AgentGuiEffortSliderHint);
     public string EffortCycleTip => ShowEffortSelector
-        ? Plugins.PluginText.Get($"推理深度：{SelectedEffortLabel}（点击快速切换）", $"Reasoning Effort: {SelectedEffortLabel} (click to cycle)")
+        ? AppLangResources.Format(AppLangResourceKind.AgentGuiEffortCycleTip, SelectedEffortLabel)
         : AppLangResources.Get(AppLangResourceKind.AgentGuiEffortLabel);
 
     [RelayCommand]
@@ -1392,9 +1520,9 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         return NullIfEmpty(failed.ResultSummary) ?? FormatHostInterruptedNotice();
     }
 
-    private string FormatHostInterruptedNotice() => Plugins.PluginText.Get(
-        $"与 {HostName} 的连接曾断开或宿主已重启，上一轮执行已中断。",
-        $"Connection to {HostName} was lost or the host restarted; the previous turn was interrupted.");
+    private string FormatHostInterruptedNotice() => AppLangResources.Format(
+        AppLangResourceKind.RemoteHostInterruptedNotice,
+        HostName);
 
     private AgentTimelineItem UpsertEntry(AgentTimelineItem? existing, AcpEntryMessage message)
     {
@@ -1845,6 +1973,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         if (_disposed) return;
         _disposed = true;
         _runtime.StateChanged -= OnHostStateChanged;
+        _projects?.Changed -= OnProjectsChanged;
         _mentionCts?.Cancel();
         _mentionCts?.Dispose();
         var client = _client;

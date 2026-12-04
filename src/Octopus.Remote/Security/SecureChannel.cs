@@ -457,7 +457,7 @@ public sealed class SecureChannel : IAsyncDisposable
     {
         if (data.Length < 2) throw Protocol("A device description is cut short.");
         var kind = data[0];
-        if (kind is not ((byte)DeviceKind.Desktop or (byte)DeviceKind.Phone)) throw Protocol("Unknown device kind.");
+        if (kind is not ((byte)DeviceKind.Desktop or (byte)DeviceKind.Phone or (byte)DeviceKind.Cloud)) throw Protocol("Unknown device kind.");
         int nameLength = data[1];
         if (nameLength > DeviceDescription.MaxNameBytes || data.Length < 2 + nameLength) throw Protocol("A device name is too long or cut short.");
         string name;

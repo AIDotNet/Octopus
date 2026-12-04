@@ -83,7 +83,7 @@ public sealed partial class MarketplacePluginRowViewModel : ObservableObject
         CategoryLabel = FormatCategory(Category);
         FeaturedKicker = PluginText.Get($"推荐插件 · {CategoryLabel}", $"Featured · {CategoryLabel}");
         VersionLabel = $"v{entry.Latest.Version}";
-        DownloadsLabel = $"↓ {FormatDownloads(entry.Plugin.Downloads)}";
+        DownloadsLabel = FormatDownloads(entry.Plugin.Downloads);
         Icon = Rendering.UiIcons.Parse(entry.Plugin.Icon) ?? DefaultIconForCategory(Category);
         IconBitmap = localIconBitmap;
 

@@ -675,6 +675,19 @@ public sealed partial class DeviceSwitcherViewModel : ObservableObject, IDisposa
             address = $"{address} · {badge}";
         }
 
+        var delegatedWsCount = _projects.Projects
+            .Where(ProjectLocation.IsOnThisComputer)
+            .SelectMany(p => p.Workspaces)
+            .Count(w => string.Equals(w.Device?.HostId, hostId, StringComparison.Ordinal));
+        if (delegatedWsCount > 0)
+        {
+            var wsLabel = AppLangResources.Format(AppLangResourceKind.DeviceRemoteWorktreeCount, delegatedWsCount);
+            address = $"{address} · {wsLabel}";
+        }
+
+        var canToggleMention = !isOrphaned && (isPaired || isCloud) && _settings is not null;
+        var isMentionable = canToggleMention && _settings!.Current.Agents.Collab.IsDeviceMentionable(hostId);
+
         var custom = _projects.GetDeviceAppearance(key);
         var (waiting, working, done) = ActivityOf(key);
         var count = _projects.Projects.Count(p => DeviceKeys.Matches(p, key));
@@ -704,7 +717,23 @@ public sealed partial class DeviceSwitcherViewModel : ObservableObject, IDisposa
             isPaired: isPaired,
             isOrphaned: isOrphaned,
             disconnect: isOrphaned ? null : DisconnectDeviceAsync,
-            remove: isOrphaned ? RemoveOrphanDeviceAsync : null);
+            remove: isOrphaned ? RemoveOrphanDeviceAsync : null,
+            isCollabMentionable: isMentionable,
+            toggleCollabMention: canToggleMention ? ToggleDeviceCollabMention : null);
+    }
+
+    private void ToggleDeviceCollabMention(DeviceEntryViewModel entry)
+    {
+        if (_settings is null || string.IsNullOrWhiteSpace(entry.TargetId)) return;
+        var hostId = entry.TargetId;
+        var enable = !_settings.Current.Agents.Collab.IsDeviceMentionable(hostId);
+        _settings.Update(s =>
+        {
+            s.Agents.Collab.Devices ??= [];
+            if (enable) s.Agents.Collab.Devices[hostId] = new Octopus.Core.Agents.CollabDeviceOptions { Mentionable = true };
+            else s.Agents.Collab.Devices.Remove(hostId);
+        });
+        Rebuild();
     }
 
     internal static string FormatCloudStage(string? stage) => stage switch

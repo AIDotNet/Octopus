@@ -154,11 +154,31 @@ public sealed record RemoteBranchWorkspace(
     string? TaskKind = null,
     string? TaskKey = null,
     string? TaskTitle = null,
-    string? TaskUrl = null)
+    string? TaskUrl = null,
+    string? BaseRef = null,
+    bool IsDelegated = false,
+    string? OriginDevice = null,
+    string? OriginDeviceId = null,
+    string? OriginSession = null,
+    string? DeviceHostId = null,
+    string? DeviceHostName = null,
+    bool DeviceIsCloud = false,
+    string? SyncState = null,
+    string? FetchedLocalBranch = null)
 {
     public string DisplayName => !string.IsNullOrWhiteSpace(Branch) ? Branch : Name;
+    public string ShortBranchName => Octopus.Core.Projects.ProjectWorkspace.FormatShortBranchName(DisplayName);
     public bool HasTask => !string.IsNullOrWhiteSpace(TaskKey);
+    public bool IsOnOtherDevice => !string.IsNullOrWhiteSpace(DeviceHostId);
+    public Octopus.Core.Projects.WorkspaceSyncState ParsedSyncState => Octopus.Core.Projects.WorkspaceSyncStates.Parse(SyncState);
 }
+
+public sealed record RemoteWorkspaceFetchResult(
+    bool Succeeded,
+    string? LocalBranch = null,
+    string? HeadSha = null,
+    string? DiffStat = null,
+    string? Error = null);
 
 public sealed record RemoteBranchOption(string Name, bool IsRemote, bool IsCurrent, string? OccupiedBy)
 {
@@ -272,8 +292,23 @@ public sealed partial class RemoteSession : ObservableObject
     [ObservableProperty] public partial string? ParentItemId { get; set; }
     /// <summary>Set when another computer's agent delegated this session here: that device's name.</summary>
     [ObservableProperty] public partial string? OriginDevice { get; set; }
+    /// <summary>Immutable device id of the originating device (used to suppress self-origin badges).</summary>
+    [ObservableProperty] public partial string? OriginDeviceId { get; set; }
     /// <summary>The delegating session on <see cref="OriginDevice"/> (<c>Claude Code · Lead</c>).</summary>
     [ObservableProperty] public partial string? OriginSession { get; set; }
+    /// <summary>The delegating session id on <see cref="OriginDevice"/> for cross-host jump back to parent.</summary>
+    [ObservableProperty] public partial string? OriginSessionId { get; set; }
+    /// <summary>When this mirrored session actually executes on another computer (e.g. Octopus Cloud), that host's id.</summary>
+    [ObservableProperty] public partial string? ExecutionHostId { get; set; }
+    /// <summary>Display name of the execution host when <see cref="ExecutionHostId"/> differs from <see cref="RemoteProject.Host"/>.</summary>
+    [ObservableProperty] public partial string? ExecutionHostName { get; set; }
+    /// <summary>True when <see cref="ExecutionHostId"/> is an Octopus Cloud host.</summary>
+    [ObservableProperty] public partial bool ExecutionHostIsCloud { get; set; }
+
+    /// <summary>True when this session is mirrored on an initiator host but actually runs on another paired/cloud host.</summary>
+    public bool IsExecutedRemotely =>
+        !string.IsNullOrWhiteSpace(ExecutionHostId)
+        && !string.Equals(ExecutionHostId, Project.Host.Id, StringComparison.Ordinal);
 }
 
 /// <summary>What to start in a project.</summary>

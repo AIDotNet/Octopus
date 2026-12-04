@@ -194,11 +194,27 @@ public sealed partial class GitPanelViewModel : ObservableObject
         HistorySummary = static (commits, branches) => AppLangResources.Format(AppLangResourceKind.ExplorerBranchGraphSummary, commits, branches),
     };
 
+    /// <summary>Display name of the remote/Cloud host when viewing a remote git repo; null for local repos (design/29 §5.4).</summary>
+    public string? RemoteHostName { get; private set; }
+    public bool IsRemoteRepository => !string.IsNullOrWhiteSpace(RemoteHostName);
+
     /// <summary>With nothing staged, the button stages every change first (what a person who types a message and presses it means).</summary>
-    public string CommitButtonText => AppLangResources.Get(
-        IsAmend ? AppLangResourceKind.ExplorerAmend
-        : HasStaged || IsClean ? AppLangResourceKind.ExplorerCommit
-        : AppLangResourceKind.ExplorerStageAllAndCommit);
+    public string CommitButtonText
+    {
+        get
+        {
+            if (IsRemoteRepository)
+            {
+                if (IsAmend) return AppLangResources.Format(AppLangResourceKind.GitCommitRemoteAmend, RemoteHostName!);
+                if (HasStaged || IsClean) return AppLangResources.Format(AppLangResourceKind.GitCommitRemote, RemoteHostName!);
+                return AppLangResources.Format(AppLangResourceKind.GitStageAndCommitRemote, RemoteHostName!);
+            }
+            return AppLangResources.Get(
+                IsAmend ? AppLangResourceKind.ExplorerAmend
+                : HasStaged || IsClean ? AppLangResourceKind.ExplorerCommit
+                : AppLangResourceKind.ExplorerStageAllAndCommit);
+        }
+    }
 
     /// <summary>Raised after every status read (null when the repository could not be read).</summary>
     public event EventHandler<GitStatus?>? StatusChanged;
@@ -340,12 +356,17 @@ public sealed partial class GitPanelViewModel : ObservableObject
     public Task LoadMoreCommitsAsync() => LoadMoreCommitsCoreAsync();
 
     /// <param name="service">The git service of the machine the repository is on; null: this computer's.</param>
-    public void SetRepository(string? root, IGitService? service = null)
+    /// <param name="remoteHostName">Display name of the remote/Cloud host when <paramref name="service"/> is remote; null for local.</param>
+    public void SetRepository(string? root, IGitService? service = null, string? remoteHostName = null)
     {
         _version++;
         _branchGraphVersion++;
         _branchGraphDirty = true;
         _git = service ?? _local;
+        RemoteHostName = service is not null && !ReferenceEquals(service, _local) ? remoteHostName : null;
+        OnPropertyChanged(nameof(RemoteHostName));
+        OnPropertyChanged(nameof(IsRemoteRepository));
+        OnPropertyChanged(nameof(CommitButtonText));
         _root = root;
         // A read of the previous repository still running is dropped (by the version); the new one need not wait for it.
         _running = null;
@@ -848,6 +869,11 @@ public sealed partial class GitPanelViewModel : ObservableObject
     private Task MergeBranchAsync(GitBranch? branch)
     {
         if (branch is null || branch.IsCurrent) return Task.CompletedTask;
+        if (IsRemoteRepository)
+        {
+            GitError = AppLangResources.Format(AppLangResourceKind.GitRemoteMergeBlocked, RemoteHostName!);
+            return Task.CompletedTask;
+        }
         if (!EnsureCleanBeforeHistoryOp("merge")) return Task.CompletedTask;
         return RunAsync(root => _git.MergeAsync(root, branch.Name), includeLog: true);
     }
@@ -856,6 +882,11 @@ public sealed partial class GitPanelViewModel : ObservableObject
     private Task RebaseOntoAsync(GitBranch? branch)
     {
         if (branch is null || branch.IsCurrent) return Task.CompletedTask;
+        if (IsRemoteRepository)
+        {
+            GitError = AppLangResources.Format(AppLangResourceKind.GitRemoteRebaseBlocked, RemoteHostName!);
+            return Task.CompletedTask;
+        }
         if (!EnsureCleanBeforeHistoryOp("rebase")) return Task.CompletedTask;
         return RunAsync(root => _git.RebaseAsync(root, branch.Name), includeLog: true);
     }
@@ -864,6 +895,11 @@ public sealed partial class GitPanelViewModel : ObservableObject
     private Task CherryPickCommitAsync(GitCommitRowViewModel? commit)
     {
         if (commit is null) return Task.CompletedTask;
+        if (IsRemoteRepository)
+        {
+            GitError = AppLangResources.Format(AppLangResourceKind.GitRemoteCherryPickBlocked, RemoteHostName!);
+            return Task.CompletedTask;
+        }
         if (!EnsureCleanBeforeHistoryOp("cherry-pick")) return Task.CompletedTask;
         return RunAsync(root => _git.CherryPickAsync(root, commit.Commit.Hash), includeLog: true);
     }

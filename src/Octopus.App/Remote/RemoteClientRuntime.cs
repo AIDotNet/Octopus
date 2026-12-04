@@ -77,7 +77,25 @@ public sealed class RemoteIdentityProvider(IAppPaths paths, ISecretStore secrets
 public sealed class RemoteClientRuntime : RemoteHostConnections
 {
     private readonly RemoteIdentityProvider _localIdentity;
+    private readonly ISettingsStore _settings;
     internal string? LocalDeviceId => _localIdentity.LoadedDeviceId;
+    internal string LocalDeviceName => string.IsNullOrWhiteSpace(_settings.Current.Remote.DeviceName)
+        ? Environment.MachineName
+        : _settings.Current.Remote.DeviceName!.Trim();
+
+    /// <summary>Set by <see cref="CloudAutoStartService"/> so every consumer with <see cref="RemoteClientRuntime"/> can detect Octopus Cloud without circular DI.</summary>
+    internal Func<string, bool>? IsCloudHostCheck { get; set; }
+
+    /// <summary>
+    /// True when <paramref name="hostId"/> is an Octopus Cloud host (via live cloud service, <see cref="DeviceKind.Cloud"/>,
+    /// or same-account auto-trust <see cref="PairedVia.Account"/> used exclusively by Cloud hosts).
+    /// </summary>
+    internal bool IsCloudHost(string? hostId)
+    {
+        if (string.IsNullOrWhiteSpace(hostId)) return false;
+        if (IsCloudHostCheck?.Invoke(hostId) == true) return true;
+        return Hosts.Find(hostId) is { } peer && (peer.Kind == DeviceKind.Cloud || peer.Via == PairedVia.Account);
+    }
 
     public RemoteClientRuntime(
         RemoteIdentityProvider identity,
@@ -93,6 +111,7 @@ public sealed class RemoteClientRuntime : RemoteHostConnections
             relay)
     {
         _localIdentity = identity;
+        _settings = settings;
         if (providers is not null)
         {
             LlmProxy = new RemoteLlmProxyHandler(new LocalProviderTunnelResolver(providers, cowork), grantStorePath: Path.Combine(identity.Folder, "llm-grants.tsv"));

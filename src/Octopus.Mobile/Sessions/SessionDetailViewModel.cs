@@ -48,6 +48,10 @@ public sealed partial class SessionDetailViewModel : ObservableObject, IDisposab
     public IBrush? Tint { get; }
 
     public string HostText => Session.Project.Host.Name;
+    public string? ExecutionHostText => Session.IsExecutedRemotely ? Session.ExecutionHostName : null;
+    public bool HasExecutionHost => !string.IsNullOrWhiteSpace(ExecutionHostText);
+    public string? OriginText => SessionRowViewModel.OriginOf(Session);
+    public bool HasOrigin => !string.IsNullOrWhiteSpace(OriginText);
     public string ProjectText => Session.Project.Name + " · " + Session.Project.Path;
     public string? AgentName { get; }
     public string KindText => IsAgent ? AgentName ?? "" : MobileLangResources.Get(MobileLangResourceKind.Terminal);

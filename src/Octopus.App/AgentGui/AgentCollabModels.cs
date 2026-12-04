@@ -79,7 +79,14 @@ public sealed partial class CollabRibbonNodeViewModel : ObservableObject
         "parent" => "↑",
         _ => "",
     };
-    public bool HasPrefixGlyph => PrefixGlyph.Length > 0;
+    public TKCode.Arc.Icons.Lucide.LucideIconKind PrefixIconKind => Kind switch
+    {
+        "child" => TKCode.Arc.Icons.Lucide.LucideIconKind.CornerDownRight,
+        "peer" => TKCode.Arc.Icons.Lucide.LucideIconKind.ArrowLeftRight,
+        "parent" => TKCode.Arc.Icons.Lucide.LucideIconKind.ArrowUp,
+        _ => TKCode.Arc.Icons.Lucide.LucideIconKind.Dot,
+    };
+    public bool HasPrefixGlyph => Kind is "child" or "peer" or "parent";
 
     [RelayCommand]
     private void Activate() => _activate();

@@ -92,7 +92,7 @@
                         HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-1,-1,0"
                         Background="{arc:ArcDesignTokenResource Warning}"
                         BorderBrush="{arc:ArcDesignTokenResource SurfaceMuted}" BorderThickness="1.5">
-                    <TextBlock FontSize="9.5" FontWeight="Bold" Foreground="#1C1405"
+                    <TextBlock FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource OctopusWarningBadgeForeground}"
                                HorizontalAlignment="Center" VerticalAlignment="Center"
                                Text="{Binding Devices.OtherWaitingBadgeText}" />
                 </Border>
@@ -199,7 +199,7 @@
                         HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-1,-1,0"
                         Background="{arc:ArcDesignTokenResource Warning}"
                         BorderBrush="{arc:ArcDesignTokenResource SurfaceMuted}" BorderThickness="1.5">
-                    <TextBlock FontSize="9.5" FontWeight="Bold" Foreground="#1C1405"
+                    <TextBlock FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource OctopusWarningBadgeForeground}"
                                HorizontalAlignment="Center" VerticalAlignment="Center"
                                Text="{Binding BotAttentionBadgeText}" />
                 </Border>

@@ -4,6 +4,7 @@ using System.ComponentModel;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.Core.Projects;
 using Octopus.Mobile.Account;
 using Octopus.Mobile.Bots;
 using Octopus.Mobile.Common;
@@ -98,13 +99,15 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial RemoteHost? ActiveWorkspaceHost { get; private set; }
     [ObservableProperty] public partial bool IsDeviceSwitcherOpen { get; set; }
     public bool HasActiveWorkspaceHost => ActiveWorkspaceHost is not null;
-    public bool CanSwitchDevices => Online.Count > 1;
+    public bool CanSwitchDevices => DeviceSwitcherRows.Count > 1;
+    public bool ActiveWorkspaceHostIsCloud => ActiveWorkspaceHost?.IsCloud == true;
+    public Geometry ActiveWorkspaceHostIcon => ActiveWorkspaceHostIsCloud ? ArcIcons.Cloud : ArcIcons.Monitor;
     public string ActiveWorkspaceHostName => ActiveWorkspaceHost?.Name ?? "";
     public string ActiveWorkspaceHostInitial => ActiveWorkspaceHost?.Name.Trim() is { Length: > 0 } n
         ? char.ToUpperInvariant(n[0]).ToString()
         : "O";
     public string ActiveWorkspaceHostSubtitle => ActiveWorkspaceHost is { } h
-        ? $"{LinkNameOf(h.Link)} · {MobileLangResources.Format(MobileLangResourceKind.ProjectCount, h.Projects.Count)}"
+        ? $"{(h.IsCloud ? MobileLangResources.Get(MobileLangResourceKind.CloudBadge) : LinkNameOf(h.Link))} · {MobileLangResources.Format(MobileLangResourceKind.ProjectCount, h.Projects.Count)}"
         : "";
     public bool ShowSearchAction => IsActivityTab || IsHostsTab;
 
@@ -253,6 +256,28 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool IsCloudBusy { get; private set; }
     [ObservableProperty] public partial string? CloudErrorText { get; private set; }
     [ObservableProperty] public partial bool IsCloudCoWorkRequired { get; private set; }
+
+    // Cloud Port Preview sheet (wires existing IRemoteWorkspace.CreateCloudPreviewAsync into mobile UI)
+    [ObservableProperty] public partial bool IsCloudPreviewOpen { get; set; }
+    [ObservableProperty] public partial string CloudPreviewPortText { get; set; } = "3000";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CloudPreviewCreateButtonText))]
+    public partial bool IsCreatingCloudPreview { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCloudPreviewError))]
+    public partial string? CloudPreviewError { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCloudPreviewResult), nameof(CloudPreviewReadyText), nameof(CloudPreviewUrl))]
+    public partial MobileCloudPreview? CloudPreviewResult { get; private set; }
+
+    public bool HasCloudPreviewError => !string.IsNullOrWhiteSpace(CloudPreviewError);
+    public bool HasCloudPreviewResult => CloudPreviewResult is not null;
+    public string CloudPreviewUrl => CloudPreviewResult?.Url ?? "";
+    public string CloudPreviewReadyText => CloudPreviewResult is { } r
+        ? MobileLangResources.Format(MobileLangResourceKind.CloudPortPreviewReady, r.Port)
+        : "";
+    public string CloudPreviewCreateButtonText => MobileLangResources.Get(
+        IsCreatingCloudPreview ? MobileLangResourceKind.CloudPortPreviewCreating : MobileLangResourceKind.CloudPortPreviewCreate);
 
     public bool IsCloudEnabled => IsSignedIn && _workspace.IsCloudEnabled;
     public MobileCloudMachine? CloudMachine => IsCloudEnabled ? _workspace.CloudMachine : null;
@@ -796,10 +821,75 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(WalletMeActionText));
     }
 
+    [RelayCommand]
+    private void OpenCloudPreview()
+    {
+        if (!IsCloudRunning) return;
+        CloudPreviewError = null;
+        CloudPreviewResult = null;
+        IsCloudPreviewOpen = true;
+    }
+
+    [RelayCommand]
+    private void PickCloudPreviewPort(string? port)
+    {
+        if (!string.IsNullOrWhiteSpace(port)) CloudPreviewPortText = port;
+    }
+
+    [RelayCommand]
+    private async Task CreateCloudPreviewAsync()
+    {
+        if (IsCreatingCloudPreview || CloudMachine is not { } m) return;
+        if (!int.TryParse(CloudPreviewPortText?.Trim(), out var port) || port < 1 || port > 65535)
+        {
+            CloudPreviewError = MobileLangResources.Get(MobileLangResourceKind.CloudPortPreviewInvalid);
+            return;
+        }
+        IsCreatingCloudPreview = true;
+        CloudPreviewError = null;
+        try
+        {
+            var result = await _workspace.CreateCloudPreviewAsync(m.Id, port);
+            if (result is null)
+            {
+                CloudPreviewError = MobileLangResources.Format(MobileLangResourceKind.CloudActionFailed, "empty response");
+                return;
+            }
+            CloudPreviewResult = result;
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException)
+        {
+            CloudPreviewError = MobileLangResources.Format(MobileLangResourceKind.CloudActionFailed, e.Message);
+        }
+        finally
+        {
+            IsCreatingCloudPreview = false;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenCloudPreviewUrl()
+    {
+        if (CloudPreviewResult is { } r && Uri.TryCreate(r.Url, UriKind.Absolute, out var uri))
+        {
+            _openBrowser(uri);
+        }
+    }
+
     public void SelectActiveWorkspaceHost(RemoteHost host)
     {
-        _activeWorkspaceHostId = host.Id;
         IsDeviceSwitcherOpen = false;
+        if (!host.IsOnline && host.IsCloudHibernated)
+        {
+            WakeAndOpenCloudHost(host);
+            return;
+        }
+        if (host.IsOnline && !host.IsPaired && host.IsCloud)
+        {
+            ConnectAndOpenCloudHost(host);
+            return;
+        }
+        _activeWorkspaceHostId = host.Id;
         RebuildActiveWorkspace();
     }
 
@@ -1130,17 +1220,22 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     private void RebuildActiveWorkspace()
     {
         var onlineHosts = _workspace.Hosts.Where(h => h.IsOnline && h.IsPaired).ToList();
+        var switcherHosts = _workspace.Hosts
+            .Where(h => (h.IsOnline && h.IsPaired) || (h.IsCloud && (h.IsOnline || h.IsCloudHibernated || h.IsCloudTransitioning)))
+            .ToList();
         var chosen = !string.IsNullOrWhiteSpace(_activeWorkspaceHostId)
             ? onlineHosts.FirstOrDefault(h => string.Equals(h.Id, _activeWorkspaceHostId, StringComparison.Ordinal))
             : null;
         chosen ??= onlineHosts.FirstOrDefault();
         _activeWorkspaceHostId = chosen?.Id;
         ActiveWorkspaceHost = chosen;
+        OnPropertyChanged(nameof(ActiveWorkspaceHostIsCloud));
+        OnPropertyChanged(nameof(ActiveWorkspaceHostIcon));
         OnPropertyChanged(nameof(ActiveWorkspaceHostSubtitle));
 
-        var nextSwitchers = new List<DeviceSwitcherRowViewModel>(onlineHosts.Count);
+        var nextSwitchers = new List<DeviceSwitcherRowViewModel>(switcherHosts.Count);
         var seenSwitchers = new HashSet<RemoteHost>();
-        foreach (var h in onlineHosts)
+        foreach (var h in switcherHosts)
         {
             seenSwitchers.Add(h);
             var isSelected = ReferenceEquals(h, chosen);
@@ -1156,6 +1251,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
             nextSwitchers.Add(row);
         }
         MobileCollectionSync.SyncByReference(DeviceSwitcherRows, nextSwitchers);
+        OnPropertyChanged(nameof(CanSwitchDevices));
         foreach (var host in _deviceSwitcherRows.Keys.Where(h => !seenSwitchers.Contains(h)).ToList())
         {
             _deviceSwitcherRows.Remove(host);
@@ -1329,10 +1425,25 @@ public sealed partial class ActivitySessionRowViewModel : ObservableObject, IDis
     public string Initial { get; }
     public IBrush? Tint { get; }
     public string Title => Session.Title;
+    public string HostName => Session.IsExecutedRemotely ? Session.ExecutionHostName! : Session.Project.Host.Name;
+    public bool HostIsCloud => Session.IsExecutedRemotely ? Session.ExecutionHostIsCloud : Session.Project.Host.IsCloud;
+    public Geometry HostIcon => HostIsCloud ? ArcIcons.Cloud : ArcIcons.Monitor;
+    public string ProjectBranchLabel
+    {
+        get
+        {
+            var shortBranch = ProjectWorkspace.FormatShortBranchName(Session.WorkspaceBranch);
+            return string.IsNullOrEmpty(shortBranch)
+                ? Session.Project.Name
+                : $"{Session.Project.Name} / {shortBranch}";
+        }
+    }
+    public string? OriginText => SessionRowViewModel.OriginOf(Session);
+    public bool HasOrigin => OriginText is not null;
     public string ContextLine => (Session.WorkspaceBranch is { Length: > 0 } branch
-        ? $"{Session.Project.Name} ({branch}) · {Session.Project.Host.Name}"
-        : $"{Session.Project.Name} · {Session.Project.Host.Name}")
-        + (SessionRowViewModel.OriginOf(Session) is { } origin ? $" · {origin}" : "");
+        ? $"{Session.Project.Name} ({branch}) · {HostName}"
+        : $"{Session.Project.Name} · {HostName}")
+        + (OriginText is { } origin ? $" · {origin}" : "");
     public string? Preview => Session.Preview;
     public bool HasPreview => !string.IsNullOrEmpty(Session.Preview);
     public string? WorkspaceTaskKey => Session.WorkspaceTaskKey;
@@ -1362,7 +1473,17 @@ public sealed partial class ActivitySessionRowViewModel : ObservableObject, IDis
             case nameof(RemoteSession.WorkspaceBranch):
             case nameof(RemoteSession.ParentItemId):
             case nameof(RemoteSession.OriginDevice):
+            case nameof(RemoteSession.OriginDeviceId):
             case nameof(RemoteSession.OriginSession):
+            case nameof(RemoteSession.ExecutionHostId):
+            case nameof(RemoteSession.ExecutionHostName):
+            case nameof(RemoteSession.ExecutionHostIsCloud):
+                OnPropertyChanged(nameof(HostName));
+                OnPropertyChanged(nameof(HostIsCloud));
+                OnPropertyChanged(nameof(HostIcon));
+                OnPropertyChanged(nameof(ProjectBranchLabel));
+                OnPropertyChanged(nameof(OriginText));
+                OnPropertyChanged(nameof(HasOrigin));
                 OnPropertyChanged(nameof(ContextLine));
                 break;
             case nameof(RemoteSession.WorkspaceTaskKey):

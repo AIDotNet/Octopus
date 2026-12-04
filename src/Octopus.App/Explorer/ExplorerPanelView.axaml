@@ -48,6 +48,27 @@
             <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeXS}" />
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
         </Style>
+        <Style Selector="Border.ws-banner.local">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="Border.ws-banner.peer">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="Border.ws-banner.cloud">
+            <Setter Property="Background" Value="{DynamicResource OctopusCloudSubtle}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OctopusCloudBorder}" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="TextBlock.ws-banner-host.peer">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        </Style>
+        <Style Selector="TextBlock.ws-banner-host.cloud">
+            <Setter Property="Foreground" Value="{DynamicResource OctopusCloudForeground}" />
+        </Style>
     </UserControl.Styles>
 
     <Grid Background="{DynamicResource OctopusThemePanelBackground}" RowDefinitions="Auto,Auto,Auto,*">
@@ -65,19 +86,54 @@
                              SelectedValue="{Binding TabKey, Mode=TwoWay}"
                              Label="{l:AppLangResource ExplorerTabs}" />
 
-        <!-- Shown above Files / Git when following a branch worktree tab so the user never confuses worktree vs main. -->
+        <!-- Shown above Files / Git when following a branch worktree or remote/Cloud device so the user never confuses remote vs local (design/29 §5.4). -->
         <Border Grid.Row="2" IsVisible="{Binding HasWorkspaceBanner}"
-                Margin="8,2,8,4" Padding="8,4"
+                Classes="ws-banner"
+                Classes.local="{Binding !IsRemoteWorkspaceBanner}"
+                Classes.cloud="{Binding IsRemoteHostCloud}"
+                Classes.peer="{Binding IsRemoteWorkspaceBanner}"
+                Margin="8,2,8,4" Padding="8,5"
                 CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
-                Background="{arc:ArcDesignTokenResource AccentSubtle}"
                 arc:Tooltip.Tip="{Binding ProjectPath}">
-            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
-                <lucide:LucideIcon Grid.Column="0" Kind="GitBranch" Size="12" VerticalAlignment="Center"
-                                   Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
-                <TextBlock Grid.Column="1" FontSize="{arc:ArcDesignTokenResource TypeXS}" FontWeight="SemiBold"
-                           Foreground="{arc:ArcDesignTokenResource AccentStrong}"
-                           Text="{Binding WorkspaceBannerText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-            </Grid>
+            <StackPanel Spacing="3">
+                <!-- Remote/Cloud device identification header + quick Fetch Back action -->
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" IsVisible="{Binding IsRemoteWorkspaceBanner}">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <lucide:LucideIcon Kind="{Binding RemoteDeviceIconKind}" Size="12" VerticalAlignment="Center"
+                                           IsVisible="{Binding IsRemoteHostCloud}" Foreground="{DynamicResource OctopusCloudForeground}" />
+                        <lucide:LucideIcon Kind="{Binding RemoteDeviceIconKind}" Size="12" VerticalAlignment="Center"
+                                           IsVisible="{Binding !IsRemoteHostCloud}" Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                        <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}" FontWeight="Bold"
+                                   Classes.ws-banner-host="True"
+                                   Classes.cloud="{Binding IsRemoteHostCloud}"
+                                   Classes.peer="{Binding !IsRemoteHostCloud}"
+                                   Text="{Binding RemoteBannerHeaderText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <arc:Button Grid.Column="1" Size="Small" Variant="Secondary" Padding="6,1" MinHeight="20"
+                                IsVisible="{Binding CanFetchBackWorkspace}"
+                                Command="{Binding FetchBackWorkspaceCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                            <lucide:LucideIcon Kind="Download" Size="10.5" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding FetchBackBannerLabel}" FontSize="10.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </arc:Button>
+                </Grid>
+
+                <!-- Branch line -->
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" IsVisible="{Binding HasWorkspaceBranchText}">
+                    <lucide:LucideIcon Grid.Column="0" Kind="GitBranch" Size="12" VerticalAlignment="Center"
+                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                    <TextBlock Grid.Column="1" FontSize="{arc:ArcDesignTokenResource TypeXS}" FontWeight="SemiBold"
+                               Foreground="{arc:ArcDesignTokenResource Foreground}"
+                               Text="{Binding WorkspaceBannerText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                </Grid>
+
+                <!-- Remote path reminder -->
+                <TextBlock IsVisible="{Binding IsRemoteWorkspaceBanner}"
+                           FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                           FontSize="10" Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                           Text="{Binding ProjectPath}" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
         </Border>
 
         <!-- No project -->

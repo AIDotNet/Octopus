@@ -2,9 +2,12 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Localization;
+using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.App.Services.Workspaces;
+using Octopus.Core.Projects;
 using Octopus.Platform;
+using TKCode.Arc.Icons.Lucide;
 
 namespace Octopus.App.Dialogs;
 
@@ -19,18 +22,29 @@ public sealed partial class InspectWorkspaceRowViewModel : ObservableObject
         WorkspaceCleanupCandidate candidate,
         Action<InspectWorkspaceRowViewModel> onSelectionChanged,
         Func<InspectWorkspaceRowViewModel, Task> togglePin,
-        Action<InspectWorkspaceRowViewModel> reveal)
+        Action<InspectWorkspaceRowViewModel> reveal,
+        RemoteClientRuntime? remoteRuntime = null)
     {
         Candidate = candidate;
         _onSelectionChanged = onSelectionChanged;
         _togglePin = togglePin;
         _reveal = reveal;
 
+        var ws = candidate.Workspace;
         ProjectName = candidate.Project.Name;
-        BranchName = candidate.Workspace.DisplayName;
+        BranchName = ws.DisplayName;
         ShortPath = candidate.ShortPath;
-        TaskKey = candidate.Workspace.Task?.Key;
-        IsPinned = candidate.Workspace.IsPinned;
+        TaskKey = ws.Task?.Key;
+        IsPinned = ws.IsPinned;
+        IsOnOtherDevice = ws.IsOnOtherDevice();
+        DeviceName = ws.Device?.HostName ?? "";
+        IsDeviceCloud = IsOnOtherDevice
+            && (ws.Device?.IsCloud == true || remoteRuntime?.IsCloudHost(ws.Device?.HostId) == true);
+        IsRemoteMissing = IsOnOtherDevice && ws.Device?.Missing == true;
+        IsRemoteFetched = IsOnOtherDevice && !IsRemoteMissing && ws.SyncState == WorkspaceSyncState.Fetched;
+        IsRemotePendingFetch = IsOnOtherDevice && !IsRemoteMissing
+            && ws.SyncState != WorkspaceSyncState.Fetched
+            && ws.SyncState != WorkspaceSyncState.Merged;
         HasUnsavedEdits = candidate.Protections.HasFlag(WorkspaceProtectionReason.UnsavedEditorChanges);
         HasRunning = candidate.Protections.HasFlag(WorkspaceProtectionReason.RunningSession);
         HasUncommitted = candidate.Protections.HasFlag(WorkspaceProtectionReason.UncommittedChanges);
@@ -40,7 +54,9 @@ public sealed partial class InspectWorkspaceRowViewModel : ObservableObject
         IsMerged = candidate.IsMerged;
         IsUnchanged = candidate.IsUnchanged;
         IsInactive = candidate.IsInactive;
-        IsRecommended = candidate.IsRecommendedForManualCleanup;
+        IsRecommended = IsOnOtherDevice
+            ? !IsPinned && (IsRemoteMissing || IsMerged || IsRemoteFetched)
+            : candidate.IsRecommendedForManualCleanup;
         IsProtected = candidate.IsProtected;
 
         MergedBadgeText = candidate.MergedPullRequest is { } pr
@@ -56,7 +72,7 @@ public sealed partial class InspectWorkspaceRowViewModel : ObservableObject
 
         // Pinned workspaces and editors with unsaved in-memory edits cannot be bulk-deleted.
         CanSelect = !IsPinned && !HasUnsavedEdits;
-        RequiresForceWarning = HasUncommitted || HasUnpushed || HasRunning || HasStatusUnavailable;
+        RequiresForceWarning = HasUncommitted || HasUnpushed || HasRunning || HasStatusUnavailable || IsRemotePendingFetch;
     }
 
     public WorkspaceCleanupCandidate Candidate { get; }
@@ -65,6 +81,14 @@ public sealed partial class InspectWorkspaceRowViewModel : ObservableObject
     public string ShortPath { get; }
     public string? TaskKey { get; }
     public bool HasTask => !string.IsNullOrWhiteSpace(TaskKey);
+    public bool IsOnOtherDevice { get; }
+    public string DeviceName { get; }
+    public bool IsDeviceCloud { get; }
+    public LucideIconKind DeviceIconKind => IsDeviceCloud ? LucideIconKind.Cloud : LucideIconKind.Monitor;
+    public bool IsRemoteMissing { get; }
+    public bool IsRemoteFetched { get; }
+    public bool IsRemotePendingFetch { get; }
+    public bool CanReveal => !IsOnOtherDevice;
 
     public bool IsPinned { get; }
     public bool HasUnsavedEdits { get; }
@@ -115,18 +139,21 @@ public sealed partial class InspectWorkspacesViewModel : ObservableObject
     private readonly IProjectService _projects;
     private readonly IFileOpener? _fileOpener;
     private readonly bool _deleteMergedBranch;
+    private readonly RemoteClientRuntime? _remoteRuntime;
     private readonly List<InspectWorkspaceRowViewModel> _all = [];
 
     public InspectWorkspacesViewModel(
         IWorkspaceCleanupService cleanup,
         IProjectService projects,
         IFileOpener? fileOpener,
-        bool deleteMergedBranch)
+        bool deleteMergedBranch,
+        RemoteClientRuntime? remoteRuntime = null)
     {
         _cleanup = cleanup;
         _projects = projects;
         _fileOpener = fileOpener;
         _deleteMergedBranch = deleteMergedBranch;
+        _remoteRuntime = remoteRuntime;
     }
 
     public ObservableCollection<InspectWorkspaceRowViewModel> Filtered { get; } = [];
@@ -184,14 +211,58 @@ public sealed partial class InspectWorkspacesViewModel : ObservableObject
         try
         {
             var candidates = await _cleanup.InspectAllAsync(fetchRemotes: false, cancellationToken);
+            var combined = new List<WorkspaceCleanupCandidate>(candidates);
+            var now = DateTimeOffset.UtcNow;
+            foreach (var project in _projects.Projects.Where(ProjectLocation.IsOnThisComputer))
+            {
+                foreach (var ws in project.Workspaces.Where(w => w.IsOnOtherDevice()))
+                {
+                    if (combined.Any(c => c.Workspace.Id == ws.Id)) continue;
+                    var lastActivity = ws.LastActivityAt ?? ws.CreatedAt;
+                    var inactiveDays = Math.Max(0, (int)(now - lastActivity).TotalDays);
+                    var isMissing = ws.Device?.Missing == true;
+                    var isMerged = ws.SyncState == WorkspaceSyncState.Merged;
+                    var isFetched = ws.SyncState == WorkspaceSyncState.Fetched;
+                    var openItems = project.Items.Count(i => i.WorkspaceId == ws.Id);
+                    var protections = WorkspaceProtectionReason.None;
+                    if (ws.IsPinned) protections |= WorkspaceProtectionReason.Pinned;
+                    if (!isMissing && !isMerged && !isFetched && ws.IsDelegated) protections |= WorkspaceProtectionReason.DelegatedWorkUnmerged;
+                    var matched = WorkspaceCleanupReason.None;
+                    if (isMerged || isMissing) matched |= WorkspaceCleanupReason.Merged;
+                    else if (isFetched) matched |= WorkspaceCleanupReason.Unchanged;
+                    else if (inactiveDays >= 7) matched |= WorkspaceCleanupReason.Inactive;
+
+                    combined.Add(new WorkspaceCleanupCandidate(
+                        Project: project,
+                        Workspace: ws,
+                        ShortPath: ws.Path,
+                        MatchedReasons: matched,
+                        ActiveRuleMatches: WorkspaceCleanupReason.None,
+                        Protections: protections,
+                        IsMerged: isMerged,
+                        IsUnchanged: false,
+                        IsInactive: !isMissing && !isMerged && !isFetched && inactiveDays >= 7,
+                        InactiveDays: inactiveDays,
+                        LastActivityAt: lastActivity,
+                        UncommittedChangeCount: 0,
+                        UnpushedCommitCount: 0,
+                        OpenItemCount: openItems,
+                        RunningItemCount: 0,
+                        MergedPullRequest: null,
+                        DefaultBranch: ws.BaseRef));
+                }
+            }
+
             _all.Clear();
-            foreach (var candidate in candidates
-                .OrderByDescending(c => c.IsRecommendedForManualCleanup)
+            foreach (var candidate in combined
+                .OrderByDescending(c => c.Workspace.IsOnOtherDevice()
+                    ? !c.Workspace.IsPinned && (c.Workspace.Device?.Missing == true || c.Workspace.SyncState is WorkspaceSyncState.Merged or WorkspaceSyncState.Fetched)
+                    : c.IsRecommendedForManualCleanup)
                 .ThenBy(c => c.IsProtected)
                 .ThenBy(c => c.Project.Name, StringComparer.CurrentCultureIgnoreCase)
                 .ThenBy(c => c.Workspace.DisplayName, StringComparer.CurrentCultureIgnoreCase))
             {
-                var row = new InspectWorkspaceRowViewModel(candidate, OnRowSelectionChanged, TogglePinAsync, RevealRow);
+                var row = new InspectWorkspaceRowViewModel(candidate, OnRowSelectionChanged, TogglePinAsync, RevealRow, _remoteRuntime);
                 if (selectRecommended)
                 {
                     if (row.IsRecommended && row.CanSelect) row.IsSelected = true;
@@ -294,6 +365,7 @@ public sealed partial class InspectWorkspacesViewModel : ObservableObject
             {
                 "eligible" => row.IsRecommended,
                 "protected" => row.IsProtected,
+                "remote" => row.IsOnOtherDevice,
                 _ => true,
             };
             if (match) Filtered.Add(row);

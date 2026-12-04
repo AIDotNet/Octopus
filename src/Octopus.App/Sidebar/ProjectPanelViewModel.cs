@@ -48,10 +48,13 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     private readonly ISandboxManager? _sandboxes;
     private readonly IWorkspaceConvergenceService? _convergence;
     private readonly IDialogService? _dialogs;
+    private readonly Remote.RemoteClientRuntime? _remoteRuntime;
+    private readonly Remote.RemoteProjects? _remoteProjects;
     /// <summary>Per item, outliving the rows: a rebuild (a filter, a new tab) keeps what the user opened.</summary>
     private readonly Dictionary<string, SubagentListViewModel> _subagentLists = [];
     private readonly Dictionary<string, bool> _childrenCollapsed = [];
     private readonly Dictionary<string, bool> _defaultCollapsed = [];
+    private readonly Dictionary<string, bool> _archiveCollapsed = [];
     private readonly ConcurrentDictionary<string, (bool PathExists, bool IsGit, string? Branch)> _gitProbeCache =
         new(OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _pendingRelocatePreviousPaths = new(StringComparer.Ordinal);
@@ -104,7 +107,9 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         IAgentBackendResolver? backends = null,
         ISandboxManager? sandboxes = null,
         IWorkspaceConvergenceService? convergence = null,
-        IDialogService? dialogs = null)
+        IDialogService? dialogs = null,
+        Remote.RemoteClientRuntime? remoteRuntime = null,
+        Remote.RemoteProjects? remoteProjects = null)
     {
         _subagents = subagents;
         _accounts = accounts;
@@ -120,6 +125,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         _sandboxes = sandboxes;
         _convergence = convergence;
         _dialogs = dialogs;
+        _remoteRuntime = remoteRuntime;
+        _remoteProjects = remoteProjects;
         _sandboxes?.BindingChanged += OnSandboxBindingChanged;
         _collab?.Changed += OnCollabChanged;
         _devices?.Changed += OnDevicesChanged;
@@ -252,7 +259,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     public partial bool CanRenameProject { get; private set; }
     public string ProjectNameTooltip => CanRenameProject
         ? AppLangResources.Get(AppLangResourceKind.RenameProject)
-        : Plugins.PluginText.Get("由远程主机管理（请在主机端重命名）", "Managed on the remote host (rename on the host computer)");
+        : AppLangResources.Get(AppLangResourceKind.ProjectManagedOnRemoteHostTip);
     [ObservableProperty] public partial string ProjectPath { get; private set; } = "";
     /// <summary>True when the current local project's root folder no longer exists on disk.</summary>
     [ObservableProperty] public partial bool IsProjectPathMissing { get; private set; }
@@ -472,9 +479,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     [RelayCommand]
     private void OpenWorkspaceCleanup() => _settingsNavigator?.OpenSettings("workspace-cleanup");
 
-    public string ConvergenceTooltip => Octopus.App.Plugins.PluginText.Get(
-        "并行工作区聚合评审与收敛合并",
-        "Review & Converge Parallel Worktrees");
+    public string ConvergenceTooltip => AppLangResources.Get(AppLangResourceKind.WorktreeConvergenceTip);
 
     [RelayCommand]
     private async Task OpenWorktreeConvergenceAsync()
@@ -691,7 +696,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             && _projects.Projects.Any(p => p.Id != project.Id && p.GroupId == group.Id && ProjectLocation.IsOnThisComputer(p));
         var nextItems = new List<ItemRowViewModel>();
         var nextWorkspaceGroups = new List<WorkspaceGroupViewModel>();
-        HasWorkspaces = project is not null && ProjectLocation.IsOnThisComputer(project) && project.Workspaces.Count > 0;
+        // Restore worktree grouping on remote hosts too (design/29 D6) while keeping local behavior intact.
+        HasWorkspaces = project is not null && project.Workspaces.Count > 0;
         if (project is not null)
         {
             var filter = Filter.Trim();
@@ -703,13 +709,15 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 : ProjectItemOrder.OrderSessionItems(project);
             foreach (var item in sessionItems)
             {
-                var wsBranch = item.WorkspaceId is { } wid ? _projects.FindWorkspace(project, wid)?.Branch : null;
+                var itemWs = item.WorkspaceId is { } wid ? _projects.FindWorkspace(project, wid) : null;
+                var wsBranch = itemWs?.Branch;
                 if (filter.Length > 0
                     && !item.DisplayTitle.Contains(filter, StringComparison.OrdinalIgnoreCase)
                     && (wsBranch is null || !wsBranch.Contains(filter, StringComparison.OrdinalIgnoreCase)))
                 {
                     continue;
                 }
+                var isDelegatedDeviceWs = itemWs is not null && itemWs.IsOnOtherDevice();
                 var row = new ItemRowViewModel(
                     item,
                     SubtitleOf(project, item),
@@ -723,11 +731,16 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                     setPinned: (r, pinned) => _projects.SetItemPinned(r.Id, pinned),
                     moveToTop: r => _projects.MoveItemToEdge(r.Id, toTop: true),
                     moveToBottom: r => _projects.MoveItemToEdge(r.Id, toTop: false),
-                    resetAutoOrder: () => _projects.ResetItemOrder(project.Id));
+                    resetAutoOrder: () => _projects.ResetItemOrder(project.Id),
+                    fetchBackWorkspace: isDelegatedDeviceWs && _workspaces is not null && itemWs!.Device?.Missing != true
+                        ? () => _workspaces.FetchBackFromDeviceAsync(project, itemWs)
+                        : null,
+                    removeWorkspace: itemWs is not null && IsDelegatedWorkspace(itemWs) && _workspaces is not null
+                        ? () => _workspaces.RemoveWithConfirmAsync(project, itemWs)
+                        : null);
                 row.IsChildrenExpanded = !_childrenCollapsed.GetValueOrDefault(item.Id, false);
                 row.Show(_activity.Of(item.Id));
                 row.Subagents = _subagentLists.GetValueOrDefault(item.Id);
-                DescribeOrigin(project, item, row);
                 rowsById[item.Id] = row;
                 orderedRows.Add(row);
             }
@@ -750,21 +763,37 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                         r => _workspace.MoveToNewGroup(r.Id),
                         r => _workspace.CloseItemAsync(r.Id));
                     var host = _collab?.HostNameOf(child.Id) ?? other.Name;
+                    var isCloud = other.RemoteHost is { Length: > 0 } rh && IsCloudHost(rh);
                     ghost.HostBadge = host;
+                    ghost.IsCloudHost = isCloud;
                     ghost.HostBadgeTip = AppLangResources.Format(AppLangResourceKind.SidebarCollabRunsOnHostTip, host);
+                    if (child.WorkspaceId is { } cwid && _projects.FindWorkspace(other, cwid) is { } cws)
+                    {
+                        ghost.ShortBranchLabel = cws.ShortBranchName;
+                        ghost.FullBranchTip = cws.DisplayName;
+                    }
                     ghost.Show(_activity.Of(child.Id));
                     rowsById[parentId].AddSpawnedChild(ghost);
                 }
             }
 
             // Nest spawned child agents directly underneath the parent agent that created them (Scheme C).
+            var nestedWorkspaceIds = new HashSet<string>(StringComparer.Ordinal);
             foreach (var row in orderedRows)
             {
-                if (!string.IsNullOrEmpty(row.Item.ParentItemId)
+                var nested = !string.IsNullOrEmpty(row.Item.ParentItemId)
                     && rowsById.TryGetValue(row.Item.ParentItemId, out var parentRow)
-                    && !ReferenceEquals(parentRow, row))
+                    && !ReferenceEquals(parentRow, row);
+                var itemWs = row.Item.WorkspaceId is { } wid ? _projects.FindWorkspace(project, wid) : null;
+                var insideDedicatedWorktreeGroup = HasWorkspaces
+                    && !nested
+                    && itemWs is not null
+                    && !IsArchivedDelegatedWorkspace(project, itemWs);
+                ApplyPerspectiveToRow(project, row.Item, itemWs, row, insideWorktreeGroup: insideDedicatedWorktreeGroup, isNestedUnderParent: nested);
+                if (nested)
                 {
-                    parentRow.AddSpawnedChild(row);
+                    if (row.Item.WorkspaceId is { Length: > 0 } nwid) nestedWorkspaceIds.Add(nwid);
+                    rowsById[row.Item.ParentItemId!].AddSpawnedChild(row);
                 }
                 else
                 {
@@ -790,7 +819,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
 
             if (HasWorkspaces)
             {
-                BuildWorkspaceGroups(project, filter, nextItems, nextWorkspaceGroups);
+                BuildWorkspaceGroups(project, filter, nextItems, nestedWorkspaceIds, nextWorkspaceGroups);
             }
         }
         if (_items.Count > 0 || nextItems.Count > 0)
@@ -826,8 +855,14 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         }
     }
 
-    private void BuildWorkspaceGroups(Project project, string filter, List<ItemRowViewModel> items, List<WorkspaceGroupViewModel> target)
+    private void BuildWorkspaceGroups(
+        Project project,
+        string filter,
+        List<ItemRowViewModel> items,
+        HashSet<string> nestedWorkspaceIds,
+        List<WorkspaceGroupViewModel> target)
     {
+        var isLocalProject = ProjectLocation.IsOnThisComputer(project);
         var home = _workspaces?.HomeDirectory;
         var defaultTitle = string.IsNullOrWhiteSpace(DefaultBranchName)
             ? AppLangResources.Get(AppLangResourceKind.WorkspaceDefaultName)
@@ -838,25 +873,45 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             workspace: null,
             displayName: defaultTitle,
             fullPath: project.Path,
-            shortPath: WorkspacePaths.FormatHomePath(project.Path, home),
+            shortPath: isLocalProject ? WorkspacePaths.FormatHomePath(project.Path, home) : project.Path,
             isExpanded: defaultExpanded,
             items: defaultItems,
             onCollapsedChanged: (_, collapsed) => _defaultCollapsed[project.Id] = collapsed,
             reveal: g => _fileOpener?.Reveal(g.FullPath),
-            hasSandbox: _sandboxes?.IsSandboxed(project, null) == true,
-            startSandbox: _sandboxes is not null ? _ => _sandboxes.EnsureRunningAsync(project, null) : null,
-            stopSandbox: _sandboxes is not null ? _ => _sandboxes.StopAsync(project, null) : null,
-            resetSandbox: _sandboxes is not null ? _ => _sandboxes.ResetAsync(project, null) : null,
+            hasSandbox: isLocalProject && _sandboxes?.IsSandboxed(project, null) == true,
+            startSandbox: isLocalProject && _sandboxes is not null ? _ => _sandboxes.EnsureRunningAsync(project, null) : null,
+            stopSandbox: isLocalProject && _sandboxes is not null ? _ => _sandboxes.StopAsync(project, null) : null,
+            resetSandbox: isLocalProject && _sandboxes is not null ? _ => _sandboxes.ResetAsync(project, null) : null,
             openUrl: url => _fileOpener?.OpenUrl(url),
-            viewSandboxLogs: _sandboxes is not null ? _ => ShowSandboxLogsAsync(project, null) : null,
-            sandboxStateOverride: project.Sandbox?.SharedState,
-            sandboxPortsOverride: project.Sandbox?.SharedPortMappings,
-            pushBranch: _git is not null ? _ => PushSandboxBranchAsync(project, null) : null,
-            isPathMissing: IsProjectPathMissing));
+            viewSandboxLogs: isLocalProject && _sandboxes is not null ? _ => ShowSandboxLogsAsync(project, null) : null,
+            sandboxStateOverride: isLocalProject ? project.Sandbox?.SharedState : null,
+            sandboxPortsOverride: isLocalProject ? project.Sandbox?.SharedPortMappings : null,
+            pushBranch: isLocalProject && _git is not null ? _ => PushSandboxBranchAsync(project, null) : null,
+            isPathMissing: isLocalProject && IsProjectPathMissing));
+
+        var archivedDelegatedItems = new List<ItemRowViewModel>();
+        var archivedDelegatedCount = 0;
 
         foreach (var ws in project.Workspaces)
         {
             var groupItems = items.Where(r => r.Item.WorkspaceId == ws.Id).ToList();
+
+            // Track 2 (design/29 §4.1): on the initiator, delegated worktrees stay with their parent session
+            // instead of spawning empty or duplicate "collab/agy..." groups at the bottom.
+            if (isLocalProject && IsArchivedDelegatedWorkspace(project, ws))
+            {
+                if (groupItems.Count == 0 && nestedWorkspaceIds.Contains(ws.Id))
+                {
+                    continue;
+                }
+                if (groupItems.Count > 0)
+                {
+                    archivedDelegatedItems.AddRange(groupItems);
+                    archivedDelegatedCount++;
+                    continue;
+                }
+            }
+
             if (filter.Length > 0
                 && groupItems.Count == 0
                 && !ws.DisplayName.Contains(filter, StringComparison.OrdinalIgnoreCase)
@@ -864,13 +919,54 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             {
                 continue;
             }
+
+            // Executor / Remote-host view (design/29 §6.1): show a clickable handoff row for workspaces already claimed by a local project.
+            var claimed = !isLocalProject && project.RemoteHost is { Length: > 0 } remoteHostId
+                ? _remoteProjects?.FindClaimedLocalWorkspace(remoteHostId, ws.Id)
+                : null;
+            if (claimed is { } claimedTarget)
+            {
+                target.Add(new WorkspaceGroupViewModel(
+                    workspace: ws,
+                    displayName: ws.ShortBranchName,
+                    fullPath: ws.Path,
+                    shortPath: ws.Path,
+                    isExpanded: false,
+                    items: [],
+                    onCollapsedChanged: (_, _) => { },
+                    reveal: _ => { },
+                    claimedByProjectName: claimedTarget.Project.Name,
+                    jumpToClaimed: () => JumpToClaimedWorkspace(claimedTarget.Project, claimedTarget.Workspace)));
+                continue;
+            }
+
             var onDevice = ws.IsOnOtherDevice();
-            var sandboxes = onDevice ? null : _sandboxes;
+            var isDeviceCloud = onDevice && (ws.Device!.IsCloud || IsCloudHost(ws.Device.HostId));
+            var sandboxes = onDevice || !isLocalProject ? null : _sandboxes;
+
+            // Executor provenance on group header (only when origin != currently viewed device).
+            var (viewDevId, viewDevName) = ResolveViewingDevice(project);
+            var groupOrigin = !onDevice
+                && !string.IsNullOrWhiteSpace(ws.OriginDeviceName)
+                && !CollabOrigin.IsSameDevice(ws.OriginDeviceId, ws.OriginDeviceName, viewDevId, viewDevName)
+                ? ws.OriginDeviceName
+                : null;
+            if (groupOrigin is not null)
+            {
+                // Avoid repeating "来自 <device>" on every session inside an external delegated group.
+                foreach (var row in groupItems)
+                {
+                    row.OriginText = null;
+                    row.OriginTip = null;
+                }
+            }
+
+            var syncBadge = FormatWorkspaceSyncBadge(ws);
             target.Add(new WorkspaceGroupViewModel(
                 workspace: ws,
                 displayName: ws.DisplayName,
                 fullPath: ws.Path,
-                shortPath: onDevice ? $"{ws.Device!.HostName}: {ws.Path}" : WorkspacePaths.FormatHomePath(ws.Path, home),
+                shortPath: onDevice ? $"{ws.Device!.HostName}: {ws.Path}" : isLocalProject ? WorkspacePaths.FormatHomePath(ws.Path, home) : ws.Path,
                 isExpanded: !ws.IsCollapsed,
                 items: groupItems,
                 onCollapsedChanged: (g, collapsed) =>
@@ -882,14 +978,11 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 {
                     if (!string.IsNullOrWhiteSpace(g.TaskUrl)) _fileOpener?.OpenUrl(g.TaskUrl);
                 },
-                remove: g => _workspaces is not null && g.Workspace is not null
-                    ? _workspaces.RemoveWithConfirmAsync(project, g.Workspace)
-                    : Task.CompletedTask,
-                togglePin: (g, pinned) =>
-                {
-                    if (g.Workspace is not null) _projects.SetWorkspacePinned(project, g.Workspace.Id, pinned);
-                },
-                hasSandbox: sandboxes?.IsSandboxed(project, ws) == true || ws.Sandbox is not null,
+                remove: isLocalProject && _workspaces is not null
+                    ? g => g.Workspace is not null ? _workspaces.RemoveWithConfirmAsync(project, g.Workspace) : Task.CompletedTask
+                    : null,
+                togglePin: isLocalProject ? (g, pinned) => ToggleWorkspacePin(project, g, pinned) : null,
+                hasSandbox: sandboxes?.IsSandboxed(project, ws) == true || (isLocalProject && ws.Sandbox is not null),
                 startSandbox: sandboxes is not null
                     ? g => g.Workspace is not null ? sandboxes.EnsureRunningAsync(project, g.Workspace) : Task.CompletedTask
                     : null,
@@ -903,14 +996,88 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 viewSandboxLogs: sandboxes is not null
                     ? g => ShowSandboxLogsAsync(project, g.Workspace)
                     : null,
-                pushBranch: _git is not null && !onDevice
+                pushBranch: isLocalProject && _git is not null && !onDevice
                     ? g => PushSandboxBranchAsync(project, g.Workspace)
                     : null,
-                fetchBack: onDevice && _workspaces is not null
+                fetchBack: isLocalProject && onDevice && _workspaces is not null
                     ? g => g.Workspace is not null ? _workspaces.FetchBackFromDeviceAsync(project, g.Workspace) : Task.CompletedTask
                     : null,
-                pathIssue: onDevice ? WorkspacePathIssue.None : _workspacePathIssues.GetValueOrDefault(ws.Id, WorkspacePathIssue.None)));
+                pathIssue: onDevice || !isLocalProject ? WorkspacePathIssue.None : _workspacePathIssues.GetValueOrDefault(ws.Id, WorkspacePathIssue.None),
+                isDeviceCloud: isDeviceCloud,
+                originDeviceName: groupOrigin,
+                syncBadgeText: syncBadge));
         }
+
+        if (archivedDelegatedItems.Count > 0)
+        {
+            var archiveTitle = AppLangResources.Format(AppLangResourceKind.WorkspaceDelegatedArchiveTitle, archivedDelegatedCount);
+            var archiveExpanded = !_archiveCollapsed.GetValueOrDefault(project.Id, false);
+            target.Add(new WorkspaceGroupViewModel(
+                workspace: null,
+                displayName: archiveTitle,
+                fullPath: project.Path,
+                shortPath: AppLangResources.Get(AppLangResourceKind.WorkspaceDelegatedArchiveHint),
+                isExpanded: archiveExpanded,
+                items: archivedDelegatedItems,
+                onCollapsedChanged: (_, collapsed) => _archiveCollapsed[project.Id] = collapsed,
+                reveal: _ => { },
+                isDelegatedArchive: true));
+        }
+    }
+
+    private void JumpToClaimedWorkspace(Project localProject, ProjectWorkspace localWorkspace)
+    {
+        _projects.SetActiveDevice(DeviceKeys.Local);
+        _projects.SetCurrent(localProject.Id);
+        var targetItem = localProject.Items.FirstOrDefault(i => i.WorkspaceId == localWorkspace.Id && ProjectItemOrder.IsSession(i));
+        if (targetItem is not null)
+        {
+            _projects.ActivateItem(targetItem.Id);
+        }
+    }
+
+    private void ToggleWorkspacePin(Project project, WorkspaceGroupViewModel group, bool pinned)
+    {
+        if (group.Workspace is not null) _projects.SetWorkspacePinned(project, group.Workspace.Id, pinned);
+    }
+
+    private static bool IsDelegatedWorkspace(ProjectWorkspace ws) =>
+        ws.IsDelegated || ws.Branch.StartsWith("collab/", StringComparison.OrdinalIgnoreCase);
+
+    private bool IsArchivedDelegatedWorkspace(Project project, ProjectWorkspace ws) =>
+        ProjectLocation.IsOnThisComputer(project) && IsDelegatedWorkspace(ws);
+
+    private bool IsCloudHost(string? hostId) =>
+        !string.IsNullOrWhiteSpace(hostId)
+        && (_remoteRuntime?.IsCloudHost(hostId) == true || _remoteProjects?.IsCloudHost(hostId) == true);
+
+    private (string? DeviceId, string? DeviceName) ResolveViewingDevice(Project project)
+    {
+        if (ProjectLocation.IsOnRemoteHost(project) && project.RemoteHost is { Length: > 0 } hostId)
+        {
+            return (hostId, _remoteRuntime?.HostName(hostId) ?? hostId);
+        }
+        var localName = _settings?.Current.Remote.DeviceName is { Length: > 0 } named && !string.IsNullOrWhiteSpace(named)
+            ? named.Trim()
+            : Environment.MachineName;
+        return (_remoteRuntime?.LocalDeviceId, localName);
+    }
+
+    private static string? FormatWorkspaceSyncBadge(ProjectWorkspace ws)
+    {
+        if (ws.Device?.Missing == true || ws.SyncState == WorkspaceSyncState.RemoteMissing)
+        {
+            return AppLangResources.Get(AppLangResourceKind.WorkspaceSyncRemovedRemotely);
+        }
+        return ws.SyncState switch
+        {
+            WorkspaceSyncState.Preparing => AppLangResources.Get(AppLangResourceKind.WorkspaceSyncPreparing),
+            WorkspaceSyncState.Unfetched => AppLangResources.Get(AppLangResourceKind.WorkspaceSyncUnfetched),
+            WorkspaceSyncState.Fetched => AppLangResources.Get(AppLangResourceKind.WorkspaceSyncFetched),
+            WorkspaceSyncState.Conflict => AppLangResources.Get(AppLangResourceKind.WorkspaceSyncConflict),
+            WorkspaceSyncState.Merged => AppLangResources.Get(AppLangResourceKind.WorkspaceSyncMerged),
+            _ => null,
+        };
     }
 
     private Task ShowSandboxLogsAsync(Project project, ProjectWorkspace? workspace)
@@ -1190,11 +1357,25 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     {
         if (_collab is null) return;
         var threads = _collab.GetThreadsForItem(row.Id);
-        // Show peer badge for sibling-to-sibling threads (threads involving an item that isn't a direct parent/child).
+        // Exclude parent-child delegation threads (both local and cross-device) so spawned children never render
+        // a bogus peer-negotiation [⇄] badge, while preserving genuine peer-to-peer threads between independent sessions.
+        var parentChildTaskThreads = _collab.GetTasksForItem(row.Id)
+            .Where(t =>
+                !string.IsNullOrWhiteSpace(t.ThreadId)
+                && (string.Equals(t.CallerItemId, row.Item.ParentItemId, StringComparison.Ordinal)
+                    || string.Equals(t.CallerItemId, row.Item.CollabOriginSessionId, StringComparison.Ordinal)
+                    || row.SpawnedChildren.Any(c => string.Equals(c.Id, t.TargetItemId, StringComparison.Ordinal))
+                    || (_projects.FindItem(t.TargetItemId) is { } targetItem
+                        && (string.Equals(targetItem.ParentItemId, t.CallerItemId, StringComparison.Ordinal)
+                            || string.Equals(targetItem.CollabOriginSessionId, t.CallerItemId, StringComparison.Ordinal)))))
+            .Select(t => t.ThreadId!)
+            .ToHashSet(StringComparer.Ordinal);
         var peerCount = threads.Count(t =>
-            t.ParticipantItemIds.Any(pid =>
+            !parentChildTaskThreads.Contains(t.ThreadId)
+            && t.ParticipantItemIds.Any(pid =>
                 pid != row.Id
                 && pid != row.Item.ParentItemId
+                && pid != row.Item.CollabOriginSessionId
                 && row.SpawnedChildren.All(c => c.Id != pid)));
         row.ActivePeerThreadCount = peerCount;
         row.RefreshWaitingChild();
@@ -1204,31 +1385,92 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         }
     }
 
-    /// <summary>Combines the non-default / multi-account label (if any) with the model's short name.</summary>
     /// <summary>
-    /// Says where a delegated session's work came from: a session of this computer (when the delegate runs in a project of
-    /// another one) or another computer's session (when that computer's agent delegated it here).
+    /// Applies the unified perspective rule (design/29 §3.3) to one sidebar row:
+    /// execution device (only when != viewing device), short branch (only when outside its worktree group),
+    /// external origin (never self-device), and sync status.
     /// </summary>
-    private void DescribeOrigin(Project project, ProjectItem item, ItemRowViewModel row)
+    private void ApplyPerspectiveToRow(
+        Project project,
+        ProjectItem item,
+        ProjectWorkspace? workspace,
+        ItemRowViewModel row,
+        bool insideWorktreeGroup,
+        bool isNestedUnderParent)
     {
+        row.IsInsideWorktreeGroup = insideWorktreeGroup;
+        var (viewingDeviceId, viewingDeviceName) = ResolveViewingDevice(project);
+
+        var target = ExecutionTargets.For(project, workspace);
+        var execHostId = target.IsRemote ? target.HostId : null;
+        string? execHostName = null;
+        var execKind = ExecutionDeviceKind.Local;
+        if (target.IsRemote && execHostId is { Length: > 0 })
+        {
+            execHostName = workspace?.Device?.HostName is { Length: > 0 } named
+                ? named
+                : _remoteRuntime?.HostName(execHostId) ?? _collab?.HostNameOf(item.Id) ?? execHostId;
+            execKind = (workspace?.Device?.IsCloud == true || IsCloudHost(execHostId))
+                ? ExecutionDeviceKind.Cloud
+                : ExecutionDeviceKind.Desktop;
+        }
+
         (string Title, bool SameProject, string? Host)? parent = null;
         if (item.ParentItemId is { } parentId && _projects.FindItem(parentId) is { } parentItem && _projects.FindProjectOf(parentId) is { } parentProject)
         {
             var host = _collab?.HostNameOf(parentId) ?? (ProjectLocation.IsOnThisComputer(parentProject) ? null : parentProject.Name);
             parent = (parentItem.DisplayTitle, ReferenceEquals(parentProject, project), host);
         }
-        var origin = CollabOrigin.Describe(parent, item.CollabOriginDevice, item.CollabOriginSession);
-        // A parent in the same project needs no text: the row is nested under it.
-        switch (origin.Kind)
+
+        var presentation = CollabPerspective.Resolve(new CollabPerspective.Input(
+            ViewingDeviceId: viewingDeviceId,
+            ViewingDeviceName: viewingDeviceName,
+            ExecutionHostId: execHostId,
+            ExecutionHostName: execHostName,
+            ExecutionKind: execKind,
+            Parent: parent,
+            OriginDeviceId: item.CollabOriginDeviceId ?? workspace?.OriginDeviceId,
+            OriginDeviceName: item.CollabOriginDevice ?? workspace?.OriginDeviceName,
+            OriginSession: item.CollabOriginSession ?? workspace?.OriginSessionTitle,
+            Isolation: item.CollabIsolation,
+            WorkspaceBranch: workspace?.DisplayName,
+            InsideWorktreeGroup: insideWorktreeGroup,
+            IsNestedUnderParent: isNestedUnderParent));
+
+        if (presentation.ShowExecutionDevice && !insideWorktreeGroup)
         {
-            case CollabOriginKind.LocalParentElsewhere:
-                row.OriginText = AppLangResources.Format(AppLangResourceKind.SidebarCollabDelegatedByLocal, origin.Session ?? "");
-                row.OriginTip = row.OriginText;
-                break;
-            case CollabOriginKind.OtherDevice:
-                row.OriginText = AppLangResources.Format(AppLangResourceKind.SidebarCollabDelegatedFromDevice, origin.Device ?? "");
-                row.OriginTip = AppLangResources.Format(AppLangResourceKind.SidebarCollabDelegatedFromDeviceTip, origin.Device ?? "", origin.Session ?? "?");
-                break;
+            row.HostBadge = presentation.ExecutionHostName;
+            row.IsCloudHost = presentation.ExecutionKind == ExecutionDeviceKind.Cloud;
+            row.HostBadgeTip = AppLangResources.Format(AppLangResourceKind.SidebarCollabRunsOnHostTip, presentation.ExecutionHostName ?? "");
+        }
+
+        if (presentation.ShortBranchLabel is { Length: > 0 } shortBranch)
+        {
+            row.ShortBranchLabel = shortBranch;
+            row.FullBranchTip = workspace?.DisplayName ?? shortBranch;
+        }
+
+        if (presentation.ShowOrigin)
+        {
+            switch (presentation.Origin.Kind)
+            {
+                case CollabOriginKind.LocalParentElsewhere:
+                    row.OriginText = AppLangResources.Format(AppLangResourceKind.SidebarCollabDelegatedByLocal, presentation.Origin.Session ?? "");
+                    row.OriginTip = row.OriginText;
+                    break;
+                case CollabOriginKind.OtherDevice:
+                    row.OriginText = AppLangResources.Format(AppLangResourceKind.SidebarCollabDelegatedFromDevice, presentation.Origin.Device ?? "");
+                    row.OriginTip = AppLangResources.Format(AppLangResourceKind.SidebarCollabDelegatedFromDeviceTip, presentation.Origin.Device ?? "", presentation.Origin.Session ?? "?");
+                    break;
+            }
+        }
+
+        if (workspace is not null && !insideWorktreeGroup && FormatWorkspaceSyncBadge(workspace) is { Length: > 0 } syncText)
+        {
+            row.SyncStatusText = syncText;
+            row.IsSyncSuccess = workspace.SyncState is WorkspaceSyncState.Fetched or WorkspaceSyncState.Merged;
+            row.IsSyncWarning = workspace.SyncState is WorkspaceSyncState.Unfetched or WorkspaceSyncState.RemoteMissing || workspace.Device?.Missing == true;
+            row.IsSyncDanger = workspace.SyncState == WorkspaceSyncState.Conflict;
         }
     }
 
@@ -1252,8 +1494,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         {
             if (AgentBackendRefs.TryParseTunnel(launchRef, out var tpid))
             {
-                var name = _providers?.Find(tpid)?.Name ?? tpid;
-                return $"⚡ {name}";
+                return _providers?.Find(tpid)?.Name ?? tpid;
             }
             if (AgentBackendRefs.TryParseProvider(launchRef, out var pid) && _providers?.Find(pid) is { } p)
             {
@@ -1263,7 +1504,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         var definition = _catalog.Find(item.AgentId);
         if (definition is null) return null;
         var profile = _settings.Current.Agents.ProfileOf(definition.Id);
-        if (_backends is not null && ProjectLocation.IsOnThisComputer(project))
+        if (_backends is not null && ExecutionTargets.For(project, item).IsLocal)
         {
             var preferredRef = !string.IsNullOrWhiteSpace(item.Launch?.BackendRef)
                 ? item.Launch!.BackendRef

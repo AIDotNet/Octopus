@@ -21,7 +21,7 @@
             AutomationProperties.Name="{Binding Label}">
         <Panel>
             <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
-            <Border VerticalAlignment="Bottom" Background="#99000000" Padding="3,1">
+            <Border VerticalAlignment="Bottom" Background="{DynamicResource OctopusScrimStrong}" Padding="3,1">
                 <TextBlock Text="{Binding Label}"
                            FontSize="9"
                            Foreground="White"
@@ -33,7 +33,7 @@
                     Margin="2"
                     Padding="0"
                     HorizontalAlignment="Right" VerticalAlignment="Top"
-                    Background="#99000000"
+                    Background="{DynamicResource OctopusScrimStrong}"
                     CornerRadius="8"
                     IsVisible="{Binding CanRemove}"
                     Command="{Binding RemoveChipCommand}"

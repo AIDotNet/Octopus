@@ -75,8 +75,8 @@
                                                   AutomationProperties.Name="{Binding BranchName}" />
 
                                         <StackPanel Grid.Column="1" Spacing="4">
-                                            <!-- Line 1: project name, branch name, linked task -->
-                                            <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="6" HorizontalAlignment="Left">
+                                            <!-- Line 1: project name, branch name, remote host pill, linked task -->
+                                            <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="6" HorizontalAlignment="Left">
                                                 <Border Grid.Column="0" CornerRadius="4" Padding="5,1" VerticalAlignment="Center"
                                                         Background="{arc:ArcDesignTokenResource SurfaceMuted}"
                                                         BorderThickness="1" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}">
@@ -86,7 +86,21 @@
                                                                    Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
                                                 <TextBlock Grid.Column="2" Classes="body" FontWeight="SemiBold" VerticalAlignment="Center"
                                                            Text="{Binding BranchName}" TextTrimming="CharacterEllipsis" />
-                                                <Border Grid.Column="3" IsVisible="{Binding HasTask}" CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
+                                                <Border Grid.Column="3" IsVisible="{Binding IsOnOtherDevice}"
+                                                        CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
+                                                        Padding="6,1" VerticalAlignment="Center"
+                                                        Background="{arc:ArcDesignTokenResource AccentSubtle}"
+                                                        BorderThickness="1" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}">
+                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                        <lucide:LucideIcon Kind="{Binding DeviceIconKind}" Size="11" VerticalAlignment="Center"
+                                                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                                                        <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                                   FontWeight="Medium"
+                                                                   Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                                   Text="{Binding DeviceName}" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <Border Grid.Column="4" IsVisible="{Binding HasTask}" CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
                                                         Padding="6,1" VerticalAlignment="Center"
                                                         Background="{arc:ArcDesignTokenResource AccentSubtle}">
                                                     <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}"
@@ -99,6 +113,9 @@
                                             <!-- Line 2: matched cleanup reasons and protection badges -->
                                             <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="4">
                                                 <arc:Badge Size="Small" Tone="Success" Content="{Binding MergedBadgeText}" IsVisible="{Binding IsMerged}" />
+                                                <arc:Badge Size="Small" Tone="Success" Content="{l:AppLangResource WorkspaceInspectBadgeFetched}" IsVisible="{Binding IsRemoteFetched}" />
+                                                <arc:Badge Size="Small" Tone="Warning" Content="{l:AppLangResource WorkspaceInspectBadgePendingFetch}" IsVisible="{Binding IsRemotePendingFetch}" />
+                                                <arc:Badge Size="Small" Tone="Danger" Content="{l:AppLangResource WorkspaceInspectBadgeRemoteMissing}" IsVisible="{Binding IsRemoteMissing}" />
                                                 <arc:Badge Size="Small" Tone="Info" Content="{l:AppLangResource WorkspaceInspectBadgeUnchanged}" IsVisible="{Binding IsUnchanged}" />
                                                 <arc:Badge Size="Small" Tone="Warning" Content="{Binding InactiveBadgeText}" IsVisible="{Binding IsInactive}" />
 
@@ -129,6 +146,7 @@
                                                 </Panel>
                                             </arc:Button>
                                             <arc:Button Variant="Ghost" Size="Small"
+                                                        IsVisible="{Binding CanReveal}"
                                                         Command="{Binding RevealCommand}"
                                                         AutomationProperties.Name="{l:AppLangResource WorkspaceRevealFolder}"
                                                         arc:Tooltip.Tip="{l:AppLangResource WorkspaceRevealFolder}">

@@ -45,6 +45,14 @@ public partial interface IRemoteWorkspace
     Task<RemoteBranchWorkspace> CreateWorkspaceAsync(RemoteProject project, CreateBranchWorkspaceRequest request, CancellationToken cancellationToken = default) =>
         throw new IOException("Branch workspaces are not supported.");
 
+    /// <summary>Removes a branch worktree workspace on the host (and its remote counterpart when hosted on another device).</summary>
+    Task RemoveWorkspaceAsync(RemoteProject project, RemoteBranchWorkspace workspace, bool force = false, bool deleteBranch = false, CancellationToken cancellationToken = default) =>
+        throw new IOException("Removing branch workspaces is not supported.");
+
+    /// <summary>Triggers the host to fetch commits from a cross-device worktree back into its local repository.</summary>
+    Task<RemoteWorkspaceFetchResult> FetchBackWorkspaceAsync(RemoteProject project, RemoteBranchWorkspace workspace, bool commitDirty = true, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new RemoteWorkspaceFetchResult(false, Error: "Fetching back branch workspaces is not supported."));
+
     /// <summary>Gives a session another title on the host; null or empty goes back to the one it had by default.</summary>
     Task RenameSessionAsync(RemoteSession session, string? title, CancellationToken cancellationToken = default) =>
         throw new IOException("Renaming is not supported.");

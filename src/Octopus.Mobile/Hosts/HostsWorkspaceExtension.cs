@@ -2,10 +2,12 @@ using System.Collections.ObjectModel;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.Core.Projects;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Workspace;
+using TKCode.Arc;
 
 namespace Octopus.Mobile.Hosts;
 
@@ -44,12 +46,33 @@ public sealed partial class InboxApprovalCardViewModel : ObservableObject
         _respond = respond;
         _openSession = openSession;
         Options = [.. approval.Options.Select(o => new InboxApprovalOptionViewModel(o, ChooseOptionAsync))];
+
+        var session = approval.Host.Projects
+            .SelectMany(p => p.Sessions)
+            .FirstOrDefault(s => string.Equals(s.Id, approval.ItemId, StringComparison.Ordinal));
+        if (session is not null)
+        {
+            var rawBranch = !string.IsNullOrWhiteSpace(session.WorkspaceBranch)
+                ? session.WorkspaceBranch
+                : session.Project.DefaultBranch;
+            var shortBranch = ProjectWorkspace.FormatShortBranchName(rawBranch);
+            BranchName = string.IsNullOrEmpty(shortBranch) ? null : shortBranch;
+            OriginText = SessionRowViewModel.OriginOf(session);
+        }
     }
 
     public RemotePendingApproval Approval { get; }
     public string Key => $"{Approval.Host.Id}\0{Approval.ItemId}\0{Approval.EntryId}";
     public string Title => Approval.Title;
     public string ContextLine => $"{Approval.ProjectName} · {Approval.SessionTitle} · {Approval.Host.Name}";
+    public string ExecutionHostName => Approval.Host.Name;
+    public bool ExecutionIsCloud => Approval.Host.IsCloud;
+    public Geometry ExecutionHostIcon => ExecutionIsCloud ? ArcIcons.Cloud : ArcIcons.Monitor;
+    public string? BranchName { get; }
+    public bool HasBranch => !string.IsNullOrWhiteSpace(BranchName);
+    public string? OriginText { get; }
+    public bool HasOrigin => !string.IsNullOrWhiteSpace(OriginText);
+    public string ProjectSessionLine => $"{Approval.ProjectName} · {Approval.SessionTitle}";
     public string KindBadge => MobileLangResources.Get(
         string.Equals(Approval.Kind, "plan", StringComparison.OrdinalIgnoreCase)
             ? MobileLangResourceKind.InboxApprovalPlanBadge
@@ -143,7 +166,34 @@ public sealed partial class DeviceSwitcherRowViewModel : ObservableObject
 
     public RemoteHost Host { get; }
     public string Name => Host.Name;
-    public string Subtitle => $"{LinkName(Host.Link)} · {MobileLangResources.Format(MobileLangResourceKind.ProjectCount, Host.Projects.Count)}";
+    public bool IsCloud => Host.IsCloud;
+    public bool IsHibernated => Host.IsCloudHibernated;
+    public bool IsTransitioning => Host.IsCloudTransitioning;
+    public Geometry RowIcon => Host.IsCloud ? ArcIcons.Cloud : ArcIcons.Monitor;
+    public bool ShowWakePill => Host.IsCloudHibernated;
+    public string WakePillText => MobileLangResources.Get(MobileLangResourceKind.CloudWakeAction);
+    public string Subtitle
+    {
+        get
+        {
+            if (Host.IsCloudTransitioning)
+            {
+                return !string.IsNullOrWhiteSpace(Host.CloudStage)
+                    ? HostsViewModel.FormatCloudStage(Host.CloudStage)
+                    : MobileLangResources.Get(Host.CloudState == "provisioning"
+                        ? MobileLangResourceKind.CloudStateProvisioning
+                        : MobileLangResourceKind.CloudStateStarting);
+            }
+            if (Host.IsCloudHibernated)
+            {
+                return MobileLangResources.Get(MobileLangResourceKind.CloudHibernatedHint);
+            }
+            var prefix = Host.IsCloud
+                ? MobileLangResources.Get(MobileLangResourceKind.CloudBadge)
+                : LinkName(Host.Link);
+            return $"{prefix} · {MobileLangResources.Format(MobileLangResourceKind.ProjectCount, Host.Projects.Count)}";
+        }
+    }
     [ObservableProperty] public partial bool IsSelected { get; private set; }
 
     public void Update(bool isSelected)
@@ -161,6 +211,11 @@ public sealed partial class DeviceSwitcherRowViewModel : ObservableObject
             _lastSubtitle = subtitle;
             OnPropertyChanged(nameof(Subtitle));
         }
+        OnPropertyChanged(nameof(IsCloud));
+        OnPropertyChanged(nameof(IsHibernated));
+        OnPropertyChanged(nameof(IsTransitioning));
+        OnPropertyChanged(nameof(RowIcon));
+        OnPropertyChanged(nameof(ShowWakePill));
     }
 
     [RelayCommand]
@@ -256,12 +311,16 @@ public sealed partial class QuickSearchViewModel : ObservableObject
                 {
                     if (hits.Count >= maxTotal) break;
                     if (q.Length == 0 && session.Activity == SessionActivity.Idle) continue;
-                    if (!Matches(session.Title, session.Preview, session.Detail, project.Name, host.Name)) continue;
+                    if (!Matches(session.Title, session.Preview, session.Detail, session.WorkspaceBranch, session.ExecutionHostName, session.OriginDevice, project.Name, host.Name)) continue;
                     var s = session;
+                    var execHost = s.IsExecutedRemotely ? s.ExecutionHostName! : host.Name;
+                    var branch = ProjectWorkspace.FormatShortBranchName(s.WorkspaceBranch);
+                    var sub = string.IsNullOrEmpty(branch) ? $"{project.Name} · {execHost}" : $"{project.Name} / {branch} · {execHost}";
+                    if (SessionRowViewModel.OriginOf(s) is { } origin) sub += $" · {origin}";
                     hits.Add(new QuickSearchHitViewModel(
                         MobileLangResources.Get(MobileLangResourceKind.GlobalSearchSessionsHeader),
                         s.Title,
-                        $"{project.Name} · {host.Name}",
+                        sub,
                         MobileLangResources.Get(MobileLangResourceKind.GlobalSearchSessionsHeader),
                         project.Color,
                         () => { IsOpen = false; _navigator.ShowSession(s); }));

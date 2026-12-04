@@ -218,6 +218,9 @@
                 <shell:MobileFileStyles />
             </arcm:Sheet.Styles>
             <StackPanel Margin="16,4,16,20" Spacing="12">
+                    <Border Classes="alertCard" IsVisible="{Binding HasBranchesNotice}">
+                        <TextBlock Text="{Binding BranchesNotice}" FontSize="12" TextWrapping="Wrap" />
+                    </Border>
                     <TextBlock Classes="sectionHeader" Text="{l:MobileLangResource SessionBranchesWorkspacesHeader}" />
 
                     <ItemsControl Name="WorkspaceBranchesList" ItemsSource="{Binding WorkspaceBranches}">
@@ -256,6 +259,19 @@
                                                     </Border>
                                                 </Grid>
                                                 <TextBlock Classes="projectCardPath" Text="{Binding Subtitle}" />
+                                                <WrapPanel Orientation="Horizontal" ItemSpacing="5" LineSpacing="4">
+                                                    <Border CornerRadius="5" Padding="5,1" Background="{arc:ArcDesignTokenResource AccentSubtle}" IsVisible="{Binding HasDevice}">
+                                                        <StackPanel Orientation="Horizontal" Spacing="3">
+                                                            <arc:ArcGlyph Data="{Binding DeviceIcon}" Size="10"
+                                                                          Foreground="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" />
+                                                            <TextBlock Text="{Binding DeviceName}" FontSize="10.5" FontWeight="SemiBold"
+                                                                       Foreground="{arc:ArcDesignTokenResource Accent}" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                    <Border Classes="pill" Classes.success="{Binding IsSyncSuccess}" Classes.waiting="{Binding !IsSyncSuccess}" IsVisible="{Binding HasSyncBadge}">
+                                                        <TextBlock Text="{Binding SyncBadgeText}" />
+                                                    </Border>
+                                                </WrapPanel>
                                             </StackPanel>
                                             <TextBlock Grid.Column="2"
                                                        Classes="muted monoCount"
@@ -263,7 +279,7 @@
                                                        VerticalAlignment="Center" />
                                         </Grid>
 
-                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6">
                                             <Button Classes="projectFooterBtn"
                                                     IsVisible="{Binding CanBrowseFiles}"
                                                     Command="{Binding BrowseFilesCommand}">
@@ -280,7 +296,26 @@
                                                     <TextBlock Text="{l:MobileLangResource ProjectActionChanges}" />
                                                 </StackPanel>
                                             </Button>
-                                        </StackPanel>
+                                            <Button Classes="projectFooterBtn primary"
+                                                    IsVisible="{Binding CanFetchBack}"
+                                                    IsEnabled="{Binding !IsFetchingBack}"
+                                                    Command="{Binding FetchBackCommand}">
+                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ArrowDown}" Size="12" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{Binding FetchBackLabel}" />
+                                                </StackPanel>
+                                            </Button>
+                                            <Button Classes="projectFooterBtn"
+                                                    IsVisible="{Binding CanRemove}"
+                                                    Command="{Binding RemoveCommand}">
+                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Trash2}" Size="12"
+                                                                  Foreground="{arc:ArcDesignTokenResource Danger}" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{l:MobileLangResource WorkspaceRemoveAction}"
+                                                               Foreground="{arc:ArcDesignTokenResource Danger}" />
+                                                </StackPanel>
+                                            </Button>
+                                        </WrapPanel>
                                     </StackPanel>
                                 </Border>
                             </DataTemplate>
@@ -400,6 +435,22 @@
                                                         <TextBlock Text="{Binding BranchText}" MaxWidth="86" TextTrimming="CharacterEllipsis" />
                                                     </Border>
                                                 </Grid>
+                                                <StackPanel Orientation="Horizontal" Spacing="5" IsVisible="{Binding HasExecutionDevice}">
+                                                    <Border CornerRadius="5" Padding="5,1" Background="{arc:ArcDesignTokenResource AccentSubtle}">
+                                                        <StackPanel Orientation="Horizontal" Spacing="3">
+                                                            <arc:ArcGlyph Data="{Binding ExecutionDeviceIcon}" Size="10"
+                                                                          Foreground="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" />
+                                                            <TextBlock Text="{Binding ExecutionDeviceName}" FontSize="10.5" FontWeight="SemiBold"
+                                                                       Foreground="{arc:ArcDesignTokenResource Accent}" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </StackPanel>
+                                                <TextBlock Classes="secondary"
+                                                           FontSize="11"
+                                                           Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                           Text="{Binding OriginText}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           IsVisible="{Binding HasOrigin}" />
                                                 <TextBlock Classes="preview"
                                                            Text="{Binding Preview}"
                                                            IsVisible="{Binding HasPreview}" />
@@ -428,6 +479,21 @@
                     </ItemsControl>
                 </StackPanel>
         </arcm:Sheet>
+
+        <!-- Destructive branch workspace removal confirmation dialog -->
+        <arcm:Dialog Name="RemoveWorkspaceConfirmDialog"
+                     IsOpen="{Binding IsRemoveWorkspaceConfirmOpen, Mode=TwoWay}"
+                     IsDismissible="True"
+                     Title="{l:MobileLangResource WorkspaceRemoveConfirmTitle}"
+                     Message="{Binding RemoveWorkspaceConfirmBody}">
+            <arcm:Button Content="{l:MobileLangResource Cancel}" Variant="Plain" Command="{Binding CancelRemoveWorkspaceCommand}" />
+            <arcm:Button Name="ConfirmRemoveWorkspaceButton"
+                         Content="{l:MobileLangResource WorkspaceRemoveAction}"
+                         Variant="Filled"
+                         arcm:Dialog.IsDestructive="True"
+                         IsEnabled="{Binding !IsRemovingWorkspace}"
+                         Command="{Binding ConfirmRemoveWorkspaceCommand}" />
+        </arcm:Dialog>
         </Panel>
 
         <!-- Rename sheet, Close dialog, and Toast notices -->

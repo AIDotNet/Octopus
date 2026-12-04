@@ -1134,6 +1134,7 @@
     <unit id="WorkspaceInspectFilterAll"><segment><source>All</source><target state="translated">全部</target></segment></unit>
     <unit id="WorkspaceInspectFilterEligible"><segment><source>Suggested</source><target state="translated">建议清理</target></segment></unit>
     <unit id="WorkspaceInspectFilterProtected"><segment><source>Protected</source><target state="translated">受保护</target></segment></unit>
+    <unit id="WorkspaceInspectFilterRemote"><segment><source>Remote</source><target state="translated">远端设备</target></segment></unit>
     <unit id="WorkspaceInspectSelectRecommended"><segment><source>Select suggested</source><target state="translated">选中建议项</target></segment></unit>
     <unit id="WorkspaceInspectClearSelection"><segment><source>Clear</source><target state="translated">清空选择</target></segment></unit>
     <unit id="WorkspaceInspectRefresh"><segment><source>Refresh</source><target state="translated">刷新</target></segment></unit>
@@ -1148,6 +1149,9 @@
     <unit id="WorkspaceInspectBadgePinned"><segment><source>Pinned</source><target state="translated">已固定</target></segment></unit>
     <unit id="WorkspaceInspectBadgeRunning"><segment><source>Running ({0})</source><target state="translated">运行中（{0}）</target></segment></unit>
     <unit id="WorkspaceInspectBadgeUnsaved"><segment><source>Unsaved edits</source><target state="translated">未保存编辑</target></segment></unit>
+    <unit id="WorkspaceInspectBadgeFetched"><segment><source>Fetched</source><target state="translated">已取回本机</target></segment></unit>
+    <unit id="WorkspaceInspectBadgePendingFetch"><segment><source>Not fetched</source><target state="translated">待取回</target></segment></unit>
+    <unit id="WorkspaceInspectBadgeRemoteMissing"><segment><source>Missing on device</source><target state="translated">远端已缺失</target></segment></unit>
     <unit id="WorkspaceInspectBadgeUncommitted"><segment><source>Uncommitted ({0})</source><target state="translated">未提交（{0}）</target></segment></unit>
     <unit id="WorkspaceInspectBadgeUnpushed"><segment><source>Unpushed ({0})</source><target state="translated">未推送（{0}）</target></segment></unit>
     <unit id="WorkspaceInspectBadgeUnavailable"><segment><source>Status unavailable</source><target state="translated">状态不可用</target></segment></unit>
@@ -2245,5 +2249,60 @@
     <unit id="BotChannelReceiptFailedRetry"><segment><source>Failed to send to {0} · Retry</source><target state="translated">发送到 {0} 失败 · 重试</target></segment></unit>
     <unit id="BotChannelApprovalForwarded"><segment><source>Also sent to {0}</source><target state="translated">也已发到 {0}</target></segment></unit>
     <unit id="BotChannelErrorBanner"><segment><source>One or more Bot channels need attention.</source><target state="translated">有 Bot 频道出现异常，请及时处理。</target></segment></unit>
+    <unit id="SidebarBackgroundWorkingTip"><segment><source>Working in background</source><target state="translated">后台静默运行中</target></segment></unit>
+    <unit id="SidebarFetchBackWorkspace"><segment><source>Fetch to This Computer…</source><target state="translated">取回到本机…</target></segment></unit>
+    <unit id="SidebarRemoveDelegatedWorkspace"><segment><source>Remove Delegated Workspace…</source><target state="translated">清理委派工作区…</target></segment></unit>
+    <unit id="WorkspaceDeviceMissingTip"><segment><source>This workspace is no longer on "{0}"</source><target state="translated">「{0}」上已找不到这个工作区</target></segment></unit>
+    <unit id="WorkspaceRunsOnDeviceTip"><segment><source>Runs on "{0}"</source><target state="translated">在「{0}」上运行</target></segment></unit>
+    <unit id="WorkspaceClaimedByLocalLabel"><segment><source>Managed by local "{0}"</source><target state="translated">由本机「{0}」托管</target></segment></unit>
+    <unit id="ProjectManagedOnRemoteHostTip"><segment><source>Managed on the remote host (rename on the host computer)</source><target state="translated">由远程主机管理（请在主机端重命名）</target></segment></unit>
+    <unit id="WorktreeConvergenceTip"><segment><source>Review &amp; Converge Parallel Worktrees</source><target state="translated">并行工作区聚合评审与收敛合并</target></segment></unit>
+    <unit id="WorkspaceDelegatedArchiveTitle"><segment><source>Delegated Workspaces ({0})</source><target state="translated">委派工作区 ({0})</target></segment></unit>
+    <unit id="WorkspaceDelegatedArchiveHint"><segment><source>Consolidated delegated task workspaces</source><target state="translated">已收拢的跨设备/委派任务工作区</target></segment></unit>
+    <unit id="WorkspaceSyncRemovedRemotely"><segment><source>Removed remotely</source><target state="translated">远端已移除</target></segment></unit>
+    <unit id="WorkspaceSyncPreparing"><segment><source>Preparing…</source><target state="translated">准备中…</target></segment></unit>
+    <unit id="WorkspaceSyncUnfetched"><segment><source>Unfetched</source><target state="translated">待取回</target></segment></unit>
+    <unit id="WorkspaceSyncFetched"><segment><source>Fetched</source><target state="translated">已取回</target></segment></unit>
+    <unit id="WorkspaceSyncConflict"><segment><source>Conflict</source><target state="translated">合并冲突</target></segment></unit>
+    <unit id="WorkspaceSyncMerged"><segment><source>Merged</source><target state="translated">已合入</target></segment></unit>
+    <unit id="DeviceRemoteWorktreeCount"><segment><source>{0} remote worktree(s)</source><target state="translated">{0} 个跨设备工作区</target></segment></unit>
+    <unit id="DeviceCollabMentionAllowedTip"><segment><source>Allowed for @-mentions &amp; delegation (click to disable)</source><target state="translated">已允许在 @ 与委派中使用（点击关闭）</target></segment></unit>
+    <unit id="DeviceCollabMentionAllowTip"><segment><source>Allow this device in @-mentions &amp; delegation</source><target state="translated">允许在 @ 与委派中使用此设备</target></segment></unit>
+    <unit id="ExplorerRemoteHostBanner"><segment><source>{0} · Remote</source><target state="translated">{0} · 远端</target></segment></unit>
+    <unit id="ExplorerFetchBackShort"><segment><source>Fetch</source><target state="translated">取回本机</target></segment></unit>
+    <unit id="GitCommitRemoteAmend"><segment><source>Amend on {0}</source><target state="translated">在 {0} 修改提交</target></segment></unit>
+    <unit id="GitCommitRemote"><segment><source>Commit on {0}</source><target state="translated">在 {0} 提交</target></segment></unit>
+    <unit id="GitStageAndCommitRemote"><segment><source>Stage &amp; Commit on {0}</source><target state="translated">暂存并在 {0} 提交</target></segment></unit>
+    <unit id="GitRemoteMergeBlocked"><segment><source>Direct merge on remote host "{0}" is not supported yet. Fetch the workspace back to this computer first.</source><target state="translated">远端设备「{0}」暂不支持直接合并分支，请先点击上方「取回本机」后在本地分支安全合并。</target></segment></unit>
+    <unit id="GitRemoteRebaseBlocked"><segment><source>Direct rebase on remote host "{0}" is not supported yet. Fetch the workspace back to this computer first.</source><target state="translated">远端设备「{0}」暂不支持直接变基，请先点击上方「取回本机」后在本地操作。</target></segment></unit>
+    <unit id="GitRemoteCherryPickBlocked"><segment><source>Direct cherry-pick on remote host "{0}" is not supported yet. Fetch the workspace back first.</source><target state="translated">远端设备「{0}」暂不支持直接遴选提交，请先「取回本机」后操作。</target></segment></unit>
+    <unit id="RemoteBackToParentTip"><segment><source>Back to parent: {0}</source><target state="translated">返回父会话：{0}</target></segment></unit>
+    <unit id="RemoteBaseRefLabel"><segment><source>Base {0}</source><target state="translated">基于 {0}</target></segment></unit>
+    <unit id="RemoteLocalTunnelBadge"><segment><source>Local Tunnel</source><target state="translated">本机隧道</target></segment></unit>
+    <unit id="RemoteFetchBackButton"><segment><source>Fetch Back</source><target state="translated">取回到本机</target></segment></unit>
+    <unit id="RemoteCleanButton"><segment><source>Clean</source><target state="translated">清理</target></segment></unit>
+    <unit id="RemoteSwitchToDeviceView"><segment><source>Open "{0}" View</source><target state="translated">切到「{0}」视图</target></segment></unit>
+    <unit id="RemoteConnectedE2ee"><segment><source>Connected · E2EE Channel</source><target state="translated">已连接 · E2EE 安全通道</target></segment></unit>
+    <unit id="RemoteDisconnected"><segment><source>Disconnected</source><target state="translated">未连接</target></segment></unit>
+    <unit id="RemoteModelSourceTunnel"><segment><source>Local Provider (Encrypted Tunnel)</source><target state="translated">本机提供商（反向加密隧道）</target></segment></unit>
+    <unit id="RemoteModelSourceDevice"><segment><source>{0} Device Config</source><target state="translated">{0} 设备自有配置</target></segment></unit>
+    <unit id="IncomingOriginDeviceOnly"><segment><source>From {0}</source><target state="translated">来自 {0}</target></segment></unit>
+    <unit id="IncomingOriginDeviceAndSession"><segment><source>From {0} · {1}</source><target state="translated">来自 {0} · {1}</target></segment></unit>
+    <unit id="IncomingPermFull"><segment><source>Permission: Full Access (Remote Default)</source><target state="translated">权限：完全访问 (远端默认)</target></segment></unit>
+    <unit id="IncomingPermAuto"><segment><source>Permission: Auto</source><target state="translated">权限：自动批准</target></segment></unit>
+    <unit id="IncomingPermDontAsk"><segment><source>Permission: Don't Ask</source><target state="translated">权限：免询问</target></segment></unit>
+    <unit id="IncomingPermAcceptEdits"><segment><source>Permission: Accept Edits</source><target state="translated">权限：自动接受编辑</target></segment></unit>
+    <unit id="IncomingPermPlan"><segment><source>Permission: Plan (Read-Only)</source><target state="translated">权限：只读计划</target></segment></unit>
+    <unit id="IncomingPermDefault"><segment><source>Permission: Default</source><target state="translated">权限：默认</target></segment></unit>
+    <unit id="IncomingOriginTunnelFallback"><segment><source>Origin Tunnel</source><target state="translated">发起方隧道</target></segment></unit>
+    <unit id="IncomingModelTunnel"><segment><source>Tunnel ({0})</source><target state="translated">借用隧道 ({0})</target></segment></unit>
+    <unit id="IncomingModelLocal"><segment><source>Local Model Config</source><target state="translated">本机模型配置</target></segment></unit>
+    <unit id="IncomingFetchedByOrigin"><segment><source>Fetched by Origin</source><target state="translated">发起方已取回</target></segment></unit>
+    <unit id="IncomingNotFetchedByOrigin"><segment><source>Not yet fetched by origin</source><target state="translated">尚未被发起方取回</target></segment></unit>
+    <unit id="IncomingStopAndReport"><segment><source>Stop &amp; Report</source><target state="translated">中止并回报</target></segment></unit>
+    <unit id="AgentGuiEffortSliderHint"><segment><source>· Drag or arrow keys</source><target state="translated">· 拖拽或左右键</target></segment></unit>
+    <unit id="AgentGuiEffortCycleTip"><segment><source>Reasoning Effort: {0} (click to cycle)</source><target state="translated">推理深度：{0}（点击快速切换）</target></segment></unit>
+    <unit id="RemoteHostInterruptedNotice"><segment><source>Connection to {0} was lost or the host restarted; the previous turn was interrupted.</source><target state="translated">与 {0} 的连接曾断开或宿主已重启，上一轮执行已中断。</target></segment></unit>
+    <unit id="CollabMentionDeviceNewBranchHint"><segment><source>Runs on {0} in a new branch</source><target state="translated">在 {0} 上新建分支执行</target></segment></unit>
   </file>
 </xliff>

@@ -130,8 +130,12 @@ public sealed class ProjectItem
     /// <c>MacBook-Pro</c>); null for a session started on this computer.
     /// </summary>
     public string? CollabOriginDevice { get; set; }
+    /// <summary>Immutable device id of <see cref="CollabOriginDevice"/> (design/29: prevents self-origin badges on the caller computer).</summary>
+    public string? CollabOriginDeviceId { get; set; }
     /// <summary>Collaboration across computers: the delegating session as that device labels it (<c>Claude Code · Lead</c>).</summary>
     public string? CollabOriginSession { get; set; }
+    /// <summary>Item id of the delegating session on <see cref="CollabOriginDeviceId"/>, when known.</summary>
+    public string? CollabOriginSessionId { get; set; }
 
     /// <summary>File: absolute path. For a file on an SSH host, the read-only copy kept on this computer.</summary>
     public string? FilePath { get; set; }

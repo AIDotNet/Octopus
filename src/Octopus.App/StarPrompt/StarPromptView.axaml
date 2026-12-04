@@ -119,10 +119,9 @@
                         CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
                         Background="{arc:ArcDesignTokenResource WarningSubtle}"
                         VerticalAlignment="Center">
-                    <Path Width="13" Height="13" Stretch="Uniform"
-                          HorizontalAlignment="Center" VerticalAlignment="Center"
-                          Fill="{arc:ArcDesignTokenResource Warning}"
-                          Data="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z" />
+                    <lucide:LucideIcon Kind="Star" Size="13"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Foreground="{arc:ArcDesignTokenResource Warning}" />
                 </Border>
 
                 <StackPanel Spacing="1" VerticalAlignment="Center" Margin="0,0,2,0">
@@ -144,10 +143,9 @@
                         Command="{Binding StarCommand}"
                         AutomationProperties.Name="{l:AppLangResource StarOnGitHub}">
                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                        <Path Width="11.5" Height="11.5" Stretch="Uniform"
-                              VerticalAlignment="Center"
-                              Fill="{Binding #StarButtonLabel.Foreground}"
-                              Data="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z" />
+                        <lucide:LucideIcon Kind="Star" Size="11.5"
+                                           VerticalAlignment="Center"
+                                           Foreground="{Binding #StarButtonLabel.Foreground}" />
                         <TextBlock x:Name="StarButtonLabel"
                                    FontSize="11.5"
                                    FontWeight="SemiBold"

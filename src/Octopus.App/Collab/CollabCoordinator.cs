@@ -1375,20 +1375,26 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 var surface = item.Kind == ProjectItemKind.Agent && item.Surface == AgentSurface.Gui ? "gui" : "terminal";
                 var status = DescribeStatus(item.Id);
                 var cwd = string.IsNullOrWhiteSpace(item.WorkingDirectory) ? project.Path : item.WorkingDirectory!;
-                var branch = item.WorkspaceId is { } wid ? _index.FindWorkspace(project, wid)?.Branch : null;
+                var ws = item.WorkspaceId is { } wid ? _index.FindWorkspace(project, wid) : null;
+                var branch = ws?.Branch;
+                var target = ExecutionTargets.For(project, item);
+                var itemHost = target.IsRemote && target.HostId is { Length: > 0 } hid
+                    ? _remoteHostsFactory?.Invoke()?.HostName(hid) ?? ws?.Device?.HostName ?? hid
+                    : null;
                 var summary = BuildOneLineSummary(item.Id);
                 result.Add(new CollabPeerInfo(
                     item.Id,
                     agentId,
                     agentName,
                     item.DisplayTitle,
-                    surface,
+                    target.IsRemote ? "remote" : surface,
                     status,
                     cwd,
                     branch,
                     item.ParentItemId,
                     item.CollabIsolation,
-                    summary));
+                    summary,
+                    itemHost));
             }
         }
         var remotes = RemoteHosts;
@@ -6831,7 +6837,9 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 Surface = ItemSurfaces.Gui,
                 Title = title,
                 OriginDevice = LocalDeviceName,
+                OriginDeviceId = remotes.LocalDeviceId,
                 OriginSession = callerLabel,
+                OriginSessionId = callerItemId,
             }, ct).ConfigureAwait(false);
         }
         catch (Exception e) when (e is not OperationCanceledException)
@@ -6844,9 +6852,21 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         {
             if (_index.FindItem(created.Id) is { } mirrored)
             {
+                _projects.UpdateItemCollaboration(
+                    mirrored.Id,
+                    callerItemId,
+                    isolationKey,
+                    device?.Workspace.Id,
+                    device?.Workspace.Path,
+                    SurfaceOf(created.Surface));
+                // Keep in-memory fields aligned even when test fakes omit UpdateItemCollaboration.
                 mirrored.ParentItemId = callerItemId;
                 mirrored.CollabIsolation = isolationKey;
-                if (device is not null) mirrored.WorkspaceId = device.Workspace.Id;
+                if (device is not null)
+                {
+                    mirrored.WorkspaceId = device.Workspace.Id;
+                    mirrored.WorkingDirectory = device.Workspace.Path;
+                }
                 if (mirrored.Surface is null) mirrored.Surface = SurfaceOf(created.Surface);
             }
             else
@@ -7071,10 +7091,11 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         var baseDirectory = callerWorkspace?.Path ?? callerItem.WorkingDirectory ?? project.Path;
         var branch = $"collab/{agent.AgentId.ToLowerInvariant()}-{Guid.NewGuid().ToString("N")[..4]}";
 
+        var callerLabel = FormatCallerLabel(callerItem);
         CollabDeviceWorkspace prepared;
         try
         {
-            prepared = await remotes.PrepareDeviceWorkspaceAsync(project, device.DeviceId, agent.AgentId, branch, baseDirectory, ct).ConfigureAwait(false);
+            prepared = await remotes.PrepareDeviceWorkspaceAsync(project, device.DeviceId, agent.AgentId, branch, baseDirectory, callerLabel, callerItemId, ct).ConfigureAwait(false);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {

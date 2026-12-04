@@ -266,7 +266,9 @@ public sealed class TabContentRegistry(
             services.GetService<IPickerService>(),
             isCloudHost: remote.IsCloudHost(hostId),
             hostId: hostId,
-            collab: services.GetService<Collab.ICollabCoordinator>());
+            collab: services.GetService<Collab.ICollabCoordinator>(),
+            projects: services.GetService<IProjectService>(),
+            workspaces: services.GetService<Services.Workspaces.IWorkspaceManager>());
         return new RemoteAgentGuiTabView { DataContext = vm };
     }
 

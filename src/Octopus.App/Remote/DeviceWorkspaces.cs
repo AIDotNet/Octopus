@@ -20,18 +20,29 @@ public sealed class DeviceWorkspaces(
     public IReadOnlyList<WorkspaceDeviceChoice> ListDevices() =>
     [
         .. runtime.Hosts.Peers
-            .Where(p => p.Kind == Octopus.Remote.Security.DeviceKind.Desktop)
-            .Select(p => new WorkspaceDeviceChoice(p.Id, p.Name, runtime.StateOf(p.Id) == RemoteHostState.Connected))
+            .Where(p => Octopus.Remote.Security.DeviceKindExtensions.IsHost(p.Kind))
+            .Select(p => new WorkspaceDeviceChoice(p.Id, p.Name, runtime.StateOf(p.Id) == RemoteHostState.Connected, runtime.IsCloudHost(p.Id)))
             .OrderByDescending(d => d.IsOnline)
+            .ThenByDescending(d => d.IsCloud)
             .ThenBy(d => d.Name, StringComparer.CurrentCultureIgnoreCase),
     ];
 
-    public async Task<CreateWorkspaceResult> CreateAsync(
+    public Task<CreateWorkspaceResult> CreateAsync(
         Project project,
         string hostId,
         CreateWorkspaceRequest request,
         IProgress<string>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        CreateCoreAsync(project, hostId, request, originSession: null, originSessionId: null, progress, cancellationToken);
+
+    private async Task<CreateWorkspaceResult> CreateCoreAsync(
+        Project project,
+        string hostId,
+        CreateWorkspaceRequest request,
+        string? originSession,
+        string? originSessionId,
+        IProgress<string>? progress,
+        CancellationToken cancellationToken)
     {
         var hostName = runtime.HostName(hostId);
         try
@@ -74,11 +85,15 @@ public sealed class DeviceWorkspaces(
                 TaskKey = request.Task?.Key,
                 TaskTitle = request.Task?.Title,
                 TaskUrl = request.Task?.Url,
-                OriginDevice = Environment.MachineName,
+                OriginDevice = runtime.LocalDeviceName,
+                OriginDeviceId = runtime.LocalDeviceId,
+                OriginSession = originSession,
+                OriginSessionId = originSessionId,
                 IsDelegated = request.IsDelegated,
             }, cancellationToken).ConfigureAwait(false);
 
             var now = DateTimeOffset.UtcNow;
+            var isCloud = runtime.IsCloudHost(hostId);
             var workspace = new ProjectWorkspace
             {
                 Name = created.Name.Length > 0 ? created.Name : localBranch,
@@ -86,13 +101,20 @@ public sealed class DeviceWorkspaces(
                 BaseRef = baseRef,
                 Path = created.Path,
                 Task = request.Task,
+                IsDelegated = request.IsDelegated,
                 InitialHead = baseCommit,
+                OriginDeviceId = runtime.LocalDeviceId,
+                OriginDeviceName = runtime.LocalDeviceName,
+                OriginSessionId = originSessionId,
+                OriginSessionTitle = originSession,
+                SyncState = WorkspaceSyncState.Active,
                 CreatedAt = now,
                 LastActivityAt = now,
                 Device = new WorkspaceDeviceBinding
                 {
                     HostId = hostId,
                     HostName = hostName,
+                    IsCloud = isCloud,
                     RemoteProjectId = remote.Id,
                     RemoteWorkspaceId = created.Id,
                 },
@@ -162,6 +184,21 @@ public sealed class DeviceWorkspaces(
                 var pointed = await git.UpdateRefAsync(repoRoot, localRef, export.HeadSha, cancellationToken).ConfigureAwait(false);
                 if (!pointed.Succeeded) return new DeviceFetchResult(false, Error: pointed.Error);
             }
+            await OnUi(() =>
+            {
+                workspace.SyncState = WorkspaceSyncState.Fetched;
+                workspace.FetchedLocalBranch = localBranch;
+                workspace.FetchedHeadSha = export.HeadSha;
+                projects.UpdateWorkspace(project, workspace);
+            }).ConfigureAwait(false);
+            try
+            {
+                await client.MarkWorkspaceFetchedAsync(device.RemoteProjectId, device.RemoteWorkspaceId, export.HeadSha, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is IOException or RemoteException or ObjectDisposedException or OperationCanceledException)
+            {
+                // Best-effort hint to the execution host for anti-loss cleanup; older hosts ignore it.
+            }
             return new DeviceFetchResult(true, localBranch, export.HeadSha, export.DiffStat, export.Committed, export.ChangedFiles);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -183,12 +220,22 @@ public sealed class DeviceWorkspaces(
         return slug.Length == 0 ? "device" : slug;
     }
 
+    public Task<CreateWorkspaceResult> CreateDelegatedAsync(
+        Project project, string hostId, string branch, string baseDirectory, CancellationToken cancellationToken = default) =>
+        CreateDelegatedAsync(project, hostId, branch, baseDirectory, originSession: null, originSessionId: null, cancellationToken);
+
     public async Task<CreateWorkspaceResult> CreateDelegatedAsync(
-        Project project, string hostId, string branch, string baseDirectory, CancellationToken cancellationToken = default)
+        Project project,
+        string hostId,
+        string branch,
+        string baseDirectory,
+        string? originSession,
+        string? originSessionId,
+        CancellationToken cancellationToken = default)
     {
         var head = await git.GetHeadHashAsync(baseDirectory, cancellationToken).ConfigureAwait(false);
         if (string.IsNullOrEmpty(head)) return new CreateWorkspaceResult(false, Error: $"No commit is checked out in {baseDirectory}.");
-        return await CreateAsync(project, hostId, new CreateWorkspaceRequest(
+        return await CreateCoreAsync(project, hostId, new CreateWorkspaceRequest(
             CreateBranch: true,
             BranchName: branch,
             BaseRef: head,
@@ -197,7 +244,7 @@ public sealed class DeviceWorkspaces(
             InjectTaskPrompt: false,
             AfterCreate: WorkspaceAfterCreate.None,
             DeviceHostId: hostId,
-            IsDelegated: true), cancellationToken: cancellationToken).ConfigureAwait(false);
+            IsDelegated: true), originSession, originSessionId, progress: null, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>

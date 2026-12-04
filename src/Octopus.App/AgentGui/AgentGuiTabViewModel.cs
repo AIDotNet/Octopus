@@ -858,6 +858,87 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     public bool HasCollabParent => CollabParentNode is not null;
     public bool HasCollabTopology => CollabRibbonNodes.Count > 0;
+
+    /// <summary>True when this local session on an executing device was delegated from another computer (design/29 §6.2).</summary>
+    public bool HasIncomingDelegation
+    {
+        get
+        {
+            var localName = string.IsNullOrWhiteSpace(_settings.Current.Remote.DeviceName)
+                ? Environment.MachineName
+                : _settings.Current.Remote.DeviceName!.Trim();
+            var originDev = _item.CollabOriginDevice ?? ActiveWorkspace?.OriginDeviceName;
+            if (string.IsNullOrWhiteSpace(originDev)) return false;
+            return !CollabOrigin.IsSameDevice(_item.CollabOriginDeviceId ?? ActiveWorkspace?.OriginDeviceId, originDev, null, localName);
+        }
+    }
+
+    private ProjectWorkspace? ActiveWorkspace =>
+        string.IsNullOrEmpty(_item.WorkspaceId)
+            ? null
+            : _projects.FindWorkspace(_project, _item.WorkspaceId);
+
+    public string IncomingOriginLabel
+    {
+        get
+        {
+            var dev = _item.CollabOriginDevice ?? ActiveWorkspace?.OriginDeviceName ?? "";
+            var sess = _item.CollabOriginSession ?? ActiveWorkspace?.OriginSessionTitle;
+            return string.IsNullOrWhiteSpace(sess)
+                ? AppLangResources.Format(AppLangResourceKind.IncomingOriginDeviceOnly, dev)
+                : AppLangResources.Format(AppLangResourceKind.IncomingOriginDeviceAndSession, dev, sess);
+        }
+    }
+
+    public string IncomingPermissionBadge
+    {
+        get
+        {
+            var perm = _item.Launch?.Permission;
+            return perm switch
+            {
+                PermissionModes.Full => AppLangResources.Get(AppLangResourceKind.IncomingPermFull),
+                PermissionModes.Auto => AppLangResources.Get(AppLangResourceKind.IncomingPermAuto),
+                PermissionModes.DontAsk => AppLangResources.Get(AppLangResourceKind.IncomingPermDontAsk),
+                PermissionModes.AcceptEdits => AppLangResources.Get(AppLangResourceKind.IncomingPermAcceptEdits),
+                PermissionModes.Plan => AppLangResources.Get(AppLangResourceKind.IncomingPermPlan),
+                _ => AppLangResources.Get(AppLangResourceKind.IncomingPermDefault),
+            };
+        }
+    }
+
+    public bool IsIncomingTunnel => _item.Launch?.TunnelProvider is not null;
+
+    public string IncomingModelSourceLabel
+    {
+        get
+        {
+            if (_item.Launch?.TunnelProvider is { } tp)
+            {
+                var name = string.IsNullOrWhiteSpace(tp.DisplayName)
+                    ? AppLangResources.Get(AppLangResourceKind.IncomingOriginTunnelFallback)
+                    : tp.DisplayName;
+                return AppLangResources.Format(AppLangResourceKind.IncomingModelTunnel, name);
+            }
+            return AppLangResources.Get(AppLangResourceKind.IncomingModelLocal);
+        }
+    }
+
+    public bool IsIncomingFetchedByOrigin => ActiveWorkspace is { IsDelegated: true, OriginFetchedHeadSha: { Length: > 0 } };
+
+    public string? IncomingFetchStatusLabel
+    {
+        get
+        {
+            var ws = ActiveWorkspace;
+            if (ws is null || !ws.IsDelegated) return null;
+            return !string.IsNullOrWhiteSpace(ws.OriginFetchedHeadSha)
+                ? AppLangResources.Get(AppLangResourceKind.IncomingFetchedByOrigin)
+                : AppLangResources.Get(AppLangResourceKind.IncomingNotFetchedByOrigin);
+        }
+    }
+    public bool HasIncomingFetchStatus => !string.IsNullOrEmpty(IncomingFetchStatusLabel);
+    public string IncomingStopButtonLabel => AppLangResources.Get(AppLangResourceKind.IncomingStopAndReport);
     public bool HasBubbledApprovals => BubbledApprovals.Count > 0;
     public bool HasActiveCollabThread => ActiveCollabThread is not null;
     /// <summary>True when the draft @-mentions at least one existing session (the direct-relay toggle applies).</summary>
@@ -5390,7 +5471,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         Octopus.Core.Agents.CollabMentionKinds.DeviceAgentTarget(device.DeviceId, ag.AgentId),
                         $"{device.Name}/{ag.Name}",
                         ag.AgentId,
-                        Octopus.App.Plugins.PluginText.Get($"在 {device.Name} 上新建分支执行", $"Runs on {device.Name} in a new branch")));
+                        AppLangResources.Format(AppLangResourceKind.CollabMentionDeviceNewBranchHint, device.Name)));
                     if (++deviceCount >= 6) break collectDeviceAgents;
                 }
             }

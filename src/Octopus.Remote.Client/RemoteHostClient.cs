@@ -389,6 +389,15 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public Task<WorkspaceExportMessage> ExportWorkspaceAsync(WorkspaceExportRequestMessage request, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.WorkspaceExport, request, RemoteJsonContext.Default.WorkspaceExportRequestMessage, RemoteJsonContext.Default.WorkspaceExportMessage, cancellationToken);
 
+    /// <summary>Notifies an execution host that the originating computer fetched up to <paramref name="headSha"/> (design/29).</summary>
+    public Task MarkWorkspaceFetchedAsync(string projectId, string workspaceId, string headSha, CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.WorkspaceMarkFetched, new WorkspaceMarkFetchedMessage { ProjectId = projectId, WorkspaceId = workspaceId, HeadSha = headSha },
+            RemoteJsonContext.Default.WorkspaceMarkFetchedMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
+
+    /// <summary>Asks a controller host (e.g. from Mobile) to fetch a remote device workspace back into its local git repo (design/29).</summary>
+    public Task<WorkspaceFetchBackResultMessage> FetchBackWorkspaceAsync(WorkspaceFetchBackMessage request, CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.WorkspaceFetchBack, request, RemoteJsonContext.Default.WorkspaceFetchBackMessage, RemoteJsonContext.Default.WorkspaceFetchBackResultMessage, cancellationToken);
+
     /// <summary>Streams a bundle made by <see cref="ExportWorkspaceAsync"/> into <paramref name="destination"/>; it can be read once.</summary>
     public async Task<long> DownloadBundleAsync(string uploadId, Stream destination, IProgress<double>? progress = null, CancellationToken cancellationToken = default)
     {

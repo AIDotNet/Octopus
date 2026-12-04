@@ -508,6 +508,67 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         }
     }
 
+    public async Task RemoveWorkspaceAsync(RemoteProject project, RemoteBranchWorkspace workspace, bool force = false, bool deleteBranch = false, CancellationToken cancellationToken = default)
+    {
+        var hostId = project.Host.Id;
+        try
+        {
+            var client = _connections.ClientOf(hostId) ?? await _connections.ConnectAsync(hostId).ConfigureAwait(false);
+            if (!client.SupportsWorkspaces)
+            {
+                throw new IOException(MobileLangResources.Get(MobileLangResourceKind.WorkspaceUnsupportedHost));
+            }
+            var result = await client.RemoveWorkspaceAsync(new RemoveWorkspaceMessage
+            {
+                ProjectId = project.Id,
+                WorkspaceId = workspace.Id,
+                Force = force,
+                DeleteBranch = deleteBranch,
+                ForceDeleteBranch = workspace.IsDelegated || force,
+            }, cancellationToken).ConfigureAwait(false);
+            if (!result.Removed)
+            {
+                throw new IOException("Workspace could not be removed because it still has running sessions or uncommitted changes.");
+            }
+            await UiAsync(() =>
+            {
+                for (var i = project.Workspaces.Count - 1; i >= 0; i--)
+                {
+                    if (project.Workspaces[i].Id == workspace.Id) project.Workspaces.RemoveAt(i);
+                }
+                return true;
+            }).ConfigureAwait(false);
+        }
+        catch (RemoteException e)
+        {
+            throw new IOException(e.Message, e);
+        }
+    }
+
+    public async Task<RemoteWorkspaceFetchResult> FetchBackWorkspaceAsync(RemoteProject project, RemoteBranchWorkspace workspace, bool commitDirty = true, CancellationToken cancellationToken = default)
+    {
+        var hostId = project.Host.Id;
+        try
+        {
+            var client = _connections.ClientOf(hostId) ?? await _connections.ConnectAsync(hostId).ConfigureAwait(false);
+            if (!client.SupportsWorkspaces)
+            {
+                return new RemoteWorkspaceFetchResult(false, Error: MobileLangResources.Get(MobileLangResourceKind.WorkspaceUnsupportedHost));
+            }
+            var result = await client.FetchBackWorkspaceAsync(new WorkspaceFetchBackMessage
+            {
+                ProjectId = project.Id,
+                WorkspaceId = workspace.Id,
+                CommitDirty = commitDirty,
+            }, cancellationToken).ConfigureAwait(false);
+            return new RemoteWorkspaceFetchResult(result.Succeeded, result.LocalBranch, result.HeadSha, result.DiffStat, result.Error);
+        }
+        catch (Exception e) when (e is IOException or RemoteException)
+        {
+            return new RemoteWorkspaceFetchResult(false, Error: e.Message);
+        }
+    }
+
     public Task RenameSessionAsync(RemoteSession session, string? title, CancellationToken cancellationToken = default) =>
         WithClientAsync(session.Project.Host, async client =>
         {
@@ -1327,7 +1388,25 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         MobileCollectionSync.SyncByValue(collection, target);
 
     private static RemoteBranchWorkspace MapWorkspace(WorkspaceMessage ws) =>
-        new(ws.Id, ws.Name, ws.Branch, ws.Path, ws.TaskKind, ws.TaskKey, ws.TaskTitle, ws.TaskUrl);
+        new(
+            ws.Id,
+            ws.Name,
+            ws.Branch,
+            ws.Path,
+            ws.TaskKind,
+            ws.TaskKey,
+            ws.TaskTitle,
+            ws.TaskUrl,
+            ws.BaseRef,
+            ws.IsDelegated,
+            ws.OriginDevice,
+            ws.OriginDeviceId,
+            ws.OriginSession,
+            ws.DeviceHostId,
+            ws.DeviceHostName,
+            ws.DeviceIsCloud,
+            ws.SyncState,
+            ws.FetchedLocalBranch);
 
     private static void UpdateSessionWorkspace(RemoteProject project, RemoteSession session, ItemMessage item)
     {
@@ -1361,7 +1440,12 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             SizeOwner = project.Host.Name,
             ParentItemId = item.ParentItemId,
             OriginDevice = item.OriginDevice,
+            OriginDeviceId = item.OriginDeviceId,
             OriginSession = item.OriginSession,
+            OriginSessionId = item.OriginSessionId,
+            ExecutionHostId = item.ExecutionHostId,
+            ExecutionHostName = item.ExecutionHostName,
+            ExecutionHostIsCloud = item.ExecutionHostIsCloud,
         };
     }
 
@@ -1370,7 +1454,12 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     {
         session.ParentItemId = item.ParentItemId;
         session.OriginDevice = item.OriginDevice;
+        session.OriginDeviceId = item.OriginDeviceId;
         session.OriginSession = item.OriginSession;
+        session.OriginSessionId = item.OriginSessionId;
+        session.ExecutionHostId = item.ExecutionHostId;
+        session.ExecutionHostName = item.ExecutionHostName;
+        session.ExecutionHostIsCloud = item.ExecutionHostIsCloud;
     }
 
     private static SessionActivity ActivityOf(string activity) => activity switch

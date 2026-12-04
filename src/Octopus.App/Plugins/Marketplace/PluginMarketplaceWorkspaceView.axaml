@@ -400,8 +400,11 @@
                                                     <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,1,0,0">
                                                         <TextBlock FontSize="11" Foreground="{arc:ArcDesignTokenResource TextMuted}"
                                                                    Text="{Binding PublisherLabel}" VerticalAlignment="Center" />
-                                                        <TextBlock FontSize="11" Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                                                   Text="{Binding DownloadsLabel}" VerticalAlignment="Center" />
+                                                        <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                                                            <lucide:LucideIcon Kind="Download" Size="10.5" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
+                                                            <TextBlock FontSize="11" Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                                       Text="{Binding DownloadsLabel}" VerticalAlignment="Center" />
+                                                        </StackPanel>
                                                     </StackPanel>
                                                 </StackPanel>
                                                 <Panel Grid.Column="2" VerticalAlignment="Center">
@@ -463,8 +466,11 @@
                                                     <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
                                                         <TextBlock FontSize="10.5" Foreground="{arc:ArcDesignTokenResource TextMuted}"
                                                                    Text="{Binding PublisherLabel}" VerticalAlignment="Center" />
-                                                        <TextBlock FontSize="10.5" Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                                                   Text="{Binding DownloadsLabel}" VerticalAlignment="Center" />
+                                                        <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                                                            <lucide:LucideIcon Kind="Download" Size="10" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
+                                                            <TextBlock FontSize="10.5" Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                                       Text="{Binding DownloadsLabel}" VerticalAlignment="Center" />
+                                                        </StackPanel>
                                                         <arc:Badge Size="Small" Tone="{Binding RiskTone}" Content="{Binding RiskShortLabel}" />
                                                     </StackPanel>
                                                 </StackPanel>

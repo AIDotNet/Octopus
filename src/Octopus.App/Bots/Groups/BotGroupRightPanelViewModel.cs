@@ -59,7 +59,7 @@ public sealed partial class BotGroupRightMemberViewModel(
                 ? AppLangResources.Get(AppLangResourceKind.BotPausedTag)
                 : PluginText.Get("空闲", "Idle");
     public string MentionButtonLabel => PluginText.Get("@ 提及", "@ Mention");
-    public string InspectButtonLabel => PluginText.Get("查看过程 ›", "Trace ›");
+    public string InspectButtonLabel => PluginText.Get("查看过程", "Trace");
 
     [ObservableProperty] public partial bool IsInspectSelected { get; set; }
 

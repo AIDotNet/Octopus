@@ -17,6 +17,9 @@ public interface ICollabRemoteHosts
 
     string HostName(string hostId);
 
+    /// <summary>This computer's immutable device id, when loaded (design/29: passed in OriginDeviceId to prevent self-origin badges).</summary>
+    string? LocalDeviceId => null;
+
     /// <summary>Asks the sidebar to bring that host's projects in line (a delegate was started there).</summary>
     void RequestSync(string hostId);
 
@@ -38,6 +41,17 @@ public interface ICollabRemoteHosts
     Task<CollabDeviceWorkspace> PrepareDeviceWorkspaceAsync(
         Project project, string hostId, string agentId, string branch, string baseDirectory, CancellationToken ct) =>
         throw new NotSupportedException("Branch workspaces on other computers are not available.");
+
+    Task<CollabDeviceWorkspace> PrepareDeviceWorkspaceAsync(
+        Project project,
+        string hostId,
+        string agentId,
+        string branch,
+        string baseDirectory,
+        string? originSession,
+        string? originSessionId,
+        CancellationToken ct) =>
+        PrepareDeviceWorkspaceAsync(project, hostId, agentId, branch, baseDirectory, ct);
 
     Task<Octopus.App.Services.Workspaces.DeviceWorkspaceStatus> GetDeviceWorkspaceStatusAsync(
         Project project, ProjectWorkspace workspace, CancellationToken ct) =>
@@ -130,10 +144,12 @@ public sealed class RuntimeCollabRemoteHosts : ICollabRemoteHosts, IDisposable
         }
     }
 
+    public string? LocalDeviceId => _runtime.LocalDeviceId;
+
     public IReadOnlyList<Tools.CollabDeviceInfo> ListDevices() =>
     [
         .. _runtime.Hosts.Peers
-            .Where(p => p.Kind == Octopus.Remote.Security.DeviceKind.Desktop)
+            .Where(p => Octopus.Remote.Security.DeviceKindExtensions.IsHost(p.Kind))
             .Select(p => new Tools.CollabDeviceInfo(
                 p.Id,
                 p.Name,
@@ -141,11 +157,22 @@ public sealed class RuntimeCollabRemoteHosts : ICollabRemoteHosts, IDisposable
                 [.. _runtime.AgentsOf(p.Id).Select(a => new Tools.CollabDeviceAgentInfo(a.Id, a.Name, a.IsDefault))])),
     ];
 
+    public Task<CollabDeviceWorkspace> PrepareDeviceWorkspaceAsync(
+        Project project, string hostId, string agentId, string branch, string baseDirectory, CancellationToken ct) =>
+        PrepareDeviceWorkspaceAsync(project, hostId, agentId, branch, baseDirectory, originSession: null, originSessionId: null, ct);
+
     public async Task<CollabDeviceWorkspace> PrepareDeviceWorkspaceAsync(
-        Project project, string hostId, string agentId, string branch, string baseDirectory, CancellationToken ct)
+        Project project,
+        string hostId,
+        string agentId,
+        string branch,
+        string baseDirectory,
+        string? originSession,
+        string? originSessionId,
+        CancellationToken ct)
     {
         if (_devices is null || _projects is null) throw new NotSupportedException("Branch workspaces on other computers are not available.");
-        var made = await _devices.CreateDelegatedAsync(project, hostId, branch, baseDirectory, ct).ConfigureAwait(false);
+        var made = await _devices.CreateDelegatedAsync(project, hostId, branch, baseDirectory, originSession, originSessionId, ct).ConfigureAwait(false);
         if (made is not { Succeeded: true, Workspace: { } workspace }) throw new InvalidOperationException(made.Error ?? "The branch workspace could not be made.");
         var client = await ConnectClientAsync(hostId, ct).ConfigureAwait(false);
         var backend = _projects.DeviceBackend(project, hostId, agentId, client);

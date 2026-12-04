@@ -50,6 +50,7 @@ public partial class HostsPage : Page, IClosablePage
             DeleteAccountConfirmDialog,
             StopCloudConfirmDialog,
             DeviceSwitcherSheet,
+            CloudPreviewSheet,
             GlobalSearchSheet,
             NewBotGroupSheet,
             NewBotSheet,
@@ -148,6 +149,7 @@ public partial class HostsPage : Page, IClosablePage
             case nameof(HostsViewModel.IsLocalOpen):
             case nameof(HostsViewModel.IsStopCloudConfirmOpen):
             case nameof(HostsViewModel.IsDeviceSwitcherOpen):
+            case nameof(HostsViewModel.IsCloudPreviewOpen):
                 SyncHostOverlays();
                 break;
         }
@@ -196,6 +198,7 @@ public partial class HostsPage : Page, IClosablePage
         if (_viewModel.IsDeleteAccountConfirmOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, DeleteAccountConfirmDialog, _overlayOrder);
         if (_viewModel.IsStopCloudConfirmOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, StopCloudConfirmDialog, _overlayOrder);
         if (_viewModel.IsDeviceSwitcherOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, DeviceSwitcherSheet, _overlayOrder);
+        if (_viewModel.IsCloudPreviewOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, CloudPreviewSheet, _overlayOrder);
     }
 
     private void SyncBotOverlays()

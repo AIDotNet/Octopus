@@ -10,6 +10,7 @@
     <UserControl.Styles>
         <Style Selector="Border.item-drag-handle">
             <Setter Property="Opacity" Value="0" />
+            <Setter Property="IsHitTestVisible" Value="False" />
             <Setter Property="Transitions">
                 <Transitions>
                     <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
@@ -17,165 +18,212 @@
             </Setter>
         </Style>
         <Style Selector="Button#RowButton:pointerover Border.item-drag-handle">
-            <Setter Property="Opacity" Value="0.65" />
+            <Setter Property="Opacity" Value="0.72" />
+            <Setter Property="IsHitTestVisible" Value="True" />
         </Style>
         <Style Selector="Border.item-drag-handle:pointerover">
             <Setter Property="Opacity" Value="1" />
+        </Style>
+        <Style Selector="Button#RowButton.twoline">
+            <Setter Property="Height" Value="NaN" />
+            <Setter Property="MinHeight" Value="38" />
+            <Setter Property="Padding" Value="0,4" />
+        </Style>
+        <Style Selector="TextBlock.meta-cloud">
+            <Setter Property="Foreground" Value="{DynamicResource OctopusCloudForeground}" />
+        </Style>
+        <Style Selector="TextBlock.meta-peer">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        </Style>
+        <Style Selector="TextBlock.meta-sync-ok">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
+        </Style>
+        <Style Selector="TextBlock.meta-sync-warn">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Warning}" />
+        </Style>
+        <Style Selector="TextBlock.meta-sync-danger">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
         </Style>
     </UserControl.Styles>
     <Panel x:Name="RowRoot">
     <StackPanel>
     <Grid>
-        <Button x:Name="RowButton" Classes="row" Classes.selected="{Binding IsActive}" Classes.waiting="{Binding IsWaiting}" Height="{DynamicResource OctopusItemRowHeight}"
+        <Button x:Name="RowButton" Classes="row" Classes.selected="{Binding IsActive}" Classes.waiting="{Binding IsWaiting}"
+                Classes.twoline="{Binding HasMetaLine}"
+                Height="{DynamicResource OctopusItemRowHeight}"
                 Command="{Binding ActivateCommand}" DoubleTapped="OnDoubleTapped"
                 AutomationProperties.Name="{Binding Title}"
                 IsVisible="{Binding !IsRenaming}">
-            <Grid ColumnDefinitions="Auto,*,Auto" Margin="{DynamicResource OctopusItemRowMargin}">
-                <common:AgentIcon IsVisible="{Binding IsAgent}" AgentId="{Binding AgentId}" AgentName="{Binding Title}"
-                                  Size="{DynamicResource OctopusItemAgentIconSize}" Margin="{DynamicResource OctopusItemAgentIconMargin}" />
-                <lucide:LucideIcon IsVisible="{Binding IsTerminal}" Kind="SquareTerminal" Size="{DynamicResource OctopusItemIconSize}" Margin="{DynamicResource OctopusItemIconMargin}" />
-                <lucide:LucideIcon IsVisible="{Binding IsFile}" Kind="FileText" Size="{DynamicResource OctopusItemIconSize}" Margin="{DynamicResource OctopusItemIconMargin}" />
-                <lucide:LucideIcon IsVisible="{Binding IsPlugin}" Kind="LayoutGrid" Size="{DynamicResource OctopusItemIconSize}" Margin="{DynamicResource OctopusItemIconMargin}" />
-                <TextBlock Grid.Column="1" Classes="body" VerticalAlignment="Center" Text="{Binding Title}"
-                           TextTrimming="CharacterEllipsis" />
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" Margin="4,0,0,0" VerticalAlignment="Center">
-                    <!-- Direct spawned child agents pill (Scheme C): compact count toggle with warning tint if any child awaits approval. -->
-                    <Button x:Name="SpawnedChildrenToggleButton" Classes="row" Height="18" VerticalAlignment="Center"
-                            IsVisible="{Binding HasSpawnedChildren}"
-                            Command="{Binding ToggleChildrenExpandedCommand}">
-                        <Border Background="{arc:ArcDesignTokenResource Surface}"
-                                BorderBrush="{arc:ArcDesignTokenResource Border}"
-                                BorderThickness="1"
+            <Grid RowDefinitions="Auto,Auto" Margin="{DynamicResource OctopusItemRowMargin}">
+                <!-- Line 1: Icon + generous Title (*) + compact right status/count slot (zero DragHandle width theft). -->
+                <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto">
+                    <Panel Grid.Column="0" VerticalAlignment="Center">
+                        <common:AgentIcon IsVisible="{Binding IsAgent}" AgentId="{Binding AgentId}" AgentName="{Binding Title}"
+                                          Size="{DynamicResource OctopusItemAgentIconSize}" Margin="{DynamicResource OctopusItemAgentIconMargin}" />
+                        <lucide:LucideIcon IsVisible="{Binding IsTerminal}" Kind="SquareTerminal" Size="{DynamicResource OctopusItemIconSize}" Margin="{DynamicResource OctopusItemIconMargin}" />
+                        <lucide:LucideIcon IsVisible="{Binding IsFile}" Kind="FileText" Size="{DynamicResource OctopusItemIconSize}" Margin="{DynamicResource OctopusItemIconMargin}" />
+                        <lucide:LucideIcon IsVisible="{Binding IsPlugin}" Kind="LayoutGrid" Size="{DynamicResource OctopusItemIconSize}" Margin="{DynamicResource OctopusItemIconMargin}" />
+                    </Panel>
+                    <TextBlock Grid.Column="1" Classes="body" VerticalAlignment="Center" Text="{Binding Title}"
+                               TextTrimming="CharacterEllipsis" />
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" Margin="4,0,0,0" VerticalAlignment="Center">
+                        <!-- Direct spawned child agents pill (Scheme C): compact count toggle with warning tint if any child awaits approval. -->
+                        <Button x:Name="SpawnedChildrenToggleButton" Classes="row" Height="18" VerticalAlignment="Center"
+                                IsVisible="{Binding HasSpawnedChildren}"
+                                Command="{Binding ToggleChildrenExpandedCommand}">
+                            <Border Background="{arc:ArcDesignTokenResource Surface}"
+                                    BorderBrush="{arc:ArcDesignTokenResource Border}"
+                                    BorderThickness="1"
+                                    CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
+                                    Padding="5,0">
+                                <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                                    <lucide:LucideIcon Kind="CornerDownRight" Size="10" Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding SpawnedChildrenCount}" FontSize="10" FontWeight="SemiBold"
+                                               Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
+                                    <Ellipse Width="5" Height="5" VerticalAlignment="Center" IsVisible="{Binding HasWaitingChild}"
+                                             Fill="{arc:ArcDesignTokenResource Warning}" />
+                                    <lucide:LucideIcon Classes="disclosure-chevron" Classes.expanded="{Binding IsChildrenExpanded}"
+                                                       Kind="ChevronDown" Size="10" VerticalAlignment="Center"
+                                                       Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                                </StackPanel>
+                            </Border>
+                        </Button>
+                        <!-- Active peer negotiation badge for sibling sessions collaborating via @-mentions (never for parent-child). -->
+                        <Border IsVisible="{Binding HasPeerThreads}" VerticalAlignment="Center"
+                                Background="{arc:ArcDesignTokenResource AccentSubtle}"
                                 CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
-                                Padding="5,0">
-                            <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                                <TextBlock Text="↳" FontSize="10" Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
-                                <TextBlock Text="{Binding SpawnedChildrenCount}" FontSize="10" FontWeight="SemiBold"
-                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
-                                <Ellipse Width="5" Height="5" VerticalAlignment="Center" IsVisible="{Binding HasWaitingChild}"
-                                         Fill="{arc:ArcDesignTokenResource Warning}" />
-                                <lucide:LucideIcon Classes="disclosure-chevron" Classes.expanded="{Binding IsChildrenExpanded}"
-                                                   Kind="ChevronDown" Size="10" VerticalAlignment="Center"
-                                                   Foreground="{arc:ArcDesignTokenResource TextMuted}" />
-                            </StackPanel>
+                                Padding="4,1">
+                            <lucide:LucideIcon Kind="ArrowLeftRight" Size="10"
+                                               Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
                         </Border>
-                    </Button>
-                    <!-- Active peer negotiation badge for sibling sessions collaborating via @-mentions. -->
-                    <Border IsVisible="{Binding HasPeerThreads}" VerticalAlignment="Center"
-                            Background="{arc:ArcDesignTokenResource AccentSubtle}"
-                            CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
-                            Padding="4,1">
-                        <lucide:LucideIcon Kind="ArrowLeftRight" Size="10"
-                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
-                    </Border>
-                    <!-- Isolation micro-badge on spawned child rows (wt = worktree, ro = read-only). -->
-                    <Border IsVisible="{Binding HasIsolationBadge}" VerticalAlignment="Center"
-                            Background="{arc:ArcDesignTokenResource SurfaceMuted}"
-                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
-                            BorderThickness="1"
-                            CornerRadius="4"
-                            Padding="3,0">
-                        <TextBlock Text="{Binding IsolationBadge}" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                   FontSize="9.5" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
-                    </Border>
-                    <!-- A delegate running on another computer, nested under the session here that started it. -->
-                    <Border IsVisible="{Binding HasHostBadge}" VerticalAlignment="Center"
-                            Background="{arc:ArcDesignTokenResource AccentSubtle}"
-                            CornerRadius="4"
-                            Padding="3,0"
-                            arc:Tooltip.Tip="{Binding HostBadgeTip}">
-                        <StackPanel Orientation="Horizontal" Spacing="2">
-                            <lucide:LucideIcon Kind="Monitor" Size="9" VerticalAlignment="Center"
-                                               Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
-                            <TextBlock Text="{Binding HostBadge}" MaxWidth="90" TextTrimming="CharacterEllipsis"
-                                       FontSize="9.5" Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Border>
-                    <!-- Work another session delegated here, often from another computer. -->
-                    <Border IsVisible="{Binding HasOrigin}" VerticalAlignment="Center"
-                            Background="{arc:ArcDesignTokenResource SurfaceMuted}"
-                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
-                            BorderThickness="1"
-                            CornerRadius="4"
-                            Padding="3,0"
-                            arc:Tooltip.Tip="{Binding OriginTip}">
-                        <StackPanel Orientation="Horizontal" Spacing="2">
-                            <lucide:LucideIcon Kind="ArrowDownLeft" Size="9" VerticalAlignment="Center"
-                                               Foreground="{arc:ArcDesignTokenResource TextMuted}" />
-                            <TextBlock Text="{Binding OriginText}" MaxWidth="110" TextTrimming="CharacterEllipsis"
-                                       FontSize="9.5" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Border>
-                    <!-- Subagents: de-noised compact count pill (single semantic bot icon + finished|total ratio); click to expand cards below. -->
-                    <Button x:Name="SubagentsToggleButton" Classes="row" Height="18" VerticalAlignment="Center"
-                            IsVisible="{Binding Subagents.HasAny, FallbackValue=False}"
-                            Command="{Binding Subagents.ToggleExpandedCommand, FallbackValue={x:Null}}"
-                            AutomationProperties.Name="{l:AppLangResource SubagentsToggle}"
-                            arc:Tooltip.Tip="{Binding Subagents.ToggleTip, FallbackValue={x:Null}}">
-                        <Border Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                        <!-- Isolation micro-badge (only shown when meaningful: ro, or wt outside worktree groups without branch label). -->
+                        <Border IsVisible="{Binding HasIsolationBadge}" VerticalAlignment="Center"
+                                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
                                 BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                                 BorderThickness="1"
-                                CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
-                                Padding="5,0">
-                            <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-                                <Panel VerticalAlignment="Center">
-                                    <lucide:LucideIcon Kind="Bot" Size="10.5"
-                                                       IsVisible="{Binding Subagents.HasRunning, FallbackValue=False}"
-                                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
-                                    <lucide:LucideIcon Kind="Bot" Size="10.5"
-                                                       IsVisible="{Binding !Subagents.HasRunning, FallbackValue=False}"
-                                                       Foreground="{arc:ArcDesignTokenResource Success}" />
-                                </Panel>
-                                <TextBlock Text="{Binding Subagents.CountText, FallbackValue=''}"
-                                           FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                           FontSize="9.5" FontWeight="SemiBold"
-                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}"
-                                           VerticalAlignment="Center" />
-                                <lucide:LucideIcon Classes="disclosure-chevron"
-                                                   Classes.expanded="{Binding Subagents.IsExpanded, FallbackValue=False}"
-                                                   Kind="ChevronDown" Size="9.5" VerticalAlignment="Center"
-                                                   Foreground="{arc:ArcDesignTokenResource TextMuted}" />
-                            </StackPanel>
+                                CornerRadius="4"
+                                Padding="3,0">
+                            <TextBlock Text="{Binding IsolationBadge}" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                       FontSize="9.5" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
                         </Border>
-                    </Button>
-                    <TextBlock Classes="hint" VerticalAlignment="Center"
-                               IsVisible="{Binding HasModel}" Text="{Binding ModelName}" MaxWidth="80"
-                               TextTrimming="CharacterEllipsis" />
-                    <!-- Attention-Tiered Live Calm Indicators:
-                         Tier 0: Waiting (amber pulsing halo dot) / Error (danger dot)
-                         Tier 1: Focused Active Working (calm Accent breathing halo dot)
-                         Tier 2: Background Working (smooth gliding indeterminate Accent bar)
-                         Tier 3: Done Unread (soft success dot) -->
-                    <common:CalmActivityIndicator Mode="PulseDot" Width="12" Height="12" VerticalAlignment="Center"
-                                                  IsVisible="{Binding IsFocusedWorking}" />
-                    <common:CalmActivityIndicator Mode="ShimmerBar" Width="16" Height="5" VerticalAlignment="Center"
-                                                  IsVisible="{Binding IsBackgroundWorking}"
-                                                  arc:Tooltip.Tip="{Binding BackgroundWorkingTip}" />
-                    <common:CalmActivityIndicator Mode="PulseDot" Width="12" Height="12" VerticalAlignment="Center"
-                                                  IsVisible="{Binding IsWaiting}"
-                                                  Foreground="{arc:ArcDesignTokenResource Warning}"
-                                                  arc:Tooltip.Tip="{l:AppLangResource ItemWaitingTip}" />
-                    <Ellipse Width="7" Height="7" VerticalAlignment="Center" IsVisible="{Binding HasError}"
-                             Fill="{arc:ArcDesignTokenResource Danger}" />
-                    <lucide:LucideIcon Kind="Pin" Size="10.5" VerticalAlignment="Center"
-                                       IsVisible="{Binding IsPinned}"
-                                       Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                       arc:Tooltip.Tip="{l:AppLangResource ItemPinnedTip}" />
-                    <Ellipse Width="6.5" Height="6.5" VerticalAlignment="Center" IsVisible="{Binding IsDone}"
-                             Fill="{arc:ArcDesignTokenResource Success}"
-                             arc:Tooltip.Tip="{l:AppLangResource ItemDoneTip}" />
-                    <!-- Top-level drag grip (⠿): shown on hover right on the main row, never floating beside child agents. -->
-                    <Border x:Name="DragHandle" Classes="item-drag-handle"
+                        <!-- Subagents: de-noised compact count pill (single semantic bot icon + finished|total ratio); click to expand cards below. -->
+                        <Button x:Name="SubagentsToggleButton" Classes="row" Height="18" VerticalAlignment="Center"
+                                IsVisible="{Binding Subagents.HasAny, FallbackValue=False}"
+                                Command="{Binding Subagents.ToggleExpandedCommand, FallbackValue={x:Null}}"
+                                AutomationProperties.Name="{l:AppLangResource SubagentsToggle}"
+                                arc:Tooltip.Tip="{Binding Subagents.ToggleTip, FallbackValue={x:Null}}">
+                            <Border Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                    BorderThickness="1"
+                                    CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
+                                    Padding="5,0">
+                                <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                                    <Panel VerticalAlignment="Center">
+                                        <lucide:LucideIcon Kind="Bot" Size="10.5"
+                                                           IsVisible="{Binding Subagents.HasRunning, FallbackValue=False}"
+                                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                                        <lucide:LucideIcon Kind="Bot" Size="10.5"
+                                                           IsVisible="{Binding !Subagents.HasRunning, FallbackValue=False}"
+                                                           Foreground="{arc:ArcDesignTokenResource Success}" />
+                                    </Panel>
+                                    <TextBlock Text="{Binding Subagents.CountText, FallbackValue=''}"
+                                               FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                               FontSize="9.5" FontWeight="SemiBold"
+                                               Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                               VerticalAlignment="Center" />
+                                    <lucide:LucideIcon Classes="disclosure-chevron"
+                                                       Classes.expanded="{Binding Subagents.IsExpanded, FallbackValue=False}"
+                                                       Kind="ChevronDown" Size="9.5" VerticalAlignment="Center"
+                                                       Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                                </StackPanel>
+                            </Border>
+                        </Button>
+                        <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center"
+                                    IsVisible="{Binding ShowInlineModel}">
+                            <lucide:LucideIcon Kind="Zap" Size="10" VerticalAlignment="Center"
+                                               IsVisible="{Binding IsTunnelModel}"
+                                               Foreground="{arc:ArcDesignTokenResource Warning}" />
+                            <TextBlock Classes="hint" VerticalAlignment="Center"
+                                       Text="{Binding ModelName}" MaxWidth="72"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <!-- Attention-Tiered Live Calm Indicators -->
+                        <common:CalmActivityIndicator Mode="PulseDot" Width="12" Height="12" VerticalAlignment="Center"
+                                                      IsVisible="{Binding IsFocusedWorking}" />
+                        <common:CalmActivityIndicator Mode="ShimmerBar" Width="16" Height="5" VerticalAlignment="Center"
+                                                      IsVisible="{Binding IsBackgroundWorking}"
+                                                      arc:Tooltip.Tip="{Binding BackgroundWorkingTip}" />
+                        <common:CalmActivityIndicator Mode="PulseDot" Width="12" Height="12" VerticalAlignment="Center"
+                                                      IsVisible="{Binding IsWaiting}"
+                                                      Foreground="{arc:ArcDesignTokenResource Warning}"
+                                                      arc:Tooltip.Tip="{l:AppLangResource ItemWaitingTip}" />
+                        <Ellipse Width="7" Height="7" VerticalAlignment="Center" IsVisible="{Binding HasError}"
+                                 Fill="{arc:ArcDesignTokenResource Danger}" />
+                        <lucide:LucideIcon Kind="Pin" Size="10.5" VerticalAlignment="Center"
+                                           IsVisible="{Binding IsPinned}"
+                                           Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                           arc:Tooltip.Tip="{l:AppLangResource ItemPinnedTip}" />
+                        <Ellipse Width="6.5" Height="6.5" VerticalAlignment="Center" IsVisible="{Binding IsDone}"
+                                 Fill="{arc:ArcDesignTokenResource Success}"
+                                 arc:Tooltip.Tip="{l:AppLangResource ItemDoneTip}" />
+                    </StackPanel>
+                    <!-- Hover-only overlay drag grip (zero permanent horizontal reservation). -->
+                    <Border x:Name="DragHandle" Grid.Column="0" Classes="item-drag-handle"
                             IsVisible="{Binding CanReorder}"
-                            Background="Transparent"
-                            Width="16" Height="22"
-                            VerticalAlignment="Center"
+                            Background="{arc:ArcDesignTokenResource Surface}"
+                            CornerRadius="4"
+                            Width="16" Height="18"
+                            HorizontalAlignment="Left" VerticalAlignment="Center"
                             Cursor="Hand"
                             arc:Tooltip.Tip="{l:AppLangResource DragToReorder}">
-                        <lucide:LucideIcon Kind="GripVertical" Size="12"
+                        <lucide:LucideIcon Kind="GripVertical" Size="11.5"
                                            HorizontalAlignment="Center" VerticalAlignment="Center"
                                            Foreground="{arc:ArcDesignTokenResource TextMuted}" />
                     </Border>
+                </Grid>
+
+                <!-- Line 2 (Progressive Meta Line, design/29 §5.1): shown ONLY for cross-device / branch / external-origin rows. -->
+                <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="5"
+                            IsVisible="{Binding HasMetaLine}"
+                            Margin="21,2,0,0" VerticalAlignment="Center">
+                    <!-- Execution device (Cloud = cyan Cloud icon, Peer = accent Monitor icon). -->
+                    <StackPanel Orientation="Horizontal" Spacing="3" IsVisible="{Binding HasHostBadge}" VerticalAlignment="Center"
+                                arc:Tooltip.Tip="{Binding HostBadgeTip}">
+                        <lucide:LucideIcon Kind="{Binding HostIconKind}" Size="9.5" VerticalAlignment="Center"
+                                           IsVisible="{Binding IsCloudHost}" Foreground="{DynamicResource OctopusCloudForeground}" />
+                        <lucide:LucideIcon Kind="{Binding HostIconKind}" Size="9.5" VerticalAlignment="Center"
+                                           IsVisible="{Binding !IsCloudHost}" Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                        <TextBlock Text="{Binding HostBadge}" FontSize="10" FontWeight="SemiBold"
+                                   Classes.meta-cloud="{Binding IsCloudHost}"
+                                   Classes.meta-peer="{Binding !IsCloudHost}"
+                                   MaxWidth="88" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <!-- Short worktree branch label (e.g. agy-8097 for collab/agy-8097). -->
+                    <StackPanel Orientation="Horizontal" Spacing="2" IsVisible="{Binding HasShortBranch}" VerticalAlignment="Center"
+                                arc:Tooltip.Tip="{Binding FullBranchTip}">
+                        <lucide:LucideIcon Kind="GitBranch" Size="9.5" VerticalAlignment="Center"
+                                           Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                        <TextBlock Text="{Binding ShortBranchLabel}" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                   FontSize="10" Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                   MaxWidth="86" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <!-- External delegation origin (never shown when origin == current viewing device). -->
+                    <StackPanel Orientation="Horizontal" Spacing="2" IsVisible="{Binding HasOrigin}" VerticalAlignment="Center"
+                                arc:Tooltip.Tip="{Binding OriginTip}">
+                        <lucide:LucideIcon Kind="ArrowDownLeft" Size="9.5" VerticalAlignment="Center"
+                                           Foreground="{arc:ArcDesignTokenResource Warning}" />
+                        <TextBlock Text="{Binding OriginText}" FontSize="10" FontWeight="Medium"
+                                   Foreground="{arc:ArcDesignTokenResource Warning}"
+                                   MaxWidth="115" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <!-- Cross-device worktree sync/fetch status -->
+                    <TextBlock IsVisible="{Binding HasSyncStatus}" Text="{Binding SyncStatusText}"
+                               FontSize="10" FontWeight="Medium"
+                               Classes.meta-sync-ok="{Binding IsSyncSuccess}"
+                               Classes.meta-sync-warn="{Binding IsSyncWarning}"
+                               Classes.meta-sync-danger="{Binding IsSyncDanger}"
+                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                               VerticalAlignment="Center" />
                 </StackPanel>
             </Grid>
         </Button>
@@ -198,8 +246,8 @@
             <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:ItemRowViewModel">
                     <Grid ColumnDefinitions="Auto,*">
-                        <TextBlock Text="↳" FontSize="11" Margin="0,0,2,0" VerticalAlignment="Top" Padding="0,5,0,0"
-                                   Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                        <lucide:LucideIcon Kind="CornerDownRight" Size="11" Margin="0,6,2,0" VerticalAlignment="Top"
+                                           Foreground="{arc:ArcDesignTokenResource TextMuted}" />
                         <vm:ItemRowView Grid.Column="1" />
                     </Grid>
                 </DataTemplate>

@@ -12,6 +12,12 @@ namespace Octopus.Mobile.Shell;
 public interface INavigator
 {
     void ShowHost(RemoteHost host);
+    /// <summary>Switches the currently open host page directly to another computer without stacking host pages.</summary>
+    void ReplaceHost(RemoteHost host)
+    {
+        Back();
+        ShowHost(host);
+    }
     /// <summary>Opens the dedicated workspace for a Bot (Chats/Sessions, Home, Connectors, Settings).</summary>
     void ShowBot(RemoteBot bot, BotDetailTab initialTab = BotDetailTab.Sessions) { }
     /// <summary>Opens a multi-bot Group Room (optionally focused on a specific thread).</summary>

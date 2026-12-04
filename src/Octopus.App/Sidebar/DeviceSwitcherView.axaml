@@ -72,7 +72,7 @@
                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                             <Border IsVisible="{Binding HasWaiting}" MinWidth="16" Height="16" Padding="4,0"
                                     CornerRadius="8" Background="{arc:ArcDesignTokenResource Warning}">
-                                <TextBlock FontSize="10" FontWeight="Bold" Foreground="#1C1405"
+                                <TextBlock FontSize="10" FontWeight="Bold" Foreground="{DynamicResource OctopusWarningBadgeForeground}"
                                            HorizontalAlignment="Center" VerticalAlignment="Center"
                                            Text="{Binding WaitingBadgeText}" />
                             </Border>
@@ -108,6 +108,19 @@
                                 AutomationProperties.Name="{l:AppLangResource SettingsRemoteHostsRemove}"
                                 arc:Tooltip.Tip="{l:AppLangResource SettingsRemoteHostsRemove}" arc:Tooltip.Side="Right">
                         <lucide:LucideIcon Kind="Trash2" Size="12" Foreground="{arc:ArcDesignTokenResource Danger}" />
+                    </arc:Button>
+                    <arc:Button Classes="icon" Variant="Ghost"
+                                Width="24" Height="24"
+                                IsVisible="{Binding CanToggleCollabMention}"
+                                Command="{Binding ToggleCollabMentionCommand}"
+                                AutomationProperties.Name="{Binding CollabMentionTooltip}"
+                                arc:Tooltip.Tip="{Binding CollabMentionTooltip}" arc:Tooltip.Side="Right">
+                        <Panel>
+                            <lucide:LucideIcon Kind="AtSign" Size="12" IsVisible="{Binding IsCollabMentionable}"
+                                               Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                            <lucide:LucideIcon Kind="AtSign" Size="12" IsVisible="{Binding !IsCollabMentionable}"
+                                               Foreground="{arc:ArcDesignTokenResource TextMuted}" Opacity="0.55" />
+                        </Panel>
                     </arc:Button>
                     <arc:Button Classes="icon" Variant="Ghost"
                                 Width="24" Height="24"

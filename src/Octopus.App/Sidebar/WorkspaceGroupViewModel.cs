@@ -7,6 +7,7 @@ using Octopus.App.Services.Workspaces;
 using Octopus.App.Settings.Sandboxes;
 using Octopus.Core.Projects;
 using Octopus.Core.Sandboxes;
+using TKCode.Arc.Icons.Lucide;
 
 namespace Octopus.App.Sidebar;
 
@@ -28,6 +29,7 @@ public sealed partial class WorkspaceGroupViewModel : ObservableObject
     private readonly Func<WorkspaceGroupViewModel, Task>? _pushBranch;
     private readonly Action<string>? _openUrl;
     private readonly Func<WorkspaceGroupViewModel, Task>? _fetchBack;
+    private readonly Action? _jumpToClaimed;
 
     public WorkspaceGroupViewModel(
         ProjectWorkspace? workspace,
@@ -52,15 +54,27 @@ public sealed partial class WorkspaceGroupViewModel : ObservableObject
         Func<WorkspaceGroupViewModel, Task>? pushBranch = null,
         bool isPathMissing = false,
         WorkspacePathIssue? pathIssue = null,
-        Func<WorkspaceGroupViewModel, Task>? fetchBack = null)
+        Func<WorkspaceGroupViewModel, Task>? fetchBack = null,
+        bool isDeviceCloud = false,
+        bool isDelegatedArchive = false,
+        string? originDeviceName = null,
+        string? syncBadgeText = null,
+        string? claimedByProjectName = null,
+        Action? jumpToClaimed = null)
     {
         _fetchBack = fetchBack;
+        _jumpToClaimed = jumpToClaimed;
         Workspace = workspace;
-        IsDefault = workspace is null;
+        IsDelegatedArchive = isDelegatedArchive;
+        IsDefault = workspace is null && !isDelegatedArchive;
         WorkspaceId = workspace?.Id ?? IItemOpener.DefaultWorkspaceId;
         DisplayName = displayName;
         FullPath = fullPath;
         ShortPath = shortPath;
+        IsDeviceCloud = isDeviceCloud || workspace?.Device?.IsCloud == true;
+        OriginDeviceName = originDeviceName;
+        SyncBadgeText = syncBadgeText;
+        ClaimedByProjectName = claimedByProjectName;
         PathIssue = pathIssue ?? (isPathMissing ? WorkspacePathIssue.Missing : WorkspacePathIssue.None);
         TaskKey = workspace?.Task?.Key;
         TaskTitle = workspace?.Task?.Title;
@@ -92,17 +106,39 @@ public sealed partial class WorkspaceGroupViewModel : ObservableObject
 
     /// <summary>True when the worktree is on another computer (design/27): no local folder, no sandbox here.</summary>
     public bool IsOnDevice => Workspace?.IsOnOtherDevice() == true;
+    public bool IsDeviceCloud { get; }
+    public LucideIconKind DeviceIconKind => IsDeviceCloud ? LucideIconKind.Cloud : LucideIconKind.Monitor;
     public string DeviceName => Workspace?.Device?.HostName is { Length: > 0 } name ? name : Workspace?.Device?.HostId ?? "";
     /// <summary>The device reported that the workspace no longer exists there.</summary>
     public bool IsDeviceMissing => Workspace?.Device?.Missing == true;
     public string DeviceTip => IsDeviceMissing
-        ? Octopus.App.Plugins.PluginText.Get($"「{DeviceName}」上已找不到这个工作区", $"This workspace is no longer on \"{DeviceName}\"")
-        : Octopus.App.Plugins.PluginText.Get($"在「{DeviceName}」上运行", $"Runs on \"{DeviceName}\"");
-    public bool CanReveal => !IsOnDevice;
+        ? AppLangResources.Format(AppLangResourceKind.WorkspaceDeviceMissingTip, DeviceName)
+        : AppLangResources.Format(AppLangResourceKind.WorkspaceRunsOnDeviceTip, DeviceName);
+
+    /// <summary>True for the folded "Delegated Workspaces Archive" container group (design/29 §4.1).</summary>
+    public bool IsDelegatedArchive { get; }
+    /// <summary>Originating computer name when viewing an incoming external delegated worktree on the execution device.</summary>
+    public string? OriginDeviceName { get; }
+    public bool HasOriginDevice => !string.IsNullOrEmpty(OriginDeviceName);
+    public string OriginDeviceBadge => HasOriginDevice
+        ? AppLangResources.Format(AppLangResourceKind.SidebarCollabDelegatedFromDevice, OriginDeviceName!)
+        : "";
+    public string? SyncBadgeText { get; }
+    public bool HasSyncBadge => !string.IsNullOrEmpty(SyncBadgeText);
+    /// <summary>When viewing a remote host whose worktree is already claimed by a local project (design/29 §6.1).</summary>
+    public string? ClaimedByProjectName { get; }
+    public bool IsClaimedByLocal => !string.IsNullOrEmpty(ClaimedByProjectName);
+    public string ClaimedHandoffLabel => IsClaimedByLocal
+        ? AppLangResources.Format(AppLangResourceKind.WorkspaceClaimedByLocalLabel, ClaimedByProjectName!)
+        : "";
+    public bool CanAddItem => !IsDelegatedArchive && !IsClaimedByLocal;
+    public bool ShowRunConfigsAction => !IsOnDevice && !IsDelegatedArchive && !IsClaimedByLocal;
+    public bool HasHeaderSubline => IsOnDevice || HasOriginDevice || HasSandbox || HasPathIssue || HasSyncBadge || IsClaimedByLocal;
+    public bool CanReveal => !IsOnDevice && !IsDelegatedArchive && !IsClaimedByLocal;
     public bool CanFetchBack => IsOnDevice && !IsDeviceMissing && _fetchBack is not null;
-    public string FetchBackLabel => Octopus.App.Plugins.PluginText.Get("取回到本机…", "Fetch to This Computer…");
+    public string FetchBackLabel => AppLangResources.Get(AppLangResourceKind.SidebarFetchBackWorkspace);
     public bool IsDefault { get; }
-    public bool IsWorktree => !IsDefault;
+    public bool IsWorktree => !IsDefault && !IsDelegatedArchive;
     /// <summary>Value passed to <see cref="Launcher.LauncherRequest.Raise"/>: <c>""</c> for default, or the worktree id.</summary>
     public string WorkspaceId { get; }
     public string DisplayName { get; }
@@ -200,6 +236,9 @@ public sealed partial class WorkspaceGroupViewModel : ObservableObject
 
     [RelayCommand]
     private Task PushBranchAsync() => _pushBranch is null ? Task.CompletedTask : _pushBranch(this);
+
+    [RelayCommand]
+    private void JumpToClaimed() => _jumpToClaimed?.Invoke();
 
     [RelayCommand]
     private void OpenPreviewUrl(string? url)

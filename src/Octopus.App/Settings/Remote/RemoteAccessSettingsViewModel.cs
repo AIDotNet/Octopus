@@ -417,7 +417,9 @@ public sealed partial class RemoteAccessSettingsViewModel : ObservableObject, ID
         var rows = (service?.Devices.Peers ?? []).OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).Select(peer => new PairedDeviceRow(
             peer.Id,
             peer.Name,
-            AppLangResources.Get(peer.Kind == DeviceKind.Phone ? AppLangResourceKind.SettingsRemoteKindPhone : AppLangResourceKind.SettingsRemoteKindDesktop),
+            peer.Kind == DeviceKind.Cloud
+                ? Octopus.App.Plugins.PluginText.Get("云主机", "Cloud")
+                : AppLangResources.Get(peer.Kind == DeviceKind.Phone ? AppLangResourceKind.SettingsRemoteKindPhone : AppLangResourceKind.SettingsRemoteKindDesktop),
             online.Contains(peer.Id),
             online.Contains(peer.Id)
                 ? AppLangResources.Get(AppLangResourceKind.SettingsRemoteOnline)

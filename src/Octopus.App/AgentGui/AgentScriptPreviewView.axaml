@@ -12,7 +12,7 @@
         <Border x:Name="ScriptPreviewModal"
 
                 IsVisible="{Binding IsOpen, FallbackValue=False}"
-                Background="#88000000"
+                Background="{DynamicResource OctopusScrimMedium}"
                 Padding="24">
             <ContentControl Content="{Binding}">
                 <ContentControl.ContentTemplate>

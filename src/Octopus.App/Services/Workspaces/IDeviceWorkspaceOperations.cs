@@ -31,8 +31,8 @@ public sealed record DeviceFetchResult(
     int LeftUncommitted = 0,
     string? Error = null);
 
-/// <summary>A computer a branch workspace can be made on (a paired desktop running Octopus).</summary>
-public sealed record WorkspaceDeviceChoice(string HostId, string Name, bool IsOnline);
+/// <summary>A computer a branch workspace can be made on (a paired desktop or Octopus Cloud host).</summary>
+public sealed record WorkspaceDeviceChoice(string HostId, string Name, bool IsOnline, bool IsCloud = false);
 
 /// <summary>
 /// Operations on branch workspaces of local projects that live on another computer (design/27-跨设备分支工作区与设备智能体.md).
@@ -86,4 +86,14 @@ public interface IDeviceWorkspaceOperations
     /// here (the caller's worktree), marked delegated so that computer's cleanup keeps unmerged work.
     /// </summary>
     Task<CreateWorkspaceResult> CreateDelegatedAsync(Project project, string hostId, string branch, string baseDirectory, CancellationToken cancellationToken = default);
+
+    Task<CreateWorkspaceResult> CreateDelegatedAsync(
+        Project project,
+        string hostId,
+        string branch,
+        string baseDirectory,
+        string? originSession,
+        string? originSessionId,
+        CancellationToken cancellationToken = default) =>
+        CreateDelegatedAsync(project, hostId, branch, baseDirectory, cancellationToken);
 }

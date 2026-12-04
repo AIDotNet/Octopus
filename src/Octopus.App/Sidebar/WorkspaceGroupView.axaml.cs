@@ -26,12 +26,16 @@ public partial class WorkspaceGroupView : UserControl
         {
             entries.Add(new(AppLangResources.Get(AppLangResourceKind.WorkspaceRevealFolder), _model.RevealCommand, Glyph: ArcIcons.Folder));
         }
-        entries.AddRange(
-        [
-            new(RunConfigText.Get("运行 / 测试配置…", "Run / Test Configurations…"),
+        if (_model.ShowRunConfigsAction)
+        {
+            entries.Add(new(RunConfigText.Get("运行 / 测试配置…", "Run / Test Configurations…"),
                 new CommunityToolkit.Mvvm.Input.RelayCommand(() => RunConfigsRequest.Raise(HeaderButton, _model.WorkspaceId)),
-                Glyph: Lucide.Geometry(LucideIconKind.Play)),
-        ]);
+                Glyph: Lucide.Geometry(LucideIconKind.Play)));
+        }
+        if (_model.IsClaimedByLocal)
+        {
+            entries.Add(new(_model.ClaimedHandoffLabel, _model.JumpToClaimedCommand, Glyph: Lucide.Geometry(LucideIconKind.ArrowRight)));
+        }
         if (_model.CanFetchBack)
         {
             entries.Add(new(_model.FetchBackLabel, _model.FetchBackCommand, Glyph: Lucide.Geometry(LucideIconKind.Download)));

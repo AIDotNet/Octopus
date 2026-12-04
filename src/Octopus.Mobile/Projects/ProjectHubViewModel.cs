@@ -3,10 +3,12 @@ using System.Collections.Specialized;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Core.Common;
+using Octopus.Core.Projects;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Workspace;
+using TKCode.Arc;
 
 namespace Octopus.Mobile.Projects;
 
@@ -45,19 +47,64 @@ public sealed partial class ProjectHubChangeRowViewModel(RemoteChange change, Ac
 }
 
 /// <summary>One branch worktree row inside the Branches tab of <see cref="ProjectHubPage"/>.</summary>
-public sealed partial class ProjectHubWorkspaceRowViewModel(RemoteBranchWorkspace workspace, Action<RemoteBranchWorkspace> openFiles, Action<RemoteBranchWorkspace> openChanges) : ObservableObject
+public sealed partial class ProjectHubWorkspaceRowViewModel : ObservableObject
 {
-    public RemoteBranchWorkspace Workspace { get; } = workspace;
+    private readonly Action<RemoteBranchWorkspace> _openFiles;
+    private readonly Action<RemoteBranchWorkspace> _openChanges;
+    private readonly Func<ProjectHubWorkspaceRowViewModel, Task>? _fetchBack;
+    private readonly Action<RemoteBranchWorkspace>? _remove;
+
+    public ProjectHubWorkspaceRowViewModel(
+        RemoteBranchWorkspace workspace,
+        Action<RemoteBranchWorkspace> openFiles,
+        Action<RemoteBranchWorkspace> openChanges,
+        Func<ProjectHubWorkspaceRowViewModel, Task>? fetchBack = null,
+        Action<RemoteBranchWorkspace>? remove = null)
+    {
+        Workspace = workspace;
+        _openFiles = openFiles;
+        _openChanges = openChanges;
+        _fetchBack = fetchBack;
+        _remove = remove;
+    }
+
+    public RemoteBranchWorkspace Workspace { get; }
     public string Title => Workspace.DisplayName;
     public string Subtitle => Workspace.HasTask
         ? $"{Workspace.TaskKey} · {Workspace.TaskTitle ?? Workspace.Path}"
         : Workspace.Path;
+    public string? DeviceName => Workspace.DeviceHostName;
+    public bool HasDevice => !string.IsNullOrWhiteSpace(DeviceName);
+    public bool DeviceIsCloud => Workspace.DeviceIsCloud;
+    public Avalonia.Media.Geometry DeviceIcon => DeviceIsCloud ? ArcIcons.Cloud : ArcIcons.Monitor;
+    public string? SyncBadgeText => Workspace.ParsedSyncState switch
+    {
+        WorkspaceSyncState.Fetched => MobileLangResources.Get(MobileLangResourceKind.WorkspaceFetchedBadge),
+        WorkspaceSyncState.Merged => MobileLangResources.Get(MobileLangResourceKind.WorkspaceMergedBadge),
+        WorkspaceSyncState.Unfetched or WorkspaceSyncState.Active when HasDevice => MobileLangResources.Get(MobileLangResourceKind.WorkspacePendingFetchBadge),
+        _ => null,
+    };
+    public bool HasSyncBadge => !string.IsNullOrWhiteSpace(SyncBadgeText);
+    public bool IsSyncSuccess => Workspace.ParsedSyncState is WorkspaceSyncState.Fetched or WorkspaceSyncState.Merged;
+    public bool CanFetchBack => _fetchBack is not null;
+    public bool CanRemove => _remove is not null;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FetchBackLabel))]
+    public partial bool IsFetchingBack { get; set; }
+    public string FetchBackLabel => MobileLangResources.Get(
+        IsFetchingBack ? MobileLangResourceKind.WorkspaceFetchingBack : MobileLangResourceKind.WorkspaceFetchBackAction);
 
     [RelayCommand]
-    private void OpenFiles() => openFiles(Workspace);
+    private void OpenFiles() => _openFiles(Workspace);
 
     [RelayCommand]
-    private void OpenChanges() => openChanges(Workspace);
+    private void OpenChanges() => _openChanges(Workspace);
+
+    [RelayCommand]
+    private Task FetchBackAsync() => _fetchBack is not null ? _fetchBack(this) : Task.CompletedTask;
+
+    [RelayCommand]
+    private void Remove() => _remove?.Invoke(Workspace);
 }
 
 /// <summary>
@@ -132,6 +179,17 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string? ChangesError { get; private set; }
     [ObservableProperty] public partial string? SessionError { get; private set; }
     [ObservableProperty] public partial string? GitBranch { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasWorkspaceNotice))]
+    public partial string? WorkspaceNotice { get; private set; }
+    [ObservableProperty] public partial bool IsRemoveWorkspaceConfirmOpen { get; set; }
+    [ObservableProperty] public partial bool IsRemovingWorkspace { get; private set; }
+    private RemoteBranchWorkspace? _pendingRemoveWorkspace;
+
+    public bool HasWorkspaceNotice => !string.IsNullOrWhiteSpace(WorkspaceNotice);
+    public string RemoveWorkspaceConfirmBody => _pendingRemoveWorkspace is { } ws
+        ? MobileLangResources.Format(MobileLangResourceKind.WorkspaceRemoveConfirmBody, ws.DisplayName)
+        : "";
 
     public bool HasSessions => Sessions.Count > 0;
     public bool IsSessionsEmpty => Sessions.Count == 0;
@@ -336,11 +394,69 @@ public sealed partial class ProjectHubViewModel : ObservableObject, IDisposable
             next.Add(new ProjectHubWorkspaceRowViewModel(
                 ws,
                 w => _navigator.ShowFiles(Project, w.Path),
-                w => _navigator.ShowChanges(Project, w.Path)));
+                w => _navigator.ShowChanges(Project, w.Path),
+                fetchBack: ws.IsOnOtherDevice ? FetchBackWorkspaceAsync : null,
+                remove: RequestRemoveWorkspace));
         }
         _workspaces.ReplaceAll(next);
         OnPropertyChanged(nameof(HasWorkspaces));
         OnPropertyChanged(nameof(IsWorkspacesEmpty));
+    }
+
+    private void RequestRemoveWorkspace(RemoteBranchWorkspace ws)
+    {
+        _pendingRemoveWorkspace = ws;
+        OnPropertyChanged(nameof(RemoveWorkspaceConfirmBody));
+        IsRemoveWorkspaceConfirmOpen = true;
+    }
+
+    [RelayCommand]
+    private void CancelRemoveWorkspace()
+    {
+        IsRemoveWorkspaceConfirmOpen = false;
+        _pendingRemoveWorkspace = null;
+    }
+
+    [RelayCommand]
+    private async Task ConfirmRemoveWorkspaceAsync()
+    {
+        if (IsRemovingWorkspace || _pendingRemoveWorkspace is not { } ws) return;
+        IsRemovingWorkspace = true;
+        WorkspaceNotice = null;
+        try
+        {
+            await _workspace.RemoveWorkspaceAsync(Project, ws, force: true, deleteBranch: ws.IsDelegated);
+            IsRemoveWorkspaceConfirmOpen = false;
+            _pendingRemoveWorkspace = null;
+        }
+        catch (IOException e)
+        {
+            WorkspaceNotice = e.Message;
+            IsRemoveWorkspaceConfirmOpen = false;
+            _pendingRemoveWorkspace = null;
+        }
+        finally
+        {
+            IsRemovingWorkspace = false;
+        }
+    }
+
+    private async Task FetchBackWorkspaceAsync(ProjectHubWorkspaceRowViewModel row)
+    {
+        if (row.IsFetchingBack) return;
+        row.IsFetchingBack = true;
+        WorkspaceNotice = null;
+        try
+        {
+            var result = await _workspace.FetchBackWorkspaceAsync(Project, row.Workspace, commitDirty: true);
+            WorkspaceNotice = result.Succeeded
+                ? $"{MobileLangResources.Get(MobileLangResourceKind.WorkspaceFetchedBadge)}: {result.LocalBranch ?? row.Workspace.DisplayName}"
+                : result.Error ?? "Fetch back failed.";
+        }
+        finally
+        {
+            row.IsFetchingBack = false;
+        }
     }
 
     public void Dispose()

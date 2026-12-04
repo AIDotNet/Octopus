@@ -422,11 +422,11 @@ internal sealed class SectionComponent : IUiComponent
 {
     public bool HasChildren => true;
 
-    private sealed record Parts(StackPanel Body, TextBlock Chevron, LucideIcon Icon, TextBlock Title, TextBlock Badge);
+    private sealed record Parts(StackPanel Body, LucideIcon Chevron, LucideIcon Icon, TextBlock Title, TextBlock Badge);
 
     public Control Create(NodeState state, UiRenderer renderer)
     {
-        var chevron = new TextBlock { Text = "▸", VerticalAlignment = VerticalAlignment.Center };
+        var chevron = new LucideIcon { Kind = LucideIconKind.ChevronRight, Size = 13, VerticalAlignment = VerticalAlignment.Center };
         var icon = new LucideIcon { Size = 14, IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
         var title = new TextBlock { FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         var badge = new TextBlock { IsVisible = false, VerticalAlignment = VerticalAlignment.Center, FontSize = 11 };
@@ -462,7 +462,7 @@ internal sealed class SectionComponent : IUiComponent
         header.Click += (_, _) =>
         {
             body.IsVisible = !body.IsVisible;
-            chevron.Text = body.IsVisible ? "▾" : "▸";
+            chevron.Kind = body.IsVisible ? LucideIconKind.ChevronDown : LucideIconKind.ChevronRight;
             renderer.Fire(state, "onToggle", JsonValue.Create(body.IsVisible));
         };
         state.Extra = parts;
@@ -474,8 +474,8 @@ internal sealed class SectionComponent : IUiComponent
         var parts = (Parts)state.Extra!;
         var p = state.Props;
         if (UiRenderer.TakeValue(state)) parts.Body.IsVisible = Bool(p, "expanded") ?? true;
-        parts.Chevron.Text = parts.Body.IsVisible ? "▾" : "▸";
-        UiRenderer.BindToken(state, parts.Chevron, TextBlock.ForegroundProperty, ArcDesignTokenKind.TextMuted);
+        parts.Chevron.Kind = parts.Body.IsVisible ? LucideIconKind.ChevronDown : LucideIconKind.ChevronRight;
+        UiRenderer.BindToken(state, parts.Chevron, LucideIcon.ForegroundProperty, ArcDesignTokenKind.TextMuted);
         parts.Title.Text = Str(p, "title") ?? "";
         UiRenderer.BindToken(state, parts.Badge, TextBlock.ForegroundProperty, ArcDesignTokenKind.TextMuted);
 

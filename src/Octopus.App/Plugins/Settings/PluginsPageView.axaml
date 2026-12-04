@@ -460,7 +460,10 @@
                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                                 <TextBlock Classes="mono" Text="{Binding VersionLabel}" VerticalAlignment="Center" />
-                                                <TextBlock Classes="hint" Text="{Binding DownloadsLabel}" VerticalAlignment="Center" />
+                                                <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                                                    <lucide:LucideIcon Kind="Download" Size="10.5" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
+                                                    <TextBlock Classes="hint" Text="{Binding DownloadsLabel}" VerticalAlignment="Center" />
+                                                </StackPanel>
                                             </StackPanel>
                                             <Panel Grid.Column="1" VerticalAlignment="Center">
                                                 <arc:Badge Size="Small"

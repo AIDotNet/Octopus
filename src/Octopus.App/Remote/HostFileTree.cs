@@ -304,6 +304,10 @@ public sealed class RemoteProjectAccess(Services.RemoteFiles ssh, RemoteClientRu
 
     public RemoteGitService GitOfHost(string hostId) => _git.GetOrAdd(hostId, id => new RemoteGitService(runtime, id));
 
+    public string HostName(string hostId) => runtime.HostName(hostId);
+
+    public bool IsCloudHost(string hostId) => runtime.IsCloudHost(hostId);
+
     /// <summary>What names the machine in the copies' cache folder: the ssh alias, or the host's device id.</summary>
     public static string? MachineOf(Project? project) => project?.RemoteHost ?? project?.SshHost;
 

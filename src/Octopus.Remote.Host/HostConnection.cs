@@ -143,6 +143,14 @@ internal sealed class HostConnection : IAsyncDisposable
             (request, _) => ImportBundleAsync(request));
         _connection.Handle(RemoteMethods.WorkspaceExport, json.WorkspaceExportRequestMessage, json.WorkspaceExportMessage,
             (request, _) => ExportWorkspaceAsync(request));
+        _connection.Handle(RemoteMethods.WorkspaceMarkFetched, json.WorkspaceMarkFetchedMessage, json.Nothing,
+            async (request, _) =>
+            {
+                await _workspace.MarkWorkspaceFetchedAsync(request).ConfigureAwait(false);
+                return new Nothing();
+            });
+        _connection.Handle(RemoteMethods.WorkspaceFetchBack, json.WorkspaceFetchBackMessage, json.WorkspaceFetchBackResultMessage,
+            (request, _) => _workspace.FetchBackWorkspaceAsync(request));
         _connection.Handle(RemoteMethods.RepoBundleRead, json.RepoBundleReadMessage, json.ReadStreamReadyMessage,
             (request, _) => StartBundleReadAsync(request));
         _connection.Handle(RemoteMethods.WorkspaceCreate, json.CreateWorkspaceMessage, json.WorkspaceMessage,

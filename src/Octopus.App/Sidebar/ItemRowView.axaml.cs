@@ -86,6 +86,15 @@ public partial class ItemRowView : UserControl
             entries.Add(new(AppLangResources.Get(AppLangResourceKind.ResetAutoOrder), model.ResetAutoOrderCommand, Glyph: Lucide.Geometry(LucideIconKind.RotateCcw)));
         }
 
+        if (model.CanFetchBackWorkspace)
+        {
+            entries.Add(new(model.FetchBackWorkspaceLabel, model.FetchBackWorkspaceCommand, SeparatorBefore: true, Glyph: Lucide.Geometry(LucideIconKind.Download)));
+        }
+        if (model.CanRemoveWorkspace)
+        {
+            entries.Add(new(model.RemoveWorkspaceLabel, model.RemoveWorkspaceCommand, SeparatorBefore: !model.CanFetchBackWorkspace, Glyph: ArcIcons.Trash2));
+        }
+
         entries.Add(new(AppLangResources.Get(AppLangResourceKind.CloseItem), model.CloseCommand, SeparatorBefore: true, Glyph: ArcIcons.X));
         return entries;
     }

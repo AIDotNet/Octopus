@@ -16,10 +16,10 @@
             <Setter Property="Padding" Value="6,1" />
         </Style>
         <Style Selector="Border.diffLine.add">
-            <Setter Property="Background" Value="#1E22C55E" />
+            <Setter Property="Background" Value="{DynamicResource OctopusSuccessTintBackground}" />
         </Style>
         <Style Selector="Border.diffLine.remove">
-            <Setter Property="Background" Value="#1EEF4444" />
+            <Setter Property="Background" Value="{DynamicResource OctopusDangerTintBackground}" />
         </Style>
         <Style Selector="TextBlock.diffText">
             <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
@@ -30,10 +30,10 @@
             <Setter Property="FontSize" Value="11.5" />
         </Style>
         <Style Selector="Border.diffLine.add > Grid > TextBlock.diffText, Border.diffLine.add > Grid > SelectableTextBlock.diffText">
-            <Setter Property="Foreground" Value="#16A34A" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
         </Style>
         <Style Selector="Border.diffLine.remove > Grid > TextBlock.diffText, Border.diffLine.remove > Grid > SelectableTextBlock.diffText">
-            <Setter Property="Foreground" Value="#DC2626" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
         </Style>
 
         <!-- Zero-card pure-text unified work area styles (Scheme C) -->
@@ -120,7 +120,7 @@
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
         </Style>
         <Style Selector="TextBlock.tickerVerb.failed">
-            <Setter Property="Foreground" Value="#DC2626" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
         </Style>
         <Style Selector="ticker|TickerTargetText.tickerTarget">
             <Setter Property="FontSize" Value="12" />
@@ -132,25 +132,23 @@
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
         </Style>
         <Style Selector="ticker|TickerTargetText.tickerTarget.failed">
-            <Setter Property="Foreground" Value="#DC2626" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
         </Style>
 
-        <Style Selector="TextBlock.stepMark">
-            <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
-            <Setter Property="FontSize" Value="11" />
+        <Style Selector="lucide|LucideIcon.stepMark">
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
             <Setter Property="HorizontalAlignment" Value="Center" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
-        <Style Selector="TextBlock.stepMark.failed">
-            <Setter Property="Foreground" Value="#DC2626" />
+        <Style Selector="lucide|LucideIcon.stepMark.failed">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
         </Style>
         <Style Selector="TextBlock.stepVerb">
             <Setter Property="FontSize" Value="12" />
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
         </Style>
         <Style Selector="TextBlock.stepVerb.failed">
-            <Setter Property="Foreground" Value="#DC2626" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
         </Style>
         <Style Selector="TextBlock.stepTarget">
             <Setter Property="FontSize" Value="12" />
@@ -164,7 +162,7 @@
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
         </Style>
         <Style Selector="TextBlock.stepTarget.failed">
-            <Setter Property="Foreground" Value="#DC2626" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
         </Style>
 
         <!-- User turn hover-revealed quick actions (shown below the bubble) -->
@@ -448,10 +446,13 @@
                     <Grid ColumnDefinitions="14,*,Auto,Auto" ColumnSpacing="7">
                         <Panel Grid.Column="0" Width="12" Height="12" VerticalAlignment="Center">
                             <arc:ArcSpinner Width="10" Height="10" IsVisible="{Binding IsRunning}" VerticalAlignment="Center" />
-                            <TextBlock Classes="stepMark"
-                                       Classes.failed="{Binding IsFailed}"
-                                       IsVisible="{Binding !IsRunning}"
-                                       Text="{Binding StatusMark}" />
+                            <lucide:LucideIcon Classes="stepMark"
+                                               Classes.failed="{Binding IsFailed}"
+                                               IsVisible="{Binding !IsRunning}"
+                                               Kind="{Binding StatusIconKind}"
+                                               Size="11"
+                                               HorizontalAlignment="Center"
+                                               VerticalAlignment="Center" />
                         </Panel>
                         <Grid Grid.Column="1" ColumnDefinitions="Auto,*">
                             <TextBlock Grid.Column="0"
@@ -549,8 +550,9 @@
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="gui:PlanEntryViewModel">
                                                     <Grid ColumnDefinitions="14,*" ColumnSpacing="6">
-                                                        <TextBlock Text="{Binding StatusMark}" FontSize="11"
-                                                                   Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
+                                                        <lucide:LucideIcon Kind="{Binding Icon}" Size="11"
+                                                                           Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                         <TextBlock Grid.Column="1" Text="{Binding Content}" FontSize="12"
                                                                    TextWrapping="Wrap" Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
                                                     </Grid>

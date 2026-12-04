@@ -361,24 +361,24 @@
             <Style Selector="^.danger">
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="BorderBrush" Value="Transparent" />
-                <Setter Property="Foreground" Value="#F87171" />
+                <Setter Property="Foreground" Value="{DynamicResource OctopusConsoleDanger}" />
             </Style>
             <Style Selector="^.danger:pointerover">
-                <Setter Property="Background" Value="#22EF4444" />
-                <Setter Property="BorderBrush" Value="#55EF4444" />
+                <Setter Property="Background" Value="{DynamicResource OctopusDangerTintBackground}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource OctopusDangerTintBorder}" />
             </Style>
         </Style>
         <Style Selector="SelectableTextBlock.bgLogLine">
-            <Setter Property="Foreground" Value="#D8DCE6" />
+            <Setter Property="Foreground" Value="{DynamicResource OctopusConsoleForeground}" />
         </Style>
         <Style Selector="SelectableTextBlock.bgLogLine.err">
-            <Setter Property="Foreground" Value="#F87171" />
+            <Setter Property="Foreground" Value="{DynamicResource OctopusConsoleDanger}" />
         </Style>
         <Style Selector="SelectableTextBlock.bgLogLine.ok">
-            <Setter Property="Foreground" Value="#4ADE80" />
+            <Setter Property="Foreground" Value="{DynamicResource OctopusConsoleSuccess}" />
         </Style>
         <Style Selector="SelectableTextBlock.bgLogLine.info">
-            <Setter Property="Foreground" Value="#7DD3FC" />
+            <Setter Property="Foreground" Value="{DynamicResource OctopusConsoleInfo}" />
         </Style>
 
         <!-- Refined Task List rows & progress bar -->
@@ -393,12 +393,12 @@
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
         </Style>
         <Style Selector="Border.taskRow.active">
-            <Setter Property="Background" Value="#148B8BF5" />
-            <Setter Property="BorderBrush" Value="#3D8B8BF5" />
+            <Setter Property="Background" Value="{DynamicResource OctopusPeerTintBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OctopusPeerTintBorder}" />
         </Style>
         <Style Selector="Border.taskRow.failed">
-            <Setter Property="Background" Value="#16EF4444" />
-            <Setter Property="BorderBrush" Value="#44EF4444" />
+            <Setter Property="Background" Value="{DynamicResource OctopusDangerTintBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OctopusDangerTintBorder}" />
         </Style>
         <Style Selector="Border.taskRail">
             <Setter Property="Width" Value="2.5" />
@@ -411,10 +411,10 @@
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentStrong}" />
         </Style>
         <Style Selector="Border.taskRail.done">
-            <Setter Property="Background" Value="#4422C55E" />
+            <Setter Property="Background" Value="{DynamicResource OctopusSuccessStrongBackground}" />
         </Style>
         <Style Selector="Border.taskRail.failed">
-            <Setter Property="Background" Value="#EF4444" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Danger}" />
         </Style>
         <Style Selector="TextBlock.taskIndex">
             <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
@@ -443,7 +443,7 @@
             <Setter Property="Opacity" Value="0.78" />
         </Style>
         <Style Selector="TextBlock.taskTitle.failed">
-            <Setter Property="Foreground" Value="#FCA5A5" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
             <Setter Property="FontWeight" Value="Medium" />
         </Style>
         <Style Selector="ProgressBar.taskProgress">
@@ -456,7 +456,7 @@
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
         <Style Selector="ProgressBar.taskProgress.done">
-            <Setter Property="Foreground" Value="#22C55E" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
         </Style>
         <Style Selector="ProgressBar.trayHairlineProgress">
             <Setter Property="Height" Value="2" />
@@ -467,7 +467,7 @@
             <Setter Property="HorizontalAlignment" Value="Stretch" />
         </Style>
         <Style Selector="ProgressBar.trayHairlineProgress.done">
-            <Setter Property="Foreground" Value="#22C55E" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
         </Style>
         <Style Selector="Border.taskRatioBadge">
             <Setter Property="Padding" Value="6,1" />
@@ -476,7 +476,7 @@
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
         <Style Selector="Border.taskRatioBadge.done">
-            <Setter Property="Background" Value="#1F22C55E" />
+            <Setter Property="Background" Value="{DynamicResource OctopusSuccessTintBackground}" />
         </Style>
         <Style Selector="Border.taskRatioBadge TextBlock">
             <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
@@ -485,6 +485,6 @@
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
         </Style>
         <Style Selector="Border.taskRatioBadge.done TextBlock">
-            <Setter Property="Foreground" Value="#22C55E" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
         </Style>
 </Styles>

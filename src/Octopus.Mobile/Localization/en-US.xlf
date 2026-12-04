@@ -1076,5 +1076,27 @@
     <unit id="DeleteAccountDeleting"><segment><source>Deleting account…</source></segment></unit>
     <unit id="DeleteAccountFailed"><segment><source>Could not delete account: {0}</source></segment></unit>
     <unit id="BotsChannelChatTag"><segment><source>Channel</source></segment></unit>
+    <unit id="WorkspaceDelegatedTab"><segment><source>Delegated</source></segment></unit>
+    <unit id="WorkspaceFetchBackAction"><segment><source>Fetch back</source></segment></unit>
+    <unit id="WorkspaceFetchingBack"><segment><source>Fetching…</source></segment></unit>
+    <unit id="WorkspaceFetchedBadge"><segment><source>Fetched</source></segment></unit>
+    <unit id="WorkspacePendingFetchBadge"><segment><source>Not fetched</source></segment></unit>
+    <unit id="WorkspaceMergedBadge"><segment><source>Merged</source></segment></unit>
+    <unit id="WorkspaceRemoveAction"><segment><source>Remove</source></segment></unit>
+    <unit id="WorkspaceRemoveConfirmTitle"><segment><source>Remove branch workspace?</source></segment></unit>
+    <unit id="WorkspaceRemoveConfirmBody"><segment><source>Remove worktree "{0}"? Unfetched uncommitted changes may be lost if forced.</source></segment></unit>
+    <unit id="SessionBackToParent"><segment><source>Parent</source></segment></unit>
+    <unit id="SessionExecutionHostLabel"><segment><source>Executed on</source></segment></unit>
+    <unit id="SessionOriginLabel"><segment><source>Delegated from</source></segment></unit>
+    <unit id="HostSwitchDevice"><segment><source>Switch device</source></segment></unit>
+    <unit id="CloudPortPreviewButton"><segment><source>Port preview</source></segment></unit>
+    <unit id="CloudPortPreviewTitle"><segment><source>Cloud port preview</source></segment></unit>
+    <unit id="CloudPortPreviewLabel"><segment><source>Port number</source></segment></unit>
+    <unit id="CloudPortPreviewPlaceholder"><segment><source>e.g. 3000, 5173, 8080</source></segment></unit>
+    <unit id="CloudPortPreviewCreate"><segment><source>Create preview link</source></segment></unit>
+    <unit id="CloudPortPreviewCreating"><segment><source>Creating link…</source></segment></unit>
+    <unit id="CloudPortPreviewOpen"><segment><source>Open in browser</source></segment></unit>
+    <unit id="CloudPortPreviewInvalid"><segment><source>Enter a valid port number (1–65535).</source></segment></unit>
+    <unit id="CloudPortPreviewReady"><segment><source>Preview ready for port {0}</source></segment></unit>
   </file>
 </xliff>

@@ -197,7 +197,7 @@
                             <Image IsVisible="{Binding HasAvatarImage}" Source="{Binding AvatarImage}"
                                    Width="54" Height="54" Stretch="UniformToFill"
                                    RenderOptions.BitmapInterpolationMode="HighQuality" />
-                            <Border Name="AvatarHoverOverlay" Background="#73000000">
+                            <Border Name="AvatarHoverOverlay" Background="{DynamicResource OctopusScrimMedium}">
                                 <lucide:LucideIcon Kind="ImagePlus" Size="20" Foreground="White"
                                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>

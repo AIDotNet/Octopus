@@ -100,8 +100,25 @@
                                     </Border>
                                 </Panel>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                                    <TextBlock Classes="sessionTitle" Text="{Binding Title}" />
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="5" HorizontalAlignment="Left">
+                                        <TextBlock Grid.Column="0" Classes="sessionTitle" Text="{Binding Title}" VerticalAlignment="Center" />
+                                        <Border Grid.Column="1" Classes="wsPill" IsVisible="{Binding HasWorkspace}">
+                                            <TextBlock Text="{Binding WorkspaceBadgeText}" MaxWidth="92" TextTrimming="CharacterEllipsis" />
+                                        </Border>
+                                    </Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="5" IsVisible="{Binding HasExecutionDevice}">
+                                        <Border CornerRadius="5" Padding="5,1" Background="{arc:ArcDesignTokenResource AccentSubtle}">
+                                            <StackPanel Orientation="Horizontal" Spacing="3">
+                                                <arc:ArcGlyph Data="{Binding ExecutionDeviceIcon}" Size="10"
+                                                              Foreground="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding ExecutionDeviceName}" FontSize="10.5" FontWeight="SemiBold"
+                                                           Foreground="{arc:ArcDesignTokenResource Accent}" />
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
                                     <TextBlock Classes="secondary" Text="{Binding Detail}" IsVisible="{Binding !!Detail}" />
+                                    <TextBlock Classes="secondary" Text="{Binding OriginText}" IsVisible="{Binding HasOrigin}"
+                                               Foreground="{arc:ArcDesignTokenResource Accent}" TextTrimming="CharacterEllipsis" />
                                     <TextBlock Classes="preview" Text="{Binding Preview}" IsVisible="{Binding HasPreview}" />
                                 </StackPanel>
                             </Grid>
@@ -205,23 +222,69 @@
 
         <!-- Tab 3: Branch Workspaces & SSH Tunnels -->
         <StackPanel Name="HubWorkspacesTab" Spacing="10" IsVisible="{Binding IsWorkspacesTab}">
-            <arcm:ListGroup ItemsSource="{Binding Workspaces}" IsVisible="{Binding HasWorkspaces}">
-                <arcm:ListGroup.ItemTemplate>
+            <Border Classes="alertCard" Margin="16,0" IsVisible="{Binding HasWorkspaceNotice}">
+                <TextBlock Text="{Binding WorkspaceNotice}" FontSize="12" TextWrapping="Wrap" />
+            </Border>
+            <ItemsControl ItemsSource="{Binding Workspaces}" Margin="16,0" IsVisible="{Binding HasWorkspaces}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Spacing="8" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:ProjectHubWorkspaceRowViewModel">
-                        <arcm:ListItem Icon="{x:Static arc:ArcIcons.GitBranch}"
-                                       Content="{Binding Title}"
-                                       Subtitle="{Binding Subtitle}"
-                                       ShowChevron="True"
-                                       Command="{Binding OpenFilesCommand}">
-                            <arcm:ListItem.Trailing>
-                                <Button Classes="chipBtn" Command="{Binding OpenChangesCommand}">
-                                    <TextBlock Text="{l:MobileLangResource ProjectActionChanges}" />
-                                </Button>
-                            </arcm:ListItem.Trailing>
-                        </arcm:ListItem>
+                        <Border Classes="surfaceCard">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
+                                    <arc:ArcGlyph Grid.Column="0" Data="{x:Static arc:ArcIcons.GitBranch}" Size="16"
+                                                  Foreground="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" Spacing="2">
+                                        <TextBlock Text="{Binding Title}"
+                                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Classes="projectCardPath" Text="{Binding Subtitle}" />
+                                        <WrapPanel Orientation="Horizontal" ItemSpacing="5" LineSpacing="4">
+                                            <Border CornerRadius="5" Padding="5,1" Background="{arc:ArcDesignTokenResource AccentSubtle}" IsVisible="{Binding HasDevice}">
+                                                <StackPanel Orientation="Horizontal" Spacing="3">
+                                                    <arc:ArcGlyph Data="{Binding DeviceIcon}" Size="10"
+                                                                  Foreground="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{Binding DeviceName}" FontSize="10.5" FontWeight="SemiBold"
+                                                               Foreground="{arc:ArcDesignTokenResource Accent}" />
+                                                </StackPanel>
+                                            </Border>
+                                            <Border Classes="pill" Classes.success="{Binding IsSyncSuccess}" Classes.waiting="{Binding !IsSyncSuccess}" IsVisible="{Binding HasSyncBadge}">
+                                                <TextBlock Text="{Binding SyncBadgeText}" />
+                                            </Border>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Grid>
+                                <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6">
+                                    <Button Classes="chipBtn" Command="{Binding OpenFilesCommand}">
+                                        <TextBlock Text="{l:MobileLangResource ProjectActionFiles}" />
+                                    </Button>
+                                    <Button Classes="chipBtn" Command="{Binding OpenChangesCommand}">
+                                        <TextBlock Text="{l:MobileLangResource ProjectActionChanges}" />
+                                    </Button>
+                                    <Button Classes="chipBtn active"
+                                            IsVisible="{Binding CanFetchBack}"
+                                            IsEnabled="{Binding !IsFetchingBack}"
+                                            Command="{Binding FetchBackCommand}">
+                                        <TextBlock Text="{Binding FetchBackLabel}" />
+                                    </Button>
+                                    <Button Classes="chipBtn"
+                                            IsVisible="{Binding CanRemove}"
+                                            Command="{Binding RemoveCommand}">
+                                        <TextBlock Text="{l:MobileLangResource WorkspaceRemoveAction}"
+                                                   Foreground="{arc:ArcDesignTokenResource Danger}" />
+                                    </Button>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
                     </DataTemplate>
-                </arcm:ListGroup.ItemTemplate>
-            </arcm:ListGroup>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
             <Border Classes="emptyCard" Margin="16,0" IsVisible="{Binding IsWorkspacesEmpty}">
                 <TextBlock Classes="muted" Text="{l:MobileLangResource ProjectHubNoWorkspaces}" TextWrapping="Wrap" TextAlignment="Center" />
             </Border>
@@ -234,4 +297,20 @@
                          IsVisible="{Binding CanManageTunnels}" />
         </StackPanel>
     </StackPanel>
+
+    <arcm:Page.Overlay>
+        <arcm:Dialog Name="HubRemoveWorkspaceDialog"
+                     IsOpen="{Binding IsRemoveWorkspaceConfirmOpen, Mode=TwoWay}"
+                     IsDismissible="True"
+                     Title="{l:MobileLangResource WorkspaceRemoveConfirmTitle}"
+                     Message="{Binding RemoveWorkspaceConfirmBody}">
+            <arcm:Button Content="{l:MobileLangResource Cancel}" Variant="Plain" Command="{Binding CancelRemoveWorkspaceCommand}" />
+            <arcm:Button Name="HubConfirmRemoveWorkspaceButton"
+                         Content="{l:MobileLangResource WorkspaceRemoveAction}"
+                         Variant="Filled"
+                         arcm:Dialog.IsDestructive="True"
+                         IsEnabled="{Binding !IsRemovingWorkspace}"
+                         Command="{Binding ConfirmRemoveWorkspaceCommand}" />
+        </arcm:Dialog>
+    </arcm:Page.Overlay>
 </arcm:Page>

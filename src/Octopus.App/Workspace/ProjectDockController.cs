@@ -488,8 +488,17 @@ public sealed class ProjectDockController : IDisposable
         return pane;
     }
 
-    private Geometry? CurrentIconOf(ProjectItem item) =>
-        IsWorking(item.Id) ? TabSpinnerMotion.Icon : IsDone(item.Id) ? ArcIcons.Check : null;
+    private Geometry? CurrentIconOf(ProjectItem item)
+    {
+        if (IsWorking(item.Id)) return TabSpinnerMotion.Icon;
+        if (IsDone(item.Id)) return ArcIcons.Check;
+        if (!string.IsNullOrEmpty(item.WorkspaceId)
+            && _project.Workspaces.FirstOrDefault(w => w.Id == item.WorkspaceId)?.Device is { } device)
+        {
+            return device.IsCloud ? ArcIcons.Cloud : ArcIcons.Monitor;
+        }
+        return null;
+    }
 
     private bool IsDone(string itemId) => _activity?.Of(itemId) == Activity.ItemActivity.Done;
 
@@ -588,11 +597,12 @@ public sealed class ProjectDockController : IDisposable
     private string TitleOf(ProjectItem item, FileTabViewModel? file)
     {
         var baseTitle = item.DisplayTitle;
-        if (!string.IsNullOrEmpty(item.WorkspaceId)
-            && _project.Workspaces.FirstOrDefault(w => w.Id == item.WorkspaceId) is { } ws
-            && !string.IsNullOrWhiteSpace(ws.DisplayName))
+        var ws = !string.IsNullOrEmpty(item.WorkspaceId)
+            ? _project.Workspaces.FirstOrDefault(w => w.Id == item.WorkspaceId)
+            : null;
+        if (ws is not null && ws.Device is null && !string.IsNullOrWhiteSpace(ws.DisplayName) && !ws.IsDelegated)
         {
-            baseTitle = $"{baseTitle} [{ws.DisplayName}]";
+            baseTitle = $"{baseTitle} [{ws.ShortBranchName}]";
         }
         return file?.HasUnsavedChanges == true ? "● " + baseTitle : baseTitle;
     }

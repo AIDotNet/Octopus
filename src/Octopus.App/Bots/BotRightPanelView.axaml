@@ -128,7 +128,7 @@
                                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     <TextBlock IsVisible="{Binding ShowBotInitial}" Text="{Binding BotInitial}" Foreground="White"
                                                FontSize="18" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                    <Border Classes="avatar-edit-overlay" Background="#77000000">
+                                    <Border Classes="avatar-edit-overlay" Background="{DynamicResource OctopusScrimMedium}">
                                         <lucide:LucideIcon Kind="Pencil" Size="15" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                 </Panel>
@@ -390,7 +390,7 @@
                                                            HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         <TextBlock IsVisible="{Binding ShowBotInitial}" Text="{Binding BotInitial}" Foreground="White"
                                                    FontSize="16" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                        <Border Classes="avatar-edit-overlay" Background="#77000000">
+                                        <Border Classes="avatar-edit-overlay" Background="{DynamicResource OctopusScrimMedium}">
                                             <lucide:LucideIcon Kind="Pencil" Size="13" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         </Border>
                                     </Panel>
@@ -738,7 +738,7 @@
 
                                             <!-- Yellow pairing request bar -->
                                             <Border IsVisible="{Binding HasPendingPairing}" Padding="8,5" CornerRadius="6"
-                                                    Background="#33F59E0B" BorderBrush="{arc:ArcDesignTokenResource Warning}" BorderThickness="1">
+                                                    Background="{DynamicResource OctopusWarningTintBackground}" BorderBrush="{arc:ArcDesignTokenResource Warning}" BorderThickness="1">
                                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                                                     <TextBlock Classes="hint" FontWeight="Medium" Text="{Binding PendingPairingText}" VerticalAlignment="Center" />
                                                     <arc:Button Grid.Column="1" Variant="Ghost" Size="Small" Command="{Binding OpenDetailCommand}" Content="{l:AppLangResource BotChannelApprove}" />
@@ -747,7 +747,7 @@
 
                                             <!-- Red relogin/conflict/error bar -->
                                             <Border IsVisible="{Binding NeedsRelogin}" Padding="8,5" CornerRadius="6"
-                                                    Background="#33EF4444" BorderBrush="{arc:ArcDesignTokenResource Danger}" BorderThickness="1">
+                                                    Background="{DynamicResource OctopusDangerTintBackground}" BorderBrush="{arc:ArcDesignTokenResource Danger}" BorderThickness="1">
                                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                                                     <TextBlock Classes="hint" TextWrapping="Wrap" Text="{Binding ReloginBannerText}" VerticalAlignment="Center" />
                                                     <arc:Button Grid.Column="1" Variant="Ghost" Size="Small" Command="{Binding ReconnectCommand}" Content="{l:AppLangResource BotChannelReconnect}" />
@@ -783,7 +783,7 @@
                 <arc:ScrollArea Grid.Row="1" OverlayScrollbarMode="Auto" FadeLength="0" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Spacing="12" Margin="10,10,10,16">
                         <Border IsVisible="{Binding ShowLowActivityHint}" Padding="8,6" CornerRadius="6"
-                                Background="#33F59E0B" BorderBrush="{arc:ArcDesignTokenResource Warning}" BorderThickness="1">
+                                Background="{DynamicResource OctopusWarningTintBackground}" BorderBrush="{arc:ArcDesignTokenResource Warning}" BorderThickness="1">
                             <TextBlock Classes="hint" TextWrapping="Wrap" Text="{l:AppLangResource BotChannelDetailLowActivityHint}" />
                         </Border>
 

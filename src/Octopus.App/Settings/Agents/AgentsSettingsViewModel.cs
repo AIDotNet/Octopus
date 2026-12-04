@@ -376,7 +376,7 @@ public sealed partial class AgentsSettingsViewModel : ObservableObject, IDisposa
         if (_disposed) return;
         CollabDevices.Clear();
         if (_remoteRuntime is null) return;
-        foreach (var peer in _remoteRuntime.Hosts.Peers.Where(p => p.Kind == Octopus.Remote.Security.DeviceKind.Desktop))
+        foreach (var peer in _remoteRuntime.Hosts.Peers.Where(p => Octopus.Remote.Security.DeviceKindExtensions.IsHost(p.Kind)))
         {
             var hostId = peer.Id;
             CollabDevices.Add(new CollabDeviceRow(

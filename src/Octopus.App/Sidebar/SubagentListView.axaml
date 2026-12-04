@@ -41,15 +41,19 @@
                                        VerticalAlignment="Center" FontSize="{arc:ArcDesignTokenResource TypeSM}"
                                        Foreground="{arc:ArcDesignTokenResource Foreground}" />
                         </Grid>
-                        <Grid ColumnDefinitions="*,Auto,Auto" Margin="19,0,0,0">
-                            <TextBlock Text="{Binding Detail}" TextTrimming="CharacterEllipsis"
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" Margin="19,0,0,0">
+                            <lucide:LucideIcon Grid.Column="0" Kind="ArrowRight" Size="10" Margin="0,0,4,0"
+                                               IsVisible="{Binding HasRunningAction}"
+                                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                               VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="{Binding Detail}" TextTrimming="CharacterEllipsis"
                                        FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
                                        FontSize="{arc:ArcDesignTokenResource TypeXS}"
                                        Foreground="{arc:ArcDesignTokenResource TextMuted}" />
-                            <TextBlock Grid.Column="1" Margin="6,0,0,0" Text="{Binding ToolsText}"
+                            <TextBlock Grid.Column="2" Margin="6,0,0,0" Text="{Binding ToolsText}"
                                        FontSize="{arc:ArcDesignTokenResource TypeXS}"
                                        Foreground="{arc:ArcDesignTokenResource TextMuted}" />
-                            <TextBlock Grid.Column="2" Margin="6,0,0,0" Text="{Binding Elapsed}"
+                            <TextBlock Grid.Column="3" Margin="6,0,0,0" Text="{Binding Elapsed}"
                                        FontSize="{arc:ArcDesignTokenResource TypeXS}"
                                        Foreground="{arc:ArcDesignTokenResource TextMuted}" />
                         </Grid>

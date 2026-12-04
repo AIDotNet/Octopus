@@ -1,7 +1,10 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.App.Localization;
+using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using TKCode.Arc.Icons.Lucide;
 
 namespace Octopus.App.Sidebar;
 
@@ -18,6 +21,8 @@ public sealed partial class ItemRowViewModel : ObservableObject
     private readonly Action<ItemRowViewModel>? _moveToTop;
     private readonly Action<ItemRowViewModel>? _moveToBottom;
     private readonly Action? _resetAutoOrder;
+    private readonly Func<Task>? _fetchBackWorkspace;
+    private readonly Func<Task>? _removeWorkspace;
 
     public ItemRowViewModel(
         ProjectItem item,
@@ -32,7 +37,9 @@ public sealed partial class ItemRowViewModel : ObservableObject
         Action<ItemRowViewModel, bool>? setPinned = null,
         Action<ItemRowViewModel>? moveToTop = null,
         Action<ItemRowViewModel>? moveToBottom = null,
-        Action? resetAutoOrder = null)
+        Action? resetAutoOrder = null,
+        Func<Task>? fetchBackWorkspace = null,
+        Func<Task>? removeWorkspace = null)
     {
         Item = item;
         ModelName = modelName;
@@ -47,6 +54,8 @@ public sealed partial class ItemRowViewModel : ObservableObject
         _moveToTop = moveToTop;
         _moveToBottom = moveToBottom;
         _resetAutoOrder = resetAutoOrder;
+        _fetchBackWorkspace = fetchBackWorkspace;
+        _removeWorkspace = removeWorkspace;
     }
 
     public ProjectItem Item { get; }
@@ -80,7 +89,7 @@ public sealed partial class ItemRowViewModel : ObservableObject
     public bool IsFocusedWorking => IsWorking && IsActive;
     /// <summary>Tier 2: a non-focused session is quietly working in the background (rendered with a calm bar, no spinner).</summary>
     public bool IsBackgroundWorking => IsWorking && !IsActive;
-    public string BackgroundWorkingTip => Plugins.PluginText.Get("后台静默运行中", "Working in background");
+    public string BackgroundWorkingTip => AppLangResources.Get(AppLangResourceKind.SidebarBackgroundWorkingTip);
     /// <summary>The subagents the session started (Claude Code's Agent tool); null for an item that never had one.</summary>
     [ObservableProperty] public partial SubagentListViewModel? Subagents { get; set; }
 
@@ -119,23 +128,51 @@ public sealed partial class ItemRowViewModel : ObservableObject
     public partial bool CanMoveToBottom { get; set; }
 
     public bool CanResetAutoOrder => CanReorder && IsManualOrder;
+    /// <summary>True when this row is rendered inside a branch worktree group (suppresses redundant <c>wt</c> / branch badges).</summary>
+    public bool IsInsideWorktreeGroup { get; set; }
     public string? IsolationBadge => Item.CollabIsolation switch
     {
-        "worktree" => "wt",
+        "worktree" when !IsInsideWorktreeGroup && !HasShortBranch => "wt",
         "read_only" => "ro",
         _ => null,
     };
     public bool HasIsolationBadge => !string.IsNullOrEmpty(IsolationBadge) && !HasHostBadge;
 
-    /// <summary>The other computer this session runs on, for a delegate nested under a session of this computer (<c>@Build Server</c>).</summary>
+    /// <summary>The other computer this session runs on, shown in the secondary meta line (design/29).</summary>
     public string? HostBadge { get; set; }
     public bool HasHostBadge => !string.IsNullOrEmpty(HostBadge);
+    public bool IsCloudHost { get; set; }
+    public LucideIconKind HostIconKind => IsCloudHost ? LucideIconKind.Cloud : LucideIconKind.Monitor;
     public string? HostBadgeTip { get; set; }
 
-    /// <summary>Where the work came from when another session (often on another computer) delegated it (<c>来自 MacBook</c>).</summary>
+    /// <summary>Compact branch label (<c>agy-8097</c> for <c>collab/agy-8097</c>) shown on the secondary meta line when nested outside a worktree group.</summary>
+    public string? ShortBranchLabel { get; set; }
+    public string? FullBranchTip { get; set; }
+    public bool HasShortBranch => !string.IsNullOrEmpty(ShortBranchLabel);
+
+    /// <summary>Sync/fetch lifecycle text for cross-device worktree sessions (e.g. 已取回, 已合入, 远端已删).</summary>
+    public string? SyncStatusText { get; set; }
+    public bool HasSyncStatus => !string.IsNullOrEmpty(SyncStatusText);
+    public bool IsSyncSuccess { get; set; }
+    public bool IsSyncWarning { get; set; }
+    public bool IsSyncDanger { get; set; }
+
+    /// <summary>Where the work came from when another session (on another computer) delegated it (<c>来自 MacBook</c>). Never shown for self-origin.</summary>
     public string? OriginText { get; set; }
     public string? OriginTip { get; set; }
     public bool HasOrigin => !string.IsNullOrEmpty(OriginText);
+
+    /// <summary>True when the progressive 2nd compact meta line should render (cross-device host, branch, origin or sync state).</summary>
+    public bool HasMetaLine => HasHostBadge || HasShortBranch || HasOrigin || HasSyncStatus;
+
+    /// <summary>Model badge stays off the primary title line when a progressive 2nd meta line is shown so titles never squeeze down to 3 chars.</summary>
+    public bool ShowInlineModel => HasModel && !HasMetaLine && !HasSpawnedChildren;
+    public bool IsTunnelModel => Item.Launch?.BackendRef is { Length: > 0 } r && AgentBackendRefs.TryParseTunnel(r, out _);
+
+    public bool CanFetchBackWorkspace => _fetchBackWorkspace is not null;
+    public bool CanRemoveWorkspace => _removeWorkspace is not null;
+    public string FetchBackWorkspaceLabel => AppLangResources.Get(AppLangResourceKind.SidebarFetchBackWorkspace);
+    public string RemoveWorkspaceLabel => AppLangResources.Get(AppLangResourceKind.SidebarRemoveDelegatedWorkspace);
     public bool HasWaitingChild => SpawnedChildren.Any(c => c.IsWaiting || c.HasWaitingChild);
     public bool ShowSpawnedChildren => HasSpawnedChildren && IsChildrenExpanded;
 
@@ -242,6 +279,8 @@ public sealed partial class ItemRowViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanMoveToBottom))] private void MoveToBottom() => _moveToBottom?.Invoke(this);
     [RelayCommand(CanExecute = nameof(CanResetAutoOrder))] private void ResetAutoOrder() => _resetAutoOrder?.Invoke();
     [RelayCommand] private Task CloseAsync() => _close(this);
+    [RelayCommand] private Task FetchBackWorkspaceAsync() => _fetchBackWorkspace is null ? Task.CompletedTask : _fetchBackWorkspace();
+    [RelayCommand] private Task RemoveWorkspaceAsync() => _removeWorkspace is null ? Task.CompletedTask : _removeWorkspace();
     [RelayCommand]
     private void ToggleChildrenExpanded()
     {

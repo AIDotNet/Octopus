@@ -57,6 +57,11 @@ public interface IHostWorkspace
     /// </summary>
     Task<(WorkspaceExportMessage Result, string? BundlePath)> ExportWorkspaceAsync(WorkspaceExportRequestMessage request) =>
         throw new RemoteException(RemoteProtocol.MethodNotFound, "Exporting branch workspaces is not supported by this host.");
+    /// <summary>Records on this execution host that the originating device fetched up to <see cref="WorkspaceMarkFetchedMessage.HeadSha"/>.</summary>
+    Task MarkWorkspaceFetchedAsync(WorkspaceMarkFetchedMessage request) => Task.CompletedTask;
+    /// <summary>Asks this controller host to fetch a remote device workspace back into its local repository.</summary>
+    Task<WorkspaceFetchBackResultMessage> FetchBackWorkspaceAsync(WorkspaceFetchBackMessage request) =>
+        throw new RemoteException(RemoteProtocol.MethodNotFound, "Fetching remote device workspaces back is not supported by this host.");
     /// <summary>Creates an isolated git worktree workspace under <c>~/.octopus/workspaces/&lt;project&gt;/&lt;branch&gt;</c> on this host.</summary>
     Task<WorkspaceMessage> CreateWorkspaceAsync(CreateWorkspaceMessage request) =>
         throw new RemoteException(RemoteProtocol.MethodNotFound, "Branch workspaces are not supported by this host.");
