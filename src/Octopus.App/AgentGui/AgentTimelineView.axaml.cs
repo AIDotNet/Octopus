@@ -165,12 +165,14 @@ public partial class AgentTimelineView : UserControl
     {
         InitializeComponent();
         TimelineList.TemplateApplied += OnTimelineTemplateApplied;
+        TimelineList.ContainerPrepared += OnTimelineContainerPrepared;
         MarkdownServices.SetServices(this, MarkdownImageCacheService.TryCurrent?.AgentServices ?? AgentMarkdownLinks.Services);
         // Markdown images in replies show as thumbnails in the same box as tool images, decoded at that size; clicking one
         // opens StreamMark's viewer with the full picture.
         MarkdownServices.SetImageMaxSize(this, ImageGenerationItemViewModel.ThumbnailMaxSize);
         AddHandler(TKCode.Arc.Markdown.LinkClickedEvent, OnMarkdownLinkClicked);
         InitializeSelectionBar();
+        InitializeBlockCopy();
     }
 
     /// <summary>Bounded realized slice of <see cref="ItemsSource"/> currently rendered in the visual tree.</summary>
@@ -271,6 +273,10 @@ public partial class AgentTimelineView : UserControl
     {
         UnsubscribeSource();
         ClearWatchedActiveItems();
+        ClearActiveModelSelection();
+        ClearFocusedStandaloneBlock();
+        HideBlockCopyOverlay();
+        StopEdgeAutoScroll();
         _manuallyExpandedAnchors.Clear();
         _expandAllActive = false;
         _visibleTurnLimit = DefaultVisibleItems;
@@ -1113,7 +1119,22 @@ public partial class AgentTimelineView : UserControl
 
     private void OnTimelinePointerReleased(object? sender, PointerReleasedEventArgs e) => _pointerPressedInTimeline = false;
 
-    private void OnTopLevelPointerReleased(object? sender, PointerReleasedEventArgs e) => _pointerPressedInTimeline = false;
+    private void OnTopLevelPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        _pointerPressedInTimeline = false;
+        if (_selectionPointerDown || _crossDragging || IsEdgeAutoScrolling)
+        {
+            EndCrossDrag(null);
+        }
+    }
+
+    private void OnTimelineContainerPrepared(object? sender, ContainerPreparedEventArgs e)
+    {
+        if (HasActiveModelSelection)
+        {
+            Dispatcher.UIThread.Post(SyncActiveSelectionToRealizedTargets, DispatcherPriority.Loaded);
+        }
+    }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
@@ -1134,6 +1155,9 @@ public partial class AgentTimelineView : UserControl
     {
         base.OnDetachedFromVisualTree(e);
         HideSelectionBar();
+        HideBlockCopyOverlay();
+        ClearFocusedStandaloneBlock();
+        DisposeEdgeAutoScrollTimer();
         _activeContextMenu?.Close(returnFocus: false);
         _activeContextMenu = null;
         _selectionPointerDown = false;
@@ -1149,7 +1173,22 @@ public partial class AgentTimelineView : UserControl
     private void OnTimelineScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
         // The selection moves with the text; the bar does not, so it would be left hanging in the air.
-        if (e.OffsetDelta.Y != 0) HideSelectionBar();
+        if (e.OffsetDelta.Y != 0)
+        {
+            HideSelectionBar();
+            if (!BlockCopyOverlayButton.IsShowingCopiedFeedback)
+            {
+                HideBlockCopyOverlay();
+            }
+            if (_crossDragging && _selectionPointerDown)
+            {
+                UpdateCrossDragSelectionAt(_lastDragTimelinePoint);
+            }
+            else if (HasActiveModelSelection)
+            {
+                SyncActiveSelectionToRealizedTargets();
+            }
+        }
         if (_timelineScroller is null || _adjustingScroll) return;
         var extentY = _timelineScroller.Extent.Height;
         var viewportY = _timelineScroller.Viewport.Height;

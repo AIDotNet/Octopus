@@ -2350,4 +2350,12 @@ public enum AppLangResourceKind
     AgentGuiEffortCycleTip,
     RemoteHostInterruptedNotice,
     CollabMentionDeviceNewBranchHint,
+    AgentGuiCopied,
+    AgentGuiCopiedPartialOutput,
+    AgentGuiCopyCode,
+    AgentGuiCopyQuote,
+    AgentGuiCopyTable,
+    AgentGuiCopyTableTip,
+    AgentGuiCopyFullOutput,
+    AgentGuiCopyPartialOutputTip,
 }

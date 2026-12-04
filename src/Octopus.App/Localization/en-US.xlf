@@ -2303,5 +2303,13 @@
     <unit id="AgentGuiEffortCycleTip"><segment><source>Reasoning Effort: {0} (click to cycle)</source></segment></unit>
     <unit id="RemoteHostInterruptedNotice"><segment><source>Connection to {0} was lost or the host restarted; the previous turn was interrupted.</source></segment></unit>
     <unit id="CollabMentionDeviceNewBranchHint"><segment><source>Runs on {0} in a new branch</source></segment></unit>
+    <unit id="AgentGuiCopied"><segment><source>Copied</source></segment></unit>
+    <unit id="AgentGuiCopiedPartialOutput"><segment><source>Copied (partial output only)</source></segment></unit>
+    <unit id="AgentGuiCopyCode"><segment><source>Copy code</source></segment></unit>
+    <unit id="AgentGuiCopyQuote"><segment><source>Copy quote</source></segment></unit>
+    <unit id="AgentGuiCopyTable"><segment><source>Copy table</source></segment></unit>
+    <unit id="AgentGuiCopyTableTip"><segment><source>Copy table (TSV &amp; rich HTML for spreadsheets)</source></segment></unit>
+    <unit id="AgentGuiCopyFullOutput"><segment><source>Copy full output</source></segment></unit>
+    <unit id="AgentGuiCopyPartialOutputTip"><segment><source>Only partial output was retained; click to copy available output</source></segment></unit>
   </file>
 </xliff>
