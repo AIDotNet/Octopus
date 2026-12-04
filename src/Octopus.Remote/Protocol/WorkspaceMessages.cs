@@ -877,6 +877,11 @@ public sealed class AttachMessage
     /// has everything from there in its ring buffer, it skips the snapshot and resumes from that position (v2).
     /// </summary>
     public ulong? ResumeFrom { get; set; }
+    /// <summary>
+    /// True when the attaching device handles OSC 52 clipboard writes from the terminal output stream.
+    /// Older clients omit this (defaults to false), so the host only advertises OSC 52 when a write channel exists.
+    /// </summary>
+    public bool SupportsClipboardWrite { get; set; }
 }
 
 public sealed class AttachedMessage

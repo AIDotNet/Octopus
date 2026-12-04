@@ -160,6 +160,17 @@ public interface IBotGroupService
 
     Task<bool> ContinueHandoffAsync(string groupId, string pausedMessageId, int extraHops = 3, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Retries a failed or stopped bot turn. When <paramref name="freshSession"/> is true, clears any persisted
+    /// ACP session id on the member bot's backing chat first so the next connect starts fresh via <c>session/new</c>.
+    /// </summary>
+    Task<bool> RetryTurnAsync(
+        string groupId,
+        string messageId,
+        string operationId,
+        bool freshSession = false,
+        CancellationToken cancellationToken = default) => Task.FromResult(false);
+
     IReadOnlyList<BotGroupPendingApproval> GetPendingApprovals(string? groupId = null, string? threadId = null);
     bool RespondApproval(string approvalId, string? optionId);
 

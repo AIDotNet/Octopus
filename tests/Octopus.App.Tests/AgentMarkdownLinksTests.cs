@@ -1,5 +1,16 @@
+using Avalonia.Headless.XUnit;
+using Octopus.Acp.Dialects;
+using Octopus.Acp.Process;
+using Octopus.Agents;
 using Octopus.App.AgentGui;
+using Octopus.App.Composition;
+using Octopus.App.Services;
+using Octopus.Core.Agents;
+using Octopus.Core.Projects;
+using Octopus.Storage;
 using StreamMark.Avalonia.Extensions;
+using StreamMark.Avalonia.Rendering;
+using TKCode.Arc;
 using Xunit;
 
 namespace Octopus.App.Tests;
@@ -43,5 +54,130 @@ public class AgentMarkdownLinksTests
         Assert.Equal(LinkDecision.Block, links.Evaluate("javascript:alert(1)"));
         Assert.Equal(LinkDecision.Block, links.Evaluate("file://server/share/a.txt"));
         Assert.Equal(LinkDecision.Allow, links.Evaluate("https://example.com"));
+    }
+
+    [Theory]
+    [InlineData("/C:/Users/ZJGC/Downloads/jd-gui-windows-1.6.6/jd-gui-windows-1.6.6/README.md")]
+    [InlineData("C:/Users/ZJGC/Downloads/jd-gui-windows-1.6.6/jd-gui-windows-1.6.6/README.md")]
+    [InlineData(@"C:\Users\ZJGC\Downloads\jd-gui-windows-1.6.6\jd-gui-windows-1.6.6\README.md")]
+    [InlineData("file:///C:/Users/ZJGC/Downloads/jd-gui-windows-1.6.6/jd-gui-windows-1.6.6/README.md")]
+    [InlineData("/C:/Users/ZJGC/Downloads/jd-gui-windows-1.6.6/jd-gui-windows-1.6.6/README.md#L12")]
+    public void WindowsAbsolutePathsIncludingLeadingSlashFormResolveCleanlyAndAreAllowed(string url)
+    {
+        const string expected = @"C:\Users\ZJGC\Downloads\jd-gui-windows-1.6.6\jd-gui-windows-1.6.6\README.md";
+        Assert.Equal(LinkDecision.Allow, AgentMarkdownLinks.Services.Links.Evaluate(url, "README.md"));
+        Assert.Equal(expected, AgentMarkdownLinks.ResolvePath(url, Root));
+    }
+
+    [Fact]
+    public void WindowsDrivePathWithPercentEncodingAndRelativeSegmentsNormalizesWithoutDuplicateDriveRoot()
+    {
+        const string url = "/C:/Users/ZJGC/My%20Downloads/a/../jd-gui/README.md";
+        Assert.Equal(@"C:\Users\ZJGC\My Downloads\jd-gui\README.md", AgentMarkdownLinks.ResolvePath(url, @"D:\work"));
+    }
+
+    [AvaloniaFact]
+    public void TimelineRoutesWindowsLeadingSlashLinkToLinkOpenRequestedAndLeavesHttpLinksAlone()
+    {
+        var timeline = new AgentTimelineView { WorkingDirectory = Root };
+        var requested = new List<string>();
+        timeline.LinkOpenRequested += (_, path) => requested.Add(path);
+
+        var winArgs = new LinkClickedEventArgs(
+            Markdown.LinkClickedEvent,
+            timeline,
+            "/C:/Users/ZJGC/Downloads/jd-gui-windows-1.6.6/jd-gui-windows-1.6.6/README.md",
+            "README.md");
+        timeline.RaiseEvent(winArgs);
+
+        Assert.True(winArgs.Handled);
+        Assert.Equal([@"C:\Users\ZJGC\Downloads\jd-gui-windows-1.6.6\jd-gui-windows-1.6.6\README.md"], requested);
+
+        var webArgs = new LinkClickedEventArgs(
+            Markdown.LinkClickedEvent,
+            timeline,
+            "https://example.com/docs",
+            "docs");
+        timeline.RaiseEvent(webArgs);
+
+        Assert.False(webArgs.Handled);
+        Assert.Single(requested);
+    }
+
+    [AvaloniaFact]
+    public void OpenToolFileOpensExistingFilePreviewAndReportsClearFeedbackForMissingFile()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "octopus-mdlink-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        var existingFile = Path.Combine(tempDir, "README.md");
+        File.WriteAllText(existingFile, "# Hello");
+        var missingFile = Path.Combine(tempDir, "does-not-exist.md");
+
+        try
+        {
+            var project = new Project { Name = "LinkTest", Path = tempDir };
+            var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "opencode", Title = "Test" };
+            project.Items.Add(item);
+
+            var catalog = AppHost.Get<IAgentCatalog>();
+            var opener = new RecordingFileOpener();
+            using var vm = new AgentGuiTabViewModel(
+                project,
+                item,
+                catalog.Find("opencode")!,
+                AppHost.Get<ISettingsStore>(),
+                AppHost.Get<IAgentScanner>(),
+                AppHost.Get<IAgentCommandCompiler>(),
+                AppHost.Get<AcpLaunchResolver>(),
+                AppHost.Get<FakeAcpSessionFactory>(),
+                AppHost.Get<AcpDialectRegistry>(),
+                AppHost.Get<IProjectService>(),
+                opener);
+
+            // Existing file opens preview cleanly.
+            vm.OpenToolFile(existingFile);
+            Assert.Equal([existingFile], opener.OpenedFiles);
+            Assert.Null(vm.LastFileOpenError);
+
+            // Existing file with :line suffix also opens preview cleanly.
+            vm.OpenToolFile(existingFile + ":12:4");
+            Assert.Equal(2, opener.OpenedFiles.Count);
+            Assert.Equal(existingFile, opener.OpenedFiles[1]);
+            Assert.Null(vm.LastFileOpenError);
+
+            // Missing file does not crash, does not open a broken tab, and records clear feedback.
+            vm.OpenToolFile(missingFile);
+            Assert.Equal(2, opener.OpenedFiles.Count);
+            Assert.False(string.IsNullOrWhiteSpace(vm.LastFileOpenError));
+            Assert.Contains("does-not-exist.md", vm.LastFileOpenError, StringComparison.Ordinal);
+
+            // Directory path does not crash and reports feedback.
+            vm.OpenToolFile(tempDir);
+            Assert.Equal(2, opener.OpenedFiles.Count);
+            Assert.False(string.IsNullOrWhiteSpace(vm.LastFileOpenError));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class RecordingFileOpener : IItemOpener
+    {
+        public List<string> OpenedFiles { get; } = [];
+
+        public ProjectItem? OpenTerminal(string? workspaceId = null, string? workingDirectory = null) => null;
+        public ProjectItem? OpenAgent(string agentId, AgentLaunchOptions? launch = null, string? workspaceId = null, string? workingDirectory = null, string? parentItemId = null) => null;
+        public ProjectItem? OpenFile(string path)
+        {
+            OpenedFiles.Add(path);
+            return new ProjectItem { Kind = ProjectItemKind.File, FilePath = path, Title = Path.GetFileName(path) };
+        }
+        public Task<ProjectItem?> OpenRemoteFileAsync(string remotePath) => Task.FromResult<ProjectItem?>(null);
+        public ProjectItem? OpenView(string viewId, string title, string? state = null) => null;
+        public Task<ProjectItem?> PickAndOpenFileAsync(string? workspaceId = null) => Task.FromResult<ProjectItem?>(null);
+        public Task<Project?> PickAndAddProjectAsync() => Task.FromResult<Project?>(null);
+        public ProjectItem? OpenDefaultAgent(string? workspaceId = null, AgentLaunchOptions? launch = null) => null;
+        public ProjectItem? OpenRunConfiguration(ProjectRunConfiguration configuration, string? workspaceId = null, IReadOnlyDictionary<string, string>? resolvedEnvironment = null) => null;
     }
 }

@@ -53,6 +53,10 @@ public sealed class AcpSessionRuntimeOptions
     public bool EnableClientFileSystem { get; init; }
     public bool EnableClientTerminal { get; init; }
     public bool EnableTerminalAuth { get; init; } = true;
+    /// <summary>Opt-in wire-level JSON-RPC trace logging (also enabled when <c>OCTOPUS_ACP_WIRE_LOG=1</c>).</summary>
+    public bool EnableWireLogging { get; init; }
+    /// <summary>Optional sink for sanitized wire-log lines (in addition to <see cref="AcpDiagnosticEvent"/>).</summary>
+    public Action<string>? OnWireLog { get; init; }
     public string? AgentVersion { get; init; }
     public TimeSpan InitializeTimeout { get; init; } = TimeSpan.FromSeconds(60);
     /// <summary>Retry delays when <c>session/load</c> fails because another client/process still holds an active writer lock.</summary>
@@ -123,6 +127,8 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     public AcpSessionRuntime(IAcpTransport transport, AcpSessionRuntimeOptions? options = null)
     {
         _options = options ?? new AcpSessionRuntimeOptions();
+        var wireEnabled = _options.EnableWireLogging || IsWireLoggingEnvEnabled();
+        var wireFile = wireEnabled ? Environment.GetEnvironmentVariable("OCTOPUS_ACP_WIRE_LOG_FILE") : null;
         _peer = new AcpJsonRpcPeer(transport, new AcpPeerHandlers
         {
             OnRequest = HandleIncomingRequestAsync,
@@ -131,6 +137,9 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             OnResponse = method => { if (method == "session/load") _isLoadingHistory = false; },
             OnOtherLine = line => Emit(new AcpDiagnosticEvent(line)),
             OnDiagnostic = msg => Emit(new AcpDiagnosticEvent(msg)),
+            OnWireTrace = wireEnabled
+                ? (direction, json) => EmitWireTrace(direction, json, wireFile)
+                : null,
             OnClose = err => Emit(new AcpClosedEvent(err)),
         });
     }
@@ -241,7 +250,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         var init = await InitializeAsync(cancellationToken).ConfigureAwait(false);
-        var mcpServers = AcpProtocolParser.SerializeMcpServers(_options.McpServers, init.AgentCapabilities.McpCapabilities);
+        var mcpServers = AcpProtocolParser.SerializeMcpServers(_options.McpServers, init.AgentCapabilities.McpCapabilities, init.ProtocolVersion);
 
         async Task<AcpSessionStartResult> OpenAsync()
         {
@@ -295,15 +304,28 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                             }
                             if (IsNonFallbackLoadError(ex))
                             {
-                                throw EnrichRpcError(ex);
+                                var nonFallback = EnrichRpcError(ex);
+                                Emit(new AcpDiagnosticEvent($"session/load failed for '{resumeSessionId}' (code {nonFallback.Code}): {nonFallback.Message}"));
+                                throw nonFallback;
                             }
 
                             var detail = ExtractDetailedErrorMessage(ex);
+                            if (_peer.IsClosed)
+                            {
+                                var closedRpc = EnrichRpcError(ex);
+                                Emit(new AcpDiagnosticEvent($"session/load failed for '{resumeSessionId}' (code {closedRpc.Code}: {detail}) and peer closed; cannot fall back to session/new."));
+                                throw closedRpc;
+                            }
+
+                            var isStaleSession = IsSessionNotFoundError(ex);
                             resumeFallbackReason = detail;
-                            Emit(new AcpDiagnosticEvent($"session/load failed for '{resumeSessionId}' ({detail}); falling back."));
+                            Emit(new AcpDiagnosticEvent(
+                                isStaleSession
+                                    ? $"session/load reported stale/missing session '{resumeSessionId}' (code {ex.Code}: {detail}); falling back to fresh session/new."
+                                    : $"session/load failed for '{resumeSessionId}' (code {ex.Code}: {detail}); falling back."));
                             // Only try session/resume when the agent rejected the method itself; a missing/stale session id
                             // would fail session/resume as well and should start fresh via session/new.
-                            tryResumeAfterLoad = ex.Code == -32601;
+                            tryResumeAfterLoad = ex.Code == -32601 && !isStaleSession;
                             break;
                         }
                         finally { _isLoadingHistory = false; }
@@ -320,18 +342,30 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                     }
                     catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
                     {
-                        if (IsSessionBusyError(ex) || IsNonFallbackLoadError(ex))
+                        if (IsSessionBusyError(ex) || IsNonFallbackLoadError(ex) || _peer.IsClosed)
                         {
-                            throw EnrichRpcError(ex);
+                            var enrichedResume = EnrichRpcError(ex);
+                            Emit(new AcpDiagnosticEvent($"session/resume failed for '{resumeSessionId}' (code {enrichedResume.Code}): {enrichedResume.Message}"));
+                            throw enrichedResume;
                         }
                         var detail = ExtractDetailedErrorMessage(ex);
                         resumeFallbackReason = detail;
-                        Emit(new AcpDiagnosticEvent($"session/resume failed for '{resumeSessionId}' ({detail}); falling back to session/new."));
+                        Emit(new AcpDiagnosticEvent($"session/resume failed for '{resumeSessionId}' (code {ex.Code}: {detail}); falling back to session/new."));
                     }
                 }
             }
 
-            var created = await _peer.RequestAsync("session/new", baseParams, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
+            JsonElement created;
+            try
+            {
+                created = await _peer.RequestAsync("session/new", baseParams, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
+            }
+            catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
+            {
+                var enriched = EnrichRpcError(ex);
+                Emit(new AcpDiagnosticEvent($"session/new failed (code {enriched.Code}, mcpServers={mcpServers.Count}): {enriched.Message}"));
+                throw enriched;
+            }
             var startedNew = AcpProtocolParser.ParseSessionStart("new", null, created);
             startedNew.ResumeFallbackReason = resumeFallbackReason;
             return startedNew;
@@ -415,7 +449,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         var req = new JsonObject
         {
             ["sessionId"] = sourceId,
-            ["mcpServers"] = AcpProtocolParser.SerializeMcpServers(_options.McpServers, init.AgentCapabilities.McpCapabilities),
+            ["mcpServers"] = AcpProtocolParser.SerializeMcpServers(_options.McpServers, init.AgentCapabilities.McpCapabilities, init.ProtocolVersion),
         };
         if (!string.IsNullOrWhiteSpace(workingDirectory)) req["cwd"] = workingDirectory;
         if (!string.IsNullOrWhiteSpace(cursorId)) req["cursorId"] = cursorId;
@@ -1599,6 +1633,10 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
 
     private static bool IsNonFallbackLoadError(AcpRpcException ex)
     {
+        if (IsSessionNotFoundError(ex))
+        {
+            return false;
+        }
         string? details = null;
         if (ex.ErrorData is { ValueKind: JsonValueKind.Object } data)
         {
@@ -1607,30 +1645,104 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             {
                 return true;
             }
-            details = AcpProtocolParser.TryStr(data, "details");
+            details = ExtractErrorDataText(data);
+        }
+        else if (ex.ErrorData is { ValueKind: JsonValueKind.String } strData)
+        {
+            details = strData.GetString();
         }
         var combined = string.IsNullOrEmpty(details) ? ex.Message : $"{ex.Message} {details}";
         return combined.Contains("model provider", StringComparison.OrdinalIgnoreCase)
             && combined.Contains("no longer configured", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string ExtractDetailedErrorMessage(AcpRpcException ex)
+    internal static bool IsSessionNotFoundError(AcpRpcException ex)
     {
+        string? reason = null;
+        string? details = null;
         if (ex.ErrorData is { ValueKind: JsonValueKind.Object } data)
         {
-            var details = AcpProtocolParser.TryStr(data, "details");
+            reason = AcpProtocolParser.TryStr(data, "reason") ?? AcpProtocolParser.TryStr(data, "code");
+            details = ExtractErrorDataText(data);
+        }
+        else if (ex.ErrorData is { ValueKind: JsonValueKind.String } strData)
+        {
+            details = strData.GetString();
+        }
+
+        if (!string.IsNullOrWhiteSpace(reason)
+            && (string.Equals(reason, "session_not_found", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(reason, "session-not-found", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(reason, "not_found", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        var combined = string.IsNullOrEmpty(details) ? ex.Message : $"{ex.Message} {details}";
+        return combined.Contains("session not found", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("no session found", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("unknown session", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("session does not exist", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("session doesn't exist", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("session_not_found", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("session-not-found", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("no rollout found", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("rollout not found", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("conversation not found", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("thread not found", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("session expired", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("invalid session", StringComparison.OrdinalIgnoreCase)
+            || (combined.Contains("session", StringComparison.OrdinalIgnoreCase)
+                && (combined.Contains("not found", StringComparison.OrdinalIgnoreCase)
+                    || combined.Contains("enoent", StringComparison.OrdinalIgnoreCase)
+                    || combined.Contains("no such file", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    private static string? ExtractErrorDataText(JsonElement data)
+    {
+        if (data.ValueKind == JsonValueKind.String)
+        {
+            return data.GetString();
+        }
+        if (data.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+        var direct = AcpProtocolParser.TryStr(data, "details")
+            ?? AcpProtocolParser.TryStr(data, "message")
+            ?? AcpProtocolParser.TryStr(data, "error")
+            ?? AcpProtocolParser.TryStr(data, "cause")
+            ?? AcpProtocolParser.TryStr(data, "reason");
+        if (!string.IsNullOrWhiteSpace(direct))
+        {
+            return direct;
+        }
+        if (data.TryGetProperty("error", out var nestedErr) && nestedErr.ValueKind == JsonValueKind.Object)
+        {
+            return AcpProtocolParser.TryStr(nestedErr, "message")
+                ?? AcpProtocolParser.TryStr(nestedErr, "details");
+        }
+        return null;
+    }
+
+    private static string ExtractDetailedErrorMessage(AcpRpcException ex)
+    {
+        if (ex.ErrorData is { } data)
+        {
+            var details = ExtractErrorDataText(data);
             if (!string.IsNullOrWhiteSpace(details))
             {
+                var trimmed = details.Trim();
                 if (string.IsNullOrWhiteSpace(ex.Message)
                     || string.Equals(ex.Message, "Internal error", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(ex.Message, "Invalid request", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(ex.Message, "ACP RPC error", StringComparison.OrdinalIgnoreCase))
                 {
-                    return details.Trim();
+                    return trimmed;
                 }
-                if (!ex.Message.Contains(details, StringComparison.OrdinalIgnoreCase))
+                if (!ex.Message.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
                 {
-                    return $"{ex.Message} ({details.Trim()})";
+                    return $"{ex.Message} ({trimmed})";
                 }
             }
         }
@@ -1644,6 +1756,106 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             ? ex
             : new AcpRpcException(ex.Code, detailed, ex.ErrorData);
     }
+
+    private static bool IsWireLoggingEnvEnabled()
+    {
+        var val = Environment.GetEnvironmentVariable("OCTOPUS_ACP_WIRE_LOG");
+        return !string.IsNullOrWhiteSpace(val)
+            && (val.Equals("1", StringComparison.OrdinalIgnoreCase)
+                || val.Equals("true", StringComparison.OrdinalIgnoreCase)
+                || val.Equals("yes", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void EmitWireTrace(string direction, string rawJson, string? wireFile)
+    {
+        var line = $"[ACP {direction}] {SanitizeWireMessage(rawJson)}";
+        try { _options.OnWireLog?.Invoke(line); } catch { }
+        if (!string.IsNullOrWhiteSpace(wireFile))
+        {
+            try
+            {
+                File.AppendAllText(wireFile, $"{DateTimeOffset.UtcNow:O} {line}{Environment.NewLine}");
+            }
+            catch { /* Opt-in file logging cannot break protocol traffic. */ }
+        }
+        Emit(new AcpDiagnosticEvent(line));
+    }
+
+    internal static string SanitizeWireMessage(string rawJson, int maxLength = 2048)
+    {
+        if (string.IsNullOrEmpty(rawJson)) return "";
+        string sanitized;
+        try
+        {
+            var node = JsonNode.Parse(rawJson);
+            if (node is not null)
+            {
+                RedactSensitiveJson(node);
+                sanitized = node.ToJsonString();
+            }
+            else
+            {
+                sanitized = rawJson;
+            }
+        }
+        catch
+        {
+            sanitized = rawJson;
+        }
+        if (sanitized.Length > maxLength)
+        {
+            return sanitized[..maxLength] + $"… ({sanitized.Length} chars)";
+        }
+        return sanitized;
+    }
+
+    private static void RedactSensitiveJson(JsonNode node)
+    {
+        if (node is JsonObject obj)
+        {
+            // Redact ACP EnvVariable / HttpHeader entries: { "name": "Authorization", "value": "Bearer ..." }
+            if (obj["name"] is JsonValue nameVal
+                && nameVal.TryGetValue<string>(out var entryName)
+                && IsSensitiveKey(entryName)
+                && obj.ContainsKey("value"))
+            {
+                obj["value"] = "[REDACTED]";
+            }
+
+            foreach (var key in obj.Select(kv => kv.Key).ToList())
+            {
+                if (IsSensitiveKey(key))
+                {
+                    obj[key] = "[REDACTED]";
+                    continue;
+                }
+                if (obj[key] is { } child)
+                {
+                    RedactSensitiveJson(child);
+                }
+            }
+        }
+        else if (node is JsonArray arr)
+        {
+            foreach (var item in arr)
+            {
+                if (item is not null)
+                {
+                    RedactSensitiveJson(item);
+                }
+            }
+        }
+    }
+
+    private static bool IsSensitiveKey(string key) =>
+        key.Contains("authorization", StringComparison.OrdinalIgnoreCase)
+        || key.Contains("token", StringComparison.OrdinalIgnoreCase)
+        || key.Contains("secret", StringComparison.OrdinalIgnoreCase)
+        || key.Contains("api_key", StringComparison.OrdinalIgnoreCase)
+        || key.Contains("api-key", StringComparison.OrdinalIgnoreCase)
+        || key.Contains("apikey", StringComparison.OrdinalIgnoreCase)
+        || key.Contains("password", StringComparison.OrdinalIgnoreCase)
+        || key.Contains("cookie", StringComparison.OrdinalIgnoreCase);
 
     private void Emit(AcpRuntimeEvent evt)
     {

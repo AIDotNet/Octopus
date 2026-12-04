@@ -881,9 +881,12 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     }
 
     public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink) =>
-        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom: null);
+        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom: null, supportsClipboardWrite: false);
 
-    public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink, ulong? resumeFrom) => OnUi<ISessionAttachment>(() =>
+    public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink, ulong? resumeFrom) =>
+        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom, supportsClipboardWrite: false);
+
+    public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink, ulong? resumeFrom, bool supportsClipboardWrite) => OnUi<ISessionAttachment>(() =>
     {
         var (project, item) = FindItem(itemId, reopenClosedBotChat: true, requireGui: false);
         var size = new TerminalSize(columns, rows, 0, 0);
@@ -892,7 +895,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         {
             var dark = IsDark();
             session = _sessions.GetOrStart(item.Id, leaseId => _launcher.PlanLaunch(project, item, leaseId: leaseId), _factory, size, TerminalPalettes.For(dark),
-                TerminalPalettes.SchemeFor(dark), Math.Max(100, _settings.Current.Terminal.ScrollbackLines), out var created);
+                TerminalPalettes.SchemeFor(dark), Math.Max(100, _settings.Current.Terminal.ScrollbackLines), out var created, advertiseOsc52: supportsClipboardWrite);
             if (created)
             {
                 // No tab reports for it yet: its title and its end feed the activity of the item from here.

@@ -2452,4 +2452,201 @@ public class AcpRuntimeAndPermissionTests
         Assert.Equal("生椰拿铁", mcpImg.AltText);
     }
 
+    [Fact]
+    public async Task Session_load_stale_session_32603_with_unstructured_data_falls_back_to_fresh_session_new_for_omp()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        var diagnostics = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        await using var runtime = new AcpSessionRuntime(
+            agentToClientClient,
+            clientToAgentClient,
+            new AcpSessionRuntimeOptions
+            {
+                Dialect = new AcpDialectRegistry().Resolve("omp"),
+                McpServers = [],
+            });
+        runtime.EventReceived += evt =>
+        {
+            if (evt is AcpDiagnosticEvent d) diagnostics.Enqueue(d.Message);
+        };
+
+        var methods = new List<string>();
+        bool? newHasEmptyMcpArray = null;
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+            async Task SendAsync(JsonNode node) => await writer.WriteLineAsync(node.ToJsonString());
+
+            using var initDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = initDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject
+                {
+                    ["protocolVersion"] = 1,
+                    ["agentCapabilities"] = new JsonObject
+                    {
+                        ["loadSession"] = true,
+                        ["sessionCapabilities"] = new JsonObject { ["resume"] = new JsonObject() },
+                    },
+                },
+            });
+
+            // 1. omp returns unstructured -32603 for stale session/load with string error data.
+            using var loadDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            methods.Add(loadDoc.RootElement.GetProperty("method").GetString()!);
+            Assert.Equal(JsonValueKind.Array, loadDoc.RootElement.GetProperty("params").GetProperty("mcpServers").ValueKind);
+            Assert.Equal(0, loadDoc.RootElement.GetProperty("params").GetProperty("mcpServers").GetArrayLength());
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = loadDoc.RootElement.GetProperty("id").GetInt32(),
+                ["error"] = new JsonObject
+                {
+                    ["code"] = -32603,
+                    ["message"] = "Internal error",
+                    ["data"] = "Session stale-omp-id not found",
+                },
+            });
+
+            // 2. Runtime skips session/resume and falls back directly to fresh session/new with explicit mcpServers: [].
+            using var newDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            methods.Add(newDoc.RootElement.GetProperty("method").GetString()!);
+            var newParams = newDoc.RootElement.GetProperty("params");
+            Assert.False(newParams.TryGetProperty("sessionId", out _));
+            newHasEmptyMcpArray = newParams.TryGetProperty("mcpServers", out var mcpEl)
+                && mcpEl.ValueKind == JsonValueKind.Array
+                && mcpEl.GetArrayLength() == 0;
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = newDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject { ["sessionId"] = "fresh-omp-sess" },
+            });
+        }, ct);
+
+        var started = await runtime.StartSessionAsync("/tmp/ws", resumeSessionId: "stale-omp-id", cancellationToken: ct);
+        await serverTask.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.Equal(["session/load", "session/new"], methods);
+        Assert.True(newHasEmptyMcpArray);
+        Assert.Equal("new", started.Kind);
+        Assert.Equal("fresh-omp-sess", started.SessionId);
+        Assert.Equal("Session stale-omp-id not found", started.ResumeFallbackReason);
+        Assert.Contains(diagnostics, d => d.Contains("stale/missing session", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task Session_new_error_enriches_details_and_opt_in_wire_logging_redacts_secrets()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        var wireLines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var diagnostics = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        await using var runtime = new AcpSessionRuntime(
+            agentToClientClient,
+            clientToAgentClient,
+            new AcpSessionRuntimeOptions
+            {
+                Dialect = new AcpDialectRegistry().Resolve("omp"),
+                EnableWireLogging = true,
+                OnWireLog = wireLines.Enqueue,
+                McpServers =
+                [
+                    new AcpMcpServerConfig
+                    {
+                        Name = "octopus-collab",
+                        Transport = "auto",
+                        Url = "http://127.0.0.1:51234/mcp",
+                        Headers = new Dictionary<string, string>
+                        {
+                            ["Authorization"] = "Bearer super-secret-token",
+                            ["X-API-Key"] = "super-secret-api-key",
+                        },
+                        Command = "/usr/local/bin/octopus-signal",
+                        Args = ["--mcp"],
+                        Env = new Dictionary<string, string> { ["OCTOPUS_COLLAB_TOKEN"] = "super-secret-env-token" },
+                        Enabled = true,
+                    },
+                ],
+            });
+        runtime.EventReceived += evt =>
+        {
+            if (evt is AcpDiagnosticEvent d) diagnostics.Enqueue(d.Message);
+        };
+
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+            async Task SendAsync(JsonNode node) => await writer.WriteLineAsync(node.ToJsonString());
+
+            using var initDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = initDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject
+                {
+                    ["protocolVersion"] = 2,
+                    ["agentCapabilities"] = new JsonObject
+                    {
+                        ["mcpCapabilities"] = new JsonObject { ["http"] = false },
+                    },
+                },
+            });
+
+            using var newDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            var mcpEntry = newDoc.RootElement.GetProperty("params").GetProperty("mcpServers")[0];
+            Assert.Equal("stdio", mcpEntry.GetProperty("type").GetString());
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = newDoc.RootElement.GetProperty("id").GetInt32(),
+                ["error"] = new JsonObject
+                {
+                    ["code"] = -32603,
+                    ["message"] = "Internal error",
+                    ["data"] = new JsonObject { ["message"] = "Backend failed to mount MCP tool" },
+                },
+            });
+        }, ct);
+
+        var ex = await Assert.ThrowsAsync<AcpRpcException>(() => runtime.StartSessionAsync("/tmp/ws", cancellationToken: ct));
+        await serverTask.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.Equal(-32603, ex.Code);
+        Assert.Equal("Backend failed to mount MCP tool", ex.Message);
+        Assert.Contains(diagnostics, d => d.Contains("session/new failed", StringComparison.OrdinalIgnoreCase) && d.Contains("Backend failed to mount MCP tool", StringComparison.Ordinal));
+        Assert.NotEmpty(wireLines);
+        Assert.Contains(wireLines, l => l.Contains("[ACP -->]", StringComparison.Ordinal) && l.Contains("session/new", StringComparison.Ordinal));
+        Assert.Contains(wireLines, l => l.Contains("[ACP <--]", StringComparison.Ordinal) && l.Contains("-32603", StringComparison.Ordinal));
+        Assert.DoesNotContain(wireLines, l => l.Contains("super-secret-env-token", StringComparison.Ordinal) || l.Contains("super-secret-token", StringComparison.Ordinal) || l.Contains("super-secret-api-key", StringComparison.Ordinal));
+        Assert.Contains(wireLines, l => l.Contains("[REDACTED]", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Wire_log_sanitization_redacts_hyphenated_and_nested_sensitive_values()
+    {
+        const string raw = "{\"api-key\":\"plain-secret\",\"token\":{\"access_token\":\"nested-secret\"},\"headers\":[{\"name\":\"X-API-Key\",\"value\":\"header-secret\"}]}";
+
+        var sanitized = AcpSessionRuntime.SanitizeWireMessage(raw);
+
+        Assert.DoesNotContain("plain-secret", sanitized, StringComparison.Ordinal);
+        Assert.DoesNotContain("nested-secret", sanitized, StringComparison.Ordinal);
+        Assert.DoesNotContain("header-secret", sanitized, StringComparison.Ordinal);
+        Assert.Contains("[REDACTED]", sanitized, StringComparison.Ordinal);
+    }
+
 }

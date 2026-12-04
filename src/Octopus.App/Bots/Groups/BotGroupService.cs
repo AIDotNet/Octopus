@@ -840,6 +840,120 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
         return true;
     }
 
+    public async Task<bool> RetryTurnAsync(
+        string groupId,
+        string messageId,
+        string operationId,
+        bool freshSession = false,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureLoaded();
+        if (string.IsNullOrWhiteSpace(groupId) || string.IsNullOrWhiteSpace(messageId) || string.IsNullOrWhiteSpace(operationId))
+        {
+            return false;
+        }
+        if (_inFlightDeliveries.ContainsKey(operationId) || _activeOperations.ContainsKey(operationId))
+        {
+            return false;
+        }
+
+        string? threadId = null;
+        string? localResetBotId = null;
+        string? localResetChatId = null;
+
+        var gate = GateFor(groupId);
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var group = FindGroup(groupId);
+            if (group is null) return false;
+            var room = _store.ReadRoom(groupId);
+            var message = room.Messages.FirstOrDefault(m => string.Equals(m.Id, messageId, StringComparison.Ordinal));
+            var turn = message?.Turns.FirstOrDefault(t => string.Equals(t.OperationId, operationId, StringComparison.Ordinal));
+            if (message is null || turn is null) return false;
+            if (turn.Status is not (BotGroupTurnStatus.Failed or BotGroupTurnStatus.Stopped)) return false;
+
+            threadId = message.ThreadId;
+            var roomMembers = group.GetRoomMembers(threadId);
+            var member = roomMembers.FirstOrDefault(m =>
+                string.Equals(m.BotId, turn.BotId, StringComparison.Ordinal)
+                && string.Equals(m.ChatId, turn.ChatId, StringComparison.Ordinal));
+            var bot = member is null ? null : ResolveMemberBot(member);
+            if (member is null || bot is null || bot.IsPaused) return false;
+
+            var priorHistory = room.Messages
+                .Where(m => string.Equals(m.ThreadId, threadId, StringComparison.Ordinal) && m.Sequence < message.Sequence)
+                .TakeLast(40)
+                .ToList();
+            var contextJson = BotGroupContextBuilder.BuildIncrementalContextJson(priorHistory, member);
+            var now = DateTimeOffset.UtcNow;
+
+            UpdateRoomTracked(groupId, doc =>
+            {
+                var targetMsg = doc.Messages.FirstOrDefault(m => string.Equals(m.Id, messageId, StringComparison.Ordinal));
+                var targetTurn = targetMsg?.Turns.FirstOrDefault(t => string.Equals(t.OperationId, operationId, StringComparison.Ordinal));
+                if (targetMsg is null || targetTurn is null) return;
+                targetTurn.Status = BotGroupTurnStatus.Queued;
+                targetTurn.Error = null;
+                targetTurn.Reply = null;
+                targetTurn.CompletedAt = null;
+                doc.PendingDeliveries.RemoveAll(p => string.Equals(p.OperationId, operationId, StringComparison.Ordinal));
+                doc.PendingDeliveries.Add(new BotGroupPendingDelivery
+                {
+                    OperationId = operationId,
+                    MessageId = messageId,
+                    GroupId = groupId,
+                    ThreadId = threadId,
+                    ContextJson = contextJson,
+                    CreatedAt = now,
+                });
+            });
+
+            if (freshSession && member.Source is not { HostId.Length: > 0 })
+            {
+                localResetBotId = bot.Id;
+                localResetChatId = turn.ChatId;
+            }
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        if (freshSession && !string.IsNullOrWhiteSpace(localResetBotId) && !string.IsNullOrWhiteSpace(localResetChatId))
+        {
+            await ResetLocalMemberSessionForRetryAsync(localResetBotId, localResetChatId, cancellationToken).ConfigureAwait(false);
+        }
+
+        Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Messages, groupId, threadId));
+        Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Groups, groupId, threadId));
+        _ = DeliverTurnAsync(groupId, messageId, operationId, cancellationToken);
+        return true;
+    }
+
+    private async Task ResetLocalMemberSessionForRetryAsync(string botId, string chatId, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var liveVm = await OnLocalUiAsync(() =>
+        {
+            _bots.SetChatSessionId(chatId, null, isAcp: true);
+            if (_bots.GetGroupMemberBackingItem(botId, chatId) is { } item)
+            {
+                item.AcpSessionId = null;
+                item.Launch?.SessionId = null;
+            }
+            var foundVm = _tabs()?.Find(chatId) is Avalonia.Controls.Control ctrl
+                ? ctrl.DataContext as AgentGuiTabViewModel
+                : null;
+            return Task.FromResult(foundVm);
+        }).ConfigureAwait(false);
+
+        if (liveVm is not null)
+        {
+            await liveVm.PrepareFreshSessionRetryAsync().ConfigureAwait(false);
+        }
+    }
+
     public async Task ResumePendingDeliveriesAsync(CancellationToken cancellationToken = default)
     {
         EnsureLoaded();
@@ -1649,7 +1763,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                 delivered = await DeliverToLiveAgentTabAsync(groupId, threadId, bot, turn.ChatId, operationId, promptEnvelope, opCts.Token).ConfigureAwait(false);
             }
 
-            if (opCts.IsCancellationRequested || !_activeOperations.ContainsKey(operationId))
+            if (opCts.IsCancellationRequested)
             {
                 // Stop ran while DeliverToLiveAgentTabAsync was in flight: make sure any newly-enqueued prompt is cancelled too.
                 _activeOperations.TryRemove(operationId, out _);
@@ -1658,6 +1772,12 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                 {
                     await CancelStoppedTargetsAsync([new StopCancelTarget(bot.Id, turn.ChatId, roomKey, member.Source)], []).ConfigureAwait(false);
                 }
+                return;
+            }
+            if (!_activeOperations.ContainsKey(operationId))
+            {
+                // Turn already settled synchronously during delivery (e.g. immediate pre-spawn failure).
+                ClearPending(groupId, operationId);
                 return;
             }
 

@@ -81,6 +81,12 @@ public interface IHostWorkspace
     /// </summary>
     Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink, ulong? resumeFrom) =>
         AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink);
+
+    /// <summary>
+    /// Attaches to an item's terminal, additionally indicating whether the attaching device handles OSC 52 clipboard writes.
+    /// </summary>
+    Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink, ulong? resumeFrom, bool supportsClipboardWrite) =>
+        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom);
     Task RestartAsync(string itemId);
 
     // Files. A path outside every project's folder is answered with RemoteMethods.NotAllowed.

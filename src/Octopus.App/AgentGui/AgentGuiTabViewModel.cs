@@ -1286,18 +1286,33 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
     }
 
-    private (HashSet<string> OwnedDeliveryIds, bool HadAnyCollabWork) DiscardQueuedCollabPromptsAndTakeOwnedOnUi()
+    private (HashSet<string> OwnedDeliveryIds, bool HadAnyCollabWork, List<string> DiscardedOperationIds) DiscardQueuedCollabPromptsAndTakeOwnedOnUi()
     {
         var owned = new HashSet<string>(StringComparer.Ordinal);
+        var discardedOps = new List<string>();
+        var seenOps = new HashSet<string>(StringComparer.Ordinal);
         var hadAny = false;
         var queueChanged = false;
+
+        void RecordOperationId(string? opId)
+        {
+            if (!string.IsNullOrWhiteSpace(opId) && seenOps.Add(opId))
+            {
+                discardedOps.Add(opId);
+            }
+        }
 
         for (var i = QueuedPrompts.Count - 1; i >= 0; i--)
         {
             var q = QueuedPrompts[i];
-            if (!q.HasCollabIdentity) continue;
-            hadAny = true;
-            if (!string.IsNullOrWhiteSpace(q.CollabDeliveryId)) owned.Add(q.CollabDeliveryId);
+            var hasOp = !string.IsNullOrWhiteSpace(q.OperationId);
+            if (!q.HasCollabIdentity && !hasOp) continue;
+            if (q.HasCollabIdentity)
+            {
+                hadAny = true;
+                if (!string.IsNullOrWhiteSpace(q.CollabDeliveryId)) owned.Add(q.CollabDeliveryId);
+            }
+            RecordOperationId(!string.IsNullOrWhiteSpace(q.OperationId) ? q.OperationId : q.CollabTaskId);
             QueuedPrompts.RemoveAt(i);
             queueChanged = true;
         }
@@ -1307,13 +1322,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             var q = _internalCollabQueue[i];
             hadAny = true;
             if (!string.IsNullOrWhiteSpace(q.CollabDeliveryId)) owned.Add(q.CollabDeliveryId);
+            RecordOperationId(!string.IsNullOrWhiteSpace(q.OperationId) ? q.OperationId : q.CollabTaskId);
             _internalCollabQueue.RemoveAt(i);
         }
 
-        if (_urgentPrompt is { HasCollabIdentity: true } urgent)
+        if (_urgentPrompt is { } urgent && (urgent.HasCollabIdentity || !string.IsNullOrWhiteSpace(urgent.OperationId)))
         {
-            hadAny = true;
-            if (!string.IsNullOrWhiteSpace(urgent.CollabDeliveryId)) owned.Add(urgent.CollabDeliveryId);
+            if (urgent.HasCollabIdentity)
+            {
+                hadAny = true;
+                if (!string.IsNullOrWhiteSpace(urgent.CollabDeliveryId)) owned.Add(urgent.CollabDeliveryId);
+            }
+            RecordOperationId(!string.IsNullOrWhiteSpace(urgent.OperationId) ? urgent.OperationId : urgent.CollabTaskId);
             _urgentPrompt = null;
         }
 
@@ -1334,6 +1354,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 hadAny = true;
                 if (!string.IsNullOrWhiteSpace(launch.CollabDeliveryId)) owned.Add(launch.CollabDeliveryId);
+                RecordOperationId(launch.CollabTaskId);
                 _initialPromptSent = true;
                 launch.Prompt = null;
             }
@@ -1353,7 +1374,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             RefreshQueueState();
         }
-        return (owned, hadAny);
+        return (owned, hadAny, discardedOps);
+    }
+
+    private void NotifyDiscardedTurnsFailed(IReadOnlyList<string> discardedOperationIds, string reason, bool cancelled = false)
+    {
+        if (discardedOperationIds.Count == 0) return;
+        foreach (var opId in discardedOperationIds)
+        {
+            TurnFinished?.Invoke(_item.Id, opId, null, cancelled, cancelled ? null : reason);
+        }
     }
 
     private void NotifyCollabSessionAbortedForDiscarded(string reason, HashSet<string> discardedOwnedIds, bool hadAnyCollabWork)
@@ -2736,6 +2766,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             // Keep _session alive for RunAuthMethodAsync when this attempt is still current,
             // and atomically discard queued collab work on UI thread before notifying coordinator.
             HashSet<string> discardedOwned = [];
+            List<string> discardedOps = [];
             var hadCollab = false;
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
@@ -2743,12 +2774,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 PopulateAuthMethods(authEx.AuthMethods.Count > 0 ? authEx.AuthMethods : _session?.Initialized?.AuthMethods);
                 IsAuthRequired = true;
                 State = AgentGuiState.Disconnected;
-                (discardedOwned, hadCollab) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
+                (discardedOwned, hadCollab, discardedOps) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
                 RefreshDiagnostics();
                 OnPropertyChanged(nameof(ShowEmptyState));
             });
+            var authFailMsg = $"{AgentName} needs to be signed in again before it can continue.";
+            NotifyDiscardedTurnsFailed(discardedOps, authFailMsg);
             NotifyCollabSessionAbortedForDiscarded(
-                $"{AgentName} needs to be signed in again before it can continue.",
+                authFailMsg,
                 discardedOwned,
                 hadCollab);
         }
@@ -2759,13 +2792,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             await CleanupFailedSessionAsync(createdSession, createdHandler).ConfigureAwait(false);
             if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
             HashSet<string> discardedOwned = [];
+            List<string> discardedOps = [];
             var hadCollab = false;
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
                 ErrorBanner = ex.Message;
                 State = AgentGuiState.Error;
-                (discardedOwned, hadCollab) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
+                (discardedOwned, hadCollab, discardedOps) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
                 if (!string.IsNullOrEmpty(stderrSnapshot))
                 {
                     DiagnosticsText = stderrSnapshot;
@@ -2778,8 +2812,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 OnPropertyChanged(nameof(HasErrorBanner));
                 OnPropertyChanged(nameof(ShowEmptyState));
             });
+            var connectFailMsg = $"{AgentName} failed to connect: {ex.Message}";
+            NotifyDiscardedTurnsFailed(discardedOps, connectFailMsg);
             NotifyCollabSessionAbortedForDiscarded(
-                $"{AgentName} failed to connect: {ex.Message}",
+                connectFailMsg,
                 discardedOwned,
                 hadCollab);
         }
@@ -4267,6 +4303,28 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _projects.SetItemSessionId(_item.Id, sessionId, isAcp: true);
     }
 
+    /// <summary>
+    /// Clears persisted ACP session identity and disconnects any stale/broken session so the next prompt
+    /// starts cleanly via <c>session/new</c> instead of attempting <c>session/load</c>.
+    /// </summary>
+    public async Task PrepareFreshSessionRetryAsync()
+    {
+        if (_disposed) return;
+        await DisconnectInternalAsync().ConfigureAwait(false);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            if (_disposed) return;
+            _latestSessionCursorId = null;
+            PersistAcpSessionId(null);
+            _item.AcpSessionId = null;
+            _item.Launch?.SessionId = null;
+            ErrorBanner = null;
+            IsAuthRequired = false;
+            State = AgentGuiState.Disconnected;
+            OnPropertyChanged(nameof(HasErrorBanner));
+        });
+    }
+
     /// <summary>Starts a clean new ACP session in this tab without carrying the previous session id.</summary>
     [RelayCommand]
     public async Task NewSessionAsync()
@@ -5037,17 +5095,121 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     }
 
     /// <summary>Opens a file referenced by a tool call inside an Octopus code tab.</summary>
-    public void OpenToolFile(string path)
+    /// <summary>Most recent non-fatal file preview open error (e.g. clicking a missing Markdown file link).</summary>
+    public string? LastFileOpenError { get; private set; }
+
+    public void OpenToolFile(string path) => _ = TryOpenToolFile(path, out _);
+
+    internal bool TryOpenToolFile(string path, out string? errorMessage)
     {
-        if (string.IsNullOrWhiteSpace(path)) return;
-        var full = Path.IsPathRooted(path) ? path : Path.Combine(WorkingDirectory, path);
-        if (!File.Exists(full)) return;
+        errorMessage = null;
+        LastFileOpenError = null;
+        if (string.IsNullOrWhiteSpace(path)) return false;
+
+        var normalized = AgentMarkdownLinks.NormalizeLocalPath(path);
+        string? full = null;
+        if (!string.IsNullOrWhiteSpace(normalized))
+        {
+            if (Path.IsPathRooted(normalized) || AgentMarkdownLinks.IsDrivePath(normalized))
+            {
+                full = normalized;
+            }
+            else if (!string.IsNullOrWhiteSpace(WorkingDirectory))
+            {
+                full = AgentMarkdownLinks.NormalizeLocalPath(Path.Combine(WorkingDirectory, normalized));
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(full))
+        {
+            errorMessage = Plugins.PluginText.Get($"无效的文件路径：{path}", $"Invalid file path: {path}");
+            ReportFileOpenFailure(errorMessage, path);
+            return false;
+        }
+
+        if (!File.Exists(full))
+        {
+            // Fallback: handle line/column suffixes appended to file paths (e.g. path/to/file.cs:42 or :42:5).
+            if (TryStripLineColumnSuffix(full, out var stripped) && File.Exists(stripped))
+            {
+                full = stripped;
+            }
+            else
+            {
+                errorMessage = Directory.Exists(full)
+                    ? Plugins.PluginText.Get($"无法预览文件夹：{full}", $"Cannot preview folder: {full}")
+                    : Plugins.PluginText.Get($"找不到文件，无法打开预览：{full}", $"File not found: {full}");
+                ReportFileOpenFailure(errorMessage, full);
+                return false;
+            }
+        }
+
         if (_bots?.FindBotByBackingProjectId(_project.Id) is { } ownerBot)
         {
             _bots.OpenFile(ownerBot.Id, full);
-            return;
+            return true;
         }
-        _opener.OpenFile(full);
+        var opened = _opener.OpenFile(full);
+        if (opened is null)
+        {
+            errorMessage = Plugins.PluginText.Get($"无法打开文件预览：{full}", $"Unable to open file preview: {full}");
+            ReportFileOpenFailure(errorMessage, full);
+            return false;
+        }
+        return true;
+    }
+
+    private static bool TryStripLineColumnSuffix(string path, out string stripped)
+    {
+        stripped = path;
+        var minColonIndex = AgentMarkdownLinks.IsDrivePath(path) ? 2 : 0;
+        var candidate = path;
+        var removed = false;
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var colon = candidate.LastIndexOf(':');
+            if (colon <= minColonIndex || colon >= candidate.Length - 1) break;
+            var tail = candidate[(colon + 1)..];
+            var allDigits = true;
+            for (var i = 0; i < tail.Length; i++)
+            {
+                if (!char.IsAsciiDigit(tail[i]))
+                {
+                    allDigits = false;
+                    break;
+                }
+            }
+            if (!allDigits) break;
+            candidate = candidate[..colon];
+            removed = true;
+        }
+        if (!removed) return false;
+        stripped = candidate;
+        return true;
+    }
+
+    private void ReportFileOpenFailure(string message, string targetPath)
+    {
+        LastFileOpenError = message;
+        SetUi(() =>
+        {
+            try
+            {
+                if (Composition.AppHost.Services.GetService(typeof(IWindowAccessor)) is IWindowAccessor accessor
+                    && accessor.Window is { } window)
+                {
+                    TKCode.Arc.Toast.Show(
+                        window,
+                        Plugins.PluginText.Get("无法打开文件预览", "Unable to open file preview"),
+                        TKCode.Arc.ToastKind.Warning,
+                        targetPath,
+                        null!,
+                        TimeSpan.FromSeconds(5),
+                        null!);
+                }
+            }
+            catch { /* Toast presentation is best-effort in headless/unattached contexts. */ }
+        });
     }
 
     /// <summary>Opens the Style 2 full-script viewer modal for a large/multiline Bash command.</summary>
@@ -6095,13 +6257,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     ErrorBanner = closed.Reason.Message;
                     OnPropertyChanged(nameof(HasErrorBanner));
                 }
-                var (closedOwned, closedHadCollab) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
+                var (closedOwned, closedHadCollab, closedOps) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
                 RefreshDiagnostics();
-                if (closedHadCollab)
+                if (closedHadCollab || closedOps.Count > 0)
                 {
                     var closedMsg = string.IsNullOrWhiteSpace(closed.Reason.Message)
                         ? $"{AgentName} disconnected before finishing queued collaboration work."
                         : $"{AgentName} disconnected: {closed.Reason.Message}";
+                    NotifyDiscardedTurnsFailed(closedOps, closedMsg);
                     NotifyCollabSessionAbortedForDiscarded(closedMsg, closedOwned, closedHadCollab);
                 }
                 return false;
@@ -9015,6 +9178,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         UiContext.Run(() =>
         {
+            var (_, _, disposedOps) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
+            NotifyDiscardedTurnsFailed(disposedOps, $"{AgentName} session was closed.", cancelled: true);
             ClearEditingTurnState(restoreDraft: false);
             DisposeAndClearTimeline(backgroundSpillCleanup: false);
             QueuedPrompts.Clear();

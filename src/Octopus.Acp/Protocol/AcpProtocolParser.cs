@@ -958,24 +958,80 @@ public static partial class AcpProtocolParser
 
     public static JsonArray SerializeMcpServers(
         IReadOnlyList<AcpMcpServerConfig>? servers,
-        AcpMcpCapabilities agentCaps)
+        AcpMcpCapabilities? agentCaps,
+        int protocolVersion)
     {
         var arr = new JsonArray();
         if (servers is not { Count: > 0 }) return arr;
+        var caps = agentCaps ?? new AcpMcpCapabilities();
+        var includeStdioType = protocolVersion >= 2;
+        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        static bool IsValidHttpUrl(string? url, out string normalized)
+        {
+            normalized = "";
+            if (string.IsNullOrWhiteSpace(url)) return false;
+            var trimmed = url.Trim();
+            if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+                || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                return false;
+            }
+            normalized = trimmed;
+            return true;
+        }
+
+        static JsonObject BuildStdioEntry(string name, string command, AcpMcpServerConfig srv, bool includeType)
+        {
+            var argsArr = new JsonArray();
+            if (srv.Args is { Count: > 0 })
+            {
+                foreach (var a in srv.Args)
+                {
+                    if (a is not null)
+                    {
+                        argsArr.Add((JsonNode)JsonValue.Create(a));
+                    }
+                }
+            }
+            var envArr = new JsonArray();
+            if (srv.Env is { Count: > 0 })
+            {
+                foreach (var (k, v) in srv.Env)
+                {
+                    if (!string.IsNullOrWhiteSpace(k))
+                    {
+                        envArr.Add((JsonNode)new JsonObject { ["name"] = k.Trim(), ["value"] = v ?? "" });
+                    }
+                }
+            }
+            var entry = new JsonObject();
+            if (includeType)
+            {
+                entry["type"] = "stdio";
+            }
+            entry["name"] = name;
+            entry["command"] = command;
+            entry["args"] = argsArr;
+            entry["env"] = envArr;
+            return entry;
+        }
 
         foreach (var srv in servers)
         {
             if (srv is null || !srv.Enabled || string.IsNullOrWhiteSpace(srv.Name)) continue;
+            var name = srv.Name.Trim();
+            var command = string.IsNullOrWhiteSpace(srv.Command) ? null : srv.Command.Trim();
             var transport = string.IsNullOrWhiteSpace(srv.Transport) ? "stdio" : srv.Transport.Trim().ToLowerInvariant();
             if (transport == "auto")
             {
                 // Prefer direct HTTP when the agent advertises HTTP MCP support (zero extra subprocess);
                 // otherwise fall back to the bundled stdio bridge command if configured.
-                if (agentCaps.Http && !string.IsNullOrWhiteSpace(srv.Url))
+                if (caps.Http && IsValidHttpUrl(srv.Url, out _))
                 {
                     transport = "http";
                 }
-                else if (!string.IsNullOrWhiteSpace(srv.Command))
+                else if (command is not null)
                 {
                     transport = "stdio";
                 }
@@ -986,63 +1042,35 @@ public static partial class AcpProtocolParser
             }
             if (transport == "stdio")
             {
-                if (string.IsNullOrWhiteSpace(srv.Command)) continue;
-                var argsArr = new JsonArray();
-                foreach (var a in srv.Args) argsArr.Add((JsonNode)JsonValue.Create(a));
-                var envArr = new JsonArray();
-                foreach (var (k, v) in srv.Env)
-                {
-                    if (!string.IsNullOrWhiteSpace(k))
-                    {
-                        envArr.Add((JsonNode)new JsonObject { ["name"] = k, ["value"] = v });
-                    }
-                }
-                arr.Add((JsonNode)new JsonObject
-                {
-                    ["name"] = srv.Name,
-                    ["command"] = srv.Command,
-                    ["args"] = argsArr,
-                    ["env"] = envArr,
-                });
+                if (command is null || !seenNames.Add(name)) continue;
+                arr.Add((JsonNode)BuildStdioEntry(name, command, srv, includeStdioType));
             }
-            else if ((transport == "http" && agentCaps.Http) || (transport == "sse" && agentCaps.Sse))
+            else if ((transport == "http" && caps.Http) || (transport == "sse" && caps.Sse))
             {
-                if (string.IsNullOrWhiteSpace(srv.Url)) continue;
+                if (!IsValidHttpUrl(srv.Url, out var url) || !seenNames.Add(name)) continue;
                 var hdrArr = new JsonArray();
-                foreach (var (k, v) in srv.Headers)
+                if (srv.Headers is { Count: > 0 })
                 {
-                    if (!string.IsNullOrWhiteSpace(k))
+                    foreach (var (k, v) in srv.Headers)
                     {
-                        hdrArr.Add((JsonNode)new JsonObject { ["name"] = k, ["value"] = v });
+                        if (!string.IsNullOrWhiteSpace(k))
+                        {
+                            hdrArr.Add((JsonNode)new JsonObject { ["name"] = k.Trim(), ["value"] = v ?? "" });
+                        }
                     }
                 }
                 arr.Add((JsonNode)new JsonObject
                 {
                     ["type"] = transport,
-                    ["name"] = srv.Name,
-                    ["url"] = srv.Url,
+                    ["name"] = name,
+                    ["url"] = url,
                     ["headers"] = hdrArr,
                 });
             }
-            else if (transport == "http" && !agentCaps.Http && !string.IsNullOrWhiteSpace(srv.Command))
+            else if (transport == "http" && !caps.Http && command is not null)
             {
-                var argsArr = new JsonArray();
-                foreach (var a in srv.Args) argsArr.Add((JsonNode)JsonValue.Create(a));
-                var envArr = new JsonArray();
-                foreach (var (k, v) in srv.Env)
-                {
-                    if (!string.IsNullOrWhiteSpace(k))
-                    {
-                        envArr.Add((JsonNode)new JsonObject { ["name"] = k, ["value"] = v });
-                    }
-                }
-                arr.Add((JsonNode)new JsonObject
-                {
-                    ["name"] = srv.Name,
-                    ["command"] = srv.Command,
-                    ["args"] = argsArr,
-                    ["env"] = envArr,
-                });
+                if (!seenNames.Add(name)) continue;
+                arr.Add((JsonNode)BuildStdioEntry(name, command, srv, includeStdioType));
             }
         }
         return arr;
