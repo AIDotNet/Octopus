@@ -252,6 +252,12 @@ public sealed class StartupSettings
 {
     /// <summary>Register Octopus with the operating system to start automatically at login. Enabled by default.</summary>
     public bool LaunchAtLogin { get; set; } = true;
+
+    /// <summary>
+    /// Start silently in the system tray without constructing the main window until the user opens it from the
+    /// tray/Dock icon, a second launch, or a deep link. Requires <see cref="TraySettings.Enabled"/>.
+    /// </summary>
+    public bool StartInTray { get; set; }
 }
 
 /// <summary>Automatic updates (design/10-自动更新.md §9).</summary>

@@ -50,6 +50,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     private readonly IDialogService? _dialogs;
     private readonly Remote.RemoteClientRuntime? _remoteRuntime;
     private readonly Remote.RemoteProjects? _remoteProjects;
+    private readonly Windows.IDetachedWindowService? _detachedWindows;
     /// <summary>Per item, outliving the rows: a rebuild (a filter, a new tab) keeps what the user opened.</summary>
     private readonly Dictionary<string, SubagentListViewModel> _subagentLists = [];
     private readonly Dictionary<string, bool> _childrenCollapsed = [];
@@ -109,7 +110,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         IWorkspaceConvergenceService? convergence = null,
         IDialogService? dialogs = null,
         Remote.RemoteClientRuntime? remoteRuntime = null,
-        Remote.RemoteProjects? remoteProjects = null)
+        Remote.RemoteProjects? remoteProjects = null,
+        Windows.IDetachedWindowService? detachedWindows = null)
     {
         _subagents = subagents;
         _accounts = accounts;
@@ -127,6 +129,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         _dialogs = dialogs;
         _remoteRuntime = remoteRuntime;
         _remoteProjects = remoteProjects;
+        _detachedWindows = detachedWindows;
+        _detachedWindows?.Changed += OnDetachedWindowChanged;
         _sandboxes?.BindingChanged += OnSandboxBindingChanged;
         _collab?.Changed += OnCollabChanged;
         _devices?.Changed += OnDevicesChanged;
@@ -233,8 +237,22 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         }
         _activity.Changed -= OnActivityChanged;
         _projects.Changed -= OnProjectsChanged;
+        _detachedWindows?.Changed -= OnDetachedWindowChanged;
         WeakReferenceMessenger.Default.UnregisterAll(this);
     }
+
+    private void OnDetachedWindowChanged(object? sender, string key) => UiContext.Run(() =>
+    {
+        if (_disposed) return;
+        var isDetached = _detachedWindows?.IsDetached(key) == true;
+        foreach (var row in Items)
+        {
+            if (row.FindRecursive(key) is { } match)
+            {
+                match.IsDetachedWindow = isDetached;
+            }
+        }
+    });
 
     private readonly BatchObservableCollection<ItemRowViewModel> _items = [];
     private readonly BatchObservableCollection<ItemRowViewModel> _flatItems = [];
@@ -722,7 +740,14 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                     item,
                     SubtitleOf(project, item),
                     item.Id == project.ActiveItemId,
-                    r => _projects.ActivateItem(r.Id),
+                    r =>
+                    {
+                        if (_detachedWindows?.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(r.Id)) == true)
+                        {
+                            return;
+                        }
+                        _projects.ActivateItem(r.Id);
+                    },
                     (r, title) => _projects.RenameItem(r.Id, title),
                     r => _workspace.RestartItemAsync(r.Id),
                     r => _workspace.MoveToNewGroup(r.Id),
@@ -737,7 +762,9 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                         : null,
                     removeWorkspace: itemWs is not null && IsDelegatedWorkspace(itemWs) && _workspaces is not null
                         ? () => _workspaces.RemoveWithConfirmAsync(project, itemWs)
-                        : null);
+                        : null,
+                    openInNewWindow: _detachedWindows is not null ? r => _detachedWindows.OpenProjectItem(r.Id) : null);
+                row.IsDetachedWindow = _detachedWindows?.IsDetached(Windows.DetachedWindowKeys.ForItem(item.Id)) == true;
                 row.IsChildrenExpanded = !_childrenCollapsed.GetValueOrDefault(item.Id, false);
                 row.Show(_activity.Of(item.Id));
                 row.Subagents = _subagentLists.GetValueOrDefault(item.Id);

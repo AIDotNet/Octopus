@@ -17,7 +17,7 @@
                      ShowBack="True"
                      BackCommand="{Binding BackCommand}">
             <arcm:Navbar.Trailing>
-                <StackPanel Orientation="Horizontal" Spacing="4">
+                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                     <arcm:IconButton Name="TunnelsRefreshButton"
                                      Icon="{x:Static arc:ArcIcons.RefreshCw}"
                                      Command="{Binding RefreshCommand}"

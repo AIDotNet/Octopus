@@ -34,7 +34,10 @@ public sealed class TabContentRegistry(
     Octopus.Terminal.Avalonia.TerminalSessionRegistry? sessions = null,
     Octopus.App.Remote.RemoteProjects? remote = null) : ITabContentRegistry
 {
-    private readonly record struct ControlEntry(Control Control, AgentGuiTabViewModel? AgentModel);
+    private readonly record struct ControlEntry(
+        Control Control,
+        AgentGuiTabViewModel? AgentModel,
+        RemoteAgentGuiTabViewModel? RemoteAgentModel = null);
 
     private readonly object _gate = new();
     private readonly Dictionary<string, ControlEntry> _controls = new(StringComparer.Ordinal);
@@ -43,10 +46,12 @@ public sealed class TabContentRegistry(
     private readonly Dictionary<string, List<Func<Task>>> _pendingCapturedReleases = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<PendingConfirmation>> _pendingConfirmations = new(StringComparer.Ordinal);
     /// <summary>
-    /// Agent conversations whose tab was closed but which keep running: the view model (and its session) is kept, the
-    /// view is let go. <see cref="GetOrCreate"/> puts a new view over it when the tab opens again.
+    /// Agent conversations whose tab was closed (or detached while off-screen/backgrounded) but which keep running:
+    /// the view model (and its session) is kept, the view is let go. <see cref="GetOrCreate"/> puts a new view over
+    /// it when the tab opens again.
     /// </summary>
     private readonly Dictionary<string, AgentGuiTabViewModel> _detached = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, RemoteAgentGuiTabViewModel> _detachedRemote = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Bounded tracking handle for an in-flight close confirmation. Captures the owning agent view model up front so
@@ -59,6 +64,7 @@ public sealed class TabContentRegistry(
         private readonly string _itemId;
         private readonly Control? _originalControl;
         private readonly AgentGuiTabViewModel? _originalAgentModel;
+        private readonly RemoteAgentGuiTabViewModel? _originalRemoteAgentModel;
         private readonly Octopus.Terminal.Avalonia.TerminalSession? _originalSession;
         private readonly long? _originalSessionGeneration;
         private bool _invalidated;
@@ -69,12 +75,14 @@ public sealed class TabContentRegistry(
             string itemId,
             Control? originalControl,
             AgentGuiTabViewModel? originalAgentModel,
+            RemoteAgentGuiTabViewModel? originalRemoteAgentModel,
             Octopus.Terminal.Avalonia.TerminalSession? originalSession)
         {
             _owner = owner;
             _itemId = itemId;
             _originalControl = originalControl;
             _originalAgentModel = originalAgentModel;
+            _originalRemoteAgentModel = originalRemoteAgentModel;
             _originalSession = originalSession;
             _originalSessionGeneration = originalSession?.Generation;
         }
@@ -85,6 +93,7 @@ public sealed class TabContentRegistry(
         {
             ControlEntry currentEntry;
             AgentGuiTabViewModel? currentDetached;
+            RemoteAgentGuiTabViewModel? currentDetachedRemote;
             lock (_owner._gate)
             {
                 if (_invalidated)
@@ -93,6 +102,7 @@ public sealed class TabContentRegistry(
                 }
                 _owner._controls.TryGetValue(_itemId, out currentEntry);
                 _owner._detached.TryGetValue(_itemId, out currentDetached);
+                _owner._detachedRemote.TryGetValue(_itemId, out currentDetachedRemote);
             }
 
             var currentSession = _owner.FindSession(_itemId);
@@ -100,6 +110,14 @@ public sealed class TabContentRegistry(
             {
                 if (!ReferenceEquals(currentDetached, _originalAgentModel)
                     && !ReferenceEquals(currentEntry.AgentModel, _originalAgentModel))
+                {
+                    return false;
+                }
+            }
+            else if (_originalRemoteAgentModel is not null)
+            {
+                if (!ReferenceEquals(currentDetachedRemote, _originalRemoteAgentModel)
+                    && !ReferenceEquals(currentEntry.RemoteAgentModel, _originalRemoteAgentModel))
                 {
                     return false;
                 }
@@ -113,7 +131,7 @@ public sealed class TabContentRegistry(
             }
             else if (_originalSession is null)
             {
-                if (currentEntry.Control is not null || currentDetached is not null || currentSession is not null)
+                if (currentEntry.Control is not null || currentDetached is not null || currentDetachedRemote is not null || currentSession is not null)
                 {
                     return false;
                 }
@@ -154,12 +172,15 @@ public sealed class TabContentRegistry(
         {
             _controls.TryGetValue(itemId, out var entry);
             _detached.TryGetValue(itemId, out var detached);
+            _detachedRemote.TryGetValue(itemId, out var detachedRemote);
             var agentModel = entry.AgentModel ?? detached;
+            var remoteAgentModel = entry.RemoteAgentModel ?? detachedRemote;
             var confirmation = new PendingConfirmation(
                 this,
                 itemId,
                 entry.Control,
                 agentModel,
+                remoteAgentModel,
                 FindSession(itemId));
             if (!_pendingConfirmations.TryGetValue(itemId, out var list))
             {
@@ -185,13 +206,17 @@ public sealed class TabContentRegistry(
     public Control GetOrCreate(Project project, ProjectItem item)
     {
         AgentGuiTabViewModel? detached;
+        RemoteAgentGuiTabViewModel? detachedRemote = null;
         lock (_gate)
         {
             if (_controls.TryGetValue(item.Id, out var existing))
             {
                 return existing.Control;
             }
-            _detached.Remove(item.Id, out detached);
+            if (!_detached.Remove(item.Id, out detached))
+            {
+                _detachedRemote.Remove(item.Id, out detachedRemote);
+            }
         }
 
         if (detached is not null)
@@ -203,8 +228,18 @@ public sealed class TabContentRegistry(
             }
             return view;
         }
+        if (detachedRemote is not null)
+        {
+            var view = new RemoteAgentGuiTabView { DataContext = detachedRemote };
+            lock (_gate)
+            {
+                _controls[item.Id] = new ControlEntry(view, null, detachedRemote);
+            }
+            return view;
+        }
 
         AgentGuiTabViewModel? createdAgentModel = null;
+        RemoteAgentGuiTabViewModel? createdRemoteAgentModel = null;
         var sandboxes = services.GetService<ISandboxManager>();
         var workspace = !string.IsNullOrEmpty(item.WorkspaceId)
             ? project.Workspaces.FirstOrDefault(w => w.Id == item.WorkspaceId)
@@ -225,7 +260,7 @@ public sealed class TabContentRegistry(
             // A project on another computer or Cloud: GUI conversations mirror via acp/*; terminals mirror via session/*.
             // Also a branch workspace of a local project that lives on another computer (design/27).
             _ when target.IsRemote && target.HostId is { } targetHost && remote is not null =>
-                TryCreateRemoteAgentGui(project, item, targetHost)
+                TryCreateRemoteAgentGui(project, item, targetHost, out createdRemoteAgentModel)
                 ?? new TerminalTabView { DataContext = new TerminalTabViewModel(project, item, launcher, remote.TerminalFactory(targetHost, item), settings) { IsMirror = true } },
             // Local or Docker/Podman sandboxed ACP-capable agent opened in GUI surface: structured Style A conversation view.
             _ when AgentTabSurface.Resolve(project, item, agentDefinition, sandboxAllowsGui) == AgentSurface.Gui
@@ -246,16 +281,17 @@ public sealed class TabContentRegistry(
         };
         lock (_gate)
         {
-            _controls[item.Id] = new ControlEntry(control, createdAgentModel);
+            _controls[item.Id] = new ControlEntry(control, createdAgentModel, createdRemoteAgentModel);
         }
         StartupTrace.Log("tab:create", $"{item.Kind}/{control.GetType().Name}");
         return control;
     }
 
-    private Control? TryCreateRemoteAgentGui(Project project, ProjectItem item, string hostId)
+    private Control? TryCreateRemoteAgentGui(Project project, ProjectItem item, string hostId, out RemoteAgentGuiTabViewModel? createdModel)
     {
         if (remote is null || item.Kind != ProjectItemKind.Agent || item.Surface != AgentSurface.Gui)
         {
+            createdModel = null;
             return null;
         }
         var vm = new RemoteAgentGuiTabViewModel(
@@ -269,6 +305,7 @@ public sealed class TabContentRegistry(
             collab: services.GetService<Collab.ICollabCoordinator>(),
             projects: services.GetService<IProjectService>(),
             workspaces: services.GetService<Services.Workspaces.IWorkspaceManager>());
+        createdModel = vm;
         return new RemoteAgentGuiTabView { DataContext = vm };
     }
 
@@ -477,7 +514,11 @@ public sealed class TabContentRegistry(
             {
                 return entry.Control as ITabContent;
             }
-            return _detached.TryGetValue(itemId, out var model) ? new DetachedAgent(model) : null;
+            if (_detached.TryGetValue(itemId, out var model))
+            {
+                return new DetachedAgent(model);
+            }
+            return _detachedRemote.TryGetValue(itemId, out var remoteModel) ? new DetachedRemoteAgent(remoteModel) : null;
         }
     }
 
@@ -500,25 +541,66 @@ public sealed class TabContentRegistry(
 
     public void Detach(string itemId)
     {
-        // Only an agent conversation can live without its view. A terminal's control is what reads its session
-        // (title, exit, activity), so it is kept as it is: off screen, nothing of it is laid out or drawn.
-        AgentGuiTabView? view;
-        AgentGuiTabViewModel? detachedModel;
+        // Only an agent conversation (local or remote) can live without its view. A terminal's control is what reads
+        // its session (title, exit, activity), so it is kept as it is: off screen, nothing of it is laid out or drawn.
+        AgentGuiTabView? view = null;
+        AgentGuiTabViewModel? detachedModel = null;
+        RemoteAgentGuiTabView? remoteView = null;
         lock (_gate)
         {
-            if (!_controls.TryGetValue(itemId, out var entry)
-                || entry.Control is not AgentGuiTabView agentView
-                || entry.AgentModel is not { } model)
+            if (!_controls.TryGetValue(itemId, out var entry))
             {
                 return;
             }
-            _controls.Remove(itemId);
-            _detached[itemId] = model;
-            view = agentView;
-            detachedModel = model;
+            if (entry.Control is AgentGuiTabView agentView && entry.AgentModel is { } model)
+            {
+                _controls.Remove(itemId);
+                _detached[itemId] = model;
+                view = agentView;
+                detachedModel = model;
+            }
+            else if (entry.Control is RemoteAgentGuiTabView remoteAgentView && entry.RemoteAgentModel is { } remoteModel)
+            {
+                _controls.Remove(itemId);
+                _detachedRemote[itemId] = remoteModel;
+                remoteView = remoteAgentView;
+            }
+            else
+            {
+                return;
+            }
         }
-        detachedModel.SetViewVisible(false);
-        view.DataContext = null;
+        if (view is not null && detachedModel is not null)
+        {
+            detachedModel.SetViewVisible(false);
+            view.DataContext = null;
+        }
+        else if (remoteView is not null)
+        {
+            remoteView.SetHostVisible(false);
+            remoteView.DataContext = null;
+        }
+    }
+
+    public void TrimVisualCaches()
+    {
+        List<TerminalTabView>? terminals = null;
+        lock (_gate)
+        {
+            foreach (var entry in _controls.Values)
+            {
+                if (entry.Control is TerminalTabView terminal)
+                {
+                    terminals ??= [];
+                    terminals.Add(terminal);
+                }
+            }
+        }
+        if (terminals is null) return;
+        foreach (var terminal in terminals)
+        {
+            terminal.TrimVisualCaches();
+        }
     }
 
     public Func<Task>? CaptureForRelease(string itemId)
@@ -531,6 +613,11 @@ public sealed class TabContentRegistry(
             {
                 InvalidatePendingConfirmationsLocked(itemId);
                 handle = CreateCapturedReleaseLocked(itemId, () => ReleaseDetachedAsync(itemId, model));
+            }
+            else if (_detachedRemote.Remove(itemId, out var remoteModel))
+            {
+                InvalidatePendingConfirmationsLocked(itemId);
+                handle = CreateCapturedReleaseLocked(itemId, () => ReleaseDetachedRemoteAsync(itemId, remoteModel));
             }
             else if (_controls.Remove(itemId, out var entry))
             {
@@ -638,7 +725,7 @@ public sealed class TabContentRegistry(
             }
             _pendingConfirmations.Clear();
             pendingHandles = _pendingCapturedReleases.Values.SelectMany(list => list).ToList();
-            liveIds = _controls.Keys.Concat(_detached.Keys).ToList();
+            liveIds = _controls.Keys.Concat(_detached.Keys).Concat(_detachedRemote.Keys).ToList();
         }
 
         foreach (var pending in pendingHandles)
@@ -814,11 +901,34 @@ public sealed class TabContentRegistry(
             }
         });
 
+    private Task ReleaseDetachedRemoteAsync(string itemId, RemoteAgentGuiTabViewModel model) =>
+        RunOnUiAsync(async () =>
+        {
+            try
+            {
+                await model.CloseAsync();
+                model.Dispose();
+            }
+            finally
+            {
+                ReleaseCredentialLease(itemId);
+            }
+        });
+
     /// <summary>What a closed agent tab answers for while it has no view: it runs, ends and restarts like the open one.</summary>
     private sealed class DetachedAgent(AgentGuiTabViewModel model) : ITabContent
     {
         public Task<bool> HasRunningChildAsync() => model.HasRunningChildAsync();
         public Task<bool> HasLiveSessionAsync() => Task.FromResult(model.HasLiveSession);
+        public Task CloseAsync() => model.CloseAsync();
+        public Task RestartAsync() => model.RestartAsync();
+        public void FocusContent() { }
+    }
+
+    private sealed class DetachedRemoteAgent(RemoteAgentGuiTabViewModel model) : ITabContent
+    {
+        public Task<bool> HasRunningChildAsync() => model.HasRunningChildAsync();
+        public Task<bool> HasLiveSessionAsync() => Task.FromResult(false);
         public Task CloseAsync() => model.CloseAsync();
         public Task RestartAsync() => model.RestartAsync();
         public void FocusContent() { }

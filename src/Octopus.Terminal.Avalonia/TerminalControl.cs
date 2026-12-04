@@ -731,6 +731,16 @@ public sealed class TerminalControl : Decorator
         _session?.SetVisible(visible && IsOnScreen());
     }
 
+    /// <summary>
+    /// Releases decoded inline-image bitmaps cached for rendering while preserving the underlying
+    /// <see cref="TerminalInlineImageStore"/> payloads so images lazily re-decode when shown again.
+    /// </summary>
+    public void TrimVisualCaches()
+    {
+        _inlineImagesBelow.ClearBitmaps();
+        _inlineImagesAbove.ClearBitmaps();
+    }
+
     private void OnInlineImagesChanged() => Dispatcher.UIThread.Post(_invalidateViewIfOnScreenAction, DispatcherPriority.Render);
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)

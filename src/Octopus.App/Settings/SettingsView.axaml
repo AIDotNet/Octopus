@@ -145,7 +145,7 @@
         <Grid ColumnDefinitions="Auto,*" Background="{DynamicResource OctopusThemeSettingsBackground}">
         <!-- Settings sidebar: persistent header (back + search) above Arc's section navigation or cross-section search results. -->
         <Border Grid.Column="0"
-                Width="244"
+                Width="{DynamicResource OctopusSettingsNavWidth}"
                 Background="{DynamicResource OctopusThemeSettingsSideBarBackground}"
                 BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                 BorderThickness="0,0,1,0">
@@ -177,7 +177,7 @@
 
                 <Panel Grid.Row="1">
                     <arc:Sidebar x:Name="Nav"
-                                 ExpandedWidth="244"
+                                 ExpandedWidth="{DynamicResource OctopusSettingsNavWidth}"
                                  Background="Transparent"
                                  BorderThickness="0"
                                  IsCollapseButtonVisible="False"

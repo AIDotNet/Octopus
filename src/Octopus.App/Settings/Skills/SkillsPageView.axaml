@@ -15,7 +15,7 @@
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
             <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
             <Setter Property="BorderThickness" Value="0,1,0,0" />
-            <Setter Property="Padding" Value="16,13" />
+            <Setter Property="Padding" Value="{DynamicResource OctopusSettingsRowPadding}" />
             <Setter Property="Cursor" Value="Hand" />
         </Style>
         <Style Selector="Border.skill-row:pointerover">
@@ -28,7 +28,7 @@
             <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusControl}" />
-            <Setter Property="Padding" Value="12,10" />
+            <Setter Property="Padding" Value="{DynamicResource OctopusSettingsCardPadding}" />
             <Setter Property="Cursor" Value="Hand" />
         </Style>
         <Style Selector="Border.option-card:pointerover">
@@ -46,7 +46,7 @@
             <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusControl}" />
-            <Setter Property="Padding" Value="14,12" />
+            <Setter Property="Padding" Value="{DynamicResource OctopusSettingsSurfaceCardPadding}" />
             <Setter Property="Cursor" Value="Hand" />
         </Style>
         <Style Selector="Border.starter-card:pointerover">
@@ -60,7 +60,7 @@
         </Style>
     </UserControl.Styles>
 
-    <StackPanel Spacing="18" Margin="0,0,0,28">
+    <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}" Margin="0,0,0,28">
         <!-- ==================== CLEAN SINGLE-ROW HEADER ==================== -->
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
             <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -163,7 +163,7 @@
                     BorderThickness="1"
                     BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                     Background="{arc:ArcDesignTokenResource SurfaceMuted}"
-                    Padding="16">
+                    Padding="{DynamicResource OctopusSettingsSurfaceCardPadding}">
                 <StackPanel Spacing="12">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                         <arc:SegmentedControl HorizontalAlignment="Left"
@@ -417,7 +417,7 @@
         </StackPanel>
 
         <!-- ==================== TAB 1B: FOCUSED SKILL EDITOR ==================== -->
-        <StackPanel Spacing="16" IsVisible="{Binding ShowSkillsEditor}">
+        <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}" IsVisible="{Binding ShowSkillsEditor}">
             <!-- Minimal breadcrumb header -->
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -456,7 +456,7 @@
                     BorderThickness="1"
                     BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                     Background="{arc:ArcDesignTokenResource Surface}"
-                    Padding="18">
+                    Padding="{DynamicResource OctopusSettingsSurfaceCardPadding}">
                 <StackPanel Spacing="14">
                     <Grid ColumnDefinitions="*,96,Auto" ColumnSpacing="10">
                         <StackPanel Spacing="5">
@@ -587,13 +587,13 @@
         </StackPanel>
 
         <!-- ==================== TAB 2: PROJECT MEMORY ==================== -->
-        <StackPanel Spacing="16" IsVisible="{Binding IsMemoryTab}">
+        <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}" IsVisible="{Binding IsMemoryTab}">
             <!-- Subtle inheritance chain strip -->
             <Border CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
                     BorderThickness="1"
                     BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                     Background="{arc:ArcDesignTokenResource SurfaceMuted}"
-                    Padding="14,10">
+                    Padding="{DynamicResource OctopusSettingsCardPadding}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" Spacing="5">
@@ -630,13 +630,13 @@
             </Border>
 
             <!-- Memory Editing Surface -->
-            <StackPanel Spacing="16" IsVisible="{Binding !IsMemoryPreviewVisible}">
+            <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}" IsVisible="{Binding !IsMemoryPreviewVisible}">
                 <!-- Global Memory -->
                 <Border CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
                         BorderThickness="1"
                         BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                         Background="{arc:ArcDesignTokenResource Surface}"
-                        Padding="16">
+                        Padding="{DynamicResource OctopusSettingsSurfaceCardPadding}">
                     <StackPanel Spacing="8">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                             <TextBlock Classes="name" Text="{Binding LabelGlobalMemoryTitle}" VerticalAlignment="Center" />
@@ -653,7 +653,7 @@
                         BorderThickness="1"
                         BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                         Background="{arc:ArcDesignTokenResource Surface}"
-                        Padding="16"
+                        Padding="{DynamicResource OctopusSettingsSurfaceCardPadding}"
                         IsEnabled="{Binding HasCurrentProject}">
                     <StackPanel Spacing="8">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
@@ -725,7 +725,7 @@
                     BorderThickness="1"
                     BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                     Background="{arc:ArcDesignTokenResource Surface}"
-                    Padding="18">
+                    Padding="{DynamicResource OctopusSettingsSurfaceCardPadding}">
                 <StackPanel Spacing="10">
                     <TextBlock Classes="group" Text="{Binding LabelPreviewHeading}" />
                     <SelectableTextBlock Classes="mono"

@@ -524,6 +524,8 @@
     <unit id="TrayQuit"><segment><source>Quit Octopus</source></segment></unit>
     <unit id="SettingsLaunchAtLogin"><segment><source>Launch at login</source></segment></unit>
     <unit id="SettingsLaunchAtLoginHint"><segment><source>Automatically start Octopus when you sign in to your computer.</source></segment></unit>
+    <unit id="SettingsStartInTray"><segment><source>Start minimized to tray</source></segment></unit>
+    <unit id="SettingsStartInTrayHint"><segment><source>Keep Octopus in the system tray on startup without creating the main window until you open it, lowering background memory usage.</source></segment></unit>
     <unit id="SettingsRestoreAgents"><segment><source>Restore agents on startup</source></segment></unit>
     <unit id="SettingsRestoreAgentsHint"><segment><source>Keep open agent tabs in the sidebar across restarts. Background tabs start when you switch to them.</source></segment></unit>
     <unit id="SettingsResumeAgents"><segment><source>Continue agent sessions on restart</source></segment></unit>
@@ -2379,5 +2381,18 @@
     <unit id="TabMenuNewGroupRight"><segment><source>New group on the right</source></segment></unit>
     <unit id="TabMenuNewGroupAbove"><segment><source>New group above</source></segment></unit>
     <unit id="TabMenuNewGroupBelow"><segment><source>New group below</source></segment></unit>
+    <unit id="OpenInNewWindow"><segment><source>Open in New Window</source></segment></unit>
+    <unit id="FocusDetachedWindow"><segment><source>Focus Window</source></segment></unit>
+    <unit id="DetachedWindowBadge"><segment><source>Window</source></segment></unit>
+    <unit id="DetachedPlaceholderTitle"><segment><source>Open in a separate window</source></segment></unit>
+    <unit id="DetachedPlaceholderDescription"><segment><source>This session is running in its own window. Close that window to bring it back here.</source></segment></unit>
+    <unit id="DetachedPinWindowTip"><segment><source>Always on top</source></segment></unit>
+    <unit id="DetachedUnpinWindowTip"><segment><source>Unpin from top</source></segment></unit>
+    <unit id="DetachedMiniCapsuleTip"><segment><source>Floating mini capsule</source></segment></unit>
+    <unit id="DetachedExpandCapsuleTip"><segment><source>Expand window</source></segment></unit>
+    <unit id="DetachedQuickApprove"><segment><source>Approve</source></segment></unit>
+    <unit id="DetachedWaitingApproval"><segment><source>Approval needed</source></segment></unit>
+    <unit id="DetachedWorking"><segment><source>Working…</source></segment></unit>
+    <unit id="DetachedCloseWindowTip"><segment><source>Close window</source></segment></unit>
   </file>
 </xliff>

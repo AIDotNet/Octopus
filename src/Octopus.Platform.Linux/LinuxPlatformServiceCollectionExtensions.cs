@@ -18,6 +18,7 @@ public static class LinuxPlatformServiceCollectionExtensions
         services.AddSingleton<IFileOpener, LinuxFileOpener>();
         services.AddSingleton<IAppIcon, NoAppIcon>();
         services.AddSingleton<IWindowGlass, NoWindowGlass>();
+        services.AddSingleton<IMemoryTrimmer, LinuxMemoryTrimmer>();
         services.AddSingleton<IAutoStartService>(_ => new LinuxAutoStartService());
         services.AddSingleton<ISecretStore>(sp => new LinuxSecretStore(sp.GetRequiredService<IProcessRunner>(), sp.GetRequiredService<IExecutableLocator>()));
         services.AddSingleton<ITrashService>(_ => new LinuxTrashService());

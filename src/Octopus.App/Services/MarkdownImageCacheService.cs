@@ -236,6 +236,12 @@ public sealed class MarkdownImageCacheService : IDisposable
         await TrimDiskToLimitAsync(nextBytes, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Clears only the L1 decoded bitmap RAM cache while preserving the L2 disk cache so images reload
+    /// instantaneously from disk when the window returns.
+    /// </summary>
+    public void ClearMemoryCache() => Images.Memory.Clear();
+
     /// <summary>Clears L1 decoded memory cache, L2 Markdown image disk cache, and cached cross-machine file copies.</summary>
     public async Task ClearCacheAsync(CancellationToken cancellationToken = default)
     {

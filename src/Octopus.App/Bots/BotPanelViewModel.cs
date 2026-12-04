@@ -45,6 +45,7 @@ public sealed partial class BotChatRowViewModel : ObservableObject
     private readonly Action<BotChatRowViewModel, string?>? _commitRename;
     private readonly Action<BotChatRowViewModel> _close;
     private readonly Action<BotChatRowViewModel> _delete;
+    private readonly Action<BotChatRowViewModel>? _openInNewWindow;
 
     public BotChatRowViewModel(
         BotDefinition bot,
@@ -56,7 +57,9 @@ public sealed partial class BotChatRowViewModel : ObservableObject
         Func<BotChatRowViewModel, Task> rename,
         Action<BotChatRowViewModel> close,
         Action<BotChatRowViewModel> delete,
-        Action<BotChatRowViewModel, string?>? commitRename = null)
+        Action<BotChatRowViewModel, string?>? commitRename = null,
+        Action<BotChatRowViewModel>? openInNewWindow = null,
+        bool isDetachedWindow = false)
     {
         BotId = bot.Id;
         ChatId = chat.Id;
@@ -84,6 +87,8 @@ public sealed partial class BotChatRowViewModel : ObservableObject
         _commitRename = commitRename;
         _close = close;
         _delete = delete;
+        _openInNewWindow = openInNewWindow;
+        IsDetachedWindow = isDetachedWindow;
     }
 
     public string BotId { get; }
@@ -103,6 +108,15 @@ public sealed partial class BotChatRowViewModel : ObservableObject
     [ObservableProperty] public partial bool IsWorking { get; set; }
     [ObservableProperty] public partial bool NeedsYou { get; set; }
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(OpenInNewWindowTooltip))]
+    public partial bool IsDetachedWindow { get; set; }
+
+    public bool CanOpenInNewWindow => _openInNewWindow is not null;
+
+    public string OpenInNewWindowTooltip => AppLangResources.Get(
+        IsDetachedWindow ? AppLangResourceKind.FocusDetachedWindow : AppLangResourceKind.OpenInNewWindow);
+
     public bool ShowTime => !IsWorking && !NeedsYou;
 
     partial void OnIsWorkingChanged(bool value) => OnPropertyChanged(nameof(ShowTime));
@@ -110,6 +124,9 @@ public sealed partial class BotChatRowViewModel : ObservableObject
 
     [RelayCommand]
     private void Open() => _open(this);
+
+    [RelayCommand]
+    private void OpenInNewWindow() => _openInNewWindow?.Invoke(this);
 
     [RelayCommand]
     private void BeginRename()
@@ -334,6 +351,8 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
     private readonly IBotGroupService? _botGroups;
     private readonly Remote.SharedBotsViewModel? _sharedBots;
     private readonly Channels.BotChannelRuntime? _channelRuntime;
+    private readonly Windows.IDetachedWindowService? _detachedWindows;
+    private readonly EventHandler<string>? _onDetachedChanged;
     private readonly HashSet<Remote.SharedBotHostViewModel> _groupHosts = [];
     private readonly EventHandler<BotChangedEventArgs> _onBotsChanged;
     private readonly EventHandler<BotGroupChangedEventArgs>? _onBotGroupsChanged;
@@ -351,7 +370,8 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         IItemActivityService? activity = null,
         IBotGroupService? botGroups = null,
         Remote.SharedBotsViewModel? sharedBots = null,
-        Channels.BotChannelRuntime? channelRuntime = null)
+        Channels.BotChannelRuntime? channelRuntime = null,
+        Windows.IDetachedWindowService? detachedWindows = null)
     {
         _bots = bots;
         _dialogs = dialogs;
@@ -362,6 +382,15 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         _botGroups = botGroups;
         _sharedBots = sharedBots;
         _channelRuntime = channelRuntime;
+        _detachedWindows = detachedWindows;
+        if (_detachedWindows is not null)
+        {
+            _onDetachedChanged = (_, _) => UiContext.Run(() =>
+            {
+                if (!_disposed) SyncDetachedStates();
+            });
+            _detachedWindows.Changed += _onDetachedChanged;
+        }
         _sharedBots?.PropertyChanged += OnSharedBotsChanged;
         _sharedBots?.Hosts.CollectionChanged += OnGroupHostsChanged;
         SyncGroupHosts();
@@ -482,6 +511,10 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         if (_channelRuntime is not null && _onChannelStatusChanged is not null)
         {
             _channelRuntime.StatusChanged -= _onChannelStatusChanged;
+        }
+        if (_detachedWindows is not null && _onDetachedChanged is not null)
+        {
+            _detachedWindows.Changed -= _onDetachedChanged;
         }
         ArcLanguage.Changed -= OnLanguageChanged;
         _sharedBots?.PropertyChanged -= OnSharedBotsChanged;
@@ -787,7 +820,9 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
                         isMainRoom: true,
                         isSelected: isCurrentGroup && string.IsNullOrWhiteSpace(activeThreadId),
                         pendingApprovalCount: allApprovals.Count(a => string.IsNullOrWhiteSpace(a.ThreadId)),
-                        open: OpenGroupRoom),
+                        open: OpenGroupRoom,
+                        openInNewWindow: _detachedWindows is not null ? r => _detachedWindows.OpenBotGroup(r.GroupId, r.ThreadId) : null,
+                        isDetachedWindow: _detachedWindows?.IsDetached(Windows.DetachedWindowKeys.ForBotGroup(group.Id, null)) == true),
                 };
 
                 foreach (var thread in matchingThreads)
@@ -803,7 +838,9 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
                         isSelected: isCurrentGroup && string.Equals(activeThreadId, thread.Id, StringComparison.Ordinal),
                         pendingApprovalCount: allApprovals.Count(a => string.Equals(a.ThreadId, thread.Id, StringComparison.Ordinal)),
                         open: OpenGroupRoom,
-                        delete: DeleteGroupThreadAsync));
+                        delete: DeleteGroupThreadAsync,
+                        openInNewWindow: _detachedWindows is not null ? r => _detachedWindows.OpenBotGroup(r.GroupId, r.ThreadId) : null,
+                        isDetachedWindow: _detachedWindows?.IsDetached(Windows.DetachedWindowKeys.ForBotGroup(group.Id, thread.Id)) == true));
                 }
 
                 var preview = FormatGroupPreview(group);
@@ -824,7 +861,8 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
                     newThread: OnCreateGroupThreadAsync,
                     manageMembers: OnManageGroupMembersAsync,
                     rename: RenameGroupAsync,
-                    delete: DeleteGroupAsync));
+                    delete: DeleteGroupAsync,
+                    openInNewWindow: _detachedWindows is not null ? n => _detachedWindows.OpenBotGroup(n.GroupId) : null));
             }
         }
         RebuildSidebarGroups();
@@ -914,13 +952,19 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
                     needsInput: chatNeeds,
                     open: row =>
                     {
+                        if (_detachedWindows?.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(row.ChatId)) == true)
+                        {
+                            return;
+                        }
                         _sharedBots?.ClearRemoteSelection();
                         _bots.OpenChat(row.BotId, row.ChatId);
                     },
                     rename: RenameChatAsync,
                     close: row => _bots.CloseChat(row.BotId, row.ChatId),
                     delete: row => _bots.DeleteChat(row.BotId, row.ChatId),
-                    commitRename: (row, title) => _bots.RenameChat(row.BotId, row.ChatId, title)));
+                    commitRename: (row, title) => _bots.RenameChat(row.BotId, row.ChatId, title),
+                    openInNewWindow: _detachedWindows is not null ? row => _detachedWindows.OpenBotItem(row.BotId, row.ChatId) : null,
+                    isDetachedWindow: _detachedWindows?.IsDetached(Windows.DetachedWindowKeys.ForItem(chat.Id)) == true));
             }
 
             var expanded = query.Length > 0 || bot.IsExpanded;
@@ -1037,8 +1081,31 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
 
     private void OpenGroupRoom(BotGroupRoomRowViewModel row)
     {
+        if (_detachedWindows?.FocusIfOpen(Windows.DetachedWindowKeys.ForBotGroup(row.GroupId, row.ThreadId)) == true)
+        {
+            return;
+        }
         _sharedBots?.ClearRemoteSelection();
         _botGroups?.SelectGroup(row.GroupId, row.ThreadId);
+    }
+
+    private void SyncDetachedStates()
+    {
+        if (_detachedWindows is null) return;
+        foreach (var node in BotNodes)
+        {
+            foreach (var chat in node.Chats)
+            {
+                chat.IsDetachedWindow = _detachedWindows.IsDetached(Windows.DetachedWindowKeys.ForItem(chat.ChatId));
+            }
+        }
+        foreach (var group in GroupNodes)
+        {
+            foreach (var room in group.Rooms)
+            {
+                room.IsDetachedWindow = _detachedWindows.IsDetached(Windows.DetachedWindowKeys.ForBotGroup(room.GroupId, room.ThreadId));
+            }
+        }
     }
 
     private async Task OnCreateGroupThreadAsync(BotGroupTreeNodeViewModel node)

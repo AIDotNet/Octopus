@@ -6,4 +6,11 @@ namespace Octopus.App.Services;
 public interface IWindowAccessor
 {
     TopLevel? Window { get; set; }
+
+    /// <summary>Raised when <see cref="Window"/> changes (e.g. when a lazy main window is first constructed).</summary>
+    event EventHandler<TopLevel?>? WindowChanged
+    {
+        add { }
+        remove { }
+    }
 }

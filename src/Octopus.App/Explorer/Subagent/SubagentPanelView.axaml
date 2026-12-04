@@ -65,11 +65,12 @@
     <Grid Background="{arc:ArcDesignTokenResource Background}" RowDefinitions="Auto,*,Auto">
         <!-- Scheme A: Compact single-line context header with sibling dropdown switcher -->
         <Border Grid.Row="0"
+                Height="{DynamicResource OctopusExplorerHeaderHeight}"
                 Background="{arc:ArcDesignTokenResource Background}"
                 BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                 BorderThickness="0,1,0,1"
-                Padding="8,5,6,5">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                Padding="8,0,6,0">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" VerticalAlignment="Center">
                 <Button x:Name="SwitcherButton"
                         Grid.Column="0"
                         Classes="saSwitcher"

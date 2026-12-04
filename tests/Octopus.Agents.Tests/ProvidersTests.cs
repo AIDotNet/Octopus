@@ -321,6 +321,143 @@ public sealed class ProvidersTests : IDisposable
     }
 
     [Fact]
+    public async Task Backend_resolver_defaults_to_cowork_when_signed_in_and_a_compatible_provider_is_synced()
+    {
+        await _service.SaveAsync(new ModelProviderRecord
+        {
+            Id = CoWorkProviderIds.Anthropic,
+            Name = "CoWork (Anthropic)",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "http://127.0.0.1:50001",
+            Enabled = true,
+        });
+
+        var cowork = new FakeCoWorkBridge(signedIn: true);
+        var resolver = new AgentBackendResolver(_service, _materializer, cowork: cowork);
+        var claude = _catalog.Find("claude")!;
+        var profile = new AgentProfile();
+
+        Assert.Equal(
+            AgentBackendRefs.Provider(CoWorkProviderIds.Anthropic),
+            resolver.ResolvePreferredBackendRef(claude, profile));
+
+        var resolved = await resolver.ResolveAsync(claude, profile);
+        Assert.True(resolved.IsProvider);
+        Assert.Equal(CoWorkProviderIds.Anthropic, resolved.Provider!.Id);
+        Assert.Equal("http://127.0.0.1:50101", resolved.Environment!["ANTHROPIC_BASE_URL"]);
+        Assert.Equal("octopus-local-cowork-key", resolved.Environment["ANTHROPIC_AUTH_TOKEN"]);
+    }
+
+    [Fact]
+    public async Task Backend_resolver_cowork_default_follows_the_agents_protocol_order()
+    {
+        foreach (var (id, protocol) in new[]
+        {
+            (CoWorkProviderIds.OpenAIResponses, ProviderProtocol.OpenAIResponses),
+            (CoWorkProviderIds.OpenAIChat, ProviderProtocol.OpenAIChat),
+        })
+        {
+            await _service.SaveAsync(new ModelProviderRecord
+            {
+                Id = id,
+                Name = id,
+                Protocol = protocol,
+                BaseUrl = "http://127.0.0.1:50001/v1",
+                Enabled = true,
+            });
+        }
+
+        var resolver = new AgentBackendResolver(_service, _materializer, cowork: new FakeCoWorkBridge(signedIn: true));
+        var codex = _catalog.Find("codex")!;
+
+        Assert.Equal(
+            AgentBackendRefs.Provider(CoWorkProviderIds.OpenAIResponses),
+            resolver.ResolvePreferredBackendRef(codex, new AgentProfile()));
+    }
+
+    [Fact]
+    public async Task Backend_resolver_explicit_backend_choices_win_over_cowork_default()
+    {
+        await _service.SaveAsync(new ModelProviderRecord
+        {
+            Id = CoWorkProviderIds.Anthropic,
+            Name = "CoWork (Anthropic)",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "http://127.0.0.1:50001",
+            Enabled = true,
+        });
+        var custom = await _service.SaveAsync(new ModelProviderRecord
+        {
+            Name = "Custom Gateway",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "https://gateway.example",
+            Enabled = true,
+        }, "sk-custom");
+
+        var resolver = new AgentBackendResolver(_service, _materializer, cowork: new FakeCoWorkBridge(signedIn: true));
+        var claude = _catalog.Find("claude")!;
+        var profile = new AgentProfile { DefaultBackend = AgentBackendRefs.Provider(custom.Id) };
+
+        Assert.Equal(AgentBackendRefs.Provider(custom.Id), resolver.ResolvePreferredBackendRef(claude, profile));
+
+        var resolved = await resolver.ResolveAsync(
+            claude,
+            new AgentProfile(),
+            launch: new AgentLaunchOptions { BackendRef = AgentBackendRefs.Provider(custom.Id) });
+        Assert.Equal(custom.Id, resolved.Provider!.Id);
+        Assert.Equal("https://gateway.example", resolved.Environment!["ANTHROPIC_BASE_URL"]);
+        Assert.Equal("sk-custom", resolved.Environment["ANTHROPIC_AUTH_TOKEN"]);
+    }
+
+    [Fact]
+    public async Task Backend_resolver_empty_launch_backend_choice_opts_out_of_cowork_default()
+    {
+        await _service.SaveAsync(new ModelProviderRecord
+        {
+            Id = CoWorkProviderIds.Anthropic,
+            Name = "CoWork (Anthropic)",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "http://127.0.0.1:50001",
+            Enabled = true,
+        });
+
+        var resolver = new AgentBackendResolver(_service, _materializer, cowork: new FakeCoWorkBridge(signedIn: true));
+        var claude = _catalog.Find("claude")!;
+        var resolved = await resolver.ResolveAsync(
+            claude,
+            new AgentProfile(),
+            launch: new AgentLaunchOptions { BackendRef = "" });
+
+        Assert.False(resolved.IsProvider);
+        Assert.Equal(AgentBackendRefs.Account(AgentAccountRecord.DefaultId), resolved.BackendRef);
+    }
+
+    [Fact]
+    public async Task Backend_resolver_does_not_default_to_cowork_when_signed_out_or_unsupported()
+    {
+        await _service.SaveAsync(new ModelProviderRecord
+        {
+            Id = CoWorkProviderIds.Anthropic,
+            Name = "CoWork (Anthropic)",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "http://127.0.0.1:50001",
+            Enabled = true,
+        });
+
+        var claude = _catalog.Find("claude")!;
+        var signedOut = new AgentBackendResolver(_service, _materializer, cowork: new FakeCoWorkBridge(signedIn: false));
+        Assert.Equal(
+            AgentBackendRefs.Account(AgentAccountRecord.DefaultId),
+            signedOut.ResolvePreferredBackendRef(claude, new AgentProfile()));
+
+        var signedIn = new AgentBackendResolver(_service, _materializer, cowork: new FakeCoWorkBridge(signedIn: true));
+        var gemini = _catalog.Find("gemini")!;
+        Assert.Equal(
+            AgentBackendRefs.Account(AgentAccountRecord.DefaultId),
+            signedIn.ResolvePreferredBackendRef(gemini, new AgentProfile()));
+    }
+
+    [Fact]
     public void ParseModels_filters_non_chat_models_for_openai_and_gemini_protocols()
     {
         const string geminiJson = """
@@ -571,6 +708,16 @@ public sealed class ProvidersTests : IDisposable
         Assert.Contains("api_format = \"openai-chat\"", vtText);
         Assert.Contains("api_key_env = \"OCTOPUS_PROVIDER_KEY\"", vtText);
         Assert.DoesNotContain(secret, vtText);
+    }
+
+    private sealed class FakeCoWorkBridge(bool signedIn) : ICoWorkProviderBridge
+    {
+        public bool IsSignedIn => signedIn;
+
+        public Task<CoWorkRuntimeEndpoint?> ResolveRuntimeEndpointAsync(ProviderProtocol protocol, CancellationToken cancellationToken = default) =>
+            Task.FromResult<CoWorkRuntimeEndpoint?>(signedIn
+                ? new CoWorkRuntimeEndpoint("http://127.0.0.1:50101", "octopus-local-cowork-key")
+                : null);
     }
 
     private sealed class TestAppPaths(string dir) : IAppPaths

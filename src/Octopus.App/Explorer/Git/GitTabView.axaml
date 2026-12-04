@@ -107,7 +107,8 @@
     <Grid RowDefinitions="Auto,Auto,*">
         <!-- Branch (a menu: switch, create, delete), sync and refresh -->
         <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" Margin="{DynamicResource OctopusExplorerHeaderMargin}" Height="{DynamicResource OctopusExplorerHeaderHeight}">
-            <arc:Button x:Name="BranchButton" Variant="Ghost" Size="Small" HorizontalAlignment="Left" MinWidth="0" Padding="6,0"
+            <arc:Button x:Name="BranchButton" Variant="Ghost" Size="Small" HorizontalAlignment="Left" VerticalAlignment="Center"
+                        Height="{DynamicResource OctopusIconButtonSize}" MinHeight="0" MinWidth="0" Padding="6,0"
                         IsPressScaleEnabled="False"
                         AutomationProperties.Name="{l:AppLangResource ExplorerSwitchBranch}"
                         arc:Tooltip.Tip="{l:AppLangResource ExplorerSwitchBranch}">

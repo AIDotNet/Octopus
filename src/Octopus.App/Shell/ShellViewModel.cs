@@ -801,6 +801,10 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
             return false;
         }
         onConfirmed?.Invoke();
+        if (Composition.AppHost.Services.GetService(typeof(Windows.IDetachedWindowService)) is Windows.IDetachedWindowService detachedWindows)
+        {
+            detachedWindows.CloseAllForShutdown();
+        }
         try
         {
             await _projects.FlushAsync();

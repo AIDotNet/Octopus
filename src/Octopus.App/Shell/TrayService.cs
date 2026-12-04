@@ -28,6 +28,18 @@ internal sealed class TrayService(
 {
     private TrayIcon? _icon;
     private NativeMenuItem? _show, _check, _quit;
+    private Func<Window?>? _ensureWindow;
+    private Func<Task>? _quitWithoutWindow;
+
+    /// <summary>
+    /// Supplies lazy window creation and windowless quit callbacks when the app started silently in the tray
+    /// without constructing <see cref="MainWindow"/>.
+    /// </summary>
+    internal void SetWindowLifecycle(Func<Window?>? ensureWindow, Func<Task>? quitWithoutWindow)
+    {
+        _ensureWindow = ensureWindow;
+        _quitWithoutWindow = quitWithoutWindow;
+    }
 
     /// <summary>Headless-test hook: simulates an active tray icon when no OS notification area is attached.</summary>
     internal bool ForceIconAvailableForTesting { get; set; }
@@ -104,7 +116,8 @@ internal sealed class TrayService(
     /// <summary>Shows the window again, in front, from the tray, a minimized state or hiding.</summary>
     public void ShowWindow()
     {
-        if (windows.Window is not Window window) return;
+        var window = windows.Window as Window ?? _ensureWindow?.Invoke();
+        if (window is null) return;
         if (!window.IsVisible) window.Show();
         if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
         window.Activate();
@@ -114,9 +127,22 @@ internal sealed class TrayService(
 
     private void Quit()
     {
-        if (windows.Window is not Window window) return;
-        // Visible first: the question about running programs needs a window to sit in.
-        ShowWindow();
-        window.Close();
+        if (windows.Window is Window window)
+        {
+            // Visible first: the question about running programs needs a window to sit in.
+            ShowWindow();
+            window.Close();
+            return;
+        }
+        if (_quitWithoutWindow is not null)
+        {
+            _ = _quitWithoutWindow();
+            return;
+        }
+        if (_ensureWindow?.Invoke() is { } created)
+        {
+            ShowWindow();
+            created.Close();
+        }
     }
 }

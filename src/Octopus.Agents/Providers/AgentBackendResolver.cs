@@ -44,7 +44,14 @@ public sealed class AgentBackendResolver(
             if (IsUsableBackend(definition, accRef)) return accRef;
         }
 
-        // 3. Fallback to account service default
+        // 3. Signed-in CoWork users default to the synced CoWork provider when this agent supports managed,
+        // session-scoped provider materialization. Explicit project/profile/launch choices above still win.
+        if (ResolveDefaultCoWorkBackendRef(definition) is { } coworkRef)
+        {
+            return coworkRef;
+        }
+
+        // 4. Fallback to account service default
         if (accounts is not null && definition.Accounts is not null)
         {
             var preferredAcc = accounts.ResolvePreferredAccountId(definition, profile, project);
@@ -228,9 +235,18 @@ public sealed class AgentBackendResolver(
         Project? project,
         AgentLaunchOptions? launch)
     {
-        if (!string.IsNullOrWhiteSpace(launch?.BackendRef) && IsUsableBackend(definition, launch.BackendRef))
+        if (launch?.BackendRef is { } explicitBackendRef)
         {
-            return launch.BackendRef;
+            // The launcher's empty "agent default" choice is an explicit opt-out of every managed/default backend,
+            // including the automatic CoWork default.
+            if (string.IsNullOrWhiteSpace(explicitBackendRef))
+            {
+                return AgentBackendRefs.Account(AgentAccountRecord.DefaultId);
+            }
+            if (IsUsableBackend(definition, explicitBackendRef))
+            {
+                return explicitBackendRef;
+            }
         }
         if (!string.IsNullOrWhiteSpace(launch?.AccountId))
         {
@@ -246,6 +262,47 @@ public sealed class AgentBackendResolver(
         : !string.IsNullOrWhiteSpace(profile.Model) ? profile.Model!
         : !string.IsNullOrWhiteSpace(defaultModel) ? defaultModel!
         : null;
+
+    /// <summary>
+    /// The first synced CoWork provider compatible with the agent, in the protocol order declared by the agent.
+    /// Managed provider materialization is session-scoped (environment or overlay config), so agents declaring
+    /// <see cref="AgentDefinition.ProviderSupport"/> can use it without touching their machine-wide CLI login state.
+    /// </summary>
+    private string? ResolveDefaultCoWorkBackendRef(AgentDefinition definition)
+    {
+        if (cowork is not { IsSignedIn: true } || definition.ProviderSupport is not { Protocols.Count: > 0 } cap)
+        {
+            return null;
+        }
+
+        foreach (var protocolToken in cap.Protocols)
+        {
+            var providerId = CoWorkProviderIdForProtocol(protocolToken);
+            if (providerId is null)
+            {
+                continue;
+            }
+            var backendRef = AgentBackendRefs.Provider(providerId);
+            if (IsUsableBackend(definition, backendRef))
+            {
+                return backendRef;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? CoWorkProviderIdForProtocol(string? protocolToken) =>
+        protocolToken switch
+        {
+            var token when string.Equals(token, ProviderProtocolNames.Anthropic, StringComparison.OrdinalIgnoreCase) =>
+                CoWorkProviderIds.Anthropic,
+            var token when string.Equals(token, ProviderProtocolNames.OpenAIResponses, StringComparison.OrdinalIgnoreCase) =>
+                CoWorkProviderIds.OpenAIResponses,
+            var token when string.Equals(token, ProviderProtocolNames.OpenAIChat, StringComparison.OrdinalIgnoreCase) =>
+                CoWorkProviderIds.OpenAIChat,
+            _ => null,
+        };
 
     private bool IsUsableBackend(AgentDefinition definition, string? backendRef)
     {

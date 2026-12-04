@@ -31,15 +31,19 @@ public static class PluginStartup
             var workbench = AppHost.Get<WorkbenchModule>();
             var context = AppHost.Get<AppProjectContext>();
 
-            var window = AppHost.Get<IWindowAccessor>().Window as Avalonia.Controls.Window;
+            var windowAccessor = AppHost.Get<IWindowAccessor>();
+            Avalonia.Controls.Window? window = null;
             var lastInput = DateTimeOffset.Now;
 
             JsonObject PublishState()
             {
+                var isDesktop = Avalonia.Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime;
                 var state = new JsonObject
                 {
-                    ["focused"] = window?.IsActive ?? true,
-                    ["visible"] = window is null || (window.IsVisible && window.WindowState != Avalonia.Controls.WindowState.Minimized),
+                    ["focused"] = window?.IsActive ?? !isDesktop,
+                    ["visible"] = window is not null
+                        ? (window.IsVisible && window.WindowState != Avalonia.Controls.WindowState.Minimized)
+                        : !isDesktop,
                     ["idleSeconds"] = (long)(DateTimeOffset.Now - lastInput).TotalSeconds,
                     ["appearance"] = ArcTheme.Manager.IsDark ? "dark" : "light",
                     ["language"] = PluginText.Language,
@@ -50,19 +54,36 @@ public static class PluginStartup
                 return state;
             }
 
-            if (window is not null)
+            void StateChanged() => manager.Broadcast("app.state", PublishState());
+
+            void AttachWindow(Avalonia.Controls.Window? candidate, bool broadcast)
             {
-                // Focus and minimizing drive the plugins' "only when visible" schedules (scheduler.every).
-                void StateChanged() => manager.Broadcast("app.state", PublishState());
-                window.Activated += (_, _) => StateChanged();
-                window.Deactivated += (_, _) => StateChanged();
-                window.PropertyChanged += (_, e) =>
+                if (ReferenceEquals(window, candidate)) return;
+                window = candidate;
+                if (window is not null)
                 {
-                    if (e.Property == Avalonia.Controls.Window.WindowStateProperty) StateChanged();
-                };
-                window.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, (_, _) => lastInput = DateTimeOffset.Now, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
-                window.AddHandler(Avalonia.Input.InputElement.PointerPressedEvent, (_, _) => lastInput = DateTimeOffset.Now, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+                    // Focus, visibility and minimizing drive the plugins' "only when visible" schedules (scheduler.every).
+                    window.Activated += (_, _) => StateChanged();
+                    window.Deactivated += (_, _) => StateChanged();
+                    window.PropertyChanged += (_, e) =>
+                    {
+                        if (e.Property == Avalonia.Controls.Window.WindowStateProperty
+                            || e.Property == Avalonia.Controls.Window.IsVisibleProperty)
+                        {
+                            StateChanged();
+                        }
+                    };
+                    window.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, (_, _) => lastInput = DateTimeOffset.Now, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+                    window.AddHandler(Avalonia.Input.InputElement.PointerPressedEvent, (_, _) => lastInput = DateTimeOffset.Now, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+                }
+                if (broadcast)
+                {
+                    StateChanged();
+                }
             }
+
+            AttachWindow(windowAccessor.Window as Avalonia.Controls.Window, broadcast: false);
+            windowAccessor.WindowChanged += (_, topLevel) => AttachWindow(topLevel as Avalonia.Controls.Window, broadcast: true);
             // A sleep shows up as a gap in a one-minute clock; plugins hear app.onDidWake and refresh.
             var tick = DateTimeOffset.Now;
             var wakeTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };

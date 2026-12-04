@@ -222,6 +222,13 @@ public partial class ItemRowView : UserControl
             entries.Add(new(AppLangResources.Get(AppLangResourceKind.Restart), model.RestartCommand, Glyph: ArcIcons.RotateCw));
         }
         entries.Add(new(AppLangResources.Get(AppLangResourceKind.MoveToRightGroup), model.MoveToNewGroupCommand, Glyph: ArcIcons.PanelRight));
+        if (model.CanOpenInNewWindow)
+        {
+            entries.Add(new(
+                model.OpenInNewWindowTooltip,
+                model.OpenInNewWindowCommand,
+                Glyph: Lucide.Geometry(LucideIconKind.ExternalLink)));
+        }
 
         if (model.CanReorder)
         {
@@ -262,6 +269,7 @@ public partial class ItemRowView : UserControl
             }, DispatcherPriority.Input);
         }
         else if (e.PropertyName is nameof(ItemRowViewModel.IsPinned)
+            or nameof(ItemRowViewModel.IsDetachedWindow)
             or nameof(ItemRowViewModel.CanReorder)
             or nameof(ItemRowViewModel.IsManualOrder)
             or nameof(ItemRowViewModel.CanMoveToTop)

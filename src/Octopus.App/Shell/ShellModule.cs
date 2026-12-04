@@ -67,6 +67,7 @@ internal static class ShellModule
         services.AddSingleton<Octopus.App.Remote.DeviceWorkspaces>();
         services.AddSingleton<Octopus.App.Services.Workspaces.IDeviceWorkspaceOperations>(sp => sp.GetRequiredService<Octopus.App.Remote.DeviceWorkspaces>());
         services.AddSingleton<MarkdownImageCacheService>();
+        services.AddSingleton<BackgroundMemoryTrimService>();
         services.AddSingleton<Octopus.App.Remote.RemoteHostRuntime>();
         services.AddSingleton<Octopus.App.Remote.CloudAutoStartOptions>();
         services.AddSingleton<Octopus.App.Remote.CloudAutoStartService>();
@@ -76,6 +77,7 @@ internal static class ShellModule
         services.AddSingleton<EmptyStateViewModel>();
         services.AddSingleton<WorkspaceViewModel>();
         services.AddSingleton<IWorkspaceCommands>(p => p.GetRequiredService<WorkspaceViewModel>());
+        services.AddSingleton<Windows.IDetachedWindowService, Windows.DetachedWindowService>();
         services.AddSingleton<DeviceSwitcherViewModel>();
         services.AddSingleton<Account.AccountViewModel>();
         services.AddSingleton<Octopus.App.Plugins.Marketplace.PluginMarketplaceViewModel>();

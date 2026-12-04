@@ -190,6 +190,20 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         }
     }
 
+    public bool StartInTray
+    {
+        get => _settings.Current.Startup.StartInTray;
+        set
+        {
+            if (value == StartInTray)
+            {
+                return;
+            }
+            _settings.Update(s => s.Startup.StartInTray = value);
+            OnPropertyChanged();
+        }
+    }
+
     public bool RestoreItemsOnStartup
     {
         get => _settings.Current.Terminal.RestoreItemsOnStartup;
@@ -496,6 +510,7 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(Language));
         OnPropertyChanged(nameof(LaunchAtLogin));
+        OnPropertyChanged(nameof(StartInTray));
         OnPropertyChanged(nameof(RestoreItemsOnStartup));
         OnPropertyChanged(nameof(ResumeAgentsOnRestart));
         OnPropertyChanged(nameof(TrayEnabled));

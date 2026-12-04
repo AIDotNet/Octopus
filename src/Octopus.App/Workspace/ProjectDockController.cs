@@ -32,14 +32,22 @@ public sealed class ProjectDockController : IDisposable
     private readonly HashSet<string> _deferredPaneIds = new(StringComparer.Ordinal);
     /// <summary>Hidden <see cref="AgentGui.AgentGuiTabView"/> tabs kept warm for instant switching (oldest first).</summary>
     private readonly List<string> _warmHiddenAgentIds = [];
+    /// <summary>Items currently hosted in standalone detached windows, mapped to their main-dock placeholder controls.</summary>
+    private readonly Dictionary<string, Control> _detachedPlaceholders = new(StringComparer.Ordinal);
     private const int MaxWarmHiddenAgentViews = 2;
     private static readonly TimeSpan InactiveProjectDetachDelay = TimeSpan.FromSeconds(5);
     private DispatcherTimer? _inactiveDetachTimer;
     private bool _syncing;
     private bool _disposed;
+    private bool _windowVisible = true;
     private int _activateVersion;
     private readonly Activity.IItemActivityService? _activity;
     private readonly bool _loading;
+
+    private bool IsEffectivelyActive => _active && _windowVisible;
+
+    private static bool IsDetachableAgentView(object? content) =>
+        content is AgentGui.AgentGuiTabView or AgentGui.RemoteAgentGuiTabView;
 
     internal static void SetWindowSpinState(bool visible, bool active)
     {
@@ -273,6 +281,7 @@ public sealed class ProjectDockController : IDisposable
         _hidden.Clear();
         _deferredPaneIds.Clear();
         _warmHiddenAgentIds.Clear();
+        _detachedPlaceholders.Clear();
         _pendingRelease.Clear();
         _paneCleanups.Clear();
     }
@@ -305,8 +314,84 @@ public sealed class ProjectDockController : IDisposable
         }
     }
 
+    /// <summary>
+    /// Hands <paramref name="itemId"/>'s live control to a standalone detached window and installs
+    /// <paramref name="placeholder"/> inside its main-dock pane so the visual tree stays valid with zero restart.
+    /// </summary>
+    internal Control? DetachToWindow(string itemId, Control placeholder)
+    {
+        if (_disposed) return null;
+        var item = _project.Items.FirstOrDefault(i => string.Equals(i.Id, itemId, StringComparison.Ordinal));
+        if (item is null) return null;
+
+        _detachedPlaceholders[itemId] = placeholder;
+        _deferredPaneIds.Remove(itemId);
+        _warmHiddenAgentIds.Remove(itemId);
+        if (_paneCleanups.Remove(itemId, out var unsubscribe))
+        {
+            unsubscribe();
+        }
+
+        Control? existing = null;
+        if (_panes.TryGetValue(itemId, out var pane))
+        {
+            if (pane.Content is Control ctrl && !ReferenceEquals(ctrl, placeholder) && ctrl is not Windows.DetachedSessionPlaceholderView)
+            {
+                existing = ctrl;
+            }
+            pane.Content = placeholder;
+        }
+
+        var control = existing ?? _registry.GetOrCreate(_project, item);
+        if (control is ITabContent tabContent)
+        {
+            tabContent.SetHostVisible(true);
+        }
+        return control;
+    }
+
+    /// <summary>Re-attaches a live control back into its main-dock pane when its standalone window closes.</summary>
+    internal void ReattachFromWindow(string itemId, Control? content)
+    {
+        _detachedPlaceholders.Remove(itemId);
+        if (_disposed) return;
+
+        var item = _project.Items.FirstOrDefault(i => string.Equals(i.Id, itemId, StringComparison.Ordinal));
+        if (item is null || !_panes.TryGetValue(itemId, out var pane))
+        {
+            if (content is ITabContent hiddenContent)
+            {
+                hiddenContent.SetHostVisible(false);
+            }
+            return;
+        }
+
+        var restored = content ?? _registry.GetOrCreate(_project, item);
+        pane.Content = restored;
+        ShowUnsavedMark(pane, item);
+        var visible = IsEffectivelyActive && (IsPaneVisibleInGroup(pane) || ReferenceEquals(pane, Layout.ActivePane));
+        if (restored is ITabContent tabContent)
+        {
+            tabContent.SetHostVisible(visible);
+        }
+    }
+
     private void FocusInLayout(DockPane pane, bool focusContent)
     {
+        if (_detachedPlaceholders.ContainsKey(pane.Id))
+        {
+            _syncing = true;
+            try
+            {
+                if (pane.Group is { } detachedGroup)
+                {
+                    detachedGroup.ActivePane = pane;
+                }
+                Layout.ActivePane = pane;
+            }
+            finally { _syncing = false; }
+            return;
+        }
         EnsurePaneContent(pane);
         var targetContent = focusContent && !_disposed ? _registry.Find(pane.Id) : null;
         _syncing = true;
@@ -350,6 +435,15 @@ public sealed class ProjectDockController : IDisposable
 
     private void EnsurePaneContent(DockPane pane)
     {
+        if (_detachedPlaceholders.TryGetValue(pane.Id, out var placeholder))
+        {
+            _deferredPaneIds.Remove(pane.Id);
+            if (!ReferenceEquals(pane.Content, placeholder))
+            {
+                pane.Content = placeholder;
+            }
+            return;
+        }
         _warmHiddenAgentIds.Remove(pane.Id);
         if (!_deferredPaneIds.Remove(pane.Id))
         {
@@ -363,7 +457,7 @@ public sealed class ProjectDockController : IDisposable
         var content = _registry.GetOrCreate(_project, item);
         if (content is ITabContent tabContent)
         {
-            tabContent.SetHostVisible(_active && IsPaneVisibleInGroup(pane));
+            tabContent.SetHostVisible(IsEffectivelyActive && IsPaneVisibleInGroup(pane));
         }
         pane.Content = content;
         ShowUnsavedMark(pane, item);
@@ -379,10 +473,17 @@ public sealed class ProjectDockController : IDisposable
         for (var i = 0; i < group.Panes.Count; i++)
         {
             var member = group.Panes[i];
+            if (_detachedPlaceholders.ContainsKey(member.Id))
+            {
+                continue;
+            }
             if (ReferenceEquals(member, front))
             {
-                EnsurePaneContent(member);
-                if (_active)
+                if (_windowVisible)
+                {
+                    EnsurePaneContent(member);
+                }
+                if (IsEffectivelyActive)
                 {
                     _registry.Find(member.Id)?.SetHostVisible(true);
                 }
@@ -390,7 +491,7 @@ public sealed class ProjectDockController : IDisposable
             else if (!_deferredPaneIds.Contains(member.Id))
             {
                 _registry.Find(member.Id)?.SetHostVisible(false);
-                if (member.Content is AgentGui.AgentGuiTabView)
+                if (IsDetachableAgentView(member.Content))
                 {
                     TrackHiddenAgentView(member.Id);
                 }
@@ -415,13 +516,17 @@ public sealed class ProjectDockController : IDisposable
         }
     }
 
-    private void DetachAgentView(string id)
+    private void DetachAgentView(string id, bool allowActive = false)
     {
-        if (!_panes.TryGetValue(id, out var pane) || pane.Content is not AgentGui.AgentGuiTabView)
+        if (_detachedPlaceholders.ContainsKey(id))
         {
             return;
         }
-        if (_active && (IsPaneVisibleInGroup(pane) || ReferenceEquals(pane, Layout.ActivePane)))
+        if (!_panes.TryGetValue(id, out var pane) || !IsDetachableAgentView(pane.Content))
+        {
+            return;
+        }
+        if (!allowActive && IsEffectivelyActive && (IsPaneVisibleInGroup(pane) || ReferenceEquals(pane, Layout.ActivePane)))
         {
             return;
         }
@@ -432,6 +537,84 @@ public sealed class ProjectDockController : IDisposable
         pane.Content = null;
         _deferredPaneIds.Add(id);
         _registry.Detach(id);
+    }
+
+    /// <summary>
+    /// Updates host visibility when the desktop window hides to tray, minimizes, or returns to screen.
+    /// Hidden windows pause terminal redraws and agent live timers immediately; showing the window re-hydrates
+    /// any active panes that were detached while in the background.
+    /// </summary>
+    public void SetWindowVisible(bool visible)
+    {
+        if (_windowVisible == visible || _disposed) return;
+        _windowVisible = visible;
+        if (visible)
+        {
+            if (_active)
+            {
+                foreach (var (id, pane) in _panes)
+                {
+                    if (_detachedPlaceholders.ContainsKey(id)) continue;
+                    if (IsPaneVisibleInGroup(pane) || ReferenceEquals(pane, Layout.ActivePane))
+                    {
+                        EnsurePaneContent(pane);
+                        _registry.Find(id)?.SetHostVisible(true);
+                    }
+                    else if (!_deferredPaneIds.Contains(id))
+                    {
+                        _registry.Find(id)?.SetHostVisible(false);
+                    }
+                }
+            }
+        }
+        else
+        {
+            foreach (var id in _panes.Keys)
+            {
+                if (_detachedPlaceholders.ContainsKey(id)) continue;
+                if (!_deferredPaneIds.Contains(id))
+                {
+                    _registry.Find(id)?.SetHostVisible(false);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Detaches heavy off-screen views while the main window is hidden. Local and remote agent GUI views are always
+    /// detached (their view models and sessions keep running); when <paramref name="includeCleanFiles"/> is true,
+    /// unmodified file tabs are also released back to deferred placeholders to free editor/LSP memory.
+    /// </summary>
+    public int TrimForBackground(bool includeCleanFiles)
+    {
+        if (_disposed || _windowVisible) return 0;
+        StopInactiveDetachTimer();
+        _warmHiddenAgentIds.Clear();
+        var trimmed = 0;
+        foreach (var id in _panes.Keys.ToList())
+        {
+            if (_detachedPlaceholders.ContainsKey(id)) continue;
+            if (!_panes.TryGetValue(id, out var pane) || pane.Content is null) continue;
+            if (IsDetachableAgentView(pane.Content))
+            {
+                DetachAgentView(id, allowActive: true);
+                trimmed++;
+            }
+            else if (includeCleanFiles
+                && !_diffKeys.Contains(id)
+                && pane.Content is FileTabView { Model: { HasUnsavedChanges: false } })
+            {
+                if (_paneCleanups.Remove(id, out var unsubscribe))
+                {
+                    unsubscribe();
+                }
+                pane.Content = null;
+                _deferredPaneIds.Add(id);
+                _ = _registry.ReleaseAsync(id);
+                trimmed++;
+            }
+        }
+        return trimmed;
     }
 
     private void ScheduleInactiveProjectDetach()
@@ -476,7 +659,11 @@ public sealed class ProjectDockController : IDisposable
             return existing;
         }
         Control? content = null;
-        if (deferContent)
+        if (_detachedPlaceholders.TryGetValue(item.Id, out var detachedPlaceholder))
+        {
+            content = detachedPlaceholder;
+        }
+        else if (deferContent)
         {
             _deferredPaneIds.Add(item.Id);
         }
@@ -485,7 +672,7 @@ public sealed class ProjectDockController : IDisposable
             content = _registry.GetOrCreate(_project, item);
             if (content is ITabContent tabContent)
             {
-                tabContent.SetHostVisible(_active);
+                tabContent.SetHostVisible(IsEffectivelyActive);
             }
         }
         var pane = new DockPane
@@ -543,16 +730,20 @@ public sealed class ProjectDockController : IDisposable
         if (active)
         {
             StopInactiveDetachTimer();
-            foreach (var (id, pane) in _panes)
+            if (_windowVisible)
             {
-                if (IsPaneVisibleInGroup(pane) || ReferenceEquals(pane, Layout.ActivePane))
+                foreach (var (id, pane) in _panes)
                 {
-                    EnsurePaneContent(pane);
-                    _registry.Find(id)?.SetHostVisible(true);
-                }
-                else if (!_deferredPaneIds.Contains(id))
-                {
-                    _registry.Find(id)?.SetHostVisible(false);
+                    if (_detachedPlaceholders.ContainsKey(id)) continue;
+                    if (IsPaneVisibleInGroup(pane) || ReferenceEquals(pane, Layout.ActivePane))
+                    {
+                        EnsurePaneContent(pane);
+                        _registry.Find(id)?.SetHostVisible(true);
+                    }
+                    else if (!_deferredPaneIds.Contains(id))
+                    {
+                        _registry.Find(id)?.SetHostVisible(false);
+                    }
                 }
             }
         }
@@ -561,10 +752,11 @@ public sealed class ProjectDockController : IDisposable
             var hasAgentViews = false;
             foreach (var (id, pane) in _panes)
             {
+                if (_detachedPlaceholders.ContainsKey(id)) continue;
                 if (!_deferredPaneIds.Contains(id))
                 {
                     _registry.Find(id)?.SetHostVisible(false);
-                    if (pane.Content is AgentGui.AgentGuiTabView)
+                    if (IsDetachableAgentView(pane.Content))
                     {
                         hasAgentViews = true;
                     }
@@ -762,6 +954,10 @@ public sealed class ProjectDockController : IDisposable
                 break;
             case ProjectChangeKind.ItemTitle when e.Item is { } item && _panes.TryGetValue(item.Id, out var titled):
                 titled.Title = TitleOf(item, (titled.Content as Control)?.DataContext as FileTabViewModel);
+                if (titled.Content is Windows.DetachedSessionPlaceholderView placeholderView)
+                {
+                    placeholderView.UpdateTitle(item.DisplayTitle);
+                }
                 break;
             case ProjectChangeKind.Workspaces:
                 foreach (var item in _project.Items)

@@ -37,7 +37,7 @@
     </UserControl.Styles>
 
     <!-- Settings -> Plugins: Installed, Proposal-B Card Marketplace (Featured + 3-Col Grid), and Authoring Skill Modal Button -->
-    <StackPanel Spacing="16">
+    <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}">
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                 <TextBlock Classes="title" Text="{x:Static s:PluginStrings.Title}" VerticalAlignment="Center" />
@@ -77,11 +77,11 @@
         </arc:Alert>
 
         <!-- ==================== TAB 1: INSTALLED PLUGINS ==================== -->
-        <StackPanel Spacing="16" IsVisible="{Binding IsInstalledTab}">
+        <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}" IsVisible="{Binding IsInstalledTab}">
             <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                     BorderThickness="1"
                     CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
-                    Padding="14,10">
+                    Padding="{DynamicResource OctopusSettingsCardPadding}">
                 <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                         <TextBlock Classes="name" Text="{x:Static s:PluginStrings.Install}" VerticalAlignment="Center" />
@@ -261,7 +261,7 @@
             <!-- Empty state -->
             <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                     BorderThickness="1"
-                    CornerRadius="10"
+                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
                     Padding="24,28"
                     IsVisible="{Binding !HasMarketItems}">
                 <StackPanel Spacing="6" HorizontalAlignment="Center">

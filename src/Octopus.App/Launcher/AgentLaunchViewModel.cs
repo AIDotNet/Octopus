@@ -408,7 +408,11 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
     /// </summary>
     public AgentLaunchOptions BuildOptions(AgentSurface? surface = null)
     {
-        var backendRef = HasBackends && !string.IsNullOrWhiteSpace(SelectedBackendRef) ? SelectedBackendRef : null;
+        var backendRef = HasBackends
+            ? _isRemoteHostProject
+                ? (string.IsNullOrWhiteSpace(SelectedBackendRef) ? null : SelectedBackendRef)
+                : SelectedBackendRef ?? ""
+            : null;
         string? accountId = null;
         if (backendRef is not null && AgentBackendRefs.TryParseAccount(backendRef, out var parsedAcc))
         {

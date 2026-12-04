@@ -55,6 +55,16 @@ internal static class BotContextMenus
             {
                 Icon = Icon(LucideIconKind.MessageSquarePlus),
             },
+        };
+        if (node.CanOpenInNewWindow)
+        {
+            entries.Add(new(AppLangResources.Get(AppLangResourceKind.OpenInNewWindow), node.OpenInNewWindowCommand)
+            {
+                Icon = Icon(LucideIconKind.ExternalLink),
+            });
+        }
+        entries.AddRange(
+        [
             new(AppLangResources.Get(AppLangResourceKind.BotGroupMenuManageMembers), node.ManageMembersCommand)
             {
                 Icon = Icon(LucideIconKind.Users),
@@ -66,7 +76,7 @@ internal static class BotContextMenus
                 IsDestructive: true,
                 SeparatorBefore: true,
                 Glyph: ArcIcons.Trash2),
-        };
+        ]);
         MenuFactory.Attach(target, entries);
     }
 
@@ -79,6 +89,13 @@ internal static class BotContextMenus
                 Icon = Icon(LucideIconKind.ArrowUpRight),
             },
         };
+        if (row.CanOpenInNewWindow)
+        {
+            entries.Add(new(row.OpenInNewWindowTooltip, row.OpenInNewWindowCommand)
+            {
+                Icon = Icon(LucideIconKind.ExternalLink),
+            });
+        }
         if (row.CanDelete)
         {
             entries.Add(new(
@@ -131,8 +148,15 @@ internal static class BotContextMenus
             {
                 Icon = Icon(LucideIconKind.ArrowUpRight),
             },
-            new(AppLangResources.Get(AppLangResourceKind.Rename), row.BeginRenameCommand, Glyph: ArcIcons.Pencil),
         };
+        if (row.CanOpenInNewWindow)
+        {
+            entries.Add(new(row.OpenInNewWindowTooltip, row.OpenInNewWindowCommand)
+            {
+                Icon = Icon(LucideIconKind.ExternalLink),
+            });
+        }
+        entries.Add(new(AppLangResources.Get(AppLangResourceKind.Rename), row.BeginRenameCommand, Glyph: ArcIcons.Pencil));
         if (row.CanDelete)
         {
             entries.Add(new(

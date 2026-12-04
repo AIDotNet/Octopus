@@ -46,6 +46,7 @@ public partial class CodexSidebarView : UserControl
         {
             return;
         }
+        var detached = AppHost.Services.GetService(typeof(Windows.IDetachedWindowService)) as Windows.IDetachedWindowService;
         var entries = new List<MenuFactory.Entry>
         {
             new(AppLangResources.Get(AppLangResourceKind.BotChatOpen), row.ActivateCommand)
@@ -59,6 +60,22 @@ public partial class CodexSidebarView : UserControl
                 },
             },
         };
+        if (detached is not null)
+        {
+            var isOut = detached.IsDetached(Windows.DetachedWindowKeys.ForItem(row.ItemId));
+            entries.Add(new(
+                AppLangResources.Get(isOut ? AppLangResourceKind.FocusDetachedWindow : AppLangResourceKind.OpenInNewWindow),
+                new CommunityToolkit.Mvvm.Input.RelayCommand(() => detached.OpenProjectItem(row.ItemId)))
+            {
+                Icon = new LucideIcon
+                {
+                    Kind = LucideIconKind.ExternalLink,
+                    Size = 14,
+                    HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+                    VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+                },
+            });
+        }
         if (row.CanRename)
         {
             entries.Add(new(AppLangResources.Get(AppLangResourceKind.Rename), row.BeginRenameCommand, Glyph: ArcIcons.Pencil));

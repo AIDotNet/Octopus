@@ -212,13 +212,13 @@
         <Style Selector="TextBox.composerInput">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Padding" Value="2,2,2,4" />
+            <Setter Property="Padding" Value="2,0,2,2" />
             <Setter Property="MinHeight" Value="{DynamicResource OctopusAgentGuiComposerMinHeight}" />
             <Setter Property="MaxHeight" Value="180" />
             <Setter Property="AcceptsReturn" Value="True" />
             <Setter Property="TextWrapping" Value="Wrap" />
             <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeSM}" />
-            <Setter Property="LineHeight" Value="19" />
+            <Setter Property="LineHeight" Value="{DynamicResource OctopusAgentGuiComposerLineHeight}" />
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
             <Setter Property="CaretBrush" Value="{arc:ArcDesignTokenResource Foreground}" />
             <Setter Property="SelectionBrush" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
@@ -295,6 +295,7 @@
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter Content="{TemplateBinding Content}"
                                           ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
                                           VerticalContentAlignment="Center" />
                     </Border>
                 </ControlTemplate>
@@ -337,9 +338,38 @@
             </Style>
         </Style>
 
+        <!-- Unified composer toolbar geometry (scoped strictly inside ComposerCard so header/tray chips stay untouched) -->
+        <Style Selector="Border.composerCard Button.composerChip">
+            <Setter Property="Height" Value="{DynamicResource OctopusAgentGuiComposerControlHeight}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector="Border.composerCard arc|Button.composerIcon">
+            <Setter Property="Width" Value="{DynamicResource OctopusAgentGuiComposerControlHeight}" />
+            <Setter Property="Height" Value="{DynamicResource OctopusAgentGuiComposerControlHeight}" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="999" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="IsPressScaleEnabled" Value="False" />
+        </Style>
+        <Style Selector="Border.composerCard.compactHint Border.composerInlineHintHost">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="Border.composerCard.compactCapsule Border.splitModelProviderBadgeHost">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="Grid.composerFooter.narrow.hasTelemetry TextBlock.composerFooterShortcut">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="Grid.composerFooter.ultraNarrow TextBlock.composerFooterShortcut">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+
         <!-- Split Model + Reasoning Effort Capsule (left opens picker, right 1-click cycles effort) -->
         <Style Selector="Border.splitModelCapsule">
-            <Setter Property="Height" Value="26" />
+            <Setter Property="Height" Value="{DynamicResource OctopusAgentGuiComposerControlHeight}" />
             <Setter Property="Padding" Value="2" />
             <Setter Property="CornerRadius" Value="999" />
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
@@ -359,9 +389,10 @@
             <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
         </Style>
         <Style Selector="Button.splitCapsulePart">
-            <Setter Property="Height" Value="20" />
+            <Setter Property="Height" Value="{DynamicResource OctopusAgentGuiComposerCapsuleInnerHeight}" />
             <Setter Property="MinHeight" Value="0" />
             <Setter Property="Padding" Value="7,0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="CornerRadius" Value="999" />
@@ -383,6 +414,7 @@
                             Padding="{TemplateBinding Padding}">
                         <ContentPresenter Content="{TemplateBinding Content}"
                                           ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
                                           VerticalContentAlignment="Center" />
                     </Border>
                 </ControlTemplate>
@@ -516,10 +548,10 @@
 
         <!-- Primary circular send CTA button -->
         <Style Selector="arc|Button#SendButton">
-            <Setter Property="Width" Value="28" />
-            <Setter Property="Height" Value="28" />
-            <Setter Property="MinWidth" Value="28" />
-            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Width" Value="{DynamicResource OctopusAgentGuiComposerSendButtonSize}" />
+            <Setter Property="Height" Value="{DynamicResource OctopusAgentGuiComposerSendButtonSize}" />
+            <Setter Property="MinWidth" Value="{DynamicResource OctopusAgentGuiComposerSendButtonSize}" />
+            <Setter Property="MinHeight" Value="{DynamicResource OctopusAgentGuiComposerSendButtonSize}" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="CornerRadius" Value="999" />
         </Style>

@@ -226,6 +226,17 @@ public partial class WorkspaceView : UserControl
             _tabContextMenu.Items.Add(moveTo);
         }
 
+        if (_model?.CanOpenPaneInNewWindow(pane.Id) == true)
+        {
+            var openWindowRow = TabMenuRow(
+                AppLangResources.Get(AppLangResourceKind.OpenInNewWindow),
+                enabled: true,
+                () => _model.OpenPaneInNewWindow(pane.Id),
+                TKCode.Arc.Icons.Lucide.Lucide.Geometry(TKCode.Arc.Icons.Lucide.LucideIconKind.ExternalLink));
+            openWindowRow.HasSeparatorBefore = group is null;
+            _tabContextMenu.Items.Add(openWindowRow);
+        }
+
         return _tabContextMenu;
     }
 
@@ -437,6 +448,51 @@ public partial class WorkspaceView : UserControl
             LayoutHost.Children.Clear();
         }
         _residentLayouts.Clear();
+    }
+
+    /// <summary>
+    /// Evicts cached off-screen project/bot <see cref="DockLayout"/> controls from <c>LayoutHost</c> when the window
+    /// is hidden in the background. When <paramref name="keepCurrent"/> is true, the active layout stays attached so
+    /// restoring the window renders immediately; when false, all layouts are detached and re-hosted on wake.
+    /// </summary>
+    internal int TrimResidentLayouts(bool keepCurrent = true)
+    {
+        if (LayoutHost is null || _residentLayouts.Count == 0)
+        {
+            return 0;
+        }
+        FinishLayoutTransition();
+        var removed = 0;
+        for (var i = _residentLayouts.Count - 1; i >= 0; i--)
+        {
+            var layout = _residentLayouts[i];
+            if (keepCurrent && ReferenceEquals(layout, _currentHostedLayout))
+            {
+                continue;
+            }
+            _residentLayouts.RemoveAt(i);
+            LayoutHost.Children.Remove(layout);
+            ResetLayoutVisual(layout, visible: true, hitTestVisible: true);
+            if (ReferenceEquals(layout, _currentHostedLayout))
+            {
+                _currentHostedLayout = null;
+            }
+            removed++;
+        }
+        if (removed > 0)
+        {
+            _found.Clear();
+        }
+        return removed;
+    }
+
+    /// <summary>Re-hosts the current layout if it was detached during a deep background trim.</summary>
+    internal void RestoreHostedLayoutIfNeeded()
+    {
+        if (_currentHostedLayout is null && _model?.CurrentLayout is not null)
+        {
+            SyncCurrentLayout(allowAnimation: false);
+        }
     }
 
     private void SyncCurrentLayout(bool allowAnimation)

@@ -29,6 +29,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
     private readonly IBotService? _bots;
     private readonly IBotGroupService? _botGroups;
     private string? _lastLayoutSubjectId;
+    private bool _isWindowVisible = true;
 
     public WorkspaceViewModel(
         IProjectService projects,
@@ -321,16 +322,118 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         }
     }
 
-    private ProjectDockController Create(Project project) =>
-        new(project, _projects, _registry, _confirmation, () => _opener.OpenTerminal(), new EmptyProjectView { DataContext = EmptyState }, _activity);
+    private ProjectDockController Create(Project project)
+    {
+        var controller = new ProjectDockController(project, _projects, _registry, _confirmation, () => _opener.OpenTerminal(), new EmptyProjectView { DataContext = EmptyState }, _activity);
+        if (!_isWindowVisible)
+        {
+            controller.SetWindowVisible(false);
+        }
+        return controller;
+    }
 
-    private BotDockController CreateBot(BotDefinition bot) =>
-        new(bot, _bots!, _registry, _confirmation, new EmptyState
+    private BotDockController CreateBot(BotDefinition bot)
+    {
+        var controller = new BotDockController(bot, _bots!, _registry, _confirmation, new EmptyState
         {
             Title = bot.Name,
             Description = AppLangResources.Get(AppLangResourceKind.BotWorkspaceEmptyHint),
             Icon = ArcIcons.Sparkles,
         });
+        if (!_isWindowVisible)
+        {
+            controller.SetWindowVisible(false);
+        }
+        return controller;
+    }
+
+    /// <summary>
+    /// Detaches a project item's live control from its <see cref="ProjectDockController"/> into a standalone window,
+    /// leaving <paramref name="placeholder"/> inside the main dock pane.
+    /// </summary>
+    internal Avalonia.Controls.Control? DetachProjectItemToWindow(Project project, ProjectItem item, Avalonia.Controls.Control placeholder)
+    {
+        if (!_controllers.TryGetValue(project.Id, out var controller))
+        {
+            controller = Create(project);
+            controller.SetActive(!IsBotMode && ReferenceEquals(_projects.Current, project));
+            _controllers[project.Id] = controller;
+        }
+        return controller.DetachToWindow(item.Id, placeholder);
+    }
+
+    /// <summary>Re-attaches a project item's live control back into its main-dock pane.</summary>
+    internal void ReattachProjectItemFromWindow(string projectId, string itemId, Avalonia.Controls.Control? content)
+    {
+        if (_controllers.TryGetValue(projectId, out var controller))
+        {
+            controller.ReattachFromWindow(itemId, content);
+        }
+        else if (content is ITabContent tabContent)
+        {
+            tabContent.SetHostVisible(false);
+        }
+    }
+
+    /// <summary>
+    /// Detaches a Bot chat or home file's live control from its <see cref="BotDockController"/> into a standalone window,
+    /// leaving <paramref name="placeholder"/> inside the main dock pane.
+    /// </summary>
+    internal Avalonia.Controls.Control? DetachBotItemToWindow(BotDefinition bot, string itemId, Avalonia.Controls.Control placeholder)
+    {
+        if (_bots is null) return null;
+        if (!_botControllers.TryGetValue(bot.Id, out var controller))
+        {
+            controller = CreateBot(bot);
+            controller.SetActive(IsBotMode && !IsSharedBotMode && _bots.CurrentBot?.Id == bot.Id);
+            _botControllers[bot.Id] = controller;
+        }
+        return controller.DetachToWindow(itemId, placeholder);
+    }
+
+    /// <summary>Re-attaches a Bot item's live control back into its main-dock pane.</summary>
+    internal void ReattachBotItemFromWindow(string botId, string itemId, Avalonia.Controls.Control? content)
+    {
+        if (_botControllers.TryGetValue(botId, out var controller))
+        {
+            controller.ReattachFromWindow(itemId, content);
+        }
+        else if (content is ITabContent tabContent)
+        {
+            tabContent.SetHostVisible(false);
+        }
+    }
+
+    /// <summary>Updates all project and bot dock controllers when the main window hides, minimizes, or returns.</summary>
+    public void SetWindowVisible(bool visible)
+    {
+        if (_isWindowVisible == visible) return;
+        _isWindowVisible = visible;
+        foreach (var controller in _controllers.Values)
+        {
+            controller.SetWindowVisible(visible);
+        }
+        foreach (var controller in _botControllers.Values)
+        {
+            controller.SetWindowVisible(visible);
+        }
+    }
+
+    /// <summary>Detaches heavy tab views across all project and bot docks while the main window is hidden.</summary>
+    public int TrimForBackground(bool includeCleanFiles)
+    {
+        if (_isWindowVisible) return 0;
+        var trimmed = 0;
+        foreach (var controller in _controllers.Values)
+        {
+            trimmed += controller.TrimForBackground(includeCleanFiles);
+        }
+        foreach (var controller in _botControllers.Values)
+        {
+            trimmed += controller.TrimForBackground(includeCleanFiles);
+        }
+        return trimmed;
+    }
 
     /// <summary>Asks once when programs still run in some tab; true when the app may quit.</summary>
     public Task<bool> ConfirmQuitAsync() => _confirmation.ConfirmQuitAsync(SharedBots?.OpenFiles.Any(f => f.HasUnsavedChanges) == true);
@@ -510,6 +613,36 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         if (_registry.Find(itemId) is { } content)
         {
             await content.RestartAsync();
+        }
+    }
+
+    /// <summary>True when the dock tab with <paramref name="paneId"/> can be popped out into a standalone window.</summary>
+    public bool CanOpenPaneInNewWindow(string paneId)
+    {
+        if (string.IsNullOrWhiteSpace(paneId) || IsSharedBotMode)
+        {
+            return false;
+        }
+        if (IsBotMode && _bots?.CurrentBot is { } bot)
+        {
+            return _bots.FindItem(paneId) is not null || bot.Chats.Any(c => string.Equals(c.Id, paneId, StringComparison.Ordinal));
+        }
+        return !IsBotMode && _projects.FindItem(paneId) is not null;
+    }
+
+    /// <summary>Opens the dock tab with <paramref name="paneId"/> in a standalone detached window.</summary>
+    public void OpenPaneInNewWindow(string paneId)
+    {
+        if (string.IsNullOrWhiteSpace(paneId)) return;
+        if (Composition.AppHost.Services.GetService(typeof(Windows.IDetachedWindowService)) is not Windows.IDetachedWindowService detached) return;
+        if (IsBotMode && !IsSharedBotMode && _bots?.CurrentBot is { } bot)
+        {
+            detached.OpenBotItem(bot.Id, paneId);
+            return;
+        }
+        if (!IsBotMode)
+        {
+            detached.OpenProjectItem(paneId);
         }
     }
 

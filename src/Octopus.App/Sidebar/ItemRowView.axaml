@@ -39,6 +39,34 @@
         <Style Selector="vm|ItemRowView.dragging Border.item-lift-backdrop">
             <Setter Property="Opacity" Value="1" />
         </Style>
+        <Style Selector="Button.item-popout-btn">
+            <Setter Property="Opacity" Value="0" />
+            <Setter Property="Width" Value="20" />
+            <Setter Property="Height" Value="20" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Button#RowButton:pointerover Button.item-popout-btn">
+            <Setter Property="Opacity" Value="0.85" />
+        </Style>
+        <Style Selector="Button.item-popout-btn:pointerover">
+            <Setter Property="Opacity" Value="1" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        </Style>
+        <Style Selector="Button.item-popout-btn.detached">
+            <Setter Property="Opacity" Value="1" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        </Style>
         <Style Selector="Button#RowButton.twoline">
             <Setter Property="Height" Value="NaN" />
             <Setter Property="MinHeight" Value="38" />
@@ -188,6 +216,15 @@
                         <Ellipse Width="6.5" Height="6.5" VerticalAlignment="Center" IsVisible="{Binding IsDone}"
                                  Fill="{arc:ArcDesignTokenResource Success}"
                                  arc:Tooltip.Tip="{l:AppLangResource ItemDoneTip}" />
+                        <Button Classes="item-popout-btn"
+                                Classes.detached="{Binding IsDetachedWindow}"
+                                VerticalAlignment="Center"
+                                IsVisible="{Binding CanOpenInNewWindow}"
+                                Command="{Binding OpenInNewWindowCommand}"
+                                AutomationProperties.Name="{Binding OpenInNewWindowTooltip}"
+                                arc:Tooltip.Tip="{Binding OpenInNewWindowTooltip}" arc:Tooltip.Side="Right">
+                            <lucide:LucideIcon Kind="ExternalLink" Size="11.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Button>
                     </StackPanel>
                     <!-- Hover-only overlay drag grip (zero permanent horizontal reservation). -->
                     <Border x:Name="DragHandle" Grid.Column="0" Classes="item-drag-handle"

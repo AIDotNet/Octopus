@@ -107,6 +107,31 @@ public partial class ShellView : UserControl
 
     internal bool IsLeftPeekOpen => _isPeeking;
 
+    /// <summary>
+    /// Releases off-screen visual trees while the main window is hidden or minimized:
+    /// trims cached project/bot layouts in <see cref="WorkspaceView"/> and unrealizes inactive
+    /// <see cref="Common.DeferredContent"/> panels (marketplace, onboarding, bot panels, popovers).
+    /// </summary>
+    internal void TrimForBackground(bool deep)
+    {
+        WorkspaceHost.TrimResidentLayouts(keepCurrent: !deep);
+        RightPanel.Model.TrimCaches(clearAll: deep);
+        foreach (var deferred in this.GetVisualDescendants().OfType<Common.DeferredContent>())
+        {
+            deferred.UnrealizeIfInactive();
+        }
+        // Popover contents are detached from the visual tree while closed, so trim named popover slots explicitly.
+        LauncherMenuSlot.UnrealizeIfInactive();
+        RunConfigsSlot.UnrealizeIfInactive();
+        DeviceMenuSlot.UnrealizeIfInactive();
+    }
+
+    /// <summary>Restores any hosted workspace layout that was detached during deep background trimming.</summary>
+    internal void RestoreFromBackground()
+    {
+        WorkspaceHost.RestoreHostedLayoutIfNeeded();
+    }
+
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);

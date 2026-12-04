@@ -25,6 +25,10 @@
                              settings:SettingHelp.Tip="{l:AppLangResource SettingsLaunchAtLoginHint}">
                 <arc:Switch x:Name="LaunchAtLoginSwitch" IsChecked="{Binding LaunchAtLogin, Mode=TwoWay}" />
             </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsStartInTray}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsStartInTrayHint}">
+                <arc:Switch x:Name="StartInTraySwitch" IsChecked="{Binding StartInTray, Mode=TwoWay}" IsEnabled="{Binding TrayEnabled}" />
+            </arc:SettingsRow>
             <arc:SettingsRow Header="{l:AppLangResource SettingsRestoreAgents}"
                              settings:SettingHelp.Tip="{l:AppLangResource SettingsRestoreAgentsHint}">
                 <arc:Switch x:Name="RestoreAgentsSwitch" IsChecked="{Binding RestoreItemsOnStartup, Mode=TwoWay}" />
@@ -137,8 +141,8 @@
                 Background="{arc:ArcDesignTokenResource Surface}"
                 BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                 BorderThickness="1"
-                CornerRadius="10"
-                Padding="14">
+                CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                Padding="{DynamicResource OctopusSettingsSurfaceCardPadding}">
             <StackPanel Spacing="10">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                     <StackPanel Spacing="2">
@@ -212,8 +216,8 @@
                 Background="{arc:ArcDesignTokenResource Surface}"
                 BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                 BorderThickness="1"
-                CornerRadius="10"
-                Padding="14">
+                CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                Padding="{DynamicResource OctopusSettingsSurfaceCardPadding}">
             <StackPanel Spacing="10">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                     <StackPanel Spacing="2">

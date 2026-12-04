@@ -32,6 +32,11 @@ public interface ITabContentRegistry
     /// </summary>
     void Detach(string itemId);
     /// <summary>
+    /// Releases transient visual caches (such as decoded terminal inline-image bitmaps) held by open tab controls
+    /// while preserving underlying session data.
+    /// </summary>
+    void TrimVisualCaches() { }
+    /// <summary>
     /// Captures and unregisters the current owner of <paramref name="itemId"/> so any later
     /// <see cref="GetOrCreate"/> starts a replacement owner while disposal of the captured owner may be deferred
     /// across a dispatcher or async boundary. Returns null when no active owner exists to capture.

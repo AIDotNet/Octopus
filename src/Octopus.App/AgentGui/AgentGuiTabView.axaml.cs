@@ -28,6 +28,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         // Expose the shared timeline DataTemplates on AgentGuiTabView too (zero extra controls; preserves template discovery).
         DataTemplates.AddRange(TimelineView.DataTemplates);
         _richPaste = new ComposerRichPaste(ComposerInput);
+        ComposerLayoutHelper.Attach(ComposerCard, ComposerFooterCaption);
         ComposerInput.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnTabKeyDown, RoutingStrategies.Tunnel);
         ModelSearchBox.AddHandler(KeyDownEvent, OnModelSearchKeyDown, RoutingStrategies.Tunnel);

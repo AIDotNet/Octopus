@@ -7,7 +7,7 @@
              x:DataType="vm:SandboxesSettingsViewModel">
     <Panel>
         <!-- ==================== MAIN LIST VIEW ==================== -->
-        <StackPanel Spacing="16" IsVisible="{Binding ShowMainList}">
+        <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}" IsVisible="{Binding ShowMainList}">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                 <StackPanel Spacing="4">
                     <TextBlock Classes="title" Text="{Binding TitleText}" />
@@ -29,8 +29,8 @@
             <Border Background="{arc:ArcDesignTokenResource Surface}"
                     BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                     BorderThickness="1"
-                    CornerRadius="10"
-                    Padding="14">
+                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                    Padding="{DynamicResource OctopusSettingsSurfaceCardPadding}">
                 <StackPanel Spacing="10">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -58,7 +58,7 @@
                             <DataTemplate x:DataType="vm:RuntimeStatusItem">
                                 <Border Margin="0,0,8,6"
                                         Padding="10,6"
-                                        CornerRadius="8"
+                                        CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
                                         Background="{arc:ArcDesignTokenResource SurfaceMuted}"
                                         BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                                         BorderThickness="1"
@@ -80,7 +80,7 @@
                     Background="{arc:ArcDesignTokenResource Surface}"
                     BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                     BorderThickness="1"
-                    CornerRadius="10"
+                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
                     Padding="24,28">
                 <StackPanel Spacing="8" HorizontalAlignment="Center">
                     <lucide:LucideIcon Kind="Box" Size="24"
@@ -111,8 +111,8 @@
                         <Border Background="{arc:ArcDesignTokenResource Surface}"
                                 BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                                 BorderThickness="1"
-                                CornerRadius="10"
-                                Padding="14">
+                                CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                                Padding="{DynamicResource OctopusSettingsSurfaceCardPadding}">
                             <StackPanel Spacing="8">
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                                     <StackPanel Spacing="4">
@@ -146,16 +146,16 @@
         </StackPanel>
 
         <!-- ==================== PROFILE EDITOR VIEW ==================== -->
-        <StackPanel Spacing="14" IsVisible="{Binding IsEditing}">
+        <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}" IsVisible="{Binding IsEditing}">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-                <arc:Button Variant="Ghost" Size="Small" Command="{Binding CancelEditCommand}">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <lucide:LucideIcon Kind="ArrowLeft" Size="14" />
+                <arc:Button Variant="Ghost" Size="Small" VerticalAlignment="Center" Command="{Binding CancelEditCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <lucide:LucideIcon Kind="ArrowLeft" Size="14" VerticalAlignment="Center" />
                         <TextBlock Text="{Binding BackLabel}" VerticalAlignment="Center" />
                     </StackPanel>
                 </arc:Button>
                 <TextBlock Grid.Column="1" Classes="title" Text="{Binding EditorTitle}" VerticalAlignment="Center" />
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <arc:Button Variant="Secondary" Size="Small" IsEnabled="{Binding !IsTestingEditor}"
                                 Content="{Binding TestConnectionLabel}" Command="{Binding TestEditorCommand}" />
                     <arc:Button Variant="Primary" Size="Small"
@@ -168,8 +168,8 @@
             <Border Background="{arc:ArcDesignTokenResource Surface}"
                     BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                     BorderThickness="1"
-                    CornerRadius="10"
-                    Padding="16">
+                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                    Padding="{DynamicResource OctopusSettingsSurfaceCardPadding}">
                 <StackPanel Spacing="12">
                     <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
                         <StackPanel Spacing="4">

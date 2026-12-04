@@ -17,6 +17,7 @@ public partial class AgentComposerView : UserControl
     public AgentComposerView()
     {
         InitializeComponent();
+        ComposerLayoutHelper.Attach(ComposerCard);
         ModelSearchBox.AddHandler(KeyDownEvent, OnModelSearchKeyDown, RoutingStrategies.Tunnel);
         ModelPickerPopover.PropertyChanged += OnModelPopoverPropertyChanged;
     }

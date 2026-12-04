@@ -524,6 +524,8 @@
     <unit id="TrayQuit"><segment><source>Quit Octopus</source><target state="translated">退出 Octopus</target></segment></unit>
     <unit id="SettingsLaunchAtLogin"><segment><source>Launch at login</source><target state="translated">开机自启动</target></segment></unit>
     <unit id="SettingsLaunchAtLoginHint"><segment><source>Automatically start Octopus when you sign in to your computer.</source><target state="translated">登录系统后自动启动 Octopus。</target></segment></unit>
+    <unit id="SettingsStartInTray"><segment><source>Start minimized to tray</source><target state="translated">启动时静默到托盘</target></segment></unit>
+    <unit id="SettingsStartInTrayHint"><segment><source>Keep Octopus in the system tray on startup without creating the main window until you open it, lowering background memory usage.</source><target state="translated">启动时不创建主窗口，仅在系统托盘常驻后台服务，待点击托盘图标时再加载界面，显著降低后台内存占用。</target></segment></unit>
     <unit id="SettingsRestoreAgents"><segment><source>Restore agents on startup</source><target state="translated">启动时恢复智能体</target></segment></unit>
     <unit id="SettingsRestoreAgentsHint"><segment><source>Keep open agent tabs in the sidebar across restarts. Background tabs start when you switch to them.</source><target state="translated">重启后保留侧边栏中打开的智能体列表；后台标签仅在切到时启动。</target></segment></unit>
     <unit id="SettingsResumeAgents"><segment><source>Continue agent sessions on restart</source><target state="translated">重启时继续智能体会话</target></segment></unit>
@@ -2380,5 +2382,18 @@
     <unit id="TabMenuNewGroupRight"><segment><source>New group on the right</source><target state="translated">右侧新分组</target></segment></unit>
     <unit id="TabMenuNewGroupAbove"><segment><source>New group above</source><target state="translated">上方新分组</target></segment></unit>
     <unit id="TabMenuNewGroupBelow"><segment><source>New group below</source><target state="translated">下方新分组</target></segment></unit>
+    <unit id="OpenInNewWindow"><segment><source>Open in New Window</source><target state="translated">在独立窗口中打开</target></segment></unit>
+    <unit id="FocusDetachedWindow"><segment><source>Focus Window</source><target state="translated">聚焦独立窗口</target></segment></unit>
+    <unit id="DetachedWindowBadge"><segment><source>Window</source><target state="translated">独立窗</target></segment></unit>
+    <unit id="DetachedPlaceholderTitle"><segment><source>Open in a separate window</source><target state="translated">已在独立窗口中打开</target></segment></unit>
+    <unit id="DetachedPlaceholderDescription"><segment><source>This session is running in its own window. Close that window to bring it back here.</source><target state="translated">此会话正在独立窗口中运行，关闭该窗口后将自动回到此处。</target></segment></unit>
+    <unit id="DetachedPinWindowTip"><segment><source>Always on top</source><target state="translated">窗口置顶</target></segment></unit>
+    <unit id="DetachedUnpinWindowTip"><segment><source>Unpin from top</source><target state="translated">取消置顶</target></segment></unit>
+    <unit id="DetachedMiniCapsuleTip"><segment><source>Floating mini capsule</source><target state="translated">收起为悬浮迷你胶囊</target></segment></unit>
+    <unit id="DetachedExpandCapsuleTip"><segment><source>Expand window</source><target state="translated">展开窗口</target></segment></unit>
+    <unit id="DetachedQuickApprove"><segment><source>Approve</source><target state="translated">允许</target></segment></unit>
+    <unit id="DetachedWaitingApproval"><segment><source>Approval needed</source><target state="translated">等待审批</target></segment></unit>
+    <unit id="DetachedWorking"><segment><source>Working…</source><target state="translated">运行中…</target></segment></unit>
+    <unit id="DetachedCloseWindowTip"><segment><source>Close window</source><target state="translated">关闭窗口</target></segment></unit>
   </file>
 </xliff>

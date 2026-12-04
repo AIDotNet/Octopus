@@ -187,6 +187,11 @@ public static class UiTypography
         resources["OctopusSearchRowHeight"] = Round(metrics.SearchRowHeight * heightScale);
         resources["OctopusLauncherRowHeight"] = Round(metrics.LauncherRowHeight * heightScale);
         resources["OctopusLauncherModelRowHeight"] = Round(metrics.LauncherModelRowHeight * heightScale);
+        var composerControlHeight = Round(metrics.AgentGuiComposerControlHeight * heightScale);
+        resources["OctopusAgentGuiComposerControlHeight"] = composerControlHeight;
+        resources["OctopusAgentGuiComposerCapsuleInnerHeight"] = Math.Max(16, composerControlHeight - 6);
+        resources["OctopusAgentGuiComposerSendButtonSize"] = Round(metrics.AgentGuiComposerSendButtonSize * heightScale);
+        resources["OctopusAgentGuiComposerLineHeight"] = Round(metrics.AgentGuiComposerLineHeight * heightScale);
     }
 
     private static double Round(double value) => Math.Round(value, 1, MidpointRounding.AwayFromZero);

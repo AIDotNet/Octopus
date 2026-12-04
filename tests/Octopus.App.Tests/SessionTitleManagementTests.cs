@@ -146,15 +146,16 @@ public sealed class SessionTitleManagementTests
             var pane = dockLayout.Workspace.FindPane(chat.Id)!;
             Assert.Equal("Pi Chat", pane.Title);
 
-            // Context menu has Open -> Rename -> Delete (destructive).
+            // Context menu has Open -> Open in New Window -> Rename -> Delete (destructive).
             var row = panel.BotNodes.Single().Chats.Single(c => c.ChatId == chat.Id);
             var btn = new Avalonia.Controls.Button();
             BotContextMenus.AttachChatMenu(btn, row);
             var menu = Assert.IsType<MenuSurface>(TKCode.Arc.ContextMenu.GetMenu(btn));
-            Assert.Equal(3, menu.Items.Count);
+            Assert.Equal(4, menu.Items.Count);
             Assert.Equal(AppLangResources.Get(AppLangResourceKind.BotChatOpen), Assert.IsType<MenuEntry>(menu.Items[0]).Header);
-            Assert.Equal(AppLangResources.Get(AppLangResourceKind.Rename), Assert.IsType<MenuEntry>(menu.Items[1]).Header);
-            Assert.Equal(AppLangResources.Get(AppLangResourceKind.BotChatDelete), Assert.IsType<MenuEntry>(menu.Items[2]).Header);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.OpenInNewWindow), Assert.IsType<MenuEntry>(menu.Items[1]).Header);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.Rename), Assert.IsType<MenuEntry>(menu.Items[2]).Header);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.BotChatDelete), Assert.IsType<MenuEntry>(menu.Items[3]).Header);
 
             // Trigger inline rename via command and commit with Enter.
             row.BeginRenameCommand.Execute(null);

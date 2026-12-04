@@ -152,6 +152,12 @@ public interface IWorkspaceFileIndex : IDisposable
 
     /// <summary>Marks <paramref name="root"/> dirty so the next query refreshes its snapshot.</summary>
     void Invalidate(string root);
+
+    /// <summary>
+    /// Evicts cached workspace snapshots and their filesystem watchers to reclaim memory when idle.
+    /// When <paramref name="keepRoot"/> is specified, that workspace slot is retained while all others are disposed.
+    /// </summary>
+    void Trim(string? keepRoot = null) { }
 }
 
 /// <summary>
