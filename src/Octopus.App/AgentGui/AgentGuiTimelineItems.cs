@@ -6073,25 +6073,6 @@ public sealed class AuthMethodActionViewModel(AcpAuthMethod method, Func<AcpAuth
     public IAsyncRelayCommand RunCommand { get; } = new AsyncRelayCommand(() => run(method));
 }
 
-/// <summary>One ACP saved session row returned by <c>session/list</c>.</summary>
-public sealed class AcpSessionListEntryViewModel(
-    AcpSessionInfo info,
-    bool isCurrent,
-    bool canDelete,
-    Func<string, Task> onLoad,
-    Func<string, Task> onDelete)
-{
-    public string SessionId { get; } = info.SessionId;
-    public string Title { get; } = string.IsNullOrWhiteSpace(info.Title) ? info.SessionId : info.Title!;
-    public string? Cwd { get; } = info.Cwd;
-    public string UpdatedAtText { get; } = info.UpdatedAt?.ToLocalTime().ToString("g") ?? "";
-    public bool HasUpdatedAt => !string.IsNullOrEmpty(UpdatedAtText);
-    public bool IsCurrent { get; } = isCurrent;
-    public bool CanDelete { get; } = canDelete && !isCurrent;
-    public IAsyncRelayCommand LoadCommand { get; } = new AsyncRelayCommand(() => onLoad(info.SessionId));
-    public IAsyncRelayCommand DeleteCommand { get; } = new AsyncRelayCommand(() => onDelete(info.SessionId));
-}
-
 /// <summary>Bilingual UI strings for AgentGui features exposed via <c>x:Static</c> without modifying XLIFF catalogs.</summary>
 public static class AgentGuiLabels
 {

@@ -469,6 +469,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private readonly PluginAgentBridge? _pluginAgents;
     private readonly Octopus.Storage.ISessionStatsStore? _sessionStats;
     private readonly Octopus.App.Bots.Channels.BotChannelRuntime? _channelRuntime;
+    private readonly IAgentSessionService? _agentSessions;
     private string? _channelBotId;
     private string? _channelBindingId;
     private bool _syncingChannelSetting;
@@ -611,7 +612,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         PluginAgentBridge? pluginAgents = null,
         Octopus.Storage.ISessionStatsStore? sessionStats = null,
         Octopus.App.Bots.Channels.BotChannelRuntime? channelRuntime = null,
-        IAgentCatalog? agentCatalog = null)
+        IAgentCatalog? agentCatalog = null,
+        IAgentSessionService? agentSessions = null)
     {
         _project = project;
         _item = item;
@@ -637,6 +639,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _pluginAgents = pluginAgents;
         _sessionStats = sessionStats;
         _channelRuntime = channelRuntime;
+        _agentSessions = agentSessions;
         _workspaceCommands = workspaceCommands;
         _subagents = subagents;
         _modelDiscovery = modelDiscovery;
@@ -801,8 +804,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public ObservableCollection<BackgroundBashViewModel> BackgroundShells { get; } = [];
     /// <summary>Advertised ACP auth methods surfaced when authentication is required.</summary>
     public ObservableCollection<AuthMethodActionViewModel> AuthMethods { get; } = [];
-    /// <summary>Saved ACP sessions fetched via <c>session/list</c>.</summary>
-    public ObservableCollection<AcpSessionListEntryViewModel> RemoteSessions { get; } = [];
     /// <summary>Collaboration topology nodes (parent, self, direct spawned children, and peer negotiation threads).</summary>
     public ObservableCollection<CollabRibbonNodeViewModel> CollabRibbonNodes { get; } = [];
     /// <summary>Direct spawned child sessions and peer negotiation threads rendered inside the unified bottom Activity Tray.</summary>
@@ -1717,13 +1718,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     [ObservableProperty] public partial string InputText { get; set; } = "";
     [ObservableProperty] public partial string? ErrorBanner { get; private set; }
     [ObservableProperty] public partial bool IsAuthRequired { get; private set; }
-    [ObservableProperty] public partial bool IsSessionHistoryOpen { get; set; }
-    [ObservableProperty] public partial bool IsLoadingSessionHistory { get; private set; }
-    [ObservableProperty] public partial bool IsLoadingMoreSessionHistory { get; private set; }
-    [ObservableProperty] public partial string? SessionHistoryNextCursor { get; private set; }
-    [ObservableProperty] public partial string? SessionHistoryError { get; private set; }
-    private int _sessionHistoryEpoch;
-    private bool _sessionHistoryFailedOnLoadMore;
     private ItemActivity? _pendingStateActivityOverride;
     private bool _pendingStateCancelledOverride;
     [ObservableProperty] public partial string SourceLabel { get; private set; } = "";
@@ -2011,13 +2005,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public bool CanForkSession => _session?.Initialized?.AgentCapabilities.SessionCapabilities.SupportsFork == true
         && !string.IsNullOrWhiteSpace(_session.SessionId)
         && !IsConnecting;
-    public bool CanListSessions => _session?.Initialized?.AgentCapabilities.SessionCapabilities.SupportsList == true
-        && !IsConnecting;
-    public bool HasRemoteSessions => RemoteSessions.Count > 0;
-    public bool HasMoreSessionHistory => !string.IsNullOrWhiteSpace(SessionHistoryNextCursor);
-    public bool CanLoadMoreSessionHistory => HasMoreSessionHistory && !IsLoadingSessionHistory && !IsLoadingMoreSessionHistory;
-    public bool HasSessionHistoryError => !string.IsNullOrWhiteSpace(SessionHistoryError);
-    public bool ShowEmptyRemoteSessions => !IsLoadingSessionHistory && !HasSessionHistoryError && RemoteSessions.Count == 0;
 
     public string EmptyTitle => AppLangResources.Format(AppLangResourceKind.AgentGuiEmptyTitle, AgentName);
     public string ComposerPlaceholder => AppLangResources.Format(AppLangResourceKind.AgentGuiComposerPlaceholder, AgentName);
@@ -8263,211 +8250,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         return string.IsNullOrEmpty(source.AgentId) ? source.Title : source.AgentId;
     }
 
-    partial void OnIsSessionHistoryOpenChanged(bool value)
-    {
-        if (value)
-        {
-            _ = RefreshSessionHistoryAsync();
-        }
-    }
-
-    partial void OnSessionHistoryNextCursorChanged(string? value)
-    {
-        OnPropertyChanged(nameof(HasMoreSessionHistory));
-        OnPropertyChanged(nameof(CanLoadMoreSessionHistory));
-        LoadMoreSessionHistoryCommand.NotifyCanExecuteChanged();
-    }
-
-    partial void OnIsLoadingSessionHistoryChanged(bool value)
-    {
-        OnPropertyChanged(nameof(ShowEmptyRemoteSessions));
-        OnPropertyChanged(nameof(CanLoadMoreSessionHistory));
-        LoadMoreSessionHistoryCommand.NotifyCanExecuteChanged();
-    }
-
-    partial void OnIsLoadingMoreSessionHistoryChanged(bool value)
-    {
-        OnPropertyChanged(nameof(CanLoadMoreSessionHistory));
-        LoadMoreSessionHistoryCommand.NotifyCanExecuteChanged();
-    }
-
-    partial void OnSessionHistoryErrorChanged(string? value)
-    {
-        OnPropertyChanged(nameof(HasSessionHistoryError));
-        OnPropertyChanged(nameof(ShowEmptyRemoteSessions));
-    }
-
-    [RelayCommand]
-    public async Task RefreshSessionHistoryAsync()
-    {
-        var session = _session;
-        if (session is null || !CanListSessions || IsLoadingSessionHistory) return;
-        var epoch = ++_sessionHistoryEpoch;
-        SetUi(() =>
-        {
-            IsLoadingSessionHistory = true;
-            IsLoadingMoreSessionHistory = false;
-            SessionHistoryNextCursor = null;
-            SessionHistoryError = null;
-            _sessionHistoryFailedOnLoadMore = false;
-        });
-        try
-        {
-            var result = await session.ListSessionsAsync(WorkingDirectory, cursor: null);
-            var currentId = session.SessionId;
-            var canDelete = session.Initialized?.AgentCapabilities.SessionCapabilities.SupportsDelete == true;
-            SetUi(() =>
-            {
-                if (epoch != _sessionHistoryEpoch || !ReferenceEquals(_session, session)) return;
-                RemoteSessions.Clear();
-                var seen = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var info in result.Sessions)
-                {
-                    if (!seen.Add(info.SessionId)) continue;
-                    RemoteSessions.Add(new AcpSessionListEntryViewModel(
-                        info,
-                        isCurrent: string.Equals(info.SessionId, currentId, StringComparison.Ordinal),
-                        canDelete: canDelete,
-                        onLoad: LoadSessionByIdAsync,
-                        onDelete: DeleteRemoteSessionAsync));
-                }
-                SessionHistoryNextCursor = string.IsNullOrWhiteSpace(result.NextCursor) ? null : result.NextCursor;
-                OnPropertyChanged(nameof(HasRemoteSessions));
-                OnPropertyChanged(nameof(ShowEmptyRemoteSessions));
-            });
-        }
-        catch (Exception ex)
-        {
-            SetUi(() =>
-            {
-                if (epoch != _sessionHistoryEpoch) return;
-                _sessionHistoryFailedOnLoadMore = false;
-                SessionHistoryError = ex.Message;
-            });
-        }
-        finally
-        {
-            SetUi(() =>
-            {
-                if (epoch != _sessionHistoryEpoch) return;
-                IsLoadingSessionHistory = false;
-            });
-        }
-    }
-
-    [RelayCommand(CanExecute = nameof(CanLoadMoreSessionHistory))]
-    public async Task LoadMoreSessionHistoryAsync()
-    {
-        var session = _session;
-        var cursor = SessionHistoryNextCursor;
-        if (session is null || !CanListSessions || IsLoadingSessionHistory || IsLoadingMoreSessionHistory || string.IsNullOrWhiteSpace(cursor))
-        {
-            return;
-        }
-        var epoch = _sessionHistoryEpoch;
-        SetUi(() =>
-        {
-            IsLoadingMoreSessionHistory = true;
-            SessionHistoryError = null;
-            _sessionHistoryFailedOnLoadMore = false;
-        });
-        try
-        {
-            var result = await session.ListSessionsAsync(WorkingDirectory, cursor: cursor);
-            var currentId = session.SessionId;
-            var canDelete = session.Initialized?.AgentCapabilities.SessionCapabilities.SupportsDelete == true;
-            SetUi(() =>
-            {
-                if (epoch != _sessionHistoryEpoch || !ReferenceEquals(_session, session)) return;
-                var seen = new HashSet<string>(RemoteSessions.Select(s => s.SessionId), StringComparer.Ordinal);
-                var added = 0;
-                foreach (var info in result.Sessions)
-                {
-                    if (!seen.Add(info.SessionId)) continue;
-                    added++;
-                    RemoteSessions.Add(new AcpSessionListEntryViewModel(
-                        info,
-                        isCurrent: string.Equals(info.SessionId, currentId, StringComparison.Ordinal),
-                        canDelete: canDelete,
-                        onLoad: LoadSessionByIdAsync,
-                        onDelete: DeleteRemoteSessionAsync));
-                }
-                var nextCursor = string.IsNullOrWhiteSpace(result.NextCursor) ? null : result.NextCursor;
-                if (string.Equals(nextCursor, cursor, StringComparison.Ordinal) && added == 0)
-                {
-                    nextCursor = null;
-                }
-                SessionHistoryNextCursor = nextCursor;
-                OnPropertyChanged(nameof(HasRemoteSessions));
-                OnPropertyChanged(nameof(ShowEmptyRemoteSessions));
-            });
-        }
-        catch (Exception ex)
-        {
-            SetUi(() =>
-            {
-                if (epoch != _sessionHistoryEpoch) return;
-                _sessionHistoryFailedOnLoadMore = true;
-                SessionHistoryError = ex.Message;
-            });
-        }
-        finally
-        {
-            SetUi(() =>
-            {
-                if (epoch != _sessionHistoryEpoch) return;
-                IsLoadingMoreSessionHistory = false;
-            });
-        }
-    }
-
-    [RelayCommand]
-    public Task RetrySessionHistoryAsync() =>
-        _sessionHistoryFailedOnLoadMore && HasMoreSessionHistory
-            ? LoadMoreSessionHistoryAsync()
-            : RefreshSessionHistoryAsync();
-
-    public async Task LoadSessionByIdAsync(string sessionId)
-    {
-        if (string.IsNullOrWhiteSpace(sessionId)) return;
-        IsSessionHistoryOpen = false;
-        if (IsTurnActive || _isTurnActive) await CancelTurnAsync();
-        ClearEditingTurnState(restoreDraft: false);
-        _latestSessionCursorId = null;
-        ResetStatsForNewSession();
-        PersistAcpSessionId(sessionId);
-        _item.AcpSessionId = sessionId;
-        DisposeAndClearTimeline();
-        ResetOrchestrationState();
-        OnPropertyChanged(nameof(ShowEmptyState));
-        OnPropertyChanged(nameof(HasTimeline));
-        await ConnectAsync();
-    }
-
-    private async Task DeleteRemoteSessionAsync(string sessionId)
-    {
-        if (_session is null || string.IsNullOrWhiteSpace(sessionId)) return;
-        try
-        {
-            await _session.DeleteSessionAsync(sessionId);
-            SetUi(() =>
-            {
-                var found = RemoteSessions.FirstOrDefault(s => string.Equals(s.SessionId, sessionId, StringComparison.Ordinal));
-                if (found is not null) RemoteSessions.Remove(found);
-                OnPropertyChanged(nameof(HasRemoteSessions));
-                OnPropertyChanged(nameof(ShowEmptyRemoteSessions));
-            });
-        }
-        catch (Exception ex)
-        {
-            SetUi(() =>
-            {
-                ErrorBanner = ex.Message;
-                OnPropertyChanged(nameof(HasErrorBanner));
-            });
-        }
-    }
-
     /// <summary>Resolves other existing local project directories in the same group when <c>MergeWorkspaces</c> is enabled.</summary>
     private IReadOnlyList<string>? ResolveAdditionalDirectories()
     {
@@ -8771,6 +8553,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     public async Task CloseAsync()
     {
+        CancelPendingSessionFetch();
+        CancelPendingSessionEnrichment();
         StopLiveTickTimer();
         FinalizeSessionStats();
         _activity?.ReportExit(_item.Id);
@@ -9008,6 +8792,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public void Dispose()
     {
         if (_disposed) return;
+        CancelPendingSessionFetch();
+        CancelPendingSessionEnrichment();
         FinalizeSessionStats();
         _projects.Changed -= OnProjectsChanged;
         _budgetGuard?.Tripped -= OnBudgetTripped;

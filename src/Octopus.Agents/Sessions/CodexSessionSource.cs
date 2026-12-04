@@ -46,6 +46,9 @@ public sealed class CodexSessionSource : ISessionSource
     public Task<IReadOnlyList<AgentSessionInfo>> ListAsync(string accountDirectory, string projectPath, CancellationToken cancellationToken = default) =>
         Task.Run<IReadOnlyList<AgentSessionInfo>>(() => List(accountDirectory, projectPath, cancellationToken), cancellationToken);
 
+    public Task<IReadOnlyList<AgentSessionInfo>> ListAllAsync(string accountDirectory, CancellationToken cancellationToken = default) =>
+        Task.Run<IReadOnlyList<AgentSessionInfo>>(() => List(accountDirectory, projectPath: null, cancellationToken), cancellationToken);
+
     public Task<SessionTranscript> ReadAsync(AgentSessionInfo session, CancellationToken cancellationToken = default) =>
         Task.Run(() => new SessionTranscript(session, ReadTurns(session.FilePath, cancellationToken)), cancellationToken);
 
@@ -53,11 +56,11 @@ public sealed class CodexSessionSource : ISessionSource
     public static IReadOnlyList<SessionTurn> ReadTurnsFromFile(string filePath, CancellationToken cancellationToken = default) =>
         ReadTurns(filePath, cancellationToken);
 
-    private IReadOnlyList<AgentSessionInfo> List(string accountDirectory, string projectPath, CancellationToken ct)
+    private IReadOnlyList<AgentSessionInfo> List(string accountDirectory, string? projectPath, CancellationToken ct)
     {
         var root = Path.Combine(accountDirectory, "sessions");
         if (!Directory.Exists(root)) return [];
-        var project = TrimSeparators(projectPath);
+        var project = string.IsNullOrWhiteSpace(projectPath) ? null : TrimSeparators(projectPath);
         var names = ReadThreadNames(Path.Combine(accountDirectory, "session_index.jsonl"));
         var result = new List<AgentSessionInfo>();
         IEnumerable<string> files;
@@ -77,8 +80,20 @@ public sealed class CodexSessionSource : ISessionSource
                 var summary = GetSummary(path, project);
                 if (summary is null) continue;
                 var title = names.TryGetValue(summary.SessionId, out var named) && named.Length > 0 ? named : summary.Title;
-                result.Add(new AgentSessionInfo(Id, accountDirectory, summary.SessionId, title, summary.StartedAt, summary.UpdatedAt,
-                    summary.MessageCount, summary.Model, summary.GitBranch, path));
+                result.Add(new AgentSessionInfo(
+                    Id,
+                    accountDirectory,
+                    summary.SessionId,
+                    title,
+                    summary.StartedAt,
+                    summary.UpdatedAt,
+                    summary.MessageCount,
+                    summary.Model,
+                    summary.GitBranch,
+                    path,
+                    WorkingDirectory: summary.Cwd,
+                    Summary: summary.LastPreview,
+                    SummaryRole: summary.LastPreviewRole));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
             {
@@ -89,7 +104,7 @@ public sealed class CodexSessionSource : ISessionSource
         return result;
     }
 
-    private Summary? GetSummary(string path, string project)
+    private Summary? GetSummary(string path, string? project)
     {
         var info = new FileInfo(path);
         if (!info.Exists) return null;
@@ -97,20 +112,24 @@ public sealed class CodexSessionSource : ISessionSource
         var ticks = info.LastWriteTimeUtc.Ticks;
         if (_cache.TryGetValue(path, out var cached) && cached.Length == length && cached.Ticks == ticks)
         {
-            if (cached.Summary is not null) return cached.Summary.Cwd is { } c && SamePath(c, project) ? cached.Summary : null;
-            if (cached.Cwd is null || !SamePath(cached.Cwd, project)) return null;
+            if (cached.Summary is not null)
+            {
+                return project is null || (cached.Summary.Cwd is { } c && SamePath(c, project)) ? cached.Summary : null;
+            }
+            if (cached.Cwd is null || cached.FullScanned) return null;
+            if (project is not null && !SamePath(cached.Cwd, project)) return null;
         }
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 1);
         using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 64 * 1024);
         var meta = ReadHeader(reader, out var pending);
-        if (meta.Cwd is null || !SamePath(meta.Cwd, project))
+        if (meta.Cwd is null || (project is not null && !SamePath(meta.Cwd, project)))
         {
-            _cache[path] = new Entry(length, ticks, meta.Cwd, null);
+            _cache[path] = new Entry(length, ticks, meta.Cwd, null, FullScanned: meta.Cwd is null);
             return null;
         }
         Interlocked.Increment(ref _fullScans);
         var summary = Scan(reader, pending, meta, path, info);
-        _cache[path] = new Entry(length, ticks, meta.Cwd, summary);
+        _cache[path] = new Entry(length, ticks, meta.Cwd, summary, FullScanned: true);
         return summary;
     }
 
@@ -233,9 +252,25 @@ public sealed class CodexSessionSource : ISessionSource
         var id = meta.Id;
         if (string.IsNullOrEmpty(id)) id = IdFromFileName(path);
         var title = counts.FirstPrompt is { } prompt ? Shorten(prompt) : firstAssistant is { } a ? Shorten(a) : id;
+        string? preview = null;
+        string? previewRole = null;
+        if (counts.LastAssistant is { } lastA)
+        {
+            preview = OneLine(lastA, 160);
+            previewRole = "assistant";
+        }
+        else if (counts.LastPrompt is { } lastU)
+        {
+            var shortened = OneLine(lastU, 160);
+            if (!string.Equals(shortened, title, StringComparison.Ordinal))
+            {
+                preview = shortened;
+                previewRole = "user";
+            }
+        }
         var started = meta.Started ?? first ?? new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero);
         var updated = last ?? new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero);
-        return new Summary(meta.Cwd!, id, title, started, updated, counts.Total, model, meta.Branch);
+        return new Summary(meta.Cwd!, id, title, started, updated, counts.Total, model, meta.Branch, preview, previewRole);
     }
 
     private static List<SessionTurn> ReadTurns(string path, CancellationToken ct)
@@ -540,7 +575,7 @@ public sealed class CodexSessionSource : ISessionSource
     private sealed class Counts
     {
         public int Users, Assistants;
-        public string? FirstPrompt, FirstAssistant;
+        public string? FirstPrompt, FirstAssistant, LastPrompt, LastAssistant;
         public int Total => Users + Assistants;
 
         public void AddUser(string? text)
@@ -548,17 +583,30 @@ public sealed class CodexSessionSource : ISessionSource
             if (text is null) return;
             Users++;
             FirstPrompt ??= text;
+            LastPrompt = text;
         }
 
         public void AddAssistant(string? text)
         {
             if (string.IsNullOrWhiteSpace(text)) return;
             Assistants++;
-            FirstAssistant ??= text.Trim();
+            var trimmed = text.Trim();
+            FirstAssistant ??= trimmed;
+            LastAssistant = trimmed;
         }
     }
 
-    private sealed record Summary(string Cwd, string SessionId, string Title, DateTimeOffset StartedAt, DateTimeOffset UpdatedAt, int MessageCount, string? Model, string? GitBranch);
+    private sealed record Summary(
+        string Cwd,
+        string SessionId,
+        string Title,
+        DateTimeOffset StartedAt,
+        DateTimeOffset UpdatedAt,
+        int MessageCount,
+        string? Model,
+        string? GitBranch,
+        string? LastPreview = null,
+        string? LastPreviewRole = null);
 
-    private sealed record Entry(long Length, long Ticks, string? Cwd, Summary? Summary);
+    private sealed record Entry(long Length, long Ticks, string? Cwd, Summary? Summary, bool FullScanned);
 }
