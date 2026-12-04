@@ -5095,17 +5095,121 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     }
 
     /// <summary>Opens a file referenced by a tool call inside an Octopus code tab.</summary>
-    public void OpenToolFile(string path)
+    /// <summary>Most recent non-fatal file preview open error (e.g. clicking a missing Markdown file link).</summary>
+    public string? LastFileOpenError { get; private set; }
+
+    public void OpenToolFile(string path) => _ = TryOpenToolFile(path, out _);
+
+    internal bool TryOpenToolFile(string path, out string? errorMessage)
     {
-        if (string.IsNullOrWhiteSpace(path)) return;
-        var full = Path.IsPathRooted(path) ? path : Path.Combine(WorkingDirectory, path);
-        if (!File.Exists(full)) return;
+        errorMessage = null;
+        LastFileOpenError = null;
+        if (string.IsNullOrWhiteSpace(path)) return false;
+
+        var normalized = AgentMarkdownLinks.NormalizeLocalPath(path);
+        string? full = null;
+        if (!string.IsNullOrWhiteSpace(normalized))
+        {
+            if (Path.IsPathRooted(normalized) || AgentMarkdownLinks.IsDrivePath(normalized))
+            {
+                full = normalized;
+            }
+            else if (!string.IsNullOrWhiteSpace(WorkingDirectory))
+            {
+                full = AgentMarkdownLinks.NormalizeLocalPath(Path.Combine(WorkingDirectory, normalized));
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(full))
+        {
+            errorMessage = Plugins.PluginText.Get($"无效的文件路径：{path}", $"Invalid file path: {path}");
+            ReportFileOpenFailure(errorMessage, path);
+            return false;
+        }
+
+        if (!File.Exists(full))
+        {
+            // Fallback: handle line/column suffixes appended to file paths (e.g. path/to/file.cs:42 or :42:5).
+            if (TryStripLineColumnSuffix(full, out var stripped) && File.Exists(stripped))
+            {
+                full = stripped;
+            }
+            else
+            {
+                errorMessage = Directory.Exists(full)
+                    ? Plugins.PluginText.Get($"无法预览文件夹：{full}", $"Cannot preview folder: {full}")
+                    : Plugins.PluginText.Get($"找不到文件，无法打开预览：{full}", $"File not found: {full}");
+                ReportFileOpenFailure(errorMessage, full);
+                return false;
+            }
+        }
+
         if (_bots?.FindBotByBackingProjectId(_project.Id) is { } ownerBot)
         {
             _bots.OpenFile(ownerBot.Id, full);
-            return;
+            return true;
         }
-        _opener.OpenFile(full);
+        var opened = _opener.OpenFile(full);
+        if (opened is null)
+        {
+            errorMessage = Plugins.PluginText.Get($"无法打开文件预览：{full}", $"Unable to open file preview: {full}");
+            ReportFileOpenFailure(errorMessage, full);
+            return false;
+        }
+        return true;
+    }
+
+    private static bool TryStripLineColumnSuffix(string path, out string stripped)
+    {
+        stripped = path;
+        var minColonIndex = AgentMarkdownLinks.IsDrivePath(path) ? 2 : 0;
+        var candidate = path;
+        var removed = false;
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var colon = candidate.LastIndexOf(':');
+            if (colon <= minColonIndex || colon >= candidate.Length - 1) break;
+            var tail = candidate[(colon + 1)..];
+            var allDigits = true;
+            for (var i = 0; i < tail.Length; i++)
+            {
+                if (!char.IsAsciiDigit(tail[i]))
+                {
+                    allDigits = false;
+                    break;
+                }
+            }
+            if (!allDigits) break;
+            candidate = candidate[..colon];
+            removed = true;
+        }
+        if (!removed) return false;
+        stripped = candidate;
+        return true;
+    }
+
+    private void ReportFileOpenFailure(string message, string targetPath)
+    {
+        LastFileOpenError = message;
+        SetUi(() =>
+        {
+            try
+            {
+                if (Composition.AppHost.Services.GetService(typeof(IWindowAccessor)) is IWindowAccessor accessor
+                    && accessor.Window is { } window)
+                {
+                    TKCode.Arc.Toast.Show(
+                        window,
+                        Plugins.PluginText.Get("无法打开文件预览", "Unable to open file preview"),
+                        TKCode.Arc.ToastKind.Warning,
+                        targetPath,
+                        null!,
+                        TimeSpan.FromSeconds(5),
+                        null!);
+                }
+            }
+            catch { /* Toast presentation is best-effort in headless/unattached contexts. */ }
+        });
     }
 
     /// <summary>Opens the Style 2 full-script viewer modal for a large/multiline Bash command.</summary>
