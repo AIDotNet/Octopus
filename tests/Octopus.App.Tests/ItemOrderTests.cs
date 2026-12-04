@@ -1,5 +1,8 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Octopus.App.Common;
@@ -511,5 +514,219 @@ public class ItemOrderTests
         {
             Directory.Delete(dir, recursive: true);
         }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Pointer_drag_lifts_row_displaces_neighbors_and_commits_on_release()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-drag-anim-").FullName;
+        var window = new MainWindow();
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(dir);
+            var a = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "A" };
+            var b = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "B" };
+            var c = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "C" };
+            projects.AddItem(project, a, activate: true);
+            projects.AddItem(project, b, activate: false);
+            projects.AddItem(project, c, activate: false);
+            Frames.Pump();
+
+            var panel = AppHost.Get<ShellViewModel>().Panel;
+            Assert.Equal(["A", "B", "C"], panel.Items.Select(r => r.Title).ToArray());
+
+            ItemRowView FindRow(string id) => window.GetVisualDescendants().OfType<ItemRowView>()
+                .First(v => v.DataContext is ItemRowViewModel { IsTopLevel: true } vm && vm.Id == id);
+
+            var aView = FindRow(a.Id);
+            var bView = FindRow(b.Id);
+            var cView = FindRow(c.Id);
+
+            var cCenter = CenterInWindow(cView.FindControl<Avalonia.Controls.Button>("RowButton")!, window);
+            var aCenter = CenterInWindow(aView.FindControl<Avalonia.Controls.Button>("RowButton")!, window);
+
+            window.MouseDown(cCenter, MouseButton.Left);
+            Frames.Pump();
+            window.MouseMove(new Point(cCenter.X, cCenter.Y - 12), RawInputModifiers.LeftMouseButton);
+            Frames.Pump();
+            window.MouseMove(aCenter, RawInputModifiers.LeftMouseButton);
+
+            Assert.True(cView.IsDragging);
+            Assert.True(cView.CurrentDragOffsetY < -10, $"Expected dragged row offset < -10, got {cView.CurrentDragOffsetY}");
+            Assert.True(
+                Frames.Until(() => aView.CurrentDragOffsetY > 10 && bView.CurrentDragOffsetY > 10),
+                $"Expected neighbors to shift down (A={aView.CurrentDragOffsetY}, B={bView.CurrentDragOffsetY})");
+
+            window.MouseUp(aCenter, MouseButton.Left);
+
+            Assert.True(
+                Frames.Until(() => panel.Items.Select(r => r.Title).SequenceEqual(["C", "A", "B"])),
+                $"Expected order [C, A, B], got [{string.Join(", ", panel.Items.Select(r => r.Title))}]");
+            Assert.Equal(a.Id, project.ActiveItemId);
+            Assert.All(window.GetVisualDescendants().OfType<ItemRowView>(), v =>
+            {
+                Assert.False(v.IsDragging);
+                Assert.True(Math.Abs(v.CurrentDragOffsetY) < 0.5);
+            });
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Pointer_drag_escape_cancels_and_springs_rows_back_without_reordering()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-drag-cancel-").FullName;
+        var window = new MainWindow();
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(dir);
+            var a = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "A" };
+            var b = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "B" };
+            var c = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "C" };
+            projects.AddItem(project, a, activate: true);
+            projects.AddItem(project, b, activate: false);
+            projects.AddItem(project, c, activate: false);
+            Frames.Pump();
+
+            var panel = AppHost.Get<ShellViewModel>().Panel;
+            ItemRowView FindRow(string id) => window.GetVisualDescendants().OfType<ItemRowView>()
+                .First(v => v.DataContext is ItemRowViewModel { IsTopLevel: true } vm && vm.Id == id);
+
+            var aView = FindRow(a.Id);
+            var bView = FindRow(b.Id);
+            var cView = FindRow(c.Id);
+
+            var aCenter = CenterInWindow(aView.FindControl<Avalonia.Controls.Button>("RowButton")!, window);
+            var cCenter = CenterInWindow(cView.FindControl<Avalonia.Controls.Button>("RowButton")!, window);
+
+            window.MouseDown(aCenter, MouseButton.Left);
+            Frames.Pump();
+            window.MouseMove(new Point(aCenter.X, aCenter.Y + 12), RawInputModifiers.LeftMouseButton);
+            Frames.Pump();
+            window.MouseMove(cCenter, RawInputModifiers.LeftMouseButton);
+
+            Assert.True(aView.IsDragging);
+            Assert.True(Frames.Until(() => bView.CurrentDragOffsetY < -10 && cView.CurrentDragOffsetY < -10));
+
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+
+            Assert.True(
+                Frames.Until(() => !aView.IsDragging
+                    && Math.Abs(aView.CurrentDragOffsetY) < 0.5
+                    && Math.Abs(bView.CurrentDragOffsetY) < 0.5
+                    && Math.Abs(cView.CurrentDragOffsetY) < 0.5));
+            Assert.Equal(["A", "B", "C"], panel.Items.Select(r => r.Title).ToArray());
+            Assert.Equal(ProjectItemSortMode.Auto, project.ItemSortMode);
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Pointer_drag_in_workspace_groups_and_pinned_tier_respects_boundaries()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-drag-ws-").FullName;
+        var window = new MainWindow();
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(dir);
+            var ws = projects.AddWorkspace(project, new ProjectWorkspace
+            {
+                Id = "ws-feat",
+                Name = "feat/drag",
+                Branch = "feat/drag",
+                Path = Path.Combine(dir, "wt"),
+            });
+
+            var p1 = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "P1" };
+            var u1 = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "U1" };
+            var u2 = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "U2" };
+            var w1 = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "W1", WorkspaceId = ws.Id };
+            var w2 = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "W2", WorkspaceId = ws.Id };
+            projects.AddItem(project, p1, activate: true);
+            projects.AddItem(project, u1, activate: false);
+            projects.AddItem(project, u2, activate: false);
+            projects.AddItem(project, w1, activate: false);
+            projects.AddItem(project, w2, activate: false);
+            projects.SetItemPinned(p1.Id, true);
+            Frames.Pump();
+
+            var panel = AppHost.Get<ShellViewModel>().Panel;
+            Assert.True(panel.HasWorkspaces);
+
+            ItemRowView FindRow(string id) => window.GetVisualDescendants().OfType<ItemRowView>()
+                .First(v => v.DataContext is ItemRowViewModel { IsTopLevel: true } vm && vm.Id == id);
+
+            // Drag U2 far upward past pinned P1: P1 must stay still, U1 shifts down, U2 lands right under P1.
+            var p1View = FindRow(p1.Id);
+            var u1View = FindRow(u1.Id);
+            var u2View = FindRow(u2.Id);
+            var p1Center = CenterInWindow(p1View.FindControl<Avalonia.Controls.Button>("RowButton")!, window);
+            var u2Center = CenterInWindow(u2View.FindControl<Avalonia.Controls.Button>("RowButton")!, window);
+
+            window.MouseDown(u2Center, MouseButton.Left);
+            Frames.Pump();
+            window.MouseMove(new Point(u2Center.X, u2Center.Y - 12), RawInputModifiers.LeftMouseButton);
+            Frames.Pump();
+            window.MouseMove(new Point(p1Center.X, p1Center.Y - 20), RawInputModifiers.LeftMouseButton);
+
+            Assert.True(u2View.IsDragging);
+            Assert.True(Frames.Until(() => u1View.CurrentDragOffsetY > 10));
+            Assert.True(Math.Abs(p1View.CurrentDragOffsetY) < 0.5, $"Pinned row should not shift, got {p1View.CurrentDragOffsetY}");
+
+            window.MouseUp(p1Center, MouseButton.Left);
+            Assert.True(Frames.Until(() =>
+                panel.WorkspaceGroups[0].Items.Select(r => r.Title).SequenceEqual(["P1", "U2", "U1"])));
+
+            // Drag W2 above W1 inside the worktree workspace group.
+            var w1View = FindRow(w1.Id);
+            var w2View = FindRow(w2.Id);
+            var w1Center = CenterInWindow(w1View.FindControl<Avalonia.Controls.Button>("RowButton")!, window);
+            var w2Center = CenterInWindow(w2View.FindControl<Avalonia.Controls.Button>("RowButton")!, window);
+
+            window.MouseDown(w2Center, MouseButton.Left);
+            Frames.Pump();
+            window.MouseMove(new Point(w2Center.X, w2Center.Y - 12), RawInputModifiers.LeftMouseButton);
+            Frames.Pump();
+            window.MouseMove(w1Center, RawInputModifiers.LeftMouseButton);
+
+            Assert.True(w2View.IsDragging);
+            Assert.True(Frames.Until(() => w1View.CurrentDragOffsetY > 10));
+
+            window.MouseUp(w1Center, MouseButton.Left);
+            Assert.True(Frames.Until(() =>
+                panel.WorkspaceGroups[1].Items.Select(r => r.Title).SequenceEqual(["W2", "W1"])));
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    private static Point CenterInWindow(Control control, Window window)
+    {
+        var topLeft = control.TranslatePoint(new Point(control.Bounds.Width * 0.5, control.Bounds.Height * 0.5), window);
+        Assert.NotNull(topLeft);
+        return topLeft.Value;
     }
 }

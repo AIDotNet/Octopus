@@ -6,7 +6,8 @@
              xmlns:common="using:Octopus.App.Common"
              xmlns:vm="using:Octopus.App.Sidebar"
              x:Class="Octopus.App.Sidebar.ItemRowView"
-             x:DataType="vm:ItemRowViewModel">
+             x:DataType="vm:ItemRowViewModel"
+             ClipToBounds="False">
     <UserControl.Styles>
         <Style Selector="Border.item-drag-handle">
             <Setter Property="Opacity" Value="0" />
@@ -22,6 +23,20 @@
             <Setter Property="IsHitTestVisible" Value="True" />
         </Style>
         <Style Selector="Border.item-drag-handle:pointerover">
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+        <Style Selector="vm|ItemRowView.dragging Border.item-drag-handle">
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+        <Style Selector="Border.item-lift-backdrop">
+            <Setter Property="Opacity" Value="0" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.14" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="vm|ItemRowView.dragging Border.item-lift-backdrop">
             <Setter Property="Opacity" Value="1" />
         </Style>
         <Style Selector="Button#RowButton.twoline">
@@ -45,7 +60,14 @@
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
         </Style>
     </UserControl.Styles>
-    <Panel x:Name="RowRoot">
+    <Panel x:Name="RowRoot" ClipToBounds="False">
+    <Border x:Name="LiftBackdrop" Classes="item-lift-backdrop"
+            IsHitTestVisible="False"
+            Background="{arc:ArcDesignTokenResource Surface}"
+            BorderBrush="{arc:ArcDesignTokenResource Border}"
+            BorderThickness="1"
+            CornerRadius="{DynamicResource OctopusThemeRowCornerRadius}"
+            BoxShadow="0 6 16 0 #28000000" />
     <StackPanel>
     <Grid>
         <Button x:Name="RowButton" Classes="row" Classes.selected="{Binding IsActive}" Classes.waiting="{Binding IsWaiting}"

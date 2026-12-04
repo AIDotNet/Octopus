@@ -2,20 +2,34 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Octopus.App.Common;
 using Octopus.App.Localization;
 using TKCode.Arc;
 using TKCode.Arc.Icons.Lucide;
+using TKCode.Arc.Motion;
 
 namespace Octopus.App.Sidebar;
 
 public partial class ItemRowView : UserControl
 {
+    private const double LiftScale = 1.015;
+
     private ItemRowViewModel? _model;
+    private ScaleTransform? _dragScale;
+    private TranslateTransform? _dragTranslate;
+    private MotionValue<double>? _dragOffsetMotion;
+    private MotionValue<double>? _dragScaleMotion;
+    private int _offsetGeneration;
+    private int _scaleGeneration;
 
     public ItemRowView() => InitializeComponent();
+
+    internal double CurrentDragOffsetY => _dragTranslate?.Y ?? 0;
+
+    internal bool IsDragging => Classes.Contains("dragging");
 
     /// <summary>Shows where a dragged top-level session would be inserted relative to this row group.</summary>
     public void ShowDropMark(DropMark mark)
@@ -24,10 +38,139 @@ public partial class ItemRowView : UserControl
         AfterLine.IsVisible = mark == DropMark.After;
     }
 
-    /// <summary>Subtly dims this row group while it is actively being dragged.</summary>
+    /// <summary>Lifts or lands this row group with subtle elevation and spring scale while dragging.</summary>
     public void SetDragging(bool dragging)
     {
-        RowRoot.Opacity = dragging ? 0.52 : 1.0;
+        Classes.Set("dragging", dragging);
+        var targetScale = dragging ? LiftScale : 1.0;
+        var generation = ++_scaleGeneration;
+
+        if (!dragging && _dragScale is null)
+        {
+            return;
+        }
+
+        EnsureDragTransforms();
+        if (ArcMotion.GetEffectiveLevel(this) != ArcMotionLevel.Full || !this.IsAttachedToVisualTree())
+        {
+            _dragScaleMotion?.Jump(targetScale);
+            _dragScale!.ScaleX = targetScale;
+            _dragScale.ScaleY = targetScale;
+            return;
+        }
+
+        if (_dragScaleMotion is null)
+        {
+            _dragScaleMotion = new MotionValue<double>(this, _dragScale!.ScaleX, MotionVectors.Double);
+            _dragScaleMotion.Changed += s =>
+            {
+                if (_dragScale is not null)
+                {
+                    _dragScale.ScaleX = s;
+                    _dragScale.ScaleY = s;
+                }
+            };
+        }
+        _ = AnimateScaleAsync(generation, targetScale);
+    }
+
+    /// <summary>Sets this row's vertical drag translation immediately (used for 1:1 pointer tracking).</summary>
+    internal void SetDragOffset(double y)
+    {
+        _offsetGeneration++;
+        EnsureDragTransforms();
+        _dragOffsetMotion?.Jump(y);
+        _dragTranslate!.Y = y;
+    }
+
+    /// <summary>Springs this row's vertical drag translation to <paramref name="targetY"/>.</summary>
+    internal Task<bool> AnimateDragOffsetAsync(double targetY)
+    {
+        var generation = ++_offsetGeneration;
+        EnsureDragTransforms();
+
+        if (ArcMotion.GetEffectiveLevel(this) != ArcMotionLevel.Full || !this.IsAttachedToVisualTree())
+        {
+            _dragOffsetMotion?.Jump(targetY);
+            _dragTranslate!.Y = targetY;
+            return Task.FromResult(true);
+        }
+
+        if (_dragOffsetMotion is null)
+        {
+            _dragOffsetMotion = new MotionValue<double>(this, _dragTranslate!.Y, MotionVectors.Double);
+            _dragOffsetMotion.Changed += y => _dragTranslate?.Y = y;
+        }
+        return RunOffsetAnimationAsync(generation, targetY);
+    }
+
+    /// <summary>Stops active drag motion and clears temporary transforms on this row.</summary>
+    internal void ResetDragMotion()
+    {
+        _offsetGeneration++;
+        _scaleGeneration++;
+        Classes.Set("dragging", false);
+        _dragOffsetMotion?.Dispose();
+        _dragOffsetMotion = null;
+        _dragScaleMotion?.Dispose();
+        _dragScaleMotion = null;
+        _dragTranslate = null;
+        _dragScale = null;
+        RowRoot.RenderTransform = null;
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        ResetDragMotion();
+    }
+
+    private void EnsureDragTransforms()
+    {
+        if (_dragTranslate is not null && _dragScale is not null)
+        {
+            return;
+        }
+        _dragScale = new ScaleTransform(1.0, 1.0);
+        _dragTranslate = new TranslateTransform(0.0, 0.0);
+        RowRoot.RenderTransformOrigin = RelativePoint.Center;
+        RowRoot.RenderTransform = new TransformGroup
+        {
+            Children =
+            {
+                _dragScale,
+                _dragTranslate,
+            },
+        };
+    }
+
+    private async Task AnimateScaleAsync(int generation, double targetScale)
+    {
+        if (_dragScaleMotion is not { } motion)
+        {
+            return;
+        }
+        var arrived = await motion.AnimateTo(targetScale, MotionSpec.Spring(ArcSpring.Snappy));
+        if (arrived && generation == _scaleGeneration && _dragScale is not null)
+        {
+            _dragScale.ScaleX = targetScale;
+            _dragScale.ScaleY = targetScale;
+        }
+    }
+
+    private async Task<bool> RunOffsetAnimationAsync(int generation, double targetY)
+    {
+        if (_dragOffsetMotion is not { } motion)
+        {
+            return false;
+        }
+        var arrived = await motion.AnimateTo(targetY, MotionSpec.Spring(ArcSpring.Snappy));
+        if (arrived && generation == _offsetGeneration && _dragTranslate is not null)
+        {
+            _dragTranslate.Y = targetY;
+            return true;
+        }
+        return false;
     }
 
     /// <summary>

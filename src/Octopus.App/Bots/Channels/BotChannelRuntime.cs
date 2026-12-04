@@ -358,7 +358,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
 
             var conn = new RunningConnection(bot.Id, binding.Id, provider.PluginId, provider.ChannelId, host);
             _connections[binding.Id] = conn;
-            await host.InvokeAsync($"channel.start:{provider.ChannelId}", [startArgs], TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
+            await host.InvokeAsync($"channel.start:{provider.ChannelId}", new JsonArray((JsonNode)startArgs), TimeSpan.FromSeconds(15), ct).ConfigureAwait(false);
             _restartAttempts.TryRemove(binding.Id, out _);
 
             // Replay any persisted pending outbound final replies after startup/reconnect.
@@ -383,7 +383,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
             {
                 await conn.Host.InvokeAsync(
                     $"channel.stop:{conn.ChannelId}",
-                    [new JsonObject { ["connId"] = conn.BindingId, ["bindingId"] = conn.BindingId }],
+                    new JsonArray(new JsonObject { ["connId"] = conn.BindingId, ["bindingId"] = conn.BindingId }),
                     TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             }
         }
@@ -511,7 +511,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         {
             var json = await conn.Host.InvokeAsync(
                 $"channel.webhook:{conn.ChannelId}",
-                [payload],
+                new JsonArray((JsonNode)payload),
                 TimeSpan.FromSeconds(15),
                 ct).ConfigureAwait(false);
             var obj = string.IsNullOrWhiteSpace(json) ? null : JsonNode.Parse(json) as JsonObject;
@@ -1324,7 +1324,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         await _plugins.FireAsync($"onChannel:{provider.ChannelId}").ConfigureAwait(false);
         var host = _plugins.Find(provider.PluginId)
             ?? throw new InvalidOperationException($"Plugin \"{provider.PluginId}\" is not running.");
-        var json = await host.InvokeAsync($"channel.verify:{provider.ChannelId}", [credentials], TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
+        var json = await host.InvokeAsync($"channel.verify:{provider.ChannelId}", new JsonArray((JsonNode)credentials), TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
         return JsonNode.Parse(json)?.AsObject() ?? new JsonObject { ["ok"] = false };
     }
 
@@ -1335,7 +1335,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         await _plugins.FireAsync($"onChannel:{provider.ChannelId}").ConfigureAwait(false);
         var host = _plugins.Find(provider.PluginId)
             ?? throw new InvalidOperationException($"Plugin \"{provider.PluginId}\" is not running.");
-        var json = await host.InvokeAsync($"channel.login.start:{provider.ChannelId}", [options ?? new JsonObject()], TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
+        var json = await host.InvokeAsync($"channel.login.start:{provider.ChannelId}", new JsonArray((JsonNode)(options ?? new JsonObject())), TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
         return JsonNode.Parse(json)?.AsObject() ?? new JsonObject();
     }
 
@@ -1347,7 +1347,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
             ?? throw new InvalidOperationException($"Plugin \"{provider.PluginId}\" is not running.");
         var payload = options is not null ? options.DeepClone().AsObject() : new JsonObject();
         payload["sessionId"] = sessionId;
-        var json = await host.InvokeAsync($"channel.login.poll:{provider.ChannelId}", [payload], TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
+        var json = await host.InvokeAsync($"channel.login.poll:{provider.ChannelId}", new JsonArray((JsonNode)payload), TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
         return JsonNode.Parse(json)?.AsObject() ?? new JsonObject();
     }
 
@@ -1589,7 +1589,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         {
             var json = await conn.Host.InvokeAsync(
                 $"channel.send:{conn.ChannelId}",
-                [command],
+                new JsonArray((JsonNode)command),
                 TimeSpan.FromSeconds(30),
                 cancellationToken).ConfigureAwait(false);
             var obj = string.IsNullOrWhiteSpace(json) ? null : JsonNode.Parse(json) as JsonObject;

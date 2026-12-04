@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
@@ -5,6 +6,7 @@ using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Octopus.App.Common;
@@ -22,22 +24,26 @@ public partial class ProjectPanelView : UserControl
     private bool _isEditingName;
     private string? _editingProjectId;
 
-    // Application format (not in-process): required on macOS Avalonia so AppKit pasteboard receives a valid type.
-    private static readonly DataFormat<string> ItemFormat = DataFormat.CreateStringApplicationFormat("octopus.sidebar-item");
     private const double DragThreshold = 6;
+    private const double TierEdgeOvershoot = 8;
+    private const double AutoScrollEdgeZone = 28;
+    private const double AutoScrollMaxStep = 10;
 
-    private PointerPressedEventArgs? _press;
+    private readonly DispatcherTimer _autoScrollTimer;
     private Point _pressPoint;
     private string? _pressedItemId;
     private ItemRowView? _pressedRowView;
-    private bool _dragging;
-    private ItemRowView? _markView;
-    private DropMark _mark;
+    private DragSession? _dragSession;
+    private TopLevel? _dragKeyTopLevel;
+    private int _dragGeneration;
+    private bool _committingDrag;
 
     public ProjectPanelView()
     {
         InitializeComponent();
         _switchMotion = new ProjectSwitchMotion.ContentEntranceTransition(this, ProjectContentRoot);
+        _autoScrollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+        _autoScrollTimer.Tick += OnAutoScrollTick;
         ItemList.ItemTitleSelector = item => (item as ItemRowViewModel)?.Title ?? "";
         ItemList.ContainerPrepared += (_, e) => MakeCompact(e.Container);
         NameInput.AddHandler(KeyDownEvent, OnNameInputKeyDown, RoutingStrategies.Tunnel);
@@ -47,11 +53,8 @@ public partial class ProjectPanelView : UserControl
         // Top-level session rows are buttons that consume presses themselves: intercept in Tunnel phase for drag start.
         AddHandler(PointerPressedEvent, OnItemPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(PointerMovedEvent, OnItemPointerMoved, RoutingStrategies.Tunnel, handledEventsToo: true);
-        AddHandler(PointerReleasedEvent, (_, _) => ClearPendingPress(), RoutingStrategies.Tunnel, handledEventsToo: true);
-        DragDrop.SetAllowDrop(this, true);
-        AddHandler(DragDrop.DragOverEvent, OnItemDragOver);
-        AddHandler(DragDrop.DragLeaveEvent, (_, _) => Mark(null, DropMark.None));
-        AddHandler(DragDrop.DropEvent, OnItemDrop);
+        AddHandler(PointerReleasedEvent, OnItemPointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerCaptureLostEvent, OnItemPointerCaptureLost, RoutingStrategies.Direct);
     }
 
     /// <summary>True while the project name inline editor is open.</summary>
@@ -60,10 +63,13 @@ public partial class ProjectPanelView : UserControl
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
+        AbortDragImmediate();
         if (_model is not null)
         {
             _model.RenameRequested -= OnRenameRequested;
             _model.PropertyChanged -= OnModelPropertyChanged;
+            _model.Items.CollectionChanged -= OnModelItemsChanged;
+            _model.WorkspaceGroups.CollectionChanged -= OnModelItemsChanged;
         }
         if (_isEditingName)
         {
@@ -76,6 +82,8 @@ public partial class ProjectPanelView : UserControl
         {
             _model.RenameRequested += OnRenameRequested;
             _model.PropertyChanged += OnModelPropertyChanged;
+            _model.Items.CollectionChanged += OnModelItemsChanged;
+            _model.WorkspaceGroups.CollectionChanged += OnModelItemsChanged;
         }
     }
 
@@ -88,10 +96,19 @@ public partial class ProjectPanelView : UserControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        AbortDragImmediate();
         _switchMotion.Dispose();
         if (_isEditingName)
         {
             EndNameEdit(focusDisplay: false);
+        }
+    }
+
+    private void OnModelItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (!_committingDrag && _dragSession is not null)
+        {
+            AbortDragImmediate();
         }
     }
 
@@ -110,6 +127,7 @@ public partial class ProjectPanelView : UserControl
 
         if (e.PropertyName == nameof(ProjectPanelViewModel.ProjectId) && _model is not null)
         {
+            AbortDragImmediate();
             var previousId = _lastProjectId;
             var nextId = _model.ProjectId;
             _lastProjectId = nextId;
@@ -255,13 +273,10 @@ public partial class ProjectPanelView : UserControl
 
     private static readonly AttachedProperty<bool> CompactWiredProperty =
         AvaloniaProperty.RegisterAttached<ProjectPanelView, TemplatedControl, bool>("CompactWired");
-    private static readonly AttachedProperty<IDisposable?> RowBackgroundSubProperty =
-        AvaloniaProperty.RegisterAttached<ProjectPanelView, TemplatedControl, IDisposable?>("RowBackgroundSub");
 
     /// <summary>
-    /// Arc's reorderable row is a card with a large grip on the left and a position number; a sidebar row is flat and
-    /// 30px high, with a small grip at its right end that shows under the pointer. The parts are Arc's own (its grip
-    /// cannot be created from outside), restyled with local values, so dragging and the keyboard work as in Arc.
+    /// Strips Arc's card chrome, position number, and built-in handle from ReorderableList containers so
+    /// <see cref="ItemRowView"/> owns the compact row layout and unified animated drag across flat and workspace lists.
     /// </summary>
     private void MakeCompact(Control container)
     {
@@ -270,34 +285,26 @@ public partial class ProjectPanelView : UserControl
             return;
         }
         item.SetValue(CompactWiredProperty, true);
-        item.DetachedFromVisualTree += (_, _) =>
-        {
-            item.GetValue(RowBackgroundSubProperty)?.Dispose();
-            item.SetValue(RowBackgroundSubProperty, null);
-        };
         item.TemplateApplied += (_, e) =>
         {
-            item.GetValue(RowBackgroundSubProperty)?.Dispose();
-            item.SetValue(RowBackgroundSubProperty, null);
             if (e.NameScope.Find<Border>("PART_Row") is not { } row
                 || e.NameScope.Find<Control>("PART_Handle") is not { } handle)
             {
                 return;
             }
-            // The panel's own color: invisible at rest, and it covers the rows a lifted row passes over.
-            if (item.IsAttachedToVisualTree())
-            {
-                item.SetValue(RowBackgroundSubProperty, row.Bind(Border.BackgroundProperty, PanelRoot.GetObservable(Panel.BackgroundProperty)));
-            }
+            item.ClipToBounds = false;
+            row.ClipToBounds = false;
+            row.Background = Brushes.Transparent;
             row.BorderThickness = default;
             row.BoxShadow = default;
             row.MinHeight = 0;
             row.Padding = default;
-            if (e.NameScope.Find<ContentPresenter>("PART_ContentPresenter") is { } content)
-            {
-                content.Margin = default;
-            }
             var presenter = e.NameScope.Find<ContentPresenter>("PART_ContentPresenter");
+            if (presenter is not null)
+            {
+                presenter.Margin = default;
+                presenter.ClipToBounds = false;
+            }
             foreach (var part in (handle.Parent as Panel)?.Children ?? [])
             {
                 // Hide Arc's own handle & position badge: ItemRowView renders the top-level grip on the main row itself
@@ -323,7 +330,6 @@ public partial class ProjectPanelView : UserControl
 
     private void ClearPendingPress()
     {
-        _press = null;
         _pressedItemId = null;
         _pressedRowView = null;
     }
@@ -331,7 +337,11 @@ public partial class ProjectPanelView : UserControl
     private void OnItemPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         ClearPendingPress();
-        if (_dragging || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || e.Source is not Visual source)
+        if (_dragSession is { IsSettling: true })
+        {
+            CompletePendingSettleImmediate();
+        }
+        if (_dragSession is not null || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || e.Source is not Visual source)
         {
             return;
         }
@@ -340,15 +350,28 @@ public partial class ProjectPanelView : UserControl
         {
             return;
         }
-        _press = e;
         _pressPoint = e.GetPosition(this);
         _pressedItemId = vm.Id;
         _pressedRowView = rowView;
     }
 
-    private async void OnItemPointerMoved(object? sender, PointerEventArgs e)
+    private void OnItemPointerMoved(object? sender, PointerEventArgs e)
     {
-        if (_press is not { } press || _pressedItemId is not { } itemId || _dragging)
+        if (_dragSession is { IsSettling: false } active)
+        {
+            if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+            {
+                _ = FinishDragAsync(active, commit: true);
+                e.Handled = true;
+                return;
+            }
+            UpdateAutoScrollState(active, e);
+            UpdateDragPosition(active, e.GetPosition(active.ItemsPanel).Y);
+            e.Handled = true;
+            return;
+        }
+
+        if (_pressedRowView is not { } rowView || _pressedItemId is not { } itemId || _dragSession is not null)
         {
             return;
         }
@@ -362,120 +385,435 @@ public partial class ProjectPanelView : UserControl
         {
             return;
         }
-        var rowView = _pressedRowView;
         ClearPendingPress();
-        _dragging = true;
-        rowView?.SetDragging(true);
-        try
+        if (TryBeginDrag(rowView, itemId, e))
         {
-            var data = new DataTransfer();
-            data.Add(DataTransferItem.Create(ItemFormat, itemId));
-            await DragDrop.DoDragDropAsync(press, data, DragDropEffects.Move);
-        }
-        finally
-        {
-            rowView?.SetDragging(false);
-            _dragging = false;
-            Mark(null, DropMark.None);
+            e.Handled = true;
         }
     }
 
-    private void OnItemDragOver(object? sender, DragEventArgs e)
+    private void OnItemPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
-        var plan = PlanOf(e);
-        e.DragEffects = plan is null ? DragDropEffects.None : DragDropEffects.Move;
-        Mark(plan?.View, plan?.Mark ?? DropMark.None);
+        ClearPendingPress();
+        if (_dragSession is { IsSettling: false } active)
+        {
+            e.Handled = true;
+            _ = FinishDragAsync(active, commit: true);
+        }
     }
 
-    private void OnItemDrop(object? sender, DragEventArgs e)
+    private void OnItemPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
     {
-        Mark(null, DropMark.None);
-        if (PlanOf(e) is not { } plan || _model is not { } model)
+        ClearPendingPress();
+        if (_dragSession is { IsSettling: false } active)
         {
-            e.DragEffects = DragDropEffects.None;
-            return;
+            _ = FinishDragAsync(active, commit: false);
         }
-        e.DragEffects = DragDropEffects.Move;
-        plan.Apply(model);
     }
 
-    private ItemDropPlan? PlanOf(DragEventArgs e)
+    private void OnDragEscapeKeyDown(object? sender, KeyEventArgs e)
     {
-        if (_model is null || e.DataTransfer.TryGetValue(ItemFormat) is not { } draggedId)
+        if (e.Key == Key.Escape && _dragSession is { IsSettling: false } active)
         {
-            return null;
+            e.Handled = true;
+            _ = FinishDragAsync(active, commit: false);
         }
-        var draggedVm = _model.Items.FirstOrDefault(r => string.Equals(r.Id, draggedId, StringComparison.Ordinal));
-        if (draggedVm is not { CanReorder: true })
+    }
+
+    private bool TryBeginDrag(ItemRowView pressedRow, string itemId, PointerEventArgs e)
+    {
+        if (_model is null || pressedRow.DataContext is not ItemRowViewModel { CanReorder: true } draggedVm)
         {
-            return null;
+            return false;
+        }
+        var (itemsPanel, draggedContainer) = FindItemsPanelAndContainer(pressedRow);
+        if (itemsPanel is null || draggedContainer is null)
+        {
+            return false;
         }
 
-        var source = e.Source as Visual;
-        var targetView = FindTopLevelRowView(source);
-        if (targetView is { DataContext: ItemRowViewModel targetVm })
+        var entries = CollectTierEntries(itemsPanel, draggedVm.Item.WorkspaceId, draggedVm.IsPinned);
+        var originIndex = entries.FindIndex(entry => ReferenceEquals(entry.View, pressedRow) || string.Equals(entry.ItemId, itemId, StringComparison.Ordinal));
+        if (originIndex < 0 || entries.Count < 2)
         {
-            if (string.Equals(targetVm.Id, draggedId, StringComparison.Ordinal))
-            {
-                return null;
-            }
-            if (!string.Equals(draggedVm.Item.WorkspaceId, targetVm.Item.WorkspaceId, StringComparison.Ordinal))
-            {
-                return null;
-            }
+            return false;
+        }
 
-            if (draggedVm.IsPinned == targetVm.IsPinned)
-            {
-                var after = e.GetPosition(targetView).Y > targetView.Bounds.Height / 2.0;
-                return new ItemDropPlan(targetView, after ? DropMark.After : DropMark.Before,
-                    m => m.MoveItemRelative(draggedId, targetVm.Id, after));
-            }
+        var gap = itemsPanel is StackPanel sp ? sp.Spacing : 1.0;
+        var tierTop = entries[0].RestTop;
+        var tierBottom = entries[^1].RestTop + entries[^1].Height;
+        var pressInPanel = this.TranslatePoint(_pressPoint, itemsPanel) ?? e.GetPosition(itemsPanel);
+        var scrollArea = itemsPanel.FindAncestorOfType<ScrollArea>();
 
-            // Clamp drags across the pinned/unpinned boundary so the visual DropMark always matches the landing spot.
-            var sameTierViews = GetVisibleTopLevelRowViews(draggedVm.Item.WorkspaceId, draggedVm.IsPinned);
-            if (!draggedVm.IsPinned && targetVm.IsPinned)
+        itemsPanel.ClipToBounds = false;
+        var session = new DragSession
+        {
+            Generation = ++_dragGeneration,
+            ItemsPanel = itemsPanel,
+            ScrollArea = scrollArea,
+            Entries = entries,
+            OriginIndex = originIndex,
+            TargetIndex = originIndex,
+            PointerStartY = pressInPanel.Y,
+            Gap = gap,
+            TierTop = tierTop,
+            TierBottom = tierBottom,
+            CapturedPointer = e.Pointer,
+        };
+
+        _dragSession = session;
+        AttachEscapeHandler();
+        e.Pointer.Capture(this);
+
+        var draggedEntry = entries[originIndex];
+        draggedEntry.Container.ZIndex = 100;
+        draggedEntry.View.SetDragging(true);
+
+        UpdateAutoScrollState(session, e);
+        UpdateDragPosition(session, e.GetPosition(itemsPanel).Y);
+        return true;
+    }
+
+    private void UpdateDragPosition(DragSession session, double pointerInPanelY)
+    {
+        var dragged = session.Entries[session.OriginIndex];
+        var rawOffset = pointerInPanelY - session.PointerStartY;
+        var minOffset = (session.TierTop - TierEdgeOvershoot) - dragged.RestTop;
+        var maxOffset = (session.TierBottom + TierEdgeOvershoot - dragged.Height) - dragged.RestTop;
+        var clampedOffset = Math.Clamp(rawOffset, minOffset, maxOffset);
+
+        dragged.TargetOffsetY = clampedOffset;
+        dragged.View.SetDragOffset(clampedOffset);
+
+        var draggedTop = dragged.RestTop + clampedOffset;
+        var draggedBottom = draggedTop + dragged.Height;
+        var changed = false;
+
+        // Swap with the neighbor above once the dragged row's top edge crosses the neighbor's center.
+        while (session.TargetIndex > 0)
+        {
+            var prevOrigIdx = GetOriginalIndexAtSlot(session, session.TargetIndex - 1);
+            var prevSlotTop = ComputeSlotTop(session, session.TargetIndex - 1);
+            var prevCenter = prevSlotTop + session.Entries[prevOrigIdx].Height * 0.5;
+            if (draggedTop < prevCenter)
             {
-                var firstUnpinned = sameTierViews.FirstOrDefault();
-                if (firstUnpinned?.DataContext is ItemRowViewModel firstVm && !string.Equals(firstVm.Id, draggedId, StringComparison.Ordinal))
-                {
-                    return new ItemDropPlan(firstUnpinned, DropMark.Before,
-                        m => m.MoveItemRelative(draggedId, firstVm.Id, after: false));
-                }
-                return null;
+                session.TargetIndex--;
+                changed = true;
             }
             else
             {
-                var lastPinned = sameTierViews.LastOrDefault();
-                if (lastPinned?.DataContext is ItemRowViewModel lastVm && !string.Equals(lastVm.Id, draggedId, StringComparison.Ordinal))
-                {
-                    return new ItemDropPlan(lastPinned, DropMark.After,
-                        m => m.MoveItemRelative(draggedId, lastVm.Id, after: true));
-                }
-                return null;
+                break;
             }
         }
 
-        // Dropping on empty space below items in the same list/workspace places the item at the end of its tier.
-        if (source?.FindAncestorOfType<ScrollArea>(includeSelf: true) is null)
+        // Swap with the neighbor below once the dragged row's bottom edge crosses the neighbor's center.
+        while (session.TargetIndex < session.Entries.Count - 1)
         {
-            return null;
-        }
-        if (source.FindAncestorOfType<WorkspaceGroupView>(includeSelf: true)?.DataContext is WorkspaceGroupViewModel wsGroup)
-        {
-            var expectedWsId = wsGroup.IsDefault ? null : wsGroup.WorkspaceId;
-            if (!string.Equals(draggedVm.Item.WorkspaceId, expectedWsId, StringComparison.Ordinal))
+            var nextOrigIdx = GetOriginalIndexAtSlot(session, session.TargetIndex + 1);
+            var nextSlotTop = ComputeSlotTop(session, session.TargetIndex + 1);
+            var nextCenter = nextSlotTop + session.Entries[nextOrigIdx].Height * 0.5;
+            if (draggedBottom > nextCenter)
             {
-                return null;
+                session.TargetIndex++;
+                changed = true;
+            }
+            else
+            {
+                break;
             }
         }
 
-        var tierViews = GetVisibleTopLevelRowViews(draggedVm.Item.WorkspaceId, draggedVm.IsPinned);
-        var tail = tierViews.LastOrDefault();
-        if (tail?.DataContext is ItemRowViewModel tailVm && !string.Equals(tailVm.Id, draggedId, StringComparison.Ordinal))
+        if (changed)
         {
-            return new ItemDropPlan(tail, DropMark.After, m => m.MoveItemRelative(draggedId, tailVm.Id, after: true));
+            ApplyNeighborDisplacements(session);
         }
-        return null;
+    }
+
+    private static void ApplyNeighborDisplacements(DragSession session)
+    {
+        var top = session.TierTop;
+        for (var slot = 0; slot < session.Entries.Count; slot++)
+        {
+            var origIdx = GetOriginalIndexAtSlot(session, slot);
+            var entry = session.Entries[origIdx];
+            if (origIdx != session.OriginIndex)
+            {
+                var targetOffset = top - entry.RestTop;
+                if (Math.Abs(entry.TargetOffsetY - targetOffset) > 0.1)
+                {
+                    entry.TargetOffsetY = targetOffset;
+                    _ = entry.View.AnimateDragOffsetAsync(targetOffset);
+                }
+            }
+            top += entry.Height + session.Gap;
+        }
+    }
+
+    private async Task FinishDragAsync(DragSession session, bool commit)
+    {
+        if (!ReferenceEquals(_dragSession, session) || session.IsSettling)
+        {
+            return;
+        }
+        session.IsSettling = true;
+        _autoScrollTimer.Stop();
+        DetachEscapeHandler();
+        if (session.CapturedPointer is { } pointer && ReferenceEquals(pointer.Captured, this))
+        {
+            pointer.Capture(null);
+        }
+        session.CapturedPointer = null;
+
+        var dragged = session.Entries[session.OriginIndex];
+        dragged.View.SetDragging(false);
+
+        double landingOffset;
+        if (commit && session.TargetIndex != session.OriginIndex)
+        {
+            session.PendingCommit = ComputeCommitTarget(session);
+            landingOffset = ComputeSlotTop(session, session.TargetIndex) - dragged.RestTop;
+        }
+        else
+        {
+            landingOffset = 0;
+            // On cancel, spring any shifted neighbors smoothly back to their rest slots.
+            for (var i = 0; i < session.Entries.Count; i++)
+            {
+                if (i == session.OriginIndex) continue;
+                var entry = session.Entries[i];
+                if (Math.Abs(entry.TargetOffsetY) > 0.1 || Math.Abs(entry.View.CurrentDragOffsetY) > 0.1)
+                {
+                    entry.TargetOffsetY = 0;
+                    _ = entry.View.AnimateDragOffsetAsync(0);
+                }
+            }
+        }
+
+        await dragged.View.AnimateDragOffsetAsync(landingOffset);
+
+        if (!ReferenceEquals(_dragSession, session))
+        {
+            return;
+        }
+
+        var pendingCommit = session.PendingCommit;
+        CleanupDragVisuals(session);
+        _dragSession = null;
+
+        if (pendingCommit is { } move)
+        {
+            CommitMove(move);
+        }
+    }
+
+    private void CompletePendingSettleImmediate()
+    {
+        if (_dragSession is not { } session)
+        {
+            return;
+        }
+        var pendingCommit = session.PendingCommit;
+        AbortDragImmediate();
+        if (pendingCommit is { } move)
+        {
+            CommitMove(move);
+        }
+    }
+
+    private void AbortDragImmediate()
+    {
+        ClearPendingPress();
+        _autoScrollTimer.Stop();
+        DetachEscapeHandler();
+        if (_dragSession is not { } session)
+        {
+            return;
+        }
+        session.IsSettling = true;
+        if (session.CapturedPointer is { } pointer && ReferenceEquals(pointer.Captured, this))
+        {
+            pointer.Capture(null);
+        }
+        session.CapturedPointer = null;
+        CleanupDragVisuals(session);
+        _dragSession = null;
+    }
+
+    private static void CleanupDragVisuals(DragSession session)
+    {
+        foreach (var entry in session.Entries)
+        {
+            entry.View.ResetDragMotion();
+            entry.Container.ZIndex = 0;
+        }
+    }
+
+    private void CommitMove(PendingDragCommit move)
+    {
+        if (_model is null)
+        {
+            return;
+        }
+        _committingDrag = true;
+        try
+        {
+            _model.MoveItemRelative(move.ItemId, move.AnchorItemId, move.After);
+        }
+        finally
+        {
+            _committingDrag = false;
+        }
+    }
+
+    private static PendingDragCommit ComputeCommitTarget(DragSession session)
+    {
+        var dragged = session.Entries[session.OriginIndex];
+        if (session.TargetIndex > session.OriginIndex)
+        {
+            var aboveOrigIdx = GetOriginalIndexAtSlot(session, session.TargetIndex - 1);
+            return new PendingDragCommit(dragged.ItemId, session.Entries[aboveOrigIdx].ItemId, After: true);
+        }
+        var belowOrigIdx = GetOriginalIndexAtSlot(session, session.TargetIndex + 1);
+        return new PendingDragCommit(dragged.ItemId, session.Entries[belowOrigIdx].ItemId, After: false);
+    }
+
+    private void UpdateAutoScrollState(DragSession session, PointerEventArgs e)
+    {
+        if (session.ScrollArea is not { } scrollArea || scrollArea.Bounds.Height <= AutoScrollEdgeZone * 2)
+        {
+            _autoScrollTimer.Stop();
+            return;
+        }
+        var viewportY = e.GetPosition(scrollArea).Y;
+        session.LastPointerViewportY = viewportY;
+        var nearEdge = viewportY < AutoScrollEdgeZone || viewportY > scrollArea.Bounds.Height - AutoScrollEdgeZone;
+        if (nearEdge)
+        {
+            if (!_autoScrollTimer.IsEnabled)
+            {
+                _autoScrollTimer.Start();
+            }
+        }
+        else if (_autoScrollTimer.IsEnabled)
+        {
+            _autoScrollTimer.Stop();
+        }
+    }
+
+    private void OnAutoScrollTick(object? sender, EventArgs e)
+    {
+        if (_dragSession is not { IsSettling: false, ScrollArea: { } scrollArea } session)
+        {
+            _autoScrollTimer.Stop();
+            return;
+        }
+
+        var height = scrollArea.Bounds.Height;
+        var y = session.LastPointerViewportY;
+        double step = 0;
+        if (y < AutoScrollEdgeZone)
+        {
+            var factor = Math.Clamp((AutoScrollEdgeZone - y) / AutoScrollEdgeZone, 0, 1);
+            step = -Math.Max(2.0, AutoScrollMaxStep * factor);
+        }
+        else if (y > height - AutoScrollEdgeZone)
+        {
+            var factor = Math.Clamp((y - (height - AutoScrollEdgeZone)) / AutoScrollEdgeZone, 0, 1);
+            step = Math.Max(2.0, AutoScrollMaxStep * factor);
+        }
+
+        if (Math.Abs(step) < 0.1)
+        {
+            _autoScrollTimer.Stop();
+            return;
+        }
+
+        scrollArea.ScrollBy(new Vector(0, step));
+        if (scrollArea.TranslatePoint(new Point(0, y), session.ItemsPanel) is { } ptInPanel)
+        {
+            UpdateDragPosition(session, ptInPanel.Y);
+        }
+    }
+
+    private void AttachEscapeHandler()
+    {
+        DetachEscapeHandler();
+        if (TopLevel.GetTopLevel(this) is { } topLevel)
+        {
+            _dragKeyTopLevel = topLevel;
+            topLevel.AddHandler(KeyDownEvent, OnDragEscapeKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
+        }
+    }
+
+    private void DetachEscapeHandler()
+    {
+        if (_dragKeyTopLevel is { } topLevel)
+        {
+            topLevel.RemoveHandler(KeyDownEvent, OnDragEscapeKeyDown);
+            _dragKeyTopLevel = null;
+        }
+    }
+
+    private static int GetOriginalIndexAtSlot(DragSession session, int slot)
+    {
+        var origin = session.OriginIndex;
+        var target = session.TargetIndex;
+        if (slot == target) return origin;
+        if (target > origin)
+        {
+            return slot >= origin && slot < target ? slot + 1 : slot;
+        }
+        if (target < origin)
+        {
+            return slot > target && slot <= origin ? slot - 1 : slot;
+        }
+        return slot;
+    }
+
+    private static double ComputeSlotTop(DragSession session, int slot)
+    {
+        var top = session.TierTop;
+        for (var k = 0; k < slot; k++)
+        {
+            var origIdx = GetOriginalIndexAtSlot(session, k);
+            top += session.Entries[origIdx].Height + session.Gap;
+        }
+        return top;
+    }
+
+    private static (Panel? ItemsPanel, Control? Container) FindItemsPanelAndContainer(ItemRowView rowView)
+    {
+        Visual? child = rowView;
+        for (var parent = rowView.GetVisualParent(); parent is not null; child = parent, parent = parent.GetVisualParent())
+        {
+            if (parent is Panel panel && panel.GetVisualParent() is ItemsPresenter)
+            {
+                return (panel, child as Control);
+            }
+        }
+        return (null, null);
+    }
+
+    private static List<DragEntry> CollectTierEntries(Panel itemsPanel, string? workspaceId, bool isPinned)
+    {
+        var entries = new List<DragEntry>();
+        foreach (var child in itemsPanel.Children)
+        {
+            if (!child.IsEffectivelyVisible) continue;
+            var row = child as ItemRowView
+                ?? child.GetVisualDescendants().OfType<ItemRowView>().FirstOrDefault(r => r.DataContext is ItemRowViewModel { IsTopLevel: true });
+            if (row is null
+                || !row.IsEffectivelyVisible
+                || row.DataContext is not ItemRowViewModel { IsTopLevel: true, CanReorder: true } vm
+                || !string.Equals(vm.Item.WorkspaceId, workspaceId, StringComparison.Ordinal)
+                || vm.IsPinned != isPinned)
+            {
+                continue;
+            }
+            entries.Add(new DragEntry(row, child, vm.Id, child.Bounds.Top, child.Bounds.Height));
+        }
+        entries.Sort((a, b) => a.RestTop.CompareTo(b.RestTop));
+        return entries;
     }
 
     private ItemRowView? FindTopLevelRowView(Visual? source)
@@ -491,33 +829,33 @@ public partial class ProjectPanelView : UserControl
         return topLevel;
     }
 
-    private List<ItemRowView> GetVisibleTopLevelRowViews(string? workspaceId, bool isPinned)
+    private sealed class DragEntry(ItemRowView view, Control container, string itemId, double restTop, double height)
     {
-        var result = new List<ItemRowView>();
-        foreach (var row in this.GetVisualDescendants().OfType<ItemRowView>())
-        {
-            if (row.IsEffectivelyVisible
-                && row.DataContext is ItemRowViewModel { IsTopLevel: true } vm
-                && string.Equals(vm.Item.WorkspaceId, workspaceId, StringComparison.Ordinal)
-                && vm.IsPinned == isPinned)
-            {
-                result.Add(row);
-            }
-        }
-        return result;
+        public ItemRowView View { get; } = view;
+        public Control Container { get; } = container;
+        public string ItemId { get; } = itemId;
+        public double RestTop { get; } = restTop;
+        public double Height { get; } = height;
+        public double TargetOffsetY { get; set; }
     }
 
-    private void Mark(ItemRowView? view, DropMark mark)
-    {
-        if (ReferenceEquals(view, _markView) && mark == _mark)
-        {
-            return;
-        }
-        _markView?.ShowDropMark(DropMark.None);
-        _markView = view;
-        _mark = mark;
-        _markView?.ShowDropMark(mark);
-    }
+    private sealed record PendingDragCommit(string ItemId, string AnchorItemId, bool After);
 
-    private sealed record ItemDropPlan(ItemRowView? View, DropMark Mark, Action<ProjectPanelViewModel> Apply);
+    private sealed class DragSession
+    {
+        public required int Generation { get; init; }
+        public required Panel ItemsPanel { get; init; }
+        public required ScrollArea? ScrollArea { get; init; }
+        public required List<DragEntry> Entries { get; init; }
+        public required int OriginIndex { get; init; }
+        public int TargetIndex { get; set; }
+        public required double PointerStartY { get; init; }
+        public double LastPointerViewportY { get; set; }
+        public required double Gap { get; init; }
+        public required double TierTop { get; init; }
+        public required double TierBottom { get; init; }
+        public IPointer? CapturedPointer { get; set; }
+        public bool IsSettling { get; set; }
+        public PendingDragCommit? PendingCommit { get; set; }
+    }
 }
