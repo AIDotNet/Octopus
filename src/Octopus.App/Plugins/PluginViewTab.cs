@@ -44,6 +44,7 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
         _projects = projects;
         Content = _host;
         _workbench.Manager.HostChanged += OnHostChanged;
+        _workbench.Manager.RegistrationsChanged += OnRegistrationsChanged;
     }
 
     /// <summary><c>tab:&lt;item id&gt;</c>: the instance id the plugin knows this tab by.</summary>
@@ -95,11 +96,17 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
                 return;
             }
             var plugin = await _workbench.Manager.EnsureActiveAsync(owner.Id);
+            if (_closed) return;
             if (plugin is null)
             {
                 ShowError(PluginText.Get($"插件 {PluginWorkbench.NameOf(owner)} 没有运行。", $"The plugin {PluginWorkbench.NameOf(owner)} is not running."), owner.LastError);
                 return;
             }
+            for (var attempt = 0; attempt < 20 && !plugin.Providers.Contains(("view", view.Id)) && !_closed; attempt++)
+            {
+                await Task.Delay(10);
+            }
+            if (_closed) return;
             if (!plugin.Providers.Contains(("view", view.Id)))
             {
                 ShowError(
@@ -127,8 +134,19 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
                 ["visible"] = _visible,
                 ["size"] = SizeOf(Bounds.Size),
             };
+            if (_closed)
+            {
+                _workbench.Detach(plugin.Id, InstanceId, this);
+                return;
+            }
             var json = await plugin.InvokeAsync("view.open", new JsonArray(JsonValue.Create("view"), JsonValue.Create(view.Id), context), OpenTimeout);
             var result = JsonNode.Parse(json) as JsonObject;
+            if (_closed)
+            {
+                _workbench.Detach(plugin.Id, InstanceId, this);
+                await PluginWorkbench.InvokeQuietlyAsync(plugin, "view.close", new JsonArray(JsonValue.Create(InstanceId)), TimeSpan.FromSeconds(2));
+                return;
+            }
             _open = true;
             Render(result?["tree"]);
         }
@@ -198,15 +216,20 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
 
     // ---------------------------------------------------------------- plugin state changes
 
+    private static bool CanOpen(PluginHostState state) => state is PluginHostState.Inactive or PluginHostState.Activating or PluginHostState.Running;
+
     private void OnHostChanged(object? sender, PluginHost host)
     {
-        if (host.Id != _plugin?.Id) return;
         Dispatcher.UIThread.Post(() =>
         {
             if (_closed) return;
+            var resolution = _workbench.FindView(_item.ViewId);
+            var isCurrentContributor = resolution.HasValue && ReferenceEquals(resolution.Value.Host, host);
+            var isOpenPlugin = ReferenceEquals(_plugin, host);
+            if (!isCurrentContributor && !isOpenPlugin) return;
             switch (host.State)
             {
-                case PluginHostState.Crashed or PluginHostState.Stopped or PluginHostState.Failed or PluginHostState.Inactive when _open:
+                case PluginHostState.Crashed or PluginHostState.Stopped or PluginHostState.Failed or PluginHostState.Inactive when _open && isOpenPlugin:
                     _open = false;
                     _workbench.Detach(host.Id, InstanceId, this);
                     if (host.State == PluginHostState.Crashed)
@@ -218,11 +241,25 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
                     {
                         ShowError(PluginText.Get("插件已停止。", "The plugin stopped."), host.LastError);
                     }
+                    if (resolution.HasValue && !ReferenceEquals(resolution.Value.Host, host) && CanOpen(resolution.Value.Host.State) && !_opening && _visible)
+                    {
+                        _ = OpenAsync();
+                    }
                     break;
-                case PluginHostState.Running when !_open && !_opening && _visible:
+                case PluginHostState.Inactive or PluginHostState.Activating or PluginHostState.Running when !_open && !_opening && _visible && isCurrentContributor:
                     _ = OpenAsync();
                     break;
             }
+        });
+    }
+
+    private void OnRegistrationsChanged(object? sender, PluginHost host)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_closed || _open || _opening || !_visible) return;
+            if (_workbench.FindView(_item.ViewId) is not var (owner, view) || !ReferenceEquals(owner, host)) return;
+            if (host.Providers.Contains(("view", view.Id))) _ = OpenAsync();
         });
     }
 
@@ -259,7 +296,7 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
             {
                 await _workbench.Manager.ReloadAsync(owner.Id);
             }
-            if (!_opening) await OpenAsync();
+            if (!_closed && !_open && !_opening) await OpenAsync();
         };
         _host.Child = new StackPanel
         {
@@ -285,15 +322,19 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
     {
         _closed = true;
         _workbench.Manager.HostChanged -= OnHostChanged;
-        if (_plugin is { } plugin && _open)
+        _workbench.Manager.RegistrationsChanged -= OnRegistrationsChanged;
+        if (_plugin is { } plugin)
         {
-            _open = false;
-            var state = await PluginWorkbench.InvokeQuietlyAsync(plugin, "view.getState", new JsonArray(JsonValue.Create(InstanceId)), TimeSpan.FromSeconds(2));
-            if (state is not null && state != "null")
+            if (_open)
             {
-                SaveState(PluginWorkbench.ParseState(state));
+                _open = false;
+                var state = await PluginWorkbench.InvokeQuietlyAsync(plugin, "view.getState", new JsonArray(JsonValue.Create(InstanceId)), TimeSpan.FromSeconds(2));
+                if (state is not null && state != "null")
+                {
+                    SaveState(PluginWorkbench.ParseState(state));
+                }
+                await PluginWorkbench.InvokeQuietlyAsync(plugin, "view.close", new JsonArray(JsonValue.Create(InstanceId)), TimeSpan.FromSeconds(2));
             }
-            await PluginWorkbench.InvokeQuietlyAsync(plugin, "view.close", new JsonArray(JsonValue.Create(InstanceId)), TimeSpan.FromSeconds(2));
             _workbench.Detach(plugin.Id, InstanceId, this);
         }
         UiRenderer.DisposeTree(_rendered);

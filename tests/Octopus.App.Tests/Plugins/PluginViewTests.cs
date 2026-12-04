@@ -244,17 +244,24 @@ public sealed class PluginViewTests
         }
         """;
 
-    private static async Task<(PluginManager Manager, Project Project)> InstallAsync(string id, string main, string contributes)
+    private static void WritePackage(string id, string main, string contributes, string version = "1.0.0", string activation = "[]")
     {
-        var paths = AppHost.Get<PluginPaths>();
-        var directory = paths.PackageDirectoryOf(id);
+        var directory = AppHost.Get<PluginPaths>().PackageDirectoryOf(id);
         Directory.CreateDirectory(directory);
         File.WriteAllText(Path.Combine(directory, "plugin.json"), $$"""
-            { "schema": 1, "id": "{{id}}", "name": "{{id}}", "version": "1.0.0", "engines": { "api": 0 }, "main": "main.js",
-              "contributes": {{contributes}} }
+            { "schema": 1, "id": "{{id}}", "name": "{{id}}", "version": "{{version}}", "engines": { "api": 0 }, "main": "main.js",
+              "activation": {{activation}}, "contributes": {{contributes}} }
             """);
         File.WriteAllText(Path.Combine(directory, "main.js"), main);
-        AppHost.Get<IPluginStateStore>().Update(d => d.Plugins[id] = new PluginRecord { Enabled = true, Source = PluginSource.File, Version = "1.0.0" });
+    }
+
+    private static void EnablePackage(string id, bool enabled = true, string version = "1.0.0") =>
+        AppHost.Get<IPluginStateStore>().Update(d => d.Plugins[id] = new PluginRecord { Enabled = enabled, Source = PluginSource.File, Version = version });
+
+    private static async Task<(PluginManager Manager, Project Project)> InstallAsync(string id, string main, string contributes)
+    {
+        WritePackage(id, main, contributes);
+        EnablePackage(id);
         var manager = AppHost.Get<PluginManager>();
         await manager.StartAsync();
         var project = AppHost.Get<IProjectService>().AddProject(Directory.CreateTempSubdirectory("octopus-plugin-project-").FullName);
@@ -308,6 +315,255 @@ public sealed class PluginViewTests
         var window = new Window { Content = tab };
         window.Show();
         Assert.True(Frames.Until(() => tab.GetLogicalDescendants().OfType<EmptyState>().Any()));
+        window.Close();
+    }
+
+    private static string CountingViewPlugin(string viewId, string marker, int activationDelayMilliseconds = 0)
+    {
+        var delay = activationDelayMilliseconds > 0
+            ? $"await new Promise(resolve => setTimeout(resolve, {activationDelayMilliseconds}));"
+            : "";
+        return $$"""
+            import { ui, views } from 'octopus';
+            export async function activate(ctx) {
+              {{delay}}
+              let opens = 0;
+              ctx.subscriptions.push(views.register('{{viewId}}', {
+                open: () => {
+                  opens++;
+                  return { render: () => ui.text(`{{marker}} ${opens}`) };
+                },
+              }));
+            }
+            """;
+    }
+
+    private static string ViewContribution(string viewId) => $$"""
+        { "views": [ { "id": "{{viewId}}", "title": "{{viewId}}", "launcher": true, "singleton": "app", "restore": true } ] }
+        """;
+
+    private static ProjectItem AddRestoredViewItem(Project project, string viewId)
+    {
+        var item = new ProjectItem { Kind = ProjectItemKind.Plugin, ViewId = viewId, Title = viewId };
+        AppHost.Get<IProjectService>().AddItem(project, item);
+        return item;
+    }
+
+    [AvaloniaFact]
+    public async Task ViewTab_AttachedBeforeStartup_OpensDiscoveredLazyProviderExactlyOnce()
+    {
+        const string unrelatedId = "test.restore.unrelated";
+        const string unrelatedView = "test.restore.unrelated.main";
+        const string pluginId = "test.restore.lazy";
+        const string viewId = "test.restore.lazy.main";
+        WritePackage(unrelatedId, CountingViewPlugin(unrelatedView, "unrelated opened"), ViewContribution(unrelatedView));
+        EnablePackage(unrelatedId);
+        var manager = AppHost.Get<PluginManager>();
+        var project = AppHost.Get<IProjectService>().AddProject(Directory.CreateTempSubdirectory("octopus-plugin-project-").FullName);
+        var item = AddRestoredViewItem(project, viewId);
+        var workbench = AppHost.Get<PluginWorkbench>();
+        var tab = new PluginViewTab(project, item, workbench, AppHost.Get<IProjectService>());
+        var window = new Window { Content = tab, Width = 800, Height = 600 };
+        window.Show();
+        Assert.True(Frames.Until(() => tab.GetLogicalDescendants().OfType<EmptyState>().Any()), "The restored tab did not reach its initial unavailable state.");
+
+        await manager.StartAsync();
+        Frames.Pump();
+        Assert.Null(manager.Find(pluginId));
+        Assert.Equal(PluginHostState.Inactive, manager.Find(unrelatedId)?.State);
+        Assert.DoesNotContain(tab.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text?.StartsWith("unrelated opened") == true);
+
+        WritePackage(pluginId, CountingViewPlugin(viewId, "restored opened"), ViewContribution(viewId));
+        EnablePackage(pluginId);
+        await manager.StartAsync();
+
+        Assert.True(Frames.Until(() => tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "restored opened 1")), "The restored view did not open when its lazy provider was discovered.");
+        Assert.Equal(PluginHostState.Running, manager.Find(pluginId)?.State);
+        Assert.Equal(PluginHostState.Inactive, manager.Find(unrelatedId)?.State);
+        Assert.Single(tab.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text?.StartsWith("restored opened") == true);
+        Assert.DoesNotContain(tab.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "restored opened 2");
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task ViewTab_AttachedBeforeStartup_OpensStartupProviderAfterActivationPublishes()
+    {
+        const string pluginId = "test.restore.startup";
+        const string viewId = "test.restore.startup.main";
+        WritePackage(pluginId, CountingViewPlugin(viewId, "startup opened", activationDelayMilliseconds: 250), ViewContribution(viewId), activation: "[\"onStartup\"]");
+        EnablePackage(pluginId);
+        var manager = AppHost.Get<PluginManager>();
+        var project = AppHost.Get<IProjectService>().AddProject(Directory.CreateTempSubdirectory("octopus-plugin-project-").FullName);
+        var item = AddRestoredViewItem(project, viewId);
+        var tab = new PluginViewTab(project, item, AppHost.Get<PluginWorkbench>(), AppHost.Get<IProjectService>());
+        var window = new Window { Content = tab, Width = 800, Height = 600 };
+        window.Show();
+        Assert.True(Frames.Until(() => tab.GetLogicalDescendants().OfType<EmptyState>().Any()), "The restored tab did not reach its initial unavailable state.");
+
+        var startup = manager.StartAsync();
+
+        Assert.True(Frames.Until(() => tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "startup opened 1"), milliseconds: 6000), "The restored view did not open after startup activation published its provider.");
+        await startup;
+        Assert.Equal(PluginHostState.Running, manager.Find(pluginId)?.State);
+        Assert.Single(tab.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text?.StartsWith("startup opened") == true);
+        Assert.DoesNotContain(tab.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "startup opened 2");
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task ViewTab_ContributionMovesToAnotherPlugin_OpensNewOwnerExactlyOnce()
+    {
+        const string firstId = "test.restore.move";
+        const string secondId = "test.restore.move.inner";
+        const string viewId = "test.restore.move.inner.main";
+        WritePackage(firstId, CountingViewPlugin(viewId, "move first opened"), ViewContribution(viewId));
+        WritePackage(secondId, CountingViewPlugin(viewId, "move second opened"), ViewContribution(viewId));
+        EnablePackage(firstId);
+        EnablePackage(secondId, enabled: false);
+        var manager = AppHost.Get<PluginManager>();
+        var project = AppHost.Get<IProjectService>().AddProject(Directory.CreateTempSubdirectory("octopus-plugin-project-").FullName);
+        var item = AddRestoredViewItem(project, viewId);
+        var tab = new PluginViewTab(project, item, AppHost.Get<PluginWorkbench>(), AppHost.Get<IProjectService>());
+        var window = new Window { Content = tab, Width = 800, Height = 600 };
+        window.Show();
+        await manager.StartAsync();
+        Assert.True(Frames.Until(() => tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "move first opened 1")), "The first owner did not open.");
+
+        await manager.SetEnabledAsync(firstId, false);
+        await manager.SetEnabledAsync(secondId, true);
+
+        Assert.True(Frames.Until(() => tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "move second opened 1")), "The moved contribution did not open its new owner.");
+        Assert.Null(manager.Find(firstId));
+        Assert.Equal(PluginHostState.Running, manager.Find(secondId)?.State);
+        Assert.Single(tab.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text?.StartsWith("move second opened") == true);
+        Assert.DoesNotContain(tab.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "move second opened 2");
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task ViewTab_ReloadedOwner_ReopensReplacementExactlyOnce()
+    {
+        const string pluginId = "test.restore.replace";
+        const string viewId = "test.restore.replace.main";
+        WritePackage(pluginId, CountingViewPlugin(viewId, "replacement one opened"), ViewContribution(viewId));
+        EnablePackage(pluginId);
+        var manager = AppHost.Get<PluginManager>();
+        var project = AppHost.Get<IProjectService>().AddProject(Directory.CreateTempSubdirectory("octopus-plugin-project-").FullName);
+        var item = AddRestoredViewItem(project, viewId);
+        var tab = new PluginViewTab(project, item, AppHost.Get<PluginWorkbench>(), AppHost.Get<IProjectService>());
+        var window = new Window { Content = tab, Width = 800, Height = 600 };
+        window.Show();
+        await manager.StartAsync();
+        Assert.True(Frames.Until(() => tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "replacement one opened 1")), "The first host did not open.");
+        var first = manager.Find(pluginId);
+
+        WritePackage(pluginId, CountingViewPlugin(viewId, "replacement two opened"), ViewContribution(viewId), version: "1.0.1");
+        EnablePackage(pluginId, version: "1.0.1");
+        await manager.ReloadAsync(pluginId);
+
+        Assert.True(Frames.Until(() => tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "replacement two opened 1")), "The replacement host did not open.");
+        Assert.NotNull(first);
+        Assert.NotSame(first, manager.Find(pluginId));
+        Assert.Single(tab.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text?.StartsWith("replacement two opened") == true);
+        Assert.DoesNotContain(tab.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "replacement two opened 2");
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task ViewTab_RetryAfterFailedHost_OpensReloadedInstanceOnlyOnce()
+    {
+        const string pluginId = "test.restore.retry";
+        const string viewId = "test.restore.retry.main";
+        WritePackage(pluginId, "export function activate() { throw new Error('initial failure'); }", ViewContribution(viewId));
+        EnablePackage(pluginId);
+        var manager = AppHost.Get<PluginManager>();
+        await manager.StartAsync();
+        var project = AppHost.Get<IProjectService>().AddProject(Directory.CreateTempSubdirectory("octopus-plugin-project-").FullName);
+        var item = AddRestoredViewItem(project, viewId);
+        var tab = new PluginViewTab(project, item, AppHost.Get<PluginWorkbench>(), AppHost.Get<IProjectService>());
+        var window = new Window { Content = tab, Width = 800, Height = 600 };
+        window.Show();
+        var oldHost = manager.Find(pluginId)!;
+        Assert.True(Frames.Until(() => oldHost.State == PluginHostState.Failed && tab.GetLogicalDescendants().OfType<TKCode.Arc.Button>().Any()), "The failed host did not show Retry.");
+
+        WritePackage(pluginId, $$"""
+            import { env, ui, views } from 'octopus';
+            export async function activate(ctx) {
+              let count = 0;
+              ctx.subscriptions.push(views.register('{{viewId}}', {
+                open() {
+                  const marker = 'retry-open:' + (++count);
+                  console.log(marker);
+                  return { render: () => ui.text(marker) };
+                },
+              }));
+              await new Promise(resolve => {
+                const listener = env.onDidChangeLanguage(value => {
+                  if (value === 'retry-release') { listener.dispose(); resolve(); }
+                });
+                console.log('replacement-activation-blocked');
+              });
+              console.log('replacement-activation-released');
+            }
+            """, ViewContribution(viewId));
+        var retry = Assert.Single(tab.GetLogicalDescendants().OfType<TKCode.Arc.Button>());
+        retry.RaiseEvent(new RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+        Assert.True(SpinWait.SpinUntil(() => manager.Find(pluginId) is { } host && !ReferenceEquals(oldHost, host) && host.Log.Any(l => l.Text == "replacement-activation-blocked"), TimeSpan.FromSeconds(4)), "The replacement did not reach its controlled activation point.");
+        var replacement = manager.Find(pluginId)!;
+        Assert.True(Frames.Until(() => tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "retry-open:1")), "The recovery callback did not open before replacement activation completed.");
+        replacement.Emit("env.language", JsonValue.Create("retry-release"));
+
+        Assert.True(Frames.Until(() => replacement.Log.Any(l => l.Text == "replacement-activation-released")), "The replacement activation did not finish.");
+        Assert.True(Frames.Until(() => replacement.Log.Any(l => l.Text == "retry-open:1")), "The replacement did not open once.");
+        Assert.False(Frames.Until(() => replacement.Log.Any(l => l.Text == "retry-open:2"), milliseconds: 800), "Retry opened the same active instance twice.");
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task ViewTab_AttachedBeforeStartup_KeepsDisabledProviderUnavailable()
+    {
+        const string pluginId = "test.restore.disabled";
+        const string viewId = "test.restore.disabled.main";
+        WritePackage(pluginId, CountingViewPlugin(viewId, "disabled opened"), ViewContribution(viewId));
+        EnablePackage(pluginId, enabled: false);
+        var manager = AppHost.Get<PluginManager>();
+        var project = AppHost.Get<IProjectService>().AddProject(Directory.CreateTempSubdirectory("octopus-plugin-project-").FullName);
+        var item = AddRestoredViewItem(project, viewId);
+        var tab = new PluginViewTab(project, item, AppHost.Get<PluginWorkbench>(), AppHost.Get<IProjectService>());
+        var window = new Window { Content = tab };
+        window.Show();
+        Assert.True(Frames.Until(() => tab.GetLogicalDescendants().OfType<EmptyState>().Any()));
+
+        await manager.StartAsync();
+        Frames.Pump();
+
+        Assert.Null(manager.Find(pluginId));
+        Assert.Contains(tab.GetLogicalDescendants().OfType<EmptyState>(), e => e.Description?.Contains(viewId) == true);
+        Assert.DoesNotContain(tab.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text?.StartsWith("disabled opened") == true);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task ViewTab_ClosedBeforeProviderAppears_DoesNotOpenIt()
+    {
+        const string pluginId = "test.restore.closed";
+        const string viewId = "test.restore.closed.main";
+        WritePackage(pluginId, CountingViewPlugin(viewId, "closed opened"), ViewContribution(viewId));
+        EnablePackage(pluginId);
+        var manager = AppHost.Get<PluginManager>();
+        var project = AppHost.Get<IProjectService>().AddProject(Directory.CreateTempSubdirectory("octopus-plugin-project-").FullName);
+        var item = AddRestoredViewItem(project, viewId);
+        var tab = new PluginViewTab(project, item, AppHost.Get<PluginWorkbench>(), AppHost.Get<IProjectService>());
+        var window = new Window { Content = tab };
+        window.Show();
+        Assert.True(Frames.Until(() => tab.GetLogicalDescendants().OfType<EmptyState>().Any()));
+
+        await tab.CloseAsync();
+        await manager.StartAsync();
+        Frames.Pump();
+
+        Assert.Equal(PluginHostState.Inactive, manager.Find(pluginId)?.State);
+        Assert.DoesNotContain(tab.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text?.StartsWith("closed opened") == true);
         window.Close();
     }
 
