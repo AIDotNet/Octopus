@@ -34,6 +34,10 @@ public sealed class MiniPtyConnectionFactory : ITerminalConnectionFactory
             InheritEnvironment = false,
             Environment = environment,
             TerminalName = spec.Environment.TryGetValue("TERM", out var term) && term.Length > 0 ? term : "xterm-256color",
+            // The in-box ConPTY renders output and drops some queries (including DA1), which makes Pi miss its
+            // terminal-color handshake and feed the late color replies into the editor. Windows Terminal's
+            // out-of-band ConPTY preserves the child's VT stream, including those queries.
+            ConPty = ConPtyLibrary.TryLoadFromApplicationDirectory(),
             // ConPTY owns console lifetime. A forced job-list attribute prevents packaged shells
             // (including Microsoft Store PowerShell) from starting with ERROR_ACCESS_DENIED.
             KillProcessTree = false,
