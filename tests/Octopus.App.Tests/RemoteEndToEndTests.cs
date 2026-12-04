@@ -1,7 +1,9 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading.Channels;
+using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using Octopus.Agents;
 using Octopus.App.Activity;
@@ -1134,6 +1136,143 @@ public class RemoteEndToEndTests
         finally
         {
             try { Directory.Delete(tempDir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Remote_terminal_osc52_write_reaches_client_avalonia_clipboard_and_advertises_osc52_when_capable()
+    {
+        await using var host = new HostSide();
+        using var device = DeviceIdentity.Create();
+        host.Devices.Add(device.PublicKey, Laptop);
+        var project = AddHostProject();
+        var item = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "cloud-tui" };
+        host.Projects.AddItem(project, item);
+
+        await using var client = await Connect(host, device);
+        var control = new TerminalControl { IsMirror = true };
+        var window = new Window { Width = 640, Height = 400, Content = control };
+        window.Show();
+        try
+        {
+            Frames.Pump();
+            await window.Clipboard!.SetTextAsync("client-secret-before");
+            control.Start(Remote, client.OpenTerminal(item.Id, supportsClipboardWrite: true));
+            Frames.Pump();
+
+            await Until(() => host.Programs.Count == 1, "host started the remote terminal program");
+            var program = host.Programs.Last;
+
+            // 1. Host advertises OSC 52 (;52) in DA1 because the attaching desktop client supports clipboard write.
+            program.Print("\u001b[c");
+            await Until(() => program.Typed.Contains('c'), "host answered DA1");
+            Assert.Contains(";52", program.Typed);
+
+            // 2. Remote TUI writes UTF-8 text via OSC 52 -> arrives at client mirror -> written to client Avalonia clipboard on UI thread.
+            const string copiedText = "remote TUI copy 你好 🐙";
+            var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(copiedText));
+            program.Print($"\u001b]52;c;{b64}\u0007");
+
+            string? clipboardText = null;
+            await Until(() =>
+            {
+                Frames.Pump();
+                clipboardText = window.Clipboard!.TryGetTextAsync().GetAwaiter().GetResult();
+                return clipboardText == copiedText;
+            }, "client Avalonia clipboard received remote OSC 52 payload");
+            Assert.Equal(copiedText, clipboardText);
+
+            // 3. Remote TUI attempting OSC 52 clipboard read (?) is denied and never receives the client's clipboard text.
+            var beforeReadLen = program.Typed.Length;
+            program.Print("\u001b]52;c;?\u0007");
+            program.Print("\u001b]2;after-read-sentinel\u0007");
+            await Until(() =>
+            {
+                Frames.Pump();
+                return control.Title == "after-read-sentinel";
+            }, "sentinel reached mirror");
+            var afterReadReply = program.Typed[beforeReadLen..];
+            Assert.DoesNotContain(copiedText, afterReadReply);
+            Assert.DoesNotContain(b64, afterReadReply);
+        }
+        finally
+        {
+            await control.CloseAsync();
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Remote_terminal_legacy_client_without_clipboard_support_does_not_advertise_osc52()
+    {
+        await using var host = new HostSide();
+        using var device = DeviceIdentity.Create();
+        host.Devices.Add(device.PublicKey, Laptop);
+        var project = AddHostProject();
+        var item = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "legacy-tui" };
+        host.Projects.AddItem(project, item);
+
+        await using var client = await Connect(host, device);
+        // Legacy client uses OpenTerminal(item.Id) with supportsClipboardWrite: false (default).
+        await using var mirror = Mirror(client, item.Id);
+        await Until(() => host.Programs.Count == 1, "host started the terminal for legacy client");
+        var program = host.Programs.Last;
+
+        program.Print("\u001b[c");
+        await Until(() => program.Typed.Contains('c'), "host answered DA1 for legacy client");
+        Assert.DoesNotContain(";52", program.Typed);
+    }
+
+    [AvaloniaFact]
+    public async Task Local_terminal_control_osc52_write_updates_avalonia_clipboard_and_denies_read()
+    {
+        var programs = new Programs();
+        var control = new TerminalControl { IsMirror = false };
+        var window = new Window { Width = 640, Height = 400, Content = control };
+        window.Show();
+        try
+        {
+            Frames.Pump();
+            await window.Clipboard!.SetTextAsync("initial-local-secret");
+            control.Start(new LaunchSpec("sh", [], null, new Dictionary<string, string>()), programs);
+            Frames.Pump();
+
+            await Until(() => programs.Count == 1, "local terminal control started program");
+            var program = programs.Last;
+
+            program.Print("\u001b[c");
+            await Until(() => program.Typed.Contains('c'), "local session answered DA1");
+            Assert.Contains(";52", program.Typed);
+
+            const string localCopy = "local TUI clipboard text";
+            var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(localCopy));
+            program.Print($"\u001b]52;c;{b64}\u001b\\");
+
+            string? clipboardText = null;
+            await Until(() =>
+            {
+                Frames.Pump();
+                clipboardText = window.Clipboard!.TryGetTextAsync().GetAwaiter().GetResult();
+                return clipboardText == localCopy;
+            }, "local Avalonia clipboard updated from OSC 52");
+            Assert.Equal(localCopy, clipboardText);
+
+            var beforeReadLen = program.Typed.Length;
+            program.Print("\u001b]52;c;?\u0007");
+            program.Print("\u001b]2;local-read-sentinel\u0007");
+            await Until(() =>
+            {
+                Frames.Pump();
+                return control.Title == "local-read-sentinel";
+            }, "sentinel rendered");
+            var readReply = program.Typed[beforeReadLen..];
+            Assert.DoesNotContain(localCopy, readReply);
+            Assert.DoesNotContain(b64, readReply);
+        }
+        finally
+        {
+            await control.CloseAsync();
+            window.Close();
         }
     }
 

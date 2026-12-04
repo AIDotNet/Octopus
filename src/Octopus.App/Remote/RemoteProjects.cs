@@ -1308,7 +1308,7 @@ public sealed class RemoteProjects : IDisposable
                 return new Unavailable(runtime.HostName(hostId) + ": " + why);
             }
             // The client's own factory knows that a start after the program ended means "run it again": kept per connection.
-            if (!ReferenceEquals(client, _client)) (_client, _inner) = (client, client.OpenTerminal(itemId));
+            if (!ReferenceEquals(client, _client)) (_client, _inner) = (client, client.OpenTerminal(itemId, supportsClipboardWrite: true));
             return _inner!.Start(spec, columns, rows);
         }
 

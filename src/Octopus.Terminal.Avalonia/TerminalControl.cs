@@ -819,13 +819,16 @@ public sealed class TerminalControl : Decorator
             if (_registry is not null && _key is not null)
             {
                 session = _registry.TryGetOrStart(_key, _launchFactory, _factory, grid, TerminalPalettes.For(_dark),
-                    TerminalPalettes.SchemeFor(_dark), Math.Max(100, ScrollbackLines), out created);
+                    TerminalPalettes.SchemeFor(_dark), Math.Max(100, ScrollbackLines), out created, advertiseOsc52: !IsMirror);
             }
             else
             {
                 var ownedSession = new TerminalSession(_launchFactory, _factory, grid, TerminalPalettes.For(_dark),
                     TerminalPalettes.SchemeFor(_dark), Math.Max(100, ScrollbackLines), IsOnScreen)
-                { IsMirror = IsMirror };
+                {
+                    IsMirror = IsMirror,
+                    AdvertiseOsc52 = !IsMirror,
+                };
                 try
                 {
                     if (ownedSession.TryStart())
@@ -863,6 +866,7 @@ public sealed class TerminalControl : Decorator
         session.FrameReady += OnFrame;
         session.TitleChanged += OnTitle;
         session.Bell += OnBell;
+        session.ClipboardWriteRequested += OnClipboardWriteRequested;
         Action<long, string, TerminalExit> linkExitedHandler = (generation, linkId, exit) =>
         {
             if (!ReferenceEquals(_session, session)) return;
@@ -900,6 +904,7 @@ public sealed class TerminalControl : Decorator
             session.FrameReady -= OnFrame;
             session.TitleChanged -= OnTitle;
             session.Bell -= OnBell;
+            session.ClipboardWriteRequested -= OnClipboardWriteRequested;
             if (_linkExitedHandler is { } linkExitedHandler)
             {
                 session.LinkExited -= linkExitedHandler;
@@ -1440,6 +1445,26 @@ public sealed class TerminalControl : Decorator
             return ClipboardImages.Save(bitmap);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { return null; }
+    }
+
+    private void OnClipboardWriteRequested(string text)
+    {
+        // When a remote viewer currently owns this host terminal's size, let that viewer's mirror
+        // write to the remote viewer's clipboard rather than clobbering this host desktop's clipboard.
+        if (_session is { IsMirror: false, SizeOwner: not null }) return;
+        _ = WriteOsc52ClipboardAsync(text);
+    }
+
+    private async Task WriteOsc52ClipboardAsync(string text)
+    {
+        try
+        {
+            await SetClipboardTextAsync(text).ConfigureAwait(true);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.ExternalException or TimeoutException)
+        {
+            // Clipboard access can be transiently unavailable or locked by another app; never crash the UI thread.
+        }
     }
 
     private Task SetClipboardTextAsync(string text) =>

@@ -1,3 +1,4 @@
+using System.Text;
 using System.Threading.Channels;
 using Avalonia.Threading;
 using Octopus.Core.Terminals;
@@ -162,10 +163,14 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     /// thousand wide, fully styled lines (4 MB kept under two thousand, too little to read back).
     /// </summary>
     public const long MaxScrollbackBytes = 8L * 1024 * 1024;
+    /// <summary>Maximum decoded UTF-8 byte length accepted for a single OSC 52 clipboard write (1 MiB).</summary>
+    public const int MaxOsc52ClipboardBytes = 1024 * 1024;
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private static readonly TimeSpan MinFrameInterval = TimeSpan.FromMilliseconds(16);
     private static readonly TimeSpan MaxRenderHold = TimeSpan.FromMilliseconds(150);
     private static readonly TimeSpan HistoryIdleRetention = TimeSpan.FromSeconds(60);
     private const long SearchRefreshIntervalMs = 200;
+    private long _clipboardWriteSeq;
 
     private readonly Lock _timerGate = new();
     private readonly int _scrollbackLines;
@@ -358,6 +363,20 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
 
     /// <summary>The program rang the bell.</summary>
     public event Action? Bell;
+
+    /// <summary>
+    /// The program wrote text to the clipboard via OSC 52 (or OSC 1337). Raised on the Avalonia UI thread.
+    /// </summary>
+    public event Action<string>? ClipboardWriteRequested;
+
+    /// <summary>
+    /// True when a clipboard write channel is actually available for this session (a local desktop view or
+    /// a clipboard-capable remote viewer). Controls whether DA1 advertises OSC 52 (<c>;52</c>).
+    /// </summary>
+    public bool AdvertiseOsc52 { get; init; }
+
+    /// <summary>Test hook overriding UI-thread dispatch for OSC 52 clipboard writes; defaults to <see cref="Dispatcher.UIThread"/>.</summary>
+    internal Action<Action>? ClipboardWriteDispatcher { get; set; }
 
     /// <summary>The process ended and its output has been read to the end.</summary>
     public event Action<TerminalExit>? Exited;
@@ -1179,7 +1198,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         ScrollbackMaxLines = _scrollbackLines,
         ScrollbackMaxBytes = MaxScrollbackBytes,
         ContinuationMaxBytes = IsMirror ? 0 : 256 * 1024,
-        Replies = new TerminalReplyProfile("Octopus", AdvertiseOsc52: false, _initialScheme),
+        Replies = new TerminalReplyProfile("Octopus", AdvertiseOsc52: !IsMirror && AdvertiseOsc52, _initialScheme),
     };
 
     // A mirror's connection says, at exact places in the output, what else happened to the terminal it mirrors.
@@ -1743,6 +1762,61 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     }
 
     void ITerminalEffects.Bell() => Dispatcher.UIThread.Post(() => Bell?.Invoke());
+
+    ClipboardWriteResult ITerminalEffects.ClipboardWrite(ClipboardTarget target, string mimeType, ReadOnlySpan<byte> data)
+    {
+        if (_disposed) return ClipboardWriteResult.Denied;
+        if (ClipboardWriteRequested is null) return ClipboardWriteResult.Denied;
+        if (target is not (ClipboardTarget.Standard or ClipboardTarget.Selection or ClipboardTarget.Primary))
+        {
+            return ClipboardWriteResult.Denied;
+        }
+        if (!string.IsNullOrEmpty(mimeType)
+            && !mimeType.StartsWith("text/plain", StringComparison.OrdinalIgnoreCase))
+        {
+            return ClipboardWriteResult.Denied;
+        }
+        if (data.Length > MaxOsc52ClipboardBytes)
+        {
+            return ClipboardWriteResult.Denied;
+        }
+
+        string text;
+        if (data.IsEmpty)
+        {
+            text = "";
+        }
+        else
+        {
+            try
+            {
+                text = StrictUtf8.GetString(data);
+            }
+            catch (DecoderFallbackException)
+            {
+                return ClipboardWriteResult.Denied;
+            }
+        }
+
+        var seq = Interlocked.Increment(ref _clipboardWriteSeq);
+        Action deliver = () =>
+        {
+            if (_disposed || Volatile.Read(ref _clipboardWriteSeq) != seq) return;
+            ClipboardWriteRequested?.Invoke(text);
+        };
+        if (ClipboardWriteDispatcher is { } dispatch)
+        {
+            dispatch(deliver);
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(deliver);
+        }
+        return ClipboardWriteResult.Success;
+    }
+
+    ClipboardReadDecision ITerminalEffects.ClipboardRead(in PendingClipboardRead request) =>
+        ClipboardReadDecision.Denied;
 
     void ITerminalEffects.SemanticPrompt(in SemanticPromptEvent e)
     {
