@@ -2176,9 +2176,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             && SameFilesystemPath(currentIdentity.CommonDirectory, authority.SourceCommonDirectory);
     }
 
-    private static string PermissionUnavailable(string reason) =>
-        new JsonObject { ["error"] = "permission_unavailable", ["message"] = reason }.ToJsonString();
-
     public async Task<JsonObject> PrepareSourceSnapshotAsync(string callerItemId, bool includeUncommitted, CancellationToken ct)
     {
         var callerProject = _index.FindProjectOf(callerItemId);
@@ -2390,10 +2387,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             if (sourceSnapshotId is not null)
             {
                 return ToolError(SourceSnapshotError("source_snapshot_unavailable", "source_snapshot_id requires spawning a new independent local worker; an existing or reused session cannot receive a verified first snapshot."));
-            }
-            if (requestedPermission is not null)
-            {
-                return ToolError(PermissionUnavailable("Typed permission overrides apply only when spawning a new local worker; an existing session keeps the permission it started with."));
             }
             if (existingItem.Id == callerItemId)
             {
@@ -2793,6 +2786,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         using var retryReservation = acquiredRetry;
 
 
+        var exactFeatureRetry = dedupKey is not null || sourceSnapshotId is not null || request.ExpectIndependentJudge;
         CollabTaskRecord? dup = null;
         if (dedupKey is not null || sourceSnapshotId is null)
         {
@@ -2807,14 +2801,14 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     && string.Equals(t.DedupKey, dedupKey, StringComparison.Ordinal)
                     && string.Equals(t.SourceSnapshotId, sourceSnapshotId, StringComparison.Ordinal)
                     && string.Equals(t.Goal.Trim(), trimmedGoal, StringComparison.Ordinal)
-                    && t.ContextFiles.SequenceEqual(request.ContextFiles, StringComparer.Ordinal)
+                    && (!exactFeatureRetry || t.ContextFiles.SequenceEqual(request.ContextFiles, StringComparer.Ordinal))
                     && (dedupKey is null
                         || (string.Equals(t.Title, taskTitle, StringComparison.Ordinal)
                             && string.Equals(t.BatchId, batchId, StringComparison.Ordinal)
                             && string.Equals(t.Stage, memberStage, StringComparison.Ordinal)))
                     && t.IndependentJudgeRequested == request.ExpectIndependentJudge
                     && (!request.ExpectIndependentJudge || string.Equals(t.IndependentJudgeContextHash, independentJudgeContextHash, StringComparison.Ordinal))
-                    && DelegationConfigurationMatches(t, dedupSurface, dedupPermission, request.Model, request.Effort, compareModelEffort: !request.ExpectIndependentJudge));
+                    && (!exactFeatureRetry || DelegationConfigurationMatches(t, dedupSurface, dedupPermission, request.Model, request.Effort, compareModelEffort: !request.ExpectIndependentJudge)));
             }
         }
         if (dup is null && dedupKey is not null)

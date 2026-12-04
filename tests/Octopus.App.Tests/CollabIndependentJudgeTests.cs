@@ -16,8 +16,8 @@ using Xunit;
 
 namespace Octopus.App.Tests;
 
-/// <summary>Vendor-independent arena judges and bounded artifact evidence handoff.</summary>
-public sealed class CollabArenaJudgeTests
+/// <summary>Vendor-independent judges and bounded artifact evidence handoff.</summary>
+public sealed class CollabIndependentJudgeTests
 {
     private sealed class RecordingBridge(string itemId, string agentId, string title, string cwd) : ICollabSessionBridge
     {
@@ -46,7 +46,7 @@ public sealed class CollabArenaJudgeTests
         public string Head { get; }
         public RepoFixture()
         {
-            Root = Directory.CreateTempSubdirectory("arena-judge-repo-").FullName;
+            Root = Directory.CreateTempSubdirectory("independent-judge-repo-").FullName;
             Worktree = Root + "-feature";
             Git(Root, "init", "-q", "-b", "main");
             File.WriteAllText(Path.Combine(Root, "version"), "root\n");
@@ -324,7 +324,7 @@ public sealed class CollabArenaJudgeTests
         var pin = prepared["snapshot_id"]!.GetValue<string>();
         HoldDelegatedGuiTurnsInFlight();
 
-        const string key = "arena-judge-seat";
+        const string key = "independent-judge-seat";
         var ordinary = DelegateRequest("cc", "guarded retry seat", pin, false);
         ordinary["dedup_key"] = key;
         var ordinaryResult = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", ordinary, ct));
@@ -348,7 +348,7 @@ public sealed class CollabArenaJudgeTests
         var sealRefusal = await coordinator.CallToolAsync(parent.Id, "batch_seal", new JsonObject { ["batch_id"] = batchId }, ct);
         Assert.Contains("has no members", sealRefusal["content"]![0]!["text"]!.GetValue<string>());
 
-        const string judgeKey = "arena-judge-original";
+        const string judgeKey = "independent-judge-original";
         var judgeRequest = DelegateRequest("cc", "guarded original judge", pin, true);
         judgeRequest["dedup_key"] = judgeKey;
         var originalJudge = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", judgeRequest, ct));
@@ -1134,10 +1134,10 @@ public sealed class CollabArenaJudgeTests
         var pin = prepared["snapshot_id"]!.GetValue<string>();
         HoldDelegatedGuiTurnsInFlight();
 
-        const string key = "arena-judge-title-seat";
+        const string key = "independent-judge-title-seat";
         var original = DelegateRequest("cc", "normalized title judge", pin, true);
         original["dedup_key"] = key;
-        original["title"] = "  Arena Retry Seat  ";
+        original["title"] = "  Independent Judge Retry Seat  ";
         var originalResult = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", original, ct));
         Assert.Null(originalResult["error"]);
         Assert.Equal("planned", originalResult["independent_judge"]?["status"]?.GetValue<string>());
@@ -1146,7 +1146,7 @@ public sealed class CollabArenaJudgeTests
         // The effective title is trimmed at creation, so an exact retry in trimmed form matches the same seat.
         var retry = DelegateRequest("cc", "normalized title judge", pin, true);
         retry["dedup_key"] = key;
-        retry["title"] = "Arena Retry Seat";
+        retry["title"] = "Independent Judge Retry Seat";
         var deduplicated = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", retry, ct));
         Assert.Null(deduplicated["error"]);
         Assert.True(deduplicated["deduplicated"]?.GetValue<bool>());
@@ -1308,7 +1308,7 @@ public sealed class CollabArenaJudgeTests
         var settings = AppHost.Get<Octopus.Storage.ISettingsStore>();
         settings.Update(model => model.Agents.DefaultModel = "eff-model-1");
 
-        const string key = "arena-judge-effective-config";
+        const string key = "independent-judge-effective-config";
         var original = DelegateRequest("cc", "effective config judge", pin, true);
         original["dedup_key"] = key;
         var originalResult = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", original, ct));
@@ -1566,7 +1566,7 @@ public sealed class CollabArenaJudgeTests
         {
             if (Interlocked.Increment(ref waitingCount) == 2) secondWaiting.TrySetResult();
         }));
-        const string key = "arena-judge-queued-default-drift";
+        const string key = "independent-judge-queued-default-drift";
         try
         {
             var firstRequest = DelegateRequest("cc", "queued default drift judge", pin, true);
@@ -1635,7 +1635,7 @@ public sealed class CollabArenaJudgeTests
         {
             if (Interlocked.Increment(ref waitingCount) == 2) secondWaiting.TrySetResult();
         }));
-        const string key = "arena-judge-queued-route-drift";
+        const string key = "independent-judge-queued-route-drift";
         try
         {
             var firstRequest = DelegateRequest("cc", "queued route drift judge", pin, true);

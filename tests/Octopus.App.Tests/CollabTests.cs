@@ -257,6 +257,74 @@ public sealed class CollabTests
     }
 
     [AvaloniaFact, FreshApp]
+    public async Task Existing_session_delivery_accepts_a_valid_permission_without_changing_the_session()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (parent, _, coordinator, dir) = await SetUpParentAsync("octopus-collab-existing-permission-");
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.FindProjectOf(parent.Id)!;
+        var peer = new ProjectItem
+        {
+            Kind = ProjectItemKind.Agent,
+            AgentId = "codex",
+            Title = "Peer Codex",
+            Surface = AgentSurface.Gui,
+            Launch = new AgentLaunchOptions { Permission = PermissionModes.Plan },
+        };
+        projects.AddItem(project, peer, activate: false);
+        var peerBridge = new FakeGuiBridge(peer.Id, "codex", peer.Title, dir);
+        coordinator.RegisterGuiSession(peerBridge);
+
+        var result = await coordinator.CallToolAsync(parent.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = peer.Id,
+            ["goal"] = "Review the current diff.",
+            ["surface"] = "gui",
+            ["permission"] = "default",
+        }, ct);
+
+        Assert.Null(result["isError"]);
+        var receipt = Body(result);
+        Assert.True(receipt["reused_existing_session"]!.GetValue<bool>());
+        Assert.Single(peerBridge.DeliveredPrompts);
+        Assert.Equal(PermissionModes.Plan, peer.Launch?.Permission);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Ordinary_unkeyed_retry_reuses_the_same_goal_when_context_and_launch_selectors_differ()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (parent, _, coordinator, _) = await SetUpParentAsync("octopus-collab-ordinary-retry-");
+        HoldDelegatedGuiTurnsInFlight();
+        var first = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = "codex",
+            ["title"] = "Ordinary retry",
+            ["goal"] = "Inspect the ordinary retry behavior.",
+            ["surface"] = "gui",
+        }, ct));
+        Assert.Null(first["error"]);
+
+        var retryResult = await coordinator.CallToolAsync(parent.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = "codex",
+            ["title"] = "Ordinary retry with another title",
+            ["goal"] = "Inspect the ordinary retry behavior.",
+            ["surface"] = "gui",
+            ["permission"] = "plan",
+            ["model"] = "retry-model",
+            ["effort"] = "low",
+            ["context_files"] = new JsonArray("updated-context.md"),
+        }, ct);
+
+        Assert.Null(retryResult["isError"]);
+        var retry = Body(retryResult);
+        Assert.True(retry["deduplicated"]!.GetValue<bool>());
+        Assert.Equal(first["task_id"]!.GetValue<string>(), retry["task_id"]!.GetValue<string>());
+        Assert.Equal(first["delivery_id"]!.GetValue<string>(), retry["delivery_id"]!.GetValue<string>());
+    }
+
+    [AvaloniaFact, FreshApp]
     public async Task Thread_only_same_turn_progress_and_final_use_the_admitted_delivery()
     {
         var ct = TestContext.Current.CancellationToken;

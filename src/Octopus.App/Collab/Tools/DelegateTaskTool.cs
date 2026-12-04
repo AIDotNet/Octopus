@@ -70,7 +70,7 @@ public sealed class DelegateTaskTool : ICollabTool
             ["expect_independent_judge"] = new JsonObject
             {
                 ["type"] = "boolean",
-                ["description"] = "Optional vendor-independence assertion for Arena judging. Only valid for a newly spawned local GUI read_only delegate with source_snapshot_id. The host resolves the caller and judge backends at dispatch, refuses a known same-vendor or unverifiable judge, labels an unknown-parent fallback as unchecked in the receipt, and rechecks the launched backend before the first prompt.",
+                ["description"] = "Optional vendor-independence assertion for an independent judge. Only valid for a newly spawned local GUI read_only delegate with source_snapshot_id. The host resolves the caller and judge backends at dispatch, refuses a known same-vendor or unverifiable judge, labels an unknown-parent fallback as unchecked in the receipt, and rechecks the launched backend before the first prompt.",
             },
             ["dedup_key"] = new JsonObject
             {
