@@ -179,6 +179,10 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public bool SupportsAcpV2 =>
         SupportsAcpGui && _sharedCapabilities.Contains(RemoteMethods.CapabilityAcpV2);
 
+    /// <summary>Both sides support mid-session agent switching (<see cref="RemoteMethods.CapabilityAcpSwitchAgent"/>).</summary>
+    public bool SupportsAcpSwitchAgent =>
+        SupportsAcpGui && _sharedCapabilities.Contains(RemoteMethods.CapabilityAcpSwitchAgent);
+
     /// <summary>The host supports branch workspaces (<see cref="RemoteMethods.WorkspaceOptions"/> and <see cref="RemoteMethods.WorkspaceCreate"/>).</summary>
     public bool SupportsWorkspaces =>
         _sharedCapabilities.Contains(RemoteMethods.CapabilityWorkspaces);
@@ -639,8 +643,31 @@ public sealed class RemoteHostClient : IAsyncDisposable
         CallAsync(RemoteMethods.AcpRespond, answer, RemoteJsonContext.Default.AcpRespondMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
 
     public Task SetConversationOptionAsync(string itemId, string kind, string value, CancellationToken cancellationToken = default) =>
-        CallAsync(RemoteMethods.AcpSetOption, new AcpSetOptionMessage { ItemId = itemId, Kind = kind, Value = value },
+        SetConversationOptionAsync(itemId, kind, value, configId: null, cancellationToken);
+
+    public Task SetConversationOptionAsync(string itemId, string kind, string value, string? configId, CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.AcpSetOption, new AcpSetOptionMessage { ItemId = itemId, Kind = kind, Value = value, ConfigId = configId },
             RemoteJsonContext.Default.AcpSetOptionMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
+
+    /// <summary>Switches the active agent inside a host GUI conversation (or discards/reverts a pending handoff).</summary>
+    public Task SwitchConversationAgentAsync(
+        string itemId,
+        string? targetAgentId,
+        bool carryContext = true,
+        string action = AcpSwitchAgentActions.Switch,
+        CancellationToken cancellationToken = default) =>
+        CallAsync(
+            RemoteMethods.AcpSwitchAgent,
+            new AcpSwitchAgentMessage
+            {
+                ItemId = itemId,
+                Action = action,
+                TargetAgentId = targetAgentId,
+                CarryContext = carryContext,
+            },
+            RemoteJsonContext.Default.AcpSwitchAgentMessage,
+            RemoteJsonContext.Default.Nothing,
+            cancellationToken);
 
     /// <summary>Manages queued follow-up prompts on the host (send now, move up/down, remove, or clear).</summary>
     public Task ManageQueueAsync(string itemId, string action, string? promptId = null, CancellationToken cancellationToken = default) =>

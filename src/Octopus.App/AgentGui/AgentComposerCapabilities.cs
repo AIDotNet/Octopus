@@ -273,6 +273,7 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
     private bool _sessionInitialized;
     private bool _hasLiveEffort;
     private bool _hasSessionModels;
+    private bool _remotePermissionViaMode;
     private bool _syncing;
     private int _highlightedModelIndex = -1;
     private IReadOnlyList<string> _effortStepLabels = [];
@@ -1124,33 +1125,131 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         }
     }
 
+    /// <summary>Updates image attachment button visibility for host-owned remote conversations.</summary>
+    internal void SetRemoteUploadSupported(bool supported) => SupportsImageAttachments = supported;
+
     /// <summary>Shows only choices exported by an existing host-owned conversation, using the same desktop pickers.</summary>
-    internal void UpdateFromRemote(Octopus.Remote.Protocol.AcpComposerMessage composer)
+    internal void UpdateFromRemote(
+        Octopus.Remote.Protocol.AcpComposerMessage composer,
+        bool supportsUpload = false,
+        bool promoteLegacyPermissions = false)
     {
         _syncing = true;
         try
         {
             _sessionInitialized = true;
-            SupportsSlashCommands = SupportsFileMentions = SupportsImageAttachments = false;
-            ShowPermissionSelector = ShowFastToggle = ShowThinkingToggle = ShowCustomOptionsButton = false;
+            SupportsSlashCommands = SupportsFileMentions = false;
+            SupportsImageAttachments = supportsUpload;
             AllCommands.Clear();
-            PermissionChoices.Clear();
-            CustomConfigOptions.Clear();
             _modeConfigId = _modelConfigId = null;
-            _effortConfigId = "effort";
-            ModeOptions = composer.Modes.Select(o => new SelectOption(o.Id, o.Label)).ToList();
-            SelectedModeId = composer.Mode;
-            ShowModeSelector = composer.Modes.Count > 1;
-            RebuildModeChoices(composer.Modes.Select(o => (o.Id, o.Label, o.Detail)));
+            _effortConfigId = Octopus.Remote.Protocol.AcpOptionKinds.Effort;
+            _fastConfigId = Octopus.Remote.Protocol.AcpOptionKinds.Fast;
+            _fastConfigIsBoolean = true;
+            _thinkingConfigId = Octopus.Remote.Protocol.AcpOptionKinds.Thinking;
+
+            var hasDedicatedPermissions = composer.Permissions is { Count: > 0 };
+            var modesAreLegacyPermissions = !hasDedicatedPermissions
+                && promoteLegacyPermissions
+                && composer.Modes.Count > 1
+                && composer.Modes.All(o => PermissionModes.All.Contains(o.Id, StringComparer.OrdinalIgnoreCase));
+
+            if (hasDedicatedPermissions)
+            {
+                _remotePermissionViaMode = false;
+                var perms = composer.Permissions!;
+                PermissionOptions = perms.Select(o => new SelectOption(o.Id, o.Label)).ToList();
+                SelectedPermissionId = composer.Permission;
+                ShowPermissionSelector = perms.Count > 1;
+                RebuildPermissionChoices(perms.Select(o => (o.Id, o.Label)));
+
+                // Avoid showing duplicate Mode + Permission chips when the host mirrored permissions into Modes
+                // for older clients that do not understand the Permissions field.
+                var modesDuplicatePermissions = composer.Modes.Count == perms.Count
+                    && composer.Modes.Select(m => m.Id).SequenceEqual(perms.Select(p => p.Id), StringComparer.Ordinal);
+                if (modesDuplicatePermissions)
+                {
+                    ModeOptions = [];
+                    SelectedModeId = null;
+                    ShowModeSelector = false;
+                    ModeChoices.Clear();
+                }
+                else
+                {
+                    ModeOptions = composer.Modes.Select(o => new SelectOption(o.Id, o.Label)).ToList();
+                    SelectedModeId = composer.Mode;
+                    ShowModeSelector = composer.Modes.Count > 1;
+                    RebuildModeChoices(composer.Modes.Select(o => (o.Id, o.Label, o.Detail)));
+                }
+            }
+            else if (modesAreLegacyPermissions)
+            {
+                _remotePermissionViaMode = true;
+                PermissionOptions = composer.Modes.Select(o => new SelectOption(o.Id, o.Label)).ToList();
+                SelectedPermissionId = composer.Mode;
+                ShowPermissionSelector = composer.Modes.Count > 1;
+                RebuildPermissionChoices(composer.Modes.Select(o => (o.Id, o.Label)));
+                ModeOptions = [];
+                SelectedModeId = null;
+                ShowModeSelector = false;
+                ModeChoices.Clear();
+            }
+            else
+            {
+                _remotePermissionViaMode = false;
+                PermissionOptions = [];
+                PermissionChoices.Clear();
+                ShowPermissionSelector = false;
+                ModeOptions = composer.Modes.Select(o => new SelectOption(o.Id, o.Label)).ToList();
+                SelectedModeId = composer.Mode;
+                ShowModeSelector = composer.Modes.Count > 1;
+                RebuildModeChoices(composer.Modes.Select(o => (o.Id, o.Label, o.Detail)));
+            }
+
             _hasSessionModels = composer.Models.Count > 0;
-            _sessionModelItems = composer.Models.Select(o => (o.Id, o.Label, o.Detail, (string?)null)).ToList();
+            _sessionModelItems = composer.Models.Select(o => (o.Id, o.Label, o.Detail, o.Meta)).ToList();
             SelectedModelId = composer.Model;
             RebuildEffectiveSessionModels();
+
             _hasLiveEffort = composer.Efforts.Count > 0;
             EffortOptions = composer.Efforts.Select(o => new SelectOption(o.Id, o.Label)).ToList();
             SelectedEffortId = composer.Effort;
             ShowEffortSelector = _hasLiveEffort;
             RebuildEffortChoices(composer.Efforts.Select(o => (o.Id, o.Label, o.Detail)));
+
+            ShowFastToggle = composer.ShowFastToggle == true;
+            FastMode = composer.FastMode == true;
+            ShowThinkingToggle = composer.ShowThinkingToggle == true;
+            ThinkingEnabled = composer.ThinkingEnabled ?? true;
+
+            CustomConfigOptions.Clear();
+            if (composer.CustomOptions is { Count: > 0 } customOptions)
+            {
+                foreach (var opt in customOptions)
+                {
+                    var acpOpt = new AcpSessionConfigOption
+                    {
+                        Id = opt.Id,
+                        Name = opt.Name,
+                        Description = opt.Description,
+                        Type = opt.IsBoolean ? "boolean" : "select",
+                        CurrentBoolValue = opt.IsBoolean ? opt.BoolValue : null,
+                        CurrentValue = opt.IsBoolean ? null : opt.SelectedValue,
+                        Options = opt.Choices?.Select(c => new AcpConfigSelectOption
+                        {
+                            Value = c.Id,
+                            Name = c.Label,
+                            Description = c.Detail,
+                            GroupName = c.Meta,
+                        }).ToList() ?? [],
+                    };
+                    if (opt.IsBoolean || acpOpt.Options.Count > 0)
+                    {
+                        CustomConfigOptions.Add(new CustomConfigOptionViewModel(acpOpt, _onConfigSelectChanged, _onConfigBoolChanged));
+                    }
+                }
+            }
+            ShowCustomOptionsButton = CustomConfigOptions.Count > 0;
+
             SyncAllSelectionStates();
             RebuildCapabilityBadges();
         }
@@ -1802,7 +1901,11 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         OnPropertyChanged(nameof(PermissionIcon));
         OnPropertyChanged(nameof(IsPermissionDanger));
         if (_syncing || string.IsNullOrEmpty(value)) return;
-        if (_onPermissionChanged is not null)
+        if (_remotePermissionViaMode && _onModeChanged is not null)
+        {
+            _ = _onModeChanged(value);
+        }
+        else if (_onPermissionChanged is not null)
         {
             _ = _onPermissionChanged(value);
         }

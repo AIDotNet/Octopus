@@ -430,12 +430,27 @@ public sealed class BotDockController : IDisposable
 
     private void Focus(DockPane pane)
     {
+        var targetContent = _active && !_disposed ? _registry.Find(pane.Id) : null;
         _syncing = true;
-        try { Layout.Activate(pane); }
-        finally { _syncing = false; }
-        if (_active && !_disposed)
+        try
         {
-            _registry.Find(pane.Id)?.FocusContent();
+            if (targetContent is not null)
+            {
+                if (pane.Group is { } group)
+                {
+                    group.ActivePane = pane;
+                }
+                Layout.ActivePane = pane;
+            }
+            else
+            {
+                Layout.Activate(pane);
+            }
+        }
+        finally { _syncing = false; }
+        if (targetContent is not null && !_disposed)
+        {
+            targetContent.FocusContent();
         }
     }
 

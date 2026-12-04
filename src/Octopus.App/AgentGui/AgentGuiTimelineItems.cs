@@ -3698,6 +3698,12 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     public string AgentId { get; }
     public string AgentName { get; }
 
+    /// <summary>
+    /// Shown above assistant turns once a session spans multiple agents, making per-turn authorship obvious at a glance.
+    /// Hidden in ordinary single-agent conversations to preserve minimal visual density.
+    /// </summary>
+    [ObservableProperty] public partial bool ShowAgentBadge { get; set; }
+
     /// <summary>Ordered chronological stream of work clusters, Markdown prose blocks, and inline images (Scheme A).</summary>
     public ObservableCollection<AssistantSegment> Segments { get; } = [];
 
@@ -6169,4 +6175,171 @@ public sealed partial class ImpactedFileItemViewModel : ObservableObject
         if (CanOpenDiff) _openDiff!(FullPath);
         else if (CanOpenFile) _openFile!(FullPath);
     }
+}
+
+public enum AgentSwitchDividerStatus
+{
+    Connecting,
+    Pending,
+    Delivered,
+    Clean,
+    Failed,
+}
+
+/// <summary>
+/// Inline timeline divider inserted whenever the user switches agents mid-session (inspired by T3 Code).
+/// Tracks handoff delivery status, lets users inspect or skip a pending handoff, and offers one-click rollback on failure.
+/// </summary>
+public sealed partial class AgentSwitchDividerItem : AgentTimelineItem
+{
+    private readonly Action<AgentSwitchDividerItem>? _viewHandoff;
+    private readonly Action<AgentSwitchDividerItem>? _dropHandoff;
+    private readonly Action<AgentSwitchDividerItem>? _rollback;
+
+    public AgentSwitchDividerItem(
+        string fromAgentId,
+        string fromAgentName,
+        string toAgentId,
+        string toAgentName,
+        AgentSwitchDividerStatus status,
+        int turnCount = 0,
+        int changedFileCount = 0,
+        string? handoffPreview = null,
+        string? notePath = null,
+        Action<AgentSwitchDividerItem>? viewHandoff = null,
+        Action<AgentSwitchDividerItem>? dropHandoff = null,
+        Action<AgentSwitchDividerItem>? rollback = null,
+        bool isDelta = false)
+    {
+        FromAgentId = fromAgentId;
+        FromAgentName = fromAgentName;
+        ToAgentId = toAgentId;
+        ToAgentName = toAgentName;
+        TurnCount = turnCount;
+        ChangedFileCount = changedFileCount;
+        IsDelta = isDelta;
+        HandoffPreview = handoffPreview;
+        NotePath = notePath;
+        _viewHandoff = viewHandoff;
+        _dropHandoff = dropHandoff;
+        _rollback = rollback;
+        Status = status;
+    }
+
+    public string FromAgentId { get; }
+    public string FromAgentName { get; }
+    public string ToAgentId { get; }
+    public string ToAgentName { get; }
+    public int TurnCount { get; private set; }
+    public int ChangedFileCount { get; private set; }
+    public bool IsDelta { get; private set; }
+    public string? NotePath { get; private set; }
+    public DateTimeOffset Timestamp { get; } = DateTimeOffset.UtcNow;
+
+    public void UpdateHandoffMetadata(int turnCount, int changedFileCount, bool isDelta, string? preview, string? notePath)
+    {
+        TurnCount = turnCount;
+        ChangedFileCount = changedFileCount;
+        IsDelta = isDelta;
+        HandoffPreview = preview;
+        NotePath = notePath;
+        OnPropertyChanged(nameof(StatusText));
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasHandoffPreview), nameof(CanViewHandoff))]
+    public partial string? HandoffPreview { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(
+        nameof(StatusText),
+        nameof(IsConnecting),
+        nameof(IsPending),
+        nameof(IsFailed),
+        nameof(CanViewHandoff),
+        nameof(CanDropHandoff),
+        nameof(CanRollback))]
+    public partial AgentSwitchDividerStatus Status { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasErrorMessage))]
+    public partial string? ErrorMessage { get; set; }
+
+    public bool IsConnecting => Status == AgentSwitchDividerStatus.Connecting;
+    public bool IsPending => Status == AgentSwitchDividerStatus.Pending;
+    public bool IsFailed => Status == AgentSwitchDividerStatus.Failed;
+    public bool HasErrorMessage => !string.IsNullOrWhiteSpace(ErrorMessage);
+    public bool HasHandoffPreview => !string.IsNullOrWhiteSpace(HandoffPreview);
+    public bool CanViewHandoff => HasHandoffPreview && _viewHandoff is not null && Status is AgentSwitchDividerStatus.Pending or AgentSwitchDividerStatus.Delivered;
+    public bool CanDropHandoff => Status == AgentSwitchDividerStatus.Pending && _dropHandoff is not null;
+    public bool CanRollback => Status is AgentSwitchDividerStatus.Failed or AgentSwitchDividerStatus.Pending && _rollback is not null;
+    public string RollbackLabel => AppLangResources.Format(AppLangResourceKind.AgentGuiSwitchRollback, FromAgentName);
+
+    public string StatusText => Status switch
+    {
+        AgentSwitchDividerStatus.Connecting => AppLangResources.Format(AppLangResourceKind.AgentGuiSwitchDividerConnecting, ToAgentName),
+        AgentSwitchDividerStatus.Pending => IsDelta
+            ? AppLangResources.Format(AppLangResourceKind.AgentGuiSwitchDeltaPending, TurnCount)
+            : ChangedFileCount > 0
+                ? AppLangResources.Format(AppLangResourceKind.AgentGuiSwitchDividerPendingWithFiles, TurnCount, ChangedFileCount)
+                : AppLangResources.Format(AppLangResourceKind.AgentGuiSwitchDividerPending, TurnCount),
+        AgentSwitchDividerStatus.Delivered => IsDelta
+            ? AppLangResources.Format(AppLangResourceKind.AgentGuiSwitchDeltaDelivered, TurnCount)
+            : ChangedFileCount > 0
+                ? AppLangResources.Format(AppLangResourceKind.AgentGuiSwitchDividerDeliveredWithFiles, TurnCount, ChangedFileCount)
+                : AppLangResources.Format(AppLangResourceKind.AgentGuiSwitchDividerDelivered, TurnCount),
+        AgentSwitchDividerStatus.Clean => AppLangResources.Get(AppLangResourceKind.AgentGuiSwitchDividerClean),
+        _ => AppLangResources.Format(AppLangResourceKind.AgentGuiSwitchDividerFailed, ToAgentName),
+    };
+
+    [RelayCommand]
+    private void ViewHandoff()
+    {
+        if (CanViewHandoff) _viewHandoff!(this);
+    }
+
+    [RelayCommand]
+    private void DropHandoff()
+    {
+        if (CanDropHandoff) _dropHandoff!(this);
+    }
+
+    [RelayCommand]
+    private void Rollback()
+    {
+        if (CanRollback) _rollback!(this);
+    }
+}
+
+/// <summary>One selectable ACP agent entry inside the composer's upward Agent Switcher popover.</summary>
+public sealed partial class AgentSwitchChoiceViewModel : ObservableObject
+{
+    private readonly Func<string, Task> _select;
+
+    public AgentSwitchChoiceViewModel(
+        string agentId,
+        string agentName,
+        string? subtitle,
+        bool isCurrent,
+        bool wasInSession,
+        Func<string, Task> select)
+    {
+        AgentId = agentId;
+        AgentName = agentName;
+        Subtitle = subtitle;
+        IsCurrent = isCurrent;
+        WasInSession = wasInSession;
+        _select = select;
+    }
+
+    public string AgentId { get; }
+    public string AgentName { get; }
+    public string? Subtitle { get; }
+    public bool HasSubtitle => !string.IsNullOrWhiteSpace(Subtitle);
+    public bool IsCurrent { get; }
+    public bool WasInSession { get; }
+    public bool ShowInSessionBadge => WasInSession && !IsCurrent;
+
+    [RelayCommand]
+    private Task SelectAsync() => _select(AgentId);
 }

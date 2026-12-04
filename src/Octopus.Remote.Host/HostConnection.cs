@@ -377,6 +377,11 @@ internal sealed class HostConnection : IAsyncDisposable
             await _workspace.SetConversationOptionAsync(request).ConfigureAwait(false);
             return new Nothing();
         });
+        _connection.Handle(RemoteMethods.AcpSwitchAgent, json.AcpSwitchAgentMessage, json.Nothing, async (request, _) =>
+        {
+            await _workspace.SwitchConversationAgentAsync(request).ConfigureAwait(false);
+            return new Nothing();
+        });
         _connection.Handle(RemoteMethods.AcpQueueAction, json.AcpQueueActionMessage, json.Nothing, async (request, _) =>
         {
             await _workspace.ManageQueueAsync(request).ConfigureAwait(false);

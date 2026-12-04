@@ -974,6 +974,20 @@
         <!-- Assistant turn (Scheme A): Chronological Interleaved Block Stream -->
         <DataTemplate DataType="gui:AssistantTurnItem">
             <StackPanel Margin="0,2,0,8" Spacing="8">
+                <!-- Per-turn agent attribution header shown automatically once a session switches agents -->
+                <StackPanel IsVisible="{Binding ShowAgentBadge}"
+                            Orientation="Horizontal"
+                            Spacing="5"
+                            Margin="0,0,0,-2"
+                            Opacity="0.82">
+                    <common:AgentIcon AgentId="{Binding AgentId}" AgentName="{Binding AgentName}" Size="12" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding AgentName}"
+                               FontSize="11"
+                               FontWeight="SemiBold"
+                               Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+
                 <ItemsControl ItemsSource="{Binding Segments}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
@@ -1274,6 +1288,77 @@
                     </Button>
                 </Grid>
             </Border>
+        </DataTemplate>
+
+        <!-- T3-inspired inline divider marking an in-session agent switch & context handoff boundary -->
+        <DataTemplate DataType="gui:AgentSwitchDividerItem">
+            <StackPanel Margin="0,8,0,8" Spacing="4">
+                <Grid ColumnDefinitions="*,Auto,*" ColumnSpacing="10">
+                    <Border Grid.Column="0" Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" VerticalAlignment="Center" />
+                    <Border Grid.Column="1"
+                            Classes="agentSwitchPill"
+                            Classes.pending="{Binding IsPending}"
+                            Classes.failed="{Binding IsFailed}">
+                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Margin="0,0,6,0">
+                                <common:AgentIcon AgentId="{Binding FromAgentId}" AgentName="{Binding FromAgentName}" Size="12" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding FromAgentName}"
+                                           FontSize="11"
+                                           FontWeight="Medium"
+                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                           VerticalAlignment="Center" />
+                                <lucide:LucideIcon Kind="ArrowRight" Size="11"
+                                                   Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                   VerticalAlignment="Center" />
+                                <common:AgentIcon AgentId="{Binding ToAgentId}" AgentName="{Binding ToAgentName}" Size="12" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding ToAgentName}"
+                                           FontSize="11"
+                                           FontWeight="SemiBold"
+                                           Foreground="{arc:ArcDesignTokenResource Foreground}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                            <TextBlock Text="·" FontSize="11" Foreground="{arc:ArcDesignTokenResource TextMuted}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <arc:ArcSpinner Width="10" Height="10" IsVisible="{Binding IsConnecting}" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding StatusText}"
+                                           FontSize="11"
+                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                            <Button Classes="textLink accent"
+                                    Margin="8,0,0,0"
+                                    IsVisible="{Binding CanViewHandoff}"
+                                    Command="{Binding ViewHandoffCommand}"
+                                    VerticalAlignment="Center">
+                                <TextBlock FontSize="11" Text="{l:AppLangResource AgentGuiSwitchViewHandoff}" />
+                            </Button>
+                            <Button Classes="textLink"
+                                    Margin="8,0,0,0"
+                                    IsVisible="{Binding CanDropHandoff}"
+                                    Command="{Binding DropHandoffCommand}"
+                                    VerticalAlignment="Center">
+                                <TextBlock FontSize="11" Text="{l:AppLangResource AgentGuiSwitchDropHandoff}" />
+                            </Button>
+                            <Button Classes="textLink accent"
+                                    Margin="8,0,0,0"
+                                    IsVisible="{Binding CanRollback}"
+                                    Command="{Binding RollbackCommand}"
+                                    VerticalAlignment="Center">
+                                <TextBlock FontSize="11" FontWeight="SemiBold" Text="{Binding RollbackLabel}" />
+                            </Button>
+                        </WrapPanel>
+                    </Border>
+                    <Border Grid.Column="2" Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" VerticalAlignment="Center" />
+                </Grid>
+                <TextBlock IsVisible="{Binding HasErrorMessage}"
+                           Text="{Binding ErrorMessage}"
+                           FontSize="11"
+                           Foreground="{arc:ArcDesignTokenResource Danger}"
+                           HorizontalAlignment="Center"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap"
+                           MaxWidth="560" />
+            </StackPanel>
         </DataTemplate>
 
         <!-- Interactive Out-of-Band URL Elicitation Strip (ACP elicitation/create mode=url) -->

@@ -97,6 +97,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     private readonly HashSet<int> _activeTurnEpochs = [];
     private readonly HashSet<int> _cancelledTurnEpochs = [];
     private readonly HashSet<string> _terminalCancelRequests = [];
+    private readonly Dictionary<string, (string? Kind, string? Name)> _knownToolCalls = new(StringComparer.Ordinal);
     private int _nextTurnEpoch;
 
     private sealed class AgentOwnedTerminalState
@@ -1137,7 +1138,28 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             case "tool_call":
             case "tool_call_update":
             {
-                var tc = AcpProtocolParser.ParseToolCallUpdate(upd, _options.Dialect);
+                var toolCallId = AcpProtocolParser.TryStr(upd, "toolCallId");
+                string? knownKind = null;
+                string? knownName = null;
+                if (!string.IsNullOrEmpty(toolCallId) && _knownToolCalls.TryGetValue(toolCallId, out var known))
+                {
+                    knownKind = known.Kind;
+                    knownName = known.Name;
+                }
+                var tc = AcpProtocolParser.ParseToolCallUpdate(upd, _options.Dialect, knownKind, knownName);
+                if (!string.IsNullOrEmpty(tc.ToolCallId))
+                {
+                    var mergedKind = !string.IsNullOrWhiteSpace(tc.Kind) ? tc.Kind : knownKind;
+                    var mergedName = !string.IsNullOrWhiteSpace(tc.Name) ? tc.Name : knownName;
+                    if (mergedKind is not null || mergedName is not null)
+                    {
+                        if (_knownToolCalls.Count >= 512 && !_knownToolCalls.ContainsKey(tc.ToolCallId))
+                        {
+                            _knownToolCalls.Clear();
+                        }
+                        _knownToolCalls[tc.ToolCallId] = (mergedKind, mergedName);
+                    }
+                }
                 if (!isReplay)
                 {
                     foreach (var terminalId in tc.TerminalIds)

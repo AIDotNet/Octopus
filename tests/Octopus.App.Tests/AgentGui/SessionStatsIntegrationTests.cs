@@ -10,8 +10,10 @@ using Octopus.App.AgentGui;
 using Octopus.App.Composition;
 using Octopus.App.Explorer.Sessions;
 using Octopus.App.Services;
+using Octopus.App.Shell;
 using Octopus.App.Workspace;
 using Octopus.Core.Agents;
+using Octopus.Core.Projects;
 using Octopus.Platform;
 using Octopus.Storage;
 using Xunit;
@@ -279,6 +281,88 @@ public sealed class SessionStatsIntegrationTests
         {
             window.Close();
             vm.Dispose();
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Switching_back_to_agent_session_with_usage_stats_does_not_open_usage_hover_card()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-stats-switch-").FullName;
+        var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+        var settings = AppHost.Get<ISettingsStore>();
+        settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+
+        fakeFactory.ConfigureNext = session =>
+        {
+            session.SessionId = "sess-stats-switch-1";
+            session.PromptHandler = (s, _, _, _) =>
+            {
+                s.Emit(new AcpToolCallEvent(new AcpToolCallUpdate { ToolCallId = "tc-exec-1", Kind = "execute", Title = "List issues", Status = "completed" }));
+                s.Emit(new AcpUsageEvent(new AcpContextUsage { Used = 22_436, Size = 1_048_576 }));
+                s.Emit(new AcpTextDeltaEvent("assistant", "Done.", null));
+                return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+            };
+        };
+
+        var window = new MainWindow();
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(tempDir, "switch-proj");
+        var opener = AppHost.Get<IItemOpener>();
+        var registry = AppHost.Get<ITabContentRegistry>();
+
+        try
+        {
+            var agentItem = opener.OpenAgent("claude")!;
+            Dispatcher.UIThread.RunJobs();
+
+            var view = Assert.IsType<AgentGuiTabView>(registry.Find(agentItem.Id));
+            var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready);
+
+            vm.InputText = "Scan issues";
+            await vm.SendPromptAsync();
+            await WaitUntilAsync(() => vm.HasUsageStats);
+            Assert.False(vm.HasImpactedFiles);
+            Assert.False(vm.HasCollabParent);
+
+            window.UpdateLayout();
+            Frames.Pump();
+
+            var usageHoverCard = view.FindControl<TKCode.Arc.HoverCard>("UsageStatsHoverCard");
+            Assert.NotNull(usageHoverCard);
+            Assert.False(usageHoverCard.IsOpen);
+
+            var openedCount = 0;
+            usageHoverCard.Opened += (_, _) => openedCount++;
+
+            // Open a second tab, then switch back to the first session (the warm-tab sidebar/shortcut switch path).
+            var otherItem = opener.OpenTerminal()!;
+            Dispatcher.UIThread.RunJobs();
+            Frames.Pump();
+
+            projects.ActivateItem(agentItem.Id);
+            Dispatcher.UIThread.RunJobs();
+            Frames.Pump();
+
+            Assert.False(usageHoverCard.IsOpen, "Usage hover card must not open when switching back to a session.");
+            Assert.Equal(0, openedCount);
+
+            // Opening a background tab behind this session must not open the hover card either.
+            var quiet = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "bg-zsh" };
+            projects.AddItem(project, quiet, activate: false);
+            Dispatcher.UIThread.RunJobs();
+            Frames.Pump();
+
+            Assert.False(usageHoverCard.IsOpen, "Usage hover card must not open when a background tab opens behind the session.");
+            Assert.Equal(0, openedCount);
+        }
+        finally
+        {
+            window.Close();
             try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }

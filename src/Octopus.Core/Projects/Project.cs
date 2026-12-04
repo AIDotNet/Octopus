@@ -119,6 +119,11 @@ public sealed class ProjectItem
     /// <summary>Agent (GUI): the ACP session id reported by <c>session/new</c> so the session can be resumed or continued in a terminal.</summary>
     public string? AcpSessionId { get; set; }
     /// <summary>
+    /// Ordered history of agent segments recorded when the user switches agents within this GUI session.
+    /// Null for ordinary single-agent sessions.
+    /// </summary>
+    public List<AgentSessionSegment>? AgentSegments { get; set; }
+    /// <summary>
     /// Collaboration: id of the parent agent <see cref="ProjectItem"/> that directly spawned this agent session.
     /// When set, this item is displayed nested underneath its parent in the sidebar and in the parent's collab ribbon.
     /// </summary>
@@ -158,6 +163,25 @@ public sealed class ProjectItem
     public Dictionary<string, string>? RunEnvironment { get; set; }
 
     public string DisplayTitle => string.IsNullOrWhiteSpace(CustomTitle) ? Title : CustomTitle!;
+}
+
+/// <summary>
+/// One contiguous agent execution segment within a multi-agent GUI session (for example Claude → Codex → Claude).
+/// Keeps per-segment native ACP session identity, account/model metadata, and any handoff note path.
+/// </summary>
+public sealed class AgentSessionSegment
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string AgentId { get; set; } = "";
+    public string? AgentName { get; set; }
+    public string? AcpSessionId { get; set; }
+    public string? Model { get; set; }
+    public string? AccountId { get; set; }
+    public string? BackendRef { get; set; }
+    public DateTimeOffset StartedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? EndedAt { get; set; }
+    public string? HandoffNotePath { get; set; }
+    public string? HandoffMode { get; set; }
 }
 
 /// <summary>

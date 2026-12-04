@@ -2,7 +2,7 @@ using System.Windows.Input;
 
 namespace Octopus.App.AgentGui;
 
-public sealed partial class AgentGuiTabViewModel : IAgentConversationContext
+public sealed partial class AgentGuiTabViewModel : IAgentConversationContext, IAgentQueuedPromptsContext
 {
     bool IAgentComposerContext.IsInputEnabled => true;
     ICommand IAgentComposerContext.ToggleCommandPopupCommand => new CommunityToolkit.Mvvm.Input.RelayCommand(() => IsCommandPopupOpen = !IsCommandPopupOpen);
@@ -11,4 +11,7 @@ public sealed partial class AgentGuiTabViewModel : IAgentConversationContext
     ICommand IAgentComposerContext.PickImageCommand => PickImageCommand;
     ICommand IAgentComposerContext.ComposerActionCommand => ComposerActionCommand;
     ICommand IAgentConversationContext.UseQuickPromptCommand => UseQuickPromptCommand;
+    ICommand IAgentQueuedPromptsContext.ToggleQueueExpandedCommand => ToggleQueueExpandedCommand;
+    ICommand IAgentQueuedPromptsContext.ResumeQueueCommand => ResumeQueueCommand;
+    ICommand IAgentQueuedPromptsContext.ClearQueuedPromptsCommand => ClearQueuedPromptsCommand;
 }

@@ -257,7 +257,11 @@ public static partial class AcpProtocolParser
         return result;
     }
 
-    public static AcpToolCallUpdate ParseToolCallUpdate(JsonElement obj, IAcpDialect dialect)
+    public static AcpToolCallUpdate ParseToolCallUpdate(
+        JsonElement obj,
+        IAcpDialect dialect,
+        string? inheritedKind = null,
+        string? inheritedName = null)
     {
         // Borrow live JsonElement views from the caller's JsonDocument during parse + dialect normalization
         // so we avoid cloning multi-KB rawInput / rawOutput / _meta payloads on every streaming tool update.
@@ -418,6 +422,7 @@ public static partial class AcpProtocolParser
 
         ClassifyToolSemantics(tc);
         dialect.NormalizeToolUpdate(tc);
+        ExtractExplicitImageFields(tc, inheritedKind, inheritedName);
         FinalizeDetachedToolPayloads(tc);
         return tc;
     }
@@ -1360,6 +1365,7 @@ public static partial class AcpProtocolParser
         ExtractImagesFromPayload(upd, tc.Images, tc.ImagePrompt);
         ClassifyToolSemantics(tc);
         dialect.NormalizeToolUpdate(tc);
+        ExtractExplicitImageFields(tc, inheritedKind: null, inheritedName: null);
         FinalizeDetachedToolPayloads(tc);
         return tc;
     }
@@ -1433,8 +1439,6 @@ public static partial class AcpProtocolParser
 
     internal static void ExtractImageGenerationMetadata(AcpToolCallUpdate tc)
     {
-        ExtractExplicitImageFields(tc);
-
         if (tc.RawInput is { ValueKind: JsonValueKind.Object } rawIn)
         {
             if (tc.IsImageGeneration || tc.Images.Count > 0)
@@ -1533,19 +1537,68 @@ public static partial class AcpProtocolParser
     /// <summary>
     /// Local tools (shell, file read/search/edit) echo file contents, so a <c>![x](url)</c> in their output is
     /// source text, not a result to show. Only MCP / fetch / image tools get image cards extracted.
+    /// Untyped <c>tool_call_update</c> deltas (no kind and no name) are also skipped so follow-up frames from
+    /// local tools never leak README badges or source markdown as image cards.
     /// </summary>
-    private static bool IsLocalToolOutput(AcpToolCallUpdate tc)
+    private static bool ShouldExtractExplicitImages(AcpToolCallUpdate tc, string? inheritedKind, string? inheritedName)
     {
-        if (tc.Kind is "read" or "edit" or "delete" or "move" or "search" or "execute" or "think") return true;
-        var n = tc.Name;
-        if (string.IsNullOrEmpty(n) || n.StartsWith("mcp__", StringComparison.OrdinalIgnoreCase)) return false;
-        return n.ToLowerInvariant() is "bash" or "read" or "grep" or "glob" or "edit" or "write" or "multiedit"
-            or "notebookedit" or "ls" or "shell" or "exec_command" or "terminal";
+        var kind = !string.IsNullOrWhiteSpace(tc.Kind) ? tc.Kind : inheritedKind;
+        if (!string.IsNullOrEmpty(kind)
+            && kind.ToLowerInvariant() is "read" or "edit" or "delete" or "move" or "search" or "execute" or "think" or "switch_mode")
+        {
+            return false;
+        }
+        if (tc.IsImageGeneration
+            || string.Equals(kind, "image", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(kind, "fetch", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        var n = !string.IsNullOrWhiteSpace(tc.Name) ? tc.Name : inheritedName;
+        if (string.IsNullOrEmpty(n))
+        {
+            return false;
+        }
+        if (n.StartsWith("mcp__", StringComparison.OrdinalIgnoreCase)
+            || n.StartsWith("mcp_", StringComparison.OrdinalIgnoreCase)
+            || n.StartsWith("mcp:", StringComparison.OrdinalIgnoreCase)
+            || n.StartsWith("mcp/", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        return n.ToLowerInvariant() is not ("bash" or "read" or "grep" or "glob" or "edit" or "write" or "multiedit"
+            or "notebookedit" or "ls" or "shell" or "exec_command" or "terminal"
+            or "read_file" or "write_file" or "edit_file" or "delete_file" or "move_file"
+            or "view_file" or "str_replace" or "str_replace_editor" or "apply_patch"
+            or "grep_files" or "grep_search" or "search_files" or "find_files" or "find_by_name"
+            or "list_files" or "list_dir" or "run_command" or "execute_command" or "rg" or "fd");
     }
 
-    private static void ExtractExplicitImageFields(AcpToolCallUpdate tc)
+    private static bool IsUnsupportedScrapedImageUri(string value)
     {
-        if (IsLocalToolOutput(tc)) return;
+        var trimmed = value.Trim();
+        if (trimmed.StartsWith("data:image/svg+xml", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        var clean = trimmed.Split('?', '#')[0];
+        if (clean.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+            && (uri.Host.Equals("img.shields.io", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.Equals("badgen.net", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.Equals("flat.badgen.net", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+        return false;
+    }
+
+    private static void ExtractExplicitImageFields(AcpToolCallUpdate tc, string? inheritedKind, string? inheritedName)
+    {
+        if (!ShouldExtractExplicitImages(tc, inheritedKind, inheritedName)) return;
         var state = new ExplicitImageScanState();
         if (tc.RawOutput is { } rawOut)
         {
@@ -1595,6 +1648,7 @@ public static partial class AcpProtocolParser
         {
             if (target.Count >= MaxExtractedToolImages) break;
             var value = match.Groups["value"].Value;
+            if (IsUnsupportedScrapedImageUri(value)) continue;
             var alt = match.Groups["alt"].Value;
             if (CreateImageFromAmbiguousValue(value, null, alt) is { } image)
             {

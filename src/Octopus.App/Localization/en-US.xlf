@@ -2303,5 +2303,33 @@
     <unit id="AgentGuiEffortCycleTip"><segment><source>Reasoning Effort: {0} (click to cycle)</source></segment></unit>
     <unit id="RemoteHostInterruptedNotice"><segment><source>Connection to {0} was lost or the host restarted; the previous turn was interrupted.</source></segment></unit>
     <unit id="CollabMentionDeviceNewBranchHint"><segment><source>Runs on {0} in a new branch</source></segment></unit>
+    <unit id="AgentGuiSwitchAgentLabel"><segment><source>Switch agent</source></segment></unit>
+    <unit id="AgentGuiSwitchAgentTip"><segment><source>Switch active agent in this session ({0})</source></segment></unit>
+    <unit id="AgentGuiSwitchAgentSearch"><segment><source>Search agents...</source></segment></unit>
+    <unit id="AgentGuiSwitchCarryContext"><segment><source>Carry conversation context</source></segment></unit>
+    <unit id="AgentGuiSwitchCarryContextHint"><segment><source>Injected automatically with your next message — zero extra turns</source></segment></unit>
+    <unit id="AgentGuiSwitchCleanContextHint"><segment><source>Fresh context while keeping the same workspace &amp; timeline</source></segment></unit>
+    <unit id="AgentGuiSwitchActiveTurnBlocked"><segment><source>Stop the active turn before switching agents.</source></segment></unit>
+    <unit id="AgentGuiSwitchPreviouslyUsed"><segment><source>In session</source></segment></unit>
+    <unit id="AgentGuiSwitchCurrentBadge"><segment><source>Current</source></segment></unit>
+    <unit id="AgentGuiSwitchDividerConnecting"><segment><source>Connecting {0}…</source></segment></unit>
+    <unit id="AgentGuiSwitchDividerPending"><segment><source>Context handoff ready ({0} turns)</source></segment></unit>
+    <unit id="AgentGuiSwitchDividerPendingWithFiles"><segment><source>Context handoff ready ({0} turns · {1} files)</source></segment></unit>
+    <unit id="AgentGuiSwitchDividerDelivered"><segment><source>Context handed off ({0} turns)</source></segment></unit>
+    <unit id="AgentGuiSwitchDividerDeliveredWithFiles"><segment><source>Context handed off ({0} turns · {1} files)</source></segment></unit>
+    <unit id="AgentGuiSwitchDividerClean"><segment><source>Fresh context · shared workspace</source></segment></unit>
+    <unit id="AgentGuiSwitchDividerFailed"><segment><source>Failed to switch to {0}</source></segment></unit>
+    <unit id="AgentGuiSwitchPendingBanner"><segment><source>Switched to {0} · next message carries context from {1}</source></segment></unit>
+    <unit id="AgentGuiSwitchPreviewHandoff"><segment><source>Preview</source></segment></unit>
+    <unit id="AgentGuiSwitchDropHandoff"><segment><source>Skip context</source></segment></unit>
+    <unit id="AgentGuiSwitchRollback"><segment><source>Switch back to {0}</source></segment></unit>
+    <unit id="AgentGuiSwitchRollbackShort"><segment><source>Revert</source></segment></unit>
+    <unit id="AgentGuiSwitchViewHandoff"><segment><source>View handoff</source></segment></unit>
+    <unit id="AgentGuiSwitchOtherAgent"><segment><source>Switch agent</source></segment></unit>
+    <unit id="AgentGuiSwitchNoOtherAgents"><segment><source>No other ACP-capable agents installed.</source></segment></unit>
+    <unit id="AgentGuiSwitchNotFound"><segment><source>No installed ACP agent matching "{0}".</source></segment></unit>
+    <unit id="AgentGuiSwitchDeltaPending"><segment><source>Resumed session · delta sync ready ({0} turns)</source></segment></unit>
+    <unit id="AgentGuiSwitchDeltaDelivered"><segment><source>Resumed session · delta synced ({0} turns)</source></segment></unit>
+    <unit id="AgentGuiSwitchDeltaBanner"><segment><source>Resumed {0} · next message syncs interim delta from {1}</source></segment></unit>
   </file>
 </xliff>

@@ -129,7 +129,7 @@ public sealed class RemoteHostRuntime : IDisposable
         [
             RemoteMethods.CapabilityWorkspace, RemoteMethods.CapabilityNativeSnapshot, RemoteMethods.CapabilityFiles,
             RemoteMethods.CapabilityGit, RemoteMethods.CapabilitySizeRelease, RemoteMethods.CapabilityBrowse,
-            RemoteMethods.CapabilityWorkspaces, RemoteMethods.CapabilityWorkspacesV2, RemoteMethods.CapabilityAcpGui, RemoteMethods.CapabilityAcpV2, RemoteMethods.CapabilityAcpMentions,
+            RemoteMethods.CapabilityWorkspaces, RemoteMethods.CapabilityWorkspacesV2, RemoteMethods.CapabilityAcpGui, RemoteMethods.CapabilityAcpV2, RemoteMethods.CapabilityAcpMentions, RemoteMethods.CapabilityAcpSwitchAgent,
             RemoteMethods.CapabilityAcpCollabCancel, RemoteMethods.CapabilityCollabRemote, RemoteMethods.CapabilityCollabStopReasons,
             RemoteMethods.CapabilityUpload,
             RemoteMethods.CapabilityAcpHistory,

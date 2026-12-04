@@ -230,6 +230,33 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         }
     }
 
+    public async Task SwitchAgentAsync(Project project, ProjectItem item, AcpSwitchAgentMessage request)
+    {
+        var model = ModelOf(project, item);
+        switch (request.Action)
+        {
+            case AcpSwitchAgentActions.DiscardHandoff:
+                model.DiscardPendingHandoffCommand.Execute(null);
+                return;
+            case AcpSwitchAgentActions.Revert:
+                await model.RevertPendingSwitchCommand.ExecuteAsync(null);
+                return;
+            default:
+                if (string.IsNullOrWhiteSpace(request.TargetAgentId))
+                {
+                    throw new RemoteException(RemoteProtocol.InvalidParams, "TargetAgentId is required.");
+                }
+                if (!await model.SwitchAgentByIdAsync(request.TargetAgentId, request.CarryContext))
+                {
+                    var detail = !string.IsNullOrWhiteSpace(model.ErrorBanner)
+                        ? model.ErrorBanner!
+                        : $"Could not switch session to '{request.TargetAgentId}'.";
+                    throw new RemoteException(RemoteMethods.NotAllowed, detail);
+                }
+                return;
+        }
+    }
+
     public void SetOption(Project project, ProjectItem item, AcpSetOptionMessage option)
     {
         var composer = ModelOf(project, item).Composer;
@@ -246,9 +273,36 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             case AcpOptionKinds.Mode when !composer.ShowModeSelector && composer.ShowPermissionSelector && composer.PermissionChoices.Any(c => c.Id == value):
                 composer.SelectedPermissionId = value;
                 break;
+            case AcpOptionKinds.Permission when composer.ShowPermissionSelector && composer.PermissionChoices.Any(c => c.Id == value):
+                composer.SelectedPermissionId = value;
+                break;
             case AcpOptionKinds.Effort when composer.ShowEffortSelector && composer.EffortChoices.Any(c => c.Id == value):
                 composer.SelectedEffortId = value;
                 break;
+            case AcpOptionKinds.Fast when composer.ShowFastToggle && bool.TryParse(value, out var fast):
+                composer.FastMode = fast;
+                break;
+            case AcpOptionKinds.Thinking when composer.ShowThinkingToggle && bool.TryParse(value, out var thinking):
+                composer.ThinkingEnabled = thinking;
+                break;
+            case AcpOptionKinds.Custom when composer.ShowCustomOptionsButton && !string.IsNullOrWhiteSpace(option.ConfigId):
+            {
+                var custom = composer.CustomConfigOptions.FirstOrDefault(c => string.Equals(c.Id, option.ConfigId, StringComparison.Ordinal))
+                    ?? throw new RemoteException(RemoteProtocol.InvalidParams, $"'{option.ConfigId}' is not a custom option the agent offers.");
+                if (custom.IsBoolean)
+                {
+                    if (!bool.TryParse(value, out var boolVal))
+                        throw new RemoteException(RemoteProtocol.InvalidParams, $"'{value}' is not a boolean value for '{option.ConfigId}'.");
+                    custom.BoolValue = boolVal;
+                }
+                else
+                {
+                    if (custom.Choices.All(c => c.Id != value))
+                        throw new RemoteException(RemoteProtocol.InvalidParams, $"'{value}' is not a choice for '{option.ConfigId}'.");
+                    custom.SelectedValue = value;
+                }
+                break;
+            }
             default:
                 throw new RemoteException(RemoteProtocol.InvalidParams, $"'{value}' is not a {option.Kind} the agent offers.");
         }
@@ -412,20 +466,30 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         {
             nameof(AgentGuiTabViewModel.State), nameof(AgentGuiTabViewModel.StatusDetail), nameof(AgentGuiTabViewModel.ErrorBanner),
             nameof(AgentGuiTabViewModel.IsAuthRequired), nameof(AgentGuiTabViewModel.QueuedCount),
+            nameof(AgentGuiTabViewModel.AgentId), nameof(AgentGuiTabViewModel.AgentName),
+            nameof(AgentGuiTabViewModel.HasPendingHandoff), nameof(AgentGuiTabViewModel.PendingHandoffBannerText),
+            nameof(AgentGuiTabViewModel.Composer),
         };
 
         private readonly HostConversations _owner;
         private readonly List<Attachment> _attachments = [];
         private readonly Dictionary<AgentTimelineItem, ItemWatcher> _watched = [];
         private readonly HashSet<WorkflowTaskViewModel> _watchedTasks = [];
+        private readonly HashSet<CustomConfigOptionViewModel> _watchedCustomOptions = [];
         private readonly HashSet<AgentTimelineItem> _dirty = [];
         private readonly ToolPartsCache _toolParts = new();
+        private AgentComposerCapabilities? _watchedComposer;
 
         // What the devices were last told: the ids in order and each entry's byte size + content hash
         // (avoids retaining a duplicate serialized JSON string per timeline turn in memory).
         private List<string> _sentOrder = [];
         private readonly Dictionary<string, (AcpEntryMessage Entry, int ByteLength, ulong Hash)> _sent = new(StringComparer.Ordinal);
         private (string State, string? StatusDetail, string? ErrorText, int QueuedCount) _sentHeader;
+        private string _sentAgentId = "";
+        private string _sentAgentName = "";
+        private string _sentPendingHandoffBanner = "";
+        private ulong _sentSwitchableAgentsHash;
+        private int _sentSwitchableAgentsLength;
         private ulong _sentComposerHash;
         private int _sentComposerLength;
         private ulong _sentTasksHash;
@@ -467,15 +531,13 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             Model.WorkflowTasks.CollectionChanged -= OnWorkflowTasksChanged;
             Model.QueuedPrompts.CollectionChanged -= OnQueuedPromptsChanged;
             Model.PropertyChanged -= OnModelChanged;
-            Model.Composer.PropertyChanged -= OnComposerChanged;
-            Model.Composer.ModelChoices.CollectionChanged -= OnComposerChoicesChanged;
-            Model.Composer.ModeChoices.CollectionChanged -= OnComposerChoicesChanged;
-            Model.Composer.PermissionChoices.CollectionChanged -= OnComposerChoicesChanged;
-            Model.Composer.EffortChoices.CollectionChanged -= OnComposerChoicesChanged;
+            DetachWatchedComposer();
             foreach (var watcher in _watched.Values) watcher.Dispose();
             _watched.Clear();
             foreach (var task in _watchedTasks) task.PropertyChanged -= OnWorkflowTaskChanged;
             _watchedTasks.Clear();
+            foreach (var opt in _watchedCustomOptions) opt.PropertyChanged -= OnComposerChanged;
+            _watchedCustomOptions.Clear();
             _dirty.Clear();
             _sent.Clear();
             _toolParts.Clear();
@@ -491,13 +553,10 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             Model.WorkflowTasks.CollectionChanged += OnWorkflowTasksChanged;
             Model.QueuedPrompts.CollectionChanged += OnQueuedPromptsChanged;
             Model.PropertyChanged += OnModelChanged;
-            Model.Composer.PropertyChanged += OnComposerChanged;
-            Model.Composer.ModelChoices.CollectionChanged += OnComposerChoicesChanged;
-            Model.Composer.ModeChoices.CollectionChanged += OnComposerChoicesChanged;
-            Model.Composer.PermissionChoices.CollectionChanged += OnComposerChoicesChanged;
-            Model.Composer.EffortChoices.CollectionChanged += OnComposerChoicesChanged;
+            AttachWatchedComposer(Model.Composer);
             WatchItems();
             WatchWorkflowTasks();
+            WatchCustomOptions();
             // What is there now is what the first snapshot shows; updates are measured against it.
             _sent.Clear();
             var order = new List<string>();
@@ -510,6 +569,11 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             _toolParts.Rotate();
             _sentOrder = order;
             _sentHeader = HeaderNow();
+            _sentAgentId = Model.AgentId;
+            _sentAgentName = Model.AgentName;
+            _sentPendingHandoffBanner = Model.HasPendingHandoff ? Model.PendingHandoffBannerText : "";
+            var initialSwitchable = SwitchableAgentsNow();
+            (_sentSwitchableAgentsLength, _sentSwitchableAgentsHash) = FingerprintSwitchable(initialSwitchable);
             (_sentComposerLength, _sentComposerHash) = Fingerprint(ComposerNow());
             (_sentTasksLength, _sentTasksHash) = Fingerprint(TasksNow());
             (_sentQueuedLength, _sentQueuedHash) = Fingerprint(QueuedPromptsNow());
@@ -517,18 +581,68 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             _structureChanged = false;
         }
 
+        private void AttachWatchedComposer(AgentComposerCapabilities composer)
+        {
+            DetachWatchedComposer();
+            _watchedComposer = composer;
+            composer.PropertyChanged += OnComposerChanged;
+            composer.ModelChoices.CollectionChanged += OnComposerChoicesChanged;
+            composer.ModeChoices.CollectionChanged += OnComposerChoicesChanged;
+            composer.PermissionChoices.CollectionChanged += OnComposerChoicesChanged;
+            composer.EffortChoices.CollectionChanged += OnComposerChoicesChanged;
+            composer.CustomConfigOptions.CollectionChanged += OnCustomConfigOptionsChanged;
+        }
+
+        private void DetachWatchedComposer()
+        {
+            if (_watchedComposer is not { } c) return;
+            c.PropertyChanged -= OnComposerChanged;
+            c.ModelChoices.CollectionChanged -= OnComposerChoicesChanged;
+            c.ModeChoices.CollectionChanged -= OnComposerChoicesChanged;
+            c.PermissionChoices.CollectionChanged -= OnComposerChoicesChanged;
+            c.EffortChoices.CollectionChanged -= OnComposerChoicesChanged;
+            c.CustomConfigOptions.CollectionChanged -= OnCustomConfigOptionsChanged;
+            _watchedComposer = null;
+        }
+
+        private List<AcpSwitchableAgentMessage> SwitchableAgentsNow()
+        {
+            if (!Model.CanSwitchAgent) return [];
+            Model.RefreshSwitchableAgents();
+            return
+            [
+                .. Model.FilteredSwitchableAgents.Select(a => new AcpSwitchableAgentMessage
+                {
+                    Id = a.AgentId,
+                    Name = a.AgentName,
+                    Subtitle = a.Subtitle,
+                    IsCurrent = a.IsCurrent,
+                    WasInSession = a.WasInSession,
+                }),
+            ];
+        }
+
+        private static (int Length, ulong Hash) FingerprintSwitchable(List<AcpSwitchableAgentMessage> items) =>
+            items.Count == 0
+                ? (0, 0)
+                : Write(items, RemoteJsonContext.Default.ListAcpSwitchableAgentMessage, hash: true);
+
         private AcpSnapshotMessage BuildSnapshot()
         {
             var (state, statusDetail, errorText, queued) = _sentHeader;
             var tasks = TasksNow();
             var queuedPrompts = QueuedPromptsNow();
+            var switchable = SwitchableAgentsNow();
             var snapshot = new AcpSnapshotMessage
             {
                 ItemId = ItemId,
                 State = state,
                 StatusDetail = statusDetail,
                 ErrorText = errorText,
+                AgentId = Model.AgentId,
                 AgentName = Model.AgentName,
+                SwitchableAgents = switchable.Count > 0 ? switchable : null,
+                PendingHandoffBanner = Model.HasPendingHandoff ? Model.PendingHandoffBannerText : null,
                 QueuedCount = queued,
                 QueuedPrompts = queuedPrompts,
                 Composer = ComposerNow(),
@@ -675,6 +789,14 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
 
         private void OnModelChanged(object? sender, PropertyChangedEventArgs e)
         {
+            if (e.PropertyName == nameof(AgentGuiTabViewModel.Composer))
+            {
+                AttachWatchedComposer(Model.Composer);
+                WatchCustomOptions();
+                _composerDirty = true;
+                Schedule();
+                return;
+            }
             if (e.PropertyName is null || Header.Contains(e.PropertyName)) Schedule();
         }
 
@@ -688,6 +810,27 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         {
             _composerDirty = true;
             Schedule();
+        }
+
+        private void OnCustomConfigOptionsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+        {
+            _composerDirty = true;
+            WatchCustomOptions();
+            Schedule();
+        }
+
+        private void WatchCustomOptions()
+        {
+            var current = Model.Composer.CustomConfigOptions.ToHashSet();
+            foreach (var gone in _watchedCustomOptions.Where(o => !current.Contains(o)).ToList())
+            {
+                gone.PropertyChanged -= OnComposerChanged;
+                _watchedCustomOptions.Remove(gone);
+            }
+            foreach (var opt in current)
+            {
+                if (_watchedCustomOptions.Add(opt)) opt.PropertyChanged += OnComposerChanged;
+            }
         }
 
         private void OnWorkflowTasksChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -803,6 +946,32 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             if (header.ErrorText != _sentHeader.ErrorText) (update.ErrorText, changed) = (header.ErrorText ?? "", true);
             if (header.QueuedCount != _sentHeader.QueuedCount) (update.QueuedCount, changed) = (header.QueuedCount, true);
             _sentHeader = header;
+
+            var agentChanged = !string.Equals(Model.AgentId, _sentAgentId, StringComparison.Ordinal)
+                || !string.Equals(Model.AgentName, _sentAgentName, StringComparison.Ordinal);
+            if (agentChanged)
+            {
+                _sentAgentId = Model.AgentId;
+                _sentAgentName = Model.AgentName;
+                update.AgentId = Model.AgentId;
+                update.AgentName = Model.AgentName;
+                var switchable = SwitchableAgentsNow();
+                var (swLen, swHash) = FingerprintSwitchable(switchable);
+                if (swLen != _sentSwitchableAgentsLength || swHash != _sentSwitchableAgentsHash)
+                {
+                    update.SwitchableAgents = switchable;
+                    _sentSwitchableAgentsLength = swLen;
+                    _sentSwitchableAgentsHash = swHash;
+                }
+                changed = true;
+            }
+            var pendingBannerNow = Model.HasPendingHandoff ? Model.PendingHandoffBannerText : "";
+            if (!string.Equals(pendingBannerNow, _sentPendingHandoffBanner, StringComparison.Ordinal))
+            {
+                _sentPendingHandoffBanner = pendingBannerNow;
+                update.PendingHandoffBanner = pendingBannerNow;
+                changed = true;
+            }
 
             if (_composerDirty)
             {
@@ -978,7 +1147,8 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             };
             if (composer.ShowModelSelector) message.Models = [.. composer.ModelChoices.Select(Option)];
             if (composer.ShowEffortSelector) message.Efforts = [.. composer.EffortChoices.Select(Option)];
-            // One list of modes: the agent's own modes when it has them, otherwise its permission levels.
+            // Dedicated permission choices for modern desktop/mobile clients, plus legacy fallback in Modes when
+            // the agent has no separate mode list so older clients continue to see permissions.
             if (composer.ShowModeSelector)
             {
                 message.Modes = [.. composer.ModeChoices.Select(Option)];
@@ -988,6 +1158,37 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             {
                 message.Modes = [.. composer.PermissionChoices.Select(Option)];
                 message.Mode = composer.SelectedPermissionId;
+            }
+            if (composer.ShowPermissionSelector)
+            {
+                message.Permissions = [.. composer.PermissionChoices.Select(Option)];
+                message.Permission = composer.SelectedPermissionId;
+            }
+            if (composer.ShowFastToggle)
+            {
+                message.ShowFastToggle = true;
+                message.FastMode = composer.FastMode;
+            }
+            if (composer.ShowThinkingToggle)
+            {
+                message.ShowThinkingToggle = true;
+                message.ThinkingEnabled = composer.ThinkingEnabled;
+            }
+            if (composer.ShowCustomOptionsButton && composer.CustomConfigOptions.Count > 0)
+            {
+                message.CustomOptions =
+                [
+                    .. composer.CustomConfigOptions.Select(o => new AcpCustomOptionMessage
+                    {
+                        Id = o.Id,
+                        Name = o.Name,
+                        Description = Blank(o.Description),
+                        IsBoolean = o.IsBoolean,
+                        BoolValue = o.BoolValue,
+                        SelectedValue = o.IsBoolean ? null : Blank(o.SelectedValue),
+                        Choices = o.IsBoolean ? null : [.. o.Choices.Select(Option)],
+                    }),
+                ];
             }
             return message;
         }
@@ -1015,7 +1216,13 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                     : null,
             })];
 
-        private static AcpOptionMessage Option(ComposerChoiceItem choice) => new() { Id = choice.Id, Label = choice.Label, Detail = Blank(choice.Description) };
+        private static AcpOptionMessage Option(ComposerChoiceItem choice) => new()
+        {
+            Id = choice.Id,
+            Label = choice.Label,
+            Detail = Blank(choice.Description),
+            Meta = Blank(choice.Meta ?? choice.ProviderTag),
+        };
 
         private sealed class Attachment(Conversation owner, Action<AcpUpdateMessage> updated, AcpSnapshotMessage snapshot) : IAcpAttachment
         {
@@ -1222,6 +1429,22 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                     ResolvedSummary = Blank(question.ResolvedSummary),
                 },
             },
+            AgentSwitchDividerItem divider => new AcpEntryMessage
+            {
+                Kind = AcpEntryKinds.AgentSwitch,
+                AgentSwitch = new AcpAgentSwitchMessage
+                {
+                    FromAgentId = divider.FromAgentId,
+                    FromAgentName = divider.FromAgentName,
+                    ToAgentId = divider.ToAgentId,
+                    ToAgentName = divider.ToAgentName,
+                    Status = divider.Status.ToString().ToLowerInvariant(),
+                    TurnCount = divider.TurnCount,
+                    ChangedFileCount = divider.ChangedFileCount,
+                    IsDelta = divider.IsDelta,
+                    ErrorMessage = Blank(divider.ErrorMessage),
+                },
+            },
             // The swimlane of sub-agents and background shells is a view of this window's side panels.
             _ => null,
         };
@@ -1392,6 +1615,8 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         return new AcpEntryMessage
         {
             Kind = AcpEntryKinds.Assistant,
+            AgentId = Blank(turn.AgentId),
+            AgentName = Blank(turn.AgentName),
             Text = Tail(Blank(finalText), AcpLimits.TextChars),
             Thought = Tail(Blank(turn.ThoughtText), AcpLimits.TextChars),
             IsStreaming = turn.IsStreaming,

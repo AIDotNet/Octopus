@@ -777,4 +777,51 @@ public class AcpDialectsTests
         var textOnly = AcpProtocolParser.ParseToolCallUpdate(textOnlyDoc.RootElement, opencode);
         Assert.Equal("ses_textonly42", textOnly.SubagentChildSessionId);
     }
+
+    [Fact]
+    public void Parser_ignores_markdown_images_in_untyped_tool_call_update_and_svg_badges()
+    {
+        var devin = _registry.Resolve("devin");
+
+        // Follow-up tool_call_update omits kind/name (common in ACP) and echoes README badges from search/read output.
+        using var untypedDoc = JsonDocument.Parse("""
+            {
+              "toolCallId": "search_1",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "content",
+                  "content": {
+                    "type": "text",
+                    "text": "README.md:3: [![GitHub Release](https://img.shields.io/github/v/release/example/repo)](https://example.com)\n[![CI](https://github.com/example/repo/actions/workflows/ci.yml/badge.svg)](https://example.com)\n![Hero](https://cdn.example/hero.png)"
+                  }
+                }
+              ]
+            }
+            """);
+        Assert.Empty(AcpProtocolParser.ParseToolCallUpdate(untypedDoc.RootElement, devin).Images);
+        Assert.Empty(AcpProtocolParser.ParseToolCallUpdate(untypedDoc.RootElement, devin, inheritedKind: "search").Images);
+
+        // Even a fetch tool returning README markdown skips SVG/shields.io badges while keeping raster PNG images.
+        using var fetchDoc = JsonDocument.Parse("""
+            {
+              "toolCallId": "fetch_1",
+              "kind": "fetch",
+              "status": "completed",
+              "content": [
+                {
+                  "type": "content",
+                  "content": {
+                    "type": "text",
+                    "text": "![GitHub Release](https://img.shields.io/github/v/release/example/repo)\n![CI](https://example.com/badge.svg)\n![Preview](https://cdn.example/preview.png)"
+                  }
+                }
+              ]
+            }
+            """);
+        var fetchUpdate = AcpProtocolParser.ParseToolCallUpdate(fetchDoc.RootElement, devin);
+        var img = Assert.Single(fetchUpdate.Images);
+        Assert.Equal("https://cdn.example/preview.png", img.Uri);
+        Assert.Equal("Preview", img.AltText);
+    }
 }

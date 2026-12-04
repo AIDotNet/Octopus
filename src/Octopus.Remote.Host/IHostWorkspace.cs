@@ -131,6 +131,8 @@ public interface IHostWorkspace
     Task RespondAsync(AcpRespondMessage answer) => throw NoConversations();
     /// <summary>Chooses a model, mode or effort above the input.</summary>
     Task SetConversationOptionAsync(AcpSetOptionMessage option) => throw NoConversations();
+    /// <summary>Switches the active ACP agent inside an existing GUI conversation (or manages its pending handoff).</summary>
+    Task SwitchConversationAgentAsync(AcpSwitchAgentMessage request) => throw NoConversations();
     /// <summary>Manages queued follow-up prompts (send now, reorder, remove, clear).</summary>
     Task ManageQueueAsync(AcpQueueActionMessage action) => throw NoConversations();
     /// <summary>Sessions and agents a prompt of the conversation may @-mention (<see cref="RemoteMethods.AcpMentionTargets"/>).</summary>

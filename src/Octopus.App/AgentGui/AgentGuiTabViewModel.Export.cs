@@ -49,7 +49,10 @@ public sealed partial class AgentGuiTabViewModel
             spillStore: EnsureToolSpillStore(),
             openFullOutput: OpenToolFullOutput,
             openFullDiff: OpenToolFullDiff,
-            exportRaw: tool => _ = ExportToolRawAsync(tool));
+            exportRaw: tool => _ = ExportToolRawAsync(tool))
+        {
+            ShowAgentBadge = _hasSwitchedAgents,
+        };
 
     /// <summary>Opens the complete un-truncated tool output in a native file viewer tab (or preview modal fallback).</summary>
     public void OpenToolFullOutput(ToolCallItemViewModel tool)

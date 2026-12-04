@@ -1004,6 +1004,12 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         return true;
     });
 
+    public async Task SwitchConversationAgentAsync(AcpSwitchAgentMessage request)
+    {
+        var (project, item) = await OnUi(() => FindConversation(request.ItemId)).ConfigureAwait(false);
+        await OnUiAsync(() => _conversations.SwitchAgentAsync(project, item, request)).ConfigureAwait(false);
+    }
+
     public async Task ManageQueueAsync(AcpQueueActionMessage action)
     {
         var (project, item) = await OnUi(() => FindConversation(action.ItemId)).ConfigureAwait(false);

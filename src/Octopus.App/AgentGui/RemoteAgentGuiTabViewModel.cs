@@ -1,15 +1,18 @@
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Windows.Input;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.Acp.Dialects;
 using Octopus.Acp.Protocol;
 using Octopus.App.Collab;
-using Octopus.App.Common;
 using Octopus.App.Common.Mentions;
 using Octopus.App.Localization;
 using Octopus.App.Remote;
 using Octopus.App.Services;
+using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Remote.Client;
 using Octopus.Remote.Protocol;
@@ -23,9 +26,10 @@ namespace Octopus.App.AgentGui;
 /// (<c>acp/*</c>), projects snapshots &amp; sequence-ordered deltas directly into <see cref="AgentTimelineItem"/> instances
 /// rendered 1:1 by <see cref="AgentTimelineView"/>, and forwards prompts, approvals, option changes, and uploads back.
 /// </summary>
-public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisposable
+public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisposable, IAgentConversationContext, IAgentQueuedPromptsContext
 {
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(25);
+    private static readonly ICommand NoOpCommand = new RelayCommand(() => { }, () => false);
 
     private readonly Project _project;
     private readonly ProjectItem _item;
@@ -74,6 +78,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
 
     // Pending uploaded attachments (remote host paths + display labels).
     private readonly List<(string RemotePath, AttachmentChipViewModel Chip)> _pendingAttachments = [];
+    // Maps each mirrored QueuedPrompt to its host-side queue item id for acp/queueAction commands.
+    private readonly Dictionary<QueuedPrompt, string> _queuedRemoteIds = [];
 
     public RemoteAgentGuiTabViewModel(
         Project project,
@@ -105,6 +111,25 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         HostName = runtime.HostName(_hostId);
         WorkingDirectory = item.WorkingDirectory ?? project.Path;
         WorkingDirectoryName = ExtractFolderName(WorkingDirectory);
+
+        Composer = new AgentComposerCapabilities(
+            new AgentDefinition { Id = string.IsNullOrWhiteSpace(AgentId) ? "remote" : AgentId, Name = AgentName },
+            GenericAcpDialect.Instance,
+            PermissionModes.Default,
+            initialModelId: null,
+            initialEffortId: null,
+            initialFast: null,
+            onModeChanged: value => SendSetOptionAsync(AcpOptionKinds.Mode, value),
+            onPermissionChanged: value => SendSetOptionAsync(AcpOptionKinds.Permission, value),
+            onModelChanged: value => SendSetOptionAsync(AcpOptionKinds.Model, value),
+            onConfigSelectChanged: (configId, value) => string.Equals(configId, AcpOptionKinds.Effort, StringComparison.Ordinal)
+                ? SendSetOptionAsync(AcpOptionKinds.Effort, value)
+                : SendSetOptionAsync(AcpOptionKinds.Custom, value, configId),
+            onConfigBoolChanged: (configId, value) => configId is AcpOptionKinds.Fast or AcpOptionKinds.Thinking
+                ? SendSetOptionAsync(configId, value ? "true" : "false")
+                : SendSetOptionAsync(AcpOptionKinds.Custom, value ? "true" : "false", configId));
+        Composer.UpdateFromRemote(new AcpComposerMessage(), supportsUpload: false, promoteLegacyPermissions: true);
+        Composer.PropertyChanged += OnComposerPropertyChanged;
 
         ScriptPreview.PropertyChanged += (_, e) =>
         {
@@ -158,7 +183,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
 
     public Project Project => _project;
     public ProjectItem Item => _item;
-    public string AgentId { get; }
+    [ObservableProperty] public partial string AgentId { get; private set; } = "";
     public string HostId => _hostId;
     public string HostName { get; }
     public bool IsCloudHost => _isCloudHost;
@@ -257,17 +282,42 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
 
     public AgentTimelineCollection Timeline { get; } = [];
     public ObservableCollection<WorkflowTaskViewModel> WorkflowTasks { get; } = [];
+    public ObservableCollection<QueuedPrompt> QueuedPrompts { get; } = [];
     public ObservableCollection<AttachmentChipViewModel> Attachments { get; } = [];
     /// <summary>Quoted text staged above the composer; goes out as quote blocks ahead of the typed prompt.</summary>
     public ObservableCollection<ComposerQuoteViewModel> Quotes { get; } = [];
     public bool HasQuotes => Quotes.Count > 0;
     public ObservableCollection<FileMentionSuggestion> MentionSuggestions { get; } = [];
+    public ObservableCollection<AgentSwitchChoiceViewModel> SwitchableAgents { get; } = [];
 
-    // Composer choices mirrored from the host.
-    public ObservableCollection<ComposerChoiceItem> ModelChoices { get; } = [];
-    public ObservableCollection<ComposerChoiceItem> FilteredModelChoices { get; } = [];
-    public ObservableCollection<ComposerChoiceItem> ModeChoices { get; } = [];
-    public ObservableCollection<ComposerChoiceItem> EffortChoices { get; } = [];
+    [ObservableProperty] public partial bool IsAgentPickerOpen { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SwitchContextHint))]
+    public partial bool SwitchCarryContext { get; set; } = true;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSelectSwitchTarget))]
+    public partial bool IsSwitchingAgent { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPendingHandoff))]
+    public partial string PendingHandoffBannerText { get; private set; } = "";
+
+    private bool _hasRemoteSwitchedAgents;
+    public bool HasPendingHandoff => !string.IsNullOrWhiteSpace(PendingHandoffBannerText);
+    public bool CanSwitchAgent => SwitchableAgents.Count > 1;
+    public bool CanSelectSwitchTarget => !IsTurnActive && !IsSwitchingAgent;
+    public string SwitchContextHint => SwitchCarryContext
+        ? AppLangResources.Get(AppLangResourceKind.AgentGuiSwitchCarryContextHint)
+        : AppLangResources.Get(AppLangResourceKind.AgentGuiSwitchCleanContextHint);
+
+    /// <summary>Shared composer capability model mirrored from the remote host (identical pickers, pinned models, provider tags, permissions &amp; toggles).</summary>
+    public AgentComposerCapabilities Composer { get; }
+
+    // Compatibility accessors forwarding to Composer.
+    public ObservableCollection<ComposerChoiceItem> ModelChoices => Composer.ModelChoices;
+    public ObservableCollection<ComposerChoiceItem> FilteredModelChoices => Composer.FilteredModelChoices;
+    public ObservableCollection<ComposerChoiceItem> ModeChoices => Composer.ModeChoices;
+    public ObservableCollection<ComposerChoiceItem> PermissionChoices => Composer.PermissionChoices;
+    public ObservableCollection<ComposerChoiceItem> EffortChoices => Composer.EffortChoices;
 
     public ScriptPreviewViewModel ScriptPreview { get; } = new();
     public ScriptPreviewViewModel? ActiveScriptPreview => ScriptPreview.IsOpen ? ScriptPreview : null;
@@ -288,25 +338,28 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     [ObservableProperty] public partial bool IsMentionPopupOpen { get; set; }
     [ObservableProperty] public partial bool IsPinnedToBottom { get; set; } = true;
     [ObservableProperty] public partial bool IsTasksExpanded { get; set; }
-
-    [ObservableProperty] public partial bool IsModelPickerOpen { get; set; }
-    [ObservableProperty] public partial bool IsModePickerOpen { get; set; }
-    [ObservableProperty] public partial bool IsEffortPickerOpen { get; set; }
-    [ObservableProperty] public partial string ModelSearchQuery { get; set; } = "";
-    [ObservableProperty] public partial string? SelectedModelId { get; private set; }
-    [ObservableProperty] public partial string? SelectedModeId { get; private set; }
-    [ObservableProperty] public partial string? SelectedEffortId { get; private set; }
+    [ObservableProperty] public partial bool IsQueueExpanded { get; set; } = true;
 
     public bool IsBusy => State is AgentGuiState.Connecting or AgentGuiState.Working;
     public bool IsTurnActive => State is AgentGuiState.Working or AgentGuiState.Waiting;
     public bool IsEmptyTimeline => Timeline.Count == 0 && State != AgentGuiState.Error;
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorBanner);
     public bool HasAttachments => Attachments.Count > 0;
-    public bool HasQueued => QueuedCount > 0;
-    public string QueuedBadgeText => AppLangResources.Format(AppLangResourceKind.AgentGuiQueuedBadge, QueuedCount);
+    public bool HasQueuedPrompts => QueuedPrompts.Count > 0;
+    public bool IsQueuePaused => false;
+    public bool ShowResumeQueueButton => false;
+    public bool ShowCollapsedQueuePreview => !IsQueueExpanded && HasQueuedPrompts;
+    public string FirstQueuedPreview => QueuedPrompts.Count > 0 ? QueuedPrompts[0].PreviewText : "";
+    /// <summary>Fallback header badge only when an older host reports QueuedCount without detailed QueuedPrompts.</summary>
+    public bool HasQueued => QueuedCount > 0 && !HasQueuedPrompts;
+    public string QueuedBadgeText => AppLangResources.Format(AppLangResourceKind.AgentGuiQueuedBadge, QueuedPrompts.Count > 0 ? QueuedPrompts.Count : QueuedCount);
     public bool ShowJumpToBottom => !IsPinnedToBottom && Timeline.Count > 0;
 
     public bool HasWorkflowTasks => WorkflowTasks.Count > 0;
+    public bool HasRunningWorkflowTasks => WorkflowTasks.Any(t => t.IsInProgress);
+    public bool HasFailedWorkflowTasks => !HasRunningWorkflowTasks && WorkflowTasks.Any(t => t.IsFailed);
+    public bool HasCompletedWorkflowTasks => HasWorkflowTasks && !HasRunningWorkflowTasks && !HasFailedWorkflowTasks;
+    public string TasksTrayTitle => AppLangResources.Get(AppLangResourceKind.AgentGuiActivityTrayTitleTasks);
     public string WorkflowProgressRatioText
     {
         get
@@ -320,84 +373,91 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         ? 0
         : 100.0 * WorkflowTasks.Count(t => t.IsCompleted) / WorkflowTasks.Count;
     public bool IsAllWorkflowTasksCompleted => WorkflowTasks.Count > 0 && WorkflowTasks.All(t => t.IsCompleted);
-    public string ActiveWorkflowTaskTitle =>
-        WorkflowTasks.FirstOrDefault(t => t.IsInProgress)?.Title
-        ?? WorkflowTasks.FirstOrDefault(t => t.IsPending)?.Title
-        ?? AppLangResources.Get(AppLangResourceKind.AgentGuiPlanTitle);
+    public string? ActiveWorkflowTaskTitle
+    {
+        get
+        {
+            var active = WorkflowTasks.FirstOrDefault(t => t.IsInProgress);
+            if (active is null) return null;
+            return !string.IsNullOrWhiteSpace(active.ActiveForm) ? active.ActiveForm : active.Title;
+        }
+    }
+    public bool ShowCollapsedActiveTaskPreview => HasWorkflowTasks && !IsTasksExpanded && !string.IsNullOrWhiteSpace(ActiveWorkflowTaskTitle);
 
     public bool SupportsUpload => _client?.SupportsUpload == true;
     public bool SupportsMentions => _client?.SupportsAcpGui == true && RemoteHello.Shared(_client.OwnHello, _client.HostHello).Contains(RemoteMethods.CapabilityAcpMentions);
 
-    private IReadOnlyList<string> _effortStepLabels = [];
+    public string? SelectedModelId => Composer.SelectedModelId;
+    public string? SelectedModeId => Composer.SelectedModeId;
+    public string? SelectedPermissionId => Composer.SelectedPermissionId;
+    public string? SelectedEffortId => Composer.SelectedEffortId;
+    public bool ShowModelSelector => Composer.ShowModelSelector;
+    public bool ShowModelSearch => Composer.ShowModelSearch;
+    public bool ShowNoModelMatches => Composer.ShowNoModelMatches;
+    public bool ShowModeSelector => Composer.ShowModeSelector;
+    public bool ShowPermissionSelector => Composer.ShowPermissionSelector;
+    public bool ShowEffortSelector => Composer.ShowEffortSelector;
+    public bool ShowSplitEffortInCapsule => Composer.ShowSplitEffortInCapsule;
+    public bool ShowStandaloneEffortSelector => Composer.ShowStandaloneEffortSelector;
+    public IReadOnlyList<string> EffortStepLabels => Composer.EffortStepLabels;
+    public string SelectedModelLabel => Composer.SelectedModelLabel;
+    public string? SelectedModelIconKey => Composer.SelectedModelIconKey;
+    public string SelectedModeLabel => Composer.SelectedModeLabel;
+    public string SelectedEffortLabel => Composer.SelectedEffortLabel;
 
-    public bool ShowModelSelector => ModelChoices.Count > 0;
-    public bool ShowModelSearch => ModelChoices.Count > 8;
-    public bool ShowNoModelMatches => ShowModelSearch && FilteredModelChoices.Count == 0;
-    public bool ShowModeSelector => ModeChoices.Count > 0;
-    public bool ShowEffortSelector => EffortChoices.Count > 0;
-    public bool ShowSplitEffortInCapsule => ShowModelSelector && ShowEffortSelector;
-    public bool ShowStandaloneEffortSelector => !ShowModelSelector && ShowEffortSelector;
+    public string SourceLabel => HostName;
+    public string EmptyTitle => AppLangResources.Format(AppLangResourceKind.AgentGuiEmptyTitle, AgentName);
+    public IReadOnlyList<string> QuickPrompts { get; } =
+    [
+        AppLangResources.Get(AppLangResourceKind.AgentGuiQuickPromptOverview),
+        AppLangResources.Get(AppLangResourceKind.AgentGuiQuickPromptDiff),
+        AppLangResources.Get(AppLangResourceKind.AgentGuiQuickPromptTests),
+    ];
 
-    public IReadOnlyList<string> EffortStepLabels => _effortStepLabels;
+    public string ComposerFooterShortcutHint => OperatingSystem.IsMacOS()
+        ? AppLangResources.Get(AppLangResourceKind.AgentGuiComposerFooterShortcutsMac)
+        : AppLangResources.Get(AppLangResourceKind.AgentGuiComposerFooterShortcutsOther);
 
-    public int SelectedEffortIndex
+    bool IAgentComposerContext.IsInputEnabled => true;
+    bool IAgentComposerContext.HasSessionMention => false;
+    bool IAgentComposerContext.IsDirectRelayMode => false;
+    string IAgentComposerContext.RouteModeLabel => "";
+    ICommand IAgentComposerContext.ToggleCommandPopupCommand => NoOpCommand;
+    ICommand IAgentComposerContext.ToggleFilePopupCommand => NoOpCommand;
+    ICommand IAgentComposerContext.ToggleRouteModeCommand => NoOpCommand;
+    ICommand IAgentComposerContext.PickImageCommand => PickImageCommand;
+    ICommand IAgentComposerContext.ComposerActionCommand => ComposerActionCommand;
+    ICommand IAgentConversationContext.UseQuickPromptCommand => UseQuickPromptCommand;
+    ICommand IAgentQueuedPromptsContext.ToggleQueueExpandedCommand => ToggleQueueExpandedCommand;
+    ICommand IAgentQueuedPromptsContext.ResumeQueueCommand => NoOpCommand;
+    ICommand IAgentQueuedPromptsContext.ClearQueuedPromptsCommand => ClearQueuedPromptsCommand;
+
+    private void OnComposerPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        get
+        if (string.IsNullOrEmpty(e.PropertyName)) return;
+        switch (e.PropertyName)
         {
-            if (EffortChoices.Count == 0) return 0;
-            for (var i = 0; i < EffortChoices.Count; i++)
-            {
-                if (string.Equals(EffortChoices[i].Id, SelectedEffortId, StringComparison.Ordinal))
-                {
-                    return i;
-                }
-            }
-            return 0;
-        }
-        set
-        {
-            if (EffortChoices.Count == 0) return;
-            var clamped = Math.Clamp(value, 0, EffortChoices.Count - 1);
-            var nextId = EffortChoices[clamped].Id;
-            if (!string.Equals(SelectedEffortId, nextId, StringComparison.Ordinal))
-            {
-                SelectRemoteOption(AcpOptionKinds.Effort, nextId);
-            }
+            case nameof(AgentComposerCapabilities.SelectedModelId):
+            case nameof(AgentComposerCapabilities.SelectedModeId):
+            case nameof(AgentComposerCapabilities.SelectedPermissionId):
+            case nameof(AgentComposerCapabilities.SelectedEffortId):
+            case nameof(AgentComposerCapabilities.ShowModelSelector):
+            case nameof(AgentComposerCapabilities.ShowModelSearch):
+            case nameof(AgentComposerCapabilities.ShowNoModelMatches):
+            case nameof(AgentComposerCapabilities.ShowModeSelector):
+            case nameof(AgentComposerCapabilities.ShowPermissionSelector):
+            case nameof(AgentComposerCapabilities.ShowEffortSelector):
+            case nameof(AgentComposerCapabilities.ShowSplitEffortInCapsule):
+            case nameof(AgentComposerCapabilities.ShowStandaloneEffortSelector):
+            case nameof(AgentComposerCapabilities.EffortStepLabels):
+            case nameof(AgentComposerCapabilities.SelectedModelLabel):
+            case nameof(AgentComposerCapabilities.SelectedModelIconKey):
+            case nameof(AgentComposerCapabilities.SelectedModeLabel):
+            case nameof(AgentComposerCapabilities.SelectedEffortLabel):
+                OnPropertyChanged(e.PropertyName);
+                break;
         }
     }
-
-    public int EffortBarLevel => AgentComposerCapabilities.ComputeEffortBarLevel(SelectedEffortIndex, EffortChoices.Count);
-    public bool IsEffortBar1On => EffortBarLevel >= 1;
-    public bool IsEffortBar2On => EffortBarLevel >= 2;
-    public bool IsEffortBar3On => EffortBarLevel >= 3;
-    public bool IsEffortBar4On => EffortBarLevel >= 4;
-    public string EffortSliderHint => AppLangResources.Get(AppLangResourceKind.AgentGuiEffortSliderHint);
-    public string EffortCycleTip => ShowEffortSelector
-        ? AppLangResources.Format(AppLangResourceKind.AgentGuiEffortCycleTip, SelectedEffortLabel)
-        : AppLangResources.Get(AppLangResourceKind.AgentGuiEffortLabel);
-
-    [RelayCommand]
-    private void CycleEffort()
-    {
-        if (EffortChoices.Count <= 1) return;
-        SelectedEffortIndex = (SelectedEffortIndex + 1) % EffortChoices.Count;
-    }
-
-    public string SelectedModelLabel =>
-        ModelChoices.FirstOrDefault(c => c.Id == SelectedModelId)?.Label
-        ?? (!string.IsNullOrWhiteSpace(SelectedModelId) ? SelectedModelId! : AppLangResources.Get(AppLangResourceKind.AgentGuiModelLabel));
-
-    public string? SelectedModelIconKey =>
-        ModelChoices.FirstOrDefault(c => c.Id == SelectedModelId)?.ModelIconKey
-        ?? ModelIcons.KeyFor(SelectedModelId, fallbackAgentId: AgentId);
-
-    public string SelectedModeLabel =>
-        ModeChoices.FirstOrDefault(c => c.Id == SelectedModeId)?.Label
-        ?? (!string.IsNullOrWhiteSpace(SelectedModeId) ? SelectedModeId! : AppLangResources.Get(AppLangResourceKind.AgentGuiModeLabel));
-
-    public string SelectedEffortLabel =>
-        EffortChoices.FirstOrDefault(c => c.Id == SelectedEffortId)?.Label
-        ?? (!string.IsNullOrWhiteSpace(SelectedEffortId) ? SelectedEffortId! : AppLangResources.Get(AppLangResourceKind.AgentGuiEffortLabel));
 
     public string StatusText => !string.IsNullOrWhiteSpace(StatusDetail)
         ? StatusDetail!
@@ -449,11 +509,13 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         OnPropertyChanged(nameof(QueuedBadgeText));
     }
 
+    partial void OnIsTasksExpandedChanged(bool value) => OnPropertyChanged(nameof(ShowCollapsedActiveTaskPreview));
+
+    partial void OnIsQueueExpandedChanged(bool value) => OnPropertyChanged(nameof(ShowCollapsedQueuePreview));
+
     partial void OnIsPinnedToBottomChanged(bool value) => OnPropertyChanged(nameof(ShowJumpToBottom));
 
     partial void OnIsUploadingChanged(bool value) => NotifyComposerActionChanged();
-
-    partial void OnModelSearchQueryChanged(string value) => ApplyModelFilter();
 
     partial void OnInputTextChanged(string oldValue, string newValue)
     {
@@ -528,6 +590,21 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
 
     [RelayCommand]
     private void ToggleTasksExpanded() => IsTasksExpanded = !IsTasksExpanded;
+
+    [RelayCommand]
+    private void ToggleQueueExpanded() => IsQueueExpanded = !IsQueueExpanded;
+
+    [RelayCommand]
+    private Task ClearQueuedPromptsAsync() => ManageRemoteQueueAsync(AcpQueueActions.Clear, null);
+
+    [RelayCommand]
+    private void UseQuickPrompt(string? prompt)
+    {
+        if (string.IsNullOrWhiteSpace(prompt)) return;
+        InputText = prompt;
+        ComposerCaretIndex = prompt.Length;
+        FocusComposerRequested?.Invoke(this, EventArgs.Empty);
+    }
 
     [RelayCommand]
     private void JumpToBottom()
@@ -1082,6 +1159,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         };
         _acpListener = listener;
         client.AcpUpdated += listener;
+        Composer.SetRemoteUploadSupported(SupportsUpload);
         OnPropertyChanged(nameof(SupportsUpload));
         OnPropertyChanged(nameof(SupportsMentions));
     }
@@ -1096,6 +1174,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         _client = null;
         while (_pendingUpdates.TryDequeue(out _)) { }
         Volatile.Write(ref _drainScheduled, 0);
+        Composer.SetRemoteUploadSupported(false);
         OnPropertyChanged(nameof(SupportsUpload));
         OnPropertyChanged(nameof(SupportsMentions));
     }
@@ -1174,13 +1253,21 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         State = MapState(snapshot.State);
         StatusDetail = NullIfEmpty(snapshot.StatusDetail);
         ErrorBanner = NullIfEmpty(snapshot.ErrorText);
+        if (!string.IsNullOrWhiteSpace(snapshot.AgentId))
+        {
+            AgentId = snapshot.AgentId;
+        }
         if (!string.IsNullOrWhiteSpace(snapshot.AgentName))
         {
             AgentName = snapshot.AgentName;
             OnPropertyChanged(nameof(ComposerPlaceholder));
+            OnPropertyChanged(nameof(EmptyTitle));
         }
+        ApplySwitchableAgents(snapshot.SwitchableAgents);
+        PendingHandoffBannerText = snapshot.PendingHandoffBanner ?? "";
         HasEarlier = snapshot.HasEarlier;
         QueuedCount = snapshot.QueuedCount;
+        ApplyQueuedPrompts(snapshot.QueuedPrompts);
         ApplyComposer(snapshot.Composer);
 
         var nextOrder = new List<string>(snapshot.Entries.Count);
@@ -1203,6 +1290,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         _entryOrder.Clear();
         _entryOrder.AddRange(nextOrder);
         ReconcileTimeline(nextItems);
+        SyncMultiAgentAttribution();
         ApplyInterruptionNoticeIfNeeded(snapshot.Sequence, snapshot.ErrorText);
 
         if (snapshot.Tasks is { } tasks)
@@ -1342,7 +1430,31 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
             _hasLocalInterruptionNotice = false;
             ErrorBanner = NullIfEmpty(update.ErrorText);
         }
+        if (!string.IsNullOrWhiteSpace(update.AgentId))
+        {
+            AgentId = update.AgentId;
+        }
+        if (!string.IsNullOrWhiteSpace(update.AgentName))
+        {
+            AgentName = update.AgentName;
+            OnPropertyChanged(nameof(ComposerPlaceholder));
+            OnPropertyChanged(nameof(EmptyTitle));
+        }
+        if (update.SwitchableAgents is { } swAgents)
+        {
+            ApplySwitchableAgents(swAgents);
+        }
+        if (update.PendingHandoffBanner is not null)
+        {
+            PendingHandoffBannerText = update.PendingHandoffBanner;
+        }
+        if (update.Upserts.Count > 0 || update.Removed.Count > 0)
+        {
+            SyncMultiAgentAttribution();
+        }
+        OnPropertyChanged(nameof(CanSelectSwitchTarget));
         if (update.QueuedCount is { } queued) QueuedCount = queued;
+        if (update.QueuedPrompts is { } queuedPrompts) ApplyQueuedPrompts(queuedPrompts);
         if (update.Composer is { } composer) ApplyComposer(composer);
 
         if (update.Tasks is { } tasks)
@@ -1612,21 +1724,144 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
                 created.SyncFromRemote(q);
                 return created;
             }
+            case AcpEntryKinds.AgentSwitch:
+            {
+                var sw = message.AgentSwitch ?? new AcpAgentSwitchMessage();
+                var parsedStatus = Enum.TryParse<AgentSwitchDividerStatus>(sw.Status, ignoreCase: true, out var st)
+                    ? st
+                    : AgentSwitchDividerStatus.Pending;
+                if (existing is AgentSwitchDividerItem existingDivider
+                    && string.Equals(existingDivider.FromAgentId, sw.FromAgentId, StringComparison.Ordinal)
+                    && string.Equals(existingDivider.ToAgentId, sw.ToAgentId, StringComparison.Ordinal))
+                {
+                    existingDivider.UpdateHandoffMetadata(sw.TurnCount, sw.ChangedFileCount, sw.IsDelta, existingDivider.HandoffPreview, existingDivider.NotePath);
+                    existingDivider.Status = parsedStatus;
+                    existingDivider.ErrorMessage = sw.ErrorMessage;
+                    return existingDivider;
+                }
+                return new AgentSwitchDividerItem(
+                    fromAgentId: sw.FromAgentId,
+                    fromAgentName: sw.FromAgentName,
+                    toAgentId: sw.ToAgentId,
+                    toAgentName: sw.ToAgentName,
+                    status: parsedStatus,
+                    turnCount: sw.TurnCount,
+                    changedFileCount: sw.ChangedFileCount,
+                    dropHandoff: d => { _ = SendSwitchAgentActionAsync(AcpSwitchAgentActions.DiscardHandoff); },
+                    rollback: d => { _ = SendSwitchAgentActionAsync(AcpSwitchAgentActions.Revert); },
+                    isDelta: sw.IsDelta)
+                {
+                    ErrorMessage = sw.ErrorMessage,
+                };
+            }
             default:
             {
+                var turnAgentId = !string.IsNullOrWhiteSpace(message.AgentId) ? message.AgentId! : AgentId;
+                var turnAgentName = !string.IsNullOrWhiteSpace(message.AgentName) ? message.AgentName! : AgentName;
                 var turn = existing as AssistantTurnItem ?? new AssistantTurnItem(
-                    AgentId,
-                    AgentName,
+                    turnAgentId,
+                    turnAgentName,
                     openFile: OpenRemoteFile,
                     openDiff: null,
                     openScript: OpenToolScript,
                     isReplay: !message.IsStreaming,
                     workingDirectory: WorkingDirectory,
-                    openPlanPreview: OpenPlanPreview);
+                    openPlanPreview: OpenPlanPreview)
+                {
+                    ShowAgentBadge = _hasRemoteSwitchedAgents,
+                };
                 RewriteRemoteMarkdownImages(message);
                 turn.SyncFromRemote(message);
                 return turn;
             }
+        }
+    }
+
+    private void ApplySwitchableAgents(IReadOnlyList<AcpSwitchableAgentMessage>? agents)
+    {
+        SwitchableAgents.Clear();
+        if (agents is { Count: > 0 })
+        {
+            foreach (var agent in agents)
+            {
+                SwitchableAgents.Add(new AgentSwitchChoiceViewModel(
+                    agent.Id,
+                    agent.Name,
+                    agent.Subtitle,
+                    agent.IsCurrent,
+                    agent.WasInSession,
+                    SwitchRemoteAgentAsync));
+            }
+        }
+        OnPropertyChanged(nameof(CanSwitchAgent));
+    }
+
+    private void SyncMultiAgentAttribution()
+    {
+        var hasDivider = Timeline.Any(static i => i is AgentSwitchDividerItem);
+        if (!hasDivider)
+        {
+            string? firstAgent = null;
+            foreach (var item in Timeline)
+            {
+                if (item is not AssistantTurnItem turn || string.IsNullOrWhiteSpace(turn.AgentId)) continue;
+                if (firstAgent is null)
+                {
+                    firstAgent = turn.AgentId;
+                }
+                else if (!string.Equals(firstAgent, turn.AgentId, StringComparison.OrdinalIgnoreCase))
+                {
+                    hasDivider = true;
+                    break;
+                }
+            }
+        }
+        if (!hasDivider) return;
+        _hasRemoteSwitchedAgents = true;
+        foreach (var item in Timeline)
+        {
+            if (item is AssistantTurnItem turn && !turn.ShowAgentBadge)
+            {
+                turn.ShowAgentBadge = true;
+            }
+        }
+    }
+
+    private async Task SwitchRemoteAgentAsync(string targetAgentId)
+    {
+        IsAgentPickerOpen = false;
+        if (string.IsNullOrWhiteSpace(targetAgentId)
+            || string.Equals(targetAgentId, AgentId, StringComparison.OrdinalIgnoreCase)
+            || IsTurnActive
+            || IsSwitchingAgent)
+        {
+            return;
+        }
+        await SendSwitchAgentActionAsync(AcpSwitchAgentActions.Switch, targetAgentId, SwitchCarryContext);
+    }
+
+    [RelayCommand]
+    private Task DiscardPendingHandoffAsync() => SendSwitchAgentActionAsync(AcpSwitchAgentActions.DiscardHandoff);
+
+    [RelayCommand]
+    private Task RevertPendingSwitchAsync() => SendSwitchAgentActionAsync(AcpSwitchAgentActions.Revert);
+
+    private async Task SendSwitchAgentActionAsync(string action, string? targetAgentId = null, bool carryContext = true)
+    {
+        if (_client is null || _disposed) return;
+        IsSwitchingAgent = true;
+        try
+        {
+            using var cts = new CancellationTokenSource(CallTimeout);
+            await _client.SwitchConversationAgentAsync(_item.Id, targetAgentId, carryContext, action, cts.Token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ErrorBanner = ex.Message;
+        }
+        finally
+        {
+            IsSwitchingAgent = false;
         }
     }
 
@@ -1698,147 +1933,106 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
 
     private void ApplyComposer(AcpComposerMessage message)
     {
-        SelectedModelId = NullIfEmpty(message.Model);
-        SelectedModeId = NullIfEmpty(message.Mode);
-        SelectedEffortId = NullIfEmpty(message.Effort);
-
-        SyncChoices(ModelChoices, message.Models, SelectedModelId, id => SelectRemoteOption(AcpOptionKinds.Model, id), includeModelIcon: true);
-        SyncChoices(ModeChoices, message.Modes, SelectedModeId, id => SelectRemoteOption(AcpOptionKinds.Mode, id), includeModelIcon: false);
-        SyncChoices(EffortChoices, message.Efforts, SelectedEffortId, id => SelectRemoteOption(AcpOptionKinds.Effort, id), includeModelIcon: false);
-
-        ApplyModelFilter();
-        var nextEffortLabels = EffortChoices.Select(c => c.Label).ToList();
-        if (!_effortStepLabels.SequenceEqual(nextEffortLabels, StringComparer.Ordinal))
-        {
-            _effortStepLabels = nextEffortLabels;
-            OnPropertyChanged(nameof(EffortStepLabels));
-        }
-        OnPropertyChanged(nameof(ShowModelSelector));
-        OnPropertyChanged(nameof(ShowModelSearch));
-        OnPropertyChanged(nameof(ShowModeSelector));
-        OnPropertyChanged(nameof(ShowEffortSelector));
-        OnPropertyChanged(nameof(ShowSplitEffortInCapsule));
-        OnPropertyChanged(nameof(ShowStandaloneEffortSelector));
-        OnPropertyChanged(nameof(SelectedModelLabel));
-        OnPropertyChanged(nameof(SelectedModelIconKey));
-        OnPropertyChanged(nameof(SelectedModeLabel));
-        NotifyRemoteEffortChanged();
+        Composer.UpdateFromRemote(message, supportsUpload: SupportsUpload, promoteLegacyPermissions: true);
     }
 
-    private void NotifyRemoteEffortChanged()
-    {
-        OnPropertyChanged(nameof(SelectedEffortLabel));
-        OnPropertyChanged(nameof(SelectedEffortIndex));
-        OnPropertyChanged(nameof(EffortBarLevel));
-        OnPropertyChanged(nameof(IsEffortBar1On));
-        OnPropertyChanged(nameof(IsEffortBar2On));
-        OnPropertyChanged(nameof(IsEffortBar3On));
-        OnPropertyChanged(nameof(IsEffortBar4On));
-        OnPropertyChanged(nameof(EffortCycleTip));
-    }
-
-    private void SyncChoices(
-        ObservableCollection<ComposerChoiceItem> target,
-        List<AcpOptionMessage> incoming,
-        string? selectedId,
-        Action<string> onSelect,
-        bool includeModelIcon)
-    {
-        var same = target.Count == incoming.Count;
-        if (same)
-        {
-            for (var i = 0; i < incoming.Count; i++)
-            {
-                if (!string.Equals(target[i].Id, incoming[i].Id, StringComparison.Ordinal)
-                    || !string.Equals(target[i].Label, incoming[i].Label, StringComparison.Ordinal)
-                    || !string.Equals(target[i].Description, NullIfEmpty(incoming[i].Detail), StringComparison.Ordinal))
-                {
-                    same = false;
-                    break;
-                }
-            }
-        }
-        if (!same)
-        {
-            target.Clear();
-            foreach (var opt in incoming)
-            {
-                target.Add(new ComposerChoiceItem(
-                    opt.Id,
-                    opt.Label,
-                    onSelect,
-                    description: NullIfEmpty(opt.Detail),
-                    modelIconKey: includeModelIcon ? ModelIcons.KeyFor(opt.Id, fallbackAgentId: AgentId) : null)
-                {
-                    IsSelected = string.Equals(opt.Id, selectedId, StringComparison.Ordinal),
-                });
-            }
-        }
-        else
-        {
-            for (var i = 0; i < target.Count; i++)
-            {
-                target[i].IsSelected = string.Equals(target[i].Id, selectedId, StringComparison.Ordinal);
-            }
-        }
-    }
-
-    private void ApplyModelFilter()
-    {
-        var query = ModelSearchQuery.Trim();
-        FilteredModelChoices.Clear();
-        foreach (var choice in ModelChoices)
-        {
-            if (query.Length == 0
-                || choice.Label.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || choice.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || (choice.Description?.Contains(query, StringComparison.OrdinalIgnoreCase) == true))
-            {
-                FilteredModelChoices.Add(choice);
-            }
-        }
-        OnPropertyChanged(nameof(ShowNoModelMatches));
-    }
-
-    private void SelectRemoteOption(string kind, string value)
-    {
-        switch (kind)
-        {
-            case AcpOptionKinds.Model:
-                SelectedModelId = value;
-                IsModelPickerOpen = false;
-                foreach (var c in ModelChoices) c.IsSelected = c.Id == value;
-                OnPropertyChanged(nameof(SelectedModelLabel));
-                OnPropertyChanged(nameof(SelectedModelIconKey));
-                break;
-            case AcpOptionKinds.Mode:
-                SelectedModeId = value;
-                IsModePickerOpen = false;
-                foreach (var c in ModeChoices) c.IsSelected = c.Id == value;
-                OnPropertyChanged(nameof(SelectedModeLabel));
-                break;
-            case AcpOptionKinds.Effort:
-                SelectedEffortId = value;
-                IsEffortPickerOpen = false;
-                foreach (var c in EffortChoices) c.IsSelected = c.Id == value;
-                NotifyRemoteEffortChanged();
-                break;
-        }
-        _ = SendSetOptionAsync(kind, value);
-    }
-
-    private async Task SendSetOptionAsync(string kind, string value)
+    private async Task SendSetOptionAsync(string kind, string value, string? configId = null)
     {
         var client = await EnsureClientAsync().ConfigureAwait(false);
         if (client is null) return;
         try
         {
-            await client.SetConversationOptionAsync(_item.Id, kind, value).ConfigureAwait(false);
+            await client.SetConversationOptionAsync(_item.Id, kind, value, configId).ConfigureAwait(false);
         }
         catch (Exception e) when (e is IOException or RemoteException or ObjectDisposedException)
         {
             Ui(() => ErrorBanner = e.Message);
         }
+    }
+
+    private void ApplyQueuedPrompts(IReadOnlyList<AcpQueuedPromptMessage>? incoming)
+    {
+        if (incoming is null || incoming.Count == 0)
+        {
+            if (QueuedPrompts.Count > 0)
+            {
+                QueuedPrompts.Clear();
+                _queuedRemoteIds.Clear();
+                NotifyQueuedPromptsChanged();
+            }
+            return;
+        }
+
+        _queuedRemoteIds.Clear();
+        var next = new List<QueuedPrompt>(incoming.Count);
+        for (var i = 0; i < incoming.Count; i++)
+        {
+            var msg = incoming[i];
+            var attachments = msg.Attachments is { Count: > 0 }
+                ? msg.Attachments.Select(name => new AcpPromptAttachment
+                {
+                    Kind = Path.GetExtension(name).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp" ? "image" : "file",
+                    Path = name,
+                    DisplayName = name,
+                }).ToList()
+                : [];
+            var qp = new QueuedPrompt(
+                msg.Text,
+                attachments,
+                onSendNow: q => ManageRemoteQueueForItemAsync(AcpQueueActions.SendNow, q),
+                onEdit: EditRemoteQueuedPrompt,
+                onMoveUp: q => _ = ManageRemoteQueueForItemAsync(AcpQueueActions.MoveUp, q),
+                onMoveDown: q => _ = ManageRemoteQueueForItemAsync(AcpQueueActions.MoveDown, q),
+                onRemove: q => _ = ManageRemoteQueueForItemAsync(AcpQueueActions.Remove, q))
+            {
+                Position = i + 1,
+                CanMoveUp = i > 0,
+                CanMoveDown = i < incoming.Count - 1,
+            };
+            _queuedRemoteIds[qp] = msg.Id;
+            next.Add(qp);
+        }
+        ReconcileObservable(QueuedPrompts, next);
+        NotifyQueuedPromptsChanged();
+    }
+
+    private void EditRemoteQueuedPrompt(QueuedPrompt prompt)
+    {
+        if (!string.IsNullOrWhiteSpace(prompt.Text))
+        {
+            InputText = string.IsNullOrWhiteSpace(InputText) ? prompt.Text : $"{InputText}\n{prompt.Text}";
+            ComposerCaretIndex = InputText.Length;
+            FocusComposerRequested?.Invoke(this, EventArgs.Empty);
+        }
+        _ = ManageRemoteQueueForItemAsync(AcpQueueActions.Remove, prompt);
+    }
+
+    private Task ManageRemoteQueueForItemAsync(string action, QueuedPrompt prompt) =>
+        _queuedRemoteIds.TryGetValue(prompt, out var id) && !string.IsNullOrEmpty(id)
+            ? ManageRemoteQueueAsync(action, id)
+            : Task.CompletedTask;
+
+    private async Task ManageRemoteQueueAsync(string action, string? promptId)
+    {
+        var client = await EnsureClientAsync().ConfigureAwait(false);
+        if (client is null) return;
+        try
+        {
+            await client.ManageQueueAsync(_item.Id, action, promptId).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or RemoteException or ObjectDisposedException)
+        {
+            Ui(() => ErrorBanner = e.Message);
+        }
+    }
+
+    private void NotifyQueuedPromptsChanged()
+    {
+        OnPropertyChanged(nameof(HasQueuedPrompts));
+        OnPropertyChanged(nameof(HasQueued));
+        OnPropertyChanged(nameof(QueuedBadgeText));
+        OnPropertyChanged(nameof(ShowCollapsedQueuePreview));
+        OnPropertyChanged(nameof(FirstQueuedPreview));
     }
 
     private void ApplyTasks(IReadOnlyList<AcpWorkflowTaskMessage> incoming)
@@ -1901,10 +2095,14 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     private void NotifyTasksChanged()
     {
         OnPropertyChanged(nameof(HasWorkflowTasks));
+        OnPropertyChanged(nameof(HasRunningWorkflowTasks));
+        OnPropertyChanged(nameof(HasFailedWorkflowTasks));
+        OnPropertyChanged(nameof(HasCompletedWorkflowTasks));
         OnPropertyChanged(nameof(WorkflowProgressRatioText));
         OnPropertyChanged(nameof(WorkflowProgressPercent));
         OnPropertyChanged(nameof(IsAllWorkflowTasksCompleted));
         OnPropertyChanged(nameof(ActiveWorkflowTaskTitle));
+        OnPropertyChanged(nameof(ShowCollapsedActiveTaskPreview));
     }
 
     private void ReconcileTimeline(List<AgentTimelineItem> next)
@@ -1974,6 +2172,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         _disposed = true;
         _runtime.StateChanged -= OnHostStateChanged;
         _projects?.Changed -= OnProjectsChanged;
+        Composer.PropertyChanged -= OnComposerPropertyChanged;
         _mentionCts?.Cancel();
         _mentionCts?.Dispose();
         var client = _client;

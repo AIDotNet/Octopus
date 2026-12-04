@@ -2304,5 +2304,33 @@
     <unit id="AgentGuiEffortCycleTip"><segment><source>Reasoning Effort: {0} (click to cycle)</source><target state="translated">推理深度：{0}（点击快速切换）</target></segment></unit>
     <unit id="RemoteHostInterruptedNotice"><segment><source>Connection to {0} was lost or the host restarted; the previous turn was interrupted.</source><target state="translated">与 {0} 的连接曾断开或宿主已重启，上一轮执行已中断。</target></segment></unit>
     <unit id="CollabMentionDeviceNewBranchHint"><segment><source>Runs on {0} in a new branch</source><target state="translated">在 {0} 上新建分支执行</target></segment></unit>
+    <unit id="AgentGuiSwitchAgentLabel"><segment><source>Switch agent</source><target state="translated">切换智能体</target></segment></unit>
+    <unit id="AgentGuiSwitchAgentTip"><segment><source>Switch active agent in this session ({0})</source><target state="translated">在当前会话中切换智能体（{0}）</target></segment></unit>
+    <unit id="AgentGuiSwitchAgentSearch"><segment><source>Search agents...</source><target state="translated">搜索智能体…</target></segment></unit>
+    <unit id="AgentGuiSwitchCarryContext"><segment><source>Carry conversation context</source><target state="translated">携带会话上下文交接</target></segment></unit>
+    <unit id="AgentGuiSwitchCarryContextHint"><segment><source>Injected automatically with your next message — zero extra turns</source><target state="translated">将随下条消息自动注入交接摘要，零额外回合</target></segment></unit>
+    <unit id="AgentGuiSwitchCleanContextHint"><segment><source>Fresh context while keeping the same workspace &amp; timeline</source><target state="translated">开启全新上下文，仅共享当前工作区与时间线</target></segment></unit>
+    <unit id="AgentGuiSwitchActiveTurnBlocked"><segment><source>Stop the active turn before switching agents.</source><target state="translated">当前回合运行中，请先停止后再切换智能体。</target></segment></unit>
+    <unit id="AgentGuiSwitchPreviouslyUsed"><segment><source>In session</source><target state="translated">本会话曾用</target></segment></unit>
+    <unit id="AgentGuiSwitchCurrentBadge"><segment><source>Current</source><target state="translated">当前</target></segment></unit>
+    <unit id="AgentGuiSwitchDividerConnecting"><segment><source>Connecting {0}…</source><target state="translated">正在连接 {0}…</target></segment></unit>
+    <unit id="AgentGuiSwitchDividerPending"><segment><source>Context handoff ready ({0} turns)</source><target state="translated">上下文待随下条消息移交（{0} 轮）</target></segment></unit>
+    <unit id="AgentGuiSwitchDividerPendingWithFiles"><segment><source>Context handoff ready ({0} turns · {1} files)</source><target state="translated">上下文待随下条消息移交（{0} 轮 · {1} 个文件）</target></segment></unit>
+    <unit id="AgentGuiSwitchDividerDelivered"><segment><source>Context handed off ({0} turns)</source><target state="translated">已移交上下文（{0} 轮）</target></segment></unit>
+    <unit id="AgentGuiSwitchDividerDeliveredWithFiles"><segment><source>Context handed off ({0} turns · {1} files)</source><target state="translated">已移交上下文（{0} 轮 · {1} 个文件）</target></segment></unit>
+    <unit id="AgentGuiSwitchDividerClean"><segment><source>Fresh context · shared workspace</source><target state="translated">全新上下文 · 共享工作区</target></segment></unit>
+    <unit id="AgentGuiSwitchDividerFailed"><segment><source>Failed to switch to {0}</source><target state="translated">切换至 {0} 失败</target></segment></unit>
+    <unit id="AgentGuiSwitchPendingBanner"><segment><source>Switched to {0} · next message carries context from {1}</source><target state="translated">已切换至 {0} · 下条消息将自动附带来自 {1} 的上下文</target></segment></unit>
+    <unit id="AgentGuiSwitchPreviewHandoff"><segment><source>Preview</source><target state="translated">预览</target></segment></unit>
+    <unit id="AgentGuiSwitchDropHandoff"><segment><source>Skip context</source><target state="translated">不携带</target></segment></unit>
+    <unit id="AgentGuiSwitchRollback"><segment><source>Switch back to {0}</source><target state="translated">切回 {0}</target></segment></unit>
+    <unit id="AgentGuiSwitchRollbackShort"><segment><source>Revert</source><target state="translated">切回</target></segment></unit>
+    <unit id="AgentGuiSwitchViewHandoff"><segment><source>View handoff</source><target state="translated">查看交接</target></segment></unit>
+    <unit id="AgentGuiSwitchOtherAgent"><segment><source>Switch agent</source><target state="translated">切换其他智能体</target></segment></unit>
+    <unit id="AgentGuiSwitchNoOtherAgents"><segment><source>No other ACP-capable agents installed.</source><target state="translated">未检测到其他支持 ACP 的已安装智能体。</target></segment></unit>
+    <unit id="AgentGuiSwitchNotFound"><segment><source>No installed ACP agent matching "{0}".</source><target state="translated">未找到匹配「{0}」的已安装 ACP 智能体。</target></segment></unit>
+    <unit id="AgentGuiSwitchDeltaPending"><segment><source>Resumed session · delta sync ready ({0} turns)</source><target state="translated">已恢复原会话 · 待同步离开期间增量（{0} 轮）</target></segment></unit>
+    <unit id="AgentGuiSwitchDeltaDelivered"><segment><source>Resumed session · delta synced ({0} turns)</source><target state="translated">已恢复原会话 · 已同步离开期间增量（{0} 轮）</target></segment></unit>
+    <unit id="AgentGuiSwitchDeltaBanner"><segment><source>Resumed {0} · next message syncs interim delta from {1}</source><target state="translated">已恢复 {0} · 下条消息将同步 {1} 接手期间的增量变更</target></segment></unit>
   </file>
 </xliff>

@@ -193,6 +193,13 @@ public static partial class SessionTranscriptExporter
                     turns.Add(new SessionExportTurn("decision", urlSummary));
                     break;
 
+                case AgentSwitchDividerItem switchDivider:
+                    turns.Add(new SessionExportTurn(
+                        "system",
+                        $"Switched agent: {switchDivider.FromAgentName} → {switchDivider.ToAgentName} ({switchDivider.StatusText})",
+                        Timestamp: switchDivider.Timestamp));
+                    break;
+
                 case CollapsedTurnItem:
                 case ExpandedTurnBannerItem:
                     break;

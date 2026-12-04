@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Microsoft.Extensions.DependencyInjection;
@@ -986,5 +987,177 @@ public class RemoteAgentGuiTests
         finishTurn.TrySetResult();
         await Until(() => !vm.IsTurnActive && !vm.IsBusy, "host agent finishes turn");
         Assert.False(await Task.Run(() => host.Workspace.HasActiveAgentTurns));
+    }
+
+    [AvaloniaFact]
+    public void Remote_gui_unifies_tasks_tray_queued_prompts_and_composer_capabilities_with_local_view()
+    {
+        var runtime = AppHost.Get<RemoteClientRuntime>();
+        var project = new Project { Name = "Cloud", Path = "/home/octo/workspace", RemoteHost = "cloud-1", RemoteId = "p1" };
+        var item = new ProjectItem { Id = "item-unify-1", Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Claude Code", Surface = AgentSurface.Gui };
+        using var vm = new RemoteAgentGuiTabViewModel(project, item, runtime, isCloudHost: true);
+
+        // Apply snapshot with tasks (including ActiveForm, Owner, BlockedBy), queued prompts, dedicated permissions,
+        // fast/thinking toggles, custom options, and multi-provider models.
+        Assert.True(vm.ApplySnapshot(new AcpSnapshotMessage
+        {
+            ItemId = item.Id,
+            Sequence = 1,
+            State = AcpStates.Working,
+            AgentName = "Claude Code",
+            QueuedCount = 2,
+            QueuedPrompts =
+            [
+                new AcpQueuedPromptMessage { Id = "q1", Text = "Run full test suite", Attachments = ["screenshot.png"] },
+                new AcpQueuedPromptMessage { Id = "q2", Text = "Summarize diff" },
+            ],
+            Tasks =
+            [
+                new AcpWorkflowTaskMessage { Id = "1", Title = "Inspect files", Status = "completed" },
+                new AcpWorkflowTaskMessage
+                {
+                    Id = "2",
+                    Title = "Unify composer components",
+                    ActiveForm = "Unifying composer components...",
+                    Status = "in_progress",
+                    Owner = "worker-1",
+                },
+                new AcpWorkflowTaskMessage { Id = "3", Title = "Run tests", Status = "pending", BlockedBy = ["2"] },
+            ],
+            Composer = new AcpComposerMessage
+            {
+                Model = "anthropic/claude-sonnet-4",
+                Models =
+                [
+                    new AcpOptionMessage { Id = "anthropic/claude-sonnet-4", Label = "Claude Sonnet 4", Meta = "Anthropic" },
+                    new AcpOptionMessage { Id = "anthropic/claude-opus-4", Label = "Claude Opus 4", Meta = "Anthropic" },
+                    new AcpOptionMessage { Id = "openai/gpt-5", Label = "GPT-5", Meta = "OpenAI" },
+                    new AcpOptionMessage { Id = "google/gemini-2.5-pro", Label = "Gemini 2.5 Pro", Meta = "Google" },
+                ],
+                // Host mirrors permissions in Modes for legacy clients alongside dedicated Permissions.
+                Mode = PermissionModes.Full,
+                Modes =
+                [
+                    new AcpOptionMessage { Id = PermissionModes.Default, Label = "Default" },
+                    new AcpOptionMessage { Id = PermissionModes.Full, Label = "Full Access" },
+                ],
+                Permission = PermissionModes.Full,
+                Permissions =
+                [
+                    new AcpOptionMessage { Id = PermissionModes.Default, Label = "Default" },
+                    new AcpOptionMessage { Id = PermissionModes.Full, Label = "Full Access" },
+                ],
+                Effort = "high",
+                Efforts =
+                [
+                    new AcpOptionMessage { Id = "low", Label = "Low" },
+                    new AcpOptionMessage { Id = "high", Label = "High" },
+                ],
+                ShowFastToggle = true,
+                FastMode = true,
+                ShowThinkingToggle = true,
+                ThinkingEnabled = true,
+                CustomOptions =
+                [
+                    new AcpCustomOptionMessage { Id = "web_search", Name = "Web Search", IsBoolean = true, BoolValue = true },
+                ],
+            },
+        }));
+
+        // 1. Unified Tasks Tray state (matches local AgentGuiTabViewModel).
+        Assert.True(vm.HasWorkflowTasks);
+        Assert.True(vm.HasRunningWorkflowTasks);
+        Assert.False(vm.HasFailedWorkflowTasks);
+        Assert.False(vm.HasCompletedWorkflowTasks);
+        Assert.Equal("Unifying composer components...", vm.ActiveWorkflowTaskTitle);
+        Assert.True(vm.ShowCollapsedActiveTaskPreview);
+        Assert.Equal("1/3", vm.WorkflowProgressRatioText);
+        Assert.Equal("worker-1", vm.WorkflowTasks[1].Owner);
+        Assert.True(vm.WorkflowTasks[2].HasBlockedBy);
+
+        // 2. Unified Queued Prompts Tray state (docked tray active, legacy header badge suppressed).
+        Assert.True(vm.HasQueuedPrompts);
+        Assert.False(vm.HasQueued);
+        Assert.Equal(2, vm.QueuedPrompts.Count);
+        Assert.Equal("1", vm.QueuedPrompts[0].PositionText);
+        Assert.True(vm.QueuedPrompts[0].HasAttachments);
+        Assert.Equal("Run full test suite", vm.FirstQueuedPreview);
+
+        // 3. Unified Composer capabilities via shared AgentComposerCapabilities.
+        Assert.False(vm.Composer.ShowModeSelector); // Not duplicated when Modes mirrors Permissions
+        Assert.True(vm.Composer.ShowPermissionSelector);
+        Assert.Equal(PermissionModes.Full, vm.Composer.SelectedPermissionId);
+        Assert.True(vm.Composer.IsPermissionDanger);
+        Assert.True(vm.Composer.ShowModelSelector);
+        Assert.True(vm.Composer.ShowModelSearch); // Threshold >= 4, same as local
+        Assert.True(vm.Composer.ShowModelProviderTags);
+        Assert.True(vm.Composer.ShowSplitEffortInCapsule);
+        Assert.True(vm.Composer.ShowFastToggle);
+        Assert.True(vm.Composer.FastMode);
+        Assert.True(vm.Composer.ShowThinkingToggle);
+        Assert.True(vm.Composer.ThinkingEnabled);
+        Assert.True(vm.Composer.ShowCustomOptionsButton);
+        Assert.Single(vm.Composer.CustomConfigOptions);
+        Assert.NotEmpty(vm.ComposerFooterShortcutHint);
+
+        // 4. Visual tree shares the exact same controls as local AgentGuiTabView.
+        vm.IsTasksExpanded = true;
+        var view = new RemoteAgentGuiTabView { DataContext = vm };
+        var window = new Avalonia.Controls.Window { Width = 1000, Height = 720, Content = view };
+        window.Show();
+        try
+        {
+            Frames.Pump();
+            var descendants = Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(view).ToList();
+            Assert.Contains(descendants, d => d is AgentTaskListView);
+            Assert.Contains(descendants, d => d is AgentQueuedPromptsTrayView);
+            Assert.Contains(descendants, d => d is AgentConversationEmptyView);
+            Assert.Contains(descendants, d => d is AgentScriptPreviewView);
+            Assert.NotNull(view.FindControl<TKCode.Arc.Popover>("PermissionPickerPopover"));
+            Assert.NotNull(view.FindControl<TKCode.Arc.Popover>("ModelPickerPopover"));
+            Assert.NotNull(view.FindControl<Avalonia.Controls.Button>("FastToggleGroup"));
+            Assert.NotNull(view.FindControl<Avalonia.Controls.Button>("ThinkingToggleGroup"));
+            Assert.NotNull(view.FindControl<TKCode.Arc.Popover>("CustomOptionsPickerPopover"));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Remote_composer_promotes_legacy_host_permission_modes_without_breaking_wire_kind()
+    {
+        var sent = new List<(string Kind, string Value)>();
+        var composer = new AgentComposerCapabilities(
+            new AgentDefinition { Id = "claude", Name = "Claude Code" },
+            Octopus.Acp.Dialects.GenericAcpDialect.Instance,
+            PermissionModes.Default,
+            null,
+            null,
+            null,
+            onModeChanged: v => { sent.Add((AcpOptionKinds.Mode, v)); return Task.CompletedTask; },
+            onPermissionChanged: v => { sent.Add((AcpOptionKinds.Permission, v)); return Task.CompletedTask; });
+
+        // Older host sends permission modes inside Modes with Permissions == null.
+        composer.UpdateFromRemote(new AcpComposerMessage
+        {
+            Mode = PermissionModes.Default,
+            Modes =
+            [
+                new AcpOptionMessage { Id = PermissionModes.Default, Label = "Default" },
+                new AcpOptionMessage { Id = PermissionModes.AcceptEdits, Label = "Accept Edits" },
+                new AcpOptionMessage { Id = PermissionModes.Full, Label = "Full" },
+            ],
+        }, promoteLegacyPermissions: true);
+
+        Assert.True(composer.ShowPermissionSelector);
+        Assert.False(composer.ShowModeSelector);
+        Assert.Equal(PermissionModes.Default, composer.SelectedPermissionId);
+
+        // Selecting a permission must send AcpOptionKinds.Mode so older hosts accept it.
+        composer.PermissionChoices.Single(c => c.Id == PermissionModes.Full).SelectCommand.Execute(null);
+        Assert.True(composer.IsPermissionDanger);
+        Assert.Equal([(AcpOptionKinds.Mode, PermissionModes.Full)], sent);
     }
 }

@@ -31,6 +31,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         AddHandler(KeyDownEvent, OnTabKeyDown, RoutingStrategies.Tunnel);
         ModelSearchBox.AddHandler(KeyDownEvent, OnModelSearchKeyDown, RoutingStrategies.Tunnel);
         ModelPickerPopover.PropertyChanged += OnModelPopoverPropertyChanged;
+        AgentPickerPopover.PropertyChanged += OnAgentPopoverPropertyChanged;
         TimelineView.LinkOpenRequested += OnTimelineLinkOpenRequested;
         TimelineView.PlanPreviewRequested += OnTimelinePlanPreviewRequested;
         MarkdownServices.SetServices(PlanPreviewModal, MarkdownImageCacheService.TryCurrent?.AgentServices ?? AgentMarkdownLinks.Services);
@@ -75,7 +76,20 @@ public partial class AgentGuiTabView : UserControl, ITabContent
             e.Handled = true;
             return;
         }
+        if (e.Key == Key.A && e.KeyModifiers == (primaryMod | KeyModifiers.Shift) && _model.CanSwitchAgent)
+        {
+            _model.IsAgentPickerOpen = !_model.IsAgentPickerOpen;
+            e.Handled = true;
+            return;
+        }
         if (e.Key != Key.Escape) return;
+        if (_model.IsAgentPickerOpen)
+        {
+            e.Handled = true;
+            _model.IsAgentPickerOpen = false;
+            ComposerInput.Focus();
+            return;
+        }
         if (_model.Composer.IsModelPickerOpen)
         {
             e.Handled = true;
@@ -113,6 +127,14 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         if (e.Property == TKCode.Arc.Popover.IsOpenProperty && e.GetNewValue<bool>() && ModelSearchBox.IsVisible)
         {
             Dispatcher.UIThread.Post(() => ModelSearchBox.Focus(), DispatcherPriority.Input);
+        }
+    }
+
+    private void OnAgentPopoverPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == TKCode.Arc.Popover.IsOpenProperty && e.GetNewValue<bool>() && AgentSearchBox.IsVisible)
+        {
+            Dispatcher.UIThread.Post(() => AgentSearchBox.Focus(), DispatcherPriority.Input);
         }
     }
 
@@ -235,6 +257,8 @@ public partial class AgentGuiTabView : UserControl, ITabContent
     private void HideTransientOverlays()
     {
         DropOverlay.IsVisible = false;
+        UsageStatsHoverCard.Hide();
+        ComposerFooterTelemetryHoverCard.Hide();
         // Release transient overlays and pause background UI tick loops when switching away from this tab.
         if (_model is not null)
         {

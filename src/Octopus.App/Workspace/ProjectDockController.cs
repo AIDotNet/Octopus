@@ -308,13 +308,29 @@ public sealed class ProjectDockController : IDisposable
     private void FocusInLayout(DockPane pane, bool focusContent)
     {
         EnsurePaneContent(pane);
+        var targetContent = focusContent && !_disposed ? _registry.Find(pane.Id) : null;
         _syncing = true;
-        try { Layout.Activate(pane); }
+        try
+        {
+            if (targetContent is not null)
+            {
+                // Select without DockLayout.Activate's Tab-focus sweep over header controls; FocusContent() owns focus.
+                if (pane.Group is { } group)
+                {
+                    group.ActivePane = pane;
+                }
+                Layout.ActivePane = pane;
+            }
+            else
+            {
+                Layout.Activate(pane);
+            }
+        }
         finally { _syncing = false; }
         SyncGroupVisibility(pane.Group);
-        if (focusContent && !_disposed)
+        if (targetContent is not null && !_disposed)
         {
-            _registry.Find(pane.Id)?.FocusContent();
+            targetContent.FocusContent();
         }
     }
 
@@ -861,9 +877,22 @@ public sealed class ProjectDockController : IDisposable
             try
             {
                 Layout.Open(PaneOf(item, deferContent: true), NewTabGroup is { Panes.Count: > 0 } group ? DockTarget.Into(group) : null);
-                Layout.Activate(behind);
+                if (behind.Group is { } behindGroup)
+                {
+                    behindGroup.ActivePane = behind;
+                }
+                Layout.ActivePane = behind;
             }
             finally { _syncing = false; }
+            if (_active && !_disposed)
+            {
+                _registry.Find(behind.Id)?.FocusContent();
+            }
+        }
+        if (changed is not null && _panes.TryGetValue(changed.Id, out var updatedPane))
+        {
+            updatedPane.Title = TitleOf(changed, (updatedPane.Content as Control)?.DataContext as FileTabViewModel);
+            updatedPane.Icon = CurrentIconOf(changed);
         }
         HydrateVisiblePanes();
     }

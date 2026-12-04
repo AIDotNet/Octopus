@@ -2113,6 +2113,10 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
                 return;
             }
             item.AcpSessionId = normalized;
+            if (item.AgentSegments is { Count: > 0 } segments)
+            {
+                segments[^1].AcpSessionId = normalized;
+            }
             if (normalized is null && item.Launch is not null)
             {
                 item.Launch.SessionId = null;
@@ -2135,6 +2139,65 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             }
         }
         ScheduleSave();
+    }
+
+    public void SwitchItemAgent(
+        string itemId,
+        string agentId,
+        string? agentName,
+        AgentLaunchOptions? launch,
+        string? acpSessionId,
+        AgentSessionSegment? previousSegment = null,
+        AgentSessionSegment? activeSegment = null)
+    {
+        var item = FindItem(itemId);
+        if (item is null || item.Kind != ProjectItemKind.Agent || string.IsNullOrWhiteSpace(agentId))
+        {
+            return;
+        }
+
+        var previousAgentId = item.AgentId;
+        var previousAgentName = previousSegment?.AgentName;
+        if (previousSegment is not null || activeSegment is not null)
+        {
+            item.AgentSegments ??= [];
+            if (previousSegment is not null)
+            {
+                if (item.AgentSegments.Count == 0)
+                {
+                    item.AgentSegments.Add(previousSegment);
+                }
+                else
+                {
+                    var last = item.AgentSegments[^1];
+                    last.EndedAt = previousSegment.EndedAt ?? DateTimeOffset.UtcNow;
+                    if (!string.IsNullOrWhiteSpace(previousSegment.AcpSessionId)) last.AcpSessionId = previousSegment.AcpSessionId;
+                    if (!string.IsNullOrWhiteSpace(previousSegment.Model)) last.Model = previousSegment.Model;
+                    if (!string.IsNullOrWhiteSpace(previousSegment.AccountId)) last.AccountId = previousSegment.AccountId;
+                    if (!string.IsNullOrWhiteSpace(previousSegment.BackendRef)) last.BackendRef = previousSegment.BackendRef;
+                }
+            }
+            if (activeSegment is not null)
+            {
+                item.AgentSegments.Add(activeSegment);
+            }
+        }
+
+        item.AgentId = agentId;
+        item.Launch = launch;
+        item.AcpSessionId = string.IsNullOrWhiteSpace(acpSessionId) ? null : acpSessionId.Trim();
+
+        // Keep user-renamed or prompt-derived titles intact; only refresh when the title was still the old agent name.
+        if (string.IsNullOrWhiteSpace(item.CustomTitle)
+            && !string.IsNullOrWhiteSpace(agentName)
+            && (string.IsNullOrWhiteSpace(item.Title)
+                || string.Equals(item.Title, previousAgentName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(item.Title, previousAgentId, StringComparison.OrdinalIgnoreCase)))
+        {
+            item.Title = agentName;
+        }
+
+        Raise(ProjectChangeKind.Items, FindProjectOf(itemId), item);
     }
 
     public void ActivateItem(string itemId)

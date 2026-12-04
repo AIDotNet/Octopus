@@ -339,7 +339,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private readonly Project _project;
     private readonly ProjectItem _item;
-    private readonly AgentDefinition _definition;
+    private AgentDefinition _definition;
     private readonly ISettingsStore _settings;
     private readonly IAgentScanner _scanner;
     private readonly IAgentCommandCompiler _compiler;
@@ -610,11 +610,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         PluginMcpServer? pluginMcp = null,
         PluginAgentBridge? pluginAgents = null,
         Octopus.Storage.ISessionStatsStore? sessionStats = null,
-        Octopus.App.Bots.Channels.BotChannelRuntime? channelRuntime = null)
+        Octopus.App.Bots.Channels.BotChannelRuntime? channelRuntime = null,
+        IAgentCatalog? agentCatalog = null)
     {
         _project = project;
         _item = item;
         _definition = definition;
+        _agentCatalog = agentCatalog;
         _settings = settings;
         _scanner = scanner;
         _compiler = compiler;
@@ -669,6 +671,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             onModelChanged: ApplyModelAsync,
             onConfigSelectChanged: ApplyConfigSelectAsync,
             onConfigBoolChanged: ApplyConfigBoolAsync);
+        InitAgentSwitchState();
 
         WorkingDirectory = AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
         WorkingDirectoryName = Path.GetFileName(WorkingDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
@@ -773,7 +776,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public string AgentName => _definition.Name;
     public string WorkingDirectory { get; private set; }
     public string WorkingDirectoryName { get; private set; }
-    public AgentComposerCapabilities Composer { get; }
+    [ObservableProperty] public partial AgentComposerCapabilities Composer { get; private set; }
     public IReadOnlyList<string> QuickPrompts { get; }
 
     public AgentTimelineCollection Timeline { get; } = new();
@@ -2068,6 +2071,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         OnPropertyChanged(nameof(CanStopFromComposerButton));
         OnPropertyChanged(nameof(CanExecuteComposerAction));
         OnPropertyChanged(nameof(SendButtonTooltip));
+        OnPropertyChanged(nameof(CanSelectSwitchTarget));
         SendPromptCommand.NotifyCanExecuteChanged();
         SendPromptNowCommand.NotifyCanExecuteChanged();
         ComposerActionCommand.NotifyCanExecuteChanged();
@@ -2496,10 +2500,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
                 appliedStart = true;
+                _lastConnectedSessionKind = started.Kind;
                 AcpProtocolBadgeText = session.Initialized?.ProtocolVersion == 2 ? "ACP v2" : "ACP";
                 AuthMethods.Clear();
                 OnPropertyChanged(nameof(HasAuthMethods));
                 PersistAcpSessionId(started.SessionId);
+                EnsureHandoffAfterExpiredHydratedSession(requestedResumeId, started.Kind);
                 InitAgyTranscriptMonitor(started.SessionId);
                 if (!string.IsNullOrWhiteSpace(requestedResumeId) && started.Kind == "new" && _acceptReplay)
                 {
@@ -2890,6 +2896,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (editTarget is not null)
         {
             ClearEditingTurnState(restoreDraft: false);
+        }
+
+        // Intercept /switch <agent> or /agent <agent> typed directly in the composer.
+        if (captured.Attachments.Count == 0 && await TryExecuteSlashSwitchAsync(captured.Text))
+        {
+            return;
         }
 
         // Direct relay mode: send straight to every @-mentioned existing session (one shared thread) without burning a
@@ -3467,20 +3479,26 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _turnCts = new CancellationTokenSource();
 
         var keepOwnership = false;
+        PendingSessionHandoff? deliveredHandoff = null;
         try
         {
             var promptToSend = text;
-            if (!string.IsNullOrWhiteSpace(contextPreamble))
-            {
-                promptToSend = contextPreamble + "\n\n" + promptToSend;
-            }
             var acpAttachments = attached;
             var collabMentions = attached.Where(a => Octopus.Core.Agents.CollabMentionKinds.IsCollab(a.Kind)).ToList();
             if (collabMentions.Count > 0 && _collab is not null)
             {
                 var refs = collabMentions.Select(a => new CollabMentionReference(a.Kind, a.Path, a.DisplayName, a.MimeType)).ToList();
-                promptToSend = text + _collab.FormatMentionContextBlock(_item.Id, refs);
+                promptToSend = promptToSend + _collab.FormatMentionContextBlock(_item.Id, refs);
                 acpAttachments = attached.Where(a => !Octopus.Core.Agents.CollabMentionKinds.IsCollab(a.Kind)).ToList();
+            }
+            if (!string.IsNullOrWhiteSpace(contextPreamble))
+            {
+                promptToSend = contextPreamble + "\n\n" + promptToSend;
+            }
+            deliveredHandoff = ConsumePendingHandoffForPrompt();
+            if (deliveredHandoff is not null)
+            {
+                promptToSend = deliveredHandoff.PromptPrelude + "\n\n" + promptToSend;
             }
             var pluginMentions = acpAttachments.Where(a => a.Kind == "plugin").ToList();
             if (pluginMentions.Count > 0 && _pluginAgents is not null)
@@ -3562,6 +3580,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     PollAgySubagents(finalizeMissingTranscript: true);
                 }
+                SchedulePersistMultiAgentTimeline();
             });
             if (promptResult.StopReason == "cancelled")
             {
@@ -3679,6 +3698,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         catch (AcpAuthRequiredException authEx)
         {
+            RestorePendingHandoffOnFailure(deliveredHandoff, assistantTurn);
             var failedSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(telemetryStartTs).TotalSeconds;
             await RunOnUiAsync(() =>
             {
@@ -3705,6 +3725,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         catch (Exception ex)
         {
+            RestorePendingHandoffOnFailure(deliveredHandoff, assistantTurn);
             var failedSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(telemetryStartTs).TotalSeconds;
             await RunOnUiAsync(() =>
             {

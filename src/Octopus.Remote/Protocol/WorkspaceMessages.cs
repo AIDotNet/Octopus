@@ -144,6 +144,7 @@ public static class RemoteMethods
     public const string AcpCancel = "acp/cancel";
     public const string AcpRespond = "acp/respond";
     public const string AcpSetOption = "acp/setOption";
+    public const string AcpSwitchAgent = "acp/switchAgent";
     public const string AcpQueueAction = "acp/queueAction";
     public const string AcpMentionTargets = "acp/mentionTargets";
     /// <summary>Enumerates all unresolved permission/plan approval cards across open GUI conversations on this host.</summary>
@@ -193,6 +194,8 @@ public static class RemoteMethods
     public const string CapabilityAcpV2 = "acp.v2";
     /// <summary>The host answers <see cref="AcpMentionTargets"/> and reads <c>AcpPromptMessage.Mentions</c>.</summary>
     public const string CapabilityAcpMentions = "acp.mentions";
+    /// <summary>The host supports mid-session agent switching via <see cref="AcpSwitchAgent"/> and <see cref="AcpEntryKinds.AgentSwitch"/>.</summary>
+    public const string CapabilityAcpSwitchAgent = "acp.switchAgent";
     /// <summary>The host honors optional collaboration identity fields on <see cref="AcpCancel"/> and skips cancellation when another turn runs.</summary>
     public const string CapabilityAcpCollabCancel = "acp.collabCancel";
     /// <summary>

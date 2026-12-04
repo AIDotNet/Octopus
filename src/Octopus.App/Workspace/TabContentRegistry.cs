@@ -430,7 +430,8 @@ public sealed class TabContentRegistry(
             services.GetService<PluginMcpServer>(),
             services.GetService<PluginAgentBridge>(),
             services.GetService<ISessionStatsStore>(),
-            services.GetService<Octopus.App.Bots.Channels.BotChannelRuntime>());
+            services.GetService<Octopus.App.Bots.Channels.BotChannelRuntime>(),
+            services.GetService<IAgentCatalog>());
     }
 
     public Control GetOrCreateDiff(DiffTabRequest request)

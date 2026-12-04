@@ -80,6 +80,8 @@ public static class AcpEntryKinds
     public const string Permission = "permission";
     /// <summary>The agent asks the person questions: <see cref="AcpEntryMessage.Question"/>.</summary>
     public const string Question = "question";
+    /// <summary>Inline divider marking an in-session agent switch and context handoff boundary: <see cref="AcpEntryMessage.AgentSwitch"/>.</summary>
+    public const string AgentSwitch = "agent_switch";
 }
 
 /// <summary>Wire schema version of remote ACP GUI snapshots and updates.</summary>
@@ -147,8 +149,14 @@ public sealed class AcpSnapshotMessage
     public string? StatusDetail { get; set; }
     /// <summary>Why it failed, when <see cref="State"/> is <see cref="AcpStates.Error"/>.</summary>
     public string? ErrorText { get; set; }
+    /// <summary>The active agent's catalog id (null on older hosts).</summary>
+    public string? AgentId { get; set; }
     /// <summary>The agent's name, for the header.</summary>
     public string AgentName { get; set; } = "";
+    /// <summary>Installed &amp; enabled ACP agents that this session can switch to on the host; null on older hosts.</summary>
+    public List<AcpSwitchableAgentMessage>? SwitchableAgents { get; set; }
+    /// <summary>Active pending context handoff banner text when staged for the next prompt; null/empty when none.</summary>
+    public string? PendingHandoffBanner { get; set; }
     /// <summary>The latest entries in order, oldest first (at most <see cref="AcpLimits.SnapshotEntries"/>).</summary>
     public List<AcpEntryMessage> Entries { get; set; } = [];
     /// <summary>True when older entries were left out.</summary>
@@ -187,6 +195,14 @@ public sealed class AcpUpdateMessage
     public string? State { get; set; }
     public string? StatusDetail { get; set; }
     public string? ErrorText { get; set; }
+    /// <summary>Set when the session switched to another agent; null when unchanged.</summary>
+    public string? AgentId { get; set; }
+    /// <summary>Set when the session switched to another agent; null when unchanged.</summary>
+    public string? AgentName { get; set; }
+    /// <summary>Set when the list of switchable agents or their active/in-session flags changed; null when unchanged.</summary>
+    public List<AcpSwitchableAgentMessage>? SwitchableAgents { get; set; }
+    /// <summary>Set when the pending handoff banner changed (empty string means cleared; null means unchanged).</summary>
+    public string? PendingHandoffBanner { get; set; }
     public int? QueuedCount { get; set; }
     /// <summary>Set when the queued prompt list changed (empty list means cleared; null means unchanged).</summary>
     public List<AcpQueuedPromptMessage>? QueuedPrompts { get; set; }
@@ -245,6 +261,12 @@ public sealed class AcpEntryMessage
     }
     public AcpPermissionMessage? Permission { get; set; }
     public AcpQuestionMessage? Question { get; set; }
+    /// <summary>Assistant: the agent id that authored this turn (useful when a session spans multiple agents).</summary>
+    public string? AgentId { get; set; }
+    /// <summary>Assistant: the agent display name that authored this turn.</summary>
+    public string? AgentName { get; set; }
+    /// <summary>AgentSwitch: transition details for an inline agent-switch divider.</summary>
+    public AcpAgentSwitchMessage? AgentSwitch { get; set; }
     /// <summary>Optional structured collaboration attribution preserved across display text or snapshot truncation; null for ordinary turns or older hosts.</summary>
     public AcpCollabCorrelationMessage? Collab { get; set; }
     /// <summary>Optional typed result of the delivery; null for ordinary turns, older hosts, or unconfirmed output.</summary>
@@ -412,6 +434,9 @@ public sealed class AcpOptionMessage
     public string Label { get; set; } = "";
     /// <summary>Permission options: ACP's kind (<c>allow_once</c>, <c>allow_always</c>, <c>reject_once</c>, <c>reject_always</c>). Answers: a description.</summary>
     public string? Detail { get; set; }
+    /// <summary>Optional metadata / provider group tag (e.g. model provider or config group).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Meta { get; set; }
 }
 
 /// <summary>A question card: one or more questions, each with choices and maybe free text.</summary>
@@ -432,7 +457,22 @@ public sealed class AcpQuestionFieldMessage
     public List<AcpOptionMessage> Choices { get; set; } = [];
 }
 
-/// <summary>What can be chosen above the input: model, mode (permissions) and effort, each with the current value.</summary>
+/// <summary>A custom ACP <c>session/configOptions</c> item mirrored to remote composers.</summary>
+public sealed class AcpCustomOptionMessage
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Description { get; set; }
+    public bool IsBoolean { get; set; }
+    public bool BoolValue { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SelectedValue { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<AcpOptionMessage>? Choices { get; set; }
+}
+
+/// <summary>What can be chosen above the input: model, mode, permissions, effort, toggles, and custom options, each with the current value.</summary>
 public sealed class AcpComposerMessage
 {
     public List<AcpOptionMessage> Models { get; set; } = [];
@@ -441,6 +481,21 @@ public sealed class AcpComposerMessage
     public string? Mode { get; set; }
     public List<AcpOptionMessage> Efforts { get; set; } = [];
     public string? Effort { get; set; }
+    /// <summary>Dedicated permission levels when the agent exposes permissions independently of (or alongside) modes; null on older hosts.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<AcpOptionMessage>? Permissions { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Permission { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ShowFastToggle { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? FastMode { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ShowThinkingToggle { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ThinkingEnabled { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<AcpCustomOptionMessage>? CustomOptions { get; set; }
 }
 
 public sealed class AcpPromptMessage
@@ -516,7 +571,11 @@ public static class AcpOptionKinds
 {
     public const string Model = "model";
     public const string Mode = "mode";
+    public const string Permission = "permission";
     public const string Effort = "effort";
+    public const string Fast = "fast";
+    public const string Thinking = "thinking";
+    public const string Custom = "custom";
 }
 
 public sealed class AcpSetOptionMessage
@@ -525,6 +584,53 @@ public sealed class AcpSetOptionMessage
     /// <summary>One of <see cref="AcpOptionKinds"/>.</summary>
     public string Kind { get; set; } = AcpOptionKinds.Model;
     public string Value { get; set; } = "";
+    /// <summary>Target config option id when <see cref="Kind"/> is <see cref="AcpOptionKinds.Custom"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ConfigId { get; set; }
+}
+
+/// <summary>Actions supported by <c>acp/switchAgent</c>.</summary>
+public static class AcpSwitchAgentActions
+{
+    public const string Switch = "switch";
+    public const string DiscardHandoff = "discardHandoff";
+    public const string Revert = "revert";
+}
+
+/// <summary>Requests an in-session agent switch (or pending handoff management) on the host.</summary>
+public sealed class AcpSwitchAgentMessage
+{
+    public string ItemId { get; set; } = "";
+    /// <summary>One of <see cref="AcpSwitchAgentActions"/>; defaults to <see cref="AcpSwitchAgentActions.Switch"/>.</summary>
+    public string Action { get; set; } = AcpSwitchAgentActions.Switch;
+    /// <summary>Target agent catalog id when <see cref="Action"/> is <see cref="AcpSwitchAgentActions.Switch"/>.</summary>
+    public string? TargetAgentId { get; set; }
+    /// <summary>Whether to carry conversation context via portable handoff (default true).</summary>
+    public bool CarryContext { get; set; } = true;
+}
+
+/// <summary>One ACP-capable agent available for mid-session switching on the host.</summary>
+public sealed class AcpSwitchableAgentMessage
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? Subtitle { get; set; }
+    public bool IsCurrent { get; set; }
+    public bool WasInSession { get; set; }
+}
+
+/// <summary>Payload for <see cref="AcpEntryKinds.AgentSwitch"/> timeline dividers.</summary>
+public sealed class AcpAgentSwitchMessage
+{
+    public string FromAgentId { get; set; } = "";
+    public string FromAgentName { get; set; } = "";
+    public string ToAgentId { get; set; } = "";
+    public string ToAgentName { get; set; } = "";
+    public string Status { get; set; } = "pending";
+    public int TurnCount { get; set; }
+    public int ChangedFileCount { get; set; }
+    public bool IsDelta { get; set; }
+    public string? ErrorMessage { get; set; }
 }
 
 /// <summary>One queued follow-up prompt waiting on the host while a turn runs.</summary>

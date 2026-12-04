@@ -210,6 +210,20 @@ public interface IProjectService
     void SetItemViewState(string itemId, string? state);
     /// <summary>Agents: records the live or resumed session id so restarts can continue the same session; saved after a pause, nothing is redrawn.</summary>
     void SetItemSessionId(string itemId, string? sessionId, bool isAcp = false);
+    /// <summary>
+    /// Agents (GUI): switches an existing session item in place to another agent while preserving its stable
+    /// <see cref="ProjectItem.Id"/>, workspace, collaboration identity, and segment history.
+    /// </summary>
+    void SwitchItemAgent(
+        string itemId,
+        string agentId,
+        string? agentName,
+        Octopus.Core.Agents.AgentLaunchOptions? launch,
+        string? acpSessionId,
+        AgentSessionSegment? previousSegment = null,
+        AgentSessionSegment? activeSegment = null)
+    {
+    }
     /// <summary>Makes the item the active one; an item whose tab was closed gets its tab back.</summary>
     void ActivateItem(string itemId);
     /// <summary>Stores the dock layout JSON of a project (saved after a pause).</summary>

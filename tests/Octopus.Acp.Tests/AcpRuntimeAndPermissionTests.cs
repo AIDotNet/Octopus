@@ -2315,4 +2315,141 @@ public class AcpRuntimeAndPermissionTests
         Assert.Equal("xhigh", runtime.ConfigOptions.First(o => o.Id == "thought_level").CurrentValue);
     }
 
+    [Fact]
+    public async Task Runtime_inherits_tool_identity_across_tool_call_update_for_image_extraction()
+    {
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        var events = new System.Collections.Concurrent.ConcurrentQueue<AcpRuntimeEvent>();
+        await using var runtime = new AcpSessionRuntime(
+            agentToClientClient,
+            clientToAgentClient,
+            new AcpSessionRuntimeOptions { Dialect = new DevinAcpDialect() });
+        runtime.EventReceived += events.Enqueue;
+
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8, leaveOpen: true);
+            using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+
+            async Task SendAsync(JsonObject obj) => await writer.WriteLineAsync(obj.ToJsonString());
+
+            // initialize
+            var initLine = await reader.ReadLineAsync();
+            using (var doc = JsonDocument.Parse(initLine!))
+            {
+                await SendAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = doc.RootElement.GetProperty("id").GetInt32(),
+                    ["result"] = new JsonObject { ["protocolVersion"] = 1 },
+                });
+            }
+
+            // session/new
+            var newLine = await reader.ReadLineAsync();
+            using (var doc = JsonDocument.Parse(newLine!))
+            {
+                await SendAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = doc.RootElement.GetProperty("id").GetInt32(),
+                    ["result"] = new JsonObject { ["sessionId"] = "sess-img-inherit" },
+                });
+            }
+
+            // session/prompt
+            var promptLine = await reader.ReadLineAsync();
+            int promptId;
+            using (var doc = JsonDocument.Parse(promptLine!))
+            {
+                promptId = doc.RootElement.GetProperty("id").GetInt32();
+            }
+
+            async Task SendUpdateAsync(JsonObject update) => await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["method"] = "session/update",
+                ["params"] = new JsonObject { ["sessionId"] = "sess-img-inherit", ["update"] = update },
+            });
+
+            // 1. Local search tool_call followed by untyped tool_call_update carrying README badges/images -> must extract 0 images.
+            await SendUpdateAsync(new JsonObject
+            {
+                ["sessionUpdate"] = "tool_call",
+                ["toolCallId"] = "tc_search",
+                ["kind"] = "search",
+                ["title"] = "Search for 'ADE'",
+                ["status"] = "in_progress",
+            });
+            await SendUpdateAsync(new JsonObject
+            {
+                ["sessionUpdate"] = "tool_call_update",
+                ["toolCallId"] = "tc_search",
+                ["status"] = "completed",
+                ["content"] = new JsonArray
+                {
+                    new JsonObject
+                    {
+                        ["type"] = "content",
+                        ["content"] = new JsonObject
+                        {
+                            ["type"] = "text",
+                            ["text"] = "README.md:3: [![GitHub Release](https://img.shields.io/github/v/release/o/r)](https://x) ![Pic](https://cdn.example/pic.png)",
+                        },
+                    },
+                },
+            });
+
+            // 2. MCP tool_call followed by untyped tool_call_update carrying product pictureUrl -> must STILL extract image.
+            await SendUpdateAsync(new JsonObject
+            {
+                ["sessionUpdate"] = "tool_call",
+                ["toolCallId"] = "tc_mcp",
+                ["name"] = "mcp__luckin__searchProductForMcp",
+                ["status"] = "in_progress",
+            });
+            await SendUpdateAsync(new JsonObject
+            {
+                ["sessionUpdate"] = "tool_call_update",
+                ["toolCallId"] = "tc_mcp",
+                ["status"] = "completed",
+                ["content"] = new JsonObject
+                {
+                    ["type"] = "text",
+                    ["text"] = "",
+                },
+                ["rawOutput"] = new JsonObject
+                {
+                    ["productName"] = "生椰拿铁",
+                    ["pictureUrl"] = "https://cdn.lkcoffee.example/coconut.png",
+                },
+            });
+
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = promptId,
+                ["result"] = new JsonObject { ["stopReason"] = "end_turn" },
+            });
+        });
+
+        await runtime.StartSessionAsync("/tmp/ws");
+        await runtime.PromptAsync("Describe Octopus");
+        await serverTask.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var toolEvents = events.OfType<AcpToolCallEvent>().ToList();
+        var searchUpdates = toolEvents.Where(e => e.Update.ToolCallId == "tc_search").ToList();
+        Assert.Equal(2, searchUpdates.Count);
+        Assert.All(searchUpdates, e => Assert.Empty(e.Update.Images));
+
+        var mcpCompleted = Assert.Single(toolEvents, e => e.Update.ToolCallId == "tc_mcp" && e.Update.Status == "completed");
+        var mcpImg = Assert.Single(mcpCompleted.Update.Images);
+        Assert.Equal("https://cdn.lkcoffee.example/coconut.png", mcpImg.Uri);
+        Assert.Equal("生椰拿铁", mcpImg.AltText);
+    }
+
 }

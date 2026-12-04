@@ -46,3 +46,19 @@ public interface IAgentConversationContext : IAgentComposerContext
     CollabRibbonNodeViewModel? CollabParentNode => null;
     bool HasCollabParent => false;
 }
+
+/// <summary>Shared docked queued-prompts tray contract consumed by <see cref="AgentQueuedPromptsTrayView"/>.</summary>
+public interface IAgentQueuedPromptsContext
+{
+    bool HasQueuedPrompts { get; }
+    bool IsQueuePaused { get; }
+    bool IsQueueExpanded { get; }
+    string QueuedBadgeText { get; }
+    bool ShowCollapsedQueuePreview { get; }
+    string FirstQueuedPreview { get; }
+    bool ShowResumeQueueButton { get; }
+    ObservableCollection<QueuedPrompt> QueuedPrompts { get; }
+    ICommand ToggleQueueExpandedCommand { get; }
+    ICommand ResumeQueueCommand { get; }
+    ICommand ClearQueuedPromptsCommand { get; }
+}
