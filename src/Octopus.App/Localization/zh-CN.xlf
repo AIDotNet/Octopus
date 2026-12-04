@@ -2336,5 +2336,6 @@
     <unit id="AgentGuiSessionHistoryCopyPath"><segment><source>Copy workspace path</source><target state="translated">复制工作区路径</target></segment></unit>
     <unit id="AgentGuiSessionHistoryMoreActions"><segment><source>More actions</source><target state="translated">更多操作</target></segment></unit>
     <unit id="AgentGuiSessionHistoryCopiedId"><segment><source>Copied</source><target state="translated">已复制</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryMissingWorkspace"><segment><source>Cannot resume session: workspace directory no longer exists ({0}).</source><target state="translated">无法恢复会话：目标工作目录已不存在（{0}）。</target></segment></unit>
   </file>
 </xliff>

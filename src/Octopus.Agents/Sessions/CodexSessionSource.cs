@@ -116,19 +116,20 @@ public sealed class CodexSessionSource : ISessionSource
             {
                 return project is null || (cached.Summary.Cwd is { } c && SamePath(c, project)) ? cached.Summary : null;
             }
-            if (project is not null && (cached.Cwd is null || !SamePath(cached.Cwd, project))) return null;
+            if (cached.Cwd is null || cached.FullScanned) return null;
+            if (project is not null && !SamePath(cached.Cwd, project)) return null;
         }
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 1);
         using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 64 * 1024);
         var meta = ReadHeader(reader, out var pending);
         if (meta.Cwd is null || (project is not null && !SamePath(meta.Cwd, project)))
         {
-            _cache[path] = new Entry(length, ticks, meta.Cwd, null);
+            _cache[path] = new Entry(length, ticks, meta.Cwd, null, FullScanned: meta.Cwd is null);
             return null;
         }
         Interlocked.Increment(ref _fullScans);
         var summary = Scan(reader, pending, meta, path, info);
-        _cache[path] = new Entry(length, ticks, meta.Cwd, summary);
+        _cache[path] = new Entry(length, ticks, meta.Cwd, summary, FullScanned: true);
         return summary;
     }
 
@@ -607,5 +608,5 @@ public sealed class CodexSessionSource : ISessionSource
         string? LastPreview = null,
         string? LastPreviewRole = null);
 
-    private sealed record Entry(long Length, long Ticks, string? Cwd, Summary? Summary);
+    private sealed record Entry(long Length, long Ticks, string? Cwd, Summary? Summary, bool FullScanned);
 }

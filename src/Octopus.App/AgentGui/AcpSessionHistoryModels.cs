@@ -82,47 +82,74 @@ public static class SessionHistoryMetadataHelper
             if (Guid.TryParse(suffix, out _)) return true;
         }
 
-        // Known machine prefixes followed by hex/base36/uuid token (e.g. sess_01a23b7e..., ses_abc12345...).
+        // Known machine prefixes followed by a GUID, pure digits, pure hex, or single-segment ULID/random token.
+        // Multi-word kebab/snake-case human titles like "chat-issue-123" or "session-history-fix" are preserved.
         foreach (var prefix in OpaqueIdPrefixes)
         {
             if (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && trimmed.Length >= prefix.Length + 6)
             {
                 var rest = trimmed[prefix.Length..];
-                if (IsOpaqueToken(rest)) return true;
+                if (IsOpaqueIdSuffix(rest)) return true;
             }
         }
 
-        // Long single-token hex/ULID/base64url identifiers (16+ chars with at least one digit and only id chars).
-        if (trimmed.Length >= 16 && IsOpaqueToken(trimmed))
-        {
-            var hasDigit = false;
-            var hasLetter = false;
-            var allHexOrDash = true;
-            for (var i = 0; i < trimmed.Length; i++)
-            {
-                var c = trimmed[i];
-                if (char.IsAsciiDigit(c)) hasDigit = true;
-                else if (char.IsAsciiLetter(c)) hasLetter = true;
-                if (!char.IsAsciiHexDigit(c) && c != '-') allHexOrDash = false;
-            }
-            if (allHexOrDash && hasDigit) return true;
-            if (hasDigit && hasLetter && trimmed.Length >= 20) return true;
-        }
+        // Pure hex (with optional dashes, >= 16 hex chars and at least one digit), e.g. SHA/MD5/dashless UUID.
+        if (IsPureHexIdentifier(trimmed, minHexChars: 16)) return true;
+
+        // Single continuous alphanumeric ULID/NanoID/base62 identifier (>= 20 chars, NO '-' or '_', mixed digits + letters).
+        if (trimmed.Length >= 20 && IsContinuousOpaqueToken(trimmed)) return true;
 
         return false;
     }
 
-    private static bool IsOpaqueToken(string value)
+    private static bool IsOpaqueIdSuffix(string value)
     {
         if (value.Length == 0) return false;
+        if (Guid.TryParse(value, out _)) return true;
+        if (IsPureDigits(value, minLength: 6)) return true;
+        if (IsPureHexIdentifier(value, minHexChars: 8)) return true;
+        // Single-segment random ID (no '-' or '_', >= 10 chars, mixed digits and letters).
+        if (value.Length >= 10 && IsContinuousOpaqueToken(value)) return true;
+        return false;
+    }
+
+    private static bool IsPureDigits(string value, int minLength)
+    {
+        if (value.Length < minLength) return false;
+        for (var i = 0; i < value.Length; i++)
+        {
+            if (!char.IsAsciiDigit(value[i])) return false;
+        }
+        return true;
+    }
+
+    private static bool IsPureHexIdentifier(string value, int minHexChars)
+    {
+        var hexCount = 0;
         var hasDigit = false;
         for (var i = 0; i < value.Length; i++)
         {
             var c = value[i];
+            if (c == '-') continue;
+            if (!char.IsAsciiHexDigit(c)) return false;
+            hexCount++;
             if (char.IsAsciiDigit(c)) hasDigit = true;
-            else if (!char.IsAsciiLetter(c) && c is not ('-' or '_')) return false;
         }
-        return hasDigit;
+        return hexCount >= minHexChars && hasDigit;
+    }
+
+    private static bool IsContinuousOpaqueToken(string value)
+    {
+        var hasDigit = false;
+        var hasLetter = false;
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            if (char.IsAsciiDigit(c)) hasDigit = true;
+            else if (char.IsAsciiLetter(c)) hasLetter = true;
+            else return false;
+        }
+        return hasDigit && hasLetter;
     }
 
     /// <summary>Formats a compact scannable short identifier from a full session ID (e.g. first 8 chars of a UUID).</summary>
@@ -148,6 +175,7 @@ public static class SessionHistoryMetadataHelper
         if (string.IsNullOrWhiteSpace(text)) return null;
         var sb = new StringBuilder(Math.Min(text.Length, maxLength + 2));
         var pendingSpace = false;
+        var truncated = false;
         foreach (var ch in text)
         {
             if (char.IsWhiteSpace(ch))
@@ -155,19 +183,29 @@ public static class SessionHistoryMetadataHelper
                 pendingSpace = sb.Length > 0;
                 continue;
             }
+            if (sb.Length >= maxLength)
+            {
+                truncated = true;
+                break;
+            }
             if (pendingSpace)
             {
                 sb.Append(' ');
                 pendingSpace = false;
+                if (sb.Length >= maxLength)
+                {
+                    truncated = true;
+                    break;
+                }
             }
             sb.Append(ch);
-            if (sb.Length >= maxLength)
-            {
-                sb.Append('…');
-                break;
-            }
         }
-        return sb.Length == 0 ? null : sb.ToString();
+        if (sb.Length == 0) return null;
+        if (!truncated) return sb.ToString();
+
+        var cut = Math.Min(sb.Length, maxLength);
+        if (cut > 0 && char.IsHighSurrogate(sb[cut - 1])) cut--;
+        return sb.ToString(0, cut).TrimEnd() + "…";
     }
 
     /// <summary>Formats a summary line with optional localized speaker prefix (<c>Agent: ...</c> / <c>代理: ...</c>).</summary>
@@ -346,9 +384,12 @@ public static class SessionHistoryMetadataHelper
             var byTime = Nullable.Compare(bLatest, aLatest);
             if (byTime != 0) return byTime;
 
-            return StringComparer.CurrentCultureIgnoreCase.Compare(
+            var byName = StringComparer.CurrentCultureIgnoreCase.Compare(
                 WorkspaceDisplayName(displayPaths[a]),
                 WorkspaceDisplayName(displayPaths[b]));
+            if (byName != 0) return byName;
+
+            return PathComparer.Compare(a, b);
         });
 
         var groups = new List<AcpSessionWorkspaceGroupViewModel>(orderedKeys.Count);
@@ -387,7 +428,9 @@ public static class SessionHistoryMetadataHelper
         var byTime = Nullable.Compare(b.UpdatedAt, a.UpdatedAt);
         if (byTime != 0) return byTime;
         if (a.IsCurrent != b.IsCurrent) return a.IsCurrent ? -1 : 1;
-        return StringComparer.CurrentCultureIgnoreCase.Compare(a.Title, b.Title);
+        var byTitle = StringComparer.CurrentCultureIgnoreCase.Compare(a.Title, b.Title);
+        if (byTitle != 0) return byTitle;
+        return StringComparer.Ordinal.Compare(a.SessionId, b.SessionId);
     }
 
     private static int CompareTitleAsc(AcpSessionListEntryViewModel a, AcpSessionListEntryViewModel b)
@@ -425,6 +468,7 @@ public sealed partial class AcpSessionListEntryViewModel : ObservableObject
     private string? _cwd;
     private DateTimeOffset? _updatedAt;
     private DateTimeOffset _referenceNow;
+    private int _copyFeedbackVersion;
 
     public AcpSessionListEntryViewModel(
         AcpSessionInfo info,
@@ -463,13 +507,48 @@ public sealed partial class AcpSessionListEntryViewModel : ObservableObject
 
         LoadCommand = new AsyncRelayCommand(() => _onLoad(SessionId));
         DeleteCommand = new AsyncRelayCommand(() => _onDelete(SessionId));
-        CopySessionIdCommand = new RelayCommand(() => _onCopyText?.Invoke(SessionId));
+        CopySessionIdCommand = new RelayCommand(ExecuteCopySessionId);
         CopyWorkspacePathCommand = new RelayCommand(() =>
         {
             if (!string.IsNullOrWhiteSpace(_cwd)) _onCopyText?.Invoke(_cwd!);
         });
 
         RecomputeDerivedProperties();
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CopySessionIdTooltip))]
+    public partial bool JustCopiedSessionId { get; private set; }
+
+    public string CopySessionIdTooltip => AppLangResources.Get(
+        JustCopiedSessionId
+            ? AppLangResourceKind.AgentGuiSessionHistoryCopiedId
+            : AppLangResourceKind.AgentGuiSessionHistoryCopyId);
+
+    private void ExecuteCopySessionId()
+    {
+        _onCopyText?.Invoke(SessionId);
+        var version = ++_copyFeedbackVersion;
+        JustCopiedSessionId = true;
+        _ = ResetCopiedFeedbackAsync(version);
+    }
+
+    private async Task ResetCopiedFeedbackAsync(int version)
+    {
+        try
+        {
+            await Task.Delay(1500).ConfigureAwait(false);
+            UiContext.PostToUi(() =>
+            {
+                if (_copyFeedbackVersion == version)
+                {
+                    JustCopiedSessionId = false;
+                }
+            });
+        }
+        catch (Exception)
+        {
+        }
     }
 
     public string SessionId { get; }
@@ -521,8 +600,8 @@ public sealed partial class AcpSessionListEntryViewModel : ObservableObject
     public bool NeedsMetadataEnrichment =>
         HasFallbackTitle || !HasSummary || !HasMessageCount || !HasModel || !HasCwd;
 
-    /// <summary>Applies richer metadata discovered from local session storage or Octopus records without clobbering existing human metadata.</summary>
-    public bool ApplyEnrichment(AgentSessionInfo local, DateTimeOffset now) =>
+    /// <summary>Applies richer metadata discovered from local session storage or Octopus records without clobbering existing human titles.</summary>
+    public bool ApplyEnrichment(AgentSessionInfo local, DateTimeOffset now, bool allowOverwriteMutable = true) =>
         ApplyEnrichment(
             title: local.Title,
             summary: local.Summary,
@@ -532,7 +611,8 @@ public sealed partial class AcpSessionListEntryViewModel : ObservableObject
             cwd: local.WorkingDirectory,
             gitBranch: local.GitBranch,
             updatedAt: local.UpdatedAt,
-            now: now);
+            now: now,
+            allowOverwriteMutable: allowOverwriteMutable);
 
     /// <summary>Applies partial metadata patches and notifies bound UI controls if anything changed.</summary>
     public bool ApplyEnrichment(
@@ -544,7 +624,8 @@ public sealed partial class AcpSessionListEntryViewModel : ObservableObject
         string? cwd = null,
         string? gitBranch = null,
         DateTimeOffset? updatedAt = null,
-        DateTimeOffset? now = null)
+        DateTimeOffset? now = null,
+        bool allowOverwriteMutable = true)
     {
         var changed = false;
 
@@ -558,10 +639,15 @@ public sealed partial class AcpSessionListEntryViewModel : ObservableObject
             }
         }
 
-        if (_summary is null && !string.IsNullOrWhiteSpace(summary))
+        var canUpdateMutable = allowOverwriteMutable
+            || (updatedAt is { } incomingTime && (_updatedAt is null || incomingTime >= _updatedAt.Value));
+
+        if (!string.IsNullOrWhiteSpace(summary))
         {
             var cleaned = SessionHistoryMetadataHelper.CleanSingleLine(summary, 180);
-            if (cleaned is not null && !string.Equals(cleaned, _rawTitle, StringComparison.Ordinal))
+            if (cleaned is not null
+                && !string.Equals(cleaned, _rawTitle, StringComparison.Ordinal)
+                && (_summary is null || (canUpdateMutable && (!string.Equals(_summary, cleaned, StringComparison.Ordinal) || !string.Equals(_summaryRole, summaryRole, StringComparison.Ordinal)))))
             {
                 _summary = cleaned;
                 _summaryRole = summaryRole;
@@ -569,16 +655,20 @@ public sealed partial class AcpSessionListEntryViewModel : ObservableObject
             }
         }
 
-        if (_messageCount is null && messageCount is > 0)
+        if (messageCount is > 0 && (_messageCount is null || (canUpdateMutable && _messageCount != messageCount)))
         {
             _messageCount = messageCount;
             changed = true;
         }
 
-        if (_model is null && !string.IsNullOrWhiteSpace(model))
+        if (!string.IsNullOrWhiteSpace(model))
         {
-            _model = model.Trim();
-            changed = true;
+            var trimmedModel = model.Trim();
+            if (_model is null || (canUpdateMutable && !string.Equals(_model, trimmedModel, StringComparison.Ordinal)))
+            {
+                _model = trimmedModel;
+                changed = true;
+            }
         }
 
         if (string.IsNullOrWhiteSpace(_cwd) && !string.IsNullOrWhiteSpace(cwd))
@@ -587,10 +677,14 @@ public sealed partial class AcpSessionListEntryViewModel : ObservableObject
             changed = true;
         }
 
-        if (_gitBranch is null && !string.IsNullOrWhiteSpace(gitBranch) && gitBranch != "HEAD")
+        if (!string.IsNullOrWhiteSpace(gitBranch) && gitBranch != "HEAD")
         {
-            _gitBranch = gitBranch.Trim();
-            changed = true;
+            var trimmedBranch = gitBranch.Trim();
+            if (_gitBranch is null || (canUpdateMutable && !string.Equals(_gitBranch, trimmedBranch, StringComparison.Ordinal)))
+            {
+                _gitBranch = trimmedBranch;
+                changed = true;
+            }
         }
 
         if (updatedAt is { } dt && (_updatedAt is null || dt > _updatedAt.Value))

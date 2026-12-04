@@ -196,7 +196,10 @@ public sealed class DevinSessionSource : ISessionSource
             if (role == "user" && Truth(reader.GetValue(2)))
             {
                 users++;
-                if (firstPrompt is null && !reader.IsDBNull(3)) firstPrompt = Shorten(reader.GetString(3));
+                if (firstPrompt is null && !reader.IsDBNull(3))
+                {
+                    firstPrompt = Shorten(ExtractExtractedContentText(reader.GetString(3)));
+                }
             }
             else if (role == "assistant")
             {
@@ -204,12 +207,52 @@ public sealed class DevinSessionSource : ISessionSource
                 if (!reader.IsDBNull(4) && reader.GetString(4) is { Length: > 0 } generationModel) model = generationModel;
                 if (!reader.IsDBNull(5) && reader.GetString(5) is { Length: > 0 } replyText)
                 {
-                    var preview = Shorten(replyText);
+                    var extracted = ExtractExtractedContentText(replyText);
+                    var preview = Shorten(extracted);
                     if (!string.IsNullOrEmpty(preview)) lastAssistant = preview;
                 }
             }
         }
         return new ChainSummary(users, assistants, firstPrompt, lastAssistant, model);
+    }
+
+    private static string? ExtractExtractedContentText(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var trimmed = raw.Trim();
+        if (trimmed.Length == 0) return null;
+        if (trimmed[0] == '[')
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(trimmed);
+                if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                {
+                    var text = new StringBuilder();
+                    foreach (var block in doc.RootElement.EnumerateArray())
+                    {
+                        if (block.ValueKind == JsonValueKind.String && block.GetString() is { Length: > 0 } str)
+                        {
+                            text.Append(text.Length > 0 ? "\n" : "").Append(str);
+                        }
+                        else if (block.ValueKind == JsonValueKind.Object)
+                        {
+                            var blockType = Str(block, "type");
+                            if (blockType is not (null or "text" or "output_text" or "input_text")) continue;
+                            if (Str(block, "text") is { Length: > 0 } part)
+                            {
+                                text.Append(text.Length > 0 ? "\n" : "").Append(part);
+                            }
+                        }
+                    }
+                    return text.Length == 0 ? null : text.ToString();
+                }
+            }
+            catch (JsonException)
+            {
+            }
+        }
+        return trimmed;
     }
 
     private static List<ChainRow> ReadChainRows(SqliteConnection connection, string sessionId, long? leaf, CancellationToken ct)

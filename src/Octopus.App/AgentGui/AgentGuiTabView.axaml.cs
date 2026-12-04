@@ -5,6 +5,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Octopus.App.Common;
 using Octopus.App.Services;
 using Octopus.App.Workspace;
@@ -31,6 +32,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         AddHandler(KeyDownEvent, OnTabKeyDown, RoutingStrategies.Tunnel);
         ModelSearchBox.AddHandler(KeyDownEvent, OnModelSearchKeyDown, RoutingStrategies.Tunnel);
         ModelPickerPopover.PropertyChanged += OnModelPopoverPropertyChanged;
+        SessionHistoryPopover.PropertyChanged += OnSessionHistoryPopoverPropertyChanged;
         TimelineView.LinkOpenRequested += OnTimelineLinkOpenRequested;
         TimelineView.PlanPreviewRequested += OnTimelinePlanPreviewRequested;
         MarkdownServices.SetServices(PlanPreviewModal, MarkdownImageCacheService.TryCurrent?.AgentServices ?? AgentMarkdownLinks.Services);
@@ -119,6 +121,22 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         if (e.Property == TKCode.Arc.Popover.IsOpenProperty && e.GetNewValue<bool>() && ModelSearchBox.IsVisible)
         {
             Dispatcher.UIThread.Post(() => ModelSearchBox.Focus(), DispatcherPriority.Input);
+        }
+    }
+
+    private void OnSessionHistoryPopoverPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == TKCode.Arc.Popover.IsOpenProperty && e.GetNewValue<bool>())
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!SessionHistoryPopover.IsOpen) return;
+                if (SessionHistoryPopover.Content is Visual contentVisual
+                    && contentVisual.GetVisualDescendants().OfType<TKCode.Arc.SearchField>().FirstOrDefault() is { IsVisible: true } searchBox)
+                {
+                    searchBox.Focus();
+                }
+            }, DispatcherPriority.Input);
         }
     }
 
@@ -258,6 +276,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
             _model.IsCommandPopupOpen = false;
             _model.IsFilePopupOpen = false;
             _model.IsImpactedFilesOpen = false;
+            _model.IsSessionHistoryOpen = false;
             if (_model.PlanPreview.IsOpen) _model.PlanPreview.Close();
             if (_model.ScriptPreview.IsOpen) _model.ScriptPreview.Close();
         }

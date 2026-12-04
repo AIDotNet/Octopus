@@ -6,12 +6,16 @@ using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
 using Octopus.Agents.Sessions;
 using Octopus.App.Localization;
+using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 
 namespace Octopus.App.AgentGui;
 
 public sealed partial class AgentGuiTabViewModel
 {
+    private const int MaxSessionMetadataCacheEntries = 512;
+    private const int MaxProjectScopeAutoPages = 5;
+
     /// <summary>Saved ACP sessions fetched via <c>session/list</c> (or local fallback).</summary>
     public ObservableCollection<AcpSessionListEntryViewModel> RemoteSessions { get; } = [];
 
@@ -33,12 +37,15 @@ public sealed partial class AgentGuiTabViewModel
     [ObservableProperty] public partial SessionHistorySortMode SessionHistorySort { get; set; } = SessionHistorySortMode.UpdatedDesc;
     [ObservableProperty] public partial string SessionHistorySearchQuery { get; set; } = "";
 
-    private readonly ConcurrentDictionary<string, AgentSessionInfo> _sessionMetadataCache = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<(string AgentId, string SessionId), AgentSessionInfo> _sessionMetadataCache = new();
     private readonly Dictionary<string, bool> _sessionGroupExpandedStates = new(
         OperatingSystem.IsMacOS() || OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private int _sessionHistoryEpoch;
+    private int _sessionEnrichGeneration;
     private bool _sessionHistoryFailedOnLoadMore;
     private int _filteredSessionCount;
+    private int _visibleScopeTotalCount;
+    private CancellationTokenSource? _sessionFetchCts;
     private CancellationTokenSource? _sessionEnrichCts;
 
     /// <summary>Clock used for relative timestamps in the session history panel (overridable in unit tests).</summary>
@@ -59,9 +66,10 @@ public sealed partial class AgentGuiTabViewModel
     public bool HasSessionHistoryError => !string.IsNullOrWhiteSpace(SessionHistoryError);
     public bool HasSessionHistoryScopeNotice => !string.IsNullOrWhiteSpace(SessionHistoryScopeNotice);
     public bool HasSessionHistorySearchQuery => !string.IsNullOrWhiteSpace(SessionHistorySearchQuery);
-    public bool ShowEmptyRemoteSessions => !IsLoadingSessionHistory && !HasSessionHistoryError && RemoteSessions.Count == 0;
-    public bool ShowEmptySessionHistorySearch => !IsLoadingSessionHistory && !HasSessionHistoryError && RemoteSessions.Count > 0 && FilteredSessionGroups.Count == 0;
+    public bool ShowEmptyRemoteSessions => !IsLoadingSessionHistory && !HasSessionHistoryError && _visibleScopeTotalCount == 0 && !HasMoreSessionHistory;
+    public bool ShowEmptySessionHistorySearch => !IsLoadingSessionHistory && !HasSessionHistoryError && _visibleScopeTotalCount > 0 && FilteredSessionGroups.Count == 0;
     public bool ShowSwitchToAllScopeAction => ShowEmptyRemoteSessions && SessionHistoryScope != SessionHistoryScope.All;
+    public bool ShowInitialSessionHistoryLoading => IsLoadingSessionHistory && !HasRemoteSessions;
 
     public bool IsSessionHistoryScopeWorkspace => SessionHistoryScope == SessionHistoryScope.Workspace;
     public bool IsSessionHistoryScopeProject => SessionHistoryScope == SessionHistoryScope.Project;
@@ -71,7 +79,7 @@ public sealed partial class AgentGuiTabViewModel
     public bool IsSessionHistorySortTitle => SessionHistorySort == SessionHistorySortMode.TitleAsc;
     public bool IsSessionHistorySortMessages => SessionHistorySort == SessionHistorySortMode.MessagesDesc;
 
-    public int TotalSessionCount => RemoteSessions.Count;
+    public int TotalSessionCount => _visibleScopeTotalCount;
     public int FilteredSessionCount => _filteredSessionCount;
 
     public string SessionHistorySortLabel => SessionHistorySort switch
@@ -87,7 +95,7 @@ public sealed partial class AgentGuiTabViewModel
         {
             if (IsLoadingSessionHistory)
             {
-                return AppLangResources.Get(AppLangResourceKind.AgentGuiSessionHistoryRefreshing);
+                return HasRemoteSessions ? AppLangResources.Get(AppLangResourceKind.AgentGuiSessionHistoryRefreshing) : "";
             }
             if (IsEnrichingSessionHistory)
             {
@@ -105,8 +113,8 @@ public sealed partial class AgentGuiTabViewModel
     public bool HasSessionHistoryStatusText => !string.IsNullOrEmpty(SessionHistoryStatusText);
 
     public string SessionHistoryCountText => HasSessionHistorySearchQuery
-        ? AppLangResources.Format(AppLangResourceKind.AgentGuiSessionHistoryFilteredCount, _filteredSessionCount, RemoteSessions.Count)
-        : AppLangResources.Format(AppLangResourceKind.AgentGuiSessionHistoryCount, RemoteSessions.Count);
+        ? AppLangResources.Format(AppLangResourceKind.AgentGuiSessionHistoryFilteredCount, _filteredSessionCount, _visibleScopeTotalCount)
+        : AppLangResources.Format(AppLangResourceKind.AgentGuiSessionHistoryCount, _visibleScopeTotalCount);
 
     public string SessionHistoryEmptyText => SessionHistoryScope switch
     {
@@ -122,12 +130,18 @@ public sealed partial class AgentGuiTabViewModel
             RefreshSessionHistoryRelativeTimes();
             _ = RefreshSessionHistoryAsync();
         }
+        else
+        {
+            CancelPendingSessionFetch();
+        }
     }
 
     partial void OnSessionHistoryNextCursorChanged(string? value)
     {
         OnPropertyChanged(nameof(HasMoreSessionHistory));
         OnPropertyChanged(nameof(CanLoadMoreSessionHistory));
+        OnPropertyChanged(nameof(ShowEmptyRemoteSessions));
+        OnPropertyChanged(nameof(ShowSwitchToAllScopeAction));
         LoadMoreSessionHistoryCommand.NotifyCanExecuteChanged();
     }
 
@@ -136,6 +150,7 @@ public sealed partial class AgentGuiTabViewModel
         OnPropertyChanged(nameof(ShowEmptyRemoteSessions));
         OnPropertyChanged(nameof(ShowEmptySessionHistorySearch));
         OnPropertyChanged(nameof(ShowSwitchToAllScopeAction));
+        OnPropertyChanged(nameof(ShowInitialSessionHistoryLoading));
         OnPropertyChanged(nameof(CanLoadMoreSessionHistory));
         OnPropertyChanged(nameof(SessionHistoryStatusText));
         OnPropertyChanged(nameof(HasSessionHistoryStatusText));
@@ -235,11 +250,13 @@ public sealed partial class AgentGuiTabViewModel
     {
         var session = _session;
         if (session is null || !CanListSessions) return;
-        var epoch = ++_sessionHistoryEpoch;
+        var epoch = Interlocked.Increment(ref _sessionHistoryEpoch);
         CancelPendingSessionEnrichment();
+        var fetchCt = ResetSessionFetchCts();
         var scope = SessionHistoryScope;
         SetUi(() =>
         {
+            if (epoch != Volatile.Read(ref _sessionHistoryEpoch)) return;
             IsLoadingSessionHistory = true;
             IsLoadingMoreSessionHistory = false;
             IsEnrichingSessionHistory = false;
@@ -250,19 +267,20 @@ public sealed partial class AgentGuiTabViewModel
         });
         try
         {
-            var fetch = await FetchSessionHistoryPageAsync(session, scope, cursor: null);
+            var fetch = await FetchSessionHistoryPageAsync(session, scope, cursor: null, fetchCt);
+            fetchCt.ThrowIfCancellationRequested();
             var currentId = session.SessionId;
             var canDelete = session.Initialized?.AgentCapabilities.SessionCapabilities.SupportsDelete == true && !fetch.IsLocalOnly;
             var now = SessionHistoryClock.GetUtcNow();
             var localTitles = CollectOctopusLocalTitles();
-            var statsById = FetchPersistedSessionStats(fetch.Sessions.Select(static s => s.SessionId));
+            var sessionIds = fetch.Sessions.Select(static s => s.SessionId).ToList();
+            var statsById = await FetchPersistedSessionStatsAsync(sessionIds, fetchCt);
+            fetchCt.ThrowIfCancellationRequested();
 
-            List<AcpSessionListEntryViewModel>? createdEntries = null;
             SetUi(() =>
             {
-                if (epoch != _sessionHistoryEpoch || !ReferenceEquals(_session, session)) return;
+                if (epoch != Volatile.Read(ref _sessionHistoryEpoch) || !ReferenceEquals(_session, session)) return;
                 RemoteSessions.Clear();
-                createdEntries = new List<AcpSessionListEntryViewModel>(fetch.Sessions.Count);
                 var seen = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var info in fetch.Sessions)
                 {
@@ -276,24 +294,26 @@ public sealed partial class AgentGuiTabViewModel
                         localTitles: localTitles,
                         statsById: statsById);
                     RemoteSessions.Add(entry);
-                    createdEntries.Add(entry);
                 }
                 SessionHistoryNextCursor = string.IsNullOrWhiteSpace(fetch.NextCursor) ? null : fetch.NextCursor;
                 SessionHistoryScopeNotice = fetch.ScopeNotice;
                 SessionHistoryRefreshedAt = now;
                 RebuildFilteredSessionGroups();
-            });
 
-            if (createdEntries is { Count: > 0 } && !fetch.IsLocalOnly)
-            {
-                ScheduleBackgroundMetadataEnrichment(epoch, session, scope, createdEntries);
-            }
+                if (RemoteSessions.Count > 0 && !fetch.IsLocalOnly)
+                {
+                    ScheduleBackgroundMetadataEnrichment(epoch, session, scope, forceRefreshMutable: true);
+                }
+            });
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch (Exception ex)
         {
             SetUi(() =>
             {
-                if (epoch != _sessionHistoryEpoch) return;
+                if (epoch != Volatile.Read(ref _sessionHistoryEpoch)) return;
                 _sessionHistoryFailedOnLoadMore = false;
                 SessionHistoryError = ex.Message;
             });
@@ -302,7 +322,7 @@ public sealed partial class AgentGuiTabViewModel
         {
             SetUi(() =>
             {
-                if (epoch != _sessionHistoryEpoch) return;
+                if (epoch != Volatile.Read(ref _sessionHistoryEpoch)) return;
                 IsLoadingSessionHistory = false;
             });
         }
@@ -317,32 +337,37 @@ public sealed partial class AgentGuiTabViewModel
         {
             return;
         }
-        var epoch = _sessionHistoryEpoch;
+        var epoch = Volatile.Read(ref _sessionHistoryEpoch);
+        var fetchCt = ResetSessionFetchCts();
         var scope = SessionHistoryScope;
         SetUi(() =>
         {
+            if (epoch != Volatile.Read(ref _sessionHistoryEpoch)) return;
             IsLoadingMoreSessionHistory = true;
             SessionHistoryError = null;
             _sessionHistoryFailedOnLoadMore = false;
         });
         try
         {
-            var fetch = await FetchSessionHistoryPageAsync(session, scope, cursor: cursor);
+            var fetch = await FetchSessionHistoryPageAsync(session, scope, cursor: cursor, fetchCt);
+            fetchCt.ThrowIfCancellationRequested();
             var currentId = session.SessionId;
             var canDelete = session.Initialized?.AgentCapabilities.SessionCapabilities.SupportsDelete == true && !fetch.IsLocalOnly;
             var now = SessionHistoryClock.GetUtcNow();
             var localTitles = CollectOctopusLocalTitles();
-            var statsById = FetchPersistedSessionStats(fetch.Sessions.Select(static s => s.SessionId));
+            var sessionIds = fetch.Sessions.Select(static s => s.SessionId).ToList();
+            var statsById = await FetchPersistedSessionStatsAsync(sessionIds, fetchCt);
+            fetchCt.ThrowIfCancellationRequested();
 
-            List<AcpSessionListEntryViewModel>? addedEntries = null;
             SetUi(() =>
             {
-                if (epoch != _sessionHistoryEpoch || !ReferenceEquals(_session, session)) return;
+                if (epoch != Volatile.Read(ref _sessionHistoryEpoch) || !ReferenceEquals(_session, session)) return;
                 var seen = new HashSet<string>(RemoteSessions.Select(static s => s.SessionId), StringComparer.Ordinal);
-                addedEntries = [];
+                var added = 0;
                 foreach (var info in fetch.Sessions)
                 {
                     if (!seen.Add(info.SessionId)) continue;
+                    added++;
                     var entry = CreateSessionHistoryEntry(
                         info,
                         isCurrent: string.Equals(info.SessionId, currentId, StringComparison.Ordinal),
@@ -352,27 +377,29 @@ public sealed partial class AgentGuiTabViewModel
                         localTitles: localTitles,
                         statsById: statsById);
                     RemoteSessions.Add(entry);
-                    addedEntries.Add(entry);
                 }
                 var nextCursor = string.IsNullOrWhiteSpace(fetch.NextCursor) ? null : fetch.NextCursor;
-                if (string.Equals(nextCursor, cursor, StringComparison.Ordinal) && addedEntries.Count == 0)
+                if (string.Equals(nextCursor, cursor, StringComparison.Ordinal) && added == 0)
                 {
                     nextCursor = null;
                 }
                 SessionHistoryNextCursor = nextCursor;
                 RebuildFilteredSessionGroups();
-            });
 
-            if (addedEntries is { Count: > 0 } && !fetch.IsLocalOnly)
-            {
-                ScheduleBackgroundMetadataEnrichment(epoch, session, scope, addedEntries);
-            }
+                if (added > 0 && !fetch.IsLocalOnly)
+                {
+                    ScheduleBackgroundMetadataEnrichment(epoch, session, scope, forceRefreshMutable: false);
+                }
+            });
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch (Exception ex)
         {
             SetUi(() =>
             {
-                if (epoch != _sessionHistoryEpoch) return;
+                if (epoch != Volatile.Read(ref _sessionHistoryEpoch)) return;
                 _sessionHistoryFailedOnLoadMore = true;
                 SessionHistoryError = ex.Message;
             });
@@ -381,7 +408,7 @@ public sealed partial class AgentGuiTabViewModel
         {
             SetUi(() =>
             {
-                if (epoch != _sessionHistoryEpoch) return;
+                if (epoch != Volatile.Read(ref _sessionHistoryEpoch)) return;
                 IsLoadingMoreSessionHistory = false;
             });
         }
@@ -396,6 +423,65 @@ public sealed partial class AgentGuiTabViewModel
     public async Task LoadSessionByIdAsync(string sessionId)
     {
         if (string.IsNullOrWhiteSpace(sessionId)) return;
+
+        var entry = RemoteSessions.FirstOrDefault(s => string.Equals(s.SessionId, sessionId, StringComparison.Ordinal));
+        var targetCwd = entry?.Cwd;
+
+        if (!string.IsNullOrWhiteSpace(targetCwd)
+            && !SessionHistoryMetadataHelper.PathsEqual(targetCwd, WorkingDirectory))
+        {
+            var normalizedTarget = SessionHistoryMetadataHelper.NormalizePath(targetCwd);
+            if (!Directory.Exists(normalizedTarget))
+            {
+                SetUi(() =>
+                {
+                    SessionHistoryError = AppLangResources.Format(
+                        AppLangResourceKind.AgentGuiSessionHistoryMissingWorkspace,
+                        normalizedTarget);
+                });
+                return;
+            }
+
+            // If this session belongs to another registered local project, switch to that project and open a GUI tab there.
+            var otherProject = FindOtherProjectContainingPath(normalizedTarget, out var otherWorkspace);
+            if (otherProject is not null)
+            {
+                IsSessionHistoryOpen = false;
+                var launchOpts = new AgentLaunchOptions
+                {
+                    Surface = AgentSurface.Gui,
+                    Model = Composer.SelectedModelId,
+                    Effort = Composer.SelectedEffortId,
+                    Fast = Composer.ShowFastToggle ? Composer.FastMode : null,
+                    AccountId = _item.Launch?.AccountId,
+                    BackendRef = _item.Launch?.BackendRef,
+                    SessionId = sessionId,
+                };
+                _projects.SetCurrent(otherProject.Id);
+                _opener.OpenAgent(_definition.Id, launchOpts, otherWorkspace?.Id, normalizedTarget);
+                return;
+            }
+
+            // Same project (e.g. another git worktree or project root) or an external migrated directory:
+            // update this tab's working directory so session/load receives the session's real cwd.
+            var matchingWorkspace = _project.Workspaces.FirstOrDefault(w =>
+                SessionHistoryMetadataHelper.PathsEqual(w.Path, normalizedTarget));
+            _item.WorkspaceId = matchingWorkspace?.Id;
+            _item.WorkingDirectory = SessionHistoryMetadataHelper.PathsEqual(_project.Path, normalizedTarget)
+                ? null
+                : normalizedTarget;
+
+            var nextName = SessionHistoryMetadataHelper.WorkspaceDisplayName(normalizedTarget);
+            SetUi(() =>
+            {
+                WorkingDirectory = normalizedTarget;
+                WorkingDirectoryName = nextName;
+                OnPropertyChanged(nameof(WorkingDirectory));
+                OnPropertyChanged(nameof(WorkingDirectoryName));
+            });
+            _ = _workspaceFileIndex.WarmAsync(normalizedTarget);
+        }
+
         IsSessionHistoryOpen = false;
         if (IsTurnActive || _isTurnActive) await CancelTurnAsync();
         ClearEditingTurnState(restoreDraft: false);
@@ -408,6 +494,26 @@ public sealed partial class AgentGuiTabViewModel
         OnPropertyChanged(nameof(ShowEmptyState));
         OnPropertyChanged(nameof(HasTimeline));
         await ConnectAsync();
+    }
+
+    private Project? FindOtherProjectContainingPath(string normalizedTarget, out ProjectWorkspace? matchedWorkspace)
+    {
+        matchedWorkspace = null;
+        foreach (var candidate in _projects.Projects)
+        {
+            if (candidate.Id == _project.Id || !ProjectLocation.IsOnThisComputer(candidate)) continue;
+            var ws = candidate.Workspaces.FirstOrDefault(w => SessionHistoryMetadataHelper.PathsEqual(w.Path, normalizedTarget));
+            if (ws is not null)
+            {
+                matchedWorkspace = ws;
+                return candidate;
+            }
+            if (SessionHistoryMetadataHelper.PathsEqual(candidate.Path, normalizedTarget))
+            {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     private async Task DeleteRemoteSessionAsync(string sessionId)
@@ -427,8 +533,7 @@ public sealed partial class AgentGuiTabViewModel
         {
             SetUi(() =>
             {
-                ErrorBanner = ex.Message;
-                OnPropertyChanged(nameof(HasErrorBanner));
+                SessionHistoryError = ex.Message;
             });
         }
     }
@@ -442,21 +547,22 @@ public sealed partial class AgentGuiTabViewModel
     private async Task<SessionHistoryFetchPage> FetchSessionHistoryPageAsync(
         IAcpSession session,
         SessionHistoryScope scope,
-        string? cursor)
+        string? cursor,
+        CancellationToken cancellationToken)
     {
         var supportsAcpList = session.Initialized?.AgentCapabilities.SessionCapabilities.SupportsList == true;
         if (!supportsAcpList)
         {
-            var localOnly = await LoadLocalFallbackSessionsAsync(scope).ConfigureAwait(false);
+            var localOnly = await LoadLocalFallbackSessionsAsync(scope, cancellationToken).ConfigureAwait(false);
             return new SessionHistoryFetchPage(localOnly, NextCursor: null, IsLocalOnly: true);
         }
 
         if (scope == SessionHistoryScope.Workspace)
         {
-            var result = await session.ListSessionsAsync(WorkingDirectory, cursor: cursor).ConfigureAwait(false);
+            var result = await session.ListSessionsAsync(WorkingDirectory, cursor: cursor, cancellationToken: cancellationToken).ConfigureAwait(false);
             if (cursor is null && result.Sessions.Count == 0 && string.IsNullOrWhiteSpace(result.NextCursor))
             {
-                var localFallback = await LoadLocalFallbackSessionsAsync(scope).ConfigureAwait(false);
+                var localFallback = await LoadLocalFallbackSessionsAsync(scope, cancellationToken).ConfigureAwait(false);
                 if (localFallback.Count > 0)
                 {
                     return new SessionHistoryFetchPage(localFallback, NextCursor: null, IsLocalOnly: true);
@@ -470,19 +576,49 @@ public sealed partial class AgentGuiTabViewModel
             var projectPaths = CollectProjectScopePaths();
             try
             {
-                var result = await session.ListSessionsAsync(workingDirectory: null, cursor: cursor).ConfigureAwait(false);
-                var filtered = result.Sessions
-                    .Where(s => string.IsNullOrWhiteSpace(s.Cwd) || SessionHistoryMetadataHelper.IsPathInProject(s.Cwd, projectPaths))
-                    .ToList();
-                if (cursor is null && filtered.Count == 0 && string.IsNullOrWhiteSpace(result.NextCursor))
+                var collected = new List<AcpSessionInfo>();
+                var seenIds = new HashSet<string>(StringComparer.Ordinal);
+                var nextCursor = cursor;
+                var maxPages = cursor is null ? MaxProjectScopeAutoPages : 1;
+
+                for (var pageIndex = 0; pageIndex < maxPages; pageIndex++)
                 {
-                    var localFallback = await LoadLocalFallbackSessionsAsync(scope).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var result = await session.ListSessionsAsync(workingDirectory: null, cursor: nextCursor, cancellationToken: cancellationToken).ConfigureAwait(false);
+                    foreach (var s in result.Sessions)
+                    {
+                        if ((string.IsNullOrWhiteSpace(s.Cwd) || SessionHistoryMetadataHelper.IsPathInProject(s.Cwd, projectPaths))
+                            && seenIds.Add(s.SessionId))
+                        {
+                            collected.Add(s);
+                        }
+                    }
+
+                    var returnedCursor = string.IsNullOrWhiteSpace(result.NextCursor) ? null : result.NextCursor;
+                    if (returnedCursor is null || string.Equals(returnedCursor, nextCursor, StringComparison.Ordinal))
+                    {
+                        nextCursor = null;
+                        break;
+                    }
+                    nextCursor = returnedCursor;
+
+                    // Stop auto-paging once we have at least one matching project session.
+                    if (collected.Count > 0) break;
+                }
+
+                if (cursor is null && collected.Count == 0 && nextCursor is null)
+                {
+                    var localFallback = await LoadLocalFallbackSessionsAsync(scope, cancellationToken).ConfigureAwait(false);
                     if (localFallback.Count > 0)
                     {
                         return new SessionHistoryFetchPage(localFallback, NextCursor: null, IsLocalOnly: true);
                     }
                 }
-                return new SessionHistoryFetchPage(filtered, result.NextCursor);
+                return new SessionHistoryFetchPage(collected, nextCursor);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception) when (cursor is null)
             {
@@ -491,9 +627,10 @@ public sealed partial class AgentGuiTabViewModel
                 var seen = new HashSet<string>(StringComparer.Ordinal);
                 foreach (var path in projectPaths)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     try
                     {
-                        var page = await session.ListSessionsAsync(path, cursor: null).ConfigureAwait(false);
+                        var page = await session.ListSessionsAsync(path, cursor: null, cancellationToken: cancellationToken).ConfigureAwait(false);
                         foreach (var info in page.Sessions)
                         {
                             if (seen.Add(info.SessionId))
@@ -503,13 +640,17 @@ public sealed partial class AgentGuiTabViewModel
                             }
                         }
                     }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
                     catch (Exception)
                     {
                     }
                 }
                 if (merged.Count == 0)
                 {
-                    var localFallback = await LoadLocalFallbackSessionsAsync(scope).ConfigureAwait(false);
+                    var localFallback = await LoadLocalFallbackSessionsAsync(scope, cancellationToken).ConfigureAwait(false);
                     if (localFallback.Count > 0)
                     {
                         return new SessionHistoryFetchPage(localFallback, NextCursor: null, IsLocalOnly: true);
@@ -522,16 +663,20 @@ public sealed partial class AgentGuiTabViewModel
         // Scope == All
         try
         {
-            var result = await session.ListSessionsAsync(workingDirectory: null, cursor: cursor).ConfigureAwait(false);
+            var result = await session.ListSessionsAsync(workingDirectory: null, cursor: cursor, cancellationToken: cancellationToken).ConfigureAwait(false);
             if (cursor is null && result.Sessions.Count == 0 && string.IsNullOrWhiteSpace(result.NextCursor))
             {
-                var localFallback = await LoadLocalFallbackSessionsAsync(scope).ConfigureAwait(false);
+                var localFallback = await LoadLocalFallbackSessionsAsync(scope, cancellationToken).ConfigureAwait(false);
                 if (localFallback.Count > 0)
                 {
                     return new SessionHistoryFetchPage(localFallback, NextCursor: null, IsLocalOnly: true);
                 }
             }
             return new SessionHistoryFetchPage(result.Sessions, result.NextCursor);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception) when (cursor is null)
         {
@@ -541,7 +686,7 @@ public sealed partial class AgentGuiTabViewModel
             var notice = AppLangResources.Get(AppLangResourceKind.AgentGuiSessionHistoryScopeFallbackNotice);
             try
             {
-                var workspacePage = await session.ListSessionsAsync(WorkingDirectory, cursor: null).ConfigureAwait(false);
+                var workspacePage = await session.ListSessionsAsync(WorkingDirectory, cursor: null, cancellationToken: cancellationToken).ConfigureAwait(false);
                 foreach (var info in workspacePage.Sessions)
                 {
                     if (seen.Add(info.SessionId))
@@ -551,11 +696,15 @@ public sealed partial class AgentGuiTabViewModel
                     }
                 }
             }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
             catch (Exception)
             {
             }
 
-            var localAll = await LoadLocalFallbackSessionsAsync(SessionHistoryScope.All).ConfigureAwait(false);
+            var localAll = await LoadLocalFallbackSessionsAsync(SessionHistoryScope.All, cancellationToken).ConfigureAwait(false);
             foreach (var info in localAll)
             {
                 if (seen.Add(info.SessionId))
@@ -568,7 +717,7 @@ public sealed partial class AgentGuiTabViewModel
         }
     }
 
-    private async Task<List<AcpSessionInfo>> LoadLocalFallbackSessionsAsync(SessionHistoryScope scope)
+    private async Task<List<AcpSessionInfo>> LoadLocalFallbackSessionsAsync(SessionHistoryScope scope, CancellationToken cancellationToken)
     {
         if (_agentSessions is null || !_agentSessions.CanRead(AgentId)) return [];
         try
@@ -582,12 +731,17 @@ public sealed partial class AgentGuiTabViewModel
             var local = await _agentSessions.ListLocalIndexAsync(
                 _definition,
                 projectPaths: filterPaths,
-                extraAccountDirectories: CollectExtraSessionDirectories()).ConfigureAwait(false);
+                extraAccountDirectories: CollectExtraSessionDirectories(),
+                cancellationToken: cancellationToken).ConfigureAwait(false);
             foreach (var item in local)
             {
-                _sessionMetadataCache[item.SessionId] = item;
+                CacheSessionMetadata(item);
             }
             return local.Select(ToAcpSessionInfo).ToList();
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception)
         {
@@ -631,16 +785,16 @@ public sealed partial class AgentGuiTabViewModel
             now: now,
             onCopyText: RequestCopyText);
 
-        // 1. Apply any previously cached local session metadata synchronously (zero flicker on reopen/pagination).
-        if (_sessionMetadataCache.TryGetValue(info.SessionId, out var cachedLocal))
+        // 1. Apply cached local session metadata synchronously for instant first paint (without overwriting fresher ACP fields).
+        if (_sessionMetadataCache.TryGetValue((AgentId, info.SessionId), out var cachedLocal))
         {
-            entry.ApplyEnrichment(cachedLocal, now);
+            entry.ApplyEnrichment(cachedLocal, now, allowOverwriteMutable: false);
         }
 
         // 2. Apply Octopus local item title fallback (e.g., user renamed tab or auto-titled prompt).
         if (entry.HasFallbackTitle && localTitles.TryGetValue(info.SessionId, out var itemTitle))
         {
-            entry.ApplyEnrichment(title: itemTitle, now: now);
+            entry.ApplyEnrichment(title: itemTitle, now: now, allowOverwriteMutable: false);
         }
 
         // 3. Apply persisted session stats fallback (model, turns, updatedAt).
@@ -650,34 +804,42 @@ public sealed partial class AgentGuiTabViewModel
                 messageCount: stats.TurnCount > 0 ? stats.TurnCount * 2 : null,
                 model: stats.Model,
                 updatedAt: stats.UpdatedAt ?? stats.EndedAt,
-                now: now);
+                now: now,
+                allowOverwriteMutable: false);
         }
 
         return entry;
     }
 
+    /// <summary>
+    /// Must be called on the UI thread (inside <c>SetUi</c>) so the snapshot of <see cref="RemoteSessions"/> is race-free.
+    /// Uses an independent generation counter so <c>LoadMore</c> never leaves page-1 entries un-enriched or prematurely hides
+    /// the enriching indicator.
+    /// </summary>
     private void ScheduleBackgroundMetadataEnrichment(
         int epoch,
         IAcpSession session,
         SessionHistoryScope scope,
-        List<AcpSessionListEntryViewModel> entries)
+        bool forceRefreshMutable)
     {
         if (_agentSessions is null || !_agentSessions.CanRead(AgentId)) return;
-        if (!entries.Any(static e => e.NeedsMetadataEnrichment)) return;
+
+        var targets = forceRefreshMutable
+            ? RemoteSessions.ToList()
+            : RemoteSessions.Where(static e => e.NeedsMetadataEnrichment).ToList();
+        if (targets.Count == 0) return;
 
         CancelPendingSessionEnrichment();
+        var enrichGen = Interlocked.Increment(ref _sessionEnrichGeneration);
         var cts = new CancellationTokenSource();
         _sessionEnrichCts = cts;
         var token = cts.Token;
 
-        SetUi(() =>
-        {
-            if (epoch == _sessionHistoryEpoch) IsEnrichingSessionHistory = true;
-        });
+        IsEnrichingSessionHistory = true;
 
         var projectPaths = scope switch
         {
-            SessionHistoryScope.Workspace => CollectWorkspacePathsForEnrichment(entries),
+            SessionHistoryScope.Workspace => CollectWorkspacePathsForEnrichment(targets),
             SessionHistoryScope.Project => CollectProjectScopePaths(),
             _ => null,
         };
@@ -693,15 +855,13 @@ public sealed partial class AgentGuiTabViewModel
                     extraAccountDirectories: extraDirs,
                     cancellationToken: token).ConfigureAwait(false);
 
-                // If scoped lookup missed any entries (e.g. session has different/null cwd or relocated), try unscoped once.
                 var lookup = new Dictionary<string, AgentSessionInfo>(StringComparer.OrdinalIgnoreCase);
                 foreach (var item in indexed)
                 {
                     lookup[item.SessionId] = item;
-                    _sessionMetadataCache[item.SessionId] = item;
                 }
 
-                var hasUnmatched = entries.Any(e => e.NeedsMetadataEnrichment && !lookup.ContainsKey(e.SessionId));
+                var hasUnmatched = targets.Any(e => !TryMatchLocalSession(e.SessionId, lookup, out _));
                 if (hasUnmatched && projectPaths is not null && !token.IsCancellationRequested)
                 {
                     var allLocal = await _agentSessions.ListLocalIndexAsync(
@@ -712,7 +872,6 @@ public sealed partial class AgentGuiTabViewModel
                     foreach (var item in allLocal)
                     {
                         lookup.TryAdd(item.SessionId, item);
-                        _sessionMetadataCache[item.SessionId] = item;
                     }
                 }
 
@@ -720,13 +879,17 @@ public sealed partial class AgentGuiTabViewModel
                 var now = SessionHistoryClock.GetUtcNow();
                 SetUi(() =>
                 {
-                    if (epoch != _sessionHistoryEpoch || !ReferenceEquals(_session, session)) return;
+                    if (epoch != Volatile.Read(ref _sessionHistoryEpoch) || !ReferenceEquals(_session, session)) return;
                     var anyChanged = false;
-                    foreach (var entry in entries)
+                    foreach (var entry in targets)
                     {
-                        if (TryMatchLocalSession(entry.SessionId, lookup, out var local) && entry.ApplyEnrichment(local, now))
+                        if (TryMatchLocalSession(entry.SessionId, lookup, out var local))
                         {
-                            anyChanged = true;
+                            CacheSessionMetadata(local);
+                            if (entry.ApplyEnrichment(local, now, allowOverwriteMutable: true))
+                            {
+                                anyChanged = true;
+                            }
                         }
                     }
                     if (anyChanged)
@@ -746,33 +909,57 @@ public sealed partial class AgentGuiTabViewModel
             {
                 SetUi(() =>
                 {
-                    if (epoch == _sessionHistoryEpoch) IsEnrichingSessionHistory = false;
+                    if (enrichGen == Volatile.Read(ref _sessionEnrichGeneration))
+                    {
+                        IsEnrichingSessionHistory = false;
+                    }
                 });
             }
         }, token);
     }
 
-    private static bool TryMatchLocalSession(
+    private void CacheSessionMetadata(AgentSessionInfo info)
+    {
+        if (_sessionMetadataCache.Count >= MaxSessionMetadataCacheEntries
+            && !_sessionMetadataCache.ContainsKey((info.AgentId, info.SessionId)))
+        {
+            // Keep cache bounded over long-lived tabs without tracking LRU locks.
+            _sessionMetadataCache.Clear();
+        }
+        _sessionMetadataCache[(info.AgentId, info.SessionId)] = info;
+    }
+
+    internal static bool TryMatchLocalSession(
         string sessionId,
-        Dictionary<string, AgentSessionInfo> lookup,
+        IReadOnlyDictionary<string, AgentSessionInfo> lookup,
         out AgentSessionInfo info)
     {
         if (lookup.TryGetValue(sessionId, out info!)) return true;
-        var shortId = SessionHistoryMetadataHelper.ShortenSessionId(sessionId);
-        if (shortId.Length >= 8)
+        if (sessionId.Length < 8)
         {
-            foreach (var candidate in lookup.Values)
+            info = null!;
+            return false;
+        }
+        foreach (var candidate in lookup.Values)
+        {
+            if (candidate.SessionId.Length < 8) continue;
+            if (EndsWithOnBoundary(candidate.SessionId, sessionId)
+                || EndsWithOnBoundary(sessionId, candidate.SessionId))
             {
-                if (candidate.SessionId.EndsWith(sessionId, StringComparison.OrdinalIgnoreCase)
-                    || sessionId.EndsWith(candidate.SessionId, StringComparison.OrdinalIgnoreCase))
-                {
-                    info = candidate;
-                    return true;
-                }
+                info = candidate;
+                return true;
             }
         }
         info = null!;
         return false;
+    }
+
+    private static bool EndsWithOnBoundary(string longer, string shorter)
+    {
+        if (longer.Length <= shorter.Length) return false;
+        if (!longer.EndsWith(shorter, StringComparison.OrdinalIgnoreCase)) return false;
+        var boundaryChar = longer[longer.Length - shorter.Length - 1];
+        return boundaryChar is '_' or '-' or '/';
     }
 
     private IReadOnlyCollection<string>? CollectWorkspacePathsForEnrichment(List<AcpSessionListEntryViewModel> entries)
@@ -875,25 +1062,41 @@ public sealed partial class AgentGuiTabViewModel
         return map;
     }
 
-    private IReadOnlyDictionary<string, Octopus.Core.Usage.SessionStatsRecord> FetchPersistedSessionStats(IEnumerable<string> sessionIds)
+    private Task<IReadOnlyDictionary<string, Octopus.Core.Usage.SessionStatsRecord>> FetchPersistedSessionStatsAsync(
+        IReadOnlyList<string> sessionIds,
+        CancellationToken cancellationToken)
     {
-        if (_sessionStats is null)
+        if (_sessionStats is null || sessionIds.Count == 0)
         {
-            return new Dictionary<string, Octopus.Core.Usage.SessionStatsRecord>(StringComparer.Ordinal);
+            return Task.FromResult<IReadOnlyDictionary<string, Octopus.Core.Usage.SessionStatsRecord>>(
+                new Dictionary<string, Octopus.Core.Usage.SessionStatsRecord>(StringComparer.Ordinal));
         }
-        try
+        var store = _sessionStats;
+        return Task.Run<IReadOnlyDictionary<string, Octopus.Core.Usage.SessionStatsRecord>>(() =>
         {
-            return _sessionStats.GetBySessionIds(sessionIds);
-        }
-        catch (Exception)
-        {
-            return new Dictionary<string, Octopus.Core.Usage.SessionStatsRecord>(StringComparer.Ordinal);
-        }
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                return store.GetBySessionIds(sessionIds);
+            }
+            catch (Exception)
+            {
+                return new Dictionary<string, Octopus.Core.Usage.SessionStatsRecord>(StringComparer.Ordinal);
+            }
+        }, cancellationToken);
     }
 
     private void RebuildFilteredSessionGroups()
     {
-        var matched = RemoteSessions
+        IEnumerable<AcpSessionListEntryViewModel> scopeEntries = RemoteSessions;
+        if (SessionHistoryScope == SessionHistoryScope.Project)
+        {
+            var projectPaths = CollectProjectScopePaths();
+            scopeEntries = scopeEntries.Where(e =>
+                string.IsNullOrWhiteSpace(e.Cwd) || SessionHistoryMetadataHelper.IsPathInProject(e.Cwd, projectPaths));
+        }
+        var scopeList = scopeEntries.ToList();
+        var matched = scopeList
             .Where(e => SessionHistoryMetadataHelper.MatchesSearch(e, SessionHistorySearchQuery))
             .ToList();
         var sorted = SessionHistoryMetadataHelper.SortEntries(matched, SessionHistorySort);
@@ -909,15 +1112,19 @@ public sealed partial class AgentGuiTabViewModel
             FilteredSessionGroups.Add(group);
         }
 
+        _visibleScopeTotalCount = scopeList.Count;
         _filteredSessionCount = sorted.Count;
         OnPropertyChanged(nameof(HasRemoteSessions));
         OnPropertyChanged(nameof(HasFilteredSessions));
         OnPropertyChanged(nameof(ShowEmptyRemoteSessions));
         OnPropertyChanged(nameof(ShowEmptySessionHistorySearch));
         OnPropertyChanged(nameof(ShowSwitchToAllScopeAction));
+        OnPropertyChanged(nameof(ShowInitialSessionHistoryLoading));
         OnPropertyChanged(nameof(TotalSessionCount));
         OnPropertyChanged(nameof(FilteredSessionCount));
         OnPropertyChanged(nameof(SessionHistoryCountText));
+        OnPropertyChanged(nameof(SessionHistoryStatusText));
+        OnPropertyChanged(nameof(HasSessionHistoryStatusText));
     }
 
     private void OnSessionGroupExpandedChanged(string workspaceKey, bool expanded)
@@ -943,8 +1150,31 @@ public sealed partial class AgentGuiTabViewModel
         }
     }
 
+    private CancellationToken ResetSessionFetchCts()
+    {
+        var next = new CancellationTokenSource();
+        var prev = Interlocked.Exchange(ref _sessionFetchCts, next);
+        if (prev is not null)
+        {
+            try { prev.Cancel(); } catch (ObjectDisposedException) { }
+            prev.Dispose();
+        }
+        return next.Token;
+    }
+
+    private void CancelPendingSessionFetch()
+    {
+        var prev = Interlocked.Exchange(ref _sessionFetchCts, null);
+        if (prev is not null)
+        {
+            try { prev.Cancel(); } catch (ObjectDisposedException) { }
+            prev.Dispose();
+        }
+    }
+
     private void CancelPendingSessionEnrichment()
     {
+        Interlocked.Increment(ref _sessionEnrichGeneration);
         var prev = Interlocked.Exchange(ref _sessionEnrichCts, null);
         if (prev is not null)
         {

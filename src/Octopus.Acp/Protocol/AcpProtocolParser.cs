@@ -1058,16 +1058,17 @@ public static partial class AcpProtocolParser
                 if (string.IsNullOrEmpty(id)) continue;
 
                 var meta = TryClone(item, "_meta");
-                var scopes = CollectSessionMetadataScopes(item, meta);
+                var (allScopes, nameSafeScopes) = CollectSessionMetadataScopes(item, meta);
 
-                var cwd = FirstNonEmptyString(scopes, "cwd", "workingDirectory", "working_directory", "directory");
-                var title = FirstNonEmptyString(scopes, "title", "name", "sessionTitle", "session_title");
-                var (summary, summaryRole) = ExtractSessionSummary(scopes);
-                var model = ExtractSessionModel(scopes);
-                var messageCount = FirstNonNegativeInt(scopes, "messageCount", "message_count", "messagesCount", "messages_count", "turnCount", "turn_count", "stepCount");
-                var gitBranch = FirstNonEmptyString(scopes, "gitBranch", "git_branch", "branch");
-                var createdAt = FirstTimestamp(scopes, "createdAt", "created_at", "startedAt", "started_at");
-                var updatedAt = FirstTimestamp(scopes, "updatedAt", "updated_at", "lastModifiedAt", "last_modified_at", "modifiedAt", "lastActivityAt", "last_activity_at", "timestamp")
+                var cwd = FirstNonEmptyString(allScopes, "cwd", "workingDirectory", "working_directory", "directory");
+                var title = FirstNonEmptyString(allScopes, "title", "sessionTitle", "session_title")
+                    ?? FirstNonEmptyString(nameSafeScopes, "name");
+                var (summary, summaryRole) = ExtractSessionSummary(allScopes);
+                var model = ExtractSessionModel(allScopes);
+                var messageCount = FirstNonNegativeInt(allScopes, "messageCount", "message_count", "messagesCount", "messages_count", "turnCount", "turn_count", "stepCount");
+                var gitBranch = FirstNonEmptyString(allScopes, "gitBranch", "git_branch", "branch");
+                var createdAt = FirstTimestamp(allScopes, "createdAt", "created_at", "startedAt", "started_at");
+                var updatedAt = FirstTimestamp(allScopes, "updatedAt", "updated_at", "lastModifiedAt", "last_modified_at", "modifiedAt", "lastActivityAt", "last_activity_at", "timestamp")
                     ?? createdAt;
 
                 result.Sessions.Add(new AcpSessionInfo
@@ -1089,21 +1090,38 @@ public static partial class AcpProtocolParser
         return result;
     }
 
-    private static List<JsonElement> CollectSessionMetadataScopes(JsonElement item, JsonElement? meta)
+    private static readonly HashSet<string> ExcludedSessionMetaSubObjects = new(StringComparer.OrdinalIgnoreCase)
     {
-        var scopes = new List<JsonElement>(4) { item };
+        "model", "git", "auth", "client", "agent", "usage", "workspace", "cost", "tokens",
+        "account", "provider", "user", "env", "environment", "error", "permissions", "capabilities",
+    };
+
+    private static readonly HashSet<string> NamedSessionMetaNamespaces = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "session", "omp", "pi", "claude", "codex", "orca", "opencode", "devin", "agy",
+        "cursor", "copilot", "goose", "gemini", "amp", "info", "metadata",
+    };
+
+    private static (List<JsonElement> AllScopes, List<JsonElement> NameSafeScopes) CollectSessionMetadataScopes(JsonElement item, JsonElement? meta)
+    {
+        var allScopes = new List<JsonElement>(4) { item };
+        var nameSafeScopes = new List<JsonElement>(4) { item };
         if (meta is { ValueKind: JsonValueKind.Object } metaObj)
         {
-            scopes.Add(metaObj);
+            allScopes.Add(metaObj);
+            nameSafeScopes.Add(metaObj);
             foreach (var prop in metaObj.EnumerateObject())
             {
-                if (prop.Value.ValueKind == JsonValueKind.Object)
+                if (prop.Value.ValueKind != JsonValueKind.Object) continue;
+                if (ExcludedSessionMetaSubObjects.Contains(prop.Name)) continue;
+                allScopes.Add(prop.Value);
+                if (NamedSessionMetaNamespaces.Contains(prop.Name))
                 {
-                    scopes.Add(prop.Value);
+                    nameSafeScopes.Add(prop.Value);
                 }
             }
         }
-        return scopes;
+        return (allScopes, nameSafeScopes);
     }
 
     private static string? FirstNonEmptyString(List<JsonElement> scopes, params string[] keys)
@@ -1125,8 +1143,17 @@ public static partial class AcpProtocolParser
         {
             foreach (var key in keys)
             {
-                var value = TryInt(scope, key);
-                if (value is >= 0) return value;
+                if (!scope.TryGetProperty(key, out var prop)) continue;
+                if (prop.ValueKind == JsonValueKind.Number && prop.TryGetInt32(out var num) && num >= 0)
+                {
+                    return num;
+                }
+                if (prop.ValueKind == JsonValueKind.String
+                    && int.TryParse(prop.GetString()?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+                    && parsed >= 0)
+                {
+                    return parsed;
+                }
             }
         }
         return null;
@@ -1160,12 +1187,23 @@ public static partial class AcpProtocolParser
                 {
                     return TryUnixTimestamp(parsedNum);
                 }
+                if (double.TryParse(ts, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedDouble))
+                {
+                    return TryUnixTimestamp(parsedDouble);
+                }
             }
             return null;
         }
-        if (prop.ValueKind == JsonValueKind.Number && prop.TryGetInt64(out var num))
+        if (prop.ValueKind == JsonValueKind.Number)
         {
-            return TryUnixTimestamp(num);
+            if (prop.TryGetInt64(out var num))
+            {
+                return TryUnixTimestamp(num);
+            }
+            if (prop.TryGetDouble(out var d))
+            {
+                return TryUnixTimestamp(d);
+            }
         }
         return null;
     }
@@ -1186,14 +1224,34 @@ public static partial class AcpProtocolParser
         }
     }
 
+    private static DateTimeOffset? TryUnixTimestamp(double raw)
+    {
+        if (!double.IsFinite(raw) || raw <= 0) return null;
+        try
+        {
+            var ms = raw >= 100_000_000_000.0
+                ? (long)Math.Round(raw)
+                : (long)Math.Round(raw * 1000.0);
+            return DateTimeOffset.FromUnixTimeMilliseconds(ms);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return null;
+        }
+        catch (OverflowException)
+        {
+            return null;
+        }
+    }
+
     private static (string? Summary, string? Role) ExtractSessionSummary(List<JsonElement> scopes)
     {
-        var explicitRole = FirstNonEmptyString(scopes, "summaryRole", "summary_role", "lastMessageRole", "last_message_role");
         var assistantPreview = FirstNonEmptyString(scopes, "lastAssistantMessage", "last_assistant_message", "lastReply", "last_reply");
         if (assistantPreview is not null)
         {
-            return (assistantPreview, explicitRole ?? "assistant");
+            return (assistantPreview, "assistant");
         }
+        var explicitRole = FirstNonEmptyString(scopes, "summaryRole", "summary_role", "lastMessageRole", "last_message_role");
         var generic = FirstNonEmptyString(scopes, "summary", "preview", "lastMessage", "last_message", "description");
         if (generic is not null)
         {
@@ -1204,20 +1262,21 @@ public static partial class AcpProtocolParser
 
     private static string? ExtractSessionModel(List<JsonElement> scopes)
     {
-        var provider = FirstNonEmptyString(scopes, "provider", "providerId", "provider_id");
+        var fallbackProvider = FirstNonEmptyString(scopes, "provider", "providerId", "provider_id");
         foreach (var scope in scopes)
         {
+            var scopeProvider = TryStr(scope, "provider") ?? TryStr(scope, "providerId") ?? TryStr(scope, "provider_id") ?? fallbackProvider;
             foreach (var key in (string[])["model", "modelId", "model_id", "modelName", "model_name"])
             {
                 if (!scope.TryGetProperty(key, out var prop)) continue;
                 if (prop.ValueKind == JsonValueKind.String && prop.GetString() is { Length: > 0 } str && !string.IsNullOrWhiteSpace(str))
                 {
                     var trimmed = str.Trim();
-                    return FormatProviderModel(provider, trimmed);
+                    return FormatProviderModel(scopeProvider, trimmed);
                 }
                 if (prop.ValueKind == JsonValueKind.Object)
                 {
-                    var nestedProvider = TryStr(prop, "provider") ?? TryStr(prop, "providerId") ?? TryStr(prop, "provider_id") ?? provider;
+                    var nestedProvider = TryStr(prop, "provider") ?? TryStr(prop, "providerId") ?? TryStr(prop, "provider_id") ?? scopeProvider;
                     var nestedModel = TryStr(prop, "id") ?? TryStr(prop, "modelId") ?? TryStr(prop, "model_id") ?? TryStr(prop, "name");
                     if (!string.IsNullOrWhiteSpace(nestedModel))
                     {
@@ -2486,6 +2545,7 @@ public static partial class AcpProtocolParser
     internal static int? TryInt(JsonElement? el, string prop) =>
         el is { ValueKind: JsonValueKind.Object } obj
         && obj.TryGetProperty(prop, out var v)
+        && v.ValueKind == JsonValueKind.Number
         && v.TryGetInt32(out var n)
             ? n
             : null;
@@ -2493,6 +2553,7 @@ public static partial class AcpProtocolParser
     internal static long? TryLong(JsonElement? el, string prop) =>
         el is { ValueKind: JsonValueKind.Object } obj
         && obj.TryGetProperty(prop, out var v)
+        && v.ValueKind == JsonValueKind.Number
         && v.TryGetInt64(out var n)
             ? n
             : null;

@@ -64,6 +64,7 @@ public sealed class AgentSessionService : IAgentSessionService
     private readonly Dictionary<string, ISessionSource> _sources;
     private readonly IReadOnlyList<ISessionConverter> _converters;
     private readonly string _home;
+    private readonly bool _customHome;
 
     public AgentSessionService(IAgentAccountDiscovery accounts, IEnumerable<ISessionSource> sources, IEnumerable<ISessionConverter> converters, string? home = null)
     {
@@ -71,6 +72,7 @@ public sealed class AgentSessionService : IAgentSessionService
         _sources = sources.ToDictionary(s => s.AgentId, StringComparer.Ordinal);
         // Native first: it keeps the whole history, the handoff is what is left when nothing can.
         _converters = [.. converters.OrderBy(c => c.Kind == SessionMigrationKind.Native ? 0 : 1)];
+        _customHome = home is not null;
         _home = home ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     }
 
@@ -166,8 +168,11 @@ public sealed class AgentSessionService : IAgentSessionService
 
         if (agent.Id is PiSessionSource.OmpId or PiSessionSource.PiId)
         {
-            TryAddDir(Environment.GetEnvironmentVariable("PI_CODING_AGENT_SESSION_DIR"));
-            TryAddDir(Environment.GetEnvironmentVariable("PI_CODING_AGENT_DIR"));
+            if (!_customHome)
+            {
+                TryAddDir(Environment.GetEnvironmentVariable("PI_CODING_AGENT_SESSION_DIR"));
+                TryAddDir(Environment.GetEnvironmentVariable("PI_CODING_AGENT_DIR"));
+            }
             TryAddDir(Path.Combine(_home, ".omp", "agent"));
             TryAddDir(Path.Combine(_home, ".pi", "agent"));
         }
@@ -180,7 +185,26 @@ public sealed class AgentSessionService : IAgentSessionService
             .ToList();
 
         var tasks = new List<Task<IReadOnlyList<AgentSessionInfo>>>();
-        if (distinctPaths is { Count: > 0 })
+        HashSet<string>? postFilterPaths = null;
+        if (distinctPaths is { Count: 1 })
+        {
+            var singlePath = distinctPaths[0];
+            foreach (var dir in directories)
+            {
+                tasks.Add(SafeListAsync(source, dir, singlePath, cancellationToken));
+            }
+        }
+        else if (distinctPaths is { Count: > 1 } && source is not ClaudeSessionSource)
+        {
+            // Non-bucketed sources (Pi/Codex/Agy/Devin/OpenCode) scan the same store regardless of projectPath;
+            // scan each account directory once via ListAllAsync and filter by the requested paths in memory.
+            postFilterPaths = new HashSet<string>(distinctPaths, PathKey.Comparer);
+            foreach (var dir in directories)
+            {
+                tasks.Add(SafeListAllAsync(source, dir, cancellationToken));
+            }
+        }
+        else if (distinctPaths is { Count: > 1 })
         {
             foreach (var dir in directories)
             {
@@ -204,6 +228,11 @@ public sealed class AgentSessionService : IAgentSessionService
         {
             foreach (var item in batch)
             {
+                if (postFilterPaths is not null
+                    && (string.IsNullOrWhiteSpace(item.WorkingDirectory) || !postFilterPaths.Contains(item.WorkingDirectory!)))
+                {
+                    continue;
+                }
                 if (!merged.TryGetValue(item.SessionId, out var existing) || IsRicherOrNewer(item, existing))
                 {
                     merged[item.SessionId] = item;

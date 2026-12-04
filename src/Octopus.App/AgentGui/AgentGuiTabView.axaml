@@ -1432,7 +1432,7 @@
 
                                     <!-- Initial loading spinner -->
                                     <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,18"
-                                                IsVisible="{Binding IsLoadingSessionHistory}">
+                                                IsVisible="{Binding ShowInitialSessionHistoryLoading}">
                                         <arc:ArcSpinner Width="14" Height="14" VerticalAlignment="Center" />
                                         <TextBlock Classes="hint" Text="{l:AppLangResource AgentGuiSessionHistoryRefreshing}" VerticalAlignment="Center" />
                                     </StackPanel>
@@ -1598,9 +1598,15 @@
                                                                                             Margin="0,4,6,4" VerticalAlignment="Top">
                                                                                     <arc:Button Classes="icon" Variant="Ghost"
                                                                                                 Command="{Binding CopySessionIdCommand}"
-                                                                                                AutomationProperties.Name="{l:AppLangResource AgentGuiSessionHistoryCopyId}"
-                                                                                                arc:Tooltip.Tip="{l:AppLangResource AgentGuiSessionHistoryCopyId}">
-                                                                                        <lucide:LucideIcon Kind="Copy" Size="11.5" />
+                                                                                                AutomationProperties.Name="{Binding CopySessionIdTooltip}"
+                                                                                                arc:Tooltip.Tip="{Binding CopySessionIdTooltip}">
+                                                                                        <Panel>
+                                                                                            <lucide:LucideIcon Kind="Copy" Size="11.5"
+                                                                                                               IsVisible="{Binding !JustCopiedSessionId}" />
+                                                                                            <lucide:LucideIcon Kind="Check" Size="11.5"
+                                                                                                               Foreground="{arc:ArcDesignTokenResource Success}"
+                                                                                                               IsVisible="{Binding JustCopiedSessionId}" />
+                                                                                        </Panel>
                                                                                     </arc:Button>
                                                                                     <arc:Button Classes="icon" Variant="Ghost"
                                                                                                 AutomationProperties.Name="{l:AppLangResource AgentGuiSessionHistoryMoreActions}"
@@ -1631,18 +1637,18 @@
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>
-
-                                            <arc:Button x:Name="SessionHistoryLoadMoreButton"
-                                                        Variant="Ghost" Size="Small"
-                                                        HorizontalAlignment="Center"
-                                                        Margin="0,2,0,4"
-                                                        IsVisible="{Binding HasMoreSessionHistory}"
-                                                        IsLoading="{Binding IsLoadingMoreSessionHistory}"
-                                                        IsEnabled="{Binding CanLoadMoreSessionHistory}"
-                                                        Content="{l:AppLangResource AgentGuiSessionHistoryLoadMore}"
-                                                        Command="{Binding LoadMoreSessionHistoryCommand}" />
                                         </StackPanel>
                                     </arc:ScrollArea>
+
+                                    <arc:Button x:Name="SessionHistoryLoadMoreButton"
+                                                Variant="Ghost" Size="Small"
+                                                HorizontalAlignment="Center"
+                                                Margin="0,2,0,4"
+                                                IsVisible="{Binding HasMoreSessionHistory}"
+                                                IsLoading="{Binding IsLoadingMoreSessionHistory}"
+                                                IsEnabled="{Binding CanLoadMoreSessionHistory}"
+                                                Content="{l:AppLangResource AgentGuiSessionHistoryLoadMore}"
+                                                Command="{Binding LoadMoreSessionHistoryCommand}" />
 
                                     <Border x:Name="SessionHistoryErrorBanner"
                                             IsVisible="{Binding HasSessionHistoryError}"

@@ -20,6 +20,15 @@ public sealed class PiSessionSource : ISessionSource
     public const int MaxSummaryLength = 180;
     private const int MaxToolInputLength = 200;
     private const int MaxToolOutputLength = 4 * 1024;
+    private const int FastProbeLength = 320;
+
+    private static readonly EnumerationOptions SessionFileEnumerationOptions = new()
+    {
+        RecurseSubdirectories = true,
+        IgnoreInaccessible = true,
+        AttributesToSkip = FileAttributes.ReparsePoint,
+        MaxRecursionDepth = 3,
+    };
 
     private static readonly StringComparison PathComparison =
         OperatingSystem.IsMacOS() || OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
@@ -151,48 +160,44 @@ public sealed class PiSessionSource : ISessionSource
         var sessionRoots = ResolveSessionRoots(accountDirectory);
         if (sessionRoots.Count == 0) return [];
 
-        var targetProject = string.IsNullOrWhiteSpace(projectPath) ? null : TrimSeparators(projectPath);
+        var targetProject = string.IsNullOrWhiteSpace(projectPath) ? null : NormalizePath(projectPath);
         var bySessionId = new Dictionary<string, AgentSessionInfo>(StringComparer.Ordinal);
 
         foreach (var root in sessionRoots)
         {
-            IEnumerable<string> files;
             try
             {
-                files = Directory.EnumerateFiles(root, "*.jsonl", SearchOption.AllDirectories);
+                foreach (var file in Directory.EnumerateFiles(root, "*.jsonl", SessionFileEnumerationOptions))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var scan = ScanCached(file, ct);
+                    if (scan is null) continue;
+                    if (targetProject is not null && !SamePath(scan.Cwd, targetProject)) continue;
+
+                    var fallbackTime = new DateTimeOffset(scan.WriteTicks, TimeSpan.Zero);
+                    var info = new AgentSessionInfo(
+                        AgentId,
+                        accountDirectory,
+                        scan.SessionId,
+                        scan.Title ?? scan.SessionId,
+                        scan.StartedAt ?? scan.UpdatedAt ?? fallbackTime,
+                        scan.UpdatedAt ?? fallbackTime,
+                        scan.MessageCount,
+                        scan.Model,
+                        scan.GitBranch,
+                        file,
+                        WorkingDirectory: scan.Cwd,
+                        Summary: scan.Summary,
+                        SummaryRole: scan.SummaryRole);
+
+                    if (!bySessionId.TryGetValue(info.SessionId, out var existing) || info.UpdatedAt > existing.UpdatedAt)
+                    {
+                        bySessionId[info.SessionId] = info;
+                    }
+                }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                continue;
-            }
-
-            foreach (var file in files)
-            {
-                ct.ThrowIfCancellationRequested();
-                var scan = ScanCached(file, ct);
-                if (scan is null) continue;
-                if (targetProject is not null && !SamePath(scan.Cwd, targetProject)) continue;
-
-                var fallbackTime = new DateTimeOffset(scan.WriteTicks, TimeSpan.Zero);
-                var info = new AgentSessionInfo(
-                    AgentId,
-                    accountDirectory,
-                    scan.SessionId,
-                    scan.Title ?? scan.SessionId,
-                    scan.StartedAt ?? scan.UpdatedAt ?? fallbackTime,
-                    scan.UpdatedAt ?? fallbackTime,
-                    scan.MessageCount,
-                    scan.Model,
-                    scan.GitBranch,
-                    file,
-                    WorkingDirectory: scan.Cwd,
-                    Summary: scan.Summary,
-                    SummaryRole: scan.SummaryRole);
-
-                if (!bySessionId.TryGetValue(info.SessionId, out var existing) || info.UpdatedAt > existing.UpdatedAt)
-                {
-                    bySessionId[info.SessionId] = info;
-                }
             }
         }
 
@@ -209,7 +214,7 @@ public sealed class PiSessionSource : ISessionSource
         void TryAdd(string? dir)
         {
             if (string.IsNullOrWhiteSpace(dir)) return;
-            var normalized = TrimSeparators(dir);
+            var normalized = NormalizePath(dir);
             if (Directory.Exists(normalized) && seen.Add(normalized))
             {
                 roots.Add(normalized);
@@ -223,14 +228,38 @@ public sealed class PiSessionSource : ISessionSource
             {
                 TryAdd(nested);
             }
-            else if (Directory.Exists(accountDirectory))
+            else if (Directory.Exists(accountDirectory) && LooksLikeDirectSessionsDirectory(accountDirectory))
             {
-                // Callers may pass a sessions root directory directly (e.g. PI_CODING_AGENT_SESSION_DIR).
+                // Only scan accountDirectory directly when it is an explicit sessions directory
+                // (e.g. PI_CODING_AGENT_SESSION_DIR or a folder named "sessions"), avoiding full walks of ~/.pi/agent/node_modules.
                 TryAdd(accountDirectory);
             }
         }
 
         return roots;
+    }
+
+    private static bool LooksLikeDirectSessionsDirectory(string directory)
+    {
+        var trimmed = NormalizePath(directory);
+        var leaf = Path.GetFileName(trimmed.TrimEnd('/', '\\'));
+        if (string.Equals(leaf, "sessions", StringComparison.OrdinalIgnoreCase)) return true;
+
+        var envSessions = Environment.GetEnvironmentVariable("PI_CODING_AGENT_SESSION_DIR");
+        if (!string.IsNullOrWhiteSpace(envSessions) && SamePath(trimmed, envSessions)) return true;
+
+        try
+        {
+            if (Directory.EnumerateFiles(trimmed, "*.jsonl", SearchOption.TopDirectoryOnly).Any()) return true;
+            foreach (var sub in Directory.EnumerateDirectories(trimmed, "--*--", SearchOption.TopDirectoryOnly))
+            {
+                if (Directory.EnumerateFiles(sub, "*.jsonl", SearchOption.TopDirectoryOnly).Any()) return true;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+        }
+        return false;
     }
 
     private CachedScan? ScanCached(string path, CancellationToken ct)
@@ -272,7 +301,7 @@ public sealed class PiSessionSource : ISessionSource
         DateTimeOffset? updated = null;
         var messageCount = 0;
 
-        ReadJsonlLines(path, ct, root =>
+        ReadJsonlLines(path, ct, skipToolResults: true, root =>
         {
             var type = Str(root, "type");
             if (ParseTime(Str(root, "timestamp")) is { } ts)
@@ -387,15 +416,19 @@ public sealed class PiSessionSource : ISessionSource
         return stem;
     }
 
-    private static void ReadJsonlLines(string path, CancellationToken ct, Action<JsonElement> handle)
+    private static void ReadJsonlLines(string path, CancellationToken ct, Action<JsonElement> handle) =>
+        ReadJsonlLines(path, ct, skipToolResults: false, handle);
+
+    private static void ReadJsonlLines(string path, CancellationToken ct, bool skipToolResults, Action<JsonElement> handle)
     {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 1);
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 64 * 1024);
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 64 * 1024);
         var lines = 0;
         while (reader.ReadLine() is { } line)
         {
             if ((++lines & 63) == 0) ct.ThrowIfCancellationRequested();
             if (line.Length == 0 || line[0] != '{') continue;
+            if (skipToolResults && IsSkippableScanLine(line)) continue;
             try
             {
                 using var doc = JsonDocument.Parse(line);
@@ -408,6 +441,25 @@ public sealed class PiSessionSource : ISessionSource
             {
             }
         }
+    }
+
+    internal static bool IsSkippableScanLine(string line)
+    {
+        var probe = line.Length <= FastProbeLength ? line : line[..FastProbeLength];
+        if (probe.Contains("\"role\":\"toolResult\"", StringComparison.Ordinal)
+            || probe.Contains("\"role\": \"toolResult\"", StringComparison.Ordinal)
+            || probe.Contains("\"role\":\"tool\"", StringComparison.Ordinal)
+            || probe.Contains("\"role\": \"tool\"", StringComparison.Ordinal))
+        {
+            return true;
+        }
+        // Skip compaction / custom / branch bookkeeping records that cannot carry title, model, or user/assistant messages.
+        if (probe.Contains("\"type\":\"compaction\"", StringComparison.Ordinal)
+            || probe.Contains("\"type\": \"compaction\"", StringComparison.Ordinal))
+        {
+            return true;
+        }
+        return false;
     }
 
     private static string? ExtractMessageText(JsonElement message, bool includeThinking)
@@ -536,11 +588,38 @@ public sealed class PiSessionSource : ISessionSource
         return null;
     }
 
-    private static string TrimSeparators(string path) =>
-        path.Length > 1 ? path.TrimEnd('/', '\\') is { Length: > 0 } t ? t : path[..1] : path;
+    internal static string NormalizePath(string path, bool? isWindowsOverride = null)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return "";
+        var trimmed = path.Trim();
+        var isWindows = isWindowsOverride ?? (OperatingSystem.IsWindows() || LooksLikeWindowsDrivePath(trimmed));
+        if (isWindows)
+        {
+            trimmed = trimmed.Replace('/', '\\');
+        }
+        if (trimmed.Length <= 1) return trimmed;
+        var withoutTrailing = trimmed.TrimEnd('/', '\\');
+        if (withoutTrailing.Length == 0) return trimmed[..1];
+        if (isWindows && withoutTrailing.Length == 2 && withoutTrailing[1] == ':')
+        {
+            return withoutTrailing + "\\";
+        }
+        return withoutTrailing;
+    }
 
-    private static bool SamePath(string? a, string b) =>
-        !string.IsNullOrWhiteSpace(a) && string.Equals(TrimSeparators(a), b, PathComparison);
+    private static bool LooksLikeWindowsDrivePath(string path) =>
+        path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/');
+
+    internal static bool SamePath(string? a, string b, bool? isWindowsOverride = null)
+    {
+        if (string.IsNullOrWhiteSpace(a)) return false;
+        var na = NormalizePath(a, isWindowsOverride);
+        var nb = NormalizePath(b, isWindowsOverride);
+        var cmp = isWindowsOverride == true || LooksLikeWindowsDrivePath(na) || LooksLikeWindowsDrivePath(nb)
+            ? StringComparison.OrdinalIgnoreCase
+            : PathComparison;
+        return string.Equals(na, nb, cmp);
+    }
 
     private static string Shorten(string text, int max)
     {
@@ -566,7 +645,13 @@ public sealed class PiSessionSource : ISessionSource
         return "";
     }
 
-    private static string Cut(string text, int max) => text.Length <= max ? text : text[..max] + "…";
+    private static string Cut(string text, int max)
+    {
+        if (text.Length <= max) return text;
+        var cut = max;
+        if (cut > 0 && char.IsHighSurrogate(text[cut - 1])) cut--;
+        return text[..cut].TrimEnd() + "…";
+    }
 
     private static string SummarizeArgs(JsonElement args)
     {

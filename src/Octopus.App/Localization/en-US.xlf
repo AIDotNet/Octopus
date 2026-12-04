@@ -2335,5 +2335,6 @@
     <unit id="AgentGuiSessionHistoryCopyPath"><segment><source>Copy workspace path</source></segment></unit>
     <unit id="AgentGuiSessionHistoryMoreActions"><segment><source>More actions</source></segment></unit>
     <unit id="AgentGuiSessionHistoryCopiedId"><segment><source>Copied</source></segment></unit>
+    <unit id="AgentGuiSessionHistoryMissingWorkspace"><segment><source>Cannot resume session: workspace directory no longer exists ({0}).</source></segment></unit>
   </file>
 </xliff>

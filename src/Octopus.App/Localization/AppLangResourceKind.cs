@@ -2383,4 +2383,5 @@ public enum AppLangResourceKind
     AgentGuiSessionHistoryCopyPath,
     AgentGuiSessionHistoryMoreActions,
     AgentGuiSessionHistoryCopiedId,
+    AgentGuiSessionHistoryMissingWorkspace,
 }

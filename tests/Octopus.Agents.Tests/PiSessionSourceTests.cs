@@ -186,6 +186,51 @@ public sealed class PiSessionSourceTests : IDisposable
         Assert.Equal("Reviewed JWT expiry check.", match.Summary);
     }
 
+    [Fact]
+    public async Task Handles_utf8_bom_large_tool_result_skip_and_windows_path_normalization()
+    {
+        var sessionId = "dddddddd-dddd-dddd-dddd-dddddddddddd";
+        var dir = Path.Combine(AccountDir, "sessions", "--bom-test--");
+        Directory.CreateDirectory(dir);
+        var filePath = Path.Combine(dir, $"2026-12-03T16-00-00-000Z_{sessionId}.jsonl");
+
+        var hugeToolResultLine = J(new
+        {
+            type = "message",
+            id = "tr-huge",
+            timestamp = "2026-12-03T16:01:30Z",
+            message = new
+            {
+                role = "toolResult",
+                toolCallId = "tc-big",
+                content = new object[] { new { type = "text", text = new string('Z', 50_000) } },
+            },
+        });
+        Assert.True(PiSessionSource.IsSkippableScanLine(hugeToolResultLine));
+
+        // Write with explicit UTF-8 BOM.
+        var lines = new[]
+        {
+            J(new { type = "session", version = 3, id = sessionId, timestamp = "2026-12-03T16:00:00Z", cwd = _projectA }),
+            J(new { type = "message", id = "u1", timestamp = "2026-12-03T16:01:00Z", message = new { role = "user", content = "BOM file prompt" } }),
+            hugeToolResultLine,
+            J(new { type = "message", id = "a1", timestamp = "2026-12-03T16:02:00Z", message = new { role = "assistant", content = "BOM assistant reply" } }),
+        };
+        File.WriteAllLines(filePath, lines, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+
+        var sessions = await _source.ListAsync(AccountDir, _projectA);
+        var found = Assert.Single(sessions);
+        Assert.Equal(sessionId, found.SessionId);
+        Assert.Equal("BOM file prompt", found.Title);
+        Assert.Equal("BOM assistant reply", found.Summary);
+        Assert.Equal(2, found.MessageCount);
+
+        // Windows forward-slash / backslash / drive-root normalization checks.
+        Assert.True(PiSessionSource.SamePath("C:/Users/Dev/cit.api/", @"c:\Users\Dev\cit.api", isWindowsOverride: true));
+        Assert.True(PiSessionSource.SamePath("C:/", @"C:\", isWindowsOverride: true));
+        Assert.Equal(@"C:\", PiSessionSource.NormalizePath("C:/", isWindowsOverride: true));
+    }
+
     private sealed class EmptyAccountDiscovery : IAgentAccountDiscovery
     {
         public Task<IReadOnlyList<AgentAccount>> DiscoverAsync(string agentId, CancellationToken cancellationToken = default) =>

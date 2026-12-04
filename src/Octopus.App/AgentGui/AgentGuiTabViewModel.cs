@@ -8532,6 +8532,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     public async Task CloseAsync()
     {
+        CancelPendingSessionFetch();
+        CancelPendingSessionEnrichment();
         StopLiveTickTimer();
         FinalizeSessionStats();
         _activity?.ReportExit(_item.Id);
@@ -8769,6 +8771,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public void Dispose()
     {
         if (_disposed) return;
+        CancelPendingSessionFetch();
         CancelPendingSessionEnrichment();
         FinalizeSessionStats();
         _projects.Changed -= OnProjectsChanged;
