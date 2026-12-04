@@ -47,6 +47,23 @@ public sealed class AppearanceTypographyTests
         Assert.Equal(["Arial", "dejavu sans", "Segoe UI"], result);
     }
 
+    [AvaloniaFact]
+    public void Monospaced_catalog_uses_fixed_pitch_metrics_and_leaves_interface_catalog_unrestricted()
+    {
+        var catalog = new SystemFontCatalog();
+        var monospaced = catalog.GetMonospacedFontFamilies();
+        var installed = catalog.GetInstalledFontFamilies();
+
+        Assert.NotEmpty(monospaced);
+        Assert.All(monospaced, font =>
+        {
+            Assert.Contains(font, installed);
+            Assert.True(FontManager.Current!.TryGetGlyphTypeface(new Typeface(font), out var glyph));
+            Assert.True(glyph!.Metrics.IsFixedPitch);
+        });
+        Assert.Contains(installed, font => !monospaced.Contains(font, StringComparer.OrdinalIgnoreCase));
+    }
+
     [Fact]
     public void Typography_scale_clamps_range_and_scales_proportionally()
     {
@@ -313,6 +330,67 @@ public sealed class AppearanceTypographyTests
     {
         var filtered = SystemFontCatalog.FilterAndSort([".AppleSystemUIFont", "@Microsoft YaHei", "@SimSun", "Inter", "inter", "  "]);
         Assert.Equal(["Inter"], filtered);
+    }
+
+    [Fact]
+    public void Windows_terminal_catalog_reads_defaults_profiles_and_jsonc_without_duplicates()
+    {
+        var root = Directory.CreateTempSubdirectory("octopus-windows-terminal-fonts-").FullName;
+        try
+        {
+            var settings = Path.Combine(root, "settings.json");
+            File.WriteAllText(settings, """
+                {
+                  // Packaged Windows Terminal settings allow comments and trailing commas.
+                  "profiles": {
+                    "defaults": { "font": { "face": "JetBrainsMono Nerd Font Mono", }, },
+                    "list": [
+                      { "name": "PowerShell", "font": { "face": "JetBrainsMono Nerd Font Mono" } },
+                      { "name": "Override", "font": { "face": "Cascadia Code" } },
+                      { "name": "Inherited" },
+                      { "name": "Blank", "font": { "face": "   " } },
+                    ],
+                  },
+                }
+                """);
+            var fragment = Path.Combine(root, "fragment.json");
+            File.WriteAllText(fragment, """
+                { "profiles": [{ "font": { "face": "Ubuntu Mono" } }, { "font": { "face": "ubuntu mono" } }] }
+                """);
+
+            var fonts = WindowsTerminalFontCatalog.ReadFromFiles(settings, [fragment]);
+            Assert.Equal(["JetBrainsMono Nerd Font Mono", "Cascadia Code", "Ubuntu Mono"], fonts);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Windows_terminal_catalog_skips_missing_and_invalid_settings()
+    {
+        var root = Directory.CreateTempSubdirectory("octopus-windows-terminal-fonts-").FullName;
+        try
+        {
+            var settings = Path.Combine(root, "settings.json");
+            File.WriteAllText(settings, "{ definitely not JSON");
+            Assert.Empty(WindowsTerminalFontCatalog.ReadFromFiles(settings, [Path.Combine(root, "missing.json")]));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Windows_terminal_catalog_returns_no_fonts_outside_windows()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        Assert.Empty(new WindowsTerminalFontCatalog().GetPreferredFontFamilies());
     }
 
     [AvaloniaFact]

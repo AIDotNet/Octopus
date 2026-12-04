@@ -2193,6 +2193,8 @@ public enum AppLangResourceKind
     SettingsUiFontHint,
     SettingsUiFontThemeDefault,
     SettingsUiFontSearchPlaceholder,
+    SettingsFontStack,
+    SettingsFontWindowsTerminal,
     SettingsUiFontUnavailable,
     SettingsUiFontSize,
     SettingsUiFontSizeHint,

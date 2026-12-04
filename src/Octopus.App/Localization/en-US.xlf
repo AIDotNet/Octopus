@@ -221,7 +221,7 @@
     <unit id="SettingsShellDetecting"><segment><source>Detecting…</source></segment></unit>
     <unit id="SettingsShellPathPlaceholder"><segment><source>Absolute path of the shell</source></segment></unit>
     <unit id="SettingsFont"><segment><source>Font</source></segment></unit>
-    <unit id="SettingsFontHint"><segment><source>Leave empty for the default monospace font</source></segment></unit>
+    <unit id="SettingsFontHint"><segment><source>Choose an installed monospace font above, or enter a comma-separated fallback list below. Leave empty for the default monospace font.</source></segment></unit>
     <unit id="SettingsFontPlaceholder"><segment><source>Default</source></segment></unit>
     <unit id="SettingsFontSize"><segment><source>Font size</source></segment></unit>
     <unit id="SettingsFontSizeHint"><segment><source>10 to 24</source></segment></unit>
@@ -2152,6 +2152,8 @@
     <unit id="SettingsUiFontHint"><segment><source>Use the active theme's built-in font or replace it with a locally installed font. Terminal and code editor fonts stay independent.</source></segment></unit>
     <unit id="SettingsUiFontThemeDefault"><segment><source>Follow theme default</source></segment></unit>
     <unit id="SettingsUiFontSearchPlaceholder"><segment><source>Search installed fonts…</source></segment></unit>
+    <unit id="SettingsFontStack"><segment><source>Custom font stack</source></segment></unit>
+    <unit id="SettingsFontWindowsTerminal"><segment><source>Windows Terminal</source></segment></unit>
     <unit id="SettingsUiFontUnavailable"><segment><source>Not installed</source></segment></unit>
     <unit id="SettingsUiFontSize"><segment><source>Interface font size</source></segment></unit>
     <unit id="SettingsUiFontSizeHint"><segment><source>Adjust the base interface font size (8–24). Reset to follow the active layout style and theme default.</source></segment></unit>
