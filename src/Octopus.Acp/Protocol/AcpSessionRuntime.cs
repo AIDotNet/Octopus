@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Octopus.Acp.Client;
@@ -22,7 +23,10 @@ public sealed record AcpUserImageEvent(AcpImageContent Image, string? MessageId)
 public sealed record AcpTextDeltaEvent(string Channel, string Text, string? MessageId) : AcpRuntimeEvent;
 public sealed record AcpImageEvent(AcpImageContent Image, string? MessageId) : AcpRuntimeEvent;
 public sealed record AcpAudioEvent(AcpAudioContent Audio, string? MessageId) : AcpRuntimeEvent;
-public sealed record AcpToolCallEvent(AcpToolCallUpdate Update) : AcpRuntimeEvent;
+public sealed record AcpToolCallEvent(AcpToolCallUpdate Update) : AcpRuntimeEvent
+{
+    public bool IsTerminalOutput { get; init; }
+}
 public sealed record AcpPlanEvent(IReadOnlyList<AcpPlanEntry> Entries, string? Markdown = null) : AcpRuntimeEvent;
 public sealed record AcpPlanRemovedEvent() : AcpRuntimeEvent;
 public sealed record AcpUsageEvent(AcpContextUsage Usage) : AcpRuntimeEvent;
@@ -34,6 +38,10 @@ public sealed record AcpConfigOptionsUpdatedEvent(IReadOnlyList<AcpSessionConfig
 public sealed record AcpModelsUpdatedEvent(AcpSessionModelState Models) : AcpRuntimeEvent;
 public sealed record AcpTitleUpdatedEvent(string Title) : AcpRuntimeEvent;
 public sealed record AcpSessionInfoUpdatedEvent(AcpSessionInfoUpdate Info) : AcpRuntimeEvent;
+public sealed record AcpPromptSuggestionsUpdatedEvent(IReadOnlyList<string> Suggestions) : AcpRuntimeEvent
+{
+    public bool AfterV2Idle { get; init; }
+}
 public sealed record AcpElicitationCompletedEvent(string ElicitationId) : AcpRuntimeEvent;
 public sealed record AcpCompactionEvent(AcpCompactionUpdate Update) : AcpRuntimeEvent;
 public sealed record AcpCursorUpdatedEvent(AcpCursorUpdate Cursor) : AcpRuntimeEvent;
@@ -110,6 +118,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     private Task? _previousPromptServerSettled;
     private long _lastCancelTimestamp;
     private CancellationTokenSource? _activeTurnCancelSignal;
+    private V2PromptTurn? _v2PromptTurn;
     private int _activeTurnOutputCount;
     private volatile bool _suppressingPriorTurnEvents;
 
@@ -117,6 +126,15 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     {
         public bool Cancellable { get; set; }
         public bool Exited { get; set; }
+    }
+
+    private sealed class V2PromptTurn(string sessionId)
+    {
+        public string SessionId { get; } = sessionId;
+        public volatile bool Started;
+        public int CancelSent;
+        public TaskCompletionSource<JsonElement?> Idle { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Settled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     public AcpSessionRuntime(Stream input, Stream output, AcpSessionRuntimeOptions? options = null)
@@ -133,14 +151,21 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         {
             OnRequest = HandleIncomingRequestAsync,
             OnNotification = HandleNotification,
-            // Close the replay window in read order so updates after the session/load reply are treated as live.
-            OnResponse = method => { if (method == "session/load") _isLoadingHistory = false; },
+            OnResponse = method =>
+            {
+                if (method is "session/load" or "session/resume") _isLoadingHistory = false;
+                if (method == "session/prompt" && Volatile.Read(ref _v2PromptTurn) is { } turn) turn.Started = true;
+            },
             OnOtherLine = line => Emit(new AcpDiagnosticEvent(line)),
             OnDiagnostic = msg => Emit(new AcpDiagnosticEvent(msg)),
             OnWireTrace = wireEnabled
                 ? (direction, json) => EmitWireTrace(direction, json, wireFile)
                 : null,
-            OnClose = err => Emit(new AcpClosedEvent(err)),
+            OnClose = err =>
+            {
+                Volatile.Read(ref _v2PromptTurn)?.Idle.TrySetResult(null);
+                Emit(new AcpClosedEvent(err));
+            },
         });
     }
 
@@ -185,16 +210,6 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         {
             clientCaps["auth"] = new JsonObject { ["terminal"] = true };
         }
-        if (_options.Dialect.ExtraClientCapabilitiesMeta is { Count: > 0 } extraMeta)
-        {
-            var metaObj = new JsonObject();
-            foreach (var (k, v) in extraMeta)
-            {
-                metaObj[k] = v.DeepClone();
-            }
-            clientCaps["_meta"] = metaObj;
-        }
-
         var clientInfo = _options.Dialect.OverrideClientInfo(_options.AgentVersion)
             ?? new AcpImplementation { Name = "octopus", Title = "Octopus", Version = "1.0.0" };
 
@@ -203,17 +218,44 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             AcpProtocolConstants.MinSupportedVersion,
             AcpProtocolConstants.MaxSupportedVersion);
 
-        JsonObject BuildInitializeRequest(int version) => new()
+        JsonObject BuildInitializeRequest(int version)
         {
-            ["protocolVersion"] = version,
-            ["clientCapabilities"] = clientCaps.DeepClone(),
-            ["clientInfo"] = new JsonObject
+            var v2 = version >= 2 && _options.Dialect.UsesV2InitializeSchema;
+            var capabilities = (JsonObject)clientCaps.DeepClone();
+            if (v2)
             {
-                ["name"] = clientInfo.Name,
-                ["title"] = clientInfo.Title ?? clientInfo.Name,
-                ["version"] = clientInfo.Version,
-            },
-        };
+                capabilities.Remove("fs");
+                capabilities.Remove("terminal");
+                if (_options.EnableTerminalAuth)
+                {
+                    capabilities["auth"] = new JsonObject { ["terminal"] = new JsonObject() };
+                }
+            }
+            if (_options.Dialect.AdvertisePromptSuggestions)
+            {
+                capabilities["session"] = new JsonObject { ["promptSuggestions"] = new JsonObject() };
+            }
+            if (_options.Dialect.ExtraClientCapabilitiesMeta is { Count: > 0 } extraMeta)
+            {
+                var metaObj = new JsonObject();
+                foreach (var (k, v) in extraMeta)
+                {
+                    metaObj[k] = v.DeepClone();
+                }
+                capabilities["_meta"] = metaObj;
+            }
+            return new JsonObject
+            {
+                ["protocolVersion"] = version,
+                [v2 ? "capabilities" : "clientCapabilities"] = capabilities,
+                [v2 ? "info" : "clientInfo"] = new JsonObject
+                {
+                    ["name"] = clientInfo.Name,
+                    ["title"] = clientInfo.Title ?? clientInfo.Name,
+                    ["version"] = clientInfo.Version,
+                },
+            };
+        }
 
         JsonElement raw;
         try
@@ -335,6 +377,12 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 {
                     var resumeParams = (JsonObject)baseParams.DeepClone();
                     resumeParams["sessionId"] = resumeSessionId;
+                    if (init.UsesV2WireFormat)
+                    {
+                        resumeParams["replayFrom"] = new JsonObject { ["type"] = "start" };
+                        Emit(new AcpReplayResetEvent { IsReplay = true, SessionId = resumeSessionId });
+                        _isLoadingHistory = true;
+                    }
                     try
                     {
                         var resumed = await _peer.RequestAsync("session/resume", resumeParams, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
@@ -352,6 +400,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                         resumeFallbackReason = detail;
                         Emit(new AcpDiagnosticEvent($"session/resume failed for '{resumeSessionId}' (code {ex.Code}: {detail}); falling back to session/new."));
                     }
+                    finally { _isLoadingHistory = false; }
                 }
             }
 
@@ -396,7 +445,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         IReadOnlyDictionary<string, string>? meta = null,
         CancellationToken cancellationToken = default)
     {
-        await InitializeAsync(cancellationToken).ConfigureAwait(false);
+        var init = await InitializeAsync(cancellationToken).ConfigureAwait(false);
         var req = new JsonObject { ["methodId"] = methodId };
         if (meta is { Count: > 0 })
         {
@@ -404,7 +453,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             foreach (var (k, v) in meta) metaObj[k] = v;
             req["_meta"] = metaObj;
         }
-        await _peer.RequestAsync("authenticate", req, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+        await _peer.RequestAsync(init.UsesV2WireFormat ? "auth/login" : "authenticate", req, TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
     }
 
     public async Task LogoutAsync(CancellationToken cancellationToken = default)
@@ -530,6 +579,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         using var turnCancelSignal = new CancellationTokenSource();
         using var combinedCancel = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, turnCancelSignal.Token);
         var (turnEpoch, priorServerSettled, hadRecentCancel) = BeginTurnTracking(turnCancelSignal);
+        var v2 = _initialized?.UsesV2WireFormat == true;
         try
         {
             // If a previous locally-aborted prompt has not yet received its server reply, wait briefly
@@ -545,6 +595,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 }
                 catch (TimeoutException)
                 {
+                    if (v2) throw new AcpException("Previous ACP v2 turn has not returned to idle.");
                     Emit(new AcpDiagnosticEvent("Previous cancelled prompt did not settle within timeout; proceeding with next prompt."));
                     hadRecentCancel = true;
                 }
@@ -562,23 +613,40 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             var attempt = 0;
             while (true)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var req = new JsonObject
                 {
                     ["sessionId"] = sessionId,
                     ["prompt"] = blocks.DeepClone(),
                 };
                 Volatile.Write(ref _activeTurnOutputCount, 0);
-                var (responseTask, serverSettled) = _peer.SendRequestWithSettlement(
-                    "session/prompt", req, timeout: null, cancellationToken,
-                    onWritten: attempt == 0 ? onPromptWritten : null);
-                SetCurrentPromptServerSettled(serverSettled);
+                var written = attempt == 0 ? onPromptWritten : null;
 
                 AcpPromptResult? parsed = null;
                 AcpRpcException? rpcError = null;
                 try
                 {
-                    var raw = await responseTask.ConfigureAwait(false);
-                    parsed = AcpProtocolParser.ParsePromptResult(raw);
+                    if (v2)
+                    {
+                        var completion = SendV2PromptAsync(sessionId, req, written);
+                        try
+                        {
+                            parsed = await completion.WaitAsync(cancellationToken).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                        {
+                            _ = ObserveCancelledV2PromptAsync(completion);
+                            try { await CancelAsync().ConfigureAwait(false); } catch (AcpConnectionClosedException) { }
+                            throw;
+                        }
+                    }
+                    else
+                    {
+                        var (responseTask, serverSettled) = _peer.SendRequestWithSettlement(
+                            "session/prompt", req, timeout: null, cancellationToken, onWritten: written);
+                        SetCurrentPromptServerSettled(serverSettled);
+                        parsed = AcpProtocolParser.ParsePromptResult(await responseTask.ConfigureAwait(false));
+                    }
                 }
                 catch (AcpAuthRequiredException)
                 {
@@ -602,7 +670,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 var isSpuriousCancelledRpc = rpcError is { Code: -32800 } && !turnWasCancelled && !sawOutput;
                 var isPromptBusyRpc = rpcError is not null && !turnWasCancelled && !sawOutput && IsPromptBusyError(rpcError);
 
-                if ((isSpuriousCancelled || isSpuriousCancelledRpc || isPromptBusyRpc)
+                if (!v2 && (isSpuriousCancelled || isSpuriousCancelledRpc || isPromptBusyRpc)
                     && hadRecentCancel)
                 {
                     if (attempt < retryDelays.Count && !_peer.IsClosed)
@@ -676,6 +744,48 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         }
     }
 
+    private async Task<AcpPromptResult> SendV2PromptAsync(string sessionId, JsonObject request, Action? onWritten)
+    {
+        var turn = new V2PromptTurn(sessionId);
+        if (Interlocked.CompareExchange(ref _v2PromptTurn, turn, null) is not null)
+        {
+            throw new AcpException("A previous ACP v2 prompt is still settling.");
+        }
+
+        SetCurrentPromptServerSettled(turn.Settled.Task);
+        try
+        {
+            // V2 acknowledges insertion before the turn finishes. Keep reading the remote outcome even if the
+            // caller stops waiting, so a later prompt cannot inherit the cancelled turn's idle notification.
+            var (response, _) = _peer.SendRequestWithSettlement("session/prompt", request, onWritten: onWritten);
+            var accepted = await response.ConfigureAwait(false);
+            if (AcpProtocolParser.TryStr(accepted, "messageId") is not { Length: > 0 })
+            {
+                throw new AcpException("ACP v2 did not return the inserted prompt's message id.");
+            }
+
+            var idle = await turn.Idle.Task.ConfigureAwait(false) ?? throw new AcpConnectionClosedException();
+            if (AcpProtocolParser.TryStr(idle, "stopReason") == "error")
+            {
+                var error = AcpProtocolParser.TryObj(idle, "error");
+                throw new AcpRpcException(AcpProtocolParser.TryInt(error, "code") ?? -32603,
+                    AcpProtocolParser.TryStr(error, "message") ?? "ACP v2 turn failed.");
+            }
+            return AcpProtocolParser.ParsePromptResult(idle);
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _v2PromptTurn, null, turn);
+            turn.Settled.TrySetResult();
+        }
+    }
+
+    private static async Task ObserveCancelledV2PromptAsync(Task<AcpPromptResult> completion)
+    {
+        try { await completion.ConfigureAwait(false); }
+        catch (AcpException) { }
+    }
+
     public Task CancelAsync()
     {
         if (_started is null) return Task.CompletedTask;
@@ -710,6 +820,10 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         // Do not emit an orphan session/cancel when no prompt turn is active or awaiting server settlement:
         // an unattached session/cancel sent right after Turn 1 already replied can race and cancel Turn 2.
         if (!hasActiveTurn && !hadIncoming && !hasUnsettledPriorPrompt)
+        {
+            return Task.CompletedTask;
+        }
+        if (Volatile.Read(ref _v2PromptTurn) is { } v2Turn && Interlocked.Exchange(ref v2Turn.CancelSent, 1) != 0)
         {
             return Task.CompletedTask;
         }
@@ -870,6 +984,38 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         {
             RequestAgentOwnedTerminalCancel(sessionId ?? _started?.SessionId, cancellableTerminalId);
         }
+    }
+
+    private void EmitCodexV2TerminalOutput(JsonElement update, string? sessionId, bool isReplay, bool append)
+    {
+        // The Codex adapter uses the tool call id as its terminal id. Other dialects need an explicit association.
+        if (_initialized?.UsesV2WireFormat != true || !_options.Dialect.UsesV2InitializeSchema
+            || (!isReplay && _suppressingPriorTurnEvents)
+            || AcpProtocolParser.TryStr(update, "terminalId") is not { Length: > 0 } terminalId)
+        {
+            return;
+        }
+
+        var data = AcpProtocolParser.TryStr(append ? update : AcpProtocolParser.TryObj(update, "output"), "data");
+        var exitStatus = AcpProtocolParser.TryObj(update, "exitStatus");
+        if (data is null && exitStatus is null) return;
+
+        string? output = null;
+        if (data is not null)
+        {
+            try { output = Encoding.UTF8.GetString(Convert.FromBase64String(data)); }
+            catch (FormatException) { return; }
+        }
+
+        if (!isReplay) Interlocked.Increment(ref _activeTurnOutputCount);
+        Emit(new AcpToolCallEvent(new AcpToolCallUpdate
+        {
+            ToolCallId = terminalId,
+            Stdout = append ? null : output,
+            StdoutDelta = append ? output : null,
+            ExitCode = AcpProtocolParser.TryInt(exitStatus, "exitCode"),
+        })
+        { IsReplay = isReplay, SessionId = sessionId, IsTerminalOutput = true });
     }
 
     private void RequestAgentOwnedTerminalCancel(string? sessionId, string terminalId)
@@ -1135,7 +1281,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         if (method == "session/request_permission")
         {
             Interlocked.Increment(ref _activeTurnOutputCount);
-            var req = AcpProtocolParser.ParsePermissionRequest(parameters, context.RawId, _options.Dialect)
+            var req = AcpProtocolParser.ParsePermissionRequest(parameters, context.RawId, _options.Dialect, _initialized?.UsesV2WireFormat == true)
                 ?? throw new AcpRpcException(-32602, "Invalid ACP permission request.");
             if (_started is not null && !string.IsNullOrEmpty(req.SessionId) && req.SessionId != _started.SessionId)
             {
@@ -1160,6 +1306,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             // the client's own IPC, and gating them behind interactive or remote-reviewed approval would break
             // unattended collaboration. Manual-approval requirements and plan gates still win.
             if (!req.IsPlanApproval
+                && !req.RequireManualApproval
                 && dialectHandled?.RequireManualApproval != true
                 && _options.AutoApproveToolCall?.Invoke(req.ToolCall) == true
                 && AcpPermissionCoordinator.SelectAllowOptionId(req.Options) is { } firstPartyAllow)
@@ -1169,7 +1316,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             var mode = _options.GetActivePermissionMode?.Invoke() ?? PermissionModes.Default;
             var auto = AcpPermissionCoordinator.TryAutoSelectOptionId(
                 req, mode, _options.PermissionStrategy,
-                requireManualApproval: dialectHandled?.RequireManualApproval == true || req.IsPlanApproval);
+                requireManualApproval: req.RequireManualApproval || dialectHandled?.RequireManualApproval == true || req.IsPlanApproval);
             if (auto is not null)
             {
                 return AcpPermissionCoordinator.BuildSelectedReply(auto);
@@ -1354,6 +1501,19 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
 
         switch (kind)
         {
+            case "state_update" when !isReplay:
+            {
+                if (Volatile.Read(ref _v2PromptTurn) is { } turn && turn.SessionId == sessionId)
+                {
+                    var state = AcpProtocolParser.TryStr(upd, "state");
+                    if (state == "running") turn.Started = true;
+                    if (state == "idle" && turn.Started && AcpProtocolParser.TryStr(upd, "stopReason") is { Length: > 0 })
+                    {
+                        turn.Idle.TrySetResult(upd.Clone());
+                    }
+                }
+                break;
+            }
             case "user_message_chunk" when isReplay:
             {
                 var msgId = AcpProtocolParser.TryStr(upd, "messageId");
@@ -1441,6 +1601,12 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 {
                     TrackAgentOwnedTerminalUpdate(upd, sessionId);
                 }
+                EmitCodexV2TerminalOutput(upd, sessionId, isReplay, append: false);
+                break;
+            }
+            case "terminal_output_chunk":
+            {
+                EmitCodexV2TerminalOutput(upd, sessionId, isReplay, append: true);
                 break;
             }
             case "image_generation_begin":
@@ -1526,6 +1692,14 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 }
                 break;
             }
+            case "prompt_suggestions_update":
+            {
+                if (AcpProtocolParser.TryParsePromptSuggestionsUpdate(upd, out var suggestions))
+                {
+                    EmitPromptSuggestions(suggestions, sessionId, isReplay);
+                }
+                break;
+            }
             case "session_info_update":
             {
                 var info = AcpProtocolParser.ParseSessionInfoUpdate(upd);
@@ -1533,6 +1707,10 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 if (!string.IsNullOrWhiteSpace(info.Title))
                 {
                     Emit(new AcpTitleUpdatedEvent(info.Title.Trim()) { SessionId = sessionId });
+                }
+                if (AcpProtocolParser.TryExtractPromptSuggestionsFromMeta(info.Meta, out var metaSuggestions))
+                {
+                    EmitPromptSuggestions(metaSuggestions, sessionId, isReplay);
                 }
                 break;
             }
@@ -1570,6 +1748,20 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         TimeSpan.FromMilliseconds(800),
         TimeSpan.FromMilliseconds(1200),
     ];
+
+    private void EmitPromptSuggestions(IReadOnlyList<string> suggestions, string? sessionId, bool isReplay)
+    {
+        var turn = Volatile.Read(ref _v2PromptTurn);
+        var afterV2Idle = !isReplay && _initialized?.UsesV2WireFormat == true
+            && sessionId is not null && sessionId == _started?.SessionId
+            && (turn is null || (turn.SessionId == sessionId && turn.Idle.Task.IsCompletedSuccessfully));
+        Emit(new AcpPromptSuggestionsUpdatedEvent(suggestions)
+        {
+            SessionId = sessionId,
+            IsReplay = isReplay,
+            AfterV2Idle = afterV2Idle,
+        });
+    }
 
     private static bool IsTurnScopedSessionUpdate(string kind) => kind is
         "agent_message_chunk"

@@ -14,6 +14,7 @@ using Octopus.App.Common.Mentions;
 using Octopus.App.Localization;
 using Octopus.App.Plugins;
 using Octopus.App.Services;
+using Octopus.Git;
 using Octopus.Ticker;
 using StreamMark.Avalonia;
 using StreamMark.Avalonia.Images;
@@ -389,6 +390,7 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
     /// <summary>Maximum characters retained per output stream (Stdout / Stderr / OutputText) to bound memory in long sessions.</summary>
     internal const int MaxOutputChars = 32 * 1024;
     private const int OutputHeadChars = 4 * 1024;
+    private const int OutputTailChars = MaxOutputChars - OutputHeadChars - 48;
     internal const int MaxDiffLines = 120;
     internal const int MaxRetainedRawDiffChars = 16 * 1024;
 
@@ -418,6 +420,10 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
 
     // Disk-spilled backing references for outputs > MaxOutputChars or diffs > MaxRetainedRawDiffChars / MaxDiffLines (#99).
     private string? _fullStdoutPath;
+    private long _stdoutLength;
+    private string? _stdoutHead;
+    private bool _stdoutHasDeltas;
+    private int _stdoutSpillGeneration;
     private string? _fullStderrPath;
     private string? _fullOutputTextPath;
     private string? _fullCombinedOutputPath;
@@ -1061,20 +1067,25 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
         if (!string.IsNullOrWhiteSpace(update.Status) && update.Status != Status) { Status = update.Status; statusChanged = true; }
         if (!string.IsNullOrWhiteSpace(update.Command) && update.Command != CommandText) { CommandText = update.Command; commandChanged = true; }
         if (update.IsBackground && !IsBackground) { IsBackground = true; }
-        if (update.Stdout is not null)
+        if (update.Stdout is { } stdout)
         {
-            if (update.Stdout.Length > MaxOutputChars)
+            // A coalesced snapshot must never overwrite an append from the previous stream.
+            if (_stdoutHasDeltas || (_fullStdoutPath is not null && stdout.Length <= MaxOutputChars))
             {
-                _fullStdoutPath = GetOrCreateSpillStore().WriteSnapshot($"{_spillKeyPrefix}.stdout.log", update.Stdout);
-                _fullCombinedOutputPath = null;
+                _stdoutSpillGeneration++;
             }
-            else if (_fullStdoutPath is not null)
-            {
-                _fullStdoutPath = null;
-                _fullCombinedOutputPath = null;
-            }
-            var bounded = TruncateOutput(update.Stdout, MaxOutputChars);
+            _stdoutHasDeltas = false;
+            _stdoutLength = stdout.Length;
+            _stdoutHead = stdout.Length > MaxOutputChars ? stdout[..OutputHeadChars] : null;
+            _fullStdoutPath = _stdoutHead is null ? null : GetOrCreateSpillStore().WriteSnapshot(StdoutSpillKey, stdout);
+            _fullCombinedOutputPath = null;
+            var bounded = TruncateOutput(stdout, MaxOutputChars);
             if (bounded != Stdout) { Stdout = bounded; outputChanged = true; }
+        }
+        if (update.StdoutDelta is { Length: > 0 } stdoutDelta)
+        {
+            AppendStdout(stdoutDelta);
+            outputChanged = true;
         }
         if (update.Stderr is not null)
         {
@@ -1419,6 +1430,34 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
             ? $"{seconds:0.#}s"
             : $"{(int)seconds / 60}m {(int)seconds % 60}s";
 
+    private string StdoutSpillKey => $"{_spillKeyPrefix}.stdout-{_stdoutSpillGeneration}.log";
+
+    private void AppendStdout(string delta)
+    {
+        var current = Stdout ?? "";
+        var priorLength = _stdoutLength;
+        _stdoutLength += delta.Length;
+        _stdoutHasDeltas = true;
+        _fullCombinedOutputPath = null;
+        if (_stdoutLength <= MaxOutputChars)
+        {
+            Stdout = current + delta;
+            return;
+        }
+
+        var initialPrefix = priorLength <= MaxOutputChars ? current : null;
+        _fullStdoutPath = GetOrCreateSpillStore().AppendChunks(StdoutSpillKey, initialPrefix, [delta], separateWithNewline: false);
+        if (_stdoutHead is null)
+        {
+            var prefixLength = Math.Min(current.Length, OutputHeadChars);
+            _stdoutHead = string.Concat(current.AsSpan(0, prefixLength), delta.AsSpan(0, OutputHeadChars - prefixLength));
+        }
+        var tail = delta.Length >= OutputTailChars
+            ? delta[^OutputTailChars..]
+            : string.Concat(current.AsSpan(current.Length - (OutputTailChars - delta.Length)), delta);
+        Stdout = FormatOutputPreview(_stdoutHead, tail, _stdoutLength);
+    }
+
     internal static string TruncateOutput(string text, int maxChars)
     {
         if (text.Length <= maxChars) return text;
@@ -1427,11 +1466,15 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
         if (tailLen < 128) tailLen = Math.Max(0, maxChars - headLen);
         var omitted = text.Length - headLen - tailLen;
         if (omitted <= 0) return text;
-        var headEnd = headLen;
-        if (headEnd > 0 && char.IsHighSurrogate(text[headEnd - 1])) headEnd--;
-        var tailStart = text.Length - tailLen;
-        if (tailStart < text.Length && char.IsLowSurrogate(text[tailStart])) tailStart++;
-        return $"{text[..headEnd]}\n… ({omitted:N0} chars truncated) …\n{text[tailStart..]}";
+        return FormatOutputPreview(text.AsSpan(0, headLen), text.AsSpan(text.Length - tailLen), text.Length);
+    }
+
+    private static string FormatOutputPreview(ReadOnlySpan<char> head, ReadOnlySpan<char> tail, long length)
+    {
+        if (!head.IsEmpty && char.IsHighSurrogate(head[^1])) head = head[..^1];
+        if (!tail.IsEmpty && char.IsLowSurrogate(tail[0])) tail = tail[1..];
+        var omitted = length - head.Length - tail.Length;
+        return $"{head}\n… ({omitted:N0} chars truncated) …\n{tail}";
     }
 
     private static string AppendBoundedOutput(string existing, IReadOnlyList<string> additions, int maxChars)
@@ -1515,7 +1558,9 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
             HashString(ref hash, d.Path);
             HashString(ref hash, d.OldText);
             HashString(ref hash, d.NewText);
-            totalChars += (d.OldText?.Length ?? 0) + (d.NewText?.Length ?? 0);
+            HashString(ref hash, d.GitPatch);
+            HashString(ref hash, d.Operation);
+            totalChars += (d.OldText?.Length ?? 0) + (d.NewText?.Length ?? 0) + (d.GitPatch?.Length ?? 0);
         }
         return (diffs.Count, hash);
 
@@ -1551,7 +1596,9 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
         {
             if (!string.Equals(existing[i].Path, incoming[i].Path, StringComparison.Ordinal)
                 || !string.Equals(existing[i].OldText, incoming[i].OldText, StringComparison.Ordinal)
-                || !string.Equals(existing[i].NewText, incoming[i].NewText, StringComparison.Ordinal))
+                || !string.Equals(existing[i].NewText, incoming[i].NewText, StringComparison.Ordinal)
+                || !string.Equals(existing[i].GitPatch, incoming[i].GitPatch, StringComparison.Ordinal)
+                || !string.Equals(existing[i].Operation, incoming[i].Operation, StringComparison.Ordinal))
             {
                 return false;
             }
@@ -1579,6 +1626,15 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
         totalDiffLines = 0;
         for (var i = 0; i < diffs.Count; i++)
         {
+            if (diffs[i].GitPatch is { } gitPatch)
+            {
+                var diff = GitDiffParser.Parse(gitPatch);
+                added += diff.Added;
+                removed += diff.Removed;
+                totalDiffLines += diff.TotalLines;
+                hasAny |= diff.Kind != GitFileDiffKind.Empty;
+                continue;
+            }
             var oldLines = SplitLinesNormalized(diffs[i].OldText);
             var newLines = SplitLinesNormalized(diffs[i].NewText);
             var prefix = 0;
@@ -1613,8 +1669,28 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
         var overflowLines = 0;
         for (var i = 0; i < diffs.Count; i++)
         {
-            var lines = BuildSimpleDiff(diffs[i].OldText, diffs[i].NewText, remainingBudget, ref added, ref removed, ref overflowLines);
-            result.AddRange(lines);
+            if (diffs[i].GitPatch is { } gitPatch)
+            {
+                var diff = GitDiffParser.Parse(gitPatch);
+                added += diff.Added;
+                removed += diff.Removed;
+                var shown = Math.Min(remainingBudget, diff.Lines.Count);
+                overflowLines += diff.TotalLines - shown;
+                foreach (var line in diff.Lines.Take(shown))
+                {
+                    result.Add(line.Kind switch
+                    {
+                        GitDiffLineKind.Added => new DiffLineViewModel("+", line.Text, true, false),
+                        GitDiffLineKind.Removed => new DiffLineViewModel("-", line.Text, false, true),
+                        _ => new DiffLineViewModel(" ", line.Text, false, false),
+                    });
+                }
+            }
+            else
+            {
+                var lines = BuildSimpleDiff(diffs[i].OldText, diffs[i].NewText, remainingBudget, ref added, ref removed, ref overflowLines);
+                result.AddRange(lines);
+            }
             remainingBudget = Math.Max(0, maxLines - result.Count);
         }
         totalDiffLines = result.Count + overflowLines;
@@ -1628,10 +1704,18 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
     internal static string FormatFullDiffText(IReadOnlyList<AcpToolDiff> diffs)
     {
         var sb = new StringBuilder();
+        var endsWithGitPatch = false;
         for (var i = 0; i < diffs.Count; i++)
         {
-            if (i > 0) sb.Append('\n');
             var d = diffs[i];
+            if (d.GitPatch is null && d.Operation is not null) continue;
+            if (sb.Length > 0 && (sb[^1] != '\n' || (!endsWithGitPatch && d.GitPatch is null))) sb.Append('\n');
+            endsWithGitPatch = d.GitPatch is not null;
+            if (d.GitPatch is { } gitPatch)
+            {
+                sb.Append(gitPatch);
+                continue;
+            }
             var path = string.IsNullOrWhiteSpace(d.Path) ? "diff" : d.Path.Replace('\\', '/');
             var oldLines = SplitLinesNormalized(d.OldText);
             var newLines = SplitLinesNormalized(d.NewText);
@@ -1678,7 +1762,8 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
                 sb.Append(' ').Append(newLines[line]).Append('\n');
             }
         }
-        return sb.ToString().TrimEnd('\n');
+        var result = sb.ToString();
+        return endsWithGitPatch ? result : result.TrimEnd('\n');
     }
 
     private static List<DiffLineViewModel> BuildDiffViewModelsFromRemote(IReadOnlyList<string> lines)
