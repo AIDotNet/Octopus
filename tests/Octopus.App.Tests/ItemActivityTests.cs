@@ -604,4 +604,56 @@ public class ItemActivityTests
             Dispatcher.UIThread.RunJobs();
         }
     }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Gui_agent_activity_ignores_terminal_signals_and_osc_titles_and_marshals_off_ui_thread()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-activity-gui-").FullName;
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var activity = AppHost.Get<IItemActivityService>();
+            var signals = AppHost.Get<ISignalHub>();
+            var project = projects.AddProject(dir);
+            var guiAgent = new ProjectItem
+            {
+                Kind = ProjectItemKind.Agent,
+                AgentId = "claude",
+                Title = "Codex Child",
+                Surface = Octopus.Core.Agents.AgentSurface.Gui,
+            };
+            projects.AddItem(project, guiAgent);
+
+            // Terminal OSC title and leaked CLI hook signals must never flip a GUI agent's activity to Working (issue #228).
+            activity.ReportTitle(guiAgent.Id, "⠂ Leaked terminal spinner");
+            Frames.Pump();
+            Assert.Equal(ItemActivity.Idle, activity.Of(guiAgent.Id));
+            Assert.Equal("Codex Child", guiAgent.Title);
+
+            signals.Publish(new AgentSignal("claude", "prompt-submit", guiAgent.Id, "", 0, 0, "{}"));
+            Frames.Pump();
+            Assert.Equal(ItemActivity.Idle, activity.Of(guiAgent.Id));
+
+            // Off-UI-thread ReportStatus calls marshal safely to the UI thread and notify subscribers on the UI thread.
+            var notifiedOnUiThread = false;
+            activity.Changed += (_, id) =>
+            {
+                if (id == guiAgent.Id)
+                {
+                    notifiedOnUiThread = Dispatcher.UIThread.CheckAccess();
+                }
+            };
+
+            await Task.Run(() => activity.ReportStatus(guiAgent.Id, ItemActivity.Working));
+            Assert.True(Frames.Until(() => activity.Of(guiAgent.Id) == ItemActivity.Working));
+            Assert.True(notifiedOnUiThread);
+
+            await Task.Run(() => activity.ReportStatus(guiAgent.Id, ItemActivity.Idle));
+            Assert.True(Frames.Until(() => activity.Of(guiAgent.Id) is ItemActivity.Idle or ItemActivity.Done));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
 }

@@ -38,6 +38,10 @@ public sealed class RemoteProjects : IDisposable
     private readonly CancellationToken _disposeToken;
     // The names the person gave, as last sent or received: only a change of one is sent to the host.
     private readonly Dictionary<string, string?> _customTitles = new(StringComparer.Ordinal);
+    // Monotonic sequence bumped on every live ItemChanged push so an older in-flight ListItemsAsync
+    // snapshot never rewinds an item's activity behind a newer live push.
+    private long _liveItemSeq;
+    private readonly Dictionary<string, long> _lastLiveItemSeq = new(StringComparer.Ordinal);
     private readonly Lock _syncGate = new();
     private readonly Dictionary<string, HostSyncState> _hostStates = new(StringComparer.Ordinal);
     private bool _applying;
@@ -317,6 +321,7 @@ public sealed class RemoteProjects : IDisposable
         {
             IReadOnlyList<ItemMessage> items;
             var projectGone = !hostWorkspaces.TryGetValue(group.Key, out var known);
+            var fetchBaseline = Volatile.Read(ref _liveItemSeq);
             try { items = projectGone ? [] : await client.ListItemsAsync(group.Key); }
             catch (Exception e) when (e is IOException or ObjectDisposedException) { continue; }
             catch (RemoteException) { items = []; projectGone = true; }
@@ -342,6 +347,7 @@ public sealed class RemoteProjects : IDisposable
                         {
                             _projects.RemoveItem(gone.Id);
                             _customTitles.Remove(gone.Id);
+                            _lastLiveItemSeq.Remove(gone.Id);
                         }
                         foreach (var message in theirs)
                         {
@@ -350,7 +356,7 @@ public sealed class RemoteProjects : IDisposable
                                 _projects.AddItem(project, NewMirror(message, workspace.Id, workspace.Path, suppressSelfOrigin: true), activate: false);
                                 _customTitles[message.Id] = null;
                             }
-                            Apply(message, suppressSelfOrigin: true);
+                            Apply(message, suppressSelfOrigin: true, activityBaselineSeq: fetchBaseline);
                         }
                     }
                 }
@@ -573,20 +579,21 @@ public sealed class RemoteProjects : IDisposable
             }
             catch (OperationCanceledException)
             {
-                return (ProjectId: rp.Id, Items: (IReadOnlyList<ItemMessage>?)null);
+                return (ProjectId: rp.Id, Items: (IReadOnlyList<ItemMessage>?)null, FetchBaseline: 0L);
             }
             try
             {
                 if (_disposed || !IsCurrent(hostId, state, client, generation))
                 {
-                    return (ProjectId: rp.Id, Items: (IReadOnlyList<ItemMessage>?)null);
+                    return (ProjectId: rp.Id, Items: (IReadOnlyList<ItemMessage>?)null, FetchBaseline: 0L);
                 }
+                var fetchBaseline = Volatile.Read(ref _liveItemSeq);
                 var items = await client.ListItemsAsync(rp.Id, _disposeToken).ConfigureAwait(false);
-                return (ProjectId: rp.Id, Items: (IReadOnlyList<ItemMessage>?)items);
+                return (ProjectId: rp.Id, Items: (IReadOnlyList<ItemMessage>?)items, FetchBaseline: fetchBaseline);
             }
             catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
             {
-                return (ProjectId: rp.Id, Items: (IReadOnlyList<ItemMessage>?)null);
+                return (ProjectId: rp.Id, Items: (IReadOnlyList<ItemMessage>?)null, FetchBaseline: 0L);
             }
             finally
             {
@@ -647,17 +654,21 @@ public sealed class RemoteProjects : IDisposable
             try
             {
                 syncResult = _projects.SyncRemoteHost(hostId, projectSnapshots, groupSnapshots);
-                foreach (var (remoteProjectId, items) in itemPairs)
+                foreach (var (remoteProjectId, items, fetchBaseline) in itemPairs)
                 {
                     if (items is null || !syncResult.ProjectsByRemoteId.TryGetValue(remoteProjectId, out var project))
                     {
                         continue;
                     }
-                    ApplyProjectItems(project, items.Where(i => string.IsNullOrWhiteSpace(i.ExecutionHostId) && !IsClaimed(hostId, i.WorkspaceId)).ToList());
+                    ApplyProjectItems(project, items.Where(i => string.IsNullOrWhiteSpace(i.ExecutionHostId) && !IsClaimed(hostId, i.WorkspaceId)).ToList(), fetchBaseline);
                 }
                 foreach (var staleId in _customTitles.Keys.Where(id => _projects.FindItem(id) is null).ToList())
                 {
                     _customTitles.Remove(staleId);
+                }
+                foreach (var staleId in _lastLiveItemSeq.Keys.Where(id => _projects.FindItem(id) is null).ToList())
+                {
+                    _lastLiveItemSeq.Remove(staleId);
                 }
             }
             finally
@@ -906,6 +917,7 @@ public sealed class RemoteProjects : IDisposable
     private async Task SyncAsync(Project project)
     {
         if (project.RemoteHost is not { } hostId || project.RemoteId is not { } remoteId || _runtime.ClientOf(hostId) is not { } client) return;
+        var fetchBaseline = Volatile.Read(ref _liveItemSeq);
         IReadOnlyList<ItemMessage> items;
         try { items = await client.ListItemsAsync(remoteId); }
         catch (Exception e) when (e is IOException or RemoteException) { return; }
@@ -917,7 +929,7 @@ public sealed class RemoteProjects : IDisposable
             _applying = true;
             try
             {
-                ApplyProjectItems(project, items);
+                ApplyProjectItems(project, items, fetchBaseline);
             }
             finally
             {
@@ -926,13 +938,14 @@ public sealed class RemoteProjects : IDisposable
         });
     }
 
-    private void ApplyProjectItems(Project project, IReadOnlyList<ItemMessage> items)
+    private void ApplyProjectItems(Project project, IReadOnlyList<ItemMessage> items, long? activityBaselineSeq = null)
     {
         var known = items.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var gone in project.Items.Where(i => IsSession(i) && !known.Contains(i.Id)).ToList())
         {
             _projects.RemoveItem(gone.Id);
             _customTitles.Remove(gone.Id);
+            _lastLiveItemSeq.Remove(gone.Id);
         }
         foreach (var message in items)
         {
@@ -941,7 +954,7 @@ public sealed class RemoteProjects : IDisposable
                 _projects.AddItem(project, NewMirror(message, message.WorkspaceId, null), activate: project.ActiveItemId is null);
                 _customTitles[message.Id] = null;
             }
-            Apply(message);
+            Apply(message, activityBaselineSeq: activityBaselineSeq);
         }
         _projects.ReconcileRemoteItemOrder(project, items.Select(i => i.Id).ToList());
     }
@@ -954,7 +967,7 @@ public sealed class RemoteProjects : IDisposable
     };
 
     // One item as the host has it now: its name, and what it is doing.
-    private void Apply(ItemMessage message, bool suppressSelfOrigin = false)
+    private void Apply(ItemMessage message, bool suppressSelfOrigin = false, long? activityBaselineSeq = null)
     {
         if (_projects.FindItem(message.Id) is not { } item) return;
         // Who started it, as the host knows. A parent this computer set (its own agent delegated there) is kept.
@@ -981,13 +994,18 @@ public sealed class RemoteProjects : IDisposable
         if (ParseSurface(message.Surface) is { } surface) item.Surface = surface;
         if (message.LastActivityAt is { } lastActivity) item.LastActivityAt = lastActivity;
         if (item.Title != message.Title && string.IsNullOrEmpty(item.CustomTitle)) _projects.SetItemTitle(item.Id, message.Title);
-        _activity.ReportRemote(item.Id, message.Activity switch
+        if (activityBaselineSeq is null
+            || !_lastLiveItemSeq.TryGetValue(item.Id, out var lastLiveSeq)
+            || lastLiveSeq <= activityBaselineSeq.Value)
         {
-            ItemActivities.Working => ItemActivity.Working,
-            ItemActivities.Waiting => ItemActivity.Waiting,
-            ItemActivities.Error => ItemActivity.Error,
-            _ => ItemActivity.Idle,
-        });
+            _activity.ReportRemote(item.Id, message.Activity switch
+            {
+                ItemActivities.Working => ItemActivity.Working,
+                ItemActivities.Waiting => ItemActivity.Waiting,
+                ItemActivities.Error => ItemActivity.Error,
+                _ => ItemActivity.Idle,
+            });
+        }
     }
 
     private static AgentSurface? ParseSurface(string? surface) => surface switch
@@ -1037,12 +1055,33 @@ public sealed class RemoteProjects : IDisposable
 
     private void OnHostWorkspaceChanged(string hostId) => _ = SyncHostAsync(hostId);
 
-    private void OnHostItemChanged(string hostId, ItemMessage message) => _ = OnUi(() =>
+    private void OnHostItemChanged(string hostId, ItemMessage message)
     {
-        _applying = true;
-        try { Apply(message); }
-        finally { _applying = false; }
-    });
+        // Ignore re-broadcasts of items that execute on another host (e.g. a peer echoing a device-workspace
+        // session that actually runs on this computer or a third host).
+        if (!string.IsNullOrWhiteSpace(message.ExecutionHostId)) return;
+        var liveSeq = Interlocked.Increment(ref _liveItemSeq);
+        _ = OnUi(() =>
+        {
+            if (_disposed) return;
+            if (_projects.FindProjectOf(message.Id) is not { } project || _projects.FindItem(message.Id) is not { } item)
+            {
+                return;
+            }
+            var target = ExecutionTargets.For(project, item);
+            if (!target.IsRemote || !string.Equals(target.HostId, hostId, StringComparison.Ordinal))
+            {
+                return;
+            }
+            if (!_lastLiveItemSeq.TryGetValue(message.Id, out var prev) || liveSeq > prev)
+            {
+                _lastLiveItemSeq[message.Id] = liveSeq;
+            }
+            _applying = true;
+            try { Apply(message, suppressSelfOrigin: ProjectLocation.IsOnThisComputer(project)); }
+            finally { _applying = false; }
+        });
+    }
 
     // What the person did here to a project or group on a host is done there.
     private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)

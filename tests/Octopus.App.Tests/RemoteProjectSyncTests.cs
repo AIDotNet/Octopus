@@ -109,7 +109,13 @@ public class RemoteProjectSyncTests
         public Task<string> BrowseCreateDirectoryAsync(CreateBrowseFolderMessage request) => inner.BrowseCreateDirectoryAsync(request);
         public Task<string> GitAsync(string method, string arguments) => inner.GitAsync(method, arguments);
         public event Action? Changed { add => inner.Changed += value; remove => inner.Changed -= value; }
-        public event Action<ItemMessage>? ItemChanged { add => inner.ItemChanged += value; remove => inner.ItemChanged -= value; }
+        private event Action<ItemMessage>? ManualItemChanged;
+        public event Action<ItemMessage>? ItemChanged
+        {
+            add { inner.ItemChanged += value; ManualItemChanged += value; }
+            remove { inner.ItemChanged -= value; ManualItemChanged -= value; }
+        }
+        public void EmitItemChanged(ItemMessage message) => ManualItemChanged?.Invoke(message);
     }
 
     private sealed class SimulatedHost : IAsyncDisposable
@@ -125,7 +131,7 @@ public class RemoteProjectSyncTests
         public string Name { get; }
         public bool Reachable { get; set; } = true;
 
-        public SimulatedHost(string name = "Studio", HelloMessage? hello = null)
+        public SimulatedHost(string name = "Studio", HelloMessage? hello = null, IItemActivityService? activity = null)
         {
             Name = name;
             Icons = new ProjectIconStore(Paths);
@@ -136,7 +142,7 @@ public class RemoteProjectSyncTests
                 AppHost.Get<ITerminalConnectionFactory>(),
                 Sessions,
                 AppHost.Get<ITabContentRegistry>(),
-                AppHost.Get<IItemActivityService>(),
+                activity ?? AppHost.Get<IItemActivityService>(),
                 AppHost.Get<IAgentCatalog>(),
                 AppHost.Get<IAgentScanner>(),
                 AppHost.Get<ISettingsStore>(),
@@ -1333,5 +1339,162 @@ public class RemoteProjectSyncTests
         Assert.Equal(hostOfflineGroup.Id, clientOfflineGroup.RemoteId);
         Assert.Equal(clientOfflineGroup.Id, mirroredP2.GroupId);
         Assert.Equal(hostOfflineGroup.Id, p2.GroupId);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Host_workspace_does_not_broadcast_activity_for_mirrored_remote_items()
+    {
+        var projects = new ProjectService(new InMemoryProjectStore(), AppHost.Get<PathComparer>());
+        var activity = new ItemActivityService(projects, AppHost.Get<IAgentCatalog>());
+        var sessions = new TerminalSessionRegistry();
+        using var hostWorkspace = new HostWorkspace(
+            projects,
+            AppHost.Get<IItemLaunchService>(),
+            AppHost.Get<ITerminalConnectionFactory>(),
+            sessions,
+            AppHost.Get<ITabContentRegistry>(),
+            activity,
+            AppHost.Get<IAgentCatalog>(),
+            AppHost.Get<IAgentScanner>(),
+            AppHost.Get<ISettingsStore>(),
+            AppHost.Get<IShellResolver>(),
+            AppHost.Get<Octopus.FileSystem.IFileTreeService>(),
+            AppHost.Get<Octopus.Git.IGitService>(),
+            AppHost.Get<PathComparer>());
+
+        var broadcasted = new List<ItemMessage>();
+        hostWorkspace.ItemChanged += msg => broadcasted.Add(msg);
+
+        // Mirrored remote project items must never be re-broadcast as local HostWorkspace activity (issue #228).
+        var synced = projects.SyncRemoteHost(
+            "peer-host-1",
+            [new RemoteProjectSnapshot("r-1", "/remote/app", "App", "#10B981", "Rocket", null, null, null)],
+            null);
+        var remoteProject = synced.ProjectsByRemoteId["r-1"];
+        var mirroredItem = new ProjectItem { Id = "remote-child-1", Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Child", Surface = Octopus.Core.Agents.AgentSurface.Gui };
+        projects.AddItem(remoteProject, mirroredItem, activate: false);
+
+        activity.ReportRemote(mirroredItem.Id, ItemActivity.Working);
+        activity.ReportRemote(mirroredItem.Id, ItemActivity.Idle);
+        Assert.Empty(broadcasted);
+
+        // Local project items MUST still broadcast activity to peers.
+        var localProject = projects.AddProject(Directory.CreateTempSubdirectory("octopus-local-activity-").FullName, "Local");
+        var localItem = new ProjectItem { Id = "local-child-1", Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Local Child", Surface = Octopus.Core.Agents.AgentSurface.Gui };
+        projects.AddItem(localProject, localItem, activate: false);
+
+        activity.ReportStatus(localItem.Id, ItemActivity.Working);
+        Assert.Single(broadcasted);
+        Assert.Equal(localItem.Id, broadcasted[0].Id);
+        Assert.Equal(ItemActivities.Working, broadcasted[0].Activity);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Remote_projects_ignores_unowned_echoed_item_activity_and_stale_list_snapshots()
+    {
+        var hostActivity = new ItemActivityService(new ProjectService(new InMemoryProjectStore(), AppHost.Get<PathComparer>()), AppHost.Get<IAgentCatalog>());
+        await using var host = new SimulatedHost("PeerMac", activity: hostActivity);
+        var hostProject = host.Projects.AddProject(Directory.CreateTempSubdirectory("octopus-issue228-host-").FullName, "HostProj");
+        var remoteItem = new ProjectItem { Id = "host-child-1", Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Remote Child", Surface = Octopus.Core.Agents.AgentSurface.Gui };
+        host.Projects.AddItem(hostProject, remoteItem, activate: false);
+
+        var (page, hostId) = await PairViaSettingsAsync(host);
+        using var _ = page;
+        var projects = AppHost.Get<IProjectService>();
+        var clientActivity = AppHost.Get<IItemActivityService>();
+        var remote = AppHost.Get<RemoteProjects>();
+
+        await Until(() => projects.FindItem(remoteItem.Id) is not null, "mirrored remote item appeared");
+        await Wait(remote.LastSync);
+
+        // 1. A peer echoing an ItemChanged for a LOCAL item on this machine must NOT corrupt local activity.
+        var localProject = projects.AddProject(Directory.CreateTempSubdirectory("octopus-issue228-local-").FullName, "LocalProj");
+        var localItem = new ProjectItem { Id = "local-child-228", Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Local Child", Surface = Octopus.Core.Agents.AgentSurface.Gui };
+        projects.AddItem(localProject, localItem, activate: false);
+        Assert.Equal(ItemActivity.Idle, clientActivity.Of(localItem.Id));
+
+        host.Workspace.EmitItemChanged(new ItemMessage
+        {
+            Id = localItem.Id,
+            ProjectId = localProject.Id,
+            Kind = ItemKinds.Agent,
+            Title = localItem.Title,
+            Activity = ItemActivities.Working,
+        });
+        await Task.Delay(80);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(ItemActivity.Idle, clientActivity.Of(localItem.Id));
+
+        // 2. A peer re-broadcasting an item with a non-empty ExecutionHostId must be ignored by RemoteProjects.
+        host.Workspace.EmitItemChanged(new ItemMessage
+        {
+            Id = remoteItem.Id,
+            ProjectId = hostProject.Id,
+            Kind = ItemKinds.Agent,
+            Title = remoteItem.Title,
+            Activity = ItemActivities.Working,
+            ExecutionHostId = "other-cloud-host",
+        });
+        await Task.Delay(80);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(ItemActivity.Idle, clientActivity.Of(remoteItem.Id));
+
+        // 3. Stale ListItemsAsync snapshot (Working) arriving AFTER a live ItemChanged (Idle) must not rewind activity back to Working.
+        host.Workspace.EmitItemChanged(new ItemMessage
+        {
+            Id = remoteItem.Id,
+            ProjectId = hostProject.Id,
+            Kind = ItemKinds.Agent,
+            Title = remoteItem.Title,
+            Activity = ItemActivities.Working,
+        });
+        await Until(() => clientActivity.Of(remoteItem.Id) == ItemActivity.Working, "live Working arrived");
+
+        var listStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseList = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.Workspace.OnListItemsAsync = async (projectId, next) =>
+        {
+            var items = await next().ConfigureAwait(false);
+            if (projectId == hostProject.Id)
+            {
+                listStarted.TrySetResult();
+                await releaseList.Task.ConfigureAwait(false);
+                // Return a stale snapshot captured while the item was still Working.
+                return items.Select(i => i.Id == remoteItem.Id
+                    ? new ItemMessage
+                    {
+                        Id = i.Id,
+                        ProjectId = i.ProjectId,
+                        Kind = i.Kind,
+                        Title = i.Title,
+                        AgentId = i.AgentId,
+                        Activity = ItemActivities.Working,
+                        Surface = i.Surface,
+                    }
+                    : i).ToList();
+            }
+            return items;
+        };
+
+        var syncTask = remote.SyncHostAsync(hostId);
+        await Wait(listStarted.Task);
+
+        // Live push transitions the child to Idle while ListItemsAsync is still in flight.
+        host.Workspace.EmitItemChanged(new ItemMessage
+        {
+            Id = remoteItem.Id,
+            ProjectId = hostProject.Id,
+            Kind = ItemKinds.Agent,
+            Title = remoteItem.Title,
+            Activity = ItemActivities.Idle,
+        });
+        await Until(() => clientActivity.Of(remoteItem.Id) is ItemActivity.Idle or ItemActivity.Done, "live Idle/Done arrived");
+
+        // Now release the stale Working snapshot and let SyncHostAsync finish.
+        releaseList.TrySetResult();
+        await Wait(syncTask);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.NotEqual(ItemActivity.Working, clientActivity.Of(remoteItem.Id));
     }
 }

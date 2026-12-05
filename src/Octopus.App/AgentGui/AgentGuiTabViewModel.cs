@@ -448,6 +448,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private long _cancelledTurnEpoch;
     private long _uiActiveTurnEpoch;
     private volatile bool _dropLateTurnEvents;
+    private int _activeInteractiveWaitCount;
+    private AgentGuiState _stateBeforeInteractiveWait = AgentGuiState.Ready;
     private readonly object _fileImpactGate = new();
     private readonly Dictionary<string, List<RecordedFileImpact>> _localFileImpactsByToolId = new(StringComparer.Ordinal);
     /// <summary>Per-file fallback diff text snapshots (at most earliest OriginalText and latest ModifiedText per normalized path, never duplicated per tool call).</summary>
@@ -2594,7 +2596,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     resolvedAccountId,
                     _confirmedModelId ?? _desiredModelId,
                     isResumed: !string.IsNullOrWhiteSpace(requestedResumeId) && !string.Equals(started.Kind, "new", StringComparison.OrdinalIgnoreCase));
+                ResetInteractiveWaitOnUi();
+                var wasReady = State == AgentGuiState.Ready;
                 State = AgentGuiState.Ready;
+                if (wasReady)
+                {
+                    _activity?.ReportStatus(_item.Id, ItemActivity.Idle);
+                }
                 OnPropertyChanged(nameof(CanLogout));
                 OnPropertyChanged(nameof(CanForkSession));
                 OnPropertyChanged(nameof(CanListSessions));
@@ -3705,12 +3713,20 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     _activeTurn = null;
                     _uiActiveTurnEpoch = 0;
+                    Interlocked.CompareExchange(ref _currentTurnEpoch, 0, myEpoch);
                 }
+                ResetInteractiveWaitOnUi();
+                var isCancelledStop = promptResult.StopReason == "cancelled";
                 if (State is AgentGuiState.Working or AgentGuiState.Waiting)
                 {
-                    if (promptResult.StopReason == "cancelled") _pendingStateCancelledOverride = true;
+                    if (isCancelledStop) _pendingStateCancelledOverride = true;
                     State = AgentGuiState.Ready;
                     _pendingStateCancelledOverride = false;
+                }
+                else if (State == AgentGuiState.Ready)
+                {
+                    if (isCancelledStop) _activity?.ReportCancelled(_item.Id);
+                    else _activity?.ReportStatus(_item.Id, ItemActivity.Idle);
                 }
                 RefreshDiagnostics();
                 EnsureLiveTickTimer();
@@ -3771,13 +3787,19 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     _activeTurn = null;
                     _uiActiveTurnEpoch = 0;
+                    Interlocked.CompareExchange(ref _currentTurnEpoch, 0, myEpoch);
                 }
                 InterruptRunningAsyncSubagents();
-                if (State != AgentGuiState.Disconnected)
+                ResetInteractiveWaitOnUi();
+                if (State is AgentGuiState.Working or AgentGuiState.Waiting)
                 {
                     _pendingStateCancelledOverride = true;
                     State = AgentGuiState.Ready;
                     _pendingStateCancelledOverride = false;
+                }
+                else if (State == AgentGuiState.Ready)
+                {
+                    _activity?.ReportCancelled(_item.Id);
                 }
                 EnsureLiveTickTimer();
             });
@@ -3810,13 +3832,19 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     _activeTurn = null;
                     _uiActiveTurnEpoch = 0;
+                    Interlocked.CompareExchange(ref _currentTurnEpoch, 0, myEpoch);
                 }
                 InterruptRunningAsyncSubagents();
-                if (State != AgentGuiState.Disconnected)
+                ResetInteractiveWaitOnUi();
+                if (State is AgentGuiState.Working or AgentGuiState.Waiting)
                 {
                     _pendingStateCancelledOverride = true;
                     State = AgentGuiState.Ready;
                     _pendingStateCancelledOverride = false;
+                }
+                else if (State == AgentGuiState.Ready)
+                {
+                    _activity?.ReportCancelled(_item.Id);
                 }
                 EnsureLiveTickTimer();
             });
@@ -3849,11 +3877,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     _activeTurn = null;
                     _uiActiveTurnEpoch = 0;
+                    Interlocked.CompareExchange(ref _currentTurnEpoch, 0, myEpoch);
                 }
+                ResetInteractiveWaitOnUi();
                 IsAuthRequired = true;
+                var wasDisconnected = State == AgentGuiState.Disconnected;
                 _pendingStateActivityOverride = ItemActivity.Error;
                 State = AgentGuiState.Disconnected;
                 _pendingStateActivityOverride = null;
+                if (wasDisconnected)
+                {
+                    _activity?.ReportStatus(_item.Id, ItemActivity.Error);
+                }
                 RefreshDiagnostics();
                 EnsureLiveTickTimer();
             });
@@ -3877,10 +3912,17 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     _activeTurn = null;
                     _uiActiveTurnEpoch = 0;
+                    Interlocked.CompareExchange(ref _currentTurnEpoch, 0, myEpoch);
                 }
+                ResetInteractiveWaitOnUi();
+                var wasReady = State == AgentGuiState.Ready;
                 _pendingStateActivityOverride = ItemActivity.Error;
                 State = AgentGuiState.Ready;
                 _pendingStateActivityOverride = null;
+                if (wasReady)
+                {
+                    _activity?.ReportStatus(_item.Id, ItemActivity.Error);
+                }
                 RefreshDiagnostics();
                 EnsureLiveTickTimer();
             });
@@ -6068,7 +6110,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     var cancelledEpoch = Volatile.Read(ref _cancelledTurnEpoch);
                     if (item.TurnEpoch == cancelledEpoch) continue;
-                    if (_uiActiveTurnEpoch > 0 && item.TurnEpoch != _uiActiveTurnEpoch) continue;
+                    if (_uiActiveTurnEpoch == 0 || item.TurnEpoch != _uiActiveTurnEpoch) continue;
                 }
 
                 // Non-tool output streaming on a subagent's child session (OpenCode) is not the parent's
@@ -6257,6 +6299,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 _activeTurn?.Complete(stopKind: AcpStopKinds.TransportLost);
                 _activeTurn = null;
                 _uiActiveTurnEpoch = 0;
+                ResetInteractiveWaitOnUi();
                 State = AgentGuiState.Disconnected;
                 FinalizeSessionStats(string.IsNullOrWhiteSpace(closed.Reason.Message)
                     ? null
@@ -8079,6 +8122,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (request.IsPlanApproval)
         {
             PlanApprovalCardItem? planCard = null;
+            var waitEntered = false;
+            var waitExited = false;
+            void ReleasePlanWaitOnUi()
+            {
+                if (!waitEntered || waitExited) return;
+                waitExited = true;
+                ExitInteractiveWaitOnUi();
+            }
             CancellationTokenRegistration planReg = default;
             planReg = ct.Register(() =>
             {
@@ -8086,17 +8137,19 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 SetUi(() =>
                 {
                     if (planCard is { IsResolved: false }) planCard.CancelCommand.Execute(null);
+                    ReleasePlanWaitOnUi();
                 });
             });
             EnqueueBarrierAction(() =>
             {
-                var prev = State;
-                State = AgentGuiState.Waiting;
+                if (ct.IsCancellationRequested || tcs.Task.IsCompleted) return;
+                waitEntered = true;
+                EnterInteractiveWaitOnUi();
                 CurrentPhase = WorkflowPhase.PlanGate;
                 planCard = new PlanApprovalCardItem(request, (optionId, feedback) =>
                 {
                     planReg.Dispose();
-                    if (State == AgentGuiState.Waiting) State = prev == AgentGuiState.Working ? AgentGuiState.Working : AgentGuiState.Ready;
+                    ReleasePlanWaitOnUi();
                     if (!string.IsNullOrEmpty(optionId))
                     {
                         CurrentPhase = WorkflowPhase.Executing;
@@ -8118,27 +8171,37 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
         PermissionCardItem? card = null;
         var approvalId = Guid.NewGuid().ToString("N");
+        var permWaitEntered = false;
+        var permWaitExited = false;
+        void ReleasePermissionWaitOnUi()
+        {
+            if (!permWaitEntered || permWaitExited) return;
+            permWaitExited = true;
+            ExitInteractiveWaitOnUi();
+        }
         var reg = ct.Register(() =>
         {
             _collab?.ClearChildApproval(_item.Id, approvalId);
             ClearPendingApproval(approvalId);
             tcs.TrySetResult(null);
-            if (card is not null)
+            SetUi(() =>
             {
-                SetUi(() => RemovePermissionCard(card));
-            }
+                if (card is not null) RemovePermissionCard(card);
+                ReleasePermissionWaitOnUi();
+            });
         });
 
         EnqueueBarrierAction(() =>
         {
-            var prev = State;
-            State = AgentGuiState.Waiting;
+            if (ct.IsCancellationRequested || tcs.Task.IsCompleted) return;
+            permWaitEntered = true;
+            EnterInteractiveWaitOnUi();
             void ResolvePermission(string? optionId)
             {
                 reg.Dispose();
                 _collab?.ClearChildApproval(_item.Id, approvalId);
                 ClearPendingApproval(approvalId);
-                if (State == AgentGuiState.Waiting) State = prev == AgentGuiState.Working ? AgentGuiState.Working : AgentGuiState.Ready;
+                ReleasePermissionWaitOnUi();
                 tcs.TrySetResult(optionId);
                 if (card is not null)
                 {
@@ -8263,10 +8326,48 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
 
+    private void EnterInteractiveWaitOnUi()
+    {
+        if (_activeInteractiveWaitCount == 0)
+        {
+            _stateBeforeInteractiveWait = State == AgentGuiState.Working ? AgentGuiState.Working : AgentGuiState.Ready;
+        }
+        _activeInteractiveWaitCount++;
+        State = AgentGuiState.Waiting;
+    }
+
+    private void ExitInteractiveWaitOnUi()
+    {
+        if (_activeInteractiveWaitCount > 0)
+        {
+            _activeInteractiveWaitCount--;
+        }
+        if (_activeInteractiveWaitCount == 0 && State == AgentGuiState.Waiting)
+        {
+            State = _stateBeforeInteractiveWait == AgentGuiState.Working && _isTurnActive
+                ? AgentGuiState.Working
+                : AgentGuiState.Ready;
+        }
+    }
+
+    private void ResetInteractiveWaitOnUi()
+    {
+        _activeInteractiveWaitCount = 0;
+        _stateBeforeInteractiveWait = AgentGuiState.Ready;
+    }
+
     private Task<AcpFormElicitationResponse> HandleFormElicitationRequestAsync(AcpQuestionRequest request, CancellationToken ct)
     {
         var tcs = new TaskCompletionSource<AcpFormElicitationResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
         QuestionCardItem? card = null;
+        var waitEntered = false;
+        var waitExited = false;
+        void ReleaseWaitOnUi()
+        {
+            if (!waitEntered || waitExited) return;
+            waitExited = true;
+            ExitInteractiveWaitOnUi();
+        }
         CancellationTokenRegistration reg = default;
         reg = ct.Register(() =>
         {
@@ -8274,17 +8375,19 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             SetUi(() =>
             {
                 if (card is { IsResolved: false }) card.CancelCommand.Execute(null);
+                ReleaseWaitOnUi();
             });
         });
 
         EnqueueBarrierAction(() =>
         {
-            var prev = State;
-            State = AgentGuiState.Waiting;
+            if (ct.IsCancellationRequested || tcs.Task.IsCompleted) return;
+            waitEntered = true;
+            EnterInteractiveWaitOnUi();
             card = new QuestionCardItem(request, response =>
             {
                 reg.Dispose();
-                if (State == AgentGuiState.Waiting) State = prev == AgentGuiState.Working ? AgentGuiState.Working : AgentGuiState.Ready;
+                ReleaseWaitOnUi();
                 tcs.TrySetResult(response);
             });
             SealActiveTurnBeforeDecisionCard();
@@ -8300,6 +8403,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         var tcs = new TaskCompletionSource<AcpElicitationAction>(TaskCreationOptions.RunContinuationsAsynchronously);
         UrlElicitationCardItem? card = null;
+        var waitEntered = false;
+        var waitExited = false;
+        void ReleaseWaitOnUi()
+        {
+            if (!waitEntered || waitExited) return;
+            waitExited = true;
+            ExitInteractiveWaitOnUi();
+        }
         CancellationTokenRegistration reg = default;
         reg = ct.Register(() =>
         {
@@ -8311,20 +8422,22 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     _urlElicitations.Remove(request.ElicitationId);
                     if (!card.IsResolved) card.CancelCommand.Execute(null);
                 }
+                ReleaseWaitOnUi();
             });
         });
 
         EnqueueBarrierAction(() =>
         {
-            var prev = State;
-            State = AgentGuiState.Waiting;
+            if (ct.IsCancellationRequested || tcs.Task.IsCompleted) return;
+            waitEntered = true;
+            EnterInteractiveWaitOnUi();
             card = new UrlElicitationCardItem(
                 request,
                 action =>
                 {
                     reg.Dispose();
                     _urlElicitations.Remove(request.ElicitationId);
-                    if (State == AgentGuiState.Waiting) State = prev == AgentGuiState.Working ? AgentGuiState.Working : AgentGuiState.Ready;
+                    ReleaseWaitOnUi();
                     tcs.TrySetResult(action);
                 },
                 url => _fileOpener?.OpenUrl(url));
@@ -9175,6 +9288,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         ClearReplayBuffer();
         _activeTurn?.Complete();
         _activeTurn = null;
+        _activity?.ReportExit(_item.Id);
         CancelIfAlive(connectCts);
         CancelIfAlive(turnCts);
         turnCts?.Dispose();
