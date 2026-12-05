@@ -10,8 +10,11 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Octopus.App.Common;
+using Octopus.App.Composition;
 using Octopus.App.Launcher;
+using Octopus.App.Plugins;
 using Octopus.App.RunConfigs;
+using Octopus.Plugins.Runtime;
 using TKCode.Arc;
 
 namespace Octopus.App.Sidebar;
@@ -37,6 +40,7 @@ public partial class ProjectPanelView : UserControl
     private TopLevel? _dragKeyTopLevel;
     private int _dragGeneration;
     private bool _committingDrag;
+    private readonly Dictionary<ContentControl, PluginSectionBinding> _pluginSectionBindings = [];
 
     public ProjectPanelView()
     {
@@ -97,10 +101,120 @@ public partial class ProjectPanelView : UserControl
     {
         base.OnDetachedFromVisualTree(e);
         AbortDragImmediate();
+        DisposeAllPluginSectionBindings();
         _switchMotion.Dispose();
         if (_isEditingName)
         {
             EndNameEdit(focusDisplay: false);
+        }
+    }
+
+    private void OnPluginSectionAttached(object? sender, VisualTreeAttachmentEventArgs e)
+    {
+        if (sender is ContentControl holder)
+        {
+            BindPluginSectionHost(holder);
+        }
+    }
+
+    private void OnPluginSectionDetached(object? sender, VisualTreeAttachmentEventArgs e)
+    {
+        if (sender is ContentControl holder)
+        {
+            DisposePluginSectionBinding(holder);
+        }
+    }
+
+    private void OnPluginSectionDataContextChanged(object? sender, EventArgs e)
+    {
+        if (sender is not ContentControl holder) return;
+        if (!holder.IsAttachedToVisualTree())
+        {
+            DisposePluginSectionBinding(holder);
+            return;
+        }
+        BindPluginSectionHost(holder);
+    }
+
+    private void BindPluginSectionHost(ContentControl holder)
+    {
+        if (Design.IsDesignMode) return;
+        if (holder.DataContext is not PluginSidebarSectionViewModel section)
+        {
+            DisposePluginSectionBinding(holder);
+            return;
+        }
+        if (_pluginSectionBindings.TryGetValue(holder, out var existing))
+        {
+            if (ReferenceEquals(existing.Section, section) && string.Equals(existing.Host.ProviderId, section.Id, StringComparison.Ordinal))
+            {
+                existing.Host.SetSurfaceVisible(section.IsExpanded);
+                return;
+            }
+            DisposePluginSectionBinding(holder);
+        }
+
+        if (AppHost.Services.GetService(typeof(PluginWorkbench)) is not PluginWorkbench workbench
+            || AppHost.Services.GetService(typeof(PluginSidebarService)) is not PluginSidebarService sidebar
+            || AppHost.Services.GetService(typeof(IPluginProjectContext)) is not IPluginProjectContext projects)
+        {
+            return;
+        }
+
+        var host = new PluginSidebarSurfaceHost("sidebarSection", section.Id, workbench, sidebar, projects);
+        PropertyChangedEventHandler handler = (_, args) =>
+        {
+            if (args.PropertyName == nameof(PluginSidebarSectionViewModel.IsExpanded))
+            {
+                host.SetSurfaceVisible(section.IsExpanded);
+            }
+        };
+        section.PropertyChanged += handler;
+        holder.Content = host;
+        _pluginSectionBindings[holder] = new PluginSectionBinding(holder, section, host, handler);
+        if (section.IsExpanded)
+        {
+            host.SetSurfaceVisible(true);
+        }
+    }
+
+    private void DisposePluginSectionBinding(ContentControl holder)
+    {
+        if (_pluginSectionBindings.Remove(holder, out var binding))
+        {
+            binding.Dispose();
+        }
+    }
+
+    private void DisposeAllPluginSectionBindings()
+    {
+        if (_pluginSectionBindings.Count == 0) return;
+        foreach (var binding in _pluginSectionBindings.Values.ToList())
+        {
+            binding.Dispose();
+        }
+        _pluginSectionBindings.Clear();
+    }
+
+    private sealed class PluginSectionBinding(
+        ContentControl holder,
+        PluginSidebarSectionViewModel section,
+        PluginSidebarSurfaceHost host,
+        PropertyChangedEventHandler handler) : IDisposable
+    {
+        public ContentControl Holder { get; } = holder;
+        public PluginSidebarSectionViewModel Section { get; } = section;
+        public PluginSidebarSurfaceHost Host { get; } = host;
+
+        public void Dispose()
+        {
+            Section.PropertyChanged -= handler;
+            Host.SetSurfaceVisible(false);
+            Host.Dispose();
+            if (ReferenceEquals(Holder.Content, Host))
+            {
+                Holder.Content = null;
+            }
         }
     }
 
