@@ -1090,6 +1090,7 @@ public enum AppLangResourceKind
     AgentGuiQuestionSubmit,
     AgentGuiQuestionCancel,
     AgentGuiComposerPlaceholder,
+    AgentGuiAcceptPromptSuggestion,
     AgentGuiAttachImage,
     AgentGuiMentionFile,
     AgentGuiSlashCommands,

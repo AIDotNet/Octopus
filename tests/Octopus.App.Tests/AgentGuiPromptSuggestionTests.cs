@@ -1,0 +1,777 @@
+using System.Collections;
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using Octopus.Acp.Protocol;
+using Octopus.App.AgentGui;
+using Octopus.App.Composition;
+using Octopus.App.Localization;
+using Octopus.App.Services;
+using Octopus.App.Workspace;
+using Octopus.Core.Agents;
+using Octopus.Storage;
+using TKCode.Arc.Localization;
+using Xunit;
+
+namespace Octopus.App.Tests;
+
+public class AgentGuiPromptSuggestionTests
+{
+    [AvaloniaFact]
+    public async Task Codex_prompt_suggestions_fill_composer_without_sending_and_respect_picker_and_send_lifecycle()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-codex-suggestions-").FullName;
+        var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+        Window? window = null;
+        AgentGuiTabViewModel? vm = null;
+        try
+        {
+            fakeFactory.ConfigureNext = session =>
+            {
+                session.Initialized = new AcpInitializeResult
+                {
+                    ProtocolVersion = 2,
+                    AgentCapabilities = new() { PromptCapabilities = new() { Image = true } },
+                };
+                session.MutableCommands =
+                [
+                    new AcpAvailableCommand { Name = "compact", Description = "Compact context" },
+                ];
+            };
+
+            var settings = AppHost.Get<ISettingsStore>();
+            settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(tempDir, "codex-suggestions");
+            var item = AppHost.Get<IItemOpener>().OpenAgent("codex")!;
+            var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
+            vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+
+            window = new Window { Width = 920, Height = 640, Content = view };
+            window.Show();
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready);
+            var session = Assert.Single(fakeFactory.Created);
+            var composer = view.FindControl<TextBox>("ComposerInput")!;
+            var badge = view.FindControl<Button>("PromptSuggestionTabBadge");
+
+            Assert.NotNull(badge);
+            Assert.False(badge!.IsVisible);
+            Assert.Equal(vm.ComposerPlaceholder, vm.EffectiveComposerPlaceholder);
+
+            session.Emit(new AcpPromptSuggestionsUpdatedEvent(["Refactor the flaky tests"]));
+            await WaitUntilAsync(() => vm.ShowPromptSuggestion);
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal("Refactor the flaky tests", vm.PromptSuggestion);
+            Assert.Equal("Refactor the flaky tests", vm.EffectiveComposerPlaceholder);
+            Assert.True(badge.IsVisible);
+            Assert.Equal("Tab", badge.Content);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.AgentGuiAcceptPromptSuggestion), AutomationProperties.GetName(badge));
+
+            vm.InputText = "/";
+            await WaitUntilAsync(() => vm.IsCommandPopupOpen);
+            Assert.False(vm.ShowPromptSuggestion);
+            composer.RaiseEvent(new KeyEventArgs
+            {
+                RoutedEvent = InputElement.KeyDownEvent,
+                Key = Key.Tab,
+                KeyModifiers = KeyModifiers.None,
+            });
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("/compact ", vm.InputText);
+            Assert.False(vm.IsCommandPopupOpen);
+            Assert.Empty(session.SentPrompts);
+
+            vm.InputText = "";
+            session.Emit(new AcpPromptSuggestionsUpdatedEvent(["Inspect the failing test"]));
+            await WaitUntilAsync(() => vm.ShowPromptSuggestion && vm.PromptSuggestion == "Inspect the failing test");
+            composer.RaiseEvent(new KeyEventArgs
+            {
+                RoutedEvent = InputElement.KeyDownEvent,
+                Key = Key.Tab,
+                KeyModifiers = KeyModifiers.None,
+            });
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("Inspect the failing test", vm.InputText);
+            Assert.Equal("Inspect the failing test".Length, vm.ComposerCaretIndex);
+            Assert.Empty(session.SentPrompts);
+
+            vm.InputText = "";
+            session.Emit(new AcpPromptSuggestionsUpdatedEvent(["Draft the migration plan"]));
+            await WaitUntilAsync(() => vm.ShowPromptSuggestion && vm.PromptSuggestion == "Draft the migration plan");
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(badge.IsVisible);
+            var badgeCenter = badge.TranslatePoint(new Point(badge.Bounds.Width / 2, badge.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(badgeCenter, MouseButton.Left);
+            window.MouseUp(badgeCenter, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("Draft the migration plan", vm.InputText);
+            Assert.Equal("Draft the migration plan".Length, vm.ComposerCaretIndex);
+            Assert.Empty(session.SentPrompts);
+
+            await vm.SendPromptAsync();
+            Assert.Equal(["Draft the migration plan"], session.SentPrompts.Select(p => p.Text).ToArray());
+            Assert.Null(vm.PromptSuggestion);
+            Assert.False(vm.ShowPromptSuggestion);
+            Assert.Equal(vm.ComposerPlaceholder, vm.EffectiveComposerPlaceholder);
+        }
+        finally
+        {
+            fakeFactory.ConfigureNext = null;
+            if (vm is not null)
+            {
+                await vm.CloseAsync();
+                vm.Dispose();
+            }
+            window?.Close();
+            Dispatcher.UIThread.RunJobs();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Late_prompt_suggestion_arriving_while_turn_is_active_is_dropped_until_idle()
+    {
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var harness = await CodexGuiHarness.StartAsync(session =>
+        {
+            session.PromptHandler = async (_, _, _, token) =>
+            {
+                firstStarted.TrySetResult();
+                return await firstGate.Task.WaitAsync(token);
+            };
+        });
+        var vm = harness.Vm;
+        var session = harness.Session;
+
+        vm.InputText = "first turn";
+        var pump = vm.SendPromptAsync();
+        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitUntilAsync(() => vm.IsTurnActive);
+
+        session.Emit(new AcpPromptSuggestionsUpdatedEvent(["late suggestion during active turn"]));
+        Dispatcher.UIThread.RunJobs();
+
+        firstGate.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+        await pump.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitUntilAsync(() => vm.State == AgentGuiState.Ready && !vm.HasQueuedPrompts);
+
+        Assert.Null(vm.PromptSuggestion);
+        Assert.False(vm.ShowPromptSuggestion);
+
+        EmitFromBackgroundThread(session, new AcpPromptSuggestionsUpdatedEvent(["fresh idle suggestion"]));
+        await WaitUntilAsync(() => vm.ShowPromptSuggestion && vm.PromptSuggestion == "fresh idle suggestion");
+    }
+
+    [AvaloniaFact]
+    public async Task Late_prompt_suggestion_arriving_while_prompts_are_queued_is_dropped_until_idle()
+    {
+        var turnStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var turnGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var harness = await CodexGuiHarness.StartAsync(session =>
+        {
+            session.PromptHandler = (_, _, _, _) =>
+            {
+                turnStarted.TrySetResult();
+                return turnGate.Task;
+            };
+            session.CancelHandler = _ =>
+            {
+                turnGate.TrySetResult(new AcpPromptResult { StopReason = "cancelled" });
+                return Task.CompletedTask;
+            };
+        });
+        var vm = harness.Vm;
+        var session = harness.Session;
+
+        vm.InputText = "first turn";
+        var pump = vm.SendPromptAsync();
+        await turnStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitUntilAsync(() => vm.IsTurnActive);
+
+        vm.InputText = "queued follow-up";
+        await vm.SendPromptAsync();
+        Assert.True(vm.HasQueuedPrompts);
+
+        await vm.CancelTurnAsync();
+        await pump.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitUntilAsync(() => vm.State == AgentGuiState.Ready && !vm.IsTurnActive && vm.HasQueuedPrompts && vm.IsQueuePaused);
+
+        session.Emit(new AcpPromptSuggestionsUpdatedEvent(["late suggestion while queued"]));
+        Dispatcher.UIThread.RunJobs();
+
+        vm.ClearQueuedPromptsCommand.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(vm.HasQueuedPrompts);
+        Assert.Null(vm.PromptSuggestion);
+        Assert.False(vm.ShowPromptSuggestion);
+
+        EmitFromBackgroundThread(session, new AcpPromptSuggestionsUpdatedEvent(["fresh idle suggestion"]));
+        await WaitUntilAsync(() => vm.ShowPromptSuggestion && vm.PromptSuggestion == "fresh idle suggestion");
+    }
+
+    [AvaloniaFact]
+    public async Task Off_thread_prompt_suggestion_arriving_before_ready_is_not_replayed_after_turn_completes()
+    {
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var harness = await CodexGuiHarness.StartAsync(session =>
+        {
+            session.PromptHandler = async (_, _, _, token) =>
+            {
+                firstStarted.TrySetResult();
+                return await firstGate.Task.WaitAsync(token);
+            };
+        });
+        var vm = harness.Vm;
+        var session = harness.Session;
+
+        vm.InputText = "first turn";
+        var pump = vm.SendPromptAsync();
+        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitUntilAsync(() => vm.IsTurnActive);
+        var assistantTurn = vm.Timeline.OfType<AssistantTurnItem>().Single();
+        var completionWindowEmitted = false;
+        assistantTurn.PropertyChanged += (_, args) =>
+        {
+            if (completionWindowEmitted
+                || args.PropertyName != nameof(AssistantTurnItem.IsStreaming)
+                || assistantTurn.IsStreaming)
+            {
+                return;
+            }
+
+            EmitFromBackgroundThread(session, new AcpPromptSuggestionsUpdatedEvent(["stale completion-window suggestion"]));
+            completionWindowEmitted = true;
+        };
+
+        firstGate.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+        await WaitUntilAsync(() => vm.State == AgentGuiState.Ready);
+        await pump.WaitAsync(TimeSpan.FromSeconds(5));
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(completionWindowEmitted);
+        Assert.Null(vm.PromptSuggestion);
+        Assert.False(vm.ShowPromptSuggestion);
+
+        EmitFromBackgroundThread(session, new AcpPromptSuggestionsUpdatedEvent(["fresh idle suggestion"]));
+        await WaitUntilAsync(() => vm.ShowPromptSuggestion && vm.PromptSuggestion == "fresh idle suggestion");
+    }
+
+    [AvaloniaFact]
+    public async Task Off_thread_prompt_suggestion_arriving_while_queue_is_paused_is_not_replayed_after_queue_clear()
+    {
+        var turnStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var turnGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var harness = await CodexGuiHarness.StartAsync(session =>
+        {
+            session.PromptHandler = (_, _, _, _) =>
+            {
+                turnStarted.TrySetResult();
+                return turnGate.Task;
+            };
+            session.CancelHandler = _ =>
+            {
+                turnGate.TrySetResult(new AcpPromptResult { StopReason = "cancelled" });
+                return Task.CompletedTask;
+            };
+        });
+        var vm = harness.Vm;
+        var session = harness.Session;
+
+        vm.InputText = "first turn";
+        var pump = vm.SendPromptAsync();
+        await turnStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitUntilAsync(() => vm.IsTurnActive);
+
+        vm.InputText = "queued follow-up";
+        await vm.SendPromptAsync();
+        Assert.True(vm.HasQueuedPrompts);
+
+        await vm.CancelTurnAsync();
+        await pump.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitUntilAsync(() => vm.State == AgentGuiState.Ready && !vm.IsTurnActive && vm.HasQueuedPrompts && vm.IsQueuePaused);
+
+        EmitFromBackgroundThread(session, new AcpPromptSuggestionsUpdatedEvent(["stale queued-clear-window suggestion"]));
+        vm.ClearQueuedPromptsCommand.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.False(vm.HasQueuedPrompts);
+        Assert.Null(vm.PromptSuggestion);
+        Assert.False(vm.ShowPromptSuggestion);
+
+        EmitFromBackgroundThread(session, new AcpPromptSuggestionsUpdatedEvent(["fresh idle suggestion"]));
+        await WaitUntilAsync(() => vm.ShowPromptSuggestion && vm.PromptSuggestion == "fresh idle suggestion");
+    }
+
+    [AvaloniaFact]
+    public async Task Prompt_suggestion_paused_mid_arrival_until_turn_ready_is_dropped()
+    {
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var harness = await CodexGuiHarness.StartAsync(session =>
+        {
+            session.PromptHandler = async (_, _, _, token) =>
+            {
+                firstStarted.TrySetResult();
+                return await firstGate.Task.WaitAsync(token);
+            };
+        });
+        var vm = harness.Vm;
+        var session = harness.Session;
+
+        vm.InputText = "first turn";
+        var pump = vm.SendPromptAsync();
+        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitUntilAsync(() => vm.IsTurnActive);
+
+        using var enumerationEntered = new ManualResetEventSlim();
+        using var releaseEnumeration = new ManualResetEventSlim();
+        var staleSuggestions = new GatedPromptSuggestions(
+            "stale suggestion paused through turn completion",
+            enumerationEntered,
+            releaseEnumeration);
+        var emissionCompleted = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var emitThread = StartEmitFromBackgroundThread(
+            session,
+            new AcpPromptSuggestionsUpdatedEvent(staleSuggestions),
+            emissionCompleted);
+        Assert.True(enumerationEntered.Wait(TimeSpan.FromSeconds(5)), "The gated suggestion enumeration did not start.");
+
+        firstGate.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+        await WaitUntilAsync(() => vm.State == AgentGuiState.Ready && !vm.IsTurnActive);
+        await pump.WaitAsync(TimeSpan.FromSeconds(5));
+
+        releaseEnumeration.Set();
+        FinishBackgroundEmission(emitThread, emissionCompleted);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Null(vm.PromptSuggestion);
+        Assert.False(vm.ShowPromptSuggestion);
+
+        EmitFromBackgroundThread(session, new AcpPromptSuggestionsUpdatedEvent(["fresh idle suggestion"]));
+        await WaitUntilAsync(() => vm.ShowPromptSuggestion && vm.PromptSuggestion == "fresh idle suggestion");
+    }
+
+    [AvaloniaFact]
+    public async Task Prompt_suggestion_paused_mid_arrival_until_queue_clear_is_dropped()
+    {
+        var turnStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var turnGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var harness = await CodexGuiHarness.StartAsync(session =>
+        {
+            session.PromptHandler = (_, _, _, _) =>
+            {
+                turnStarted.TrySetResult();
+                return turnGate.Task;
+            };
+            session.CancelHandler = _ =>
+            {
+                turnGate.TrySetResult(new AcpPromptResult { StopReason = "cancelled" });
+                return Task.CompletedTask;
+            };
+        });
+        var vm = harness.Vm;
+        var session = harness.Session;
+
+        vm.InputText = "first turn";
+        var pump = vm.SendPromptAsync();
+        await turnStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitUntilAsync(() => vm.IsTurnActive);
+
+        vm.InputText = "queued follow-up";
+        await vm.SendPromptAsync();
+        Assert.True(vm.HasQueuedPrompts);
+
+        await vm.CancelTurnAsync();
+        await pump.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitUntilAsync(() => vm.State == AgentGuiState.Ready && !vm.IsTurnActive && vm.HasQueuedPrompts && vm.IsQueuePaused);
+
+        using var enumerationEntered = new ManualResetEventSlim();
+        using var releaseEnumeration = new ManualResetEventSlim();
+        var staleSuggestions = new GatedPromptSuggestions(
+            "stale suggestion paused through queue clear",
+            enumerationEntered,
+            releaseEnumeration);
+        var emissionCompleted = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var emitThread = StartEmitFromBackgroundThread(
+            session,
+            new AcpPromptSuggestionsUpdatedEvent(staleSuggestions),
+            emissionCompleted);
+        Assert.True(enumerationEntered.Wait(TimeSpan.FromSeconds(5)), "The gated suggestion enumeration did not start.");
+
+        vm.ClearQueuedPromptsCommand.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(vm.HasQueuedPrompts);
+
+        releaseEnumeration.Set();
+        FinishBackgroundEmission(emitThread, emissionCompleted);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Null(vm.PromptSuggestion);
+        Assert.False(vm.ShowPromptSuggestion);
+
+        EmitFromBackgroundThread(session, new AcpPromptSuggestionsUpdatedEvent(["fresh idle suggestion"]));
+        await WaitUntilAsync(() => vm.ShowPromptSuggestion && vm.PromptSuggestion == "fresh idle suggestion");
+    }
+
+    [AvaloniaFact]
+    public async Task Prompt_suggestion_in_flight_from_previous_session_generation_is_dropped_after_reconnect()
+    {
+        await using var harness = await CodexGuiHarness.StartAsync();
+        var vm = harness.Vm;
+        var oldSession = harness.Session;
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+
+        using var enumerationEntered = new ManualResetEventSlim();
+        using var releaseEnumeration = new ManualResetEventSlim();
+        var staleSuggestions = new GatedPromptSuggestions(
+            "stale previous-session suggestion",
+            enumerationEntered,
+            releaseEnumeration);
+        var emissionCompleted = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var emitThread = StartEmitFromBackgroundThread(
+            oldSession,
+            new AcpPromptSuggestionsUpdatedEvent(staleSuggestions),
+            emissionCompleted);
+        Assert.True(enumerationEntered.Wait(TimeSpan.FromSeconds(5)), "The gated suggestion enumeration did not start.");
+
+        var reconnect = vm.ConnectAsync();
+        await WaitUntilAsync(() => factory.Created.Count == 2 && vm.State == AgentGuiState.Ready);
+        await reconnect.WaitAsync(TimeSpan.FromSeconds(5));
+        var newSession = factory.Created.Last();
+        Assert.NotSame(oldSession, newSession);
+
+        releaseEnumeration.Set();
+        FinishBackgroundEmission(emitThread, emissionCompleted);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Null(vm.PromptSuggestion);
+        Assert.False(vm.ShowPromptSuggestion);
+
+        newSession.Emit(new AcpPromptSuggestionsUpdatedEvent(["fresh new-session suggestion"]));
+        await WaitUntilAsync(() => vm.ShowPromptSuggestion && vm.PromptSuggestion == "fresh new-session suggestion");
+    }
+
+    [AvaloniaFact]
+    public async Task Ime_preedit_hides_prompt_suggestion_and_blocks_tab_badge_acceptance_until_composition_ends()
+    {
+        await using var harness = await CodexGuiHarness.StartAsync();
+        var vm = harness.Vm;
+        var session = harness.Session;
+        var composer = harness.View.FindControl<TextBox>("ComposerInput")!;
+        var badge = harness.View.FindControl<Button>("PromptSuggestionTabBadge")!;
+
+        session.Emit(new AcpPromptSuggestionsUpdatedEvent(["accept after composition"]));
+        await WaitUntilAsync(() => vm.ShowPromptSuggestion);
+        harness.Window.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(badge.IsVisible);
+
+        var presenter = composer.GetVisualDescendants().OfType<TextPresenter>().FirstOrDefault(p => p.Name == "PART_TextPresenter");
+        Assert.NotNull(presenter);
+        presenter!.SetValue(TextPresenter.PreeditTextProperty, "拼");
+        Dispatcher.UIThread.RunJobs();
+        harness.Window.UpdateLayout();
+
+        Assert.False(vm.ShowPromptSuggestion);
+        Assert.False(badge.IsVisible);
+
+        composer.RaiseEvent(new KeyEventArgs
+        {
+            RoutedEvent = InputElement.KeyDownEvent,
+            Key = Key.Tab,
+            KeyModifiers = KeyModifiers.None,
+        });
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("", vm.InputText);
+
+        vm.AcceptPromptSuggestionCommand.Execute(null);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal("", vm.InputText);
+        Assert.Empty(session.SentPrompts);
+
+        presenter.SetValue(TextPresenter.PreeditTextProperty, "");
+        Dispatcher.UIThread.RunJobs();
+        harness.Window.UpdateLayout();
+        Assert.True(vm.ShowPromptSuggestion);
+        Assert.True(badge.IsVisible);
+    }
+
+    [AvaloniaFact]
+    public void Codex_air_none_of_the_above_and_note_submit_without_forcing_stable()
+    {
+        using var doc = JsonDocument.Parse("""
+            {
+              "mode": "form",
+              "message": "Codex needs your input to continue.",
+              "requestedSchema": {
+                "type": "object",
+                "required": [ "environment" ],
+                "properties": {
+                  "environment": {
+                    "type": "string",
+                    "title": "Which environment?",
+                    "_meta": {
+                      "codex": {
+                        "isOther": true,
+                        "isSecret": false
+                      }
+                    },
+                    "oneOf": [
+                      { "const": "Stable", "title": "Stable" },
+                      { "const": "Nightly", "title": "Nightly" }
+                    ]
+                  },
+                  "environment_note": {
+                    "type": "string",
+                    "title": "Additional answer or note",
+                    "_meta": {
+                      "codex": {
+                        "questionId": "environment",
+                        "role": "user_note",
+                        "isSecret": false
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """);
+        var request = AcpProtocolParser.ParseFormElicitation(doc.RootElement, "codex-air-gui");
+        Assert.NotNull(request);
+
+        AcpFormElicitationResponse? response = null;
+        var card = new QuestionCardItem(request!, r => response = r);
+        var field = Assert.Single(card.Fields, f => f.Id == "environment");
+        var none = field.Choices.SingleOrDefault(c => c.Id == "None of the above");
+        Assert.NotNull(none);
+
+        none!.ToggleCommand.Execute(null);
+        var note = Assert.Single(card.Fields, f => f.Id == "environment_note");
+        note.FreeText = "Nightly";
+        card.SubmitCommand.Execute(null);
+
+        Assert.NotNull(response);
+        var answers = Assert.IsType<Dictionary<string, IReadOnlyList<string>>>(response!.Answers);
+        Assert.Equal(["None of the above"], answers["environment"]);
+        Assert.Equal(["Nightly"], answers["environment_note"]);
+        Assert.DoesNotContain("Stable", answers["environment"]);
+        Assert.False(field.Choices.Single(c => c.Id == "Stable").IsSelected);
+
+        var reply = AcpProtocolParser.BuildFormElicitationReply(request, response);
+        var content = Assert.IsType<System.Text.Json.Nodes.JsonObject>(reply["content"]);
+        Assert.Equal("None of the above", content["environment"]?.GetValue<string>());
+        Assert.Equal("Nightly", content["environment_note"]?.GetValue<string>());
+    }
+
+    [AvaloniaFact]
+    public async Task Composer_placeholder_binding_refreshes_live_when_language_changes()
+    {
+        var previous = ArcLanguage.Current;
+        ArcLanguage.Set(LanguageTags.EnUS);
+        Dispatcher.UIThread.RunJobs();
+        try
+        {
+            await using var harness = await CodexGuiHarness.StartAsync();
+            var composer = harness.View.FindControl<TextBox>("ComposerInput")!;
+            var english = composer.PlaceholderText;
+            Assert.False(string.IsNullOrWhiteSpace(english));
+            Assert.StartsWith("Message ", english);
+            var composerNotifications = 0;
+            harness.Vm.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName is nameof(AgentGuiTabViewModel.ComposerPlaceholder) or nameof(AgentGuiTabViewModel.EffectiveComposerPlaceholder))
+                {
+                    composerNotifications++;
+                }
+            };
+
+            ArcLanguage.Set(LanguageTags.ZhCN);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.True(composerNotifications > 0);
+            Assert.NotEqual(english, composer.PlaceholderText);
+            Assert.False(string.IsNullOrWhiteSpace(composer.PlaceholderText));
+        }
+        finally
+        {
+            ArcLanguage.Set(previous);
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    private sealed class CodexGuiHarness : IAsyncDisposable
+    {
+        private readonly FakeAcpSessionFactory _factory;
+
+        private CodexGuiHarness(
+            FakeAcpSessionFactory factory,
+            string tempDir,
+            AgentGuiTabView view,
+            AgentGuiTabViewModel vm,
+            Window window,
+            FakeAcpSession session)
+        {
+            _factory = factory;
+            TempDir = tempDir;
+            View = view;
+            Vm = vm;
+            Window = window;
+            Session = session;
+        }
+
+        public string TempDir { get; }
+        public AgentGuiTabView View { get; }
+        public AgentGuiTabViewModel Vm { get; }
+        public Window Window { get; }
+        public FakeAcpSession Session { get; }
+
+        public static async Task<CodexGuiHarness> StartAsync(Action<FakeAcpSession>? configure = null)
+        {
+            var tempDir = Directory.CreateTempSubdirectory("octopus-codex-suggestions-").FullName;
+            var factory = AppHost.Get<FakeAcpSessionFactory>();
+            factory.ConfigureNext = session =>
+            {
+                session.Initialized = new AcpInitializeResult
+                {
+                    ProtocolVersion = 2,
+                    AgentCapabilities = new() { PromptCapabilities = new() { Image = true } },
+                };
+                configure?.Invoke(session);
+            };
+            var settings = AppHost.Get<ISettingsStore>();
+            settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(tempDir, "codex-suggestions");
+            var item = AppHost.Get<IItemOpener>().OpenAgent("codex")!;
+            var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
+            var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+            var window = new Window { Width = 920, Height = 640, Content = view };
+            window.Show();
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready);
+            var session = Assert.Single(factory.Created);
+            return new CodexGuiHarness(factory, tempDir, view, vm, window, session);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _factory.ConfigureNext = null;
+            await Vm.CloseAsync();
+            Vm.Dispose();
+            Window.Close();
+            Dispatcher.UIThread.RunJobs();
+            try { Directory.Delete(TempDir, true); } catch (IOException) { }
+        }
+    }
+
+    private sealed class GatedPromptSuggestions(
+        string value,
+        ManualResetEventSlim enumerationEntered,
+        ManualResetEventSlim releaseEnumeration) : IReadOnlyList<string>
+    {
+        public int Count => 1;
+
+        public string this[int index] => index == 0
+            ? value
+            : throw new ArgumentOutOfRangeException(nameof(index));
+
+        public IEnumerator<string> GetEnumerator()
+        {
+            enumerationEntered.Set();
+            if (!releaseEnumeration.Wait(TimeSpan.FromSeconds(10)))
+            {
+                throw new TimeoutException("The test did not release the gated prompt suggestion enumeration.");
+            }
+            yield return value;
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    private static Thread StartEmitFromBackgroundThread(
+        FakeAcpSession session,
+        AcpRuntimeEvent evt,
+        TaskCompletionSource<Exception?> completion)
+    {
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                session.Emit(evt);
+                completion.TrySetResult(null);
+            }
+            catch (Exception ex)
+            {
+                completion.TrySetResult(ex);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "prompt-suggestion-gated-test-transport",
+        };
+        thread.Start();
+        return thread;
+    }
+
+    private static void FinishBackgroundEmission(Thread thread, TaskCompletionSource<Exception?> completion)
+    {
+        Assert.True(thread.Join(TimeSpan.FromSeconds(5)), "Timed out waiting for the gated background event emission.");
+        Assert.True(completion.Task.Wait(TimeSpan.FromSeconds(5)), "The gated background event emission did not report completion.");
+        Assert.Null(completion.Task.Result);
+    }
+
+    private static void EmitFromBackgroundThread(FakeAcpSession session, AcpRuntimeEvent evt)
+    {
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                session.Emit(evt);
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "prompt-suggestion-test-transport",
+        };
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(5)), "Timed out waiting for the background event emission.");
+        Assert.Null(error);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 5000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (!condition())
+        {
+            if (DateTime.UtcNow >= deadline)
+            {
+                Assert.True(condition(), "Timed out waiting for condition.");
+                return;
+            }
+            Dispatcher.UIThread.RunJobs();
+            await Task.Delay(10);
+        }
+    }
+}

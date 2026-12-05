@@ -1052,6 +1052,7 @@
     <unit id="AgentGuiQuestionSubmit"><segment><source>Submit</source></segment></unit>
     <unit id="AgentGuiQuestionCancel"><segment><source>Cancel</source></segment></unit>
     <unit id="AgentGuiComposerPlaceholder"><segment><source>Message {0}… (Enter to send, Shift+Enter for newline)</source></segment></unit>
+    <unit id="AgentGuiAcceptPromptSuggestion"><segment><source>Accept suggested prompt (Tab)</source></segment></unit>
     <unit id="AgentGuiAttachImage"><segment><source>Attach image</source></segment></unit>
     <unit id="AgentGuiMentionFile"><segment><source>Mention file (@)</source></segment></unit>
     <unit id="AgentGuiSlashCommands"><segment><source>Slash commands (/)</source></segment></unit>
