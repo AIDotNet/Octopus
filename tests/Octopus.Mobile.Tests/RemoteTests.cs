@@ -339,6 +339,7 @@ public class RemoteTests
         // Only looking: the computer's own window still decides the size, and the page says whose it is.
         Assert.True(model.IsViewing);
         Assert.True(model.IsMirror);
+        Assert.True(studio.Workspace.LastAttachSupportsClipboardWrite);
         Assert.Equal(1, terminal.Viewers);
         Assert.False(terminal.IsOwnedByDevice);
         Assert.True(Phone.Until(() => session.Columns == FakeHostWorkspace.OwnColumns));

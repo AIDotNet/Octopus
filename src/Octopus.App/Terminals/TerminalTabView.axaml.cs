@@ -292,10 +292,10 @@ public partial class TerminalTabView : UserControl, ITabContent
             }
             return;
         }
+        Terminal.SetHostVisible(true);
         if (this.IsAttachedToVisualTree() && IsVisible)
         {
             EnsureStarted();
-            Terminal.SetHostVisible(true);
             if (Model is { } shownModel)
             {
                 shownModel.Sessions?.Find(shownModel.Item.Id)?.SetVisible(true);

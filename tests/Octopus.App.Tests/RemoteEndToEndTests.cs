@@ -1276,6 +1276,106 @@ public class RemoteEndToEndTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task Remote_terminal_view_with_clipboard_support_advertises_osc52_and_writes_clipboard()
+    {
+        await using var host = new HostSide();
+        using var device = DeviceIdentity.Create();
+        host.Devices.Add(device.PublicKey, Laptop);
+        var project = AddHostProject();
+        var item = new ProjectItem { Kind = ProjectItemKind.Terminal, Title = "mobile-cloud-tui" };
+        host.Projects.AddItem(project, item);
+
+        await using var client = await Connect(host, device);
+        var view = client.ViewTerminal(item.Id, supportsClipboardWrite: true);
+        var control = new TerminalControl { IsMirror = true };
+        var window = new Window { Width = 640, Height = 400, Content = control };
+        window.Show();
+        try
+        {
+            Frames.Pump();
+            await window.Clipboard!.SetTextAsync("viewer-before");
+            control.Start(Remote, view.Factory);
+            Frames.Pump();
+
+            await Until(() => host.Programs.Count == 1, "host started terminal for clipboard-capable viewer");
+            var program = host.Programs.Last;
+
+            program.Print("\u001b[c");
+            await Until(() => program.Typed.Contains('c'), "host answered DA1 for clipboard-capable viewer");
+            Assert.Contains(";52", program.Typed);
+
+            const string copied = "copied from viewer path";
+            var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(copied));
+            program.Print($"\u001b]52;c;{b64}\u0007");
+
+            string? clipboardText = null;
+            await Until(() =>
+            {
+                Frames.Pump();
+                clipboardText = window.Clipboard!.TryGetTextAsync().GetAwaiter().GetResult();
+                return clipboardText == copied;
+            }, "viewer clipboard received remote OSC 52 payload");
+            Assert.Equal(copied, clipboardText);
+        }
+        finally
+        {
+            await control.CloseAsync();
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Hidden_terminal_control_ignores_osc52_clipboard_writes_until_visible()
+    {
+        var programs = new Programs();
+        var control = new TerminalControl { IsMirror = false };
+        var window = new Window { Width = 640, Height = 400, Content = control };
+        window.Show();
+        try
+        {
+            Frames.Pump();
+            await window.Clipboard!.SetTextAsync("user-clipboard-kept");
+            control.Start(new LaunchSpec("sh", [], null, new Dictionary<string, string>()), programs);
+            Frames.Pump();
+
+            await Until(() => programs.Count == 1, "terminal started");
+            var program = programs.Last;
+
+            // Hide host (e.g. minimized to tray / inactive tab): OSC 52 write must be ignored.
+            control.SetHostVisible(false);
+            var hiddenB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("background-hijack"));
+            program.Print($"\u001b]52;c;{hiddenB64}\u0007");
+            program.Print("\u001b]2;hidden-sentinel\u0007");
+            await Until(() =>
+            {
+                Frames.Pump();
+                return control.Title == "hidden-sentinel";
+            }, "hidden sentinel processed");
+            Assert.Equal("user-clipboard-kept", await window.Clipboard!.TryGetTextAsync());
+
+            // Restore visibility: subsequent OSC 52 write succeeds.
+            control.SetHostVisible(true);
+            const string visibleCopy = "visible-copy-ok";
+            var visibleB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(visibleCopy));
+            program.Print($"\u001b]52;c;{visibleB64}\u0007");
+
+            string? clipboardText = null;
+            await Until(() =>
+            {
+                Frames.Pump();
+                clipboardText = window.Clipboard!.TryGetTextAsync().GetAwaiter().GetResult();
+                return clipboardText == visibleCopy;
+            }, "visible terminal updated clipboard");
+            Assert.Equal(visibleCopy, clipboardText);
+        }
+        finally
+        {
+            await control.CloseAsync();
+            window.Close();
+        }
+    }
+
     private sealed class TestPaths(string root) : IAppPaths
     {
         public string DataDirectory => Path.Combine(root, "data");
