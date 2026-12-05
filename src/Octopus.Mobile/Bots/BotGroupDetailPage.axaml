@@ -12,6 +12,30 @@
     <arcm:Page.Styles>
         <shell:MobileMarkdownStyles />
         <shell:MobileCardStyles />
+        <Style Selector="Button.scrollDownCircle">
+            <Setter Property="Width" Value="40" />
+            <Setter Property="Height" Value="40" />
+            <Setter Property="CornerRadius" Value="20" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            BoxShadow="0 2 8 0 #20000000">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.scrollDownCircle:pressed">
+            <Setter Property="Opacity" Value="0.72" />
+        </Style>
     </arcm:Page.Styles>
 
     <arcm:Page.Header>
@@ -69,23 +93,28 @@
             </StackPanel>
         </Border>
 
-        <Grid Grid.Row="1" RowDefinitions="*,Auto" SizeChanged="OnRoomBodySizeChanged">
-            <!-- Scrollable Transcript -->
-            <ScrollViewer Name="TranscriptScroll"
-                      VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Margin="16,12,16,16" Spacing="12">
-                <!-- Inline error banner -->
-                <Border Padding="12,8" CornerRadius="10"
-                        Background="{arc:ArcDesignTokenResource DangerSubtle}"
-                        IsVisible="{Binding HasError}">
-                    <TextBlock Text="{Binding ErrorMessage}"
-                               Foreground="{arc:ArcDesignTokenResource Danger}"
-                               TextWrapping="Wrap"
-                               FontSize="{arc:ArcDesignTokenResource TypeSM}" />
-                </Border>
+        <Grid Grid.Row="1" RowDefinitions="Auto,*,Auto" SizeChanged="OnRoomBodySizeChanged">
+            <!-- Fixed error banner outside scroll area so errors stay visible when scrolled to bottom -->
+            <Border Name="GroupErrorBanner"
+                    Grid.Row="0"
+                    Margin="16,8,16,0"
+                    Padding="12,8"
+                    CornerRadius="10"
+                    Background="{arc:ArcDesignTokenResource DangerSubtle}"
+                    IsVisible="{Binding HasError}">
+                <TextBlock Text="{Binding ErrorMessage}"
+                           Foreground="{arc:ArcDesignTokenResource Danger}"
+                           TextWrapping="Wrap"
+                           FontSize="{arc:ArcDesignTokenResource TypeSM}" />
+            </Border>
 
-                <!-- Load earlier button -->
+            <!-- Scrollable Transcript + Floating Scroll-to-Bottom Button -->
+            <Panel Grid.Row="1">
+                <ScrollViewer Name="TranscriptScroll"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="16,12,16,16" Spacing="12">
+                    <!-- Load earlier button -->
                 <Button Name="LoadEarlierButton"
                         Classes="inlineLinkBtn"
                         HorizontalAlignment="Center"
@@ -216,6 +245,10 @@
                                                     </Grid>
 
                                                     <common:MobileMarkdownView Markdown="{Binding BodyText}"
+                                                                               IsStreaming="{Binding IsRunning}"
+                                                                               ImageContext="{Binding $parent[arcm:Page].((vm:BotGroupDetailViewModel)DataContext).MarkdownImageContext}"
+                                                                               LinkTargetCommand="{Binding $parent[arcm:Page].((vm:BotGroupDetailViewModel)DataContext).OpenLinkCommand}"
+                                                                               LinkCommand="{Binding $parent[arcm:Page].((vm:BotGroupDetailViewModel)DataContext).OpenExternalLinkCommand}"
                                                                                IsVisible="{Binding HasBody}" />
 
                                                     <Border Padding="8,6"
@@ -236,63 +269,106 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
-            </StackPanel>
-        </ScrollViewer>
+                </StackPanel>
+                </ScrollViewer>
+
+                <Button Name="ScrollToBottomButton"
+                        Classes="scrollDownCircle"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Bottom"
+                        Margin="0,0,16,14"
+                        IsVisible="False"
+                        Click="OnScrollToBottomClick"
+                        AutomationProperties.Name="{l:MobileLangResource ConversationScrollToBottom}">
+                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ChevronDown}"
+                                  Size="18"
+                                  Foreground="{arc:ArcDesignTokenResource Foreground}" />
+                </Button>
+            </Panel>
 
             <!-- Pending Approvals Dock -->
-            <Border Grid.Row="1"
-                Name="ApprovalsDock"
-                MaxHeight="0"
-                Classes="bar"
-                IsVisible="{Binding HasPendingApprovals}">
-            <ScrollViewer Name="ApprovalScroll"
-                          VerticalScrollBarVisibility="Auto"
-                          HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Spacing="8" Margin="8,2">
-                <TextBlock Text="{Binding PendingApprovalsHeader}"
-                           FontSize="{arc:ArcDesignTokenResource TypeXS}"
-                           FontWeight="SemiBold"
-                           Foreground="{arc:ArcDesignTokenResource Warning}" />
-                <ItemsControl ItemsSource="{Binding PendingApprovals}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <StackPanel Spacing="8" />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="vm:BotGroupApprovalCardViewModel">
-                            <Border Classes="botTodoStrip" Margin="0">
-                                <StackPanel Spacing="6">
-                                    <Border Classes="guiTag" HorizontalAlignment="Left">
-                                        <TextBlock Text="{Binding BotName}" TextWrapping="Wrap" />
-                                    </Border>
-                                    <TextBlock Classes="sessionTitle" Text="{Binding Title}" TextWrapping="Wrap" TextTrimming="None" />
-                                    <TextBlock Classes="preview" Text="{Binding Detail}" TextWrapping="Wrap" TextTrimming="None" IsVisible="{Binding HasDetail}" />
-                                    <TextBlock Classes="secondary" Text="{Binding WarningMessage}" TextWrapping="Wrap" TextTrimming="None" IsVisible="{Binding HasWarning}" />
-                                    <ItemsControl ItemsSource="{Binding Options}">
-                                        <ItemsControl.ItemsPanel>
-                                            <ItemsPanelTemplate>
-                                                <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6" />
-                                            </ItemsPanelTemplate>
-                                        </ItemsControl.ItemsPanel>
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate x:DataType="vm:BotGroupApprovalOptionViewModel">
-                                                <Button Classes="botOptionBtn"
-                                                        Classes.allow="{Binding IsAllow}"
-                                                        Classes.reject="{Binding IsReject}"
-                                                        Command="{Binding ChooseCommand}">
-                                                    <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
-                                                </Button>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </StackPanel>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-            </StackPanel>
-            </ScrollViewer>
+            <Border Grid.Row="2"
+                    Name="ApprovalsDock"
+                    MaxHeight="0"
+                    Classes="bar"
+                    IsVisible="{Binding HasPendingApprovals}">
+                <Grid RowDefinitions="Auto,*">
+                    <Button Name="ApprovalsToggleButton"
+                            Grid.Row="0"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Padding="8,4"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch"
+                            Command="{Binding ToggleApprovalsCollapsedCommand}"
+                            AutomationProperties.Name="{l:MobileLangResource ToggleExpand}">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <TextBlock Grid.Column="0"
+                                       Text="{Binding PendingApprovalsHeader}"
+                                       FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                       FontWeight="SemiBold"
+                                       Foreground="{arc:ArcDesignTokenResource Warning}"
+                                       VerticalAlignment="Center" />
+                            <Panel Grid.Column="1" VerticalAlignment="Center">
+                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ChevronDown}"
+                                              Size="14"
+                                              Foreground="{arc:ArcDesignTokenResource Warning}"
+                                              IsVisible="{Binding !IsApprovalsCollapsed}" />
+                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ChevronRight}"
+                                              Size="14"
+                                              Foreground="{arc:ArcDesignTokenResource Warning}"
+                                              IsVisible="{Binding IsApprovalsCollapsed}" />
+                            </Panel>
+                        </Grid>
+                    </Button>
+                    <ScrollViewer Name="ApprovalScroll"
+                                  Grid.Row="1"
+                                  IsVisible="{Binding !IsApprovalsCollapsed}"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Spacing="8" Margin="8,2,8,4">
+                            <ItemsControl ItemsSource="{Binding PendingApprovals}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Spacing="8" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:BotGroupApprovalCardViewModel">
+                                        <Border Classes="botTodoStrip" Margin="0">
+                                            <StackPanel Spacing="6">
+                                                <Border Classes="guiTag" HorizontalAlignment="Left">
+                                                    <TextBlock Text="{Binding BotName}" TextWrapping="Wrap" />
+                                                </Border>
+                                                <TextBlock Classes="sessionTitle" Text="{Binding Title}" TextWrapping="Wrap" TextTrimming="None" />
+                                                <TextBlock Classes="preview" Text="{Binding Detail}" TextWrapping="Wrap" TextTrimming="None" IsVisible="{Binding HasDetail}" />
+                                                <TextBlock Classes="secondary" Text="{Binding WarningMessage}" TextWrapping="Wrap" TextTrimming="None" IsVisible="{Binding HasWarning}" />
+                                                <ItemsControl ItemsSource="{Binding Options}">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate>
+                                                            <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6" />
+                                                        </ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="vm:BotGroupApprovalOptionViewModel">
+                                                            <Button Classes="botOptionBtn"
+                                                                    Classes.allow="{Binding IsAllow}"
+                                                                    Classes.reject="{Binding IsReject}"
+                                                                    IsEnabled="{Binding !IsActionBusy}"
+                                                                    Command="{Binding ChooseCommand}">
+                                                                <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                                                            </Button>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
             </Border>
         </Grid>
 
@@ -337,6 +413,34 @@
                             <DataTemplate x:DataType="vm:BotGroupTargetChipViewModel">
                                 <Button Classes="wsTabBtn"
                                         Classes.active="{Binding IsSelected}"
+                                        Command="{Binding SelectCommand}">
+                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <Border Width="16" Height="16" CornerRadius="5" Background="{Binding AvatarBrush}">
+                                            <TextBlock Text="{Binding Initial}" Foreground="White" FontSize="9" FontWeight="Bold"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <TextBlock Text="{Binding BotName}" MaxWidth="140" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <!-- @Mention autocomplete candidates -->
+                <ScrollViewer Name="MentionSuggestionsBar"
+                              HorizontalScrollBarVisibility="Hidden"
+                              VerticalScrollBarVisibility="Disabled"
+                              IsVisible="{Binding HasMentionSuggestions}">
+                    <ItemsControl Name="MentionSuggestionsItems" ItemsSource="{Binding MentionSuggestions}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" Spacing="6" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:BotGroupMentionCandidateViewModel">
+                                <Button Classes="wsTabBtn"
                                         Command="{Binding SelectCommand}">
                                     <StackPanel Orientation="Horizontal" Spacing="5">
                                         <Border Width="16" Height="16" CornerRadius="5" Background="{Binding AvatarBrush}">
@@ -455,6 +559,36 @@
                                       IsDestructive="True"
                                       Command="{Binding ConfirmDeleteGroupCommand}" />
             </arcm:ActionSheet>
+
+            <!-- Long-press Message Actions Sheet -->
+            <arcm:ActionSheet Name="MessageActionsSheet"
+                              CancelText="{l:MobileLangResource Cancel}" />
+
+            <!-- Selectable Text Sheet -->
+            <arcm:Sheet Name="SelectTextSheet"
+                        Title="{l:MobileLangResource ConversationSelectText}">
+                <StackPanel Spacing="12">
+                    <TextBox Name="SelectTextField"
+                             IsReadOnly="True"
+                             AcceptsReturn="True"
+                             TextWrapping="Wrap"
+                             MaxHeight="320"
+                             FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                             Background="{arc:ArcDesignTokenResource Surface}"
+                             BorderThickness="1"
+                             BorderBrush="{arc:ArcDesignTokenResource Border}"
+                             CornerRadius="12"
+                             Padding="10" />
+                    <arcm:Button Name="SelectTextCopyAllButton"
+                                 Variant="Filled"
+                                 HorizontalAlignment="Stretch"
+                                 HorizontalContentAlignment="Center"
+                                 Content="{l:MobileLangResource ConversationCopyAll}"
+                                 Click="OnSelectTextCopyAllClick" />
+                </StackPanel>
+            </arcm:Sheet>
+
+            <arcm:Toast Name="GroupToast" />
         </Panel>
     </arcm:Page.Overlay>
 </arcm:Page>
