@@ -93,6 +93,7 @@ public sealed class AgentCatalog : IAgentCatalog
                     def.Accounts ??= existing.Accounts;
                     def.ProviderSupport ??= existing.ProviderSupport;
                     def.Probes ??= existing.Probes;
+                    def.ModelVendor ??= existing.ModelVendor;
                     MergePermissionModeMappings(def, existing);
                 }
                 list[index] = def;

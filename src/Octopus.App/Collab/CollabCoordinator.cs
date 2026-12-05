@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -1562,6 +1563,10 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             : _index.Projects.Where(p => ProjectLocation.IsOnRemoteHost(p) && p.RemoteHost is { Length: > 0 } && p.RemoteId is { Length: > 0 }).ToList();
 
     private sealed record CollabVendorEvidence(string? Vendor, string Source, string BackendKind);
+    private enum JudgeConfirmationState { AwaitingWrite, Queued, Persisting, Failed }
+    private static readonly TimeSpan JudgeConfirmationTimeout = TimeSpan.FromSeconds(30);
+    private const string JudgeConfirmationTimeoutReason = "The independent-judge evidence did not reach the collaboration ledger within 30 seconds.";
+
     private sealed class IndependentJudgeExpectation(
         string parentVendor,
         string parentVendorSource,
@@ -1588,8 +1593,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         public long? ValidatedGeneration { get; set; }
         public ICollabSessionBridge? ValidatedBridge { get; set; }
         public string? ValidatedRuntimeSessionId { get; set; }
-        /// <summary>0 = unclaimed, 1 = a write-completion callback is committing the durable confirmation.</summary>
-        public int ConfirmationState { get; set; }
+        public JudgeConfirmationState ConfirmationState { get; set; }
+        public TaskCompletionSource<bool> ConfirmationOutcome { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         /// <summary>
         /// Monotonic claim token of the in-progress confirmation transaction. Validation/revalidation increments it,
         /// so a finalizer carrying an older token can neither publish a displaced claim nor clear replacement authority.
@@ -2047,7 +2052,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
     private static bool SameFilesystemPath(string? left, string? right)
     {
         if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right)) return false;
-        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         return string.Equals(
             Octopus.App.Common.RealPath.Resolve(Path.GetFullPath(left)).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
             Octopus.App.Common.RealPath.Resolve(Path.GetFullPath(right)).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
@@ -2778,6 +2783,10 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 {
                     return ToolError(IndependentJudgeError("The original independent-judge classification is unavailable; the keyed retry was refused."));
                 }
+                if (classifiedReceipt["status"]?.GetValue<string>() != "planned")
+                {
+                    return ToolError(IndependentJudgeError("The original task was not admitted with verified vendor independence.", classifiedReceipt));
+                }
                 var judgeRetryResponse = new JsonObject
                 {
                     ["task_id"] = dup.TaskId,
@@ -2999,8 +3008,9 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             };
             if (parentEvidence.Vendor is null)
             {
-                independentJudgeReceipt["status"] = "unchecked";
+                independentJudgeReceipt["status"] = "refused";
                 independentJudgeReceipt["reason"] = "parent_vendor_unknown";
+                return ToolError(IndependentJudgeError("The caller has no verified model vendor. Start the caller with a backend whose vendor is known before requesting an independent judge.", independentJudgeReceipt));
             }
             else if (judgeEvidence.Vendor is null)
             {
@@ -3546,12 +3556,17 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         }
         lock (_snapshotAuthorityGate)
         {
+            if (!_independentJudgeExpectations.TryGetValue(itemId, out var current) || !ReferenceEquals(current, expectation)
+                || current.ConfirmationState == JudgeConfirmationState.Failed)
+            {
+                return "The independent-judge confirmation is no longer active for this delivery.";
+            }
             expectation.LaunchValidated = true;
             expectation.ValidatedGeneration = actualEvidence!.Generation;
             expectation.ValidatedBridge = bridge;
             expectation.ValidatedRuntimeSessionId = actualEvidence.RuntimeSessionId;
             // A validation pin belongs to exactly one launch generation: any earlier write-capture is void here.
-            expectation.ConfirmationState = 0;
+            expectation.ConfirmationState = JudgeConfirmationState.AwaitingWrite;
             expectation.ConfirmationClaim++;
         }
         return null;
@@ -3569,6 +3584,47 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 && (taskId is null || string.Equals(expectation.TaskId, taskId, StringComparison.Ordinal));
         }
     }
+
+    private async Task<string?> WaitForIndependentJudgeReportAsync(
+        string itemId, string threadId, string? deliveryId, CancellationToken ct)
+    {
+        Task<bool>? outcome = null;
+        lock (_snapshotAuthorityGate)
+        {
+            if (_independentJudgeExpectations.TryGetValue(itemId, out var expectation)
+                && string.Equals(expectation.ThreadId, threadId, StringComparison.Ordinal)
+                && (deliveryId is null || string.Equals(expectation.DeliveryId, deliveryId, StringComparison.Ordinal)))
+            {
+                outcome = expectation.ConfirmationOutcome.Task;
+            }
+        }
+        if (outcome is null)
+        {
+            // A restarted or retired judge can have a task receipt but no active confirmation producer.
+            lock (_ledger.Gate)
+            {
+                var judge = _ledger.Tasks.Values.FirstOrDefault(t => t.IndependentJudgeRequested
+                    && t.TargetItemId == itemId && t.ThreadId == threadId);
+                return judge is null || HasDurableIndependentJudgeEvidenceLocked(judge.TaskId, itemId)
+                    ? null
+                    : "No durable independent-judge confirmation exists for this task; this final report was not recorded.";
+            }
+        }
+        try
+        {
+            return await outcome.WaitAsync(JudgeConfirmationTimeout, ct).ConfigureAwait(false)
+                ? null
+                : "The independent-judge confirmation failed; this final report was not recorded.";
+        }
+        catch (TimeoutException)
+        {
+            return "Independent-judge confirmation is still pending; this final report was not recorded. Retry with the same idempotency key once confirmation is available.";
+        }
+    }
+
+    private bool HasDurableIndependentJudgeEvidenceLocked(string taskId, string itemId) =>
+        _ledger.Inbox.Any(e => e.Kind == "independent_judge_confirmed" && e.TaskId == taskId
+            && e.ActorItemId == itemId && !_ledger.IsEventPublicationDeferred(e.EventId));
 
     public IndependentJudgeWriteAuthority? CaptureIndependentJudgeWriteAuthority(string itemId, ICollabSessionBridge bridge)
     {
@@ -3694,12 +3750,10 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         {
             if (!_independentJudgeExpectations.TryGetValue(itemId, out expectation)
                 || !expectation.LaunchValidated
-                || expectation.ConfirmationState != 0
+                || expectation.ConfirmationState != JudgeConfirmationState.AwaitingWrite
                 || expectation.ConfirmationClaim != writeAuthority.Claim
                 || !ReferenceEquals(expectation.ValidatedBridge, writeAuthority.Bridge)
-                || !ReferenceEquals(_sessions.Find(itemId), writeAuthority.Bridge)
                 || expectation.ValidatedGeneration != writeAuthority.Generation
-                || writeAuthority.Bridge.CurrentSessionGeneration != writeAuthority.Generation
                 || !string.Equals(expectation.ValidatedRuntimeSessionId ?? "", writeAuthority.RuntimeSessionId ?? "", StringComparison.Ordinal)
                 || !string.Equals(taskId, expectation.TaskId, StringComparison.Ordinal)
                 || !string.Equals(threadId, expectation.ThreadId, StringComparison.Ordinal)
@@ -3724,19 +3778,48 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         {
             if (!_independentJudgeExpectations.TryGetValue(itemId, out var current)
                 || !ReferenceEquals(current, expectation)
-                || current.ConfirmationState != 0
+                || current.ConfirmationState != JudgeConfirmationState.AwaitingWrite
                 || current.ConfirmationClaim != writeAuthority.Claim)
             {
                 return;
             }
-            current.ConfirmationState = 1;
+            current.ConfirmationState = JudgeConfirmationState.Queued;
         }
 
         // The durable transaction is multi-megabyte ledger I/O: never inside the shared transport write loop.
-        _ = Task.Run(() => CommitIndependentJudgeConfirmation(itemId, expectation, writeAuthority));
+        _ = ObserveIndependentJudgeConfirmationAsync(itemId, expectation, writeAuthority);
     }
 
-    private void CommitIndependentJudgeConfirmation(string itemId, IndependentJudgeExpectation expectation, IndependentJudgeWriteAuthority writeAuthority)
+    private async Task ObserveIndependentJudgeConfirmationAsync(
+        string itemId, IndependentJudgeExpectation expectation, IndependentJudgeWriteAuthority authority)
+    {
+        var queuedAt = Stopwatch.GetTimestamp();
+        var commit = Task.Run(() => CommitIndependentJudgeConfirmation(itemId, expectation, authority, queuedAt));
+        try
+        {
+            try
+            {
+                await commit.WaitAsync(JudgeConfirmationTimeout).ConfigureAwait(false);
+            }
+            catch (TimeoutException) when (!commit.IsCompleted)
+            {
+                FailIndependentJudgeConfirmation(itemId, expectation, authority, JudgeConfirmationTimeoutReason, queuedOnly: true);
+                StartupTrace.Log("collab:judge-confirmation-timeout", expectation.TaskId);
+                // Once a filesystem commit has started it owns the durable result. Observe it even if callers
+                // have stopped waiting so an in-progress write cannot be reported as definitely rolled back.
+                await commit.ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            StartupTrace.LogException("collab:judge-confirmation", ex);
+            FailIndependentJudgeConfirmation(itemId, expectation, authority,
+                "The independent-judge confirmation failed unexpectedly; no positive evidence was published.");
+        }
+    }
+
+    private void CommitIndependentJudgeConfirmation(
+        string itemId, IndependentJudgeExpectation expectation, IndependentJudgeWriteAuthority writeAuthority, long queuedAt)
     {
         var payload = new JsonObject
         {
@@ -3755,6 +3838,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         string? ownerItemId = null;
         var appendRejected = false;
         var replayedExisting = false;
+        var queueExpired = false;
         // Commit/retirement ordering: retirement, reconnect and replacement take effect at the revalidation inside
         // the persistence-gate critical section below. Once staging passes, the write is durable truth because it
         // completed while the exact pinned authority was still live; a later revalidated launch replays through the
@@ -3775,7 +3859,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     IndependentJudgeCommitStageForTests?.Invoke();
                     if (!_independentJudgeExpectations.TryGetValue(itemId, out var current)
                         || !ReferenceEquals(current, expectation)
-                        || current.ConfirmationState != 1
+                        || current.ConfirmationState != JudgeConfirmationState.Queued
                         || current.ConfirmationClaim != writeAuthority.Claim
                         || current.ValidatedBridge is null
                         || current.ValidatedGeneration is null)
@@ -3795,10 +3879,17 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     }
                     if (!_ledger.Tasks.TryGetValue(expectation.TaskId, out var task)
                         || !string.Equals(task.TargetItemId, itemId, StringComparison.Ordinal)
-                        || !string.Equals(task.DeliveryId, expectation.DeliveryId, StringComparison.Ordinal))
+                        || !string.Equals(task.DeliveryId, expectation.DeliveryId, StringComparison.Ordinal)
+                        || task.Status is CollabTaskStatus.Cancelled or CollabTaskStatus.Failed)
                     {
                         return null;
                     }
+                    if (Stopwatch.GetElapsedTime(queuedAt) >= JudgeConfirmationTimeout)
+                    {
+                        queueExpired = true;
+                        return null;
+                    }
+                    current.ConfirmationState = JudgeConfirmationState.Persisting;
                     ownerItemId = task.CallerItemId;
                     // An already committed event for this exact key is durable evidence: this transition is a replay.
                     // The persistence gate serializes transitions, so any transaction that inserted it has fully
@@ -3852,34 +3943,19 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
         if (!staged && !appendRejected)
         {
-            // The write was superseded before commit (replacement generation or retired session): no evidence,
-            // no cleanup - a revalidated launch publishes its own write through the same idempotency key.
+            // A revalidated launch owns a different claim. If there is no successor claim, resolve this delivery
+            // as failed so a stale session cannot leave the judge (and its waiters) pending indefinitely.
+            FailIndependentJudgeConfirmation(itemId, expectation, writeAuthority,
+                queueExpired ? JudgeConfirmationTimeoutReason
+                    : "The judge session changed before its prompt-write confirmation could be committed.",
+                queuedOnly: true);
             return;
         }
 
         if (!committed || !staged)
         {
-            // Keep the exact expectation installed while ordinary failure settlement runs. Removing it first opens
-            // a race in which a fast report stops seeing the required confirmation and completes before the failure
-            // is applied. Reports before removal remain held; reports after removal meet an already failed task.
-            FailIndependentJudgeExpectationDirectly(
-                itemId,
-                expectation,
+            FailIndependentJudgeConfirmation(itemId, expectation, writeAuthority,
                 "The independent-judge confirmation could not be persisted; no positive evidence was published.");
-            lock (_snapshotAuthorityGate)
-            {
-                if (_independentJudgeExpectations.TryGetValue(itemId, out var current)
-                    && ReferenceEquals(current, expectation)
-                    && current.ConfirmationClaim == writeAuthority.Claim)
-                {
-                    _independentJudgeExpectations.Remove(itemId);
-                }
-            }
-            // A report already in flight can install its held closure while settlement is running; discard that
-            // exact held success only after the expectation is gone so it can never be released or replayed.
-            DiscardJudgeHeldCompletion(expectation.TaskId);
-            _ledger.SignalWaiters(expectation.ThreadId, [expectation.TaskId]);
-            RaiseChanged(itemId);
             return;
         }
 
@@ -3887,6 +3963,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         lock (_snapshotAuthorityGate)
         {
             expectation.ConfirmationPublished = true;
+            expectation.ConfirmationOutcome.TrySetResult(true);
             if (_independentJudgeExpectations.TryGetValue(itemId, out var current)
                 && ReferenceEquals(current, expectation)
                 && current.ConfirmationClaim == writeAuthority.Claim)
@@ -3902,26 +3979,77 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         RaiseChangedForItems(CollabChangeKind.Activity, ownerItemId, itemId);
     }
 
+    private void FailIndependentJudgeConfirmation(
+        string itemId, IndependentJudgeExpectation expectation, IndependentJudgeWriteAuthority authority,
+        string reason, bool queuedOnly = false)
+    {
+        lock (_snapshotAuthorityGate)
+        {
+            if (!_independentJudgeExpectations.TryGetValue(itemId, out var current)
+                || !ReferenceEquals(current, expectation)
+                || current.ConfirmationClaim != authority.Claim
+                || current.ConfirmationPublished
+                || current.ConfirmationState == JudgeConfirmationState.Failed
+                || (queuedOnly && current.ConfirmationState != JudgeConfirmationState.Queued))
+            {
+                return;
+            }
+            current.ConfirmationState = JudgeConfirmationState.Failed;
+        }
+
+        // Keep the guard installed until ordinary failure settlement has closed the exact delivery.
+        var settled = false;
+        try
+        {
+            FailIndependentJudgeExpectationDirectly(itemId, expectation, reason);
+            settled = true;
+        }
+        catch (Exception ex)
+        {
+            StartupTrace.LogException("collab:judge-confirmation-settlement", ex);
+        }
+        finally
+        {
+            lock (_snapshotAuthorityGate)
+            {
+                if (settled && _independentJudgeExpectations.TryGetValue(itemId, out var current) && ReferenceEquals(current, expectation))
+                {
+                    _independentJudgeExpectations.Remove(itemId);
+                }
+            }
+            DiscardJudgeHeldCompletion(expectation.TaskId);
+            _ledger.SignalWaiters(expectation.ThreadId, [expectation.TaskId]);
+            RaiseChanged(itemId);
+        }
+    }
+
     /// <summary>
     /// Failure of required judge evidence settles the exact admitted task/thread/delivery from the retained
     /// expectation, even when a fast report already consumed or explicitly settled that pending delivery.
     /// </summary>
     private void FailIndependentJudgeExpectationDirectly(string itemId, IndependentJudgeExpectation expectation, string reason)
     {
-        DiscardJudgeHeldCompletion(expectation.TaskId);
-        if (expectation.HeldDurableEventId is { } heldEventId)
+        try
         {
-            FinishDurableEventPublication(heldEventId);
+            DiscardJudgeHeldCompletion(expectation.TaskId);
+            if (expectation.HeldDurableEventId is { } heldEventId)
+            {
+                FinishDurableEventPublication(heldEventId);
+            }
+            AbortTasksForTarget(
+                itemId,
+                reason,
+                failed: true,
+                allOpenTasks: false,
+                wakeCaller: true,
+                turn: new CollabTurnRef(expectation.ThreadId, expectation.TaskId, expectation.DeliveryId),
+                exitReason: "independent_judge_confirmation_unavailable",
+                exactTaskIds: new HashSet<string>(StringComparer.Ordinal) { expectation.TaskId });
         }
-        AbortTasksForTarget(
-            itemId,
-            reason,
-            failed: true,
-            allOpenTasks: false,
-            wakeCaller: true,
-            turn: new CollabTurnRef(expectation.ThreadId, expectation.TaskId, expectation.DeliveryId),
-            exitReason: "independent_judge_confirmation_unavailable",
-            exactTaskIds: new HashSet<string>(StringComparer.Ordinal) { expectation.TaskId });
+        finally
+        {
+            expectation.ConfirmationOutcome.TrySetResult(false);
+        }
     }
 
     private readonly Dictionary<string, (string Label, string? Summary, string? ExitReason)> _judgeHeldCompletions = new(StringComparer.Ordinal);
@@ -3936,8 +4064,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         lock (_snapshotAuthorityGate)
         {
             var inFlight = _independentJudgeExpectations.Values.Any(e =>
-                (e.ConfirmationState is 0 or 1)
-                && !e.ConfirmationPublished
+                !e.ConfirmationPublished
                 && string.Equals(e.TaskId, task.TaskId, StringComparison.Ordinal));
             if (!inFlight) return false;
             _judgeHeldCompletions[task.TaskId] = (label, summary, exitReason);
@@ -4399,6 +4526,12 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             && request.Artifacts.Count == 0
             && request.ModifiedFiles.Count == 0;
 
+        if (!pureConversation && outcome is not (CollabResults.Continue or CollabResults.NeedsInput or CollabResults.Blocked)
+            && await WaitForIndependentJudgeReportAsync(callerItemId, threadId, request.DeliveryId, ct).ConfigureAwait(false) is { } evidenceError)
+        {
+            return ToolError(IndependentJudgeError(evidenceError));
+        }
+
         var key = string.IsNullOrWhiteSpace(request.IdempotencyKey) ? null : request.IdempotencyKey.Trim();
         if (key is not null)
         {
@@ -4440,35 +4573,14 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             return ToolError(result.Error ?? "Failed to reply to thread.");
         }
 
-        // The local ledger records this reply; the same typed result rides the running turn so a remote mirror can
-        // settle its own task with the identical delivery id and references. A judge-held report has no visible
-        // successful result yet, so mirror publication is deferred with the ordinary projection replay.
-        var publishedDeliveryId = result.BoundDeliveryId ?? request.DeliveryId;
-        var publication = result.JudgeEvidenceHeld
-            ? CollabReportPublication.NotAttempted
-            : PublishStructuredReply(callerItemId, threadId, publishedDeliveryId, pureConversation, result);
-
         if (result.JudgeEvidenceHeld)
         {
-            return ToolOk(new JsonObject
-            {
-                ["thread_id"] = threadId,
-                ["round"] = result.Round,
-                ["status"] = status,
-                ["recorded"] = true,
-                ["delivery"] = "awaiting_judge_confirmation",
-                ["wakeup_delivered"] = false,
-                ["reply_id"] = result.MessageId,
-                ["delivery_id"] = result.BoundDeliveryId,
-                ["outcome"] = result.Outcome,
-                ["summary"] = result.Summary,
-                ["artifacts"] = ToJsonArray(result.Artifacts),
-                ["modified_files"] = ToJsonArray(result.ModifiedFiles),
-                ["exit_reason"] = result.ExitReason,
-                ["structured_result"] = StructuredResultJson(result.Outcome, result.Summary, result.Artifacts, result.ModifiedFiles),
-                ["note"] = "Report accepted; independent-judge projection is held until the required prompt-write confirmation is durable.",
-            });
+            return ToolError(IndependentJudgeError("Independent-judge confirmation is still pending; no final report was acknowledged."));
         }
+
+        // Mirror the locally recorded reply with its exact delivery id and result.
+        var publishedDeliveryId = result.BoundDeliveryId ?? request.DeliveryId;
+        var publication = PublishStructuredReply(callerItemId, threadId, publishedDeliveryId, pureConversation, result);
 
         var foreignHostReport = result.RecipientItemId?.StartsWith("remote:", StringComparison.Ordinal) == true;
         var mirrorPublished = publication == CollabReportPublication.Published;
@@ -4902,7 +5014,12 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     && thread.ParticipantItemIds.Contains(settledRecipientId, StringComparer.Ordinal)
                         ? settledRecipientId
                         : ResolveReplyRecipientLocked(thread, callerItemId);
-                var judgeEvidenceHeldAtReserve = HasUnresolvedIndependentJudgeEvidence(callerItemId, effectiveDeliveryId, threadId, taskOwnerTaskId);
+                if (!pureConversation && !taskProjectionBlocked
+                    && outcome is not (CollabResults.Continue or CollabResults.NeedsInput or CollabResults.Blocked)
+                    && HasUnresolvedIndependentJudgeEvidence(callerItemId, effectiveDeliveryId, threadId, taskOwnerTaskId))
+                {
+                    return ToolError(IndependentJudgeError("Independent-judge confirmation is still pending; no final report was recorded."));
+                }
                 var messageId = _ledger.NextId("msg");
                 var round = thread.Hops + 1;
                 var exitReason = CollabResults.ExitReasonForOutcome(outcome);
@@ -4924,20 +5041,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     ["task_projection_blocked"] = taskProjectionBlocked ? true : null,
                     ["pure_conversation"] = pureConversation ? true : null,
                 };
-                if (judgeEvidenceHeldAtReserve)
-                {
-                    // A keyed report may be durable before its judge confirmation. Until that evidence exists the
-                    // receipt must not expose the successful result; the exact in-memory closure restores these
-                    // fields and re-drives ordinary projection after the confirmation commit.
-                    eventPayload["message"] = "[held pending independent-judge confirmation]";
-                    eventPayload["status"] = "held";
-                    eventPayload.Remove("outcome");
-                    eventPayload.Remove("summary");
-                    eventPayload.Remove("artifacts");
-                    eventPayload.Remove("modified_files");
-                    eventPayload.Remove("exit_reason");
-                    eventPayload["judge_evidence_held"] = true;
-                }
                 CollabInboxEvent created;
                 try
                 {
@@ -5019,14 +5122,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 }
                 lock (_ledger.Gate)
                 {
-                    var stillHeld = HasUnresolvedIndependentJudgeEvidence(
-                        callerItemId,
-                        reservation.DeliveryId,
-                        reservation.ThreadId,
-                        reservation.TaskOwnerTaskId);
-                    _ledger.TrySetEventState(
-                        reservation.EventId,
-                        stillHeld ? "judge_evidence_held" : "recorded");
+                    _ledger.TrySetEventState(reservation.EventId, "recorded");
                 }
             }
 
@@ -5074,31 +5170,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
         if (judgeEvidenceHeld)
         {
-            // The receipt is visible in its redacted held state, but the successful result and its projection are not.
-            // Release only cursor publication here; the delivery claim remains owned by this event until replay settles.
             lock (_ledger.Gate) { _ledger.ReleaseEventPublication(reservation.EventId); }
-            var heldPayload = new JsonObject
-            {
-                ["thread_id"] = reservation.ThreadId,
-                ["round"] = result.Round,
-                ["status"] = reservation.Status,
-                ["recorded"] = true,
-                ["deduplicated"] = reservation.Duplicate,
-                ["event_id"] = reservation.EventId,
-                ["seq"] = reservation.Seq,
-                ["delivery"] = "awaiting_judge_confirmation",
-                ["wakeup_delivered"] = false,
-                ["reply_id"] = result.MessageId ?? reservation.MessageId,
-                ["delivery_id"] = result.BoundDeliveryId,
-                ["outcome"] = reservation.Outcome,
-                ["summary"] = reservation.Summary,
-                ["artifacts"] = ToJsonArray(reservation.Artifacts),
-                ["modified_files"] = ToJsonArray(reservation.ModifiedFiles),
-                ["exit_reason"] = reservation.ExitReason,
-                ["structured_result"] = StructuredResultJson(reservation.Outcome, reservation.Summary, reservation.Artifacts, reservation.ModifiedFiles),
-                ["note"] = "Report receipt recorded durably; independent-judge projection is held until the required prompt-write confirmation is durable.",
-            };
-            return ToolOk(heldPayload);
+            return ToolError(IndependentJudgeError("Independent-judge confirmation is still pending; no final report was acknowledged."));
         }
 
         var recipient = reservation.Payload["recipient"]?.GetValue<string>();
@@ -7392,6 +7465,11 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                         false,
                         false,
                         JudgeEvidenceHeld: true);
+                }
+                if (_ledger.Tasks.TryGetValue(heldJudgeTaskId, out var judge) && judge.IndependentJudgeRequested
+                    && !HasDurableIndependentJudgeEvidenceLocked(judge.TaskId, responderItemId))
+                {
+                    return ReplyRecord.Fail("No durable independent-judge confirmation exists for this task.");
                 }
             }
             if (alreadyProjected)

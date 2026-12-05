@@ -2264,9 +2264,17 @@ internal sealed class CollabLedger : IDisposable
                 }
 
                 snapshotVersion = _dirtyVersion;
-                PruneInMemoryIfOversizedLocked();
-                doc = ToDocument();
-                snapshotBatchIds = doc.Batches.Select(b => b.BatchId).ToHashSet(StringComparer.Ordinal);
+                try
+                {
+                    PruneInMemoryIfOversizedLocked();
+                    doc = ToDocument();
+                    snapshotBatchIds = doc.Batches.Select(b => b.BatchId).ToHashSet(StringComparer.Ordinal);
+                }
+                catch
+                {
+                    rollbackLocked(eventId);
+                    throw;
+                }
                 if (!doc.Inbox.Any(e => string.Equals(e.EventId, eventId, StringComparison.Ordinal)))
                 {
                     // Publication requires the event in the persisted projection; an aged-out or otherwise
@@ -2278,7 +2286,16 @@ internal sealed class CollabLedger : IDisposable
 
             // Serialize and save outside Gate so concurrent collab operations never stall behind I/O,
             // while _persistGate prevents any other flush from capturing the staged event before commit or rollback.
-            var saved = _store.Save(stream => JsonSerializer.Serialize(stream, doc, Json.CollabLedgerDocument));
+            bool saved;
+            try
+            {
+                saved = _store.Save(stream => JsonSerializer.Serialize(stream, doc, Json.CollabLedgerDocument));
+            }
+            catch
+            {
+                lock (Gate) { rollbackLocked(eventId); }
+                throw;
+            }
 
             lock (Gate)
             {

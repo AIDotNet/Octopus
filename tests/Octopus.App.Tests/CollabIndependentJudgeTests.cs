@@ -257,17 +257,19 @@ public sealed class CollabIndependentJudgeTests
     }
 
     [Avalonia.Headless.XUnit.AvaloniaFact, FreshApp]
-    public async Task Unknown_parent_vendor_uses_upstream_fallback_but_labels_the_check_unchecked()
+    public async Task Unknown_parent_vendor_refuses_a_requested_independent_judge_without_admission()
     {
         var ct = TestContext.Current.CancellationToken;
         using var fixture = new RepoFixture();
-        var (_, parent, bridge, coordinator) = await SetUpAsync(fixture, parentAgent: "opencode", parentBackend: "provider:missing");
+        var (project, parent, bridge, coordinator) = await SetUpAsync(fixture, parentAgent: "opencode", parentBackend: "provider:missing");
         bridge.LaunchedEvidence = new CollabLaunchEvidence(null, fixture.Worktree, null, "provider:missing");
         var prepared = await PrepareAsync(coordinator, parent.Id, ct);
-        var result = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", DelegateRequest("cc", "unchecked parent", prepared["snapshot_id"]!.GetValue<string>(), true), ct));
-        Assert.Null(result["error"]);
-        Assert.Equal("unchecked", result["independent_judge"]?["status"]?.GetValue<string>());
+        var before = project.Items.Count;
+        var result = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", DelegateRequest("cc", "unknown parent", prepared["snapshot_id"]!.GetValue<string>(), true), ct));
+        Assert.Equal("independent_judge_unavailable", result["error"]?.GetValue<string>());
+        Assert.Equal("refused", result["independent_judge"]?["status"]?.GetValue<string>());
         Assert.Equal("parent_vendor_unknown", result["independent_judge"]?["reason"]?.GetValue<string>());
+        Assert.Equal(before, project.Items.Count);
     }
 
     [Avalonia.Headless.XUnit.AvaloniaFact, FreshApp]
@@ -1181,8 +1183,11 @@ public sealed class CollabIndependentJudgeTests
         generationField.SetValue(vm, before + 1);
 
         session.StoredSubmissionCallback!.Invoke();
-        var published = await PumpUntilAsync(() => ConfirmationVisible(coordinator, parent.Id, taskId, ct), 1500, ct);
-        Assert.False(published, "a write completing on a runtime retired by reconnect must never publish judge confirmation");
+        await WaitUntilAsync(
+            () => coordinator.GetTasksForItem(parent.Id).Any(task => task.TaskId == taskId && task.Status == CollabTaskStatus.Failed),
+            "a retired runtime's unconfirmed task to fail",
+            ct);
+        Assert.False(ConfirmationVisible(coordinator, parent.Id, taskId, ct));
     }
 
     [Avalonia.Headless.XUnit.AvaloniaFact, FreshApp]
@@ -1218,8 +1223,11 @@ public sealed class CollabIndependentJudgeTests
         };
         hookProperty!.SetValue(coordinator, replaceAtCommitStage);
         session.StoredSubmissionCallback!.Invoke();
-        var published = await PumpUntilAsync(() => ConfirmationVisible(coordinator, parent.Id, taskId, ct), 1500, ct);
-        Assert.False(published, "a write whose registered session was replaced at the commit boundary must never publish judge confirmation");
+        await WaitUntilAsync(
+            () => coordinator.GetTasksForItem(parent.Id).Any(task => task.TaskId == taskId && task.Status == CollabTaskStatus.Failed),
+            "the revoked confirmation claim to fail its task",
+            ct);
+        Assert.False(ConfirmationVisible(coordinator, parent.Id, taskId, ct));
         Assert.Equal(1, replacements);
     }
 
@@ -1299,6 +1307,46 @@ public sealed class CollabIndependentJudgeTests
     }
 
     [Avalonia.Headless.XUnit.AvaloniaFact, FreshApp]
+    public async Task A_confirmation_exception_fails_the_delivery_and_does_not_acknowledge_the_waiting_report()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new RepoFixture();
+        var (project, parent, _, coordinator) = await SetUpAsync(fixture, parentAgent: "codex", parentBackend: "account:default");
+        var prepared = await PrepareAsync(coordinator, parent.Id, ct);
+        var pin = prepared["snapshot_id"]!.GetValue<string>();
+        var (receipt, session) = await DelegateJudgeWithCapturedWriteAsync(project, parent, coordinator, pin, "judge store exception", ct, holdInFlight: true);
+        var taskId = receipt["task_id"]!.GetValue<string>();
+        var threadId = receipt["thread_id"]!.GetValue<string>();
+        var childId = receipt["session_id"]!.GetValue<string>();
+        var report = new JsonObject
+        {
+            ["thread_id"] = threadId,
+            ["delivery_id"] = receipt["delivery_id"]!.GetValue<string>(),
+            ["message"] = "This verdict requires durable confirmation.",
+            ["status"] = "agreed",
+        };
+        var submission = coordinator.CallToolAsync(childId, "reply_thread", report, ct);
+        Assert.False(submission.IsCompleted);
+        var hook = typeof(CollabCoordinator).GetProperty("IndependentJudgeCommitStageForTests",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(hook);
+        hook.SetValue(coordinator, (Action)(() => throw new InvalidOperationException("Synthetic confirmation fault.")));
+        session.StoredSubmissionCallback!.Invoke();
+
+        var response = Body(await submission.WaitAsync(TimeSpan.FromSeconds(8), ct));
+        Assert.Equal("independent_judge_unavailable", response["error"]?.GetValue<string>());
+        Assert.Null(response["recorded"]);
+        Assert.Contains(coordinator.GetTasksForItem(parent.Id), task => task.TaskId == taskId && task.Status == CollabTaskStatus.Failed);
+        Assert.False(ConfirmationVisible(coordinator, parent.Id, taskId, ct));
+        var retryReport = (JsonObject)report.DeepClone();
+        retryReport["idempotency_key"] = "after-failed-confirmation";
+        var retry = Body(await coordinator.CallToolAsync(childId, "reply_thread", retryReport, ct));
+        Assert.Equal("independent_judge_unavailable", retry["error"]?.GetValue<string>());
+        Assert.Null(retry["recorded"]);
+        Assert.DoesNotContain(coordinator.FindThread(threadId)!.Messages, message => message.Outcome == CollabResults.Agreed);
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact, FreshApp]
     public async Task Named_judge_retry_binds_the_effective_configuration_snapshot_within_admission()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -1349,7 +1397,7 @@ public sealed class CollabIndependentJudgeTests
     }
 
     [Avalonia.Headless.XUnit.AvaloniaFact, FreshApp]
-    public async Task An_explicit_report_before_capture_is_withheld_and_replayed_once_after_confirmation()
+    public async Task An_explicit_report_before_capture_is_acknowledged_only_after_confirmation()
     {
         var ct = TestContext.Current.CancellationToken;
         using var fixture = new RepoFixture();
@@ -1370,10 +1418,8 @@ public sealed class CollabIndependentJudgeTests
             ["status"] = "agreed",
             ["idempotency_key"] = "judge-explicit-before-capture",
         };
-        var accepted = Body(await coordinator.CallToolAsync(childId, "reply_thread", report, ct));
-        Assert.Null(accepted["error"]);
-        Assert.True(accepted["recorded"]!.GetValue<bool>());
-        Assert.False(accepted["deduplicated"]!.GetValue<bool>());
+        var submission = coordinator.CallToolAsync(childId, "reply_thread", report, ct);
+        Assert.False(submission.IsCompleted);
 
         Assert.Contains(coordinator.GetTasksForItem(parent.Id), task => task.TaskId == taskId && task.Status == CollabTaskStatus.Running);
         Assert.DoesNotContain(coordinator.FindThread(threadId)!.Messages, message => message.Outcome == CollabResults.Agreed);
@@ -1381,6 +1427,10 @@ public sealed class CollabIndependentJudgeTests
         Assert.False(ConfirmationVisible(coordinator, parent.Id, taskId, ct));
 
         session.StoredSubmissionCallback!.Invoke();
+        var accepted = Body(await submission.WaitAsync(TimeSpan.FromSeconds(8), ct));
+        Assert.Null(accepted["error"]);
+        Assert.True(accepted["recorded"]!.GetValue<bool>());
+        Assert.False(accepted["deduplicated"]!.GetValue<bool>());
         await WaitUntilAsync(
             () => coordinator.GetTasksForItem(parent.Id).Any(task => task.TaskId == taskId && task.Status == CollabTaskStatus.Completed),
             "confirmation to release the withheld explicit report",
@@ -1515,19 +1565,21 @@ public sealed class CollabIndependentJudgeTests
         var childId = receipt["session_id"]!.GetValue<string>();
         await coordinator.CallToolAsync(parent.Id, "batch_seal", new JsonObject { ["batch_id"] = batchId }, ct);
 
-        var accepted = Body(await coordinator.CallToolAsync(childId, "reply_thread", new JsonObject
+        var submission = coordinator.CallToolAsync(childId, "reply_thread", new JsonObject
         {
             ["thread_id"] = threadId,
             ["delivery_id"] = deliveryId,
             ["message"] = "Batch member is done.",
             ["status"] = "agreed",
             ["idempotency_key"] = "judge-batch-" + joinPolicy,
-        }, ct));
-        Assert.Null(accepted["error"]);
+        }, ct);
+        Assert.False(submission.IsCompleted);
         Assert.Contains(coordinator.GetTasksForItem(parent.Id), task => task.TaskId == taskId && task.Status == CollabTaskStatus.Running);
         Assert.Empty(parentBridge.DeliveredPrompts);
 
         session.StoredSubmissionCallback!.Invoke();
+        var accepted = Body(await submission.WaitAsync(TimeSpan.FromSeconds(8), ct));
+        Assert.Null(accepted["error"]);
         await WaitUntilAsync(
             () => parentBridge.DeliveredPrompts.Count == 1,
             joinPolicy + " batch wake after durable confirmation",
