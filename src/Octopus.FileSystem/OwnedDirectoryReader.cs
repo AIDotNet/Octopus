@@ -69,7 +69,12 @@ public sealed class OwnedDirectoryReader : IDisposable
     {
         bytes = [];
         error = "the artifact could not be opened inside the verified workspace.";
-        if (_disposed || parts.Count == 0 || parts.Any(part => part.Length == 0 || part is "." or ".." || part.Contains('/') || part.Contains('\\'))) return false;
+        if (_disposed || parts.Count == 0 || parts.Any(part => part.Length == 0 || part is "." or ".."
+                || part.Contains('/') || part.Contains('\\') || part.Contains('\0')
+                || part.Equals(".git", StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
         var fd = OpenFileByParts(parts);
         if (fd < 0) return false;
         var handle = new SafeFileHandle(fd, ownsHandle: true);

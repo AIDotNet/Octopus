@@ -780,11 +780,39 @@ public sealed class CollabSourceSnapshotTests
     }
 
     [AvaloniaFact, FreshApp]
+    public async Task Only_snapshot_owner_can_release_pin_and_remove_capture_storage()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new SnapshotFixture();
+        var (project, parent, _, coordinator) = await SetUpCallerAsync(fixture);
+        var prepared = Body(await PrepareAsync(coordinator, parent.Id, ct));
+        var snapshotId = prepared["snapshot_id"]!.GetValue<string>();
+        var service = AppHost.Get<ICollabSourceSnapshotService>();
+        var store = service.Find(snapshotId)!.StoreDirectory;
+        Assert.False(Directory.Exists(Path.Combine(store, "capture-check")));
+
+        var outsider = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", WorkingDirectory = fixture.FeatureWorktree };
+        AppHost.Get<IProjectService>().AddItem(project, outsider);
+        var input = new JsonObject { ["snapshot_id"] = snapshotId };
+        var refused = Body(await coordinator.CallToolAsync(outsider.Id, "release_source_snapshot", input, ct));
+        Assert.Equal("source_snapshot_unavailable", refused["error"]?.GetValue<string>());
+        Assert.True(Directory.Exists(store));
+
+        var release = Body(await coordinator.CallToolAsync(parent.Id, "release_source_snapshot", input, ct));
+        Assert.True(release["released"]!.GetValue<bool>());
+        Assert.Null(service.Find(snapshotId));
+        Assert.False(Directory.Exists(store));
+        var delegation = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task",
+            DelegateRequest("codex", "a retired pin", "worktree", snapshotId), ct));
+        Assert.Equal("source_snapshot_unavailable", delegation["error"]?.GetValue<string>());
+    }
+
+    [AvaloniaFact, FreshApp]
     public async Task Head_only_snapshot_materializes_the_pinned_commit_without_dirty_or_uncommitted_bytes()
     {
         var ct = TestContext.Current.CancellationToken;
         using var fixture = new SnapshotFixture();
-        var (_, parent, _, coordinator) = await SetUpCallerAsync(fixture);
+        var (project, parent, _, coordinator) = await SetUpCallerAsync(fixture);
         var prepared = Body(await coordinator.CallToolAsync(parent.Id, "prepare_source_snapshot", new JsonObject { ["include_uncommitted"] = false }, ct));
         Assert.True(prepared["error"] is null, prepared.ToJsonString());
         HoldDelegatedGuiTurnsInFlight();
@@ -798,7 +826,12 @@ public sealed class CollabSourceSnapshotTests
         Assert.Null(result["error"]);
         var copy = result["working_directory"]!.GetValue<string>();
         Assert.Equal(fixture.FeatureHead, Git(copy, "rev-parse", "HEAD").Trim());
-        Assert.Equal("feature-commit\n", File.ReadAllText(Path.Combine(copy, "version")));
+        Assert.Equal("feature-commit", Assert.Single(File.ReadAllLines(Path.Combine(copy, "version"))));
+        var workspaceId = result["workspace_id"]!.GetValue<string>();
+        Assert.Contains(project.Workspaces, workspace => workspace.Id == workspaceId);
+        var workspace = Body(await coordinator.CallToolAsync(parent.Id, "workspace_status",
+            new JsonObject { ["task_id"] = result["task_id"]!.GetValue<string>() }, ct));
+        Assert.Equal(workspaceId, workspace["workspace_id"]?.GetValue<string>());
         Assert.False(File.Exists(Path.Combine(copy, "payload.txt")));
         Assert.Equal("", Git(copy, "status", "--porcelain=v1", "--untracked-files=all"));
     }
@@ -1207,7 +1240,7 @@ public sealed class CollabSourceSnapshotTests
         var path = Path.Combine(fixture.FeatureWorktree, "large.bin");
         await using (var stream = File.Create(path)) stream.SetLength(32L * 1024 * 1024 + 1);
         Git(fixture.FeatureWorktree, "add", "large.bin");
-        Git(fixture.FeatureWorktree, "commit", "-qm", "large preimage");
+        Git(fixture.FeatureWorktree, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "large preimage");
         File.WriteAllText(path, "small\n");
         Git(fixture.FeatureWorktree, "add", "large.bin");
         var (_, parent, bridge, _) = await SetUpCallerAsync(fixture);

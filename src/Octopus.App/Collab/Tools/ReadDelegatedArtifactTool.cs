@@ -7,7 +7,7 @@ public sealed class ReadDelegatedArtifactTool : ICollabTool
 {
     public string Name => "read_delegated_artifact";
 
-    public string Description => "Read a small artifact produced by a delegated child task so the coordinator can compare it or quote it to a judge. The host enforces ownership, relative-path, symlink, .git and size boundaries and returns bytes plus a sha256 proof; this does not grant the judge direct filesystem access.";
+    public string Description => "Read a small artifact produced by a delegated child task so the coordinator can compare it or quote it to a judge. The host enforces ownership, relative-path, symlink, .git and size boundaries and returns bytes plus a sha256 proof on macOS arm64/x64 and Linux x64. Other platforms return artifact_unavailable. This does not grant the judge direct filesystem access.";
 
     public JsonObject InputSchema => new()
     {

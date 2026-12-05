@@ -196,6 +196,7 @@ public sealed class CollabSourceSnapshotService(IGitService git) : ICollabSource
                 {
                     return CleanupFailure(store, "The source changed while the snapshot was being prepared; no mixed state was certified.");
                 }
+                Directory.Delete(checkDir, recursive: true);
             }
             else
             {
@@ -241,7 +242,7 @@ public sealed class CollabSourceSnapshotService(IGitService git) : ICollabSource
                 var retainedBytes = _snapshots.Values.Sum(snapshot => snapshot.StoreBytes);
                 if (_snapshots.Count >= MaxRetainedSnapshots || retainedBytes + storeBytes > MaxRetainedPayloadBytes)
                 {
-                    return CleanupFailure(store, $"The retained source snapshot limit ({MaxRetainedSnapshots} snapshots or {MaxRetainedPayloadBytes} bytes) would be exceeded.");
+                    return CleanupFailure(store, $"The retained source snapshot limit ({MaxRetainedSnapshots} snapshots or {MaxRetainedPayloadBytes} bytes) would be exceeded. Release unneeded pins with release_source_snapshot and retry.");
                 }
                 _snapshots[snapshotId] = new StoredSnapshot { State = state, Scan = scan, StoreBytes = storeBytes };
                 registered = true;
@@ -285,8 +286,11 @@ public sealed class CollabSourceSnapshotService(IGitService git) : ICollabSource
             foreach (var (id, snapshot) in _snapshots.Where(pair => pair.Value.State.OwnerItemId == ownerItemId).ToArray())
             {
                 snapshot.Retired = true;
-                _snapshots.Remove(id);
-                if (snapshot.ActiveLeases == 0) removeNow.Add(snapshot);
+                if (snapshot.ActiveLeases == 0)
+                {
+                    _snapshots.Remove(id);
+                    removeNow.Add(snapshot);
+                }
             }
         }
         foreach (var snapshot in removeNow) DeleteOwnedStore(snapshot.State.StoreDirectory);
@@ -300,8 +304,11 @@ public sealed class CollabSourceSnapshotService(IGitService git) : ICollabSource
             if (_snapshots.TryGetValue(snapshotId, out var snapshot))
             {
                 snapshot.Retired = true;
-                _snapshots.Remove(snapshotId);
-                if (snapshot.ActiveLeases == 0) removeNow = snapshot;
+                if (snapshot.ActiveLeases == 0)
+                {
+                    _snapshots.Remove(snapshotId);
+                    removeNow = snapshot;
+                }
             }
         }
         if (removeNow is not null) DeleteOwnedStore(removeNow.State.StoreDirectory);
@@ -448,7 +455,8 @@ public sealed class CollabSourceSnapshotService(IGitService git) : ICollabSource
         lock (_gate)
         {
             snapshot.ActiveLeases--;
-            delete = snapshot.ActiveLeases == 0 && (snapshot.Retired || _disposed || !_snapshots.ContainsKey(snapshot.State.Info.SnapshotId));
+            delete = snapshot.ActiveLeases == 0 && (snapshot.Retired || _disposed);
+            if (delete) _snapshots.Remove(snapshot.State.Info.SnapshotId);
         }
         if (delete) DeleteOwnedStore(snapshot.State.StoreDirectory);
     }
@@ -730,6 +738,7 @@ public sealed class CollabSourceSnapshotService(IGitService git) : ICollabSource
                 RedirectStandardError = true,
                 UseShellExecute = false,
             };
+            start.Environment["LC_ALL"] = "C";
             if (OperatingSystem.IsMacOS()) start.ArgumentList.Add("-f"); else start.ArgumentList.Add("-c");
             start.ArgumentList.Add(OperatingSystem.IsMacOS() ? "%HT" : "%F");
             if (!OperatingSystem.IsMacOS()) start.ArgumentList.Add("--");
@@ -737,6 +746,7 @@ public sealed class CollabSourceSnapshotService(IGitService git) : ICollabSource
             using var process = System.Diagnostics.Process.Start(start);
             if (process is null) return null;
             var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
             try
@@ -749,6 +759,7 @@ public sealed class CollabSourceSnapshotService(IGitService git) : ICollabSource
                 if (cancellationToken.IsCancellationRequested) throw;
                 return null;
             }
+            await stderr.ConfigureAwait(false);
             if (process.ExitCode != 0) return null;
             var lines = (await stdout.ConfigureAwait(false)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
             if (lines.Length != count) return null;
@@ -782,11 +793,12 @@ public sealed class CollabSourceSnapshotService(IGitService git) : ICollabSource
                     }
                     var name = Path.GetFileName(entry);
                     var relative = string.IsNullOrEmpty(relativeDirectory) ? name : relativeDirectory + "/" + name;
-                    if (relative == ".git" || relative.StartsWith(".git/", StringComparison.Ordinal)) continue;
+                    if (name.Equals(".git", StringComparison.OrdinalIgnoreCase)) continue;
                     var file = new FileInfo(entry);
                     var directoryInfo = new DirectoryInfo(entry);
-                    var isLink = file.LinkTarget is not null || directoryInfo.LinkTarget is not null;
                     var attributes = File.GetAttributes(entry);
+                    var isLink = (attributes & FileAttributes.ReparsePoint) != 0
+                        || file.LinkTarget is not null || directoryInfo.LinkTarget is not null;
                     var isDirectory = !isLink && (attributes & FileAttributes.Directory) != 0;
                     if (isDirectory)
                     {
@@ -834,18 +846,22 @@ public sealed class CollabSourceSnapshotService(IGitService git) : ICollabSource
             RedirectStandardError = true,
             UseShellExecute = false,
         };
+        start.Environment["LC_ALL"] = "C";
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         try
         {
             using var process = System.Diagnostics.Process.Start(start);
             if (process is null) return "filesystem object of uncertain kind";
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
             if (!process.WaitForExit(2000))
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
                 return "filesystem object of uncertain kind";
             }
+            stderr.GetAwaiter().GetResult();
             if (process.ExitCode != 0) return null;
-            var kind = process.StandardOutput.ReadToEnd().Trim();
+            var kind = stdout.GetAwaiter().GetResult().Trim();
             if (kind.Contains("regular", StringComparison.OrdinalIgnoreCase)) return null;
             return kind.Length == 0 ? "non-regular filesystem object" : kind;
         }
@@ -991,7 +1007,7 @@ public sealed class CollabSourceSnapshotService(IGitService git) : ICollabSource
         if (string.IsNullOrWhiteSpace(relativePath)
             || relativePath.StartsWith('/')
             || relativePath.Contains('\\')
-            || relativePath.Split('/', StringSplitOptions.RemoveEmptyEntries).Any(part => part is "." or ".." or ".git"))
+            || relativePath.Split('/', StringSplitOptions.RemoveEmptyEntries).Any(part => part is "." or ".." || part.Equals(".git", StringComparison.OrdinalIgnoreCase)))
         {
             return false;
         }
@@ -1023,17 +1039,8 @@ public sealed class CollabSourceSnapshotService(IGitService git) : ICollabSource
         return false;
     }
 
-    private static long MeasureStoreBytes(string store)
-    {
-        try
-        {
-            return Directory.EnumerateFiles(store, "*", SearchOption.AllDirectories).Sum(path => new FileInfo(path).Length);
-        }
-        catch
-        {
-            return 0;
-        }
-    }
+    private static long MeasureStoreBytes(string store) =>
+        Directory.EnumerateFiles(store, "*", SearchOption.AllDirectories).Sum(path => new FileInfo(path).Length);
 
     private static string Normalize(string path) => RealPath.Resolve(Path.GetFullPath(path)).TrimEnd(Path.DirectorySeparatorChar);
 

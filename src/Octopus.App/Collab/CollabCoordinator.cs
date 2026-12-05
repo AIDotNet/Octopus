@@ -291,16 +291,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         string GitDirectory,
         string CommonDirectory);
 
-    private sealed class DelegationRetryReservation(string key, Action<string> release) : IDisposable
-    {
-        private int _released;
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _released, 1) == 0) release(key);
-        }
-    }
-
     private sealed class KeyedAsyncGate
     {
         private readonly object _sync = new();
@@ -384,8 +374,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
     private readonly object _snapshotAuthorityGate = new();
     private readonly Dictionary<string, SourceSnapshotAuthority> _snapshotAuthorities = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IndependentJudgeExpectation> _independentJudgeExpectations = new(StringComparer.Ordinal);
-    private readonly object _delegationRetryGate = new();
-    private readonly Dictionary<string, string> _delegationRetriesInFlight = new(StringComparer.Ordinal);
     private readonly IGitService? _git;
     private readonly Octopus.Agents.Providers.IModelProviderService? _modelProviders;
 
@@ -417,7 +405,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
     private ICollabRemoteHosts? _subscribedRemoteHosts;
     private const int MaxStructuredReferences = 64;
     private const int MaxStructuredReferenceChars = 512;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public CollabCoordinator(
         IProjectService projects,
@@ -2008,49 +1996,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     && string.Equals(item.Launch?.Effort, effort, StringComparison.Ordinal)));
     }
 
-    private static string DelegationRetryIdentity(
-        string callerItemId,
-        string targetAgentId,
-        string isolation,
-        string? accountId,
-        string dedupKey,
-        string? sourceSnapshotId,
-        string goal,
-        AgentSurface surface,
-        string? permission,
-        string? model,
-        string? effort,
-        string? title,
-        string? batchId,
-        string? stage,
-        IReadOnlyList<string> contextFiles)
-    {
-        var builder = new StringBuilder("delegate-retry-v1");
-        Append(callerItemId);
-        Append(targetAgentId);
-        Append(isolation);
-        Append(accountId);
-        Append(dedupKey);
-        Append(sourceSnapshotId);
-        Append(goal);
-        Append(surface.ToString());
-        Append(permission);
-        Append(model);
-        Append(effort);
-        Append(title);
-        Append(batchId);
-        Append(stage);
-        Append(contextFiles.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        foreach (var file in contextFiles) Append(file);
-        return builder.ToString();
-
-        void Append(string? value)
-        {
-            value ??= "";
-            builder.Append('\x1f').Append(value.Length.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(':').Append(value);
-        }
-    }
-
     private static async Task<string?> HashFileSha256Async(string path, CancellationToken cancellationToken)
     {
         try
@@ -2130,7 +2075,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             && ReferenceEquals(authority.TerminalSession, currentTerminal)
             && authority.TerminalGeneration == (currentTerminal?.Generation ?? 0)
             && string.Equals(authority.TerminalLinkId, currentTerminal?.CurrentLinkId, StringComparison.Ordinal)
-            && string.Equals(Path.GetFullPath(authority.SourceDirectory), Path.GetFullPath(currentSourceDirectory), StringComparison.Ordinal);
+            && string.Equals(Path.GetFullPath(authority.SourceDirectory), Path.GetFullPath(currentSourceDirectory),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
     }
 
     private bool CurrentSourceSnapshotAuthorityMatches(
@@ -2174,6 +2120,23 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         return currentIdentity is not null
             && SameFilesystemPath(currentIdentity.GitDirectory, authority.SourceGitDirectory)
             && SameFilesystemPath(currentIdentity.CommonDirectory, authority.SourceCommonDirectory);
+    }
+
+    public async Task<JsonObject> ReleaseSourceSnapshotAsync(string callerItemId, string snapshotId, CancellationToken ct)
+    {
+        var callerProject = _index.FindProjectOf(callerItemId);
+        var callerItem = _index.FindItem(callerItemId);
+        if (callerProject is null || callerItem is null || _sourceSnapshots?.Find(snapshotId) is not { } state
+            || !string.Equals(state.OwnerItemId, callerItemId, StringComparison.Ordinal)
+            || !await ValidateSourceSnapshotAuthorityAsync(callerItemId, callerItem, callerProject, snapshotId,
+                validateGitIdentity: false, ct).ConfigureAwait(false))
+        {
+            return ToolError(SourceSnapshotError("source_snapshot_unavailable",
+                "The snapshot is unavailable to this caller. Only the owning session can release it."));
+        }
+
+        RetireExactSourceSnapshot(snapshotId);
+        return ToolOk(new JsonObject { ["snapshot_id"] = snapshotId, ["released"] = true });
     }
 
     public async Task<JsonObject> PrepareSourceSnapshotAsync(string callerItemId, bool includeUncommitted, CancellationToken ct)
@@ -2741,51 +2704,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             : null;
         IndependentJudgeLaunchInputsResolvedForTests?.Invoke();
 
-        var retryIdentity = dedupKey is null
-            ? null
-            : DelegationRetryIdentity(
-                callerItemId,
-                definition.Id,
-                isolationKey,
-                selectedAccount?.Id,
-                dedupKey,
-                sourceSnapshotId,
-                trimmedGoal,
-                dedupSurface,
-                dedupPermission,
-                request.Model,
-                request.Effort,
-                taskTitle,
-                batchId,
-                memberStage,
-                request.ContextFiles);
         var taskIdNew = _ledger.NextId("task");
-        DelegationRetryReservation? acquiredRetry = null;
-        if (retryIdentity is not null)
-        {
-            lock (_delegationRetryGate)
-            {
-                if (_delegationRetriesInFlight.TryGetValue(retryIdentity, out var inProgressTaskId))
-                {
-                    return ToolOk(new JsonObject
-                    {
-                        ["deduplicated"] = true,
-                        ["in_progress"] = true,
-                        ["task_id"] = inProgressTaskId,
-                        ["status"] = "in_progress",
-                        ["note"] = "An identical keyed delegation is already being admitted; the task id is provisional until admission finishes. Wait briefly and retry the same key for its durable receipt.",
-                    });
-                }
-                _delegationRetriesInFlight.Add(retryIdentity, taskIdNew);
-                acquiredRetry = new DelegationRetryReservation(retryIdentity, key =>
-                {
-                    lock (_delegationRetryGate) _delegationRetriesInFlight.Remove(key);
-                });
-            }
-        }
-        using var retryReservation = acquiredRetry;
-
-
         var exactFeatureRetry = dedupKey is not null || sourceSnapshotId is not null || request.ExpectIndependentJudge;
         CollabTaskRecord? dup = null;
         if (dedupKey is not null || sourceSnapshotId is null)
@@ -3018,6 +2937,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 Model = request.Model,
                 Effort = request.Effort,
                 AccountId = selectedAccount.Id,
+                BackendRef = effectiveJudgeBackendRef,
+                BackendPinned = request.ExpectIndependentJudge,
                 Permission = isolation == CollabIsolationMode.ReadOnly ? PermissionModes.Plan : requestedPermission,
             };
             var effectiveAccountId = EffectiveAccountId(definition, profile, callerProject, launchForCheck);
@@ -3063,7 +2984,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             var parentEvidence = parentLaunchEvidence is null
                 ? new CollabVendorEvidence(null, "unknown", "unknown")
                 : VendorEvidenceFor(_catalog.Find(callerItem.AgentId ?? ""), parentLaunchEvidence.BackendRef, parentLaunchEvidence);
-            var profile = judgeAdmissionProfile ?? _settings.Current.Agents.ProfileOf(definition.Id);
             var judgeBackendRef = effectiveJudgeBackendRef;
             independentJudgeBackendRef = judgeBackendRef;
             var judgeEvidence = VendorEvidenceFor(definition, judgeBackendRef);
@@ -3086,7 +3006,11 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             {
                 independentJudgeReceipt["status"] = "refused";
                 independentJudgeReceipt["reason"] = "judge_vendor_unknown";
-                return ToolError(IndependentJudgeError("The selected judge backend has no explicit verified vendor metadata, so it cannot be proven independent of this known-vendor parent. Configure explicit provider ModelVendor metadata or choose a judge whose vendor is known.", independentJudgeReceipt));
+                var guidance = AgentBackendRefs.TryParseProvider(judgeBackendRef, out var providerId)
+                    && Octopus.Agents.Providers.CoWorkProviderIds.IsCoWorkProvider(providerId)
+                    ? "CoWork can route to multiple vendors. A wire protocol cannot establish the vendor. Choose a route with verified vendor metadata, or explicitly select the judge's native account with 'account' if available."
+                    : "Configure explicit provider ModelVendor metadata or choose a judge whose vendor is known.";
+                return ToolError(IndependentJudgeError($"The selected judge backend has no explicit verified vendor metadata, so it cannot be proven independent of this known-vendor parent. {guidance}", independentJudgeReceipt));
             }
             else if (string.Equals(parentEvidence.Vendor, judgeEvidence.Vendor, StringComparison.Ordinal))
             {
@@ -3109,6 +3033,18 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     taskIdNew,
                     threadIdNew,
                     initialDeliveryId);
+            }
+        }
+
+        // Avoid allocating a worktree for a batch that already rejects admission.
+        if (batchId is not null)
+        {
+            lock (_ledger.Gate)
+            {
+                if (ValidateBatchForDelegationLocked(callerItemId, batchId) is { } batchError)
+                {
+                    return ToolError(batchError);
+                }
             }
         }
 
@@ -3426,6 +3362,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             Isolation = isolation,
             WorktreeBranch = worktreeBranch,
             WorktreePath = worktreeBranch is not null ? targetCwd : null,
+            WorkspaceId = worktreeBranch is not null ? targetWorkspaceId : null,
             ArtifactWorkspacePath = artifactWorkspacePath,
             ArtifactWorkspace = artifactWorkspace,
             ArtifactWorkspaceId = artifactWorkspace?.Id,
@@ -3448,44 +3385,46 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             LatestActivity = $"Starting {definition.Name} ({resolvedSurface})",
         };
 
-        PendingExpectation initialPending;
+        PendingExpectation? initialPending = null;
+        string? admissionError = null;
         lock (_ledger.Gate)
         {
             if (batchId is not null)
             {
-                if (ValidateBatchForDelegationLocked(callerItemId, batchId) is { } batchError)
+                admissionError = ValidateBatchForDelegationLocked(callerItemId, batchId);
+                if (admissionError is null
+                    && !_ledger.AddBatchMember(_ledger.FindBatch(batchId)!, new CollabBatchMember
+                    {
+                        TaskId = taskIdNew,
+                        SessionId = childItem.Id,
+                        ThreadId = threadIdNew,
+                        Stage = memberStage,
+                    }))
                 {
-                    return ToolError(batchError);
-                }
-                if (!_ledger.AddBatchMember(_ledger.FindBatch(batchId)!, new CollabBatchMember
-                {
-                    TaskId = taskIdNew,
-                    SessionId = childItem.Id,
-                    ThreadId = threadIdNew,
-                    Stage = memberStage,
-                }))
-                {
-                    return ToolError($"Could not add the task to batch '{batchId}'; delegate a new task.");
+                    admissionError = $"Could not add the task to batch '{batchId}'; delegate a new task.";
                 }
             }
-            _ledger.Add(thread);
-            _ledger.Add(record);
-            RecordDelegatedChildOwnershipLocked(callerItemId, taskIdNew, callerActiveTurn, callerTerminalLinkId);
-            initialPending = new PendingExpectation(
-                callerItemId,
-                taskIdNew,
-                threadIdNew,
-                DateTimeOffset.UtcNow,
-                deliveryId: initialDeliveryId)
+            if (admissionError is null)
             {
-                Accepted = true,
-                AcceptedSeq = _ledger.RecordAcceptedDelivery(childItem.Id, threadIdNew),
-                AcceptedThreadRevision = _ledger.GetThreadTurnRevision(threadIdNew),
-            };
-            _ledger.EnqueuePending(childItem.Id, initialPending);
-            _ledger.SetTaskOwnerDelivery(taskIdNew, initialDeliveryId);
+                _ledger.Add(thread);
+                _ledger.Add(record);
+                RecordDelegatedChildOwnershipLocked(callerItemId, taskIdNew, callerActiveTurn, callerTerminalLinkId);
+                initialPending = new PendingExpectation(
+                    callerItemId,
+                    taskIdNew,
+                    threadIdNew,
+                    DateTimeOffset.UtcNow,
+                    deliveryId: initialDeliveryId)
+                {
+                    Accepted = true,
+                    AcceptedSeq = _ledger.RecordAcceptedDelivery(childItem.Id, threadIdNew),
+                    AcceptedThreadRevision = _ledger.GetThreadTurnRevision(threadIdNew),
+                };
+                _ledger.EnqueuePending(childItem.Id, initialPending);
+                _ledger.SetTaskOwnerDelivery(taskIdNew, initialDeliveryId);
+            }
         }
-        if (batchId is not null && !_ledger.Flush())
+        if (initialPending is not null && batchId is not null && !_ledger.Flush())
         {
             lock (_ledger.Gate)
             {
@@ -3494,7 +3433,12 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 _ledger.RemoveThread(threadIdNew);
             }
             RaiseChanged(callerItemId);
-            return ToolError($"Could not save the membership of batch '{batchId}'; nothing was delivered. Retry the delegation.");
+            admissionError = $"Could not save the membership of batch '{batchId}'; nothing was delivered. Retry the delegation.";
+        }
+        if (admissionError is not null)
+        {
+            var cleanup = await RemoveOwnedPartialWorkspaceAsync().ConfigureAwait(false);
+            return ToolError(cleanup == "not_created" ? admissionError : $"{admissionError} Partial worktree cleanup: {cleanup}.");
         }
 
         if (independentJudgeExpectation is not null)
@@ -3560,7 +3504,11 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             };
         }
         if (independentJudgeReceipt is not null) response["independent_judge"] = independentJudgeReceipt;
-        if (worktreeBranch is not null) response["worktree_branch"] = worktreeBranch;
+        if (worktreeBranch is not null)
+        {
+            response["worktree_branch"] = worktreeBranch;
+            if (targetWorkspaceId is not null) response["workspace_id"] = targetWorkspaceId;
+        }
         if (worktreeNote is not null) response["note"] = worktreeNote;
         if (batchId is not null) response["batch_id"] = batchId;
         if (selectedAccount is not null)
@@ -3740,7 +3688,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
     /// </summary>
     public void ConfirmIndependentJudgePromptWritten(string itemId, string? taskId, string? threadId, string? deliveryId, IndependentJudgeWriteAuthority? writeAuthority = null)
     {
-        if (writeAuthority is null) return;
+        if (_disposed || writeAuthority is null) return;
         IndependentJudgeExpectation? expectation;
         lock (_snapshotAuthorityGate)
         {
@@ -3823,6 +3771,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 // selected event inclusion boundary are one atomic observation rather than adjacent mutable reads.
                 lock (_snapshotAuthorityGate)
                 {
+                    if (_disposed) return null;
                     IndependentJudgeCommitStageForTests?.Invoke();
                     if (!_independentJudgeExpectations.TryGetValue(itemId, out var current)
                         || !ReferenceEquals(current, expectation)
@@ -3894,6 +3843,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             },
             out var staged);
 
+        if (_disposed) return;
         if (!staged && replayedExisting)
         {
             // Replay of an already committed durable confirmation: succeed without touching the committed event.
@@ -4079,9 +4029,10 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         var limit = Math.Clamp(maxBytes ?? defaultLimit, 1, maximumLimit);
         static JsonObject Refuse(string message) => CollabToolResult.Error(new JsonObject { ["error"] = "artifact_unavailable", ["message"] = message }.ToJsonString());
         if (string.IsNullOrWhiteSpace(taskId) || string.IsNullOrWhiteSpace(path)) return Refuse("task_id and path are required.");
-        if (Path.IsPathRooted(path) || path.Contains("..", StringComparison.Ordinal) || path.Contains('\\')) return Refuse("path must be a relative artifact path inside the delegate workspace.");
-        var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (path.Contains('\0') || Path.IsPathRooted(path) || path.Contains('\\')) return Refuse("path must be a relative artifact path inside the delegate workspace.");
+        var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length == 0 || parts.Any(part => part is "." or ".." || part.Equals(".git", StringComparison.OrdinalIgnoreCase))) return Refuse("path must be a normal relative artifact path outside repository metadata.");
+        if (!OwnedDirectoryReader.IsSupported) return Refuse("Verified delegated artifact reads are available on macOS arm64/x64 and Linux x64.");
 
         string? childItemId = null;
         string? targetAgentId = null;

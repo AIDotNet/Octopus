@@ -40,6 +40,7 @@ public interface ICollabOperations
     Task<JsonObject> DelegateTaskAsync(string callerItemId, CollabDelegateRequest request, CancellationToken ct);
     /// <summary>Pins the caller's local git HEAD and opted-in working-state bytes for later verified delegation.</summary>
     Task<JsonObject> PrepareSourceSnapshotAsync(string callerItemId, bool includeUncommitted, CancellationToken ct);
+    Task<JsonObject> ReleaseSourceSnapshotAsync(string callerItemId, string snapshotId, CancellationToken ct);
     Task<JsonObject> SendMessageAsync(string callerItemId, CollabSendRequest request, CancellationToken ct);
     Task<JsonObject> ReplyThreadAsync(string callerItemId, CollabReplyRequest request, CancellationToken ct);
     Task<JsonObject> AwaitEventsAsync(string callerItemId, IReadOnlyCollection<string> ids, int timeoutSeconds, CancellationToken ct, long? afterSeq = null);
@@ -429,6 +430,7 @@ public sealed class CollabToolRegistry
         new ReadDelegatedArtifactTool(),
         new DelegateTaskTool(),
         new PrepareSourceSnapshotTool(),
+        new ReleaseSourceSnapshotTool(),
         new SendMessageTool(),
         new ReplyThreadTool(),
         new AwaitEventsTool(),

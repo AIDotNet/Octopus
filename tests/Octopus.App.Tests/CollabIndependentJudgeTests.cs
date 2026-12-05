@@ -710,6 +710,7 @@ public sealed class CollabIndependentJudgeTests
     [Avalonia.Headless.XUnit.AvaloniaFact, FreshApp]
     public async Task Read_delegated_artifact_returns_bounded_verified_content_and_refuses_foreign_or_unsafe_paths()
     {
+        if (!OwnedDirectoryReader.IsSupported) return;
         var ct = TestContext.Current.CancellationToken;
         using var fixture = new RepoFixture();
         var (project, parent, _, coordinator) = await SetUpAsync(fixture);
@@ -723,19 +724,20 @@ public sealed class CollabIndependentJudgeTests
             ["source_snapshot_id"] = prepared["snapshot_id"]!.GetValue<string>(),
         }, ct));
         Assert.Null(candidate["error"]);
-        var path = Path.Combine(candidate["working_directory"]!.GetValue<string>(), "design.txt");
+        const string artifactName = "design..revision.txt";
+        var path = Path.Combine(candidate["working_directory"]!.GetValue<string>(), artifactName);
         File.WriteAllText(path, "candidate artifact\n");
 
         var read = Body(await coordinator.CallToolAsync(parent.Id, "read_delegated_artifact", new JsonObject
         {
             ["task_id"] = candidate["task_id"]!.GetValue<string>(),
-            ["path"] = "design.txt",
+            ["path"] = artifactName,
         }, ct));
         Assert.Equal("candidate artifact\n", read["content"]?.GetValue<string>());
         Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("candidate artifact\n"))).ToLowerInvariant(), read["sha256"]?.GetValue<string>());
-        Assert.Equal("design.txt", read["path"]?.GetValue<string>());
+        Assert.Equal(artifactName, read["path"]?.GetValue<string>());
 
-        foreach (var bad in new[] { "../version", "/etc/passwd", ".git/config", "nested/../escape" })
+        foreach (var bad in new[] { "../version", "/etc/passwd", ".git/config", "nested/../escape", "invalid\0name" })
         {
             var refused = Body(await coordinator.CallToolAsync(parent.Id, "read_delegated_artifact", new JsonObject
             {
@@ -751,7 +753,7 @@ public sealed class CollabIndependentJudgeTests
         var foreign = Body(await coordinator.CallToolAsync(outsider.Id, "read_delegated_artifact", new JsonObject
         {
             ["task_id"] = candidate["task_id"]!.GetValue<string>(),
-            ["path"] = "design.txt",
+            ["path"] = artifactName,
         }, ct));
         Assert.Equal("artifact_unavailable", foreign["error"]?.GetValue<string>());
 
