@@ -2147,6 +2147,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         for (var i = 0; i < incoming.Count; i++)
         {
             var msg = incoming[i];
+            if (string.IsNullOrWhiteSpace(msg.Title) && string.IsNullOrWhiteSpace(msg.ActiveForm)) continue;
             var id = string.IsNullOrWhiteSpace(msg.Id) ? (i + 1).ToString() : msg.Id;
             if (!seen.Add(id)) continue;
             var task = known.GetValueOrDefault(id) ?? new WorkflowTaskViewModel(id, msg.Title);

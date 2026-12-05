@@ -916,4 +916,422 @@ public sealed class AgentGuiIssuesTests
             try { Directory.Delete(tempDir, true); } catch (IOException) { }
         }
     }
+
+    [AvaloniaFact]
+    public async Task TaskCreate_and_TaskUpdate_reconcile_assigned_ids_without_duplicates_or_blank_rows()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-issue-244-").FullName;
+        var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+        var settings = AppHost.Get<ISettingsStore>();
+        settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(tempDir, "issue-244-test");
+        var opener = AppHost.Get<IItemOpener>();
+        var registry = AppHost.Get<ITabContentRegistry>();
+        var codebuddy = new AcpDialectRegistry().Resolve("codebuddy");
+
+        var createdStage = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var continueAfterCreate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var updatedStage = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var continueAfterUpdate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        fakeFactory.ConfigureNext = session =>
+        {
+            session.PromptHandler = async (s, _, _, ct) =>
+            {
+                static AcpToolCallUpdate Parse(string json, IAcpDialect dialect, string? inheritedName = null)
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(json);
+                    return AcpProtocolParser.ParseToolCallUpdate(doc.RootElement, dialect, inheritedName: inheritedName);
+                }
+
+                // 1. Three TaskCreate tool_call events with OpenAI-compatible chatcmpl-tool-* IDs and no input taskId.
+                s.Emit(new AcpToolCallEvent(Parse("""
+                    {
+                      "toolCallId": "chatcmpl-tool-613e14646f874d32b89ee0a81e55eeee",
+                      "status": "in_progress",
+                      "_meta": { "codebuddy.ai/toolName": "TaskCreate" },
+                      "rawInput": { "subject": "创建 config.json 配置文件" }
+                    }
+                    """, codebuddy)));
+                s.Emit(new AcpToolCallEvent(Parse("""
+                    {
+                      "toolCallId": "chatcmpl-tool-13292146fb504f9bb8b35828afb03cd8",
+                      "status": "in_progress",
+                      "_meta": { "codebuddy.ai/toolName": "TaskCreate" },
+                      "rawInput": { "subject": "创建配置模型和货架服务" }
+                    }
+                    """, codebuddy)));
+                s.Emit(new AcpToolCallEvent(Parse("""
+                    {
+                      "toolCallId": "chatcmpl-tool-52f0aa2d3ffc43e29cfe35a143b4a948",
+                      "status": "in_progress",
+                      "_meta": { "codebuddy.ai/toolName": "TaskCreate" },
+                      "rawInput": { "subject": "实现天线映射与盘点逻辑" }
+                    }
+                    """, codebuddy)));
+
+                createdStage.TrySetResult();
+                await continueAfterCreate.Task.WaitAsync(ct);
+
+                // 2. Completion tool_call_updates return the real server-assigned IDs (#4 text, #5 nested JSON, #6 numeric JSON).
+                s.Emit(new AcpToolCallEvent(Parse("""
+                    {
+                      "toolCallId": "chatcmpl-tool-613e14646f874d32b89ee0a81e55eeee",
+                      "status": "completed",
+                      "content": [
+                        { "type": "content", "content": { "type": "text", "text": "Task #4 created successfully: 创建 config.json 配置文件" } }
+                      ]
+                    }
+                    """, codebuddy, inheritedName: "TaskCreate")));
+                s.Emit(new AcpToolCallEvent(Parse("""
+                    {
+                      "toolCallId": "chatcmpl-tool-13292146fb504f9bb8b35828afb03cd8",
+                      "status": "completed",
+                      "rawOutput": { "task": { "id": "5" } }
+                    }
+                    """, codebuddy, inheritedName: "TaskCreate")));
+                s.Emit(new AcpToolCallEvent(Parse("""
+                    {
+                      "toolCallId": "chatcmpl-tool-52f0aa2d3ffc43e29cfe35a143b4a948",
+                      "status": "completed",
+                      "rawOutput": { "id": 6 }
+                    }
+                    """, codebuddy, inheritedName: "TaskCreate")));
+
+                // 3. TaskUpdate calls with string, numeric, and #-prefixed IDs and NO subject.
+                s.Emit(new AcpToolCallEvent(Parse("""
+                    {
+                      "toolCallId": "chatcmpl-tool-upd-4",
+                      "_meta": { "codebuddy.ai/toolName": "TaskUpdate" },
+                      "status": "completed",
+                      "rawInput": { "taskId": "4", "status": "completed" }
+                    }
+                    """, codebuddy)));
+                s.Emit(new AcpToolCallEvent(Parse("""
+                    {
+                      "toolCallId": "chatcmpl-tool-upd-5",
+                      "_meta": { "codebuddy.ai/toolName": "TaskUpdate" },
+                      "status": "completed",
+                      "rawInput": { "taskId": 5, "status": "completed" }
+                    }
+                    """, codebuddy)));
+                s.Emit(new AcpToolCallEvent(Parse("""
+                    {
+                      "toolCallId": "chatcmpl-tool-upd-6",
+                      "_meta": { "codebuddy.ai/toolName": "TaskUpdate" },
+                      "status": "completed",
+                      "rawInput": { "taskId": "#6", "status": "in_progress", "activeForm": "正在实现天线映射..." }
+                    }
+                    """, codebuddy)));
+
+                updatedStage.TrySetResult();
+                await continueAfterUpdate.Task.WaitAsync(ct);
+
+                // 4. Complete #6 and delete #5.
+                s.Emit(new AcpToolCallEvent(Parse("""
+                    {
+                      "toolCallId": "chatcmpl-tool-upd-6-done",
+                      "name": "TaskUpdate",
+                      "status": "completed",
+                      "rawInput": { "taskId": 6, "status": "completed" }
+                    }
+                    """, codebuddy)));
+                s.Emit(new AcpToolCallEvent(Parse("""
+                    {
+                      "toolCallId": "chatcmpl-tool-upd-5-del",
+                      "name": "TaskUpdate",
+                      "status": "completed",
+                      "rawInput": { "taskId": "5", "status": "deleted" }
+                    }
+                    """, codebuddy)));
+
+                return new AcpPromptResult { StopReason = "end_turn" };
+            };
+        };
+
+        var item = opener.OpenAgent("opencode")!;
+        var view = Assert.IsType<AgentGuiTabView>(registry.GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 1100, Height = 760, Content = view };
+        window.Show();
+        try
+        {
+            vm.EnsureStarted();
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready);
+            vm.InputText = "Create tasks";
+            var sendTask = vm.SendPromptAsync();
+
+            await createdStage.Task;
+            await WaitUntilAsync(() => vm.WorkflowTasks.Count == 3);
+            Assert.Equal(["#1", "#2", "#3"], vm.WorkflowTasks.Select(t => t.DisplayId).ToArray());
+            Assert.All(vm.WorkflowTasks, t => Assert.False(t.DisplayId.Contains("chatcmpl-tool", StringComparison.OrdinalIgnoreCase)));
+            Assert.Equal("创建 config.json 配置文件", vm.WorkflowTasks[0].Title);
+            Assert.Equal("创建配置模型和货架服务", vm.WorkflowTasks[1].Title);
+            Assert.Equal("实现天线映射与盘点逻辑", vm.WorkflowTasks[2].Title);
+
+            continueAfterCreate.TrySetResult();
+            await updatedStage.Task;
+            await WaitUntilAsync(() => vm.WorkflowTasks.Count == 3 && vm.WorkflowTasks[0].Id == "4" && vm.WorkflowTasks[2].IsInProgress);
+
+            // Re-keyed in-place with zero duplicates and zero blank titles.
+            Assert.Equal(3, vm.WorkflowTasks.Count);
+            Assert.Equal(["4", "5", "6"], vm.WorkflowTasks.Select(t => t.Id).ToArray());
+            Assert.Equal(["#4", "#5", "#6"], vm.WorkflowTasks.Select(t => t.DisplayId).ToArray());
+            Assert.Equal("2/3", vm.WorkflowProgressRatioText);
+            Assert.True(vm.WorkflowTasks[0].IsCompleted);
+            Assert.True(vm.WorkflowTasks[1].IsCompleted);
+            Assert.True(vm.WorkflowTasks[2].IsInProgress);
+            Assert.Equal("正在实现天线映射...", vm.WorkflowTasks[2].ActiveForm);
+            Assert.All(vm.WorkflowTasks, t => Assert.False(string.IsNullOrWhiteSpace(t.Title)));
+
+            continueAfterUpdate.TrySetResult();
+            await sendTask;
+            Dispatcher.UIThread.RunJobs();
+
+            // Deleted #5 leaves 2 completed tasks (#4 and #6).
+            Assert.Equal(2, vm.WorkflowTasks.Count);
+            Assert.Equal(["4", "6"], vm.WorkflowTasks.Select(t => t.Id).ToArray());
+            Assert.Equal("2/2", vm.WorkflowProgressRatioText);
+            Assert.True(vm.IsAllWorkflowTasksCompleted);
+        }
+        finally
+        {
+            fakeFactory.ConfigureNext = null;
+            continueAfterCreate.TrySetCanceled();
+            continueAfterUpdate.TrySetCanceled();
+            vm.Dispose();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task TaskCreate_without_output_id_and_orphan_TaskUpdate_never_create_blank_phantom_tasks()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-issue-244-edge-").FullName;
+        var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+        var settings = AppHost.Get<ISettingsStore>();
+        settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(tempDir, "issue-244-edge-test");
+        var opener = AppHost.Get<IItemOpener>();
+        var registry = AppHost.Get<ITabContentRegistry>();
+        var generic = GenericAcpDialect.Instance;
+
+        fakeFactory.ConfigureNext = session =>
+        {
+            session.PromptHandler = (s, _, _, _) =>
+            {
+                static AcpToolCallUpdate Parse(string json, IAcpDialect dialect, string? inheritedName = null)
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(json);
+                    return AcpProtocolParser.ParseToolCallUpdate(doc.RootElement, dialect, inheritedName: inheritedName);
+                }
+
+                // 1. TaskCreate whose output omits any task ID -> falls back to clean sequential #1, #2.
+                s.Emit(new AcpToolCallEvent(Parse("""
+                    {
+                      "toolCallId": "chatcmpl-tool-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "name": "TaskCreate",
+                      "status": "completed",
+                      "rawInput": { "subject": "Design schema" },
+                      "rawOutput": { "text": "OK" }
+                    }
+                    """, generic)));
+                s.Emit(new AcpToolCallEvent(Parse("""
+                    {
+                      "toolCallId": "chatcmpl-tool-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                      "name": "TaskCreate",
+                      "status": "completed",
+                      "rawInput": { "subject": "Write tests" },
+                      "rawOutput": { "text": "OK" }
+                    }
+                    """, generic)));
+
+                // Update task #1 by numeric ID without subject.
+                s.Emit(new AcpToolCallEvent(Parse("""
+                    {
+                      "toolCallId": "chatcmpl-tool-upd-1",
+                      "name": "TaskUpdate",
+                      "status": "completed",
+                      "rawInput": { "taskId": 1, "status": "completed" }
+                    }
+                    """, generic)));
+
+                // 2. Orphan status-only TaskUpdate for unknown ID #99 must NOT create a blank phantom row.
+                s.Emit(new AcpToolCallEvent(Parse("""
+                    {
+                      "toolCallId": "chatcmpl-tool-upd-99",
+                      "name": "TaskUpdate",
+                      "status": "completed",
+                      "rawInput": { "taskId": "99", "status": "completed" }
+                    }
+                    """, generic)));
+
+                // 3. Out-of-order TaskUpdate for ID #10 arrives before TaskCreate #3 resolves its server ID #10.
+                s.Emit(new AcpToolCallEvent(Parse("""
+                    {
+                      "toolCallId": "chatcmpl-tool-upd-10",
+                      "name": "TaskUpdate",
+                      "status": "completed",
+                      "rawInput": { "taskId": "10", "status": "completed" }
+                    }
+                    """, generic)));
+                s.Emit(new AcpToolCallEvent(Parse("""
+                    {
+                      "toolCallId": "chatcmpl-tool-cccccccccccccccccccccccccccccccc",
+                      "name": "TaskCreate",
+                      "status": "in_progress",
+                      "rawInput": { "subject": "Deploy build" }
+                    }
+                    """, generic)));
+                // Follow-up completion without inheritedName still reconciles via tracked ToolCallId.
+                s.Emit(new AcpToolCallEvent(Parse("""
+                    {
+                      "toolCallId": "chatcmpl-tool-cccccccccccccccccccccccccccccccc",
+                      "status": "completed",
+                      "content": [
+                        { "type": "content", "content": { "type": "text", "text": "Task #10 created successfully" } }
+                      ]
+                    }
+                    """, generic)));
+
+                return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+            };
+        };
+
+        var item = opener.OpenAgent("opencode")!;
+        var view = Assert.IsType<AgentGuiTabView>(registry.GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 1100, Height = 760, Content = view };
+        window.Show();
+        try
+        {
+            vm.EnsureStarted();
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready);
+            vm.InputText = "Run edge cases";
+            await vm.SendPromptAsync();
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(3, vm.WorkflowTasks.Count);
+            Assert.All(vm.WorkflowTasks, t => Assert.False(string.IsNullOrWhiteSpace(t.Title)));
+            Assert.Equal(["1", "2", "10"], vm.WorkflowTasks.Select(t => t.Id).ToArray());
+            Assert.Equal("Design schema", vm.WorkflowTasks[0].Title);
+            Assert.True(vm.WorkflowTasks[0].IsCompleted);
+            Assert.Equal("Write tests", vm.WorkflowTasks[1].Title);
+            Assert.True(vm.WorkflowTasks[1].IsPending);
+            Assert.Equal("Deploy build", vm.WorkflowTasks[2].Title);
+            Assert.True(vm.WorkflowTasks[2].IsCompleted);
+            Assert.Equal("2/3", vm.WorkflowProgressRatioText);
+
+            // WorkflowTaskViewModel suppresses ugly opaque IDs in DisplayId while keeping clean task IDs.
+            var opaqueVm = new WorkflowTaskViewModel("chatcmpl-tool-613e14646f874d32b89ee0a81e55eeee", "Sample");
+            Assert.Equal("", opaqueVm.DisplayId);
+            Assert.False(opaqueVm.HasDisplayId);
+            var cleanVm = new WorkflowTaskViewModel("#12", "Sample");
+            Assert.Equal("12", cleanVm.Id);
+            Assert.Equal("#12", cleanVm.DisplayId);
+            Assert.True(cleanVm.HasDisplayId);
+
+            // Blank ViewModel has HasDisplayTitle == false so UI never displays an empty row.
+            var blankVm = new WorkflowTaskViewModel("4", "");
+            Assert.False(blankVm.HasDisplayTitle);
+        }
+        finally
+        {
+            fakeFactory.ConfigureNext = null;
+            vm.Dispose();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task TodoWrite_and_AcpPlan_updates_reconcile_without_regressions()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-issue-244-plan-").FullName;
+        var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+        var settings = AppHost.Get<ISettingsStore>();
+        settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(tempDir, "issue-244-plan-test");
+        var opener = AppHost.Get<IItemOpener>();
+        var registry = AppHost.Get<ITabContentRegistry>();
+
+        var todoDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var continueToPlan = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        fakeFactory.ConfigureNext = session =>
+        {
+            session.PromptHandler = async (s, _, _, ct) =>
+            {
+                s.Emit(new AcpToolCallEvent(new AcpToolCallUpdate
+                {
+                    ToolCallId = "todo-1",
+                    WorkflowAction = "todo_write",
+                    WorkflowTasks =
+                    [
+                        new AcpPlanEntry { Id = "1", Content = "Inspect parser", Status = "completed" },
+                        new AcpPlanEntry { Id = "2", Content = "Patch ViewModel", Status = "in_progress" },
+                    ],
+                }));
+                todoDone.TrySetResult();
+                await continueToPlan.Task.WaitAsync(ct);
+
+                s.Emit(new AcpPlanEvent(
+                [
+                    new AcpPlanEntry { Id = "1", Content = "Inspect parser", Status = "completed" },
+                    new AcpPlanEntry { Id = "2", Content = "Patch ViewModel", Status = "completed" },
+                    new AcpPlanEntry { Id = "3", Content = "Run tests", Status = "in_progress" },
+                ]));
+
+                return new AcpPromptResult { StopReason = "end_turn" };
+            };
+        };
+
+        var item = opener.OpenAgent("opencode")!;
+        var view = Assert.IsType<AgentGuiTabView>(registry.GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 1100, Height = 760, Content = view };
+        window.Show();
+        try
+        {
+            vm.EnsureStarted();
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready);
+            vm.InputText = "Verify TodoWrite and plan";
+            var sendTask = vm.SendPromptAsync();
+
+            await todoDone.Task;
+            await WaitUntilAsync(() => vm.WorkflowTasks.Count == 2);
+            var firstInstance = vm.WorkflowTasks[0];
+            Assert.Equal("1/2", vm.WorkflowProgressRatioText);
+            Assert.True(vm.WorkflowTasks[0].IsCompleted);
+            Assert.True(vm.WorkflowTasks[1].IsInProgress);
+
+            continueToPlan.TrySetResult();
+            await sendTask;
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(3, vm.WorkflowTasks.Count);
+            Assert.Same(firstInstance, vm.WorkflowTasks[0]);
+            Assert.Equal("2/3", vm.WorkflowProgressRatioText);
+            Assert.True(vm.WorkflowTasks[1].IsCompleted);
+            Assert.True(vm.WorkflowTasks[2].IsInProgress);
+        }
+        finally
+        {
+            fakeFactory.ConfigureNext = null;
+            continueToPlan.TrySetCanceled();
+            vm.Dispose();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
 }

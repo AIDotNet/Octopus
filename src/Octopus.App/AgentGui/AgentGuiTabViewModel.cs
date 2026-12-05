@@ -847,6 +847,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private bool HasAnyPendingPrompts => QueuedPrompts.Count > 0 || _internalCollabQueue.Count > 0;
     /// <summary>Claude Code / Antigravity workflow task entries rendered in the Docked Activity Tray.</summary>
     public ObservableCollection<WorkflowTaskViewModel> WorkflowTasks { get; } = [];
+    private readonly Dictionary<string, WorkflowTaskViewModel> _workflowTasksByToolCallId = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AcpPlanEntry> _pendingWorkflowTaskUpdatesById = new(StringComparer.OrdinalIgnoreCase);
+    private int _highestAllocatedWorkflowTaskNumber;
     /// <summary>SubAgents dispatched during this session (Docked Activity Tray, Slide-Over Drawer & Sidebar).</summary>
     public ObservableCollection<SubagentRunViewModel> Subagents { get; } = [];
     /// <summary>Persistent background Bash shells running or recently exited across turns.</summary>
@@ -6267,7 +6270,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 return true;
 
             case AcpPlanRemovedEvent:
-                WorkflowTasks.Clear();
+                ClearWorkflowTasksState();
                 _activeTurn?.ClearPlan();
                 NotifyOrchestrationProperties();
                 return false;
@@ -6757,14 +6760,23 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             EnsureActiveTurn().SetPlan(update.WorkflowTasks, null);
             return;
         }
-        if (update.WorkflowAction == "task_create" && update.WorkflowTasks.Count > 0)
+        if (update.WorkflowAction == "task_create")
         {
-            UpsertWorkflowTasks(update.WorkflowTasks, replaceAll: false);
+            ApplyTaskCreateUpdate(update);
             return;
         }
-        if (update.WorkflowAction == "task_update" && update.WorkflowTasks.Count > 0)
+        if (update.WorkflowAction == "task_update")
         {
-            UpsertWorkflowTasks(update.WorkflowTasks, replaceAll: false);
+            ApplyTaskUpdate(update);
+            return;
+        }
+        // Fallback: if a follow-up tool_call_update for a tracked TaskCreate arrives without WorkflowAction
+        // (e.g., without session-level tool name inheritance), reconcile its real ID and keep it out of the timeline.
+        if (string.IsNullOrWhiteSpace(update.WorkflowAction)
+            && !string.IsNullOrWhiteSpace(update.ToolCallId)
+            && _workflowTasksByToolCallId.ContainsKey(update.ToolCallId))
+        {
+            ApplyTaskCreateUpdate(update);
             return;
         }
         if (update.WorkflowAction == "enter_plan")
@@ -6870,10 +6882,293 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private void SyncWorkflowTasksFromEntries(IReadOnlyList<AcpPlanEntry> entries) => UpsertWorkflowTasks(entries, replaceAll: true);
 
+    private void ClearWorkflowTasksState()
+    {
+        WorkflowTasks.Clear();
+        _workflowTasksByToolCallId.Clear();
+        _pendingWorkflowTaskUpdatesById.Clear();
+        _highestAllocatedWorkflowTaskNumber = 0;
+    }
+
+    private void ApplyTaskCreateUpdate(AcpToolCallUpdate update)
+    {
+        var toolCallId = string.IsNullOrWhiteSpace(update.ToolCallId) ? null : update.ToolCallId.Trim();
+        var entries = update.WorkflowTasks;
+
+        // If a completion update arrived without WorkflowTasks (e.g. without inherited tool name),
+        // try extracting the server-assigned task ID directly from the tool output.
+        if (entries.Count == 0)
+        {
+            if (!string.Equals(update.Status, "failed", StringComparison.OrdinalIgnoreCase)
+                && AcpProtocolParser.TryExtractCreatedTaskInfo(update) is { } extracted
+                && (!string.IsNullOrWhiteSpace(extracted.Id) || !string.IsNullOrWhiteSpace(extracted.Subject)))
+            {
+                entries =
+                [
+                    new AcpPlanEntry
+                    {
+                        Id = extracted.Id,
+                        Content = extracted.Subject ?? "",
+                        Status = "",
+                    },
+                ];
+            }
+            else
+            {
+                return;
+            }
+        }
+
+        var changed = false;
+        foreach (var entry in entries)
+        {
+            var explicitId = AcpProtocolParser.NormalizeTaskId(entry.Id);
+            if (explicitId is not null
+                && toolCallId is not null
+                && string.Equals(explicitId, toolCallId, StringComparison.OrdinalIgnoreCase)
+                && WorkflowTaskViewModel.IsOpaqueGeneratedId(explicitId))
+            {
+                explicitId = null;
+            }
+
+            WorkflowTaskViewModel? target = null;
+            if (toolCallId is not null && _workflowTasksByToolCallId.TryGetValue(toolCallId, out var byToolCall))
+            {
+                target = byToolCall;
+            }
+            else if (explicitId is not null)
+            {
+                target = FindWorkflowTaskById(explicitId);
+            }
+
+            if (target is not null)
+            {
+                if (explicitId is not null)
+                {
+                    target = RekeyOrMergeWorkflowTask(target, explicitId);
+                }
+                target.Apply(entry, MatchSubagentIdByOwner(entry.Owner));
+                if (toolCallId is not null)
+                {
+                    _workflowTasksByToolCallId[toolCallId] = target;
+                }
+                ApplyBufferedTaskUpdateIfAny(target);
+                changed = true;
+                continue;
+            }
+
+            // Never insert a blank task row when neither Content nor ActiveForm is present.
+            if (string.IsNullOrWhiteSpace(entry.Content) && string.IsNullOrWhiteSpace(entry.ActiveForm))
+            {
+                continue;
+            }
+
+            var isProvisional = explicitId is null;
+            var assignedId = explicitId ?? AllocateNextWorkflowTaskId();
+            var created = new WorkflowTaskViewModel(assignedId, entry.Content, FocusSubagentById)
+            {
+                IsProvisionalId = isProvisional,
+            };
+            created.Apply(entry, MatchSubagentIdByOwner(entry.Owner));
+            WorkflowTasks.Add(created);
+            if (toolCallId is not null)
+            {
+                _workflowTasksByToolCallId[toolCallId] = created;
+            }
+            ApplyBufferedTaskUpdateIfAny(created);
+            changed = true;
+        }
+
+        if (changed)
+        {
+            FinalizeWorkflowTasksMutation();
+        }
+    }
+
+    private void ApplyTaskUpdate(AcpToolCallUpdate update)
+    {
+        if (update.WorkflowTasks.Count == 0) return;
+
+        var changed = false;
+        foreach (var entry in update.WorkflowTasks)
+        {
+            var id = AcpProtocolParser.NormalizeTaskId(entry.Id);
+            var isDeleted = string.Equals(entry.Status, "deleted", StringComparison.OrdinalIgnoreCase);
+
+            WorkflowTaskViewModel? existing = null;
+            if (id is not null)
+            {
+                existing = FindWorkflowTaskById(id);
+                if (existing is null && _workflowTasksByToolCallId.TryGetValue(id, out var byToolCall))
+                {
+                    existing = byToolCall;
+                }
+            }
+
+            if (isDeleted)
+            {
+                if (existing is not null)
+                {
+                    RemoveWorkflowTask(existing);
+                    changed = true;
+                }
+                else if (id is not null)
+                {
+                    _pendingWorkflowTaskUpdatesById.Remove(id);
+                }
+                continue;
+            }
+
+            if (existing is not null)
+            {
+                existing.Apply(entry, MatchSubagentIdByOwner(entry.Owner));
+                changed = true;
+                continue;
+            }
+
+            // Never create a blank placeholder row from a status-only TaskUpdate whose target task does not exist.
+            if (string.IsNullOrWhiteSpace(entry.Content) && string.IsNullOrWhiteSpace(entry.ActiveForm))
+            {
+                if (id is not null)
+                {
+                    BufferPendingTaskUpdate(id, entry);
+                }
+                continue;
+            }
+
+            var assignedId = id ?? AllocateNextWorkflowTaskId();
+            var created = new WorkflowTaskViewModel(assignedId, entry.Content, FocusSubagentById)
+            {
+                IsProvisionalId = id is null,
+            };
+            created.Apply(entry, MatchSubagentIdByOwner(entry.Owner));
+            WorkflowTasks.Add(created);
+            changed = true;
+        }
+
+        if (changed)
+        {
+            FinalizeWorkflowTasksMutation();
+        }
+    }
+
+    private WorkflowTaskViewModel? FindWorkflowTaskById(string id) =>
+        WorkflowTasks.FirstOrDefault(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase));
+
+    private WorkflowTaskViewModel RekeyOrMergeWorkflowTask(WorkflowTaskViewModel target, string newId)
+    {
+        if (string.Equals(target.Id, newId, StringComparison.OrdinalIgnoreCase))
+        {
+            target.ReassignId(newId, isProvisional: false);
+            return target;
+        }
+
+        var collision = FindWorkflowTaskById(newId);
+        if (collision is not null && !ReferenceEquals(collision, target))
+        {
+            if (collision.IsProvisionalId)
+            {
+                // Bump the colliding provisional task to a fresh sequential ID before assigning the confirmed ID.
+                collision.ReassignId(AllocateNextWorkflowTaskId(), isProvisional: true);
+            }
+            else
+            {
+                // Merge target's details into the already-confirmed task and drop the duplicate provisional row.
+                collision.Apply(new AcpPlanEntry
+                {
+                    Id = newId,
+                    Content = string.IsNullOrWhiteSpace(collision.Title) ? target.Title : "",
+                    ActiveForm = string.IsNullOrWhiteSpace(collision.ActiveForm) ? target.ActiveForm : null,
+                    Owner = string.IsNullOrWhiteSpace(collision.Owner) ? target.Owner : null,
+                    BlockedBy = collision.BlockedBy.Count == 0 ? [.. target.BlockedBy] : [],
+                    Status = "",
+                }, MatchSubagentIdByOwner(target.Owner));
+                foreach (var kv in _workflowTasksByToolCallId.Where(kv => ReferenceEquals(kv.Value, target)).ToList())
+                {
+                    _workflowTasksByToolCallId[kv.Key] = collision;
+                }
+                WorkflowTasks.Remove(target);
+                return collision;
+            }
+        }
+
+        target.ReassignId(newId, isProvisional: false);
+        return target;
+    }
+
+    private void RemoveWorkflowTask(WorkflowTaskViewModel task)
+    {
+        WorkflowTasks.Remove(task);
+        foreach (var kv in _workflowTasksByToolCallId.Where(kv => ReferenceEquals(kv.Value, task)).ToList())
+        {
+            _workflowTasksByToolCallId.Remove(kv.Key);
+        }
+    }
+
+    private void BufferPendingTaskUpdate(string id, AcpPlanEntry entry)
+    {
+        if (_pendingWorkflowTaskUpdatesById.Count >= 64 && !_pendingWorkflowTaskUpdatesById.ContainsKey(id))
+        {
+            _pendingWorkflowTaskUpdatesById.Clear();
+        }
+        if (_pendingWorkflowTaskUpdatesById.TryGetValue(id, out var prior))
+        {
+            if (!string.IsNullOrWhiteSpace(entry.Content)) prior.Content = entry.Content;
+            if (!string.IsNullOrWhiteSpace(entry.ActiveForm)) prior.ActiveForm = entry.ActiveForm;
+            if (!string.IsNullOrWhiteSpace(entry.Status)) prior.Status = entry.Status;
+            if (!string.IsNullOrWhiteSpace(entry.Owner)) prior.Owner = entry.Owner;
+            if (entry.BlockedBy.Count > 0) prior.BlockedBy = [.. entry.BlockedBy];
+            return;
+        }
+        _pendingWorkflowTaskUpdatesById[id] = new AcpPlanEntry
+        {
+            Id = id,
+            Content = entry.Content,
+            ActiveForm = entry.ActiveForm,
+            Status = entry.Status,
+            Owner = entry.Owner,
+            BlockedBy = [.. entry.BlockedBy],
+        };
+    }
+
+    private void ApplyBufferedTaskUpdateIfAny(WorkflowTaskViewModel task)
+    {
+        if (_pendingWorkflowTaskUpdatesById.Remove(task.Id, out var pending))
+        {
+            if (string.Equals(pending.Status, "deleted", StringComparison.OrdinalIgnoreCase))
+            {
+                RemoveWorkflowTask(task);
+            }
+            else
+            {
+                task.Apply(pending, MatchSubagentIdByOwner(pending.Owner));
+            }
+        }
+    }
+
+    private string AllocateNextWorkflowTaskId()
+    {
+        var max = _highestAllocatedWorkflowTaskNumber;
+        foreach (var task in WorkflowTasks)
+        {
+            if (int.TryParse(task.Id, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var num) && num > max)
+            {
+                max = num;
+            }
+        }
+        var next = max + 1;
+        _highestAllocatedWorkflowTaskNumber = next;
+        return next.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     private void UpsertWorkflowTasks(IReadOnlyList<AcpPlanEntry> entries, bool replaceAll)
     {
         if (replaceAll)
         {
+            _workflowTasksByToolCallId.Clear();
+            _pendingWorkflowTaskUpdatesById.Clear();
+            _highestAllocatedWorkflowTaskNumber = 0;
+
             // Reconcile tasks in place by Id to avoid tearing down active spinners and flickering the tray (#45).
             var existingById = new Dictionary<string, WorkflowTaskViewModel>(WorkflowTasks.Count, StringComparer.OrdinalIgnoreCase);
             foreach (var existing in WorkflowTasks)
@@ -6886,7 +7181,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             var idx = 1;
             foreach (var entry in entries)
             {
-                var id = string.IsNullOrWhiteSpace(entry.Id) ? idx.ToString() : entry.Id!;
+                if (string.IsNullOrWhiteSpace(entry.Content) && string.IsNullOrWhiteSpace(entry.ActiveForm))
+                {
+                    continue;
+                }
+                var id = AcpProtocolParser.NormalizeTaskId(entry.Id) ?? idx.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 if (!existingById.TryGetValue(id, out var vm) || !desiredIds.Add(id))
                 {
                     vm = new WorkflowTaskViewModel(id, entry.Content, FocusSubagentById);
@@ -6929,17 +7228,30 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             foreach (var entry in entries)
             {
-                var id = string.IsNullOrWhiteSpace(entry.Id) ? (WorkflowTasks.Count + 1).ToString() : entry.Id!;
-                var existing = WorkflowTasks.FirstOrDefault(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase));
+                var id = AcpProtocolParser.NormalizeTaskId(entry.Id);
+                var existing = id is not null ? FindWorkflowTaskById(id) : null;
                 if (existing is null)
                 {
-                    existing = new WorkflowTaskViewModel(id, entry.Content, FocusSubagentById);
+                    if (string.IsNullOrWhiteSpace(entry.Content) && string.IsNullOrWhiteSpace(entry.ActiveForm))
+                    {
+                        continue;
+                    }
+                    var assignedId = id ?? AllocateNextWorkflowTaskId();
+                    existing = new WorkflowTaskViewModel(assignedId, entry.Content, FocusSubagentById)
+                    {
+                        IsProvisionalId = id is null,
+                    };
                     WorkflowTasks.Add(existing);
                 }
                 existing.Apply(entry, MatchSubagentIdByOwner(entry.Owner));
             }
         }
 
+        FinalizeWorkflowTasksMutation();
+    }
+
+    private void FinalizeWorkflowTasksMutation()
+    {
         if (WorkflowTasks.Count > 0 && CurrentPhase != WorkflowPhase.PlanGate)
         {
             CurrentPhase = WorkflowTasks.All(t => t.IsCompleted)
@@ -7012,7 +7324,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private void ResetOrchestrationState()
     {
         StopLiveTickTimer();
-        WorkflowTasks.Clear();
+        ClearWorkflowTasksState();
         Subagents.Clear();
         _subagentsById.Clear();
         _subagentsByChildSession.Clear();

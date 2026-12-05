@@ -348,6 +348,7 @@ public static partial class AcpProtocolParser
             ?? TryStr(TryObj(tc.Meta, "claudeCode"), "parent_tool_use_id");
 
         tc.Name ??= TryStr(TryObj(tc.Meta, "claudeCode"), "toolName")
+            ?? TryStr(tc.Meta, "codebuddy.ai/toolName")
             ?? TryStr(tc.Meta, "toolName");
 
         if (tc.RawInput is { ValueKind: JsonValueKind.Object } rawIn)
@@ -420,8 +421,22 @@ public static partial class AcpProtocolParser
             }
         }
 
-        ClassifyToolSemantics(tc);
+        var nameBeforeDialect = tc.Name;
+        ClassifyToolSemantics(tc, inheritedName);
         dialect.NormalizeToolUpdate(tc);
+        if (string.IsNullOrEmpty(tc.WorkflowAction)
+            && !tc.IsSubagentLaunch
+            && !string.IsNullOrWhiteSpace(tc.Name)
+            && !string.Equals(tc.Name, nameBeforeDialect, StringComparison.Ordinal))
+        {
+            ClassifyToolSemantics(tc, inheritedName);
+        }
+        else if (tc.WorkflowAction == "task_create"
+            && !string.Equals(tc.Status, "failed", StringComparison.OrdinalIgnoreCase)
+            && (tc.WorkflowTasks.Count == 0 || string.IsNullOrWhiteSpace(tc.WorkflowTasks[0].Id)))
+        {
+            TryEnrichCreatedTaskFromOutput(tc);
+        }
         ExtractExplicitImageFields(tc, inheritedKind, inheritedName);
         FinalizeDetachedToolPayloads(tc);
         return tc;
@@ -525,7 +540,7 @@ public static partial class AcpProtocolParser
         "image_generation", "image_gen", "generate_image", "create_image", "text_to_image",
     };
 
-    internal static void ClassifyToolSemantics(AcpToolCallUpdate tc)
+    internal static void ClassifyToolSemantics(AcpToolCallUpdate tc, string? inheritedName = null)
     {
         var toolName = tc.Name;
         if (string.IsNullOrWhiteSpace(toolName) && !string.IsNullOrWhiteSpace(tc.Title))
@@ -540,7 +555,12 @@ public static partial class AcpProtocolParser
             if (WorkflowToolHeadNames.Contains(head))
             {
                 toolName = head;
+                tc.Name ??= head;
             }
+        }
+        if (string.IsNullOrWhiteSpace(toolName) && !string.IsNullOrWhiteSpace(inheritedName))
+        {
+            toolName = inheritedName;
         }
 
         if (string.Equals(tc.Status, "generating", StringComparison.OrdinalIgnoreCase)
@@ -662,23 +682,34 @@ public static partial class AcpProtocolParser
         else if (string.Equals(toolName, "TaskCreate", StringComparison.OrdinalIgnoreCase))
         {
             tc.WorkflowAction = "task_create";
-            if (tc.RawInput is { ValueKind: JsonValueKind.Object } ri)
+            var ri = tc.RawInput is { ValueKind: JsonValueKind.Object } rawInObj ? rawInObj : (JsonElement?)null;
+            var inputId = ri is not null
+                ? TryId(ri, "taskId") ?? TryId(ri, "task_id") ?? TryId(ri, "id")
+                : null;
+            var outputInfo = string.Equals(tc.Status, "failed", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : TryExtractCreatedTaskInfo(tc);
+            var resolvedId = outputInfo?.Id ?? inputId;
+            var subject = ri is not null
+                ? TryStr(ri, "subject") ?? TryStr(ri, "content") ?? TryStr(ri, "title") ?? TryStr(ri, "description")
+                : null;
+            subject ??= outputInfo?.Subject;
+            var status = ri is not null
+                ? NormalizeTaskStatus(TryStr(ri, "status")) ?? (!string.IsNullOrWhiteSpace(subject) ? "pending" : "")
+                : "";
+            if (!string.IsNullOrWhiteSpace(subject) || !string.IsNullOrWhiteSpace(resolvedId))
             {
-                var subject = TryStr(ri, "subject") ?? TryStr(ri, "content") ?? TryStr(ri, "description");
-                if (!string.IsNullOrWhiteSpace(subject))
-                {
-                    tc.WorkflowTasks =
-                    [
-                        new AcpPlanEntry
-                        {
-                            Id = TryStr(ri, "taskId") ?? TryStr(ri, "id") ?? tc.ToolCallId,
-                            Content = subject,
-                            ActiveForm = TryStr(ri, "activeForm"),
-                            Status = TryStr(ri, "status") ?? "pending",
-                            Owner = TryStr(ri, "owner"),
-                        },
-                    ];
-                }
+                tc.WorkflowTasks =
+                [
+                    new AcpPlanEntry
+                    {
+                        Id = resolvedId,
+                        Content = subject ?? "",
+                        ActiveForm = ri is not null ? TryStr(ri, "activeForm") : null,
+                        Status = status,
+                        Owner = ri is not null ? TryStr(ri, "owner") : null,
+                    },
+                ];
             }
         }
         else if (string.Equals(toolName, "TaskUpdate", StringComparison.OrdinalIgnoreCase))
@@ -688,21 +719,24 @@ public static partial class AcpProtocolParser
             {
                 var entry = new AcpPlanEntry
                 {
-                    Id = TryStr(ri, "taskId") ?? TryStr(ri, "id"),
-                    Content = TryStr(ri, "subject") ?? TryStr(ri, "content") ?? "",
+                    Id = TryId(ri, "taskId") ?? TryId(ri, "task_id") ?? TryId(ri, "id"),
+                    Content = TryStr(ri, "subject") ?? TryStr(ri, "content") ?? TryStr(ri, "title") ?? "",
                     ActiveForm = TryStr(ri, "activeForm"),
-                    Status = TryStr(ri, "status") ?? "",
+                    Status = NormalizeTaskStatus(TryStr(ri, "status")) ?? "",
                     Owner = TryStr(ri, "owner"),
                 };
                 if (TryArr(ri, "addBlockedBy") is { } deps)
                 {
                     foreach (var d in deps.EnumerateArray())
                     {
-                        var depId = d.ValueKind == JsonValueKind.String ? d.GetString() : d.GetRawText();
+                        var depId = NormalizeTaskId(d.ValueKind == JsonValueKind.String ? d.GetString() : d.GetRawText());
                         if (!string.IsNullOrWhiteSpace(depId)) entry.BlockedBy.Add(depId);
                     }
                 }
-                tc.WorkflowTasks = [entry];
+                if (!string.IsNullOrWhiteSpace(entry.Id) || !string.IsNullOrWhiteSpace(entry.Content))
+                {
+                    tc.WorkflowTasks = [entry];
+                }
             }
         }
         else if (string.Equals(toolName, "TaskOutput", StringComparison.OrdinalIgnoreCase)
@@ -1441,16 +1475,11 @@ public static partial class AcpProtocolParser
         {
             if (item.ValueKind != JsonValueKind.Object) continue;
             var content = TryStr(item, "content") ?? TryStr(item, "subject") ?? TryStr(item, "title");
-            if (string.IsNullOrEmpty(content)) continue;
-            var rawStatus = TryStr(item, "status") ?? "pending";
-            var normalizedStatus = rawStatus switch
-            {
-                "done" or "skipped" => "completed",
-                _ => rawStatus,
-            };
+            if (string.IsNullOrWhiteSpace(content)) continue;
+            var normalizedStatus = NormalizeTaskStatus(TryStr(item, "status")) ?? "pending";
             var entry = new AcpPlanEntry
             {
-                Id = TryStr(item, "id"),
+                Id = TryId(item, "id") ?? TryId(item, "taskId") ?? TryId(item, "task_id"),
                 Content = content,
                 ActiveForm = TryStr(item, "activeForm"),
                 Priority = TryStr(item, "priority") ?? "medium",
@@ -1461,7 +1490,7 @@ public static partial class AcpProtocolParser
             {
                 foreach (var d in deps.EnumerateArray())
                 {
-                    var depId = d.ValueKind == JsonValueKind.String ? d.GetString() : d.GetRawText();
+                    var depId = NormalizeTaskId(d.ValueKind == JsonValueKind.String ? d.GetString() : d.GetRawText());
                     if (!string.IsNullOrWhiteSpace(depId)) entry.BlockedBy.Add(depId);
                 }
             }
@@ -2623,6 +2652,284 @@ public static partial class AcpProtocolParser
         && v.ValueKind == JsonValueKind.String
             ? v.GetString()
             : null;
+
+    internal static string? TryId(JsonElement? el, string prop)
+    {
+        if (el is not { ValueKind: JsonValueKind.Object } obj || !obj.TryGetProperty(prop, out var v))
+        {
+            return null;
+        }
+        var raw = v.ValueKind switch
+        {
+            JsonValueKind.String => v.GetString(),
+            JsonValueKind.Number => v.GetRawText(),
+            _ => null,
+        };
+        return NormalizeTaskId(raw);
+    }
+
+    public static string? NormalizeTaskId(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var trimmed = raw.Trim();
+        if (trimmed.Length > 1 && trimmed[0] == '#')
+        {
+            trimmed = trimmed[1..].Trim();
+        }
+        return trimmed.Length > 0 ? trimmed : null;
+    }
+
+    internal static string? NormalizeTaskStatus(string? rawStatus)
+    {
+        if (string.IsNullOrWhiteSpace(rawStatus)) return null;
+        return rawStatus.Trim().ToLowerInvariant() switch
+        {
+            "done" or "skipped" or "complete" or "completed" => "completed",
+            "in_progress" or "in-progress" or "inprogress" or "running" or "active" => "in_progress",
+            "failed" or "error" => "failed",
+            "deleted" or "removed" => "deleted",
+            "pending" or "todo" or "open" => "pending",
+            var other => other,
+        };
+    }
+
+    private static void TryEnrichCreatedTaskFromOutput(AcpToolCallUpdate tc)
+    {
+        var info = TryExtractCreatedTaskInfo(tc);
+        if (info is null) return;
+        if (tc.WorkflowTasks.Count > 0)
+        {
+            var entry = tc.WorkflowTasks[0];
+            if (string.IsNullOrWhiteSpace(entry.Id) && !string.IsNullOrWhiteSpace(info.Value.Id))
+            {
+                entry.Id = info.Value.Id;
+            }
+            if (string.IsNullOrWhiteSpace(entry.Content) && !string.IsNullOrWhiteSpace(info.Value.Subject))
+            {
+                entry.Content = info.Value.Subject;
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(info.Value.Id) || !string.IsNullOrWhiteSpace(info.Value.Subject))
+        {
+            tc.WorkflowTasks =
+            [
+                new AcpPlanEntry
+                {
+                    Id = info.Value.Id,
+                    Content = info.Value.Subject ?? "",
+                    Status = "",
+                },
+            ];
+        }
+    }
+
+    /// <summary>
+    /// Extracts the server-assigned task ID (and optional subject) from a <c>TaskCreate</c> completion output
+    /// (<c>rawOutput</c>, <c>stdout</c>, <c>textOutputs</c>, or dialect raw-response metadata).
+    /// </summary>
+    public static (string? Id, string? Subject)? TryExtractCreatedTaskInfo(AcpToolCallUpdate tc)
+    {
+        string? bestId = null;
+        string? bestSubject = null;
+        var toolCallId = string.IsNullOrWhiteSpace(tc.ToolCallId) ? null : tc.ToolCallId.Trim();
+
+        void Merge((string? Id, string? Subject)? candidate)
+        {
+            if (candidate is null) return;
+            if (bestId is null && !string.IsNullOrWhiteSpace(candidate.Value.Id))
+            {
+                bestId = candidate.Value.Id;
+            }
+            if (bestSubject is null && !string.IsNullOrWhiteSpace(candidate.Value.Subject))
+            {
+                bestSubject = candidate.Value.Subject;
+            }
+        }
+
+        if (tc.RawOutput is { } rawOut)
+        {
+            Merge(ExtractCreatedTaskInfoFromJson(rawOut, toolCallId, depth: 0));
+        }
+        if (bestId is null && tc.Meta is { ValueKind: JsonValueKind.Object } meta)
+        {
+            if (TryObj(meta, "codebuddy.ai/rawResponse") is { } cbRaw)
+            {
+                Merge(ExtractCreatedTaskInfoFromJson(cbRaw, toolCallId, depth: 0));
+            }
+            if (bestId is null && TryObj(meta, "claudeCode") is { } ccMeta)
+            {
+                if (TryProp(ccMeta, "toolUseResult") is { } ccRes)
+                {
+                    Merge(ExtractCreatedTaskInfoFromJson(ccRes, toolCallId, depth: 0));
+                }
+                else if (TryProp(ccMeta, "rawResponse") is { } ccRaw)
+                {
+                    Merge(ExtractCreatedTaskInfoFromJson(ccRaw, toolCallId, depth: 0));
+                }
+            }
+        }
+        if (bestId is null && !string.IsNullOrWhiteSpace(tc.Stdout))
+        {
+            Merge(ExtractCreatedTaskInfoFromText(tc.Stdout, toolCallId));
+        }
+        if (bestId is null)
+        {
+            foreach (var text in tc.TextOutputs)
+            {
+                Merge(ExtractCreatedTaskInfoFromText(text, toolCallId));
+                if (bestId is not null) break;
+            }
+        }
+
+        return bestId is not null || bestSubject is not null ? (bestId, bestSubject) : null;
+    }
+
+    private static (string? Id, string? Subject)? ExtractCreatedTaskInfoFromJson(JsonElement el, string? toolCallId, int depth)
+    {
+        if (depth > 3) return null;
+        if (el.ValueKind == JsonValueKind.String)
+        {
+            return ExtractCreatedTaskInfoFromText(el.GetString(), toolCallId);
+        }
+        if (el.ValueKind == JsonValueKind.Array)
+        {
+            string? id = null;
+            string? subject = null;
+            foreach (var item in el.EnumerateArray())
+            {
+                var found = ExtractCreatedTaskInfoFromJson(item, toolCallId, depth + 1);
+                if (found is null) continue;
+                id ??= found.Value.Id;
+                subject ??= found.Value.Subject;
+                if (id is not null) return (id, subject);
+            }
+            return subject is not null ? (null, subject) : null;
+        }
+        if (el.ValueKind != JsonValueKind.Object) return null;
+
+        // Check nested "task" first so wrapper objects with request/call IDs don't shadow task.id.
+        if (TryObj(el, "task") is { } taskObj)
+        {
+            var nested = ExtractCreatedTaskInfoFromJson(taskObj, toolCallId, depth + 1);
+            if (nested is { Id: not null }) return nested;
+        }
+
+        var directId = FilterOutEchoedToolCallId(
+            TryId(el, "taskId") ?? TryId(el, "task_id") ?? TryId(el, "id"),
+            toolCallId);
+        var directSubject = TryStr(el, "subject") ?? TryStr(el, "title");
+        if (directId is not null)
+        {
+            return (directId, string.IsNullOrWhiteSpace(directSubject) ? null : directSubject.Trim());
+        }
+
+        foreach (var nestedProp in NestedTaskPayloadProps)
+        {
+            if (TryProp(el, nestedProp) is { ValueKind: JsonValueKind.Object or JsonValueKind.Array } child)
+            {
+                var nested = ExtractCreatedTaskInfoFromJson(child, toolCallId, depth + 1);
+                if (nested is { Id: not null })
+                {
+                    return (nested.Value.Id, nested.Value.Subject ?? directSubject);
+                }
+            }
+        }
+
+        foreach (var textProp in TaskOutputTextProps)
+        {
+            if (TryStr(el, textProp) is { Length: > 0 } str)
+            {
+                var parsed = ExtractCreatedTaskInfoFromText(str, toolCallId);
+                if (parsed is { Id: not null })
+                {
+                    return (parsed.Value.Id, parsed.Value.Subject ?? directSubject);
+                }
+            }
+        }
+
+        return !string.IsNullOrWhiteSpace(directSubject) ? (null, directSubject.Trim()) : null;
+    }
+
+    private static readonly string[] NestedTaskPayloadProps = ["data", "result", "payload", "toolUseResult"];
+    private static readonly string[] TaskOutputTextProps = ["text", "content", "output", "message", "result"];
+
+    private static (string? Id, string? Subject)? ExtractCreatedTaskInfoFromText(string? text, string? toolCallId)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var trimmed = text.Trim();
+
+        if (trimmed[0] == '{' || trimmed[0] == '[')
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(trimmed);
+                var fromJson = ExtractCreatedTaskInfoFromJson(doc.RootElement, toolCallId, depth: 0);
+                if (fromJson is { Id: not null }) return fromJson;
+            }
+            catch (JsonException)
+            {
+                // Not valid JSON; fall through to text regex patterns.
+            }
+        }
+
+        var m = CreatedTaskPrefixRegex().Match(trimmed);
+        if (m.Success)
+        {
+            var id = FilterOutEchoedToolCallId(NormalizeTaskId(m.Groups[1].Value), toolCallId);
+            var subject = m.Groups[2].Success ? m.Groups[2].Value.Trim() : null;
+            if (id is not null) return (id, string.IsNullOrWhiteSpace(subject) ? null : subject);
+        }
+
+        m = CreatedTaskVerbFirstRegex().Match(trimmed);
+        if (m.Success)
+        {
+            var id = FilterOutEchoedToolCallId(NormalizeTaskId(m.Groups[1].Value), toolCallId);
+            var subject = m.Groups[2].Success ? m.Groups[2].Value.Trim() : null;
+            if (id is not null) return (id, string.IsNullOrWhiteSpace(subject) ? null : subject);
+        }
+
+        m = CreatedTaskCjkRegex().Match(trimmed);
+        if (m.Success)
+        {
+            var rawId = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+            var id = FilterOutEchoedToolCallId(NormalizeTaskId(rawId), toolCallId);
+            var subject = m.Groups[3].Success ? m.Groups[3].Value.Trim() : null;
+            if (id is not null) return (id, string.IsNullOrWhiteSpace(subject) ? null : subject);
+        }
+
+        m = CreatedTaskIdFieldRegex().Match(trimmed);
+        if (m.Success)
+        {
+            var id = FilterOutEchoedToolCallId(NormalizeTaskId(m.Groups[1].Value), toolCallId);
+            if (id is not null) return (id, null);
+        }
+
+        return null;
+    }
+
+    private static string? FilterOutEchoedToolCallId(string? id, string? toolCallId)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return null;
+        if (toolCallId is not null
+            && string.Equals(id, toolCallId, StringComparison.OrdinalIgnoreCase)
+            && !id.All(char.IsDigit))
+        {
+            return null;
+        }
+        return id;
+    }
+
+    [GeneratedRegex(@"(?i)\btask\s+#?(\d+)\s+(?:was\s+)?created(?:\s+successfully)?(?:\s*[:：-]\s*([^\r\n]+))?", RegexOptions.CultureInvariant)]
+    private static partial Regex CreatedTaskPrefixRegex();
+
+    [GeneratedRegex(@"(?i)\bcreated\s+task\s+#?(\d+)\b(?:\s*[:：-]\s*([^\r\n]+))?", RegexOptions.CultureInvariant)]
+    private static partial Regex CreatedTaskVerbFirstRegex();
+
+    [GeneratedRegex(@"(?:(?:已创建|创建)任务\s*#?(\d+)|任务\s*#?(\d+)\s*(?:创建成功|已创建))(?:\s*[:：-]\s*([^\r\n]+))?", RegexOptions.CultureInvariant)]
+    private static partial Regex CreatedTaskCjkRegex();
+
+    [GeneratedRegex(@"(?i)\btask[_\s]?id\s*[:=]\s*""?#?([A-Za-z0-9_-]+)""?", RegexOptions.CultureInvariant)]
+    private static partial Regex CreatedTaskIdFieldRegex();
 
     internal static int? TryInt(JsonElement? el, string prop) =>
         el is { ValueKind: JsonValueKind.Object } obj
