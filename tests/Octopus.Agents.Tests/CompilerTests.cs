@@ -311,6 +311,7 @@ public class CompilerTests
         Assert.Equal("1", claude.Environment["KEEP"]);
         Assert.Equal(["resume", "0c3e55f2"], Compile("codex", launch: launch).Arguments);
         Assert.Equal(["--session", "0c3e55f2"], Compile("opencode", launch: launch).Arguments);
+        Assert.Equal(["--session", "0c3e55f2"], Compile("pi", launch: launch).Arguments);
         Assert.Equal(["--resume", "0c3e55f2"], Compile("devin", launch: launch).Arguments);
         // An agent that cannot resume by id starts as it would have without one.
         Assert.Equal(["--continue"], Compile("auggie", launch: launch).Arguments);
