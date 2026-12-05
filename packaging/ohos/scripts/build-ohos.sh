@@ -129,7 +129,7 @@ REQUIRED_EXPORTS=(
   avaoh_accessibility_configure avaoh_accessibility_invoke avaoh_accessibility_action
   avaoh_update_child_surface avaoh_close_child_surface avaoh_report_child_frame
   avaoh_report_child_event avaoh_request_child_close avaoh_report_tray_event
-  avaoh_report_title_bar avaoh_title_bar_press
+  avaoh_report_title_bar avaoh_title_bar_press avaoh_open_uri
 )
 for sym in "${REQUIRED_EXPORTS[@]}"; do
   if ! grep -qw "${sym}" <<<"${ELF_INFO}"; then
@@ -147,6 +147,9 @@ cp -R "${OHOS_DIR}/Hap-template/." "${HAP_DIR}/"
 cp -R "${REPO_ROOT}/src/Avalonia.OpenHarmony/Avalonia.OpenHarmony.ArkTS/." "${HAP_DIR}/entry/src/main/"
 mkdir -p "${HAP_DIR}/entry/src/main/cpp"
 cp -R "${REPO_ROOT}/src/Avalonia.OpenHarmony/Avalonia.OpenHarmony.Native/." "${HAP_DIR}/entry/src/main/cpp/"
+if [[ -f "${HAP_DIR}/entry/src/main/cpp/octopus_ohos_bridge.cmake" ]]; then
+  printf '\ninclude(octopus_ohos_bridge.cmake)\n' >> "${HAP_DIR}/entry/src/main/cpp/CMakeLists.txt"
+fi
 
 LIBS_DIR="${HAP_DIR}/entry/libs/${ABI}"
 mkdir -p "${LIBS_DIR}"
@@ -161,10 +164,24 @@ python3 "${SCRIPT_DIR}/prep_graphics.py" \
 
 cp "${APP_SO}" "${LIBS_DIR}/libavalonia_ohos_app.so"
 
-# Stage ICU / OpenSSL runtime companion libs (musl-patched Alpine pair; see PORTING-NOTES.md).
-for rt_lib in libicui18n.so.72 libicuuc.so.72 libcrypto.so.3 libssl.so.3; do
-  if [[ -f "${OHOS_DIR}/runtime-native/${rt_lib}" ]]; then
-    cp "${OHOS_DIR}/runtime-native/${rt_lib}" "${LIBS_DIR}/${rt_lib}"
+# Stage OpenSSL runtime companion libs (required for real MobileRemote TLS & AES-GCM; musl-patched Alpine pair).
+for ssl_lib in libcrypto.so.3 libssl.so.3; do
+  ssl_src="${OHOS_DIR}/runtime-native/${ssl_lib}"
+  if [[ ! -f "${ssl_src}" ]]; then
+    echo "ERROR: required OpenSSL runtime library missing: ${ssl_src} (see packaging/ohos/PORTING-NOTES.md)" >&2
+    exit 1
+  fi
+  if "${READELF}" --dynamic "${ssl_src}" | grep -q "libc\.musl-"; then
+    echo "ERROR: ${ssl_src} still references musl loader DT_NEEDED; patch to libc.so first" >&2
+    exit 1
+  fi
+  cp "${ssl_src}" "${LIBS_DIR}/${ssl_lib}"
+done
+
+# Stage optional ICU companion libs when present (InvariantGlobalization=true does not require them).
+for icu_lib in libicui18n.so.72 libicuuc.so.72; do
+  if [[ -f "${OHOS_DIR}/runtime-native/${icu_lib}" ]]; then
+    cp "${OHOS_DIR}/runtime-native/${icu_lib}" "${LIBS_DIR}/${icu_lib}"
   fi
 done
 

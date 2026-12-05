@@ -237,3 +237,11 @@ stock linux-musl .NET 运行时 GC 启动时用 `get_mempolicy` 探测 NUMA，�
    但**不进 update.json**（OHOS 端还没实现自更新；make-update-manifest.py 的 pattern 也不匹配它）。
 5. **VERSION 环境变量陷阱**（与 android job 相同）：workflow 的 VERSION 会被 MSBuild 当成 $(Version)，
    CI 里通过 `OCTOPUS_VERSION` 显式传 `-p:Version`。
+
+## 真实业务接线与原生能力补齐
+
+- **真实 `MobileRemote` 默认启用**：`OhosPlatform.Configure` 默认使用 `OhosMobileStore`（AES-256-GCM 落盘加密、`0600` 权限、原子写入，保留 `IOhosSecretCipher` 接缝便于后续切换 HUKS / Asset Store）初始化真实 `MobileRemote` 并接线 `MobileHost.Workspace` 与 `MobileHost.Account`。需要离线演示时设置环境变量 `OCTOPUS_OHOS_DEMO=1` 回退到 `DemoWorkspace` / `DemoAccount`。
+- **TLS 根证书回退**：嵌入 `ca_roots.pem` 并配置 `RelayHttp.HandlerFactory` 与 `RelayHttp.WebSocketCertificateValidationCallback`（同时在 `SSL_CERT_DIR` 未设置且 `/etc/security/certificates` 存在时补齐默认目录），避免 Alpine musl OpenSSL 在 HarmonyOS 沙箱因缺失 `/etc/ssl/certs` 导致证书链校验失败；`build-ohos.sh` 现已强制校验 `libcrypto.so.3` / `libssl.so.3` 存在且已 patch 掉 `libc.musl-*` 依赖。
+- **`octopus://` 深链与 OAuth 回跳**：`Hap-template/entry/src/main/module.json5` 已在独立 skill 中声明 `octopus` URI scheme；通过独立 N-API 扩展库 `liboctopus_ohos_bridge.so`（不改 `src/Avalonia.OpenHarmony/`）在 `EntryAbility.onCreate` / `onNewWant` 中将 `want.uri` 转发给 C# 导出的 `avaoh_open_uri` -> `MobileHost.HandleDeepLink`，同时将 `filesDir`、`deviceInfo` 与 `bundleManager` 版本注入环境变量供 `OhosDeviceInfo` / `OhosDiagnosticsPlatform` 读取。
+- **文件下载与诊断日志导出**：`OhosFileDownload` 与 `OhosDiagnosticsPlatform.ShareFileAsync` 均优先通过 `OpenHarmonyStorageProvider.SaveFilePickerAsync`（`DocumentViewPicker.save`）保存文件；下载在系统选择器异常时回退到 `<dataDirectory>/downloads/` 原子落盘，诊断导出在选择器不可用时尝试 `OpenHarmonyLauncher.LaunchFileAsync`。
+- **安全降级项**：Scan Kit（扫码）、AudioCapturer/Core Speech Kit（语音）、SensorServiceKit（触觉反馈）与自更新目前在 HAP 模板中尚无原生 Kit 依赖，均保持安全降级且不暴露误导入口。

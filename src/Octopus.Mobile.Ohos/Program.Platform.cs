@@ -12,8 +12,62 @@ namespace Octopus.Mobile.Ohos;
 /// </summary>
 public static partial class Program
 {
+    private static readonly Lock DeepLinkGate = new();
     private static PlatformThemeVariant s_initialTheme = PlatformThemeVariant.Light;
     private static uint? s_initialAccent;
+    private static bool s_platformConfigured;
+    private static Uri? s_pendingDeepLink;
+
+    [UnmanagedCallersOnly(EntryPoint = "avaoh_open_uri")]
+    public static unsafe int OpenUri(byte* uri, int length)
+    {
+        if (length is <= 0 or > 65_536 || uri is null)
+        {
+            return 0;
+        }
+
+        try
+        {
+            var raw = Encoding.UTF8.GetString(new ReadOnlySpan<byte>(uri, length));
+            if (!Uri.TryCreate(raw, UriKind.Absolute, out var parsed))
+            {
+                return 0;
+            }
+
+            lock (DeepLinkGate)
+            {
+                if (!s_platformConfigured)
+                {
+                    s_pendingDeepLink = parsed;
+                    return 1;
+                }
+            }
+
+            MobileHost.HandleDeepLink(parsed);
+            return 1;
+        }
+        catch (Exception ex)
+        {
+            Report($"OpenUri failed: {ex.Message}");
+            return 0;
+        }
+    }
+
+    private static void MarkPlatformConfiguredAndFlushDeepLink()
+    {
+        Uri? pending;
+        lock (DeepLinkGate)
+        {
+            s_platformConfigured = true;
+            pending = s_pendingDeepLink;
+            s_pendingDeepLink = null;
+        }
+
+        if (pending is not null)
+        {
+            MobileHost.HandleDeepLink(pending);
+        }
+    }
 
     [UnmanagedCallersOnly(EntryPoint = "avaoh_set_accent")]
     public static void SetAccent(uint argb)

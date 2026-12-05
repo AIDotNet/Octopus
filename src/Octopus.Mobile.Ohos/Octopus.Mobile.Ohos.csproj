@@ -7,6 +7,8 @@
         <RootNamespace>Octopus.Mobile.Ohos</RootNamespace>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <IsPackable>false</IsPackable>
+        <!-- 在普通托管编译期即开启 IL2xxx/IL3xxx AOT 与裁剪分析器，提前暴露 MobileRemote/JSON/反射隐患。 -->
+        <IsAotCompatible>true</IsAotCompatible>
         <!-- .NET 11 SDK 的优化 AOT 发布可能裁掉 Avalonia 已编译 XAML（与 Octopus.Mobile.iOS.csproj 保持一致）。 -->
         <UseOptimizedPublish>false</UseOptimizedPublish>
     </PropertyGroup>
@@ -23,10 +25,23 @@
         <OptimizationPreference>Speed</OptimizationPreference>
         <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
         <StripSymbols>true</StripSymbols>
+        <!-- 与 Octopus.Mobile.iOS.csproj 对齐 AOT 功能开关，关闭未使用的诊断/序列化子系统减小 .so 体积并避免意外反射路径。 -->
+        <EventSourceSupport>false</EventSourceSupport>
+        <DebuggerSupport>false</DebuggerSupport>
+        <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
+        <MetricsSupport>false</MetricsSupport>
+        <MetadataUpdaterSupport>false</MetadataUpdaterSupport>
+        <EnableUnsafeBinaryFormatterSerialization>false</EnableUnsafeBinaryFormatterSerialization>
         <!-- 保留可读的 BCL 异常消息，便于在 hilog / 故障日志中定位问题。 -->
         <UseSystemResourceKeys>false</UseSystemResourceKeys>
         <DefineConstants>$(DefineConstants);OHOS</DefineConstants>
     </PropertyGroup>
+
+    <ItemGroup>
+        <!-- 内置公共根 CA（与 Android 共用源 PEM），为 Alpine musl OpenSSL 在 HarmonyOS 沙箱提供 TLS 链回退验证。 -->
+        <EmbeddedResource Include="../Octopus.Mobile.Android/Resources/raw/ca_roots.pem"
+                          LogicalName="Octopus.Mobile.Ohos.ca_roots.pem" />
+    </ItemGroup>
 
     <ItemGroup Condition="'$(PublishAot)' == 'true'">
         <!-- Mermaid 图表使用的 SVG 库通过反射（TypeDescriptor）查找单位转换器；完整保留以防裁剪丢失。 -->

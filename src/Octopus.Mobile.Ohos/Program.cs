@@ -18,7 +18,9 @@ public static partial class Program
     private static OpenHarmonyHost CreateHost()
     {
         var launcher = new OpenHarmonyLauncher(OpenHarmonySystemRequests.RequestAsync);
-        OhosPlatform.ConfigureDemo(launcher, Report);
+        var storageProvider = new OpenHarmonyStorageProvider(OpenHarmonySystemRequests.RequestAsync, CanPickFolders() != 0);
+        OhosPlatform.Configure(launcher, storageProvider, Report);
+        MarkPlatformConfiguredAndFlushDeepLink();
 
         var host = new OpenHarmonyHost(
             ConfigureApp,
@@ -27,7 +29,7 @@ public static partial class Program
             GetInputWindowId,
             s_initialTheme,
             launcher,
-            new OpenHarmonyStorageProvider(OpenHarmonySystemRequests.RequestAsync, CanPickFolders() != 0),
+            storageProvider,
             s_initialAccent);
         host.UseInsetsCommands(OpenHarmonySystemRequests.RequestAsync);
         return host;
