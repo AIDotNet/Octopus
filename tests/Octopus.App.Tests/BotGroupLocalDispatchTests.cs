@@ -203,6 +203,168 @@ public sealed class BotGroupLocalDispatchTests
         await fixture.Tabs.ReleaseAllAsync();
     }
 
+    [AvaloniaFact]
+    public async Task Retry_stopped_bot_group_turn_clears_stop_watermark_and_completes()
+    {
+        using var fixture = new Fixture();
+        var active = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempt = 0;
+        fixture.Factory.ConfigureNext = session =>
+        {
+            session.PromptHandler = (s, _, _, _) =>
+            {
+                if (Interlocked.Increment(ref attempt) == 1)
+                {
+                    return active.Task;
+                }
+                s.Emit(new AcpTextDeltaEvent("assistant", "Recovered after manual stop", null));
+                return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+            };
+            session.CancelHandler = _ =>
+            {
+                active.TrySetResult(new AcpPromptResult { StopReason = "cancelled" });
+                return Task.CompletedTask;
+            };
+        };
+
+        var msg = await fixture.Groups.SendMessageAsync(
+            fixture.Group.Id,
+            fixture.Group.Revision,
+            "@Local start then stop",
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(
+            await UntilAsync(() => fixture.Factory.Created.Count == 1 && fixture.Factory.Created[0].SentPrompts.Count == 1),
+            fixture.Diagnostic());
+
+        await fixture.Groups.StopAsync(fixture.Group.Id, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(
+            await UntilAsync(() => fixture.LocalTurn()?.Status == BotGroupTurnStatus.Stopped),
+            fixture.Diagnostic());
+        var stoppedTurn = Assert.IsType<BotGroupTurn>(fixture.LocalTurn());
+
+        var retried = await fixture.Groups.RetryTurnAsync(
+            fixture.Group.Id,
+            msg.Id,
+            stoppedTurn.OperationId,
+            freshSession: true,
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(retried);
+
+        Assert.True(
+            await UntilAsync(() => fixture.LocalTurn()?.Status == BotGroupTurnStatus.Completed),
+            fixture.Diagnostic());
+        var completedTurn = Assert.IsType<BotGroupTurn>(fixture.LocalTurn());
+        Assert.Equal("Recovered after manual stop", completedTurn.Reply);
+        Assert.Null(completedTurn.Error);
+        await fixture.Tabs.ReleaseAllAsync();
+    }
+
+    [AvaloniaFact]
+    public async Task Fresh_session_retry_after_paused_queue_does_not_wedge_bot_group_turn()
+    {
+        using var fixture = new Fixture();
+        var firstTurnGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempt = 0;
+        fixture.Factory.ConfigureNext = session =>
+        {
+            var currentAttempt = Interlocked.Increment(ref attempt);
+            if (currentAttempt == 1)
+            {
+                session.PromptHandler = (_, _, _, _) => firstTurnGate.Task;
+                session.CancelHandler = _ =>
+                {
+                    firstTurnGate.TrySetResult(new AcpPromptResult { StopReason = "cancelled" });
+                    return Task.CompletedTask;
+                };
+            }
+            else
+            {
+                session.SessionId = "fresh-session-after-pause";
+                session.PromptHandler = (s, _, _, _) =>
+                {
+                    s.Emit(new AcpTextDeltaEvent("assistant", "Unwedged after paused queue", null));
+                    return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+                };
+            }
+        };
+
+        var msg = await fixture.Groups.SendMessageAsync(
+            fixture.Group.Id,
+            fixture.Group.Revision,
+            "@Local start active turn",
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(
+            await UntilAsync(() => fixture.Factory.Created.Count == 1 && fixture.Factory.Created[0].SentPrompts.Count == 1),
+            fixture.Diagnostic());
+
+        var chatId = Assert.Single(msg.Turns, t => t.BotId == fixture.Local.Id).ChatId;
+        var view = Assert.IsType<AgentGuiTabView>(fixture.Tabs.Find(chatId));
+        var model = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+
+        // Queue a manual prompt and cancel via composer action so IsQueuePaused becomes true on the backing tab.
+        model.InputText = "Paused manual item";
+        await model.SendPromptAsync();
+        Assert.True(await UntilAsync(() => model.QueuedPrompts.Count == 1), fixture.Diagnostic());
+        await model.ComposerActionCommand.ExecuteAsync(null);
+        Assert.True(await UntilAsync(() => model.IsQueuePaused && fixture.LocalTurn()?.Status == BotGroupTurnStatus.Stopped), fixture.Diagnostic());
+
+        var stoppedTurn = Assert.IsType<BotGroupTurn>(fixture.LocalTurn());
+        var retried = await fixture.Groups.RetryTurnAsync(
+            fixture.Group.Id,
+            msg.Id,
+            stoppedTurn.OperationId,
+            freshSession: true,
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(retried);
+
+        Assert.True(
+            await UntilAsync(() => fixture.LocalTurn()?.Status == BotGroupTurnStatus.Completed),
+            fixture.Diagnostic());
+        Assert.Equal("Unwedged after paused queue", fixture.LocalTurn()?.Reply);
+        Assert.False(model.IsQueuePaused);
+        await fixture.Tabs.ReleaseAllAsync();
+    }
+
+    [AvaloniaFact]
+    public void Turn_item_view_model_shows_retry_actions_for_failed_blank_error_and_stopped_turns()
+    {
+        var turn = new BotGroupTurn
+        {
+            OperationId = "op-1",
+            BotId = "bot-1",
+            BotName = "OMP Bot",
+            AgentId = "omp",
+            ChatId = "chat-1",
+            Status = BotGroupTurnStatus.Failed,
+            Error = null,
+        };
+        var vm = new BotGroupTurnItemViewModel(
+            turn,
+            new BotGroupAvatarTile("bot-1", "OMP Bot", "O", Avalonia.Media.Brushes.CornflowerBlue, null, default, false),
+            "omp",
+            streamingPreview: null,
+            liveActivity: null,
+            stopBot: _ => Task.CompletedTask,
+            replyBot: _ => { },
+            inspectSession: (_, _) => { },
+            messageId: "msg-1",
+            retryTurn: (_, _, _) => Task.CompletedTask);
+
+        Assert.True(vm.ShowErrorRetryActions);
+        Assert.True(vm.ShowErrorBanner);
+        Assert.False(vm.ShowStoppedRetryActions);
+
+        turn.Status = BotGroupTurnStatus.Stopped;
+        vm.UpdateFrom(turn, streamingPreview: null);
+
+        Assert.False(vm.ShowErrorRetryActions);
+        Assert.False(vm.ShowErrorBanner);
+        Assert.True(vm.ShowStoppedRetryActions);
+        Assert.True(vm.CanRetry);
+    }
+
     private static async Task<bool> UntilAsync(Func<bool> done)
     {
         var deadline = DateTime.UtcNow.AddSeconds(4);

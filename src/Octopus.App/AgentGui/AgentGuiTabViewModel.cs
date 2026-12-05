@@ -1092,6 +1092,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
             if (!HasStarted)
             {
+                if (IsQueuePaused && QueuedPrompts.Count == 0) IsQueuePaused = false;
                 EnqueuePrompt(trimmed, attached, permissionOverride: permissionOverride, operationId: opId);
                 EnsureStarted();
                 tcs.TrySetResult(true);
@@ -1099,12 +1100,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
             if (State == AgentGuiState.Connecting)
             {
+                if (IsQueuePaused && QueuedPrompts.Count == 0) IsQueuePaused = false;
                 EnqueuePrompt(trimmed, attached, permissionOverride: permissionOverride, operationId: opId);
                 tcs.TrySetResult(true);
                 return;
             }
             if (_session is null || State is AgentGuiState.Disconnected or AgentGuiState.Error)
             {
+                if (IsQueuePaused && QueuedPrompts.Count == 0) IsQueuePaused = false;
                 EnqueuePrompt(trimmed, attached, permissionOverride: permissionOverride, operationId: opId);
                 _ = ConnectAsync();
                 tcs.TrySetResult(true);
@@ -1147,6 +1150,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             if (!HasStarted)
             {
                 // State starts at Connecting even before the view is ever attached; kick off the first connection now.
+                if (IsQueuePaused && QueuedPrompts.Count == 0) IsQueuePaused = false;
                 EnqueueCollabDelivery(trimmed, request);
                 EnsureStarted();
                 tcs.TrySetResult(true);
@@ -1154,12 +1158,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
             if (State == AgentGuiState.Connecting)
             {
+                if (IsQueuePaused && QueuedPrompts.Count == 0) IsQueuePaused = false;
                 EnqueueCollabDelivery(trimmed, request);
                 tcs.TrySetResult(true);
                 return;
             }
             if (_session is null || State is AgentGuiState.Disconnected or AgentGuiState.Error)
             {
+                if (IsQueuePaused && QueuedPrompts.Count == 0) IsQueuePaused = false;
                 EnqueueCollabDelivery(trimmed, request);
                 _ = ConnectAsync();
                 tcs.TrySetResult(true);
@@ -4314,6 +4320,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             if (_disposed) return;
+            _manualStopRequested = false;
+            IsQueuePaused = false;
             _latestSessionCursorId = null;
             PersistAcpSessionId(null);
             _item.AcpSessionId = null;
@@ -4321,6 +4329,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             ErrorBanner = null;
             IsAuthRequired = false;
             State = AgentGuiState.Disconnected;
+            RefreshQueueState();
             OnPropertyChanged(nameof(HasErrorBanner));
         });
     }
@@ -8860,6 +8869,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _activity?.ReportExit(_item.Id);
         _subagents?.ReportExit(_item.Id);
         await DisconnectInternalAsync();
+        await RunOnUiAsync(() =>
+        {
+            var (closedOwned, closedHadCollab, closedOps) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
+            var closeMsg = $"{AgentName} session was closed.";
+            NotifyDiscardedTurnsFailed(closedOps, closeMsg, cancelled: true);
+            NotifyCollabSessionAbortedForDiscarded(closeMsg, closedOwned, closedHadCollab);
+        });
         await DisposeToolSpillStoreAsync();
     }
 
