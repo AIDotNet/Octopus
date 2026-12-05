@@ -484,8 +484,7 @@ public sealed class CollabKeyedReportConcurrencyTests
         var taskId = Str(delegated, "task_id");
         var threadId = Str(delegated, "thread_id");
         var d1 = Str(delegated, "delivery_id");
-        // Wait for the initial ledger write so the barrier traps the keyed report's save.
-        await WaitForStoreFileAsync(f, ct);
+        await Task.Delay(550, ct);
 
         f.Paths.BlockNextSave();
         var waiting = f.Report(threadId, "Explicit terminal result", "agreed", "claim", d1);
@@ -515,7 +514,7 @@ public sealed class CollabKeyedReportConcurrencyTests
             f.Paths.BlockRelease.Set();
         }
         var ack = await waiting;
-        Assert.False(ack.ContainsKey("error"), ack.ToJsonString());
+        Assert.False(ack.ContainsKey("error"));
         var view = await f.View(f.Parent.Id, taskId, threadId);
         if (mode == "cancel-task")
         {

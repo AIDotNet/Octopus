@@ -37,8 +37,6 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     private readonly HashSet<string> _loadingIcons = new(StringComparer.Ordinal);
     // UI thread only.
     private readonly Dictionary<string, HostState> _states = new(StringComparer.Ordinal);
-    private readonly object _refreshAccessGate = new();
-    private int _refreshAccessVersion;
     private int _refreshing;
     private int _refreshAgain;
     private volatile bool _isBackgrounded;
@@ -230,7 +228,6 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
 
     private async Task RefreshOnceAsync()
     {
-        var accessVersion = Volatile.Read(ref _refreshAccessVersion);
         IReadOnlyList<RelayDevice>? devices = null;
         CloudMachinesResult? cloudResult = null;
         try
@@ -280,7 +277,6 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         var paired = _connections.Hosts.Peers;
         await UiAsync(() =>
         {
-            if (!CanApplyRefresh(accessVersion)) return;
             var prevCloudEnabled = _cloudEnabled;
             var prevCloudMachine = _cloudMachine;
             if (cloudResult is not null)
@@ -300,37 +296,27 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             }
         }).ConfigureAwait(false);
 
-        lock (_refreshAccessGate)
+        EnsureCloudPolling(_cloudMachine);
+
+        foreach (var peer in paired)
         {
-            // Connection admission must stay ordered with sign-out's disconnect.
-            if (!CanApplyRefresh(accessVersion)) return;
+            // A computer that was reached directly before is tried there whatever the service says (it may not be in
+            // the account at all); one only known through the relay is tried when the service says it is there.
+            if (devices is null || peer.Addresses.Count > 0 || devices.Any(device => device.Id == peer.Id && device.Online)) _ = ConnectQuietlyAsync(peer.Id);
+        }
 
-            EnsureCloudPolling(_cloudMachine);
-
-            foreach (var peer in paired)
+        // Zero-config account trust for online Octopus Cloud hosts that are not yet paired locally (design/cloud/01 §7.2).
+        if (devices is not null)
+        {
+            foreach (var device in devices)
             {
-                // A computer that was reached directly before is tried there whatever the service says (it may not be in
-                // the account at all); one only known through the relay is tried when the service says it is there.
-                if (devices is null || peer.Addresses.Count > 0 || devices.Any(device => device.Id == peer.Id && device.Online)) _ = ConnectQuietlyAsync(peer.Id);
-            }
-
-            // Zero-config account trust for online Octopus Cloud hosts that are not yet paired locally (design/cloud/01 §7.2).
-            if (devices is not null)
-            {
-                foreach (var device in devices)
+                if (device.Kind == "cloud" && device.Online && !paired.Any(p => string.Equals(p.Id, device.Id, StringComparison.Ordinal)))
                 {
-                    if (device.Kind == "cloud" && device.Online && !paired.Any(p => string.Equals(p.Id, device.Id, StringComparison.Ordinal)))
-                    {
-                        _ = ConnectCloudQuietlyAsync(device.Id);
-                    }
+                    _ = ConnectCloudQuietlyAsync(device.Id);
                 }
             }
         }
     }
-
-    private bool CanApplyRefresh(int accessVersion) =>
-        !_disposed && accessVersion == Volatile.Read(ref _refreshAccessVersion)
-        && (_session.Account is not null || _settings.LocalOnly);
 
     public Task<MobileCloudProviderOption?> GetCloudCoWorkProviderAsync(RemoteHost host, string agentId, CancellationToken cancellationToken = default) =>
         host.IsCloud && _cowork is not null
@@ -1142,26 +1128,32 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         });
     }
 
-    private void OnAccountChanged() => OnWorkspaceAccessChanged(disconnectWhenLocalOnly: true);
-
-    private void OnModeChanged()
+    private void OnAccountChanged()
     {
-        if (_session.Account is null) OnWorkspaceAccessChanged(disconnectWhenLocalOnly: false);
+        if (_session.Account is not null)
+        {
+            _ = RefreshAsync();
+            return;
+        }
+        // Signed out: nothing of the account stays on the screen, and no connection stays open. Who is paired is kept.
+        _ = _connections.DisconnectAllAsync();
+        // Used without an account before signing in: back to the computers this phone can reach by itself (reading
+        // them takes the account's other computers off the list).
+        if (_settings.LocalOnly) _ = RefreshAsync();
+        else Ui(ClearUnlessShown);
     }
 
-    private void OnWorkspaceAccessChanged(bool disconnectWhenLocalOnly)
+    // The person chose to use the app without an account, or went back to choosing.
+    private void OnModeChanged()
     {
-        bool canRefresh;
-        lock (_refreshAccessGate)
+        if (_session.Account is not null) return;
+        if (_settings.LocalOnly)
         {
-            Interlocked.Increment(ref _refreshAccessVersion);
-            var signedIn = _session.Account is not null;
-            canRefresh = signedIn || _settings.LocalOnly;
-            if (!signedIn && (disconnectWhenLocalOnly || !canRefresh)) _ = _connections.DisconnectAllAsync();
+            _ = RefreshAsync();
+            return;
         }
-
-        if (canRefresh) _ = RefreshAsync();
-        else Ui(ClearUnlessShown);
+        _ = _connections.DisconnectAllAsync();
+        Ui(ClearUnlessShown);
     }
 
     private async Task LoadAsync(string hostId, RemoteHostClient client, HostState state)

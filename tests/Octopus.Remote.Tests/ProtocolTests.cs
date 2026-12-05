@@ -733,14 +733,15 @@ public class ProtocolTests
 
         Assert.Equal("before-migrate", (await Echo(connClient, "echo", new EchoMessage { Text = "before-migrate", Times = 1 })).Text);
 
-        // Register the new handshake on each connection before either peer can close the relay.
+        // Open a second transport pair (e.g. direct P2P or QUIC), authenticate with the same device keys, and migrate both ends live.
         var (directA, directB) = InMemoryTransport.CreatePair();
-        var cancellationToken = TestContext.Current.CancellationToken;
-        var hostMigration = connHost.MigrateAfterHandshakeAsync(token =>
-            SecureChannel.AcceptAsync(directB, hostKey, Station, new Door { Paired = { clientKey.PublicKey } }, token), cancellationToken);
-        var clientMigration = connClient.MigrateAfterHandshakeAsync(token =>
-            SecureChannel.ConnectAsync(directA, clientKey, Laptop, PeerExpectation.Paired(hostKey.PublicKey), cancellationToken: token), cancellationToken);
-        await Task.WhenAll(hostMigration, clientMigration).WaitAsync(Limit, cancellationToken);
+        var accepting2 = SecureChannel.AcceptAsync(directB, hostKey, Station, new Door { Paired = { clientKey.PublicKey } });
+        var chClient2 = await SecureChannel.ConnectAsync(directA, clientKey, Laptop, PeerExpectation.Paired(hostKey.PublicKey)).WaitAsync(Limit);
+        var chHost2 = await accepting2.WaitAsync(Limit);
+
+        var clientMigration = connClient.MigrateAfterHandshakeAsync(_ => Task.FromResult(chClient2), TestContext.Current.CancellationToken).WaitAsync(Limit);
+        await connHost.MigrateTransportAsync(chHost2).WaitAsync(Limit);
+        await clientMigration;
         Assert.Equal(1, connClient.MigrationCount);
         Assert.Equal(1, connHost.MigrationCount);
 
