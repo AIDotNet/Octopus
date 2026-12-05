@@ -43,7 +43,8 @@
           "quota"
         ],
         "cursor": [
-          "account"
+          "account",
+          "usage"
         ],
         "devin": [
           "account"

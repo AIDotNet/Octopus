@@ -93,9 +93,11 @@ function agentTab(row, s, t) {
 function accountBlock(entry, several, row, s, t) {
   const { account, label, snapshot, updatedAt } = entry;
   const name = several ? (label ?? account.slice(0, 6)) : (label ?? row.name);
+  const credentialTag = snapshot?.credentialSource === 'desktop' ? t('Cursor 桌面', 'Cursor Desktop')
+    : ['cli', 'cliKeyring'].includes(snapshot?.credentialSource) ? 'Cursor CLI' : undefined;
   const children = [header(name, {
     plan: snapshot?.plan ? capitalize(snapshot.plan) : undefined,
-    tag: snapshot?.source === 'custom' ? t('自定义', 'Custom') : undefined,
+    tag: snapshot?.source === 'custom' ? t('自定义', 'Custom') : credentialTag,
     updatedAt,
     busy: row.busy,
   }, s)];
