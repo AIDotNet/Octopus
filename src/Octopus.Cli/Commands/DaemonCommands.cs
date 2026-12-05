@@ -92,6 +92,8 @@ internal static class DaemonCommands
             stopCts.Cancel();
         };
 
+        var cliConfig = new CliConfigStore(ctx.Paths.DataDirectory).Load();
+        await ctx.HostRuntime.SetTrustAccountDevicesAsync(cliConfig.TrustAccountDevices, stopCts.Token).ConfigureAwait(false);
         await ctx.HostWorkspace.InitializeAsync(stopCts.Token).ConfigureAwait(false);
         await ctx.HostRuntime.ApplyAsync(stopCts.Token).ConfigureAwait(false);
 
@@ -253,6 +255,10 @@ internal static class DaemonCommands
                 ctx.Settings.Flush();
                 await ctx.HostRuntime.ApplyAsync(ct).ConfigureAwait(false);
                 return new ControlResponse(true, Message: request.Flag ? $"LAN listening enabled on port {ctx.HostRuntime.LanPort}." : "LAN listening disabled.");
+
+            case "trust-account.set":
+                await ctx.HostRuntime.SetTrustAccountDevicesAsync(request.Flag, ct).ConfigureAwait(false);
+                return new ControlResponse(true, Message: request.Flag ? "trust-account enabled." : "trust-account disabled.");
 
             case "pair.open":
             {

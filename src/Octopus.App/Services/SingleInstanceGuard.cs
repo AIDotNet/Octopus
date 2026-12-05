@@ -60,7 +60,8 @@ public sealed class SingleInstanceGuard : IDisposable
         string? dataDirOverride = null,
         string? homeOverride = null,
         string? pipeNameOverride = null,
-        TimeSpan? retryDuration = null)
+        TimeSpan? retryDuration = null,
+        Func<CliDaemonTakeoverPrompt, bool>? confirmDaemonTakeover = null)
     {
         var dataDir = ResolveDataDirectory(dataDirOverride, homeOverride);
         var lockPath = Path.Combine(dataDir, LockFileName);
@@ -78,6 +79,13 @@ public sealed class SingleInstanceGuard : IDisposable
         {
             guard = null;
             return true;
+        }
+
+        // If the CLI daemon owns this data directory, prompt to stop it and take over cleanly instead of
+        // trying to forward a desktop activation ping that the daemon does not listen to (design/cli/01 §3.3).
+        if (TryHandleCliDaemonHolder(args, dataDir, lockPath, confirmDaemonTakeover, out guard))
+        {
+            return guard is not null;
         }
 
         if (TryNotifyRunningInstance(uri, pipeName, timeoutMs: 400))
@@ -123,8 +131,106 @@ public sealed class SingleInstanceGuard : IDisposable
 
     public void Dispose()
     {
-        // Release the OS file lock by closing the handle; intentionally leave the file in place to avoid Unix flock unlink races.
-        Interlocked.Exchange(ref _stream, null)?.Dispose();
+        // Release the OS file lock by closing the handle; intentionally leave .lock in place to avoid Unix flock unlink races.
+        var stream = Interlocked.Exchange(ref _stream, null);
+        if (stream is null)
+        {
+            return;
+        }
+        try
+        {
+            var infoPath = LockFilePath + ".info";
+            if (File.Exists(infoPath))
+            {
+                File.Delete(infoPath);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+        stream.Dispose();
+    }
+
+    internal static (int? Pid, string Role)? ReadLockHolder(string lockPath)
+    {
+        foreach (var candidate in new[] { lockPath + ".info", lockPath })
+        {
+            try
+            {
+                if (!File.Exists(candidate))
+                {
+                    continue;
+                }
+                using var stream = new FileStream(candidate, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var reader = new StreamReader(stream, Encoding.UTF8);
+                var text = reader.ReadToEnd();
+                int? pid = null;
+                var role = CliDaemonBridge.DesktopRole;
+                foreach (var rawLine in text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (rawLine.StartsWith("pid=", StringComparison.OrdinalIgnoreCase) && int.TryParse(rawLine[4..], out var parsedPid))
+                    {
+                        pid = parsedPid;
+                    }
+                    else if (rawLine.StartsWith("role=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        role = rawLine[5..].Trim();
+                    }
+                    else if (pid is null && int.TryParse(rawLine, out var legacyPid))
+                    {
+                        pid = legacyPid;
+                    }
+                }
+                return (pid, role);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+        return null;
+    }
+
+    private static bool TryHandleCliDaemonHolder(
+        string[] args,
+        string dataDir,
+        string lockPath,
+        Func<CliDaemonTakeoverPrompt, bool>? confirmDaemonTakeover,
+        out SingleInstanceGuard? guard)
+    {
+        guard = null;
+        var holder = ReadLockHolder(lockPath);
+        if (holder is null || !string.Equals(holder.Value.Role, CliDaemonBridge.DaemonRole, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var status = CliDaemonBridge.TryQueryStatus(dataDir) ?? new CliDaemonTakeoverPrompt(holder.Value.Pid, 0, 0);
+        var autoTakeover = args.Any(static a => string.Equals(a, "--takeover", StringComparison.Ordinal));
+        var confirmed = autoTakeover || (confirmDaemonTakeover ?? CliDaemonBridge.PromptNativeTakeover)(status);
+        if (!confirmed)
+        {
+            StartupTrace.Log("single-instance:daemon-takeover-cancelled", status.Pid?.ToString() ?? "unknown");
+            return true;
+        }
+
+        StartupTrace.Log("single-instance:daemon-takeover-requested", status.Pid?.ToString() ?? "unknown");
+        _ = CliDaemonBridge.TryRequestStop(dataDir);
+
+        var deadline = Stopwatch.GetTimestamp() + (long)(5.0 * Stopwatch.Frequency);
+        while (Stopwatch.GetTimestamp() < deadline)
+        {
+            Thread.Sleep(RetryInterval);
+            var retry = TryAcquireLock(lockPath);
+            if (retry.Outcome == LockOutcome.Acquired)
+            {
+                guard = retry.Guard;
+                StartupTrace.Log("single-instance:daemon-takeover-acquired", lockPath);
+                return true;
+            }
+        }
+
+        StartupTrace.Log("single-instance:daemon-takeover-timeout", lockPath);
+        return true;
     }
 
     private static bool TryNotifyRunningInstance(Uri? uri, string pipeName, int timeoutMs)
@@ -156,9 +262,16 @@ public sealed class SingleInstanceGuard : IDisposable
             try
             {
                 stream.SetLength(0);
-                var pidBytes = Encoding.UTF8.GetBytes($"{Environment.ProcessId}\n");
+                var pidBytes = Encoding.UTF8.GetBytes($"pid={Environment.ProcessId}\nrole={CliDaemonBridge.DesktopRole}\n");
                 stream.Write(pidBytes, 0, pidBytes.Length);
                 stream.Flush();
+                try
+                {
+                    File.WriteAllBytes(lockPath + ".info", pidBytes);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
                 return new LockAttempt(LockOutcome.Acquired, new SingleInstanceGuard(stream, lockPath));
             }
             catch

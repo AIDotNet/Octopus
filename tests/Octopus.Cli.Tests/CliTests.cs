@@ -145,6 +145,27 @@ public sealed class CliTests
         Assert.Equal("hello world", Encoding.UTF8.GetString(att3.TakeSnapshot()));
     }
 
+    [Fact]
+    public void Cli_config_store_defaults_trust_account_off_and_persists_toggle()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-cli-cfg-").FullName;
+        try
+        {
+            var store = new CliConfigStore(dir);
+            Assert.False(store.Load().TrustAccountDevices);
+
+            store.Save(new CliConfigModel { TrustAccountDevices = true });
+            Assert.True(store.Load().TrustAccountDevices);
+
+            store.Save(new CliConfigModel { TrustAccountDevices = false });
+            Assert.False(store.Load().TrustAccountDevices);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     private sealed class FakeTerminalFactory(ITerminalConnection connection) : ITerminalConnectionFactory
     {
         public ITerminalConnection Start(LaunchSpec spec, int columns, int rows) => connection;

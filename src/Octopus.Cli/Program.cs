@@ -51,6 +51,7 @@ try
         "lan" => await AccessCommands.RunLanAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
         "pair" => await AccessCommands.RunPairAsync(ctx, cts.Token).ConfigureAwait(false),
         "devices" => await AccessCommands.RunDevicesAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
+        "config" => await AccessCommands.RunConfigAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
         "hosts" => await RemoteCommands.RunHostsAsync(ctx, cts.Token).ConfigureAwait(false),
         "cloud" => await RemoteCommands.RunCloudAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
         "attach" => await RemoteCommands.RunAttachAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
@@ -119,6 +120,7 @@ static void PrintHelp()
           pair                                            Open a 5-minute pairing window
           lan on|off                                      Toggle LAN remote access listener
           devices list|revoke <device-id>                 Manage authorized client devices
+          config trust-account [on|off]                   Toggle same-account auto-trust (default off)
 
         REMOTE & CLOUD
           hosts                                           List account hosts and paired machines

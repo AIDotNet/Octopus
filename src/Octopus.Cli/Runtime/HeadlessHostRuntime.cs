@@ -25,6 +25,7 @@ internal sealed class HeadlessHostRuntime(
     private PairedPeerStore? _devices;
     private string? _accessPassword;
     private string? _listenError;
+    private bool _trustAccountDevices;
 
     public RemoteHostService? Service => _service;
     public PairedPeerStore? Devices => _devices;
@@ -33,6 +34,7 @@ internal sealed class HeadlessHostRuntime(
     public string? RelayError => _relayLink is { State: RelayLinkState.Failed } link ? link.Error : null;
     public bool LanEnabled => settings.Current.Remote.LanEnabled;
     public int LanPort => settings.Current.Remote.LanPort > 0 ? settings.Current.Remote.LanPort : 48231;
+    public bool TrustAccountDevices => _trustAccountDevices;
 
     public string DeviceName =>
         string.IsNullOrWhiteSpace(settings.Current.Remote.DeviceName)
@@ -68,8 +70,26 @@ internal sealed class HeadlessHostRuntime(
 
             var password = await GetOrCreateAccessPasswordLockedAsync().ConfigureAwait(false);
             service.SetAccessPassword(password);
+            ApplyTrustAccountPolicyLocked(service);
             _service = service;
             return service;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task SetTrustAccountDevicesAsync(bool enabled, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            _trustAccountDevices = enabled;
+            if (_service is not null)
+            {
+                ApplyTrustAccountPolicyLocked(_service);
+            }
         }
         finally
         {
@@ -197,6 +217,26 @@ internal sealed class HeadlessHostRuntime(
             _service = null;
         }
         await workspace.DisposeAsync().ConfigureAwait(false);
+    }
+
+    private void ApplyTrustAccountPolicyLocked(RemoteHostService service)
+    {
+        if (!_trustAccountDevices)
+        {
+            service.AutoTrustPeer = null;
+            return;
+        }
+
+        service.AutoTrustPeer = async (publicKey, _, ct) =>
+        {
+            var endpoint = await relay.GetAsync(cancellationToken: ct).ConfigureAwait(false);
+            if (endpoint is null)
+            {
+                return false;
+            }
+            var devices = await RelayAccountClient.ListDevicesAsync(endpoint, ct).ConfigureAwait(false);
+            return devices.Any(d => string.Equals(d.Id, publicKey.DeviceId, StringComparison.Ordinal));
+        };
     }
 
     private async Task<string> GetOrCreateAccessPasswordLockedAsync()

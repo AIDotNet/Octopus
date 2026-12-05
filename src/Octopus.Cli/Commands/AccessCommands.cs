@@ -204,4 +204,57 @@ internal static class AccessCommands
         ctx.Output.Error($"Unknown devices subcommand: {sub} (expected list|revoke)");
         return CliExitCodes.Usage;
     }
+
+    public static async Task<int> RunConfigAsync(CliContext ctx, string[] args, CancellationToken ct)
+    {
+        if (args.Length == 0 || !string.Equals(args[0], "trust-account", StringComparison.OrdinalIgnoreCase))
+        {
+            ctx.Output.Error("Usage: octopus config trust-account [on|off]");
+            return CliExitCodes.Usage;
+        }
+
+        var store = new Runtime.CliConfigStore(ctx.Paths.DataDirectory);
+        var model = store.Load();
+        if (args.Length == 1)
+        {
+            var state = model.TrustAccountDevices ? "on" : "off";
+            if (ctx.Output.IsJson)
+            {
+                ctx.Output.WriteJson(new SimpleOkOutput(true, $"trust-account={state}"), CliJsonContext.Default.SimpleOkOutput);
+            }
+            else
+            {
+                ctx.Output.Info($"trust-account: {state}");
+            }
+            return CliExitCodes.Success;
+        }
+
+        if (args[1].ToLowerInvariant() is not ("on" or "off"))
+        {
+            ctx.Output.Error("Usage: octopus config trust-account on|off");
+            return CliExitCodes.Usage;
+        }
+
+        var enabled = args[1].Equals("on", StringComparison.OrdinalIgnoreCase);
+        model.TrustAccountDevices = enabled;
+        store.Save(model);
+
+        _ = await ControlClient.TrySendAsync(ctx.Paths.DataDirectory, new ControlRequest("trust-account.set", Flag: enabled), cancellationToken: ct).ConfigureAwait(false);
+
+        if (enabled && !ctx.Output.IsJson)
+        {
+            ctx.Output.Warn("Security warning: enabling trust-account lets ANY device signed in to your account access this machine without the 8-character access password.");
+        }
+
+        var msg = enabled ? "trust-account enabled." : "trust-account disabled (access password or pairing required).";
+        if (ctx.Output.IsJson)
+        {
+            ctx.Output.WriteJson(new SimpleOkOutput(true, msg), CliJsonContext.Default.SimpleOkOutput);
+        }
+        else
+        {
+            ctx.Output.Ok(msg);
+        }
+        return CliExitCodes.Success;
+    }
 }
