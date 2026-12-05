@@ -3,6 +3,7 @@
     <Project Path="src/Octopus.Acp/Octopus.Acp.csproj" />
     <Project Path="src/Octopus.Agents/Octopus.Agents.csproj" />
     <Project Path="src/Octopus.App/Octopus.App.csproj" />
+    <Project Path="src/Octopus.Cli/Octopus.Cli.csproj" />
     <Project Path="src/Octopus.Core/Octopus.Core.csproj" />
     <Project Path="src/Octopus.FileSystem/Octopus.FileSystem.csproj" />
     <Project Path="src/Octopus.Git/Octopus.Git.csproj" />
@@ -31,6 +32,7 @@
     <Project Path="tests/Octopus.Acp.Tests/Octopus.Acp.Tests.csproj" />
     <Project Path="tests/Octopus.Agents.Tests/Octopus.Agents.Tests.csproj" />
     <Project Path="tests/Octopus.App.Tests/Octopus.App.Tests.csproj" />
+    <Project Path="tests/Octopus.Cli.Tests/Octopus.Cli.Tests.csproj" />
     <Project Path="tests/Octopus.FileSystem.Tests/Octopus.FileSystem.Tests.csproj" />
     <Project Path="tests/Octopus.Git.Tests/Octopus.Git.Tests.csproj" />
     <Project Path="tests/Octopus.Mobile.Tests/Octopus.Mobile.Tests.csproj" />

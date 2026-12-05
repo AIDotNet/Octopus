@@ -606,3 +606,194 @@ jobs:
           octopus-release-token: ${{ secrets.OCTOPUS_RELEASE_TOKEN }}
           octopus-release-server: ${{ vars.OCTOPUS_RELEASE_SERVER || 'https://octoterm.si' }}
           allow-empty-manifest: "true"
+
+  cli-macos:
+    name: CLI macOS (${{ matrix.rid }})
+    needs: [version, signing-policy]
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [osx-arm64, osx-x64]
+    env:
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Import Developer ID certificate
+        if: env.APPLE_CERTIFICATE != ''
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk '/Developer ID Application/ {print $2; exit}')"
+          [ -n "$IDENTITY" ] || { echo "no Developer ID Application identity in the certificate" >&2; exit 1; }
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "NOTARIZE=1" >> "$GITHUB_ENV"
+
+      - name: Package CLI
+        run: |
+          bash tools/package-cli-macos.sh "${{ matrix.rid }}" "${VERSION#v}" dist
+          python3 tools/check-cli-size.py --dist dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: octopus-cli-${{ matrix.rid }}
+          path: dist/Octopus-Cli-*.tar.gz
+          if-no-files-found: error
+
+      - name: Publish CLI (${{ matrix.rid }})
+        if: github.ref_type == 'tag'
+        uses: ./.github/actions/publish-release
+        with:
+          tag: ${{ github.ref_name }}
+          github-token: ${{ github.token }}
+          update-signing-key: ${{ secrets.UPDATE_SIGNING_KEY }}
+          octopus-release-token: ${{ secrets.OCTOPUS_RELEASE_TOKEN }}
+          octopus-release-server: ${{ vars.OCTOPUS_RELEASE_SERVER || 'https://octoterm.si' }}
+
+  cli-linux:
+    name: CLI Linux (${{ matrix.rid }})
+    needs: [version, signing-policy]
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: linux-x64
+            runner: ubuntu-latest
+          - rid: linux-arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Publish CLI (glibc 2.28 / AlmaLinux 8) and pack
+        run: |
+          OCTOPUS_LINUX_RID="${{ matrix.rid }}" bash tools/publish-cli-linux.sh "${VERSION#v}" dist
+          python3 tools/check-cli-size.py --dist dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: octopus-cli-${{ matrix.rid }}
+          path: dist/Octopus-Cli-*.tar.gz
+          if-no-files-found: error
+
+      - name: Publish CLI (${{ matrix.rid }})
+        if: github.ref_type == 'tag'
+        uses: ./.github/actions/publish-release
+        with:
+          tag: ${{ github.ref_name }}
+          github-token: ${{ github.token }}
+          update-signing-key: ${{ secrets.UPDATE_SIGNING_KEY }}
+          octopus-release-token: ${{ secrets.OCTOPUS_RELEASE_TOKEN }}
+          octopus-release-server: ${{ vars.OCTOPUS_RELEASE_SERVER || 'https://octoterm.si' }}
+
+  cli-windows:
+    name: CLI Windows (${{ matrix.rid }})
+    needs: [version, signing-policy]
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            runner: windows-latest
+          - rid: win-arm64
+            runner: windows-11-arm
+    env:
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Publish CLI
+        shell: pwsh
+        run: |
+          $v = $env:VERSION.TrimStart('v')
+          $rid = '${{ matrix.rid }}'
+          dotnet publish src/Octopus.Cli/Octopus.Cli.csproj -c Release -r $rid `
+            -p:Version=$v -p:DebugType=None -p:DebugSymbols=false -o "build/cli-$rid"
+          New-Item -ItemType Directory -Force "build/stage-cli-$rid" | Out-Null
+          Copy-Item "build/cli-$rid/octopus.exe" "build/stage-cli-$rid/octopus.exe"
+
+      - name: Prepare Authenticode certificate
+        if: github.ref_type == 'tag' && env.WINDOWS_CERTIFICATE != '' && env.WINDOWS_CERTIFICATE_PASSWORD != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'octopus-authenticode.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          "AUTHENTICODE_PFX=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Sign Windows CLI binary
+        if: github.ref_type == 'tag' && env.WINDOWS_CERTIFICATE != '' && env.WINDOWS_CERTIFICATE_PASSWORD != ''
+        shell: pwsh
+        run: |
+          $rid = '${{ matrix.rid }}'
+          & ./tools/sign-windows.ps1 -SourceDir "build/stage-cli-$rid" -CertificatePath $env:AUTHENTICODE_PFX
+          Remove-Item -LiteralPath $env:AUTHENTICODE_PFX -Force -ErrorAction SilentlyContinue
+
+      - name: Pack CLI zip and check size budget
+        shell: pwsh
+        run: |
+          $v = $env:VERSION.TrimStart('v')
+          $rid = '${{ matrix.rid }}'
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $zipPath = "$PWD/dist/Octopus-Cli-$v-$rid.zip"
+          if (Get-Command 7z -ErrorAction SilentlyContinue) {
+            Push-Location "build/stage-cli-$rid"
+            7z a -tzip -mx=9 "$zipPath" "octopus.exe"
+            if ($LASTEXITCODE -ne 0) { throw "7z failed with $LASTEXITCODE" }
+            Pop-Location
+          } else {
+            Compress-Archive -Path "build/stage-cli-$rid/octopus.exe" -DestinationPath $zipPath -CompressionLevel Optimal
+          }
+          python tools/check-cli-size.py --dist dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: octopus-cli-${{ matrix.rid }}
+          path: dist/Octopus-Cli-*.zip
+          if-no-files-found: error
+
+      - name: Publish CLI (${{ matrix.rid }})
+        if: github.ref_type == 'tag'
+        uses: ./.github/actions/publish-release
+        with:
+          tag: ${{ github.ref_name }}
+          github-token: ${{ github.token }}
+          update-signing-key: ${{ secrets.UPDATE_SIGNING_KEY }}
+          octopus-release-token: ${{ secrets.OCTOPUS_RELEASE_TOKEN }}
+          octopus-release-server: ${{ vars.OCTOPUS_RELEASE_SERVER || 'https://octoterm.si' }}
