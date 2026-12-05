@@ -30,6 +30,7 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
     private readonly Border _host = new();
     private PluginHost? _plugin;
     private int _activationVersion;
+    private Task _closingView = Task.CompletedTask;
     private UiRenderer? _renderer;
     private Control? _rendered;
     private bool _waitingForProvider;
@@ -90,6 +91,8 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
         _opening = true;
         try
         {
+            await _closingView;
+            if (_closed) return;
             do
             {
                 var resolution = _workbench.FindView(_item.ViewId);
@@ -131,10 +134,7 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
         var activation = _activationVersion = plugin.ActivationVersion;
         if (!plugin.Providers.Contains(("view", viewId)))
         {
-            _waitingForProvider = true;
-            ShowError(
-                PluginText.Get("插件没有为这个视图注册实现。", "The plugin did not register this view."),
-                $"octopus.views.register('{viewId}', …) was not called in activate().");
+            ShowWaitingForProvider(viewId);
             return;
         }
 
@@ -173,6 +173,8 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
         catch (Exception e) when (e is PluginInvokeException or TimeoutException or JsonException)
         {
             failure = e;
+            _waitingForProvider = e is PluginInvokeException { Code: "NotFound" }
+                && !plugin.Providers.Contains(("view", viewId));
         }
         finally
         {
@@ -191,6 +193,11 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
         }
         else if (failure is not null && plugin.State == PluginHostState.Running)
         {
+            if (_waitingForProvider)
+            {
+                ShowWaitingForProvider(viewId);
+                return;
+            }
             var message = failure switch
             {
                 TimeoutException => PluginText.Get("视图打开超时。", "The view took too long to open."),
@@ -199,6 +206,14 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
             };
             ShowError(message, failure.Message);
         }
+    }
+
+    private void ShowWaitingForProvider(string viewId)
+    {
+        _waitingForProvider = true;
+        ShowError(
+            PluginText.Get("插件没有为这个视图注册实现。", "The plugin did not register this view."),
+            $"octopus.views.register('{viewId}', …) is not currently registered.");
     }
 
     private bool IsCurrentOwner(PluginHost plugin) => ReferenceEquals(_workbench.FindView(_item.ViewId)?.Host, plugin);
@@ -287,7 +302,7 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
                 _open = false;
                 _workbench.Detach(plugin.Id, InstanceId, this);
                 _renderer = null;
-                if (IsRunningActivation(plugin, _activationVersion)) _ = CloseViewAsync(plugin);
+                if (IsRunningActivation(plugin, _activationVersion)) _closingView = CloseViewAsync(plugin);
                 ShowLoading();
             }
             if (_open || _opening) return;
@@ -380,6 +395,7 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
         _closed = true;
         _workbench.Manager.HostChanged -= OnHostChanged;
         _workbench.Manager.RegistrationsChanged -= OnRegistrationsChanged;
+        await _closingView;
         await ReleaseViewAsync();
         UiRenderer.DisposeTree(_rendered);
         _rendered = null;

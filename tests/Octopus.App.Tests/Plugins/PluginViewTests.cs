@@ -526,6 +526,43 @@ public sealed class PluginViewTests
     }
 
     [AvaloniaFact]
+    public async Task ViewTab_RecoversWhenOpeningProviderDisappearsAndRegistersAgain()
+    {
+        const string pluginId = "test.restore.provider-race";
+        const string viewId = "test.restore.provider-race.main";
+        WritePackage(pluginId, $$"""
+            import { OctopusError, env, ui, views } from 'octopus';
+            {{PluginGate}}
+            export function activate(ctx) {
+              const first = views.register('{{viewId}}', {
+                open: () => {
+                  first.dispose();
+                  throw new OctopusError('NotFound', 'View provider disappeared');
+                },
+              });
+              waitForRelease('publish-replacement').then(() => {
+                ctx.subscriptions.push(views.register('{{viewId}}', {
+                  open: () => ({ render: () => ui.text('replacement provider opened') }),
+                }));
+              });
+            }
+            """, ViewContribution(viewId), activation: "[\"onStartup\"]");
+        EnablePackage(pluginId);
+        var manager = AppHost.Get<PluginManager>();
+        var project = AppHost.Get<IProjectService>().AddProject(Directory.CreateTempSubdirectory("octopus-plugin-project-").FullName);
+        await using var window = new ViewTabWindow(project, AddRestoredViewItem(project, viewId));
+        window.Show();
+        await manager.StartAsync();
+
+        var host = manager.Find(pluginId)!;
+        Assert.True(Frames.Until(() => window.Tab.GetLogicalDescendants().OfType<Alert>().Any()));
+        Assert.DoesNotContain(("view", viewId), host.Providers);
+        host.Emit("env.language", JsonValue.Create("publish-replacement"));
+
+        Assert.True(Frames.Until(() => window.Tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "replacement provider opened")));
+    }
+
+    [AvaloniaFact]
     public async Task ViewTab_ContributionMovesToAnotherPlugin_KeepsSavedStateWithItsOrigin()
     {
         const string firstId = "test.restore.move";
