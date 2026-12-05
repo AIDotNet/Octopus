@@ -44,6 +44,7 @@ Traditional IDEs were designed for one developer editing one file at a time. **O
 - **Projects & Groups**: Group terminals, coding agents, and open files under each project; switching projects keeps background sessions running. Customize project tiles with Lucide icons, pixel icons, or your own images, and reorder via drag-and-drop.
 - **Shared Group Directories**: Enable *Merge Working Directories* on a project group to automatically pass sibling local project folders to agents that support additional directories.
 - **Split Layouts & Branch Workspaces**: Drag tabs into horizontal or vertical split panes saved per project. Spin up **Git Worktree** branch workspaces so multiple agents can edit isolated branches in parallel without conflicts.
+- **Collab Delegation** uses verified source snapshots for isolated local worktrees. Independent judges require known, distinct model vendors. Set the actual vendor for a single-vendor route under **Settings → Providers → Advanced**. Verified artifact reads with `read_delegated_artifact` are available on macOS arm64/x64 and Linux x64. Windows and other Linux architectures return `artifact_unavailable`.
 - **Refined Desktop Experience**: Switch between **Compact** and **Comfortable** UI density, light/dark themes, and English / Simplified Chinese UI. Supports system tray / menu bar residency, automatic session & open-tab restore on startup, and crash resilience with logs stored under `~/.octopus/logs/`.
 
 ### 61 Built-in AI Coding Agents & ACP Visual GUI

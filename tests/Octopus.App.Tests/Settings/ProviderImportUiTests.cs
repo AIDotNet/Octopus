@@ -18,6 +18,31 @@ namespace Octopus.App.Tests.Settings;
 public sealed class ProviderImportUiTests
 {
     [AvaloniaFact]
+    public async Task Editing_a_provider_preserves_or_updates_its_explicit_model_vendor()
+    {
+        var service = new ModelProviderService(new InMemoryProviderStore(), new MemorySecretStore());
+        var provider = await service.SaveAsync(new ModelProviderRecord
+        {
+            Name = "Local provider",
+            BaseUrl = "https://provider.example.com",
+            ModelVendor = "anthropic",
+        });
+        var editor = new ProviderEditorViewModel(provider, false, false, service, AppHost.Get<IAgentCatalog>(), () => { });
+        Assert.Equal("anthropic", editor.ModelVendor);
+        editor.Name = "Renamed provider";
+        await editor.SaveCommand.ExecuteAsync(null);
+        Assert.Equal("anthropic", Assert.Single(service.ListProviders()).ModelVendor);
+
+        editor.ModelVendor = " OpenAI ";
+        await editor.SaveCommand.ExecuteAsync(null);
+        Assert.Equal("openai", Assert.Single(service.ListProviders()).ModelVendor);
+
+        editor.ModelVendor = "";
+        await editor.SaveCommand.ExecuteAsync(null);
+        Assert.Null(Assert.Single(service.ListProviders()).ModelVendor);
+    }
+
+    [AvaloniaFact]
     public async Task Import_dialog_never_probes_network_on_open_and_commits_selected_endpoints()
     {
         var probeCount = 0;

@@ -618,6 +618,11 @@
 
                             <StackPanel Spacing="10" IsVisible="{Binding IsAdvancedExpanded}">
                                 <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
+                                <StackPanel Spacing="4">
+                                    <TextBlock Classes="label" Text="{l:AppLangResource ProvidersModelVendorLabel}" />
+                                    <arc:Input Text="{Binding ModelVendor, Mode=TwoWay}" Size="Small" IsLabelVisible="False" />
+                                    <TextBlock Classes="hint" Text="{l:AppLangResource ProvidersModelVendorHint}" TextWrapping="Wrap" />
+                                </StackPanel>
                                 <StackPanel Spacing="4" IsVisible="{Binding IsAnthropicProtocol}">
                                     <TextBlock Classes="label" Text="{l:AppLangResource ProvidersAnthropicAuthVariable}" />
                                     <arc:Select Size="Small"
