@@ -149,8 +149,10 @@ public sealed class ProjectItem
 
     /// <summary>Plugin: the view contribution's id. File: the chosen way to open it; null opens it with the default.</summary>
     public string? ViewId { get; set; }
-    /// <summary>Plugin and file opened by a plugin: what the plugin saved to come back to (JSON, at most 64 KB).</summary>
+    /// <summary>File opened by a plugin, or legacy plugin tab state without a recorded owner. Plugin tabs ignore legacy state.</summary>
     public string? ViewState { get; set; }
+    /// <summary>Plugin tab state is restored only to the package ID that supplied it, across reloads and app restarts.</summary>
+    public PluginViewState? PluginViewState { get; set; }
 
     /// <summary>Transient runtime metadata for a launched Run/Test configuration; never persisted to disk.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -164,6 +166,9 @@ public sealed class ProjectItem
 
     public string DisplayTitle => string.IsNullOrWhiteSpace(CustomTitle) ? Title : CustomTitle!;
 }
+
+/// <summary>The package ID and its saved JSON are persisted together so a save cannot mix state from different packages.</summary>
+public sealed record PluginViewState(string PluginId, string Json);
 
 /// <summary>
 /// One contiguous agent execution segment within a multi-agent GUI session (for example Claude → Codex → Claude).

@@ -151,7 +151,8 @@ public sealed class PluginWorkbench
             _projects.ActivateItem(existing.Id);
             return existing;
         }
-        return _opener.OpenView(view.Id, title ?? LocalizedTitle(view), StateText(state));
+        var initialState = StateText(state) is { } json ? new PluginViewState(host.Id, json) : null;
+        return _opener.OpenView(view.Id, title ?? LocalizedTitle(view), initialState);
     }
 
     /// <summary>The plugin's name in the app's language.</summary>

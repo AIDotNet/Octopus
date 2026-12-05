@@ -206,8 +206,8 @@ public interface IProjectService
         Octopus.Core.Agents.AgentSurface? surface = null)
     {
     }
-    /// <summary>Plugin tabs: the state the plugin saved to come back to; saved after a pause, nothing is redrawn.</summary>
-    void SetItemViewState(string itemId, string? state);
+    /// <summary>Saves a plugin tab's state for the sending package. A null state clears only that package's state.</summary>
+    void SetItemViewState(string itemId, string pluginId, string? state);
     /// <summary>Agents: records the live or resumed session id so restarts can continue the same session; saved after a pause, nothing is redrawn.</summary>
     void SetItemSessionId(string itemId, string? sessionId, bool isAcp = false);
     /// <summary>
