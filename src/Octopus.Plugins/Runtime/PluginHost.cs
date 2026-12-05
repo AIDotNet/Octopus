@@ -59,7 +59,8 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
     private readonly ConcurrentDictionary<long, Timer> _timers = new();
     private readonly ConcurrentDictionary<string, PluginSubscription> _subscriptions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _commands = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<(string Kind, string Id), byte> _providers = new();
+    private readonly ConcurrentDictionary<(string Kind, string Id), long> _providers = new();
+    private long _providerRegistrationVersion;
     private readonly LinkedList<PluginLogEntry> _log = new();
     private readonly Channel<PluginLogEntry> _logFile = Channel.CreateUnbounded<PluginLogEntry>(new UnboundedChannelOptions { SingleReader = true });
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
@@ -100,6 +101,10 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
 
     public IReadOnlyCollection<string> Commands => _commands.Keys.ToList();
     public IReadOnlyCollection<(string Kind, string Id)> Providers => _providers.Keys.ToList();
+
+    /// <summary>The current registration of one provider, including replacements for the same id.</summary>
+    public long? GetProviderRegistrationVersion(string kind, string id) =>
+        _providers.TryGetValue((kind, id), out var version) ? version : null;
     public IReadOnlyCollection<PluginSubscription> Subscriptions => _subscriptions.Values.ToList();
     public PluginRuntimeStats? Stats => _runtime?.Stats;
 
@@ -445,7 +450,11 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
             case "providers.register":
                 if (Parse(json) is { } regArgs && regArgs["kind"]?.GetValue<string>() is { } kind && regArgs["id"]?.GetValue<string>() is { } providerId)
                 {
-                    if (IsDeclaredProvider(kind, providerId)) { _providers[(kind, providerId)] = 0; _owner.OnRegistrationsChanged(this); }
+                    if (IsDeclaredProvider(kind, providerId))
+                    {
+                        _providers[(kind, providerId)] = Interlocked.Increment(ref _providerRegistrationVersion);
+                        _owner.OnRegistrationsChanged(this);
+                    }
                     else
                     {
                         Write(PluginLogLevel.Warn, $"{kind} \"{providerId}\" must be declared in plugin.json contributes");

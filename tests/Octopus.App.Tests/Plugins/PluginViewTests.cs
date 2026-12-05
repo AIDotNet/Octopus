@@ -525,8 +525,10 @@ public sealed class PluginViewTests
         Assert.True(Frames.Until(() => window.Tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "late provider opened")));
     }
 
-    [AvaloniaFact]
-    public async Task ViewTab_RecoversWhenOpeningProviderDisappearsAndRegistersAgain()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ViewTab_RecoversWhenOpeningProviderDisappearsAndRegistersAgain(bool registerBeforeError)
     {
         const string pluginId = "test.restore.provider-race";
         const string viewId = "test.restore.provider-race.main";
@@ -534,17 +536,17 @@ public sealed class PluginViewTests
             import { OctopusError, env, ui, views } from 'octopus';
             {{PluginGate}}
             export function activate(ctx) {
+              const publishReplacement = () => ctx.subscriptions.push(views.register('{{viewId}}', {
+                open: () => ({ render: () => ui.text('replacement provider opened') }),
+              }));
               const first = views.register('{{viewId}}', {
                 open: () => {
                   first.dispose();
+                  if ({{(registerBeforeError ? "true" : "false")}}) publishReplacement();
                   throw new OctopusError('NotFound', 'View provider disappeared');
                 },
               });
-              waitForRelease('publish-replacement').then(() => {
-                ctx.subscriptions.push(views.register('{{viewId}}', {
-                  open: () => ({ render: () => ui.text('replacement provider opened') }),
-                }));
-              });
+              if (!{{(registerBeforeError ? "true" : "false")}}) waitForRelease('publish-replacement').then(publishReplacement);
             }
             """, ViewContribution(viewId), activation: "[\"onStartup\"]");
         EnablePackage(pluginId);
@@ -554,10 +556,13 @@ public sealed class PluginViewTests
         window.Show();
         await manager.StartAsync();
 
-        var host = manager.Find(pluginId)!;
-        Assert.True(Frames.Until(() => window.Tab.GetLogicalDescendants().OfType<Alert>().Any()));
-        Assert.DoesNotContain(("view", viewId), host.Providers);
-        host.Emit("env.language", JsonValue.Create("publish-replacement"));
+        if (!registerBeforeError)
+        {
+            var host = manager.Find(pluginId)!;
+            Assert.True(Frames.Until(() => window.Tab.GetLogicalDescendants().OfType<Alert>().Any()));
+            Assert.DoesNotContain(("view", viewId), host.Providers);
+            host.Emit("env.language", JsonValue.Create("publish-replacement"));
+        }
 
         Assert.True(Frames.Until(() => window.Tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "replacement provider opened")));
     }
@@ -671,6 +676,55 @@ public sealed class PluginViewTests
 
         Assert.True(Frames.Until(() => window.Tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "after crash 1")));
         Assert.Same(host, manager.Find(pluginId));
+    }
+
+    [AvaloniaFact]
+    public async Task ViewTab_ChangesOwnerOnlyAfterTheOpenViewCloses()
+    {
+        const string firstId = "test.restore.closing";
+        const string secondId = "test.restore.closing.next";
+        const string viewId = "test.restore.closing.next.main";
+        WritePackage(firstId, $$"""
+            import { env, ui, views } from 'octopus';
+            {{PluginGate}}
+            export function activate(ctx) {
+              ctx.subscriptions.push(views.register('{{viewId}}', {
+                open: () => ({
+                  render: () => ui.text('first view open'),
+                  dispose: () => waitForRelease('view-close-release'),
+                }),
+              }));
+            }
+            export async function deactivate() { await waitForRelease('retire-release'); }
+            """, ViewContribution(viewId));
+        WritePackage(secondId, CountingViewPlugin(viewId, "next view open"), ViewContribution(viewId), activation: "[\"onStartup\"]");
+        EnablePackage(firstId);
+        EnablePackage(secondId, enabled: false);
+        var manager = AppHost.Get<PluginManager>();
+        await manager.StartAsync();
+        var oldHost = manager.Find(firstId)!;
+        var project = AppHost.Get<IProjectService>().AddProject(Directory.CreateTempSubdirectory("octopus-plugin-project-").FullName);
+        await using var window = new ViewTabWindow(project, AddRestoredViewItem(project, viewId));
+        window.Show();
+        Assert.True(Frames.Until(() => window.Tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "first view open")));
+
+        try
+        {
+            await manager.SetEnabledAsync(firstId, false);
+            await WaitForLogAsync(oldHost, "retire-release");
+            await manager.SetEnabledAsync(secondId, true);
+            await WaitForLogAsync(oldHost, "view-close-release");
+            Frames.Pump();
+            Assert.IsType<Skeleton>(Assert.IsType<Border>(window.Tab.Content).Child);
+
+            oldHost.Emit("env.language", JsonValue.Create("view-close-release"));
+            Assert.True(Frames.Until(() => window.Tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "next view open 1")));
+        }
+        finally
+        {
+            oldHost.Emit("env.language", JsonValue.Create("view-close-release"));
+            oldHost.Emit("env.language", JsonValue.Create("retire-release"));
+        }
     }
 
     [AvaloniaTheory]

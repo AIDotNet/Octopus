@@ -132,7 +132,8 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
         if (!ReferenceEquals(plugin, owner)) return;
 
         var activation = _activationVersion = plugin.ActivationVersion;
-        if (!plugin.Providers.Contains(("view", viewId)))
+        var providerRegistration = plugin.GetProviderRegistrationVersion("view", viewId);
+        if (providerRegistration is null)
         {
             ShowWaitingForProvider(viewId);
             return;
@@ -174,7 +175,7 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
         {
             failure = e;
             _waitingForProvider = e is PluginInvokeException { Code: "NotFound" }
-                && !plugin.Providers.Contains(("view", viewId));
+                && plugin.GetProviderRegistrationVersion("view", viewId) != providerRegistration;
         }
         finally
         {
@@ -287,7 +288,7 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
         if (_closed || !_visible) return false;
         if (_workbench.FindView(_item.ViewId) is not var (owner, view)) return _plugin is not null;
         return !ReferenceEquals(owner, _plugin) || (CanOpen(owner.State)
-            && (owner.ActivationVersion != _activationVersion || (_waitingForProvider && owner.Providers.Contains(("view", view.Id)))));
+            && (owner.ActivationVersion != _activationVersion || (_waitingForProvider && owner.GetProviderRegistrationVersion("view", view.Id) is not null)));
     }
 
     private void OnHostChanged(object? sender, PluginHost host)
@@ -323,7 +324,7 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
         {
             if (_closed || !_visible || !_waitingForProvider || _open || _opening || !ReferenceEquals(_plugin, host)) return;
             if (_workbench.FindView(_item.ViewId) is var (owner, view) && ReferenceEquals(owner, host)
-                && CanOpen(host.State) && host.Providers.Contains(("view", view.Id)))
+                && CanOpen(host.State) && host.GetProviderRegistrationVersion("view", view.Id) is not null)
             {
                 _ = OpenAsync();
             }
