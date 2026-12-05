@@ -752,7 +752,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         {
             return new NoteFactory("The connection to the computer was lost.");
         }
-        var view = client.ViewTerminal(session.Id);
+        var view = client.ViewTerminal(session.Id, supportsClipboardWrite: true);
         // Who decides is read when the page is updated, not taken from the event: the events come from the answers to this
         // view's calls and from the output on different threads, and can reach the UI thread in another order than
         // they were raised (a "not yours" from before the claim landed after it, on a slow machine).
