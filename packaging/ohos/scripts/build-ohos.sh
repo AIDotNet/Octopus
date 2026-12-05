@@ -142,12 +142,17 @@ python3 "${SCRIPT_DIR}/prep_graphics.py" \
 
 cp "${APP_SO}" "${LIBS_DIR}/libavalonia_ohos_app.so"
 
-# Stage ICU / libssl runtime companion libs (libcrypto.so is a known upstream gap; see PORTING-NOTES.md).
-for rt_lib in libicui18n.so.72 libicuuc.so.72 libssl.so.3; do
+# Stage ICU / OpenSSL runtime companion libs (musl-patched Alpine pair; see PORTING-NOTES.md).
+for rt_lib in libicui18n.so.72 libicuuc.so.72 libcrypto.so.3 libssl.so.3; do
   if [[ -f "${OHOS_DIR}/runtime-native/${rt_lib}" ]]; then
     cp "${OHOS_DIR}/runtime-native/${rt_lib}" "${LIBS_DIR}/${rt_lib}"
   fi
 done
+
+# Stage the OHOS musl terminal emulation library (never the glibc NuGet copy from publish/).
+if [[ -f "${OHOS_DIR}/ghostty/dist/libghostty-vt.so" ]]; then
+  cp "${OHOS_DIR}/ghostty/dist/libghostty-vt.so" "${LIBS_DIR}/libghostty-vt.so"
+fi
 
 echo "==> [4/5] Building HAP via ohpm + hvigorw (buildMode=${BUILD_MODE})"
 export DEVECO_SDK_HOME="${DEVECO_ROOT}/sdk"
