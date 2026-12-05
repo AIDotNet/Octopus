@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Octopus.Acp.Protocol;
@@ -184,8 +185,12 @@ public class RemoteConversationTests
         return item;
     }
 
-    private static AgentGuiTabViewModel ModelOf(HostSide host, Project project, ProjectItem item) =>
-        Assert.IsType<AgentGuiTabViewModel>(host.Tabs.GetOrCreate(project, item).DataContext);
+    private static AgentGuiTabViewModel ModelOf(HostSide host, Project project, ProjectItem item)
+    {
+        var tab = host.Tabs.GetOrCreate(project, item);
+        if (tab is AgentGuiTabView view) view.EnsureStarted();
+        return Assert.IsType<AgentGuiTabViewModel>(tab.DataContext);
+    }
 
     private static void OfferModels(FakeAcpSession session) => session.Models = new AcpSessionModelState
     {
@@ -474,6 +479,142 @@ public class RemoteConversationTests
             await Until(() => mirror.State == AcpStates.Ready && mirror.Last(AcpEntryKinds.Assistant) is { IsStreaming: false }, "the stopped turn ends on the device");
             Assert.Equal(1, fakes.Created[^1].CancelCount);
             Assert.Equal(AgentGuiState.Ready, model.State);
+        }
+        finally
+        {
+            fakes.ConfigureNext = null;
+            await host.Tabs.ReleaseAsync(item.Id);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Slash_commands_are_exported_in_snapshots_and_live_updates_and_slash_prompts_reach_the_host()
+    {
+        var fakes = AppHost.Get<FakeAcpSessionFactory>();
+        fakes.ConfigureNext = session =>
+        {
+            session.MutableCommands =
+            [
+                new AcpAvailableCommand { Name = "review", Description = "Review the diff", InputHint = "[path]", IsSkill = true },
+                new AcpAvailableCommand { Name = "compact", Description = "Compact context" },
+            ];
+        };
+        await using var host = new HostSide();
+        using var device = DeviceIdentity.Create();
+        host.Devices.Add(device.PublicKey, Phone);
+        var project = host.Projects.AddProject(Directory.CreateTempSubdirectory("octopus-acp-remote-").FullName);
+        var item = AddGuiAgent(host, project);
+        try
+        {
+            var model = ModelOf(host, project, item);
+            await Until(() => model.State == AgentGuiState.Ready && model.Composer.AllCommands.Count == 2, "the host composer learns the initial commands");
+
+            await using var client = await Connect(host, device);
+            var mirror = new Mirror(client, item.Id);
+            var snapshot = await Wait(client.AttachConversationAsync(item.Id));
+            mirror.Begin(snapshot);
+
+            Assert.NotNull(snapshot.Composer.Commands);
+            Assert.Equal(2, snapshot.Composer.Commands.Count);
+            Assert.Equal(("review", "Review the diff", "[path]", true),
+                (snapshot.Composer.Commands[0].Name, snapshot.Composer.Commands[0].Description, snapshot.Composer.Commands[0].InputHint, snapshot.Composer.Commands[0].IsSkill));
+            Assert.Equal(("compact", "Compact context", null, false),
+                (snapshot.Composer.Commands[1].Name, snapshot.Composer.Commands[1].Description, snapshot.Composer.Commands[1].InputHint, snapshot.Composer.Commands[1].IsSkill));
+
+            var session = fakes.Created[^1];
+            session.MutableCommands.Add(new AcpAvailableCommand { Name = "release-notes", Description = "Draft release notes", InputHint = "<version>", IsSkill = true });
+            session.Emit(new AcpCommandsUpdatedEvent(session.AvailableCommands));
+            await Until(() => mirror.Updates.Any(u => u.Composer?.Commands?.Any(c => c.Name == "release-notes") == true),
+                "the live available_commands_update reaches the device as a composer update");
+            var update = mirror.Updates.Last(u => u.Composer?.Commands?.Any(c => c.Name == "release-notes") == true);
+            var added = update.Composer!.Commands!.Single(c => c.Name == "release-notes");
+            Assert.Equal(("Draft release notes", "<version>", true), (added.Description, added.InputHint, added.IsSkill));
+
+            await Wait(client.SendPromptAsync(item.Id, "/review src/App.cs"));
+            await Until(() => session.SentPrompts.Any(p => p.Text == "/review src/App.cs"), "the slash prompt reaches the host session unchanged");
+        }
+        finally
+        {
+            fakes.ConfigureNext = null;
+            await host.Tabs.ReleaseAsync(item.Id);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Oversized_slash_command_catalogs_are_bounded_in_snapshots_and_live_updates()
+    {
+        static string Noise(int bytes, int seed)
+        {
+            var buffer = new byte[bytes];
+            new Random(seed).NextBytes(buffer);
+            return Convert.ToBase64String(buffer);
+        }
+
+        static void AssertBounded(List<AcpSlashCommandMessage>? commands)
+        {
+            Assert.NotNull(commands);
+            var bounded = commands!;
+            Assert.NotEmpty(bounded);
+            Assert.True(bounded.Count <= 128, $"exported {bounded.Count} slash commands, more than the 128 command cap");
+            Assert.DoesNotContain(bounded, command => string.IsNullOrWhiteSpace(command.Name));
+            Assert.All(bounded, command =>
+            {
+                Assert.True(command.Name.Length <= 128, $"command name /{command.Name[..Math.Min(command.Name.Length, 24)]}… is {command.Name.Length} characters");
+                Assert.True(command.Description.Length <= 256, $"command /{command.Name} description is {command.Description.Length} characters");
+                Assert.True((command.InputHint?.Length ?? 0) <= 128, $"command /{command.Name} input hint is {command.InputHint?.Length} characters");
+            });
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(bounded, RemoteJsonContext.Default.ListAcpSlashCommandMessage);
+            Assert.True(bytes.Length <= 32 * 1024, $"serialized slash commands are {bytes.Length} UTF-8 bytes, more than the 32768 byte cap");
+        }
+
+        var oversizedName = "n" + new string('x', 299);
+        var commands = new List<AcpAvailableCommand>
+        {
+            new() { Name = "   ", Description = Noise(4500, 1), InputHint = new string('z', 300) },
+            new() { Name = oversizedName, Description = Noise(4500, 2), InputHint = "h" + new string('x', 299), IsSkill = true },
+        };
+        for (var i = 0; i < 300; i++)
+        {
+            commands.Add(new AcpAvailableCommand
+            {
+                Name = $"command-{i:000}",
+                Description = Noise(4500, 1000 + i),
+                InputHint = i % 5 == 0 ? new string('h', 300) : null,
+                IsSkill = i % 7 == 0,
+            });
+        }
+
+        var fakes = AppHost.Get<FakeAcpSessionFactory>();
+        fakes.ConfigureNext = session => session.MutableCommands = commands;
+        await using var host = new HostSide();
+        using var device = DeviceIdentity.Create();
+        host.Devices.Add(device.PublicKey, Phone);
+        var project = host.Projects.AddProject(Directory.CreateTempSubdirectory("octopus-acp-remote-").FullName);
+        var item = AddGuiAgent(host, project);
+        try
+        {
+            var model = ModelOf(host, project, item);
+            await Until(() => model.State == AgentGuiState.Ready && model.Composer.AllCommands.Count == commands.Count,
+                "the host composer learns the oversized command catalog");
+
+            await using var client = await Connect(host, device);
+            var mirror = new Mirror(client, item.Id);
+            var snapshot = await Wait(client.AttachConversationAsync(item.Id));
+            mirror.Begin(snapshot);
+
+            AssertBounded(snapshot.Composer.Commands);
+            var first = snapshot.Composer.Commands![0];
+            Assert.Equal(oversizedName[..128], first.Name);
+            Assert.Equal(256, first.Description.Length);
+            Assert.Equal(128, first.InputHint!.Length);
+
+            var session = fakes.Created[^1];
+            session.MutableCommands.Insert(1, new AcpAvailableCommand { Name = "live", Description = "Live command", InputHint = "[live]" });
+            session.Emit(new AcpCommandsUpdatedEvent(session.AvailableCommands));
+            await Until(() => mirror.Updates.Any(u => u.Composer?.Commands?.Any(c => c.Name == "live") == true),
+                "the live oversized command catalog reaches the device without breaking the connection");
+            var update = mirror.Updates.Last(u => u.Composer?.Commands?.Any(c => c.Name == "live") == true);
+            AssertBounded(update.Composer!.Commands);
         }
         finally
         {

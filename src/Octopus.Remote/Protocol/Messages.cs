@@ -219,6 +219,8 @@ public sealed class HelloMessage
 [JsonSerializable(typeof(AcpQuestionMessage))]
 [JsonSerializable(typeof(AcpQuestionFieldMessage))]
 [JsonSerializable(typeof(AcpComposerMessage))]
+[JsonSerializable(typeof(AcpSlashCommandMessage))]
+[JsonSerializable(typeof(List<AcpSlashCommandMessage>))]
 [JsonSerializable(typeof(AcpPromptMessage))]
 [JsonSerializable(typeof(AcpMentionMessage))]
 [JsonSerializable(typeof(AcpMentionTargetsRequestMessage))]

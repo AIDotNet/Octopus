@@ -29,6 +29,11 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
     // below it, whatever the agent printed.
     private const int MessageBudget = 768 * 1024;
     private const int EntryBudget = 256 * 1024;
+    private const int MaxSlashCommands = 128;
+    private const int SlashCommandNameChars = 128;
+    private const int SlashCommandDescriptionChars = 256;
+    private const int SlashCommandInputHintChars = 128;
+    private const int SlashCommandsUtf8Bytes = 32 * 1024;
 
     // Ids for the life of a timeline item or queued prompt on this computer, the same for every device and every attachment.
     private static readonly ConditionalWeakTable<AgentTimelineItem, string> Ids = new();
@@ -590,6 +595,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             composer.ModeChoices.CollectionChanged += OnComposerChoicesChanged;
             composer.PermissionChoices.CollectionChanged += OnComposerChoicesChanged;
             composer.EffortChoices.CollectionChanged += OnComposerChoicesChanged;
+            composer.AllCommands.CollectionChanged += OnComposerChoicesChanged;
             composer.CustomConfigOptions.CollectionChanged += OnCustomConfigOptionsChanged;
         }
 
@@ -601,6 +607,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             c.ModeChoices.CollectionChanged -= OnComposerChoicesChanged;
             c.PermissionChoices.CollectionChanged -= OnComposerChoicesChanged;
             c.EffortChoices.CollectionChanged -= OnComposerChoicesChanged;
+            c.AllCommands.CollectionChanged -= OnComposerChoicesChanged;
             c.CustomConfigOptions.CollectionChanged -= OnCustomConfigOptionsChanged;
             _watchedComposer = null;
         }
@@ -1189,6 +1196,30 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                         Choices = o.IsBoolean ? null : [.. o.Choices.Select(Option)],
                     }),
                 ];
+            }
+            if (composer.AllCommands.Count > 0)
+            {
+                var commands = new List<AcpSlashCommandMessage>();
+                foreach (var command in composer.AllCommands)
+                {
+                    if (commands.Count >= MaxSlashCommands) break;
+                    if (string.IsNullOrWhiteSpace(command.Name)) continue;
+                    commands.Add(new AcpSlashCommandMessage
+                    {
+                        Name = Head(command.Name, SlashCommandNameChars)!,
+                        Description = Head(command.Description, SlashCommandDescriptionChars) ?? "",
+                        InputHint = Blank(Head(command.InputHint, SlashCommandInputHintChars)),
+                        IsSkill = command.IsSkill,
+                    });
+                    var length = Write(commands, RemoteJsonContext.Default.ListAcpSlashCommandMessage, hash: false).ByteLength;
+                    if (length > SlashCommandsUtf8Bytes)
+                    {
+                        commands.RemoveAt(commands.Count - 1);
+                        break;
+                    }
+                    if (length == SlashCommandsUtf8Bytes) break;
+                }
+                if (commands.Count > 0) message.Commands = commands;
             }
             return message;
         }
@@ -2046,6 +2077,14 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             }
         }
         return length;
+    }
+
+    private static string? Head(string? text, int max)
+    {
+        if (text is null || text.Length <= max) return text;
+        var end = max;
+        if (char.IsHighSurrogate(text[end - 1]) && end < text.Length && char.IsLowSurrogate(text[end])) end--;
+        return text[..end];
     }
 
     /// <summary>The end of a long text, marked as cut: what was said last is what a device needs to see.</summary>

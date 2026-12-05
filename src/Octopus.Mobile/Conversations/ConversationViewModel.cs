@@ -262,8 +262,14 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     /// <summary>What the suggestion strip above the keyboard offers for the <c>@</c> query being typed.</summary>
     public ObservableCollection<ConversationMentionTarget> MentionSuggestions => _mentionSuggestions;
 
+    /// <summary>What the suggestion strip above the keyboard offers for the leading <c>/</c> query being typed.</summary>
+    public ObservableCollection<ConversationSlashCommand> CommandSuggestions { get; } = [];
+
     /// <summary>The suggestion strip shows: an <c>@</c> query is being typed and something matches it.</summary>
     [ObservableProperty] public partial bool IsMentionStripOpen { get; private set; }
+
+    /// <summary>The slash command strip shows: a leading <c>/</c> query is being typed and something matches it.</summary>
+    [ObservableProperty] public partial bool IsCommandStripOpen { get; private set; }
 
     /// <summary>The host takes @mentions: the <c>@</c> button shows.</summary>
     public bool SupportsMentions => _conversation?.SupportsMentions == true;
@@ -488,6 +494,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         IsSending = true;
         IsExpandedComposerOpen = false;
         IsPromptWrappedMultiline = false;
+        CloseCommandStrip();
         PromptText = "";
         PendingAttachments.Clear();
         Quotes.Clear();
@@ -753,13 +760,13 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         _lastPromptLength = value.Length;
         _mentionCaret = Math.Clamp(PromptCaretIndex + delta, 0, value.Length);
         _mentionSpans = MentionText.Scan(value, _draftMentions);
-        UpdateMentionStrip();
+        UpdateInlineStrips();
     }
 
     partial void OnPromptCaretIndexChanged(int value)
     {
         _mentionCaret = Math.Clamp(value, 0, PromptText.Length);
-        UpdateMentionStrip();
+        UpdateInlineStrips();
     }
 
     /// <summary>The <c>@</c> button: types an <c>@</c> at the caret (typing one on a phone keyboard takes a layer switch).</summary>
@@ -773,6 +780,16 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         PromptText = string.Concat(text.AsSpan(0, caret), lead + "@", text.AsSpan(caret));
         PromptCaretIndex = caret + lead.Length + 1;
         UpdateMentionStrip();
+    }
+
+    /// <summary>Writes the chosen slash command as the whole leading command token, ready for its arguments.</summary>
+    [RelayCommand]
+    private void InsertSlashCommand(ConversationSlashCommand? command)
+    {
+        if (command is null) return;
+        CloseCommandStrip();
+        PromptText = $"/{command.Name} ";
+        PromptCaretIndex = PromptText.Length;
     }
 
     /// <summary>Writes the chosen target's token in place of the <c>@</c> query.</summary>
@@ -793,6 +810,37 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         CloseMentionStrip();
         PromptText = inserted.Text;
         PromptCaretIndex = inserted.Caret;
+    }
+
+    private void UpdateInlineStrips()
+    {
+        if (Voice.IsVoiceMode)
+        {
+            CloseCommandStrip();
+            CloseMentionStrip();
+            return;
+        }
+        if (SlashCommandPicker.TryParseLeadingSlashQuery(PromptText, Composer.HasCommands, out var slashQuery))
+        {
+            CloseMentionStrip();
+            FilterCommandSuggestions(slashQuery);
+            return;
+        }
+        CloseCommandStrip();
+        UpdateMentionStrip();
+    }
+
+    private void FilterCommandSuggestions(string query)
+    {
+        CommandSuggestions.Clear();
+        foreach (var command in SlashCommandPicker.Filter(Composer.Commands, query)) CommandSuggestions.Add(command);
+        IsCommandStripOpen = CommandSuggestions.Count > 0;
+    }
+
+    private void CloseCommandStrip()
+    {
+        IsCommandStripOpen = false;
+        if (CommandSuggestions.Count > 0) CommandSuggestions.Clear();
     }
 
     private void UpdateMentionStrip()
@@ -1231,6 +1279,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         conversation.Tasks.CollectionChanged += OnTasksChanged;
         conversation.QueuedPrompts.CollectionChanged += OnQueuedPromptsChanged;
         conversation.Composer.PropertyChanged += OnComposerChanged;
+        UpdateInlineStrips();
         WatchTasks();
         OnPropertyChanged(nameof(Conversation));
         NotifyState();
@@ -1363,13 +1412,21 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(TaskTrayHeadline));
     }
 
-    private void OnComposerChanged(object? sender, PropertyChangedEventArgs e) => SyncComposerSheetState();
+    private void OnComposerChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        SyncComposerSheetState();
+        if (e.PropertyName is null or nameof(ConversationComposer.Commands) or nameof(ConversationComposer.HasCommands)) UpdateInlineStrips();
+    }
 
     private void OnVoicePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(VoiceComposerViewModel.IsVoiceMode))
         {
-            if (Voice.IsVoiceMode) IsExpandedComposerOpen = false;
+            if (Voice.IsVoiceMode)
+            {
+                IsExpandedComposerOpen = false;
+                CloseCommandStrip();
+            }
             OnPropertyChanged(nameof(ShowInlineModelTrigger));
             OnPropertyChanged(nameof(IsPromptMultiline));
         }

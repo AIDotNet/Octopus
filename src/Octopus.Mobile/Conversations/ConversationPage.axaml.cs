@@ -38,6 +38,7 @@ public partial class ConversationPage : Page, IClosablePage
     private bool _adjustingScroll;
     private Point _holdOrigin;
     private bool _holding;
+    private Control? _slashTapEditor;
 
     public ConversationPage(ConversationViewModel viewModel)
     {
@@ -81,6 +82,8 @@ public partial class ConversationPage : Page, IClosablePage
         PromptField.GotFocus += OnPromptGotFocus;
         PromptField.SizeChanged += OnPromptFieldSizeChanged;
         ExpandedPromptField.AddHandler(KeyDownEvent, OnPromptKeyDown, RoutingStrategies.Tunnel);
+        CommandStrip.AddHandler(PointerPressedEvent, OnCommandStripPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        ExpandedCommandStrip.AddHandler(PointerPressedEvent, OnCommandStripPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         BottomDockContent.SizeChanged += OnBottomDockSizeChanged;
         HoldToTalkBar.PointerPressed += OnHoldPressed;
         HoldToTalkBar.PointerMoved += OnHoldMoved;
@@ -132,6 +135,8 @@ public partial class ConversationPage : Page, IClosablePage
         PromptField.GotFocus -= OnPromptGotFocus;
         PromptField.SizeChanged -= OnPromptFieldSizeChanged;
         ExpandedPromptField.RemoveHandler(KeyDownEvent, OnPromptKeyDown);
+        CommandStrip.RemoveHandler(PointerPressedEvent, OnCommandStripPointerPressed);
+        ExpandedCommandStrip.RemoveHandler(PointerPressedEvent, OnCommandStripPointerPressed);
         BottomDockContent.SizeChanged -= OnBottomDockSizeChanged;
         HoldToTalkBar.PointerPressed -= OnHoldPressed;
         HoldToTalkBar.PointerMoved -= OnHoldMoved;
@@ -235,6 +240,30 @@ public partial class ConversationPage : Page, IClosablePage
             var textLength = ExpandedPromptField.Text?.Length ?? 0;
             ExpandedPromptField.CaretIndex = Math.Clamp(_viewModel.PromptCaretIndex, 0, textLength);
         }, DispatcherPriority.Loaded);
+    }
+
+    private void OnCommandStripPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        var editor = ReferenceEquals(sender, ExpandedCommandStrip) ? ExpandedPromptField : PromptField;
+        _slashTapEditor = editor.IsFocused ? editor : null;
+    }
+
+    private void OnSlashCommandChipClick(object? sender, RoutedEventArgs e)
+    {
+        var editor = _slashTapEditor;
+        _slashTapEditor = null;
+        if (editor is null) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (ReferenceEquals(editor, ExpandedPromptField))
+            {
+                if (_viewModel.IsExpandedComposerOpen && ExpandedComposerSheet.IsOpen) editor.Focus();
+            }
+            else if (!_viewModel.IsExpandedComposerOpen)
+            {
+                editor.Focus();
+            }
+        }, DispatcherPriority.Input);
     }
 
     private void OnScrollToBottomClick(object? sender, RoutedEventArgs e) => ScrollToBottomOnEntry();
