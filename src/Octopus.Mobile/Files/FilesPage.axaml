@@ -8,7 +8,8 @@
            xmlns:vm="using:Octopus.Mobile.Files"
            x:Class="Octopus.Mobile.Files.FilesPage"
            x:DataType="vm:FilesViewModel"
-           IsScrollable="False">
+           IsScrollable="False"
+           AvoidKeyboard="True">
     <arcm:Page.Styles>
         <shell:MobileFileStyles />
     </arcm:Page.Styles>

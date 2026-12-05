@@ -44,16 +44,16 @@ internal static class IosAuth
                 controller.PresentationContextProvider = flow;
 
                 lock (Gate) s_activeAppleFlow = flow;
+                var reg = cancellationToken.Register(() =>
+                    tcs.TrySetResult(new NativeAppleSignInResult(NativeAppleSignInStatus.Cancelled)));
                 _ = tcs.Task.ContinueWith(_ =>
                 {
+                    reg.Dispose();
                     lock (Gate)
                     {
                         if (ReferenceEquals(s_activeAppleFlow, flow)) s_activeAppleFlow = null;
                     }
                 }, TaskScheduler.Default);
-
-                cancellationToken.Register(() =>
-                    tcs.TrySetResult(new NativeAppleSignInResult(NativeAppleSignInStatus.Cancelled)));
 
                 controller.PerformRequests();
             }

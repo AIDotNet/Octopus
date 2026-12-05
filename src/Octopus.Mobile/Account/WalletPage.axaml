@@ -19,13 +19,11 @@
                      BackText="{l:MobileLangResource TabMe}"
                      BackCommand="{Binding BackCommand}">
             <arcm:Navbar.Trailing>
-                <arcm:Button Name="WalletRefreshButton"
-                             Variant="Plain"
-                             IsEnabled="{Binding !IsBusy}"
-                             Command="{Binding RefreshCommand}"
-                             AutomationProperties.Name="{l:MobileLangResource WalletRefresh}">
-                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.RefreshCw}" Size="17" />
-                </arcm:Button>
+                <arcm:IconButton Name="WalletRefreshButton"
+                                 Icon="{x:Static arc:ArcIcons.RefreshCw}"
+                                 IsEnabled="{Binding !IsBusy}"
+                                 Command="{Binding RefreshCommand}"
+                                 AutomationProperties.Name="{l:MobileLangResource WalletRefresh}" />
             </arcm:Navbar.Trailing>
         </arcm:Navbar>
     </arcm:Page.Header>
@@ -36,12 +34,13 @@
             <arc:Alert Name="WalletErrorAlert" Tone="Danger" Content="{Binding ErrorText}" IsVisible="{Binding HasError}" />
             <arc:Alert Name="WalletNoticeAlert" Tone="{Binding NoticeTone}" Content="{Binding NoticeText}" IsVisible="{Binding HasNotice}" />
 
-            <!-- Loading indicator on first load -->
-            <StackPanel Orientation="Horizontal"
+            <!-- Loading indicator on first load (hidden during background refreshes when wallet content is already visible) -->
+            <StackPanel Name="WalletLoadingIndicator"
+                        Orientation="Horizontal"
                         Spacing="8"
                         HorizontalAlignment="Center"
                         Margin="0,12,0,0"
-                        IsVisible="{Binding IsBusy}">
+                        IsVisible="{Binding ShowLoadingPlaceholder}">
                 <arc:ArcSpinner />
                 <TextBlock Classes="secondary" Text="{l:MobileLangResource WalletMeSubtitleLoading}" VerticalAlignment="Center" />
             </StackPanel>
@@ -319,7 +318,9 @@
                              IsVisible="{Binding ShowExternalPortalButton}" />
             </StackPanel>
         </StackPanel>
-
-        <arcm:Toast Name="WalletToast" />
     </Panel>
+
+    <arcm:Page.Overlay>
+        <arcm:Toast Name="WalletToast" />
+    </arcm:Page.Overlay>
 </arcm:Page>

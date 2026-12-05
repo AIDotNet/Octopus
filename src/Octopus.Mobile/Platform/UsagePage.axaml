@@ -45,7 +45,14 @@
         <common:MobileLoadingView Name="UsageLoadingView"
                                   Variant="List"
                                   Label="{l:MobileLangResource UsageLoading}"
-                                  IsVisible="{Binding IsLoading}" />
+                                  IsVisible="{Binding ShowLoadingPlaceholder}" />
+
+        <TextBlock Name="UsageUpdatedAtText"
+                   Classes="muted"
+                   Margin="18,0"
+                   FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                   Text="{Binding UpdatedAtLabel}"
+                   IsVisible="{Binding HasUpdatedAt}" />
 
         <Border Classes="alertCard danger" Margin="16,0" IsVisible="{Binding HasError}">
             <StackPanel Spacing="8">

@@ -1,10 +1,13 @@
 using System.Net;
 using Android.Content;
 using Android.Content.PM;
+using Android.Content.Res;
 using Android.OS;
 using Android.Runtime;
+using AndroidX.Core.View;
 using Avalonia;
 using Avalonia.Android;
+using Octopus.Mobile.Common;
 using Octopus.Mobile.Remote;
 using Octopus.Remote.Relay;
 
@@ -214,12 +217,20 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<MobileApp>
 [IntentFilter([Intent.ActionView], Categories = [Intent.CategoryDefault, Intent.CategoryBrowsable], DataScheme = "octopus")]
 public sealed class MainActivity : AvaloniaMainActivity
 {
+    private bool _prefsSubscribed;
+
     internal static WeakReference<MainActivity>? Current { get; private set; }
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
         Current = new WeakReference<MainActivity>(this);
+        if (!_prefsSubscribed)
+        {
+            _prefsSubscribed = true;
+            MobilePreferences.Current.Changed += OnPreferencesChanged;
+        }
+        ApplySystemBarAppearance();
         DispatchDeepLink(Intent);
     }
 
@@ -227,7 +238,47 @@ public sealed class MainActivity : AvaloniaMainActivity
     {
         base.OnResume();
         Current = new WeakReference<MainActivity>(this);
+        ApplySystemBarAppearance();
         MobileHost.NotifyForegrounded();
+    }
+
+    public override void OnConfigurationChanged(Configuration newConfig)
+    {
+        base.OnConfigurationChanged(newConfig);
+        ApplySystemBarAppearance();
+    }
+
+    protected override void OnDestroy()
+    {
+        if (_prefsSubscribed)
+        {
+            _prefsSubscribed = false;
+            MobilePreferences.Current.Changed -= OnPreferencesChanged;
+        }
+        base.OnDestroy();
+    }
+
+    private void OnPreferencesChanged()
+    {
+        if (IsFinishing || IsDestroyed) return;
+        RunOnUiThread(ApplySystemBarAppearance);
+    }
+
+    private void ApplySystemBarAppearance()
+    {
+        if (IsFinishing || IsDestroyed || Window is not { DecorView: { } decorView } window) return;
+        var isDark = MobilePreferences.Current.ThemeMode switch
+        {
+            MobileThemeMode.Dark => true,
+            MobileThemeMode.Light => false,
+            _ => (Resources?.Configuration?.UiMode & UiMode.NightMask) == UiMode.NightYes,
+        };
+        var lightBars = !isDark;
+        if (WindowCompat.GetInsetsController(window, decorView) is { } controller)
+        {
+            controller.AppearanceLightStatusBars = lightBars;
+            controller.AppearanceLightNavigationBars = lightBars;
+        }
     }
 
     protected override void OnStop()

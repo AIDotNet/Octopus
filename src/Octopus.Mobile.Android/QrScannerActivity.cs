@@ -113,8 +113,7 @@ internal static class AndroidQrScanner
 [Activity(
     Label = "Scan QR Code",
     Theme = "@android:style/Theme.Black.NoTitleBar.Fullscreen",
-    ScreenOrientation = ScreenOrientation.Portrait,
-    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize)]
+    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize)]
 public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageReader.IOnImageAvailableListener
 {
     private const int RequestCameraCode = 47601;
@@ -319,6 +318,13 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
     public override void OnBackPressed() => FinishWithResult(null);
 #pragma warning restore CA1422
 
+    public override void OnConfigurationChanged(global::Android.Content.Res.Configuration newConfig)
+    {
+        base.OnConfigurationChanged(newConfig);
+        _root?.RequestApplyInsets();
+        UpdateSurfaceAspectLayout();
+    }
+
     protected override void OnResume()
     {
         base.OnResume();
@@ -453,6 +459,7 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
     public void SurfaceChanged(ISurfaceHolder holder, Format format, int width, int height)
     {
         _surfaceReady = true;
+        UpdateSurfaceAspectLayout();
     }
 
     public void SurfaceDestroyed(ISurfaceHolder holder)
@@ -819,8 +826,43 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
         return smallestUsable ?? candidates[0];
     }
 
+    private int GetDisplayRotationDegrees()
+    {
+        SurfaceOrientation rotation;
+        if (OperatingSystem.IsAndroidVersionAtLeast(30))
+        {
+            rotation = Display?.Rotation ?? SurfaceOrientation.Rotation0;
+        }
+        else
+        {
+#pragma warning disable CA1422 // API 24–29 fallback; API 30+ uses Activity.Display above.
+            rotation = WindowManager?.DefaultDisplay?.Rotation ?? SurfaceOrientation.Rotation0;
+#pragma warning restore CA1422
+        }
+        return rotation switch
+        {
+            SurfaceOrientation.Rotation90 => 90,
+            SurfaceOrientation.Rotation180 => 180,
+            SurfaceOrientation.Rotation270 => 270,
+            _ => 0,
+        };
+    }
+
     /// <summary>
-    /// Sizes the centered <see cref="SurfaceView"/> to center-crop fill the portrait display without stretching.
+    /// Computes the clockwise rotation (0/90/180/270) from the camera sensor's native orientation to the current
+    /// display orientation, used for preview aspect ratio, tap-to-focus coordinate mapping, and ML Kit frame decoding.
+    /// </summary>
+    private int GetRelativeCameraRotationDegrees(CameraProfile? profile)
+    {
+        var sensor = (((profile?.SensorOrientation ?? 90) % 360) + 360) % 360;
+        var display = GetDisplayRotationDegrees();
+        return profile?.IsFrontFacing == true
+            ? (sensor + display) % 360
+            : (sensor - display + 360) % 360;
+    }
+
+    /// <summary>
+    /// Sizes the centered <see cref="SurfaceView"/> to center-crop fill the current display orientation without stretching.
     /// </summary>
     private void UpdateSurfaceAspectLayout()
     {
@@ -829,8 +871,8 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
         var containerH = _root.Height;
         if (containerW <= 0 || containerH <= 0 || _previewWidth <= 0 || _previewHeight <= 0) return;
 
-        var sensorOrientation = _activeProfile?.SensorOrientation ?? 90;
-        var swapsAxes = sensorOrientation % 180 != 0;
+        var relativeRotation = GetRelativeCameraRotationDegrees(_activeProfile);
+        var swapsAxes = relativeRotation % 180 != 0;
         var bufferW = (float)(swapsAxes ? _previewHeight : _previewWidth);
         var bufferH = (float)(swapsAxes ? _previewWidth : _previewHeight);
         var scale = Math.Max(containerW / bufferW, containerH / bufferH);
@@ -1044,7 +1086,7 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
         var vx = Math.Clamp(viewX / svW, 0f, 1f);
         var vy = Math.Clamp(viewY / svH, 0f, 1f);
         if (profile.IsFrontFacing) vx = 1f - vx;
-        var orientation = ((profile.SensorOrientation % 360) + 360) % 360;
+        var orientation = GetRelativeCameraRotationDegrees(profile);
         var (nx, ny) = orientation switch
         {
             90 => (vy, 1f - vx),
@@ -1155,7 +1197,7 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
             if (image is null) return;
             if (Volatile.Read(ref _finished) != 0) return;
 
-            var rotation = _activeProfile?.SensorOrientation ?? 90;
+            var rotation = GetRelativeCameraRotationDegrees(_activeProfile);
             var inputImage = InputImage.FromMediaImage(image, rotation);
             var scanner = GetOrCreateBarcodeScanner();
             var listener = new BarcodeTaskListener(this, image, inputImage, generation);
@@ -1513,8 +1555,9 @@ public sealed class QrScannerActivity : Activity, ISurfaceHolderCallback, ImageR
             if (w <= 0 || h <= 0) return;
 
             var side = Math.Min(Math.Min(w, h) * 0.70f, 280f * _density);
+            var verticalShift = h > w ? 24f * _density : 10f * _density;
             _left = (w - side) / 2f;
-            _top = (h - side) / 2f - 24f * _density;
+            _top = (h - side) / 2f - verticalShift;
             _right = _left + side;
             _bottom = _top + side;
             var radius = 16f * _density;

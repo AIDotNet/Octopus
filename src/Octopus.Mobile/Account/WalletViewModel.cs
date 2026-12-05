@@ -188,9 +188,10 @@ public sealed partial class WalletViewModel : ObservableObject, IDisposable
     public bool IsReauthRequired => _status is { Bound: true } s && !string.Equals(s.Status, "active", StringComparison.OrdinalIgnoreCase);
     /// <summary>False on iOS to keep Wallet strictly read-only (no external Stripe top-up links or recharge tiers).</summary>
     public bool SupportsExternalTopUp => MobileHost.SupportsExternalTopUp;
-    public bool ShowNotBound => IsSignedIn && !IsBusy && !IsBound;
+    public bool ShowNotBound => IsSignedIn && !IsBusy && !HasError && !IsBound;
     public bool ShowReauthRequired => IsSignedIn && IsReauthRequired;
     public bool ShowWalletContent => IsSignedIn && IsActive;
+    public bool ShowLoadingPlaceholder => IsBusy && !ShowWalletContent && !ShowReauthRequired;
     public bool ShowRechargeCard => ShowWalletContent && SupportsExternalTopUp;
     public bool ShowOrderCard => ShowWalletContent && SupportsExternalTopUp && HasActiveOrder;
     public bool ShowExternalPortalButton => ShowWalletContent && SupportsExternalTopUp;
@@ -363,7 +364,11 @@ public sealed partial class WalletViewModel : ObservableObject, IDisposable
     partial void OnIsPollingOrderChanged(bool value) => NotifyComputed();
     partial void OnSelectedAmountChanged(decimal value) => NotifyComputed();
     partial void OnSelectedPayCurrencyChanged(string value) => NotifyComputed();
-    partial void OnErrorTextChanged(string? value) => OnPropertyChanged(nameof(HasError));
+    partial void OnErrorTextChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasError));
+        OnPropertyChanged(nameof(ShowNotBound));
+    }
     partial void OnNoticeTextChanged(string? value) => OnPropertyChanged(nameof(HasNotice));
 
     [RelayCommand]
@@ -522,14 +527,21 @@ public sealed partial class WalletViewModel : ObservableObject, IDisposable
         var orderNo = ActiveOrderNo;
         if (string.IsNullOrWhiteSpace(orderNo)) return;
         ErrorText = null;
-        var res = await _workspace.GetCoWorkRechargeOrderAsync(orderNo).ConfigureAwait(false);
-        if (!res.Succeeded || res.Order is null)
+        try
         {
-            await RunOnUiAsync(() => ErrorText = FormatRechargeError(res.Error, res.Detail)).ConfigureAwait(false);
-            return;
-        }
+            var res = await _workspace.GetCoWorkRechargeOrderAsync(orderNo).ConfigureAwait(false);
+            if (!res.Succeeded || res.Order is null)
+            {
+                await RunOnUiAsync(() => ErrorText = FormatRechargeError(res.Error, res.Detail)).ConfigureAwait(false);
+                return;
+            }
 
-        await ApplyOrderResultAsync(res.Order).ConfigureAwait(false);
+            await ApplyOrderResultAsync(res.Order).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            await RunOnUiAsync(() => ErrorText = ex.Message).ConfigureAwait(false);
+        }
     }
 
     private void SelectTeam(string teamId)
@@ -563,6 +575,10 @@ public sealed partial class WalletViewModel : ObservableObject, IDisposable
                 RebuildTeamOptions(teams);
                 if (options is not null) ApplyRechargeOptions(options);
             }).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            await RunOnUiAsync(() => ErrorText = ex.Message).ConfigureAwait(false);
         }
         finally
         {
@@ -819,6 +835,7 @@ public sealed partial class WalletViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowNotBound));
         OnPropertyChanged(nameof(ShowReauthRequired));
         OnPropertyChanged(nameof(ShowWalletContent));
+        OnPropertyChanged(nameof(ShowLoadingPlaceholder));
         OnPropertyChanged(nameof(SupportsExternalTopUp));
         OnPropertyChanged(nameof(ShowRechargeCard));
         OnPropertyChanged(nameof(ShowOrderCard));

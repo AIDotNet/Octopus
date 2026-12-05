@@ -45,6 +45,13 @@
                    TextWrapping="Wrap"
                    TextAlignment="Center"
                    IsVisible="{Binding HasFailed}" />
+        <arcm:Button Name="RetryButton"
+                     Variant="Filled"
+                     HorizontalAlignment="Center"
+                     MinWidth="140"
+                     Content="{l:MobileLangResource SessionLoadingRetry}"
+                     Command="{Binding RetryCommand}"
+                     IsVisible="{Binding HasFailed}" />
         <arcm:Button Name="CancelButton"
                      Variant="Plain"
                      HorizontalAlignment="Center"

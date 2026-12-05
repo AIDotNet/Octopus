@@ -1075,31 +1075,33 @@ public sealed partial class AddHostViewModel : ObservableObject, IDisposable
 public sealed partial class PairingViewModel : ObservableObject, IDisposable
 {
     private readonly INavigator _navigator;
-    private readonly PairingAttempt _attempt;
+    private readonly Func<PairingAttempt>? _retryFactory;
+    private PairingAttempt _attempt;
     // The page that started the pairing decides where to go once it worked; this one only leaves when it failed or was given up.
     private readonly bool _isShared;
+    private int _attemptGeneration;
     private bool _left;
 
     /// <summary>Pairs with a computer of the account's list.</summary>
     public PairingViewModel(RemoteHost host, IRemoteWorkspace workspace, INavigator navigator)
-        : this(host.Name, workspace.BeginPairing(host), navigator, isShared: false)
+        : this(host.Name, workspace.BeginPairing(host), navigator, isShared: false, retryFactory: () => workspace.BeginPairing(host))
     {
     }
 
     /// <summary>Shows a pairing that is already under way (a computer added by its address), from the number on.</summary>
     public PairingViewModel(string hostName, PairingAttempt attempt, INavigator navigator)
-        : this(hostName, attempt, navigator, isShared: true)
+        : this(hostName, attempt, navigator, isShared: true, retryFactory: null)
     {
     }
 
-    private PairingViewModel(string hostName, PairingAttempt attempt, INavigator navigator, bool isShared)
+    private PairingViewModel(string hostName, PairingAttempt attempt, INavigator navigator, bool isShared, Func<PairingAttempt>? retryFactory)
     {
         _navigator = navigator;
         _isShared = isShared;
+        _retryFactory = retryFactory;
         HostName = hostName;
         _attempt = attempt;
-        _ = ShowCodeAsync();
-        _ = WaitAsync();
+        StartAttempt(attempt, ++_attemptGeneration);
     }
 
     public string HostName { get; }
@@ -1116,16 +1118,42 @@ public sealed partial class PairingViewModel : ObservableObject, IDisposable
     /// <summary>The number is shown and the person at the computer has to allow.</summary>
     public bool IsComparing => IsWaiting && HasCode;
     public bool HasFailed => FailureText is not null;
+    public bool CanRetry => HasFailed && !IsWaiting;
 
     partial void OnCodeChanged(string? value) => NotifyStage();
     partial void OnIsWaitingChanged(bool value) => NotifyStage();
-    partial void OnFailureTextChanged(string? value) => OnPropertyChanged(nameof(HasFailed));
+    partial void OnFailureTextChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasFailed));
+        OnPropertyChanged(nameof(CanRetry));
+        RetryCommand.NotifyCanExecuteChanged();
+    }
 
     private void NotifyStage()
     {
         OnPropertyChanged(nameof(HasCode));
         OnPropertyChanged(nameof(IsContacting));
         OnPropertyChanged(nameof(IsComparing));
+        OnPropertyChanged(nameof(CanRetry));
+        RetryCommand.NotifyCanExecuteChanged();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanRetry))]
+    private void Retry()
+    {
+        if (_left) return;
+        if (_retryFactory is null)
+        {
+            Leave();
+            return;
+        }
+        _attempt.Cancel();
+        var next = _retryFactory();
+        _attempt = next;
+        Code = null;
+        FailureText = null;
+        IsWaiting = true;
+        StartAttempt(next, ++_attemptGeneration);
     }
 
     [RelayCommand]
@@ -1137,24 +1165,34 @@ public sealed partial class PairingViewModel : ObservableObject, IDisposable
 
     public void Dispose() => _attempt.Cancel();
 
-    private async Task ShowCodeAsync()
+    private void StartAttempt(PairingAttempt attempt, int generation)
+    {
+        _ = ShowCodeAsync(attempt, generation);
+        _ = WaitAsync(attempt, generation);
+    }
+
+    private async Task ShowCodeAsync(PairingAttempt attempt, int generation)
     {
         string code;
-        try { code = await _attempt.Code.ConfigureAwait(false); }
+        try { code = await attempt.Code.ConfigureAwait(false); }
         catch (Exception e) when (e is OperationCanceledException or IOException) { return; }
         // Three digits, a gap, three digits: easier to compare with the number on the computer.
         var shown = code.Length == 6 ? code[..3] + " " + code[3..] : code;
-        Dispatcher.UIThread.Post(() => Code = shown);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_left && generation == _attemptGeneration) Code = shown;
+        });
     }
 
-    private async Task WaitAsync()
+    private async Task WaitAsync(PairingAttempt attempt, int generation)
     {
         PairingOutcome outcome;
-        try { outcome = await _attempt.Completion.ConfigureAwait(false); }
+        try { outcome = await attempt.Completion.ConfigureAwait(false); }
         catch (OperationCanceledException) { outcome = PairingOutcome.Cancelled; }
         catch (IOException) { outcome = PairingOutcome.Unreachable; }
         Dispatcher.UIThread.Post(() =>
         {
+            if (generation != _attemptGeneration) return;
             IsWaiting = false;
             if (outcome == PairingOutcome.Paired)
             {

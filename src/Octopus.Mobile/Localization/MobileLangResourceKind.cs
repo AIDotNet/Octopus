@@ -1133,4 +1133,9 @@ public enum MobileLangResourceKind
     CloudPortPreviewOpen,
     CloudPortPreviewInvalid,
     CloudPortPreviewReady,
+    // Mobile UI polish: in-app language switcher, usage timestamp, and update install permission prompt.
+    SettingsLanguage,
+    SettingsLanguageSystem,
+    UsageUpdatedAt,
+    UpdateInstallPermissionNeeded,
 }

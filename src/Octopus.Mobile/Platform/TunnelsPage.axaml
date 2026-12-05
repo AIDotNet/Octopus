@@ -8,7 +8,8 @@
            xmlns:vm="using:Octopus.Mobile.Platform"
            x:Class="Octopus.Mobile.Platform.TunnelsPage"
            x:DataType="vm:TunnelsViewModel"
-           IsScrollable="True">
+           IsScrollable="True"
+           AvoidKeyboard="True">
     <arcm:Page.Styles>
         <shell:MobileRarePageStyles />
     </arcm:Page.Styles>
@@ -229,6 +230,7 @@
                             <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource TunnelsListenPortLabel}" />
                             <arcm:TextField Name="NewTunnelListenPortField"
                                             Text="{Binding NewListenPort, Mode=TwoWay}"
+                                            TextInputOptions.ContentType="Digits"
                                             AutomationProperties.Name="{l:MobileLangResource TunnelsListenPortLabel}" />
                         </StackPanel>
                     </Grid>
@@ -243,6 +245,7 @@
                             <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource TunnelsTargetPortLabel}" />
                             <arcm:TextField Name="NewTunnelTargetPortField"
                                             Text="{Binding NewTargetPort, Mode=TwoWay}"
+                                            TextInputOptions.ContentType="Digits"
                                             AutomationProperties.Name="{l:MobileLangResource TunnelsTargetPortLabel}" />
                         </StackPanel>
                     </Grid>

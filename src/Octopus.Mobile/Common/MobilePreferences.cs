@@ -1,9 +1,11 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Avalonia;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using TKCode.Arc;
+using TKCode.Arc.Localization;
 using TKCode.Arc.Mobile.DesignTokens;
 using TKCode.Arc.Themes.Corners;
 
@@ -17,6 +19,14 @@ public enum MobileThemeMode
     Light = 2,
 }
 
+/// <summary>Display language override for the mobile app.</summary>
+public enum MobileLanguageMode
+{
+    System = 0,
+    ZhCN = 1,
+    EnUS = 2,
+}
+
 /// <summary>
 /// Persisted mobile app preferences (appearance, background anti-freeze stream protection, terminal defaults).
 /// Uses source-generated JSON serialization so it stays 100% NativeAOT-safe.
@@ -25,8 +35,10 @@ public sealed class MobilePreferences
 {
     private const string FileName = "mobile-prefs.json";
     private readonly object _gate = new();
+    private readonly object _ioGate = new();
     private string? _filePath;
     private MobileThemeMode _themeMode = MobileThemeMode.System;
+    private MobileLanguageMode _languageMode = MobileLanguageMode.System;
     private bool _compactDensity = true;
     private bool _suspendStreamInBackground = true;
     private bool _snapshotResyncOnResume = true;
@@ -51,6 +63,18 @@ public sealed class MobilePreferences
             if (_themeMode == value) return;
             _themeMode = value;
             ApplyThemeToApplication(value);
+            SaveAndNotify();
+        }
+    }
+
+    public MobileLanguageMode LanguageMode
+    {
+        get => _languageMode;
+        set
+        {
+            if (_languageMode == value) return;
+            _languageMode = value;
+            ApplyLanguageToApplication(value);
             SaveAndNotify();
         }
     }
@@ -156,6 +180,7 @@ public sealed class MobilePreferences
                     if (JsonSerializer.Deserialize(json, MobilePreferencesJsonContext.Default.MobilePreferencesData) is { } data)
                     {
                         _themeMode = Enum.IsDefined(data.ThemeMode) ? data.ThemeMode : MobileThemeMode.System;
+                        _languageMode = Enum.IsDefined(data.LanguageMode) ? data.LanguageMode : MobileLanguageMode.System;
                         _compactDensity = data.CompactDensity;
                         _suspendStreamInBackground = data.SuspendStreamInBackground;
                         _snapshotResyncOnResume = data.SnapshotResyncOnResume;
@@ -174,6 +199,7 @@ public sealed class MobilePreferences
         }
         Diagnostics.MobileDiagnostics.SetCollectionEnabled(_diagnosticsCollectionEnabled);
         ApplyThemeToApplication(_themeMode);
+        ApplyLanguageToApplication(_languageMode);
         Changed?.Invoke();
     }
 
@@ -195,8 +221,25 @@ public sealed class MobilePreferences
              .Token(CheckboxTokens.Identity, "BoxRadius", "3");
     }
 
-    /// <summary>Applies the active theme preference to both Arc's design-token manager and Avalonia's root Application (safe from any thread).</summary>
-    public void ApplyTheme() => ApplyThemeToApplication(_themeMode);
+    /// <summary>Applies the active theme and language preferences to Arc and Avalonia (safe from any thread).</summary>
+    public void ApplyTheme()
+    {
+        ApplyThemeToApplication(_themeMode);
+        ApplyLanguageToApplication(_languageMode);
+    }
+
+    /// <summary>Applies the active display language preference to <see cref="ArcLanguage"/>.</summary>
+    public void ApplyLanguage() => ApplyLanguageToApplication(_languageMode);
+
+    /// <summary>Resolves the effective <see cref="LanguageTag"/> for <paramref name="mode"/>.</summary>
+    public static LanguageTag ResolveLanguageTag(MobileLanguageMode mode) => mode switch
+    {
+        MobileLanguageMode.ZhCN => LanguageTags.ZhCN,
+        MobileLanguageMode.EnUS => LanguageTags.EnUS,
+        _ => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase)
+            ? LanguageTags.ZhCN
+            : LanguageTags.EnUS,
+    };
 
     /// <summary>Resets all preferences to defaults (useful for tests).</summary>
     internal void ResetToDefaults()
@@ -205,6 +248,7 @@ public sealed class MobilePreferences
         {
             _filePath = null;
             _themeMode = MobileThemeMode.System;
+            _languageMode = MobileLanguageMode.System;
             _compactDensity = true;
             _suspendStreamInBackground = true;
             _snapshotResyncOnResume = true;
@@ -215,6 +259,7 @@ public sealed class MobilePreferences
         }
         Diagnostics.MobileDiagnostics.SetCollectionEnabled(false);
         ApplyThemeToApplication(_themeMode);
+        ApplyLanguageToApplication(_languageMode);
         Changed?.Invoke();
     }
 
@@ -228,6 +273,7 @@ public sealed class MobilePreferences
             snapshot = new MobilePreferencesData
             {
                 ThemeMode = _themeMode,
+                LanguageMode = _languageMode,
                 CompactDensity = _compactDensity,
                 SuspendStreamInBackground = _suspendStreamInBackground,
                 SnapshotResyncOnResume = _snapshotResyncOnResume,
@@ -239,14 +285,30 @@ public sealed class MobilePreferences
         }
         if (path is not null)
         {
-            try
+            lock (_ioGate)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                var json = JsonSerializer.Serialize(snapshot, MobilePreferencesJsonContext.Default.MobilePreferencesData);
-                File.WriteAllText(path, json);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
+                string? tempPath = null;
+                try
+                {
+                    var dir = Path.GetDirectoryName(path)!;
+                    Directory.CreateDirectory(dir);
+                    var json = JsonSerializer.Serialize(snapshot, MobilePreferencesJsonContext.Default.MobilePreferencesData);
+                    tempPath = Path.Combine(dir, $"{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
+                    File.WriteAllText(tempPath, json);
+                    File.Move(tempPath, path, overwrite: true);
+                    tempPath = null;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                }
+                finally
+                {
+                    if (tempPath is not null && File.Exists(tempPath))
+                    {
+                        try { File.Delete(tempPath); }
+                        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                    }
+                }
             }
         }
         Changed?.Invoke();
@@ -303,11 +365,40 @@ public sealed class MobilePreferences
             Dispatcher.UIThread.Post(ApplyNow);
         }
     }
+
+    private static void ApplyLanguageToApplication(MobileLanguageMode mode)
+    {
+        var target = ResolveLanguageTag(mode);
+        void ApplyNow()
+        {
+            try
+            {
+                if (ArcLanguage.Current != target)
+                {
+                    ArcLanguage.Set(target);
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // ArcRuntime / ArcLanguage may not be initialized yet in pure unit tests.
+            }
+        }
+
+        if (Application.Current is null || Dispatcher.UIThread.CheckAccess())
+        {
+            ApplyNow();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(ApplyNow);
+        }
+    }
 }
 
 internal sealed class MobilePreferencesData
 {
     public MobileThemeMode ThemeMode { get; set; } = MobileThemeMode.System;
+    public MobileLanguageMode LanguageMode { get; set; } = MobileLanguageMode.System;
     public bool CompactDensity { get; set; } = true;
     public bool SuspendStreamInBackground { get; set; } = true;
     public bool SnapshotResyncOnResume { get; set; } = true;
