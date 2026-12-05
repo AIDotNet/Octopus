@@ -50,7 +50,8 @@ internal sealed class OpenHarmonyWindowedSkia(IPlatformRenderInterface skia) : I
     public IGeometryImpl CreateEllipseGeometry(Rect rect) => skia.CreateEllipseGeometry(rect);
     public IGeometryImpl CreateLineGeometry(Point p1, Point p2) => skia.CreateLineGeometry(p1, p2);
     public IGeometryImpl CreateRectangleGeometry(Rect rect) => skia.CreateRectangleGeometry(rect);
-    public IStreamGeometryImpl CreateStreamGeometry() => skia.CreateStreamGeometry();
+    public IStreamGeometryBuilder CreateStreamGeometryBuilder(IGeometryImpl? source = null) =>
+        skia.CreateStreamGeometryBuilder(source);
     public IGeometryImpl CreateGeometryGroup(FillRule rule, IReadOnlyList<IGeometryImpl> children) =>
         skia.CreateGeometryGroup(rule, children);
     public IGeometryImpl CreateCombinedGeometry(GeometryCombineMode mode, IGeometryImpl g1, IGeometryImpl g2) =>

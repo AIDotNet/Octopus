@@ -114,7 +114,7 @@ internal sealed class OpenHarmonyChildWindow : IWindowImpl, IFramebufferPlatform
     public WindowTransparencyLevel TransparencyLevel => Surface.TransparencyLevel;
     public AcrylicPlatformCompensationLevels AcrylicCompensationLevels => Surface.AcrylicCompensationLevels;
     public Action<RawInputEventArgs>? Input { get; set; }
-    public Action<Rect>? Paint { get => Surface.Paint; set => Surface.Paint = value; }
+    public Action<ITopLevelImpl.PaintOptions?>? Paint { get => Surface.Paint; set => Surface.Paint = value; }
     public Action<Size, WindowResizeReason>? Resized { get; set; }
     public Action<double>? ScalingChanged { get => Surface.ScalingChanged; set => Surface.ScalingChanged = value; }
     public Action<WindowTransparencyLevel>? TransparencyLevelChanged
@@ -187,7 +187,7 @@ internal sealed class OpenHarmonyChildWindow : IWindowImpl, IFramebufferPlatform
             if (firstStageShow && _freeform)
                 ApplyStagePolicy();
             RefreshActivation();
-            Paint?.Invoke(new Rect(ClientSize));
+            Paint?.Invoke(null);
             return;
         }
 
@@ -591,7 +591,7 @@ internal sealed class OpenHarmonyChildWindow : IWindowImpl, IFramebufferPlatform
             Enqueue(new(Id, OpenHarmonyChildWindowOperation.SetLimits) { Limits = limits });
         _framebufferAvailable = true;
         RefreshActivation();
-        Paint?.Invoke(new Rect(ClientSize));
+        Paint?.Invoke(null);
     }
 
     internal void ReportSurfaceUnavailable()
@@ -602,7 +602,7 @@ internal sealed class OpenHarmonyChildWindow : IWindowImpl, IFramebufferPlatform
         if (Surface.UsesEgl)
         {
             Surface.SetEglWindow(null);
-            Paint?.Invoke(new Rect(ClientSize));
+            Paint?.Invoke(null);
         }
         Surface.CancelInboundDrag();
         RefreshActivation();
@@ -619,7 +619,7 @@ internal sealed class OpenHarmonyChildWindow : IWindowImpl, IFramebufferPlatform
         if (visible)
         {
             ZOrder = ++s_zOrder;
-            Paint?.Invoke(new Rect(ClientSize));
+            Paint?.Invoke(null);
         }
     }
 

@@ -77,7 +77,7 @@ internal sealed unsafe partial class SurfaceTopLevel : ITopLevelImpl, IFramebuff
         ? new PlatformHandle(id, "OH_WindowManager window ID")
         : null;
     public Action<RawInputEventArgs>? Input { get; set; }
-    public Action<Rect>? Paint { get; set; }
+    public Action<ITopLevelImpl.PaintOptions?>? Paint { get; set; }
     public Action<Size, WindowResizeReason>? Resized { get; set; }
     public Action<double>? ScalingChanged { get; set; }
     public Action<WindowTransparencyLevel>? TransparencyLevelChanged { get; set; }
@@ -108,7 +108,7 @@ internal sealed unsafe partial class SurfaceTopLevel : ITopLevelImpl, IFramebuff
         }
         Resized?.Invoke(ClientSize, WindowResizeReason.Unspecified);
         _nativeControlHost?.RefreshAttachments();
-        Paint?.Invoke(new Rect(ClientSize));
+        Paint?.Invoke(null);
         _cursorController?.Invalidate();
     }
 

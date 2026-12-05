@@ -195,7 +195,7 @@ public sealed partial class OpenHarmonyHost
         if (render)
         {
             _root.StartRendering();
-            _topLevel?.Paint?.Invoke(new Rect(_topLevel.ClientSize));
+            _topLevel?.Paint?.Invoke(null);
         }
         else
         {
