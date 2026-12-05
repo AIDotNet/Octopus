@@ -1,7 +1,7 @@
-using Avalonia.Platform.Storage;
-using Microsoft.Win32.SafeHandles;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Avalonia.Platform.Storage;
+using Microsoft.Win32.SafeHandles;
 
 namespace Avalonia.OpenHarmony;
 
@@ -75,7 +75,9 @@ public sealed class OpenHarmonyStorageProvider : IStorageProvider
             ValidateChildName(name);
             if (!string.IsNullOrEmpty(extension) && extension != "*" &&
                 IsSimpleSuffix("." + extension) && !System.IO.Path.HasExtension(name))
+            {
                 name += "." + extension;
+            }
         }
         var reply = await PickAsync("storage.save", new(
             SuggestedStart(options), false, filters.Select(filter => filter.Text).ToArray(),
@@ -174,7 +176,9 @@ public sealed class OpenHarmonyStorageProvider : IStorageProvider
     {
         if (_persistentBookmarkAccess is null || bookmark is null ||
             !bookmark.StartsWith(BookmarkPrefix, StringComparison.Ordinal))
+        {
             return null;
+        }
 
         BookmarkRecord? record;
         try
@@ -188,7 +192,10 @@ public sealed class OpenHarmonyStorageProvider : IStorageProvider
 
         if (record is null || record.Directory != directory || record.Access is not (FileAccess.Read or FileAccess.ReadWrite) ||
             (record.Access & _persistentBookmarkAccess.Value) != record.Access || !TryMakeFileUri(record.Uri, out var uri))
+        {
             return null;
+        }
+
         if (await RequestBookmarkAsync("storage.bookmark.activate", record).ConfigureAwait(false) is not { Error: 0 })
             return null;
 
@@ -235,7 +242,10 @@ public sealed class OpenHarmonyStorageProvider : IStorageProvider
         result.File?.Dispose();
         if (result.Value is { Length: > 0 } errorJson &&
             JsonSerializer.Deserialize(errorJson, StorageJson.Default.StatReply) is { Error: not 0 } failure)
+        {
             ThrowFileError(failure.Error);
+        }
+
         throw new IOException("The HarmonyOS file service did not provide a descriptor.");
     }
 
@@ -261,7 +271,9 @@ public sealed class OpenHarmonyStorageProvider : IStorageProvider
             value.Any(char.IsControl) || !TryMakeFileUri(value, out var uri) ||
             uri.Segments.Length < 2 || uri.AbsolutePath.EndsWith('/') ||
             uri.Query.Length != 0 || uri.Fragment.Length != 0 || uri.UserInfo.Length != 0)
+        {
             return null;
+        }
 
         var retained = OpenHarmonyDropFile.Retain(descriptor);
         return retained is null ? null : new OpenHarmonyDropFile(uri, retained, length,
@@ -463,7 +475,9 @@ public sealed class OpenHarmonyStorageProvider : IStorageProvider
             if (MutationParent is not { CanMutateChildren: true } source ||
                 destination is not StorageFolder { CanMutateChildren: true } target ||
                 !ReferenceEquals(target.Owner, Owner))
+            {
                 return null;
+            }
 
             await Owner._mutations.WaitAsync().ConfigureAwait(false);
             try
@@ -472,13 +486,19 @@ public sealed class OpenHarmonyStorageProvider : IStorageProvider
                     return null;
                 if (string.Equals(source.Path.AbsoluteUri.TrimEnd('/'), target.Path.AbsoluteUri.TrimEnd('/'),
                     StringComparison.Ordinal))
+                {
                     return this;
+                }
+
                 var newPath = target.ChildUri(EntryName);
                 using var sourceDirectory = await source.OpenMutationDirectoryAsync().ConfigureAwait(false);
                 using var targetDirectory = await target.OpenMutationDirectoryAsync().ConfigureAwait(false);
                 if (!await Task.Run(() => StorageDirectory.TryMoveChild(sourceDirectory, targetDirectory, EntryName))
                         .ConfigureAwait(false))
+                {
                     return null;
+                }
+
                 _removed = true;
                 return this is IStorageFolder
                     ? new StorageFolder(Owner, newPath, Name, target, EntryName)

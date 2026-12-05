@@ -108,6 +108,7 @@ internal sealed unsafe partial class SurfaceTopLevel : ITopLevelImpl, IFramebuff
         }
         Resized?.Invoke(ClientSize, WindowResizeReason.Unspecified);
         _nativeControlHost?.RefreshAttachments();
+        // Avalonia 12.2+ ITopLevelImpl.Paint 接收 PaintOptions?，传 null 表示按默认行为请求完整重绘（FlushRenderPass = false）。
         Paint?.Invoke(null);
         _cursorController?.Invalidate();
     }

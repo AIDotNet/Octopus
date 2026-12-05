@@ -38,7 +38,9 @@ public sealed partial class OpenHarmonyHost
     {
         if (FindInputSurface(surface) is not null && _accessibility.TryGetValue(surface, out var state) &&
             state.Generation == registration)
+        {
             state.Tree?.Invoke(id, action);
+        }
     });
 
     private void CloseAccessibility(long surface)

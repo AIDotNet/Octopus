@@ -164,7 +164,10 @@ internal sealed class OpenHarmonyChildWindow : IWindowImpl, IFramebufferPlatform
             return;
         if ((!IsStage && value is (WindowState.Maximized or WindowState.FullScreen) && !_childCanMaximize) ||
             (value == WindowState.Maximized && !_canMaximize) || (value == WindowState.Minimized && !_canMinimize))
+        {
             return;
+        }
+
         _requestedWindowState = value;
         Enqueue(new(Id, OpenHarmonyChildWindowOperation.SetState)
         {
@@ -300,7 +303,10 @@ internal sealed class OpenHarmonyChildWindow : IWindowImpl, IFramebufferPlatform
     {
         if (_closeRequested || _disposed || !double.IsFinite(clientSize.Width) || !double.IsFinite(clientSize.Height)
             || clientSize.Width <= 0 || clientSize.Height <= 0)
+        {
             return;
+        }
+
         if (_hasSurfaceGeometry && Surface.ClientSize == clientSize)
             return;
 
@@ -339,7 +345,9 @@ internal sealed class OpenHarmonyChildWindow : IWindowImpl, IFramebufferPlatform
     {
         if (_closeRequested || _disposed || (IsStage && (!_freeform || !_showRequested || WindowState != WindowState.Normal)) ||
             (_requestedPosition ?? _frame?.Position) == point)
+        {
             return;
+        }
 
         _requestedPosition = point;
         if (_showRequested)
@@ -387,11 +395,13 @@ internal sealed class OpenHarmonyChildWindow : IWindowImpl, IFramebufferPlatform
     private void SetCaptionButtons()
     {
         if (_freeform && _showRequested && (IsStage || _independent))
+        {
             Enqueue(new(Id, OpenHarmonyChildWindowOperation.SetCaptionButtons)
             {
                 CanMinimize = _canMinimize,
                 CanMaximize = _canMaximize && (IsStage || _childCanMaximize)
             });
+        }
     }
     public void SetMinMaxSize(Size minSize, Size maxSize)
     {
@@ -423,12 +433,14 @@ internal sealed class OpenHarmonyChildWindow : IWindowImpl, IFramebufferPlatform
     private void RequestTitleBarLayout()
     {
         if (IsStage && _freeform && _showRequested)
+        {
             Enqueue(new(Id, OpenHarmonyChildWindowOperation.SetExtendedTitleBar)
             {
                 ExtendTitleBar = _extendTitleBar,
                 TitleBarHeight = _titleBarHeight,
                 TitleBarTheme = _titleBarTheme
             });
+        }
     }
 
     internal void ReportTitleBar(bool extended, double height, double buttonInset)
@@ -478,7 +490,9 @@ internal sealed class OpenHarmonyChildWindow : IWindowImpl, IFramebufferPlatform
     {
         if (!_freeform || !_resizable || !AcceptsInput || WindowState != WindowState.Normal ||
             _dispatchingPress is not { } press || _frame is not { } frame || !Enum.IsDefined(edge))
+        {
             return;
+        }
 
         _resizeGrip = new(edge, press.Device, press.RawPointerId, Surface.PointToScreen(press.Position), frame);
     }
@@ -526,7 +540,9 @@ internal sealed class OpenHarmonyChildWindow : IWindowImpl, IFramebufferPlatform
         if (_titleSet)
             Enqueue(new(Id, OpenHarmonyChildWindowOperation.SetTitle) { Title = _title });
         if (!_decorated || _stagePolicyInitialized)
+        {
             SendDecorations();
+        }
         else
         {
             if (!_resizable)
@@ -770,7 +786,9 @@ internal sealed class OpenHarmonyChildWindow : IWindowImpl, IFramebufferPlatform
             finally { _dispatchingPress = previous; }
         }
         else if (CanRender && !_enabled)
+        {
             GotInputWhenDisabled?.Invoke();
+        }
     }
 
     private void RouteResizeGrip(RawPointerEventArgs pointer)
@@ -866,6 +884,7 @@ internal sealed class OpenHarmonyChildWindow : IWindowImpl, IFramebufferPlatform
             return;
         var accepted = await SendAsync(command).ConfigureAwait(false);
         if (command.Operation == OpenHarmonyChildWindowOperation.ResizeFromGrip)
+        {
             Dispatcher.UIThread.Post(() =>
             {
                 _gripResizePending = false;
@@ -873,26 +892,36 @@ internal sealed class OpenHarmonyChildWindow : IWindowImpl, IFramebufferPlatform
                     CancelResizeGrip();
                 SendNextGripResize();
             }, DispatcherPriority.Input);
+        }
+
         if (command.Operation == OpenHarmonyChildWindowOperation.SetState)
+        {
             Dispatcher.UIThread.Post(() =>
             {
                 if (command.StateRequestVersion == _stateRequestVersion)
                     _requestedWindowState = null;
             }, DispatcherPriority.Input);
+        }
+
         if (command.Operation == OpenHarmonyChildWindowOperation.Move)
+        {
             Dispatcher.UIThread.Post(() =>
             {
                 if (_requestedPosition == command.Position)
                     _requestedPosition = null;
             }, DispatcherPriority.Input);
+        }
+
         if (accepted)
             return;
         if (IsStage && command.Operation == OpenHarmonyChildWindowOperation.Resize)
+        {
             Dispatcher.UIThread.Post(() =>
             {
                 if (_requestedStageClientSize == command.StageClientSize)
                     _requestedStageClientSize = null;
             }, DispatcherPriority.Input);
+        }
 
         if (!IsStage && command.Operation is (OpenHarmonyChildWindowOperation.Show or OpenHarmonyChildWindowOperation.Hide))
             Dispatcher.UIThread.Post(() => CloseAfterFailure($"Could not {command.Operation.ToString().ToLowerInvariant()} HarmonyOS window {Id}."));

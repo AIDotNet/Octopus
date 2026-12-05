@@ -69,7 +69,10 @@ internal sealed class OpenHarmonyScreens : IScreenImpl
         {
             if (display.Id < 0 || display.Bounds.Width <= 0 || display.Bounds.Height <= 0
                 || !double.IsFinite(display.Scaling) || display.Scaling <= 0 || !indexed.Add(display.Id))
+            {
                 continue;
+            }
+
             if (!_screens.TryGetValue(display.Id, out var screen))
             {
                 screen = new DisplayScreen(display.Id);

@@ -38,7 +38,9 @@ internal sealed partial class NativeTextInput
             // same focus change does not restart the retry budget.
             if (_attachRequest is { } current && ReferenceEquals(current.Client, client) &&
                 current.WindowId == windowId)
+            {
                 return;
+            }
 
             CancelAttachRequest();
             var request = new AttachRequest(client, windowId);

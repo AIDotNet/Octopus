@@ -22,7 +22,9 @@ public sealed partial class OpenHarmonyHost
     {
         if (surface <= 0 || phase is < 0 or > 3 || !double.IsFinite(physicalX) || !double.IsFinite(physicalY) ||
             payload.Length > 1_048_576)
+        {
             return DragDropEffects.None;
+        }
 
         Dispatcher? dispatcher;
         lock (_dispatchLock)
@@ -168,8 +170,10 @@ internal sealed partial class SurfaceTopLevel
         finally
         {
             if (!accepted)
+            {
                 foreach (var file in ownedFiles)
                     file.Dispose();
+            }
         }
 
         DragDropEffects Dispatch(RawDragEventType eventType, IDataTransfer transfer, DragDropEffects proposed)
@@ -233,11 +237,15 @@ internal sealed partial class SurfaceTopLevel
             if (!data.TryGetProperty("texts", out var texts) || texts.ValueKind != JsonValueKind.Array ||
                 !data.TryGetProperty("files", out var files) || files.ValueKind != JsonValueKind.Array ||
                 texts.GetArrayLength() + files.GetArrayLength() > MaximumDropItems)
+            {
                 return false;
+            }
 
             foreach (var text in texts.EnumerateArray())
+            {
                 if (text.ValueKind == JsonValueKind.String)
                     transfer.Add(DataTransferItem.CreateText(text.GetString()));
+            }
 
             if (storage is null)
                 return true;
@@ -251,7 +259,9 @@ internal sealed partial class SurfaceTopLevel
                     !file.TryGetProperty("length", out var length) || length.ValueKind != JsonValueKind.Number ||
                     !length.TryGetUInt64(out var size) ||
                     storage.RetainDroppedFile(uri.GetString()!, fd, size) is not { } item)
+                {
                     continue;
+                }
 
                 ownedFiles.Add(item);
                 transfer.Add(DataTransferItem.CreateFile(item));
@@ -278,7 +288,9 @@ internal sealed partial class SurfaceTopLevel
                 !descriptor.TryGetInt32(out var fd) ||
                 !file.TryGetProperty("length", out var length) || length.ValueKind != JsonValueKind.Number ||
                 !length.TryGetUInt64(out var size))
+            {
                 return;
+            }
 
             var writable = file.TryGetProperty("writable", out var access) && access.ValueKind == JsonValueKind.True;
             if (storage.RetainDroppedFile(uri, fd, size, writable) is not { } retained)

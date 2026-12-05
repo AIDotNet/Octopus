@@ -27,7 +27,9 @@ internal sealed class OpenHarmonyCursorFactory : ICursorFactory
         var size = bitmap.PixelSize;
         if (size.Width is <= 0 or > MaximumDimension || size.Height is <= 0 or > MaximumDimension ||
             hotSpot.X < 0 || hotSpot.X >= size.Width || hotSpot.Y < 0 || hotSpot.Y >= size.Height)
+        {
             return new OpenHarmonyCursor(StandardCursorType.Arrow);
+        }
 
         var stride = size.Width * 4;
         var pixels = new byte[stride * size.Height];
@@ -215,7 +217,10 @@ internal sealed unsafe partial class NativeCursor : SafeHandle
                 SetWidth(options, (uint)size.Width) != 0 || SetHeight(options, (uint)size.Height) != 0 ||
                 SetPixelFormat(options, Rgba8888) != 0 || SetSourcePixelFormat(options, Rgba8888) != 0 ||
                 SetAlphaType(options, PremultipliedAlpha) != 0)
+            {
                 return null;
+            }
+
             fixed (byte* address = pixels)
             {
                 if (CreatePixelMap(address, (nuint)pixels.Length, options, out pixelMap) != 0)
@@ -236,7 +241,9 @@ internal sealed unsafe partial class NativeCursor : SafeHandle
         {
             Release(ref pixelMap, ref cursor, ref config);
             if (options != 0)
-                ReleaseOptions(options);
+            {
+                _ = ReleaseOptions(options);
+            }
         }
     }
 

@@ -9,7 +9,7 @@ internal static unsafe partial class OpenHarmonyAccessibilityBridge
         var nodes = new NativeNode[snapshot.Nodes.Count];
         try
         {
-            for (int index = 0; index < nodes.Length; index++)
+            for (var index = 0; index < nodes.Length; index++)
             {
                 var source = snapshot.Nodes[index];
                 ref var node = ref nodes[index];

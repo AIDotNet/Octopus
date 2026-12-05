@@ -216,7 +216,9 @@ internal sealed unsafe class OpenHarmonyRenderTimer : IRenderTimer, IDisposable
             if (NativeLibrary.TryGetExport(library, "OH_NativeVSync_Create", out var create) &&
                 NativeLibrary.TryGetExport(library, "OH_NativeVSync_Destroy", out var destroy) &&
                 NativeLibrary.TryGetExport(library, "OH_NativeVSync_RequestFrame", out var requestFrame))
+            {
                 return new(create, destroy, requestFrame);
+            }
 
             NativeLibrary.Free(library);
             return null;

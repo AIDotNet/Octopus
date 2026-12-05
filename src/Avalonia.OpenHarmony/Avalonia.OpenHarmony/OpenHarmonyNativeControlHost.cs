@@ -132,7 +132,7 @@ internal sealed class OpenHarmonyNativeControlHost(SurfaceTopLevel topLevel, Act
             if (owner?.GetPresentationSource()?.RootVisual is not Visual root)
                 return clip;
 
-            for (Visual? current = owner; current != null; current = current.GetVisualParent())
+            for (var current = owner; current != null; current = current.GetVisualParent())
             {
                 if (!current.ClipToBounds && current.Clip is null)
                     continue;
@@ -151,7 +151,9 @@ internal sealed class OpenHarmonyNativeControlHost(SurfaceTopLevel topLevel, Act
             if (layout.Surface == 0)
             {
                 if (_container != 0)
-                    NativeControlApi.Mount(_container, 0);
+                {
+                    _ = NativeControlApi.Mount(_container, 0);
+                }
                 return;
             }
             if (!NativeControlApi.Supports(layout.Surface) || child.IsDestroyed)
@@ -166,7 +168,10 @@ internal sealed class OpenHarmonyNativeControlHost(SurfaceTopLevel topLevel, Act
                 {
                     if (NativeControlApi.Mount(container, layout.Surface) == 0 ||
                         NativeControlApi.SetChild(container, child.Realize(parent)) == 0)
+                    {
                         throw new InvalidOperationException("Could not attach the ArkUI node to its native control slot.");
+                    }
+
                     _container = container;
                 }
                 catch
@@ -176,14 +181,18 @@ internal sealed class OpenHarmonyNativeControlHost(SurfaceTopLevel topLevel, Act
                 }
             }
             else if (NativeControlApi.Mount(_container, layout.Surface) == 0)
+            {
                 throw new InvalidOperationException("Could not move the ArkUI native control to its current surface.");
+            }
 
             var bounds = layout.Bounds;
             var clip = layout.Clip;
             if (NativeControlApi.SetBounds(_container, (float)bounds.X, (float)bounds.Y, (float)bounds.Width,
                     (float)bounds.Height, (float)clip.X, (float)clip.Y, (float)clip.Width, (float)clip.Height,
                     clip.Width > 0 && clip.Height > 0 ? 1 : 0, layout.Enabled ? 1 : 0) == 0)
+            {
                 throw new InvalidOperationException("Could not set the ArkUI native control geometry.");
+            }
         }
 
         public void Dispose()

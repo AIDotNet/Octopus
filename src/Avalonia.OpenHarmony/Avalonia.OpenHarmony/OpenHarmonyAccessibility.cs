@@ -95,7 +95,10 @@ internal sealed class OpenHarmonyAccessibilityTree : IDisposable
             };
             if (direction == 0 || GetScrollPosition(peer) is not { } position ||
                 (position.Directions & direction) == 0)
+            {
                 return;
+            }
+
             var amount = action == OpenHarmonyAccessibilityAction.ScrollForward
                 ? ScrollAmount.LargeIncrement : ScrollAmount.LargeDecrement;
             position.Peer.Scroll(position.Vertical ? ScrollAmount.NoAmount : amount,
@@ -162,7 +165,7 @@ internal sealed class OpenHarmonyAccessibilityTree : IDisposable
         if (pixels.Width > 0 && pixels.Height > 0 && (isRoot || (!peer.IsOffscreen() &&
                      (peer.IsControlElement() || peer.IsContentElement()))))
         {
-            int id = isRoot ? 1 : _identities.GetValue(peer, _ => new NodeId(checked(++_nextId))).Value;
+            var id = isRoot ? 1 : _identities.GetValue(peer, _ => new NodeId(checked(++_nextId))).Value;
             var state = OpenHarmonyAccessibilityState.Enabled;
             var scrollOffset = 0;
             if (!isRoot)
@@ -181,7 +184,8 @@ internal sealed class OpenHarmonyAccessibilityTree : IDisposable
                     actionable.Add(id, peer);
             }
             nodes.Add(new(id, parent, isRoot ? "Stack" : Role(peer.GetAutomationControlType()),
-                isRoot ? "" : peer.GetName() ?? "", pixels, state) { ScrollOffset = scrollOffset });
+                isRoot ? "" : peer.GetName() ?? "", pixels, state)
+            { ScrollOffset = scrollOffset });
             parent = id;
         }
 
@@ -194,7 +198,9 @@ internal sealed class OpenHarmonyAccessibilityTree : IDisposable
         if (peer is not ScrollViewerAutomationPeer scroll ||
             scroll.Owner.Presenter is not ScrollContentPresenter presenter ||
             presenter.Child is ILogicalScrollable { IsLogicalScrollEnabled: true })
+        {
             return null;
+        }
 
         var vertical = presenter.CanVerticallyScroll && scroll.VerticallyScrollable;
         if (!vertical && !(presenter.CanHorizontallyScroll && scroll.HorizontallyScrollable))
@@ -237,7 +243,9 @@ internal sealed class OpenHarmonyAccessibilityTree : IDisposable
             args.Property == ContentControl.ContentProperty || args.Property == TextBlock.TextProperty ||
             args.Property == ScrollViewer.OffsetProperty || args.Property == ScrollViewer.ExtentProperty ||
             args.Property == ScrollViewer.ViewportProperty)
+        {
             Invalidate(sender, args);
+        }
     }
 
     private static string Role(AutomationControlType type) => type switch

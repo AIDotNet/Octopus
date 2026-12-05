@@ -52,7 +52,7 @@ internal sealed class OpenHarmonyClipboard : IClipboard
                 var html = item.Contains(HtmlFormat) ? await item.TryGetValueAsync(HtmlFormat) : null;
                 // The UDS text setters accept NUL-terminated UTF-8 strings.
                 if (text?.Contains('\0') == true || html?.Contains('\0') == true)
-                    throw new COMException("Clipboard text cannot contain U+0000 on OpenHarmony.", InvalidParameter);
+                    throw new OpenHarmonyClipboardException("Clipboard text cannot contain U+0000 on OpenHarmony.", InvalidParameter);
 
                 var bitmap = item.Contains(DataFormat.Bitmap) ? await item.TryGetBitmapAsync() : null;
                 var pixels = bitmap is null ? null : CopyBitmap(bitmap);
@@ -124,8 +124,10 @@ internal sealed class OpenHarmonyClipboard : IClipboard
                 foreach (var entry in entries)
                 {
                     fixed (byte* bytes = entry.Bytes)
+                    {
                         Check(OH_UdmfRecord_AddGeneralEntry(record.Value, entry.Type, bytes, (uint)entry.Bytes.Length),
                             "add application entry");
+                    }
                 }
             }
             Check(OH_UdmfData_AddRecord(data.Value, record.Value), "add clipboard record");
@@ -152,7 +154,7 @@ internal sealed class OpenHarmonyClipboard : IClipboard
             {
                 if (count == 0)
                     return null;
-                throw new COMException("OpenHarmony returned missing clipboard records.");
+                throw new OpenHarmonyClipboardException("OpenHarmony returned missing clipboard records.");
             }
 
             // Both the record array and individual records are owned by the UDMF data.
@@ -178,7 +180,7 @@ internal sealed class OpenHarmonyClipboard : IClipboard
         {
             if (count == 0)
                 return null;
-            throw new COMException("OpenHarmony returned missing clipboard record types.");
+            throw new OpenHarmonyClipboardException("OpenHarmony returned missing clipboard record types.");
         }
 
         var hasText = false;
@@ -245,8 +247,11 @@ internal sealed class OpenHarmonyClipboard : IClipboard
         using var options = CreatePixelMapOptions((uint)bitmap.Size.Width, (uint)bitmap.Size.Height);
         nint pixelMap;
         fixed (byte* pixels = bitmap.Bytes)
+        {
             Check(OH_PixelmapNative_CreatePixelmap(pixels, (nuint)bitmap.Bytes.Length, options.Value, out pixelMap),
                 "create PixelMap");
+        }
+
         using var image = new NativeAllocation(pixelMap, DestroyPixelMap, "PixelMap");
         using var uds = new NativeAllocation(OH_UdsPixelMap_Create(), OH_UdsPixelMap_Destroy, "UDS PixelMap");
         Check(OH_UdsPixelMap_SetPixelMap(uds.Value, image.Value), "encode bitmap");
@@ -269,12 +274,14 @@ internal sealed class OpenHarmonyClipboard : IClipboard
             return null;
 
         Check(OH_PixelmapImageInfo_Create(out var imageInfo), "create PixelMap info");
-        using var info = new NativeAllocation(imageInfo, static value => OH_PixelmapImageInfo_Release(value), "PixelMap info");
+        using var info = new NativeAllocation(imageInfo, static value => _ = OH_PixelmapImageInfo_Release(value), "PixelMap info");
         if (OH_PixelmapNative_GetImageInfo(image.Value, info.Value) != 0 ||
             OH_PixelmapImageInfo_GetWidth(info.Value, out var width) != 0 ||
             OH_PixelmapImageInfo_GetHeight(info.Value, out var height) != 0 ||
             width == 0 || height == 0 || (ulong)width * height > MaximumBitmapPixels)
+        {
             return null;
+        }
 
         var pixels = new byte[(int)(width * height * 4)];
         fixed (byte* address = pixels)
@@ -290,7 +297,7 @@ internal sealed class OpenHarmonyClipboard : IClipboard
     private static NativeAllocation CreatePixelMapOptions(uint width, uint height)
     {
         Check(OH_PixelmapInitializationOptions_Create(out var address), "create PixelMap options");
-        var options = new NativeAllocation(address, static value => OH_PixelmapInitializationOptions_Release(value),
+        var options = new NativeAllocation(address, static value => _ = OH_PixelmapInitializationOptions_Release(value),
             "PixelMap options");
         try
         {
@@ -339,12 +346,17 @@ internal sealed class OpenHarmonyClipboard : IClipboard
         // The result buffer belongs to the record and can be invalidated by the next entry read.
         if (OH_UdmfRecord_GetGeneralEntry(record, type, out var address, out var size) != 0 ||
             address == null || size is 0 or > MaximumApplicationEntrySize)
+        {
             return;
+        }
 
         var payload = new ReadOnlySpan<byte>(address + 1, (int)size - 1);
         if (address[0] == BytesEntry &&
             DataFormat.FromSystemName<byte[]>(type, ApplicationTypePrefix) is { Kind: DataFormatKind.Application } bytes)
+        {
             item.Set(bytes, payload.ToArray());
+        }
+
         if (address[0] == Utf8Entry &&
             DataFormat.FromSystemName<string>(type, ApplicationTypePrefix) is { Kind: DataFormatKind.Application } text)
         {
@@ -369,7 +381,7 @@ internal sealed class OpenHarmonyClipboard : IClipboard
         }
         catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException)
         {
-            throw new COMException("The OpenHarmony clipboard libraries are unavailable.", error);
+            throw new OpenHarmonyClipboardException("The OpenHarmony clipboard libraries are unavailable.", error);
         }
         finally
         {
@@ -380,10 +392,13 @@ internal sealed class OpenHarmonyClipboard : IClipboard
     private static void Check(int status, string operation)
     {
         if (status == PermissionDenied)
+        {
             throw new UnauthorizedAccessException(
                 $"OpenHarmony denied clipboard {operation} (201). Reading requires an ArkUI PasteButton or an approved READ_PASTEBOARD grant.");
+        }
+
         if (status != 0)
-            throw new COMException($"OpenHarmony clipboard {operation} failed ({status}).", status);
+            throw new OpenHarmonyClipboardException($"OpenHarmony clipboard {operation} failed ({status}).", status);
     }
 
     private sealed record ClipboardItem(string? Text, string? Html, BitmapPixels? Bitmap,
@@ -404,8 +419,26 @@ internal sealed class OpenHarmonyClipboard : IClipboard
     {
         internal nint Value { get; } = address != 0
             ? address
-            : throw new COMException($"Could not allocate OpenHarmony {description}.");
+            : throw new OpenHarmonyClipboardException($"Could not allocate OpenHarmony {description}.");
 
         public void Dispose() => destroy(Value);
+    }
+
+    private sealed class OpenHarmonyClipboardException : ExternalException
+    {
+        public OpenHarmonyClipboardException(string message)
+            : base(message)
+        {
+        }
+
+        public OpenHarmonyClipboardException(string message, int errorCode)
+            : base(message, errorCode)
+        {
+        }
+
+        public OpenHarmonyClipboardException(string message, Exception innerException)
+            : base(message, innerException)
+        {
+        }
     }
 }

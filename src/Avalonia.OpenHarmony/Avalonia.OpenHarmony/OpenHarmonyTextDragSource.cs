@@ -35,12 +35,16 @@ internal sealed class OpenHarmonyTextDragSource(OpenHarmonyTextDragOptions optio
             var effects = allowedEffects & (DragDropEffects.Copy | DragDropEffects.Move);
             if (effects == DragDropEffects.None || triggerEvent.Pointer.Type is not (PointerType.Touch or PointerType.Mouse) ||
                 triggerEvent.PlatformInputEventCookie is not OpenHarmonyTextDragGesture gesture)
+            {
                 return DragDropEffects.None;
+            }
 
             // Reject the entire offer when it includes files because ArkUI can grant write access even with a read-only policy.
             if (transfer.Formats.Contains(DataFormat.File) ||
                 transfer.Items.Any(item => item.Formats.Contains(DataFormat.File)))
+            {
                 return DragDropEffects.None;
+            }
 
             try
             {

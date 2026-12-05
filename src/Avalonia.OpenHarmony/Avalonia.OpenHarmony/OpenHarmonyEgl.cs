@@ -8,7 +8,7 @@ using SkiaSharp;
 
 namespace Avalonia.OpenHarmony;
 
-internal sealed class OpenHarmonyEgl
+internal sealed partial class OpenHarmonyEgl
 {
     private const int EglSuccess = 0x3000;
     private const int GlFramebufferBinding = 0x8CA6;
@@ -164,8 +164,8 @@ internal sealed class OpenHarmonyEgl
     [DllImport("libavalonia_ohos_bridge.so", EntryPoint = "avaoh_release_egl_window")]
     private static extern void ReleaseNativeWindow(nint window);
 
-    [DllImport("libavalonia_ohos_bridge.so", EntryPoint = "avaoh_report")]
-    private static extern void Report([MarshalAs(UnmanagedType.LPUTF8Str)] string message);
+    [LibraryImport("libavalonia_ohos_bridge.so", EntryPoint = "avaoh_report", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial void Report(string message);
 
     internal sealed class NativeWindowReference : SafeHandle
     {

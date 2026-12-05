@@ -1,6 +1,6 @@
-using Microsoft.Win32.SafeHandles;
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace Avalonia.OpenHarmony;
 
@@ -59,7 +59,7 @@ internal static unsafe partial class StorageDirectory
         }
         finally
         {
-            CloseDir(directory);
+            _ = CloseDir(directory);
         }
     }
 
@@ -84,7 +84,7 @@ internal static unsafe partial class StorageDirectory
         var fd = OpenAt(checked((int)parent.DangerousGetHandle()), name, flags);
         if (fd < 0)
             throw DirectoryError("openat", Marshal.GetLastPInvokeError());
-        return new SafeFileHandle((nint)fd, ownsHandle: true);
+        return new SafeFileHandle(fd, ownsHandle: true);
     }
 
     public static void DeleteChild(SafeFileHandle parent, string name, bool directory)
@@ -100,7 +100,10 @@ internal static unsafe partial class StorageDirectory
     {
         if (RenameAt2(checked((int)source.DangerousGetHandle()), name, checked((int)target.DangerousGetHandle()), name,
             RenameNoReplace) == 0)
+        {
             return true;
+        }
+
         var error = Marshal.GetLastPInvokeError();
         if (error is 18 or 38 or 95) // EXDEV, ENOSYS or EOPNOTSUPP. A copy/delete fallback would not be atomic.
             return false;

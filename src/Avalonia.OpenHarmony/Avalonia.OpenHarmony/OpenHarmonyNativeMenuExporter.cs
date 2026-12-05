@@ -37,11 +37,15 @@ internal sealed class OpenHarmonyNativeMenuExporter(Action<string> update) : INa
     {
         if (!_actions.TryGetValue(menuCode, out var action) || _menu is null ||
             action.Item.Parent != action.Menu || action.Item.Menu is not null || !CanShow(action.Item))
+        {
             return false;
+        }
 
         if (action.Parent is { } parent &&
             (parent.Parent != _menu || parent.Menu != action.Menu || !CanShow(parent)))
+        {
             return false;
+        }
 
         ((INativeMenuItemExporterEventsImplBridge)action.Item).RaiseClicked();
         return true;
@@ -96,7 +100,10 @@ internal sealed class OpenHarmonyNativeMenuExporter(Action<string> update) : INa
                     group.Add(new(item.Header!, Icon: EncodeIcon(item), Children: children));
                 }
                 else
+                {
                     group.Add(AddAction(item, root));
+                }
+
                 count++;
             }
 
@@ -177,7 +184,9 @@ internal sealed class OpenHarmonyNativeMenuExporter(Action<string> update) : INa
             args.Property == NativeMenuItem.IsVisibleProperty || args.Property == NativeMenuItem.MenuProperty ||
             args.Property == NativeMenuItem.ToggleTypeProperty || args.Property == NativeMenuItem.IsCheckedProperty ||
             args.Property == NativeMenuItem.IconProperty)
+        {
             QueueUpdate();
+        }
     }
 
     private void QueueUpdate()

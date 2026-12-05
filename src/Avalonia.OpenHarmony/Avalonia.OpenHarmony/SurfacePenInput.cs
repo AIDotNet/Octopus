@@ -15,7 +15,10 @@ internal sealed partial class SurfaceTopLevel
     {
         if (_inputRoot is not { } root || !double.IsFinite(x) || !double.IsFinite(y) ||
             !double.IsFinite(pressure) || !double.IsFinite(tiltX) || !double.IsFinite(tiltY))
+        {
             return;
+        }
+
         var point = new RawPointerPoint
         {
             Position = new Point(x / RenderScaling, y / RenderScaling),
@@ -57,7 +60,9 @@ internal sealed partial class SurfaceTopLevel
             _ => RawPointerEventType.Move
         };
         if (phase == TouchPhase.End)
+        {
             _penContacts.Remove(contact);
+        }
         else
         {
             _penContacts[contact] = point;

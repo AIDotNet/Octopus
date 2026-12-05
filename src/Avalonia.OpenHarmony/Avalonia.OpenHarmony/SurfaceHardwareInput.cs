@@ -27,8 +27,11 @@ internal sealed partial class SurfaceTopLevel
         if (phase == 4)
         {
             if (double.IsFinite(wheelX) && double.IsFinite(wheelY) && (wheelX != 0 || wheelY != 0))
+            {
                 Input?.Invoke(new RawMouseWheelEventArgs(_mouse, timestamp, root, position,
                     new Vector(wheelX, wheelY), modifiers));
+            }
+
             return;
         }
 

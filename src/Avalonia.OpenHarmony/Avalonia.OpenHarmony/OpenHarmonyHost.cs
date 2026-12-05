@@ -267,10 +267,8 @@ public sealed partial class OpenHarmonyHost
             Dispatcher.InitializeUIThreadDispatcher(new ManagedDispatcherImpl(null));
             _lifetime.MainViewChanged += view =>
             {
-                if (_root != null)
-                    _root.Content = view;
-                if (_stageRoot != null)
-                    _stageRoot.Content = view;
+                _root?.Content = view;
+                _stageRoot?.Content = view;
             };
 
             configure()

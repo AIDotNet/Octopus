@@ -195,6 +195,7 @@ public sealed partial class OpenHarmonyHost
         if (render)
         {
             _root.StartRendering();
+            // Avalonia 12.2+ ITopLevelImpl.Paint 接收 PaintOptions?，传 null 表示按默认行为请求完整重绘。
             _topLevel?.Paint?.Invoke(null);
         }
         else
@@ -254,8 +255,13 @@ internal sealed class OpenHarmonyPlatformSettings(PlatformThemeVariant initialTh
             if (_accent is not { } accent)
                 return new PlatformColorValues { ThemeVariant = _theme };
             var color = Color.FromUInt32(accent);
-            return new PlatformColorValues { ThemeVariant = _theme, AccentColor1 = color,
-                AccentColor2 = color, AccentColor3 = color };
+            return new PlatformColorValues
+            {
+                ThemeVariant = _theme,
+                AccentColor1 = color,
+                AccentColor2 = color,
+                AccentColor3 = color
+            };
         }
     }
 

@@ -66,8 +66,7 @@ internal sealed unsafe partial class NativeTextInput : ITextInputMethodImpl, IDi
         if (client is null)
             return;
 
-        if (focusedControl is not null)
-            focusedControl.PropertyChanged += OnFocusedControlPropertyChanged;
+        focusedControl?.PropertyChanged += OnFocusedControlPropertyChanged;
         client.SelectionChanged += UpdateSelection;
         client.SurroundingTextChanged += UpdateSelection;
         client.TextViewVisualChanged += UpdateSelection;
@@ -104,10 +103,14 @@ internal sealed unsafe partial class NativeTextInput : ITextInputMethodImpl, IDi
         var property = change.Property;
         if (property == TextInputOptions.ContentTypeProperty || property == TextInputOptions.ReturnKeyTypeProperty ||
             property == TextInputOptions.MultilineProperty || property == TextInputOptions.IsSensitiveProperty)
+        {
             SetOptions(TextInputOptions.FromStyledElement(control));
+        }
         else if (property == TextBox.AcceptsReturnProperty || property == TextBox.IsReadOnlyProperty ||
                  property == TextBox.PasswordCharProperty || property == TextBox.PlaceholderTextProperty)
+        {
             RefreshConfiguration(client);
+        }
     }
 
     public void Reset()
@@ -243,14 +246,18 @@ internal sealed unsafe partial class NativeTextInput : ITextInputMethodImpl, IDi
             ClearPreview(client);
 
         if (_preview is null)
+        {
             CaptureSelection(session);
+        }
         else
+        {
             session.Snapshot = previous with
             {
                 InputType = GetInputType(sensitive),
                 EnterKey = GetEnterKey(),
                 Placeholder = GetPlaceholder(sensitive)
             };
+        }
 
         var current = session.Snapshot;
         if (current.InputType != previous.InputType || current.EnterKey != previous.EnterKey)
@@ -289,7 +296,7 @@ internal sealed unsafe partial class NativeTextInput : ITextInputMethodImpl, IDi
         var snapshot = session.Snapshot;
         fixed (char* text = snapshot.Text)
         {
-            InputMethodApi.OH_InputMethodProxy_NotifySelectionChange(session.Proxy, text,
+            _ = InputMethodApi.OH_InputMethodProxy_NotifySelectionChange(session.Proxy, text,
                 (nuint)snapshot.Text.Length, snapshot.Start, snapshot.End);
         }
     }
@@ -305,7 +312,7 @@ internal sealed unsafe partial class NativeTextInput : ITextInputMethodImpl, IDi
             return;
         try
         {
-            InputMethodApi.OH_InputMethodProxy_NotifyCursorUpdate(proxy, cursor);
+            _ = InputMethodApi.OH_InputMethodProxy_NotifyCursorUpdate(proxy, cursor);
         }
         finally
         {
@@ -425,7 +432,10 @@ internal sealed unsafe partial class NativeTextInput : ITextInputMethodImpl, IDi
             if (!IsCharacterBoundary(current.Text, start - current.Start) ||
                 !IsCharacterBoundary(current.Text, end - current.Start) ||
                 (long)current.Text.Length - (end - start) + value.Length > MaximumTextLength)
+            {
                 return InvalidPreviewRange;
+            }
+
             ApplyPreview(session, client, current.Replace(start, end, value), start + value.Length);
         }
         else
@@ -438,7 +448,10 @@ internal sealed unsafe partial class NativeTextInput : ITextInputMethodImpl, IDi
                 return InvalidPreviewRange;
             if (start < 0 || end < start || end > text.Length || !IsCharacterBoundary(text, start) ||
                 !IsCharacterBoundary(text, end))
+            {
                 return InvalidPreviewRange;
+            }
+
             ApplyPreview(session, client, new(presenter, text.Remove(start, end - start), start, end, value),
                 start + value.Length);
         }
@@ -517,7 +530,10 @@ internal sealed unsafe partial class NativeTextInput : ITextInputMethodImpl, IDi
             _surface.InsertText(value);
         }
         else if (preview is not null && preview.Start != preview.ReplacedEnd)
+        {
             _surface.PressKey(Key.Delete);
+        }
+
         if (preview is not null)
             RefreshSelection();
     }
@@ -528,13 +544,15 @@ internal sealed unsafe partial class NativeTextInput : ITextInputMethodImpl, IDi
         if (!Sessions.TryGetValue(editor, out var session))
             return;
         var state = session.Snapshot;
-        InputMethodApi.OH_TextConfig_SetWindowId(config, session.WindowId);
-        InputMethodApi.OH_TextConfig_SetInputType(config, state.InputType);
-        InputMethodApi.OH_TextConfig_SetEnterKeyType(config, state.EnterKey);
-        InputMethodApi.OH_TextConfig_SetSelection(config, state.Start, state.End);
+        _ = InputMethodApi.OH_TextConfig_SetWindowId(config, session.WindowId);
+        _ = InputMethodApi.OH_TextConfig_SetInputType(config, state.InputType);
+        _ = InputMethodApi.OH_TextConfig_SetEnterKeyType(config, state.EnterKey);
+        _ = InputMethodApi.OH_TextConfig_SetSelection(config, state.Start, state.End);
         var placeholder = state.Placeholder;
         fixed (char* text = placeholder)
-            InputMethodApi.OH_TextConfig_SetPlaceholder(config, text, placeholder is null ? 0 : (nuint)placeholder.Length + 1);
+        {
+            _ = InputMethodApi.OH_TextConfig_SetPlaceholder(config, text, placeholder is null ? 0 : (nuint)placeholder.Length + 1);
+        }
         var result = InputMethodApi.OH_TextConfig_SetPreviewTextSupport(config, state.SupportsPreview ? (byte)1 : (byte)0);
         if (!state.IsSensitive && session.Input._diagnostics is { TraceImePreview: true } diagnostics)
             diagnostics.Report($"IME preview config: supported={state.SupportsPreview} result={result}");
@@ -554,24 +572,28 @@ internal sealed unsafe partial class NativeTextInput : ITextInputMethodImpl, IDi
     private static void DeleteBackward(nint editor, int length)
     {
         if (length > 0)
+        {
             Queue(editor, (input, client) =>
             {
                 if (input._diagnostics is { } diagnostics && !input.IsSensitive(client))
                     diagnostics.Report($"IME backspace: {length} UTF-16 units");
                 input.Delete(client, length, backward: true);
             });
+        }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void DeleteForward(nint editor, int length)
     {
         if (length > 0)
+        {
             Queue(editor, (input, client) =>
             {
                 if (input._diagnostics is { } diagnostics && !input.IsSensitive(client))
                     diagnostics.Report($"IME forward delete: {length} UTF-16 units");
                 input.Delete(client, length, backward: false);
             });
+        }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -610,11 +632,13 @@ internal sealed unsafe partial class NativeTextInput : ITextInputMethodImpl, IDi
             _ => Key.None
         };
         if (key != Key.None)
+        {
             Queue(editor, (input, client) =>
             {
                 input.Commit(client);
                 input._surface.PressKey(key);
             });
+        }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -701,7 +725,10 @@ internal sealed unsafe partial class NativeTextInput : ITextInputMethodImpl, IDi
         var result = ProcessPreviewText(session, text, length, start, end);
         if (state is { IsSensitive: false } && session is not null && !session.Snapshot.IsSensitive &&
             session.Input._diagnostics is { TraceImePreview: true } diagnostics)
+        {
             diagnostics.Report($"IME preview set: length={length} start={start} end={end} supported={state.SupportsPreview} result={result}");
+        }
+
         return result;
     }
 
@@ -801,7 +828,10 @@ internal sealed unsafe partial class NativeTextInput : ITextInputMethodImpl, IDi
             // for the synchronous write, then resume it under the temporary display-only value.
             if (BindingOperations.GetBindingExpressionBase(presenter, property) is not
                 UntypedBindingExpressionBase { IsRunning: true } binding)
+            {
                 return presenter.SetValue(property, value, BindingPriority.Animation);
+            }
+
             StopBinding(binding);
             try
             {
