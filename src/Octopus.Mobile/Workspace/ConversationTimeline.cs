@@ -1,7 +1,56 @@
 using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.Remote.Protocol;
 
 namespace Octopus.Mobile.Workspace;
+
+/// <summary>Inline system divider marking an in-session agent switch and context handoff.</summary>
+public sealed partial class ConversationAgentSwitchEntry(string id) : ConversationEntry(id)
+{
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasTransition), nameof(HasSingleAgent), nameof(SingleAgentName), nameof(HasFallbackText))]
+    public partial string FromAgentName { get; set; } = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasTransition), nameof(HasSingleAgent), nameof(SingleAgentName), nameof(HasFallbackText))]
+    public partial string ToAgentName { get; set; } = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsFailed))]
+    public partial string Status { get; set; } = "pending";
+
+    [ObservableProperty] public partial int TurnCount { get; set; }
+    [ObservableProperty] public partial int ChangedFileCount { get; set; }
+    [ObservableProperty] public partial bool IsDelta { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasError))]
+    public partial string? ErrorMessage { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasFallbackText))]
+    public partial string? FallbackText { get; set; }
+
+    public bool HasTransition => !string.IsNullOrWhiteSpace(FromAgentName) && !string.IsNullOrWhiteSpace(ToAgentName);
+    public bool HasSingleAgent => !HasTransition && (!string.IsNullOrWhiteSpace(ToAgentName) || !string.IsNullOrWhiteSpace(FromAgentName));
+    public string SingleAgentName => !string.IsNullOrWhiteSpace(ToAgentName) ? ToAgentName : FromAgentName;
+    public bool HasFallbackText => !HasTransition && !HasSingleAgent && !string.IsNullOrWhiteSpace(FallbackText);
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+    public bool IsFailed => string.Equals(Status, "failed", StringComparison.OrdinalIgnoreCase);
+
+    internal string? CopyableText
+    {
+        get
+        {
+            List<string> parts = [];
+            if (HasTransition) parts.Add($"{FromAgentName} / {ToAgentName}");
+            else if (HasSingleAgent) parts.Add(SingleAgentName);
+            else if (!string.IsNullOrWhiteSpace(FallbackText)) parts.Add(FallbackText!);
+            if (HasError) parts.Add(ErrorMessage!);
+            return parts.Count > 0 ? string.Join("\n", parts) : null;
+        }
+    }
+}
 
 /// <summary>What became of an update given to <see cref="ConversationTimeline.Apply(AcpUpdateMessage)"/>.</summary>
 public enum ConversationUpdateResult
@@ -238,6 +287,20 @@ public sealed class ConversationTimeline
                 entry.ResolvedSummary = NullIfEmpty(card.ResolvedSummary);
                 entry.IsResolved = card.IsResolved;
                 if (card.IsResolved) entry.IsAnswering = false;
+                return entry;
+            }
+            case AcpEntryKinds.AgentSwitch:
+            {
+                var entry = existing as ConversationAgentSwitchEntry ?? new ConversationAgentSwitchEntry(message.Id);
+                var sw = message.AgentSwitch ?? new AcpAgentSwitchMessage();
+                entry.FromAgentName = !string.IsNullOrWhiteSpace(sw.FromAgentName) ? sw.FromAgentName : sw.FromAgentId;
+                entry.ToAgentName = !string.IsNullOrWhiteSpace(sw.ToAgentName) ? sw.ToAgentName : sw.ToAgentId;
+                entry.Status = string.IsNullOrWhiteSpace(sw.Status) ? "pending" : sw.Status;
+                entry.TurnCount = sw.TurnCount;
+                entry.ChangedFileCount = sw.ChangedFileCount;
+                entry.IsDelta = sw.IsDelta;
+                entry.ErrorMessage = NullIfEmpty(sw.ErrorMessage) ?? NullIfEmpty(message.ErrorText);
+                entry.FallbackText = NullIfEmpty(message.Text);
                 return entry;
             }
             default:

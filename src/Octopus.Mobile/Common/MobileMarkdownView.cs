@@ -47,6 +47,8 @@ public sealed class MobileMarkdownView : ContentControl
     private string _appliedSource = "";
     private string _previousRawApplied = "";
     private bool _streamOpen;
+    private bool _foregroundSubscribed;
+    private bool _pendingBackgroundFlush;
     private long _lastApplyTick;
     private IReadOnlyList<MarkdownBlock>? _cachedBlocks;
     private string? _cachedBlocksSource;
@@ -135,6 +137,15 @@ public sealed class MobileMarkdownView : ContentControl
     /// <summary>Number of throttled updates applied to the underlying Markdown control, exposed for anti-freeze tests.</summary>
     internal int RebuildCount { get; private set; }
 
+    /// <summary>True when an incremental StreamMark stream is currently open on the underlying Markdown control, exposed for tests.</summary>
+    internal bool IsStreamOpen => _streamOpen;
+
+    /// <summary>Number of monotonic incremental <see cref="TKCode.Arc.Markdown.Append(string)"/> calls, exposed for tests.</summary>
+    internal int IncrementalAppendCount { get; private set; }
+
+    /// <summary>Number of stream starts/restarts while streaming, exposed for tests.</summary>
+    internal int StreamRestartCount { get; private set; }
+
     /// <summary>Number of unchanged leading blocks preserved across the latest incremental update, exposed for tests.</summary>
     internal int LastReusedBlockCount =>
         _lastUpdateWasIncremental && !string.IsNullOrEmpty(_lastReusePrevRaw) && _lastReuseCurrRaw is not null
@@ -144,9 +155,15 @@ public sealed class MobileMarkdownView : ContentControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        ApplyServicesAndBaseUri();
-        if (!string.Equals(_lastRawMarkdown, Markdown, StringComparison.Ordinal))
+        if (!_foregroundSubscribed)
         {
+            MobileHost.Foregrounded += OnAppForegrounded;
+            _foregroundSubscribed = true;
+        }
+        ApplyServicesAndBaseUri();
+        if (_pendingBackgroundFlush || !string.Equals(_lastRawMarkdown, Markdown, StringComparison.Ordinal))
+        {
+            _pendingBackgroundFlush = false;
             StopThrottleTimer();
             ApplyMarkdown(forceStatic: !IsStreaming);
         }
@@ -155,8 +172,25 @@ public sealed class MobileMarkdownView : ContentControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        if (_foregroundSubscribed)
+        {
+            MobileHost.Foregrounded -= OnAppForegrounded;
+            _foregroundSubscribed = false;
+        }
         StopThrottleTimer();
     }
+
+    private void OnAppForegrounded() => Dispatcher.UIThread.Post(() =>
+    {
+        if (!_foregroundSubscribed) return;
+        if (!_pendingBackgroundFlush && string.Equals(_lastRawMarkdown, Markdown, StringComparison.Ordinal)) return;
+        _pendingBackgroundFlush = false;
+        StopThrottleTimer();
+        if (!string.Equals(_lastRawMarkdown, Markdown, StringComparison.Ordinal))
+        {
+            ApplyMarkdown(forceStatic: !IsStreaming);
+        }
+    });
 
     private void OnImageContextChanged()
     {
@@ -204,6 +238,7 @@ public sealed class MobileMarkdownView : ContentControl
         // foreground resume flushes the latest snapshot cleanly.
         if (IsStreaming && MobileHost.IsBackgrounded && MobilePreferences.Current.SuspendStreamInBackground)
         {
+            _pendingBackgroundFlush = true;
             StopThrottleTimer();
             return;
         }
@@ -275,6 +310,7 @@ public sealed class MobileMarkdownView : ContentControl
         var previousRaw = _previousRawApplied;
         _lastRawMarkdown = Markdown;
         _previousRawApplied = raw;
+        _pendingBackgroundFlush = false;
         _lastApplyTick = Environment.TickCount64;
         RebuildCount++;
 
@@ -287,23 +323,38 @@ public sealed class MobileMarkdownView : ContentControl
 
         if (IsStreaming && !forceStatic)
         {
-            if (!_streamOpen && _appliedSource.Length == 0 && processed.Length > 0)
-            {
-                _markdown.Append(processed);
-                _streamOpen = true;
-            }
-            else if (_streamOpen && processed.StartsWith(_appliedSource, StringComparison.Ordinal))
+            if (_streamOpen && processed.StartsWith(_appliedSource, StringComparison.Ordinal))
             {
                 var delta = processed[_appliedSource.Length..];
                 if (delta.Length > 0)
                 {
                     _markdown.Append(delta);
+                    IncrementalAppendCount++;
                 }
+            }
+            else if (processed.Length > 0)
+            {
+                // Start (or restart after a non-monotonic edit) an incremental stream so subsequent
+                // monotonic deltas keep appending instead of permanently degrading to full Text rebuilds.
+                if (_streamOpen || _markdown.Stream is not null)
+                {
+                    _markdown.Stream = null;
+                }
+                _markdown.Append(processed);
+                _streamOpen = true;
+                StreamRestartCount++;
             }
             else
             {
-                _markdown.Text = processed;
+                if (_streamOpen || _markdown.Stream is not null)
+                {
+                    _markdown.Stream = null;
+                }
                 _streamOpen = false;
+                if (!string.Equals(_markdown.Text, "", StringComparison.Ordinal))
+                {
+                    _markdown.Text = "";
+                }
             }
             _appliedSource = processed;
             return;

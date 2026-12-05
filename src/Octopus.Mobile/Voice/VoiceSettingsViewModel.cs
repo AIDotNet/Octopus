@@ -48,6 +48,28 @@ public sealed partial class VoiceSettingsViewModel : ObservableObject
     /// <summary>What the account's server says about dictation through it: on or off, and today's minutes.</summary>
     [ObservableProperty] public partial string OctopusStatusText { get; private set; } = "";
 
+    /// <summary>True while an Octopus status refresh or configuration self-check is running.</summary>
+    [ObservableProperty] public partial bool IsCheckingStatus { get; private set; }
+
+    /// <summary>Last persistence error from saving settings, shown in an inline retryable banner.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSaveError))]
+    public partial string? SaveErrorText { get; private set; }
+
+    public bool HasSaveError => !string.IsNullOrEmpty(SaveErrorText);
+
+    /// <summary>Result message from the latest configuration/connectivity self-check.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCheckResult))]
+    public partial string? CheckResultText { get; private set; }
+
+    /// <summary>True when <see cref="CheckResultText"/> reports a problem rather than a healthy engine.</summary>
+    [ObservableProperty] public partial bool IsCheckResultError { get; private set; }
+
+    public bool HasCheckResult => !string.IsNullOrEmpty(CheckResultText);
+
+    private OctopusVoiceStatus? _lastOctopusStatus;
+
     [ObservableProperty] public partial int LanguageIndex { get; set; }
     [ObservableProperty] public partial bool Punctuation { get; set; }
     [ObservableProperty] public partial bool Haptics { get; set; }
@@ -119,7 +141,75 @@ public sealed partial class VoiceSettingsViewModel : ObservableObject
         if (engine != VoiceEngineKind.System && !CanRecord) return;
         if (engine == VoiceEngineKind.Octopus && !CanUseOctopus) return;
         Engine = engine;
+        CheckResultText = null;
+        IsCheckResultError = false;
         if (engine == VoiceEngineKind.Octopus) _ = RefreshOctopusAsync();
+    }
+
+    [RelayCommand]
+    private Task RetrySaveAsync() => PersistAsync(Collect());
+
+    [RelayCommand]
+    private async Task CheckConfigurationAsync()
+    {
+        if (IsCheckingStatus) return;
+        IsCheckingStatus = true;
+        try
+        {
+            _saveTimer?.Stop();
+            if (_dirty)
+            {
+                _dirty = false;
+                await PersistAsync(Collect());
+            }
+
+            var problem = _voice.Check(Engine);
+            if (problem != DictationProblem.None)
+            {
+                IsCheckResultError = true;
+                CheckResultText = ProblemOf(problem);
+                return;
+            }
+
+            if (Engine == VoiceEngineKind.Octopus)
+            {
+                await RefreshOctopusCoreAsync();
+                IsCheckResultError = _lastOctopusStatus is not { Available: true };
+                CheckResultText = OctopusStatusText;
+                return;
+            }
+
+            if (Engine == VoiceEngineKind.OpenAi)
+            {
+                var baseUrl = OrDefault(OpenAiBaseUrl, VoiceSettings.DefaultOpenAiBaseUrl);
+                if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+                {
+                    IsCheckResultError = true;
+                    CheckResultText = string.Format(Text(MobileLangResourceKind.VoiceErrorNetwork), baseUrl);
+                    return;
+                }
+            }
+
+            await _voice.PrepareAsync(CancellationToken.None);
+            IsCheckResultError = false;
+            CheckResultText = Engine == VoiceEngineKind.System
+                ? $"{VoiceService.NameOf(Engine)} · {Text(MobileLangResourceKind.DiagnosticsStatusOn)}"
+                : $"{VoiceService.NameOf(Engine)} · {Text(MobileLangResourceKind.DesktopSettingsSecretReady)}";
+        }
+        catch (DictationException e)
+        {
+            IsCheckResultError = true;
+            CheckResultText = ErrorOf(e);
+        }
+        catch (Exception e) when (e is IOException or UriFormatException or InvalidOperationException)
+        {
+            IsCheckResultError = true;
+            CheckResultText = string.Format(Text(MobileLangResourceKind.VoiceErrorNetwork), e.Message);
+        }
+        finally
+        {
+            IsCheckingStatus = false;
+        }
     }
 
     [RelayCommand]
@@ -144,7 +234,20 @@ public sealed partial class VoiceSettingsViewModel : ObservableObject
         _saveTimer?.Stop();
         if (!_dirty) return;
         _dirty = false;
-        _ = _voice.SaveAsync(Collect());
+        _ = PersistAsync(Collect());
+    }
+
+    private async Task PersistAsync(VoiceSettings settings)
+    {
+        try
+        {
+            await _voice.SaveAsync(settings);
+            PostToUi(() => SaveErrorText = null);
+        }
+        catch (IOException e)
+        {
+            PostToUi(() => SaveErrorText = e.Message);
+        }
     }
 
     protected override void OnPropertyChanged(PropertyChangedEventArgs e)
@@ -152,6 +255,8 @@ public sealed partial class VoiceSettingsViewModel : ObservableObject
         base.OnPropertyChanged(e);
         if (_loading || e.PropertyName is null || !Kept.Contains(e.PropertyName)) return;
         _dirty = true;
+        CheckResultText = null;
+        IsCheckResultError = false;
         if (Application.Current is null)
         {
             Flush();
@@ -162,8 +267,24 @@ public sealed partial class VoiceSettingsViewModel : ObservableObject
         _saveTimer.Start();
     }
 
+    [RelayCommand]
     private async Task RefreshOctopusAsync()
     {
+        if (IsCheckingStatus) return;
+        IsCheckingStatus = true;
+        try
+        {
+            await RefreshOctopusCoreAsync();
+        }
+        finally
+        {
+            IsCheckingStatus = false;
+        }
+    }
+
+    private async Task RefreshOctopusCoreAsync()
+    {
+        _lastOctopusStatus = null;
         if (_voice.Check(VoiceEngineKind.Octopus) == DictationProblem.NotSignedIn)
         {
             OctopusStatusText = Text(MobileLangResourceKind.VoiceProblemNotSignedIn);
@@ -171,6 +292,7 @@ public sealed partial class VoiceSettingsViewModel : ObservableObject
         }
         OctopusStatusText = Text(MobileLangResourceKind.VoiceOctopusStatusLoading);
         var status = await _voice.GetOctopusStatusAsync(CancellationToken.None);
+        _lastOctopusStatus = status;
         OctopusStatusText = status switch
         {
             null => Text(MobileLangResourceKind.VoiceOctopusStatusUnknown),
@@ -179,6 +301,37 @@ public sealed partial class VoiceSettingsViewModel : ObservableObject
             _ => string.Format(Text(MobileLangResourceKind.VoiceOctopusStatusQuota), (status.UsedSeconds + 59) / 60, status.DailySeconds / 60),
         };
     }
+
+    private static void PostToUi(Action action)
+    {
+        if (Application.Current is null || Dispatcher.UIThread.CheckAccess())
+        {
+            action();
+            return;
+        }
+        Dispatcher.UIThread.Post(action);
+    }
+
+    private string ProblemOf(DictationProblem problem) => problem switch
+    {
+        DictationProblem.NoSystemRecognizer => Text(MobileLangResourceKind.VoiceProblemNoSystem),
+        DictationProblem.NotConfigured => string.Format(Text(MobileLangResourceKind.VoiceProblemNotConfigured), VoiceService.NameOf(Engine)),
+        DictationProblem.NotSignedIn => Text(MobileLangResourceKind.VoiceProblemNotSignedIn),
+        _ => Text(MobileLangResourceKind.VoiceProblemNoMicrophone),
+    };
+
+    private string ErrorOf(DictationException e) => e.Kind switch
+    {
+        DictationErrorKind.PermissionDenied => Text(MobileLangResourceKind.VoiceErrorPermission),
+        DictationErrorKind.Auth => string.Format(Text(MobileLangResourceKind.VoiceErrorAuth), VoiceService.NameOf(Engine)),
+        DictationErrorKind.Unavailable => Text(MobileLangResourceKind.VoiceProblemNoSystem),
+        DictationErrorKind.NoSpeech => Text(MobileLangResourceKind.VoiceErrorNoSpeech),
+        DictationErrorKind.NotSignedIn => Text(MobileLangResourceKind.VoiceProblemNotSignedIn),
+        DictationErrorKind.ServerOff => Text(MobileLangResourceKind.VoiceErrorServerOff),
+        DictationErrorKind.Quota => Text(MobileLangResourceKind.VoiceErrorQuota),
+        DictationErrorKind.Network => string.Format(Text(MobileLangResourceKind.VoiceErrorNetwork), e.Message),
+        _ => $"{VoiceService.NameOf(Engine)}: {e.Message}",
+    };
 
     private async Task ShowWhenLoadedAsync()
     {
