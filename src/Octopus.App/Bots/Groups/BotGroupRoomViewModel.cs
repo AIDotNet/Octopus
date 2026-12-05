@@ -399,6 +399,8 @@ public sealed partial class BotGroupTurnItemViewModel : ObservableObject
     public bool IsActive => IsQueued || IsRunning;
     public bool CanRetry => _retryTurn is not null && !string.IsNullOrWhiteSpace(_messageId) && (IsFailed || IsStopped);
     public bool ShowErrorRetryActions => _retryTurn is not null && !string.IsNullOrWhiteSpace(_messageId) && IsFailed;
+    public bool ShowStoppedRetryActions => _retryTurn is not null && !string.IsNullOrWhiteSpace(_messageId) && IsStopped;
+    public bool ShowErrorBanner => HasError || ShowErrorRetryActions;
     public string RetryLabel => PluginText.Get("重试", "Retry");
     public string RetryFreshSessionLabel => PluginText.Get("新会话重试", "Fresh session");
     /// <summary>Completed historical cards stay quiet; status chip only appears while active, stopped, or failed.</summary>
@@ -536,6 +538,8 @@ public sealed partial class BotGroupTurnItemViewModel : ObservableObject
                 OnPropertyChanged(nameof(IsActive));
                 OnPropertyChanged(nameof(CanRetry));
                 OnPropertyChanged(nameof(ShowErrorRetryActions));
+                OnPropertyChanged(nameof(ShowStoppedRetryActions));
+                OnPropertyChanged(nameof(ShowErrorBanner));
                 OnPropertyChanged(nameof(ShowStatusChip));
                 OnPropertyChanged(nameof(HasLiveActivity));
             }
@@ -555,6 +559,7 @@ public sealed partial class BotGroupTurnItemViewModel : ObservableObject
             if (hadError != HasError)
             {
                 OnPropertyChanged(nameof(HasError));
+                OnPropertyChanged(nameof(ShowErrorBanner));
             }
         }
 

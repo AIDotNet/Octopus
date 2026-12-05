@@ -888,6 +888,24 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
             var contextJson = BotGroupContextBuilder.BuildIncrementalContextJson(priorHistory, member);
             var now = DateTimeOffset.UtcNow;
 
+            if (member.StoppedThroughSequence >= message.EffectiveRootSequence)
+            {
+                var targetSequence = Math.Max(0, message.EffectiveRootSequence - 1);
+                var targetBotId = member.BotId;
+                var targetChatId = member.ChatId;
+                _store.Update(d =>
+                {
+                    if (d.Groups.FirstOrDefault(g => string.Equals(g.Id, groupId, StringComparison.Ordinal)) is not { } targetGroup) return;
+                    var targetMember = targetGroup.GetRoomMembers(threadId).FirstOrDefault(m =>
+                        string.Equals(m.BotId, targetBotId, StringComparison.Ordinal)
+                        && string.Equals(m.ChatId, targetChatId, StringComparison.Ordinal));
+                    if (targetMember is not null && targetMember.StoppedThroughSequence >= message.EffectiveRootSequence)
+                    {
+                        targetMember.StoppedThroughSequence = targetSequence;
+                    }
+                });
+            }
+
             UpdateRoomTracked(groupId, doc =>
             {
                 var targetMsg = doc.Messages.FirstOrDefault(m => string.Equals(m.Id, messageId, StringComparison.Ordinal));

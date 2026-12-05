@@ -2649,4 +2649,91 @@ public class AcpRuntimeAndPermissionTests
         Assert.Contains("[REDACTED]", sanitized, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Session_load_resource_not_found_32002_and_nested_details_are_treated_as_stale_session()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var resourceNotFoundData = JsonDocument.Parse("{\"uri\":\"stale-omp-32002\"}");
+        var rpc32002 = new AcpRpcException(-32002, "Resource not found", resourceNotFoundData.RootElement.Clone());
+        Assert.True(AcpSessionRuntime.IsSessionNotFoundError(rpc32002));
+
+        using var nestedDetailsData = JsonDocument.Parse("{\"reason\":\"internal\",\"details\":{\"message\":\"ACP session not found: nested-id\"}}");
+        var rpcNested = new AcpRpcException(-32603, "Internal error", nestedDetailsData.RootElement.Clone());
+        Assert.True(AcpSessionRuntime.IsSessionNotFoundError(rpcNested));
+
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        var diagnostics = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        await using var runtime = new AcpSessionRuntime(
+            agentToClientClient,
+            clientToAgentClient,
+            new AcpSessionRuntimeOptions
+            {
+                Dialect = new AcpDialectRegistry().Resolve("omp"),
+                McpServers = [],
+            });
+        runtime.EventReceived += evt =>
+        {
+            if (evt is AcpDiagnosticEvent d) diagnostics.Enqueue(d.Message);
+        };
+
+        var methods = new List<string>();
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+            async Task SendAsync(JsonNode node) => await writer.WriteLineAsync(node.ToJsonString());
+
+            using var initDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = initDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject
+                {
+                    ["protocolVersion"] = 1,
+                    ["agentCapabilities"] = new JsonObject
+                    {
+                        ["loadSession"] = true,
+                        ["sessionCapabilities"] = new JsonObject { ["resume"] = new JsonObject() },
+                    },
+                },
+            });
+
+            using var loadDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            methods.Add(loadDoc.RootElement.GetProperty("method").GetString()!);
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = loadDoc.RootElement.GetProperty("id").GetInt32(),
+                ["error"] = new JsonObject
+                {
+                    ["code"] = -32002,
+                    ["message"] = "Resource not found",
+                    ["data"] = new JsonObject { ["uri"] = "stale-omp-32002" },
+                },
+            });
+
+            using var newDoc = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+            methods.Add(newDoc.RootElement.GetProperty("method").GetString()!);
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = newDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject { ["sessionId"] = "fresh-omp-32002" },
+            });
+        }, ct);
+
+        var started = await runtime.StartSessionAsync("/tmp/ws", resumeSessionId: "stale-omp-32002", cancellationToken: ct);
+        await serverTask.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.Equal(["session/load", "session/new"], methods);
+        Assert.Equal("new", started.Kind);
+        Assert.Equal("fresh-omp-32002", started.SessionId);
+        Assert.Contains(diagnostics, d => d.Contains("stale/missing session", StringComparison.OrdinalIgnoreCase));
+    }
+
 }
