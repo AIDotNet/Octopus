@@ -457,7 +457,7 @@ public sealed class ConfigBackupService : IConfigBackupService
             using var stream = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read);
             using var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: false);
 
-            var entriesByName = new Dictionary<string, ZipArchiveEntry>(StringComparer.Ordinal);
+            Dictionary<string, ZipArchiveEntry> entriesByName = [with(StringComparer.Ordinal)];
             foreach (var entry in zip.Entries)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -515,7 +515,7 @@ public sealed class ConfigBackupService : IConfigBackupService
                 return new ArchiveVerificationResult(false, false, "Backup archive payload entries do not match manifest checksum table.", manifest.SchemaVersion, manifest.CreatedAtUtc, manifest.SourceDeviceName, null, null);
             }
 
-            var rawPayloads = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            Dictionary<string, byte[]> rawPayloads = [with(StringComparer.Ordinal)];
             foreach (var (entryName, expectedHex) in manifest.Entries)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -744,7 +744,7 @@ public sealed class ConfigBackupService : IConfigBackupService
                 channel.Access.PendingRequests = [];
                 if (channel.Settings.Count > 0)
                 {
-                    var sanitizedSettings = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+                    Dictionary<string, JsonElement> sanitizedSettings = [with(StringComparer.Ordinal)];
                     foreach (var (k, v) in channel.Settings)
                     {
                         var lower = k.ToLowerInvariant();
@@ -822,7 +822,7 @@ public sealed class ConfigBackupService : IConfigBackupService
     private static void SanitizeAgentDefinitions(BackupAgentsDocument agents, List<BackupRedactedNotice> redacted)
     {
         agents.Agents ??= [];
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
         agents.Agents.RemoveAll(a => a is null || string.IsNullOrWhiteSpace(a.Id) || !seen.Add(a.Id.Trim()));
 
         foreach (var def in agents.Agents)
@@ -1177,7 +1177,7 @@ public sealed class ConfigBackupService : IConfigBackupService
     private void WriteCustomAgentDefinitions(List<AgentDefinition> incomingAgents, BackupRestoreMode mode)
     {
         var dir = Path.Combine(_paths.DataDirectory, "agents");
-        var incomingById = new Dictionary<string, AgentDefinition>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, AgentDefinition> incomingById = [with(StringComparer.OrdinalIgnoreCase)];
         foreach (var def in incomingAgents)
         {
             if (!string.IsNullOrWhiteSpace(def.Id))
@@ -1210,7 +1210,7 @@ public sealed class ConfigBackupService : IConfigBackupService
         }
 
         // Merge mode: preserve existing files for matching agent ids; only add new ones.
-        var existingIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> existingIds = [with(StringComparer.OrdinalIgnoreCase)];
         if (Directory.Exists(dir))
         {
             foreach (var file in Directory.GetFiles(dir, "*.json"))
@@ -1270,7 +1270,7 @@ public sealed class ConfigBackupService : IConfigBackupService
 
     private BackupSnapshot CaptureSnapshot(ProjectsDocument existingProjects, IPluginStateStore pluginStore)
     {
-        var agentFiles = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> agentFiles = [with(StringComparer.Ordinal)];
         var agentsDir = Path.Combine(_paths.DataDirectory, "agents");
         if (Directory.Exists(agentsDir))
         {

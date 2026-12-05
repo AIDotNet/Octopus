@@ -675,7 +675,7 @@ public sealed class ProcessModule : IPluginApiModule, IDisposable
         CancellationToken ct)
     {
         var baseEnv = existingLoginEnv ?? await _login.GetAsync(ct).ConfigureAwait(false);
-        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> env = [with(StringComparer.Ordinal)];
         foreach (var (key, value) in baseEnv)
         {
             if (!key.StartsWith("OCTOPUS_", StringComparison.Ordinal))

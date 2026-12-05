@@ -888,7 +888,7 @@ public static class ProviderImportLink
 
     private static bool TryParseHeaders(JsonElement entry, out Dictionary<string, string> headers, out string? error)
     {
-        headers = new Dictionary<string, string>(StringComparer.Ordinal);
+        headers = [with(StringComparer.Ordinal)];
         error = null;
 
         if (!entry.TryGetProperty("headers", out var headersEl) || headersEl.ValueKind != JsonValueKind.Object)
@@ -931,7 +931,7 @@ public static class ProviderImportLink
     private static List<ManagedModelSpec> ParseJsonModels(JsonElement entry)
     {
         var result = new List<ManagedModelSpec>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
 
         if (entry.TryGetProperty("models", out var modelsEl))
         {
@@ -1008,7 +1008,7 @@ public static class ProviderImportLink
         string? haikuModel)
     {
         var result = new List<ManagedModelSpec>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
         foreach (var id in ParseCsv(rawModels, MaxModelsPerProvider))
         {
             if (seen.Add(id))
@@ -1080,7 +1080,7 @@ public static class ProviderImportLink
 
     private static Dictionary<string, string> ParseQuery(string query)
     {
-        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string> map = [with(StringComparer.OrdinalIgnoreCase)];
         if (string.IsNullOrEmpty(query)) return map;
         var span = query.StartsWith('?') ? query[1..] : query;
         foreach (var pair in span.Split('&', StringSplitOptions.RemoveEmptyEntries))
@@ -1183,7 +1183,7 @@ public static class ProviderImportLink
 
         if (el.ValueKind == JsonValueKind.Array)
         {
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
             foreach (var item in el.EnumerateArray())
             {
                 if (list.Count >= maxCount) break;
@@ -1228,7 +1228,7 @@ public static class ProviderImportLink
     {
         var list = new List<string>();
         if (string.IsNullOrWhiteSpace(raw)) return list;
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
         foreach (var part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             if (list.Count >= maxCount) break;

@@ -165,7 +165,7 @@ public sealed partial class ShortcutsViewModel : ObservableObject, IDisposable
 
         _settings?.Update(s =>
         {
-            s.ShortcutOverrides ??= new Dictionary<string, string>(StringComparer.Ordinal);
+            s.ShortcutOverrides ??= [with(StringComparer.Ordinal)];
             foreach (var conflict in pending.Conflicts)
             {
                 if (!_keymap.IsHintOnly(conflict))
@@ -205,7 +205,7 @@ public sealed partial class ShortcutsViewModel : ObservableObject, IDisposable
         ClearAllConflicts();
         _settings?.Update(s =>
         {
-            s.ShortcutOverrides ??= new Dictionary<string, string>(StringComparer.Ordinal);
+            s.ShortcutOverrides ??= [with(StringComparer.Ordinal)];
             s.ShortcutOverrides[command.ToString()] = "";
         });
         RefreshItems();
@@ -241,7 +241,7 @@ public sealed partial class ShortcutsViewModel : ObservableObject, IDisposable
     {
         _settings?.Update(s =>
         {
-            s.ShortcutOverrides ??= new Dictionary<string, string>(StringComparer.Ordinal);
+            s.ShortcutOverrides ??= [with(StringComparer.Ordinal)];
             SetOverrideInMap(s.ShortcutOverrides, command, gesture);
         });
         RefreshItems();

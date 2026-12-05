@@ -24,7 +24,7 @@ public sealed class McpConfigInjector
     {
         if (servers is null || string.IsNullOrWhiteSpace(agentId)) return [];
         var resolved = new List<AcpMcpServerConfig>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
         foreach (var server in servers)
         {
             if (!server.AppliesTo(agentId, projectPath)) continue;
@@ -58,7 +58,7 @@ public sealed class McpConfigInjector
     private static SignalAttachment? BuildClaudeAttachment(IReadOnlyList<AcpMcpServerConfig> servers, string cacheDirectory)
     {
         var mcpServers = new JsonObject();
-        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> env = [with(StringComparer.Ordinal)];
         var idx = 0;
 
         foreach (var s in servers)
@@ -120,7 +120,7 @@ public sealed class McpConfigInjector
     private static SignalAttachment? BuildCodexAttachment(IReadOnlyList<AcpMcpServerConfig> servers)
     {
         var args = new List<string>();
-        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> env = [with(StringComparer.Ordinal)];
 
         foreach (var s in servers)
         {
@@ -267,7 +267,7 @@ public sealed class McpConfigInjector
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json)))[..16].ToLowerInvariant();
         var filePath = WritePrivateConfigIfChanged(cacheDirectory, $"claude-merged-{hash}.json", json);
 
-        var result = new List<string>(arguments.Count);
+        List<string> result = [with(capacity: arguments.Count)];
         var inserted = false;
         for (var i = 0; i < arguments.Count; i++)
         {

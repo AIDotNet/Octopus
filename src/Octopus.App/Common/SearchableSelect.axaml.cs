@@ -86,7 +86,7 @@ public sealed partial class SearchableSelectRow(
         get
         {
             if (IsGroupHeader) return Label;
-            var parts = new List<string>(3) { Label };
+            List<string> parts = [with(capacity: 3), Label];
             if (!string.IsNullOrWhiteSpace(Subtitle) && !string.Equals(Subtitle, Label, StringComparison.OrdinalIgnoreCase))
             {
                 parts.Add(Subtitle);
@@ -571,7 +571,7 @@ public partial class SearchableSelect : UserControl
             });
         }
 
-        var result = new List<SearchableSelectOption>(raw.Count);
+        List<SearchableSelectOption> result = [with(capacity: raw.Count)];
         result.AddRange(pinnedTop);
         foreach (var entry in middle)
         {
@@ -986,7 +986,7 @@ public partial class SearchableSelect : UserControl
             matching.Add(opt);
         }
 
-        var distinctGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> distinctGroups = [with(StringComparer.OrdinalIgnoreCase)];
         foreach (var opt in matching)
         {
             if (!string.IsNullOrWhiteSpace(opt.ProviderTag))

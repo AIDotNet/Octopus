@@ -569,7 +569,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
             _progressAssistantSignatures.Clear();
             return;
         }
-        var liveIds = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> liveIds = [with(StringComparer.Ordinal)];
         foreach (var entry in _entries)
         {
             if (entry.Kind == AcpEntryKinds.Assistant) liveIds.Add(entry.Id);
@@ -1216,7 +1216,7 @@ internal sealed class RemoteCollabSession : ICollabSessionBridge, IDisposable
 
             if (!string.IsNullOrEmpty(_parentItemId))
             {
-                var openIds = new HashSet<string>(StringComparer.Ordinal);
+                HashSet<string> openIds = [with(StringComparer.Ordinal)];
                 foreach (var entry in _entries)
                 {
                     if (entry.Permission is { IsResolved: false })

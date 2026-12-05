@@ -252,7 +252,7 @@ internal sealed partial class RemoteWorkspace
 
     private void ApplyBots(RemoteHost host, IReadOnlyList<BotMessage> botMessages)
     {
-        var target = new List<RemoteBot>(botMessages.Count);
+        List<RemoteBot> target = [with(capacity: botMessages.Count)];
         foreach (var msg in botMessages)
         {
             var bot = host.Bots.FirstOrDefault(known => known.Id == msg.Id)

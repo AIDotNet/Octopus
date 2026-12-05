@@ -17,7 +17,7 @@ public sealed class SystemFontCatalog : ISystemFontCatalog
     /// </summary>
     public static IReadOnlyList<string> FilterAndSort(IEnumerable<string?> rawNames)
     {
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
         var list = new List<string>();
         foreach (var raw in rawNames)
         {

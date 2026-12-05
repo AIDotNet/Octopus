@@ -949,12 +949,18 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
         try
         {
             var isZh = IsZh();
-            var (ok, count, err) = await _cowork.SyncProvidersAsync();
+            var result = await _cowork.SyncProvidersAsync();
             UiContext.PostToUi(() =>
             {
-                CoWorkMessage = ok
-                    ? (isZh ? $"已同步 CoWork 模型提供商（共发现 {count} 个模型）" : $"Synced CoWork model providers ({count} models discovered).")
-                    : (isZh ? $"同步失败：{err ?? "请检查 CoWork 绑定状态"}" : $"Sync failed: {err ?? "check CoWork binding"}");
+                CoWorkMessage = result switch
+                {
+                    ProviderSyncOk(var count) => isZh
+                        ? $"已同步 CoWork 模型提供商（共发现 {count} 个模型）"
+                        : $"Synced CoWork model providers ({count} models discovered).",
+                    ProviderSyncFailed(var err) => isZh
+                        ? $"同步失败：{err ?? "请检查 CoWork 绑定状态"}"
+                        : $"Sync failed: {err ?? "check CoWork binding"}",
+                };
                 HasCoWorkMessage = true;
             });
         }
@@ -1345,7 +1351,7 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
     private async Task ReloadCardsAsync()
     {
         var list = _providers.ListProviders();
-        var secretFlags = new Dictionary<string, bool>(StringComparer.Ordinal);
+        Dictionary<string, bool> secretFlags = [with(StringComparer.Ordinal)];
         foreach (var p in list)
         {
             secretFlags[p.Id] = await _providers.HasSecretAsync(p.Id);

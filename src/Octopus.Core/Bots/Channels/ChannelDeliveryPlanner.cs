@@ -124,7 +124,7 @@ public static class ChannelDeliveryPlanner
     public static IReadOnlyList<ChannelDeliveryModeOption> GetOptions(ChannelCapabilities? capabilities, bool isGroup = false)
     {
         var recommended = ResolveAuto(capabilities, isGroup);
-        var list = new List<ChannelDeliveryModeOption>(OrderedModes.Length);
+        List<ChannelDeliveryModeOption> list = [with(capacity: OrderedModes.Length)];
         foreach (var mode in OrderedModes)
         {
             var supported = IsModeSupported(capabilities, mode, isGroup);

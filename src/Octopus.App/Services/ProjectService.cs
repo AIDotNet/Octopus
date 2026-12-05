@@ -222,7 +222,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             }
 
             remoteToLocalGroupId = new Dictionary<string, string>(StringComparer.Ordinal);
-            var reconciledGroups = new List<ProjectGroup>(groups.Count);
+            List<ProjectGroup> reconciledGroups = [with(capacity: groups.Count)];
             foreach (var rg in groups)
             {
                 if (string.IsNullOrWhiteSpace(rg.RemoteId) || remoteToLocalGroupId.ContainsKey(rg.RemoteId))
@@ -308,7 +308,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             }
         }
 
-        var reconciledProjects = new List<Project>(projects.Count);
+        List<Project> reconciledProjects = [with(capacity: projects.Count)];
         var byRemoteId = new Dictionary<string, Project>(StringComparer.Ordinal);
         var relocatedProjects = new List<(Project Project, string PreviousPath)>();
         var added = 0;
@@ -564,7 +564,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         }
         var existingById = project.Workspaces.ToDictionary(w => w.Id, StringComparer.Ordinal);
         var changed = project.Workspaces.Count != next.Count;
-        var merged = new List<ProjectWorkspace>(next.Count);
+        List<ProjectWorkspace> merged = [with(capacity: next.Count)];
         for (var i = 0; i < next.Count; i++)
         {
             var src = next[i];

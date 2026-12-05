@@ -168,16 +168,6 @@
                             <lucide:LucideIcon Kind="PanelRight" Size="{DynamicResource OctopusTopIconSize}" />
                         </arc:Button>
 
-                        <arc:Button Classes="icon detached-close"
-                                    Variant="Ghost"
-                                    VerticalAlignment="Center"
-                                    IsVisible="{Binding ShowStandaloneCloseButton}"
-                                    Command="{Binding CloseWindowCommand}"
-                                    AutomationProperties.Name="{l:AppLangResource DetachedCloseWindowTip}"
-                                    arc:Tooltip.Tip="{l:AppLangResource DetachedCloseWindowTip}" arc:Tooltip.Side="Bottom">
-                            <lucide:LucideIcon Kind="X" Size="{DynamicResource OctopusTopIconSize}" />
-                        </arc:Button>
-
                         <chrome:CaptionButtonsView IsVisible="{Binding ShowsCaptionButtons}" Margin="4,0,0,0" />
                     </StackPanel>
                 </Grid>

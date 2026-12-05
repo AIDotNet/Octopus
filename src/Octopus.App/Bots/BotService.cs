@@ -129,7 +129,7 @@ public sealed class BotService : IBotService
     private void InitializeBackingProjects(bool ensureHomes)
     {
         _loaded = true;
-        var replacedHomes = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> replacedHomes = [with(StringComparer.Ordinal)];
         _store.TryUpdate(document =>
         {
             foreach (var bot in document.Bots)
@@ -1636,7 +1636,7 @@ public sealed class BotService : IBotService
     private static List<string> NormalizeWorkItemOptions(IReadOnlyList<string>? options)
     {
         if (options is null || options.Count == 0) return [];
-        var list = new List<string>(options.Count);
+        List<string> list = [with(capacity: options.Count)];
         foreach (var opt in options)
         {
             var trimmed = opt?.Trim();
@@ -1905,7 +1905,7 @@ public sealed class BotService : IBotService
 
     private List<string> CollectBotItemIds(BotDefinition bot)
     {
-        var ids = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> ids = [with(StringComparer.Ordinal)];
         foreach (var chat in bot.Chats)
         {
             ids.Add(chat.Id);
@@ -1936,7 +1936,8 @@ public sealed class BotService : IBotService
             return;
         }
 
-        var captured = new List<(string ItemId, Func<Task>? Handle)>(itemIds.Count);
+        List<(string ItemId, Func<Task>? Handle)> captured = [with(capacity: itemIds.Count)];
+
         ExceptionDispatchInfo? primaryError = null;
         try
         {
@@ -1971,7 +1972,7 @@ public sealed class BotService : IBotService
         }
 
         var swallowSync = primaryError is not null;
-        var handled = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> handled = [with(StringComparer.Ordinal)];
         foreach (var (itemId, handle) in captured)
         {
             handled.Add(itemId);

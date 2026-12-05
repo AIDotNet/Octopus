@@ -453,7 +453,7 @@ public sealed class PluginThemes : IDisposable
     private static IReadOnlyDictionary<string, string>? BaseColors(bool dark)
     {
         if (Application.Current is not { } app || ArcTheme.Manager.IsDark != dark) return null;
-        var colors = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> colors = [with(StringComparer.Ordinal)];
         foreach (var kind in new[] { ArcDesignTokenKind.Foreground, ArcDesignTokenKind.Background, ArcDesignTokenKind.Surface, ArcDesignTokenKind.TextSecondary, ArcDesignTokenKind.Accent, ArcDesignTokenKind.AccentForeground })
         {
             if (!app.TryGetResource(ArcDesignTokens.Key(kind), app.ActualThemeVariant, out var value)) continue;

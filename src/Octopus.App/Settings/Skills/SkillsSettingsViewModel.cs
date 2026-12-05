@@ -478,7 +478,7 @@ public sealed partial class SkillsSettingsViewModel : ObservableObject
         var previousScope = SelectedSkill?.Scope;
 
         _allSkills.Clear();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
         foreach (var entry in _skills.ListSkills(CurrentProjectRoot))
         {
             seen.Add($"{entry.Scope}:{entry.Slug}");

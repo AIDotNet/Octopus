@@ -338,7 +338,7 @@ public sealed partial class DeviceSwitcherViewModel : ObservableObject, IDisposa
         var accountDevicesById = _accountDevices
             .Where(device => !device.Current && device.Kind is not ("phone" or "cloud"))
             .ToDictionary(device => device.Id, StringComparer.Ordinal);
-        var remoteIds = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> remoteIds = [with(StringComparer.Ordinal)];
         if (!string.IsNullOrWhiteSpace(cloudDeviceId))
         {
             remoteIds[cloudDeviceId] = cloudMachine!.Name;
@@ -364,7 +364,7 @@ public sealed partial class DeviceSwitcherViewModel : ObservableObject, IDisposa
         {
             remoteIds[activeRemote] = _remoteRuntime?.HostName(activeRemote) ?? activeRemote;
         }
-        var renderedRemoteIds = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> renderedRemoteIds = [with(StringComparer.Ordinal)];
         foreach (var (hostId, name) in remoteIds
             .OrderByDescending(kv => string.Equals(kv.Key, cloudDeviceId, StringComparison.Ordinal))
             .ThenByDescending(kv => _remoteRuntime?.Hosts.Find(kv.Key) is not null)
@@ -395,7 +395,7 @@ public sealed partial class DeviceSwitcherViewModel : ObservableObject, IDisposa
         }
 
         // 3. SSH hosts (configured in ~/.ssh/config, referenced by existing projects, or currently selected)
-        var sshHosts = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> sshHosts = [with(StringComparer.Ordinal)];
         if (_sshCatalog is not null)
         {
             foreach (var host in _sshCatalog.Current.Hosts)

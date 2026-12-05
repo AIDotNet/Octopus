@@ -148,7 +148,7 @@ internal sealed partial class FileIconStore
             return null;
         }
 
-        var shapes = new List<FileIconShape>(raw.Paths.Count);
+        List<FileIconShape> shapes = [with(capacity: raw.Paths.Count)];
         foreach (var p in raw.Paths)
         {
             if (string.IsNullOrWhiteSpace(p.D)) continue;

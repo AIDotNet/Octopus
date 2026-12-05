@@ -227,7 +227,7 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
                 || (h.IsOnline && h.IsPaired)
                 || (h.IsCloud && (h.IsOnline || h.IsCloudHibernated || h.IsCloudTransitioning)))
             .ToList();
-        var next = new List<DeviceSwitcherRowViewModel>(candidates.Count);
+        List<DeviceSwitcherRowViewModel> next = [with(capacity: candidates.Count)];
         foreach (var h in candidates)
         {
             next.Add(new DeviceSwitcherRowViewModel(h, ReferenceEquals(h, Host), SelectSwitcherHost));
@@ -488,7 +488,7 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
         var query = SearchQuery.Trim();
         var filtering = query.Length > 0;
         var knownGroupIds = Host.ProjectGroups.Select(g => g.Id).ToHashSet(StringComparer.Ordinal);
-        var matched = new List<ProjectSectionViewModel>(Sections.Count);
+        List<ProjectSectionViewModel> matched = [with(capacity: Sections.Count)];
         foreach (var section in Sections)
         {
             if (SelectedProjectGroupKey == UngroupedGroupKey)
@@ -532,7 +532,7 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
                 .GroupBy(s => s.Project.GroupId!, StringComparer.Ordinal)
                 .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
 
-            var nextCards = new List<ProjectGroupCardViewModel>(Host.ProjectGroups.Count);
+            List<ProjectGroupCardViewModel> nextCards = [with(capacity: Host.ProjectGroups.Count)];
             foreach (var group in Host.ProjectGroups)
             {
                 var members = byGroup.GetValueOrDefault(group.Id, []);
@@ -952,7 +952,7 @@ public sealed partial class ProjectSectionViewModel : ObservableObject, IDisposa
         UnwatchSessions();
         ClearRows();
 
-        var allRows = new List<(RemoteSession Session, SessionRowViewModel Row)>(Project.Sessions.Count);
+        List<(RemoteSession Session, SessionRowViewModel Row)> allRows = [with(capacity: Project.Sessions.Count)];
         foreach (var session in Project.Sessions)
         {
             session.PropertyChanged += OnSessionPropertyChanged;
@@ -1053,7 +1053,7 @@ public sealed partial class ProjectSectionViewModel : ObservableObject, IDisposa
 
     private void RebuildDisplayedSessions()
     {
-        var filtered = new List<RemoteSession>(Project.Sessions.Count);
+        List<RemoteSession> filtered = [with(capacity: Project.Sessions.Count)];
         if (!HasWorkspaces || SelectedWorkspaceKey is null)
         {
             filtered.AddRange(Project.Sessions);
@@ -1091,7 +1091,7 @@ public sealed partial class ProjectSectionViewModel : ObservableObject, IDisposa
         // 1-level parent-child folding (design/29 §5.4): group same-project children beneath their parent row.
         var filteredIds = filtered.Select(s => s.Id).ToHashSet(StringComparer.Ordinal);
         var childrenByParent = new Dictionary<string, List<RemoteSession>>(StringComparer.Ordinal);
-        var nestedIds = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> nestedIds = [with(StringComparer.Ordinal)];
         foreach (var session in filtered)
         {
             if (session.ParentItemId is { Length: > 0 } pid
@@ -1111,7 +1111,7 @@ public sealed partial class ProjectSectionViewModel : ObservableObject, IDisposa
         var oldOwned = _ownedDisplayedRows.ToList();
         _ownedDisplayedRows.Clear();
 
-        var next = new List<SessionRowViewModel>(filtered.Count);
+        List<SessionRowViewModel> next = [with(capacity: filtered.Count)];
         foreach (var session in filtered)
         {
             if (nestedIds.Contains(session.Id)) continue;

@@ -261,7 +261,7 @@ internal sealed class Flex(Orientation orientation, double defaultGap = 0) : IUi
         border.Child = grid;
         grid.RowSpacing = orientation == Orientation.Vertical ? gap : 0;
         grid.ColumnSpacing = orientation == Orientation.Horizontal ? gap : 0;
-        var lengths = new List<GridLength>(children.Count);
+        List<GridLength> lengths = [with(capacity: children.Count)];
         for (var i = 0; i < children.Count; i++)
         {
             var child = children[i];
@@ -2076,7 +2076,7 @@ internal sealed class MultiSeriesBarPlot : Control
         var headerRightText = entries.Count > 1 && !string.IsNullOrWhiteSpace(_totalLabel) ? $"{_totalLabel} {totalStr}" : totalStr;
         var headerRight = new FormattedText(headerRightText, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, bold, 11, fgBrush);
 
-        var rowFts = new List<(Color Color, FormattedText Name, FormattedText Val)>(entries.Count);
+        List<(Color Color, FormattedText Name, FormattedText Val)> rowFts = [with(capacity: entries.Count)];
         double maxNameW = 0;
         double maxValW = 0;
         foreach (var (name, color, val) in entries)

@@ -161,7 +161,7 @@ public sealed class PiSessionSource : ISessionSource
         if (sessionRoots.Count == 0) return [];
 
         var targetProject = string.IsNullOrWhiteSpace(projectPath) ? null : NormalizePath(projectPath);
-        var bySessionId = new Dictionary<string, AgentSessionInfo>(StringComparer.Ordinal);
+        Dictionary<string, AgentSessionInfo> bySessionId = [with(StringComparer.Ordinal)];
 
         foreach (var root in sessionRoots)
         {
@@ -208,7 +208,7 @@ public sealed class PiSessionSource : ISessionSource
 
     private static List<string> ResolveSessionRoots(string accountDirectory)
     {
-        var roots = new List<string>(2);
+        List<string> roots = [with(capacity: 2)];
         var seen = new HashSet<string>(PathKey.Comparer);
 
         void TryAdd(string? dir)

@@ -30,7 +30,7 @@ public sealed class BotDockController : IDisposable
     private readonly List<string> _warmHiddenAgentIds = [];
     private readonly Dictionary<string, Control> _detachedPlaceholders = new(StringComparer.Ordinal);
     private const int MaxWarmHiddenAgentViews = 2;
-    private static readonly TimeSpan InactiveBotDetachDelay = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan InactiveBotDetachDelay = TimeSpan.FromSeconds(60);
     private DispatcherTimer? _inactiveDetachTimer;
     private bool _syncing;
     private bool _resyncNeeded;
@@ -41,6 +41,25 @@ public sealed class BotDockController : IDisposable
     private readonly bool _loading;
 
     private bool IsEffectivelyActive => _active && _windowVisible;
+
+    /// <summary>Raised when an agent GUI view is detached while the main window is visible.</summary>
+    internal event Action? ForegroundAgentViewDetached;
+
+    /// <summary>True while this bot dock currently hosts at least one live detachable agent GUI view.</summary>
+    internal bool HasLiveAgentViews
+    {
+        get
+        {
+            foreach (var (id, pane) in _panes)
+            {
+                if (!_detachedPlaceholders.ContainsKey(id) && IsDetachableAgentView(pane.Content))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
 
     private static bool IsDetachableAgentView(object? content) =>
         content is AgentGuiTabView or RemoteAgentGuiTabView;
@@ -219,7 +238,7 @@ public sealed class BotDockController : IDisposable
         }
     }
 
-    public int TrimForBackground(bool includeCleanFiles)
+    public int TrimForBackground(bool includeCleanFiles, bool includeActiveAgentViews = true)
     {
         if (_disposed || _windowVisible) return 0;
         StopInactiveDetachTimer();
@@ -231,6 +250,10 @@ public sealed class BotDockController : IDisposable
             if (!_panes.TryGetValue(id, out var pane) || pane.Content is null) continue;
             if (IsDetachableAgentView(pane.Content))
             {
+                if (!includeActiveAgentViews && _active && (IsPaneVisibleInGroup(pane) || ReferenceEquals(pane, Layout.ActivePane)))
+                {
+                    continue;
+                }
                 DetachAgentView(id, allowActive: true);
                 trimmed++;
             }
@@ -355,6 +378,27 @@ public sealed class BotDockController : IDisposable
         pane.Content = null;
         _deferredPaneIds.Add(id);
         _registry.Detach(id);
+        if (_windowVisible)
+        {
+            ForegroundAgentViewDetached?.Invoke();
+        }
+    }
+
+    /// <summary>Immediately detaches all detachable agent GUI views in this inactive bot dock (e.g. cross-project LRU eviction).</summary>
+    internal int DetachInactiveAgentViewsNow()
+    {
+        if (_disposed || _active) return 0;
+        StopInactiveDetachTimer();
+        _warmHiddenAgentIds.Clear();
+        var detached = 0;
+        foreach (var id in _panes.Keys.ToList())
+        {
+            if (_detachedPlaceholders.ContainsKey(id)) continue;
+            if (!_panes.TryGetValue(id, out var pane) || !IsDetachableAgentView(pane.Content)) continue;
+            DetachAgentView(id, allowActive: true);
+            detached++;
+        }
+        return detached;
     }
 
     private void ScheduleInactiveDetach()

@@ -541,7 +541,7 @@ public sealed partial class FileTreeViewModel : ObservableObject
         if (changes is not null && _appliedChanges is not null && changes.SequenceEqual(_appliedChanges)) return;
         _appliedChanges = changes;
         var files = new Dictionary<string, GitChangeKind>(StringComparer.Ordinal);
-        var folders = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> folders = [with(StringComparer.Ordinal)];
         if (status is not null)
         {
             var markUntracked = status.Changes.Count(c => c.Kind == GitChangeKind.Untracked) <= UntrackedMarkLimit;
@@ -623,7 +623,7 @@ public sealed partial class FileTreeViewModel : ObservableObject
             existing[(node.FullPath, node.IsDirectory)] = node;
         }
         var parentRelative = parent?.RelativePath;
-        var desired = new List<FileNodeViewModel>(listing.Count);
+        List<FileNodeViewModel> desired = [with(capacity: listing.Count)];
         var addedCount = 0;
         foreach (var entry in listing)
         {

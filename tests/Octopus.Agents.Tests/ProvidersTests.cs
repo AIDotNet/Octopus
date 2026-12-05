@@ -710,6 +710,70 @@ public sealed class ProvidersTests : IDisposable
         Assert.DoesNotContain(secret, vtText);
     }
 
+    [Fact]
+    public void Materialize_codex_honors_selected_model_and_prefers_openai_model_for_cowork_default()
+    {
+        var codex = _catalog.Find("codex")!;
+        var coworkProvider = new ModelProviderRecord
+        {
+            Id = CoWorkProviderIds.OpenAIResponses,
+            Name = "CoWork (OpenAI Responses)",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            BaseUrl = "http://127.0.0.1:50101/v1",
+            Models =
+            [
+                new ManagedModelSpec { Id = "deepseek-v4.1-flash", DisplayName = "DeepSeek V4.1 Flash", Enabled = true },
+                new ManagedModelSpec { Id = "gpt-5.4", DisplayName = "GPT-5.4", Enabled = true },
+            ],
+        };
+
+        // Without an explicit selection, CoWork Codex defaults to the first native OpenAI model instead of DeepSeek.
+        var defaultResult = _materializer.Materialize(codex, coworkProvider, "oct-cw-secret", selectedModelId: null);
+        var defaultToml = File.ReadAllText(Path.Combine(defaultResult.Environment["CODEX_HOME"], "config.toml"));
+        Assert.Contains("model = \"gpt-5.4\"", defaultToml);
+
+        // With an explicit custom selection, both config.toml and catalog.json include that selected model.
+        var customResult = _materializer.Materialize(codex, coworkProvider, "oct-cw-secret", selectedModelId: "gpt-6.2-sol");
+        var customHome = customResult.Environment["CODEX_HOME"];
+        var customToml = File.ReadAllText(Path.Combine(customHome, "config.toml"));
+        Assert.Contains("model = \"gpt-6.2-sol\"", customToml);
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(customHome, "catalog.json")));
+        var slugs = doc.RootElement.GetProperty("models").EnumerateArray().Select(e => e.GetProperty("slug").GetString()).ToList();
+        Assert.Contains("gpt-6.2-sol", slugs);
+    }
+
+    [Fact]
+    public async Task Backend_resolver_defaults_codex_to_cowork_openai_responses_with_isolated_codex_home()
+    {
+        await _service.SaveAsync(new ModelProviderRecord
+        {
+            Id = CoWorkProviderIds.OpenAIResponses,
+            Name = "CoWork (OpenAI Responses)",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            BaseUrl = "http://127.0.0.1:43117/v1",
+            Enabled = true,
+            Models =
+            [
+                new ManagedModelSpec { Id = "deepseek-v4.1-flash", Enabled = true },
+                new ManagedModelSpec { Id = "gpt-5.4", Enabled = true },
+            ],
+        });
+
+        var resolver = new AgentBackendResolver(_service, _materializer, cowork: new FakeCoWorkBridge(signedIn: true));
+        var codex = _catalog.Find("codex")!;
+
+        var resolved = await resolver.ResolveAsync(codex, new AgentProfile(), new Project(), new AgentLaunchOptions { Surface = AgentSurface.Gui });
+
+        Assert.True(resolved.IsProvider);
+        Assert.Equal(AgentBackendRefs.Provider(CoWorkProviderIds.OpenAIResponses), resolved.BackendRef);
+        Assert.NotNull(resolved.Environment);
+        Assert.True(resolved.Environment!.TryGetValue("CODEX_HOME", out var codexHome));
+        Assert.Equal("octopus-local-cowork-key", resolved.Environment[ProviderMaterializer.ProviderKeyEnvName]);
+        var toml = File.ReadAllText(Path.Combine(codexHome!, "config.toml"));
+        Assert.Contains("base_url = \"http://127.0.0.1:50101\"", toml);
+        Assert.Contains("model = \"gpt-5.4\"", toml);
+    }
+
     private sealed class FakeCoWorkBridge(bool signedIn) : ICoWorkProviderBridge
     {
         public bool IsSignedIn => signedIn;

@@ -276,7 +276,7 @@ public sealed partial class BudgetSettingsViewModel : ObservableObject, IDisposa
     {
         ProjectLimits.Clear();
         var configured = _settings.Current.UsageBudget.PerProjectDailyLimits;
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
         if (_projects is not null)
         {
             foreach (var project in _projects.Projects)

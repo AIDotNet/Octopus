@@ -209,7 +209,7 @@ public static class MentionText
     {
         if (spans.Count == 0) return [];
         var seen = new HashSet<(string, string)>();
-        var result = new List<MentionToken>(spans.Count);
+        List<MentionToken> result = [with(capacity: spans.Count)];
         foreach (var span in spans)
         {
             if (seen.Add((span.Token.Kind, span.Token.TargetId))) result.Add(span.Token);

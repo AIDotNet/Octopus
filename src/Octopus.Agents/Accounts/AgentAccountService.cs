@@ -327,7 +327,7 @@ public sealed class AgentAccountService : IAgentAccountService
             args.AddRange(cap.LoginArgs);
         }
 
-        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> env = [with(StringComparer.Ordinal)];
         foreach (var (k, v) in definition.Capabilities.BaseEnv) env[k] = v;
 
         var unsets = new List<string>();

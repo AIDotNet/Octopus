@@ -515,13 +515,13 @@ public sealed partial class ConversationAssistantEntry(string id) : Conversation
             _toolStepsById.Remove(stale);
         }
 
-        var nextSegments = new List<ConversationAssistantSegment>(blocks.Count);
-        var nextWorkSteps = new List<ConversationWorkStep>(blocks.Count);
-        var seenMarkdownIds = new HashSet<string>(StringComparer.Ordinal);
-        var seenThoughtIds = new HashSet<string>(StringComparer.Ordinal);
-        var seenClusterKeys = new HashSet<string>(StringComparer.Ordinal);
-        var seenImageIds = new HashSet<string>(StringComparer.Ordinal);
-        var seenNoticeIds = new HashSet<string>(StringComparer.Ordinal);
+        List<ConversationAssistantSegment> nextSegments = [with(capacity: blocks.Count)];
+        List<ConversationWorkStep> nextWorkSteps = [with(capacity: blocks.Count)];
+        HashSet<string> seenMarkdownIds = [with(StringComparer.Ordinal)];
+        HashSet<string> seenThoughtIds = [with(StringComparer.Ordinal)];
+        HashSet<string> seenClusterKeys = [with(StringComparer.Ordinal)];
+        HashSet<string> seenImageIds = [with(StringComparer.Ordinal)];
+        HashSet<string> seenNoticeIds = [with(StringComparer.Ordinal)];
 
         List<ConversationWorkStep>? pendingSteps = null;
         string? pendingKey = null;
@@ -1041,7 +1041,7 @@ public sealed partial class ConversationAssistantEntry(string id) : Conversation
         if (isStreaming)
         {
             nextTitle = MobileLangResources.Get(MobileLangResourceKind.ConversationWorkArea);
-            var parts = new List<string>(6);
+            List<string> parts = [with(capacity: 6)];
             if (exec > 0) parts.Add(string.Format(MobileLangResources.Get(MobileLangResourceKind.ConversationWorkCountExec), exec));
             if (search > 0) parts.Add(string.Format(MobileLangResources.Get(MobileLangResourceKind.ConversationWorkCountSearch), search));
             if (read > 0) parts.Add(string.Format(MobileLangResources.Get(MobileLangResourceKind.ConversationWorkCountRead), read));
@@ -1062,7 +1062,7 @@ public sealed partial class ConversationAssistantEntry(string id) : Conversation
                 1 => MobileLangResources.Get(MobileLangResourceKind.ConversationWorkCompletedSingleStep),
                 _ => string.Format(MobileLangResources.Get(MobileLangResourceKind.ConversationWorkCompletedSteps), countedSteps),
             };
-            var parts = new List<string>(6);
+            List<string> parts = [with(capacity: 6)];
             if (exec > 0) parts.Add(string.Format(MobileLangResources.Get(MobileLangResourceKind.ConversationWorkShortExec), exec));
             if (search > 0) parts.Add(string.Format(MobileLangResources.Get(MobileLangResourceKind.ConversationWorkShortSearch), search));
             if (read > 0) parts.Add(string.Format(MobileLangResources.Get(MobileLangResourceKind.ConversationWorkShortRead), read));

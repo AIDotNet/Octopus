@@ -113,7 +113,7 @@ public static class WorktreeHealth
             return new WorktreeRepairReport(false, false, 0, InspectWorkspaceIssues(project, null, comparer));
         }
 
-        var beforeBroken = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> beforeBroken = [with(StringComparer.Ordinal)];
         foreach (var ws in LocalWorkspaces(project))
         {
             if (Check(ws.Path, repoRoot, comparer) == WorkspacePathIssue.BrokenGitLink)

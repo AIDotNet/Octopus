@@ -392,7 +392,7 @@ public static class SessionHistoryMetadataHelper
             return PathComparer.Compare(a, b);
         });
 
-        var groups = new List<AcpSessionWorkspaceGroupViewModel>(orderedKeys.Count);
+        List<AcpSessionWorkspaceGroupViewModel> groups = [with(capacity: orderedKeys.Count)];
         foreach (var key in orderedKeys)
         {
             var rawPath = displayPaths[key];
@@ -729,7 +729,7 @@ public sealed partial class AcpSessionListEntryViewModel : ObservableObject
         UpdatedAtText = SessionHistoryMetadataHelper.FormatRelativeTime(_updatedAt, _referenceNow);
         ExactUpdatedAtText = _updatedAt?.ToLocalTime().ToString("g", CultureInfo.CurrentCulture) ?? "";
 
-        var tipLines = new List<string>(5) { Title };
+        List<string> tipLines = [with(capacity: 5), Title];
         if (HasSummary) tipLines.Add(SummaryText);
         if (HasCwd) tipLines.Add(_cwd!);
         if (HasModel) tipLines.Add(_model!);

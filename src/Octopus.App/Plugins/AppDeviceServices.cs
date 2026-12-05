@@ -99,7 +99,7 @@ public sealed class AppDeviceContext : IPluginDeviceContext
         list.Add(local);
 
         // 2. Paired remote Octopus hosts
-        var remoteIds = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> remoteIds = [with(StringComparer.Ordinal)];
         if (_remote is not null)
         {
             foreach (var peer in _remote.Hosts.Peers.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase))
@@ -134,7 +134,7 @@ public sealed class AppDeviceContext : IPluginDeviceContext
         }
 
         // 3. SSH hosts
-        var sshAliases = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> sshAliases = [with(StringComparer.Ordinal)];
         if (_ssh is not null)
         {
             foreach (var host in _ssh.Current.Hosts) sshAliases.Add(host.Alias);

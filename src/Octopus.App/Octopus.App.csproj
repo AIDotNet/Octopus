@@ -40,7 +40,8 @@
         <UseSystemResourceKeys>true</UseSystemResourceKeys>
     </PropertyGroup>
     <ItemGroup>
-        <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="2" />
+        <!-- Desktop hosts often have 32-64 GB RAM, where low conserve settings leave ~30 MB of startup/scan garbage uncollected. -->
+        <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="6" />
     </ItemGroup>
     <ItemGroup Condition="'$(PublishAot)' == 'true'">
         <!-- The SVG library looks up unit converters by reflection (TypeDescriptor); kept whole, so trimming never drops one. -->

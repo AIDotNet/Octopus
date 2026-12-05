@@ -1281,7 +1281,7 @@ public partial class AgentTimelineView
 
     private List<SelectableTarget> CollectSelectableTargets()
     {
-        var result = new List<SelectableTarget>(8);
+        List<SelectableTarget> result = [with(capacity: 8)];
         CollectTargetsRecursive(TimelineList, result);
         return result;
     }

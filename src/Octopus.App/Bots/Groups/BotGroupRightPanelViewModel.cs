@@ -854,7 +854,7 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
     {
         var roomMembers = group.GetRoomMembers(threadId);
         var canRemove = group.Members.Count > 1;
-        var rows = new List<(BotDefinition Bot, BotGroupMember Member, string AgentName, string HostName, BotGroupMemberLiveActivity? Activity)>(roomMembers.Count);
+        List<(BotDefinition Bot, BotGroupMember Member, string AgentName, string HostName, BotGroupMemberLiveActivity? Activity)> rows = [with(capacity: roomMembers.Count)];
         var shown = new System.Text.StringBuilder().Append(canRemove).Append('\u001f');
         foreach (var member in roomMembers)
         {
@@ -1011,7 +1011,7 @@ public sealed partial class BotGroupRightPanelViewModel : ObservableObject, IDis
                 _fileFilterBotId is null,
                 SelectFileBotFilter));
 
-            var seenBots = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> seenBots = [with(StringComparer.Ordinal)];
             foreach (var file in _allImpactedFiles)
             {
                 if (seenBots.Add(file.BotId))

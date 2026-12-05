@@ -511,7 +511,7 @@ public static partial class ChannelMarkdownConverter
         if (trimmed.StartsWith('|')) trimmed = trimmed[1..];
         if (trimmed.EndsWith('|')) trimmed = trimmed[..^1];
         var cells = trimmed.Split('|');
-        var result = new List<string>(cells.Length);
+        List<string> result = [with(capacity: cells.Length)];
         foreach (var cell in cells)
         {
             result.Add(cell.Trim());
@@ -539,7 +539,7 @@ public static partial class ChannelMarkdownConverter
             }
             else
             {
-                var parts = new List<string>(headers.Count);
+                List<string> parts = [with(capacity: headers.Count)];
                 for (var c = 0; c < headers.Count; c++)
                 {
                     var key = headers[c];

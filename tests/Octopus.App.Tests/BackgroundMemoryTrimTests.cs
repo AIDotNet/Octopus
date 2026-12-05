@@ -10,6 +10,7 @@ using Octopus.App.Files.Code;
 using Octopus.App.Services;
 using Octopus.App.Shell;
 using Octopus.App.Workspace;
+using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Core.Settings;
 using Octopus.FileSystem;
@@ -195,13 +196,13 @@ public sealed class BackgroundMemoryTrimTests
                 purgeSkia: includeFont => skiaPurges.Add(includeFont),
                 collectAndTrimNative: () => fakeTrimmer.TrimProcessMemory());
 
-            // Hide window -> light trim should purge GPU cache (not font cache) and keep file tabs intact.
+            // Hide window -> light trim should purge GPU cache (not font cache), keep file tabs intact, and run light native trim.
             trimService.NotifyWindowVisible(false);
-            trimService.RunLightTrimNow();
+            trimService.RunLightTrimNow(runCompactionSynchronously: true);
 
             Assert.Equal(1, trimService.LightTrimCount);
             Assert.Equal([false], skiaPurges);
-            Assert.Equal(0, nativeTrimCalls);
+            Assert.Equal(1, nativeTrimCalls);
             Assert.NotNull(tabs.Find(cleanItem.Id));
             Assert.NotNull(tabs.Find(dirtyItem.Id));
 
@@ -211,7 +212,7 @@ public sealed class BackgroundMemoryTrimTests
 
             Assert.Equal(1, trimService.DeepTrimCount);
             Assert.Equal([false, true], skiaPurges);
-            Assert.Equal(1, nativeTrimCalls);
+            Assert.Equal(2, nativeTrimCalls);
             Assert.Null(tabs.Find(cleanItem.Id));
             Assert.NotNull(tabs.Find(dirtyItem.Id));
 
@@ -294,6 +295,151 @@ public sealed class BackgroundMemoryTrimTests
         new MacMemoryTrimmer().TrimProcessMemory();
         new WindowsMemoryTrimmer().TrimProcessMemory();
         new LinuxMemoryTrimmer().TrimProcessMemory();
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Default_gc_compaction_callbacks_never_throw()
+    {
+        var workspace = AppHost.Get<WorkspaceViewModel>();
+        var tabs = AppHost.Get<ITabContentRegistry>();
+        using var trimService = new BackgroundMemoryTrimService(
+            workspace,
+            tabs,
+            AppHost.Get<MarkdownImageCacheService>(),
+            null,
+            NoMemoryTrimmer.Instance,
+            TimeSpan.FromHours(1),
+            TimeSpan.FromHours(2),
+            purgeSkia: _ => { });
+
+        trimService.NotifyWindowVisible(false);
+        trimService.RunLightTrimNow(runCompactionSynchronously: true);
+        trimService.RunDeepTrimNow(runCompactionSynchronously: true);
+
+        Assert.Equal(1, trimService.LightTrimCount);
+        Assert.Equal(1, trimService.DeepTrimCount);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task BackgroundMemoryTrimService_post_startup_compaction_runs_once_without_detaching_visible_tabs()
+    {
+        var workspace = AppHost.Get<WorkspaceViewModel>();
+        var tabs = AppHost.Get<ITabContentRegistry>();
+        var nativeTrimCalls = 0;
+        var fakeTrimmer = new CountingMemoryTrimmer(() => Interlocked.Increment(ref nativeTrimCalls));
+
+        using var trimService = new BackgroundMemoryTrimService(
+            workspace,
+            tabs,
+            AppHost.Get<MarkdownImageCacheService>(),
+            null,
+            fakeTrimmer,
+            TimeSpan.FromHours(1),
+            TimeSpan.FromHours(2),
+            purgeSkia: _ => { },
+            collectAndTrimNative: () => fakeTrimmer.TrimProcessMemory());
+
+        trimService.SchedulePostStartupCompaction(TimeSpan.Zero);
+        // Second call is idempotent and must not schedule another compaction.
+        trimService.SchedulePostStartupCompaction(TimeSpan.Zero);
+
+        for (var i = 0; i < 100 && Volatile.Read(ref nativeTrimCalls) == 0; i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal(1, Volatile.Read(ref nativeTrimCalls));
+        Assert.Equal(1, trimService.PostStartupCompactionCount);
+        Assert.Equal(0, trimService.LightTrimCount);
+        Assert.Equal(0, trimService.DeepTrimCount);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task CrossProject_warm_agent_lru_evicts_oldest_and_light_trim_keeps_active_view()
+    {
+        var dirs = Enumerable.Range(0, 4).Select(i => Directory.CreateTempSubdirectory($"octopus-lru-{i}-").FullName).ToArray();
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var workspace = AppHost.Get<WorkspaceViewModel>();
+            var tabs = AppHost.Get<ITabContentRegistry>();
+
+            var bgCollectCalls = 0;
+            var lightNativeCalls = 0;
+            var deepNativeCalls = 0;
+            using var trimService = new BackgroundMemoryTrimService(
+                workspace,
+                tabs,
+                AppHost.Get<MarkdownImageCacheService>(),
+                null,
+                NoMemoryTrimmer.Instance,
+                TimeSpan.FromHours(1),
+                TimeSpan.FromHours(2),
+                purgeSkia: _ => { },
+                collectAndTrimNative: () => Interlocked.Increment(ref deepNativeCalls),
+                collectAndTrimNativeLight: () => Interlocked.Increment(ref lightNativeCalls),
+                collectBackground: () => Interlocked.Increment(ref bgCollectCalls),
+                postDetachDelay: TimeSpan.Zero,
+                postDetachCooldown: TimeSpan.FromMinutes(1));
+
+            var projList = new List<(Project Project, ProjectItem Item)>();
+            for (var i = 0; i < dirs.Length; i++)
+            {
+                var p = projects.AddProject(dirs[i]);
+                var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = $"Agent-{i}", Surface = AgentSurface.Gui };
+                projects.AddItem(p, item);
+                projects.SetCurrent(p.Id);
+                Dispatcher.UIThread.RunJobs();
+                projList.Add((p, item));
+            }
+
+            // Active = P3; warm inactive LRU keeps P1 and P2 (MaxWarmInactiveAgentDocks = 2); P0 was evicted (detached).
+            var v0 = tabs.Find(projList[0].Item.Id);
+            var v1 = tabs.Find(projList[1].Item.Id);
+            var v2 = tabs.Find(projList[2].Item.Id);
+            var v3 = tabs.Find(projList[3].Item.Id);
+
+            Assert.IsNotType<Octopus.App.AgentGui.AgentGuiTabView>(v0);
+            Assert.IsType<Octopus.App.AgentGui.AgentGuiTabView>(v1);
+            Assert.IsType<Octopus.App.AgentGui.AgentGuiTabView>(v2);
+            Assert.IsType<Octopus.App.AgentGui.AgentGuiTabView>(v3);
+
+            // Evicting P0 in foreground triggers debounced post-detach background GC.
+            for (var i = 0; i < 100 && Volatile.Read(ref bgCollectCalls) == 0; i++)
+            {
+                await Task.Delay(10, TestContext.Current.CancellationToken);
+            }
+            Assert.Equal(1, Volatile.Read(ref bgCollectCalls));
+
+            // Switching back to warm P2 reuses the exact same AgentGuiTabView instance (zero rebuild).
+            projects.SetCurrent(projList[2].Project.Id);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Same(v2, tabs.Find(projList[2].Item.Id));
+
+            // Light trim detaches inactive projects (P1, P3) while keeping active P2 warm, and runs light OS trim.
+            trimService.NotifyWindowVisible(false);
+            trimService.RunLightTrimNow(runCompactionSynchronously: true);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(1, Volatile.Read(ref lightNativeCalls));
+            Assert.Same(v2, tabs.Find(projList[2].Item.Id));
+            Assert.IsNotType<Octopus.App.AgentGui.AgentGuiTabView>(tabs.Find(projList[1].Item.Id));
+            Assert.IsNotType<Octopus.App.AgentGui.AgentGuiTabView>(tabs.Find(projList[3].Item.Id));
+
+            // Deep trim also detaches the active project's AgentGuiTabView and runs full deep compaction.
+            trimService.RunDeepTrimNow(runCompactionSynchronously: true);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(1, Volatile.Read(ref deepNativeCalls));
+            Assert.IsNotType<Octopus.App.AgentGui.AgentGuiTabView>(tabs.Find(projList[2].Item.Id));
+        }
+        finally
+        {
+            foreach (var d in dirs)
+            {
+                try { Directory.Delete(d, recursive: true); } catch (IOException) { }
+            }
+        }
     }
 
     private sealed class CountingMemoryTrimmer(Action onTrim) : IMemoryTrimmer

@@ -281,7 +281,7 @@ public sealed partial class AgentGuiTabViewModel
             {
                 if (epoch != Volatile.Read(ref _sessionHistoryEpoch) || !ReferenceEquals(_session, session)) return;
                 RemoteSessions.Clear();
-                var seen = new HashSet<string>(StringComparer.Ordinal);
+                HashSet<string> seen = [with(StringComparer.Ordinal)];
                 foreach (var info in fetch.Sessions)
                 {
                     if (!seen.Add(info.SessionId)) continue;
@@ -577,7 +577,7 @@ public sealed partial class AgentGuiTabViewModel
             try
             {
                 var collected = new List<AcpSessionInfo>();
-                var seenIds = new HashSet<string>(StringComparer.Ordinal);
+                HashSet<string> seenIds = [with(StringComparer.Ordinal)];
                 var nextCursor = cursor;
                 var maxPages = cursor is null ? MaxProjectScopeAutoPages : 1;
 
@@ -624,7 +624,7 @@ public sealed partial class AgentGuiTabViewModel
             {
                 // Graceful fallback when an ACP agent requires a non-null cwd.
                 var merged = new List<AcpSessionInfo>();
-                var seen = new HashSet<string>(StringComparer.Ordinal);
+                HashSet<string> seen = [with(StringComparer.Ordinal)];
                 foreach (var path in projectPaths)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -682,7 +682,7 @@ public sealed partial class AgentGuiTabViewModel
         {
             // Agent rejected null cwd: degrade gracefully to current workspace + local index across all workspaces.
             var merged = new List<AcpSessionInfo>();
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> seen = [with(StringComparer.Ordinal)];
             var notice = AppLangResources.Get(AppLangResourceKind.AgentGuiSessionHistoryScopeFallbackNotice);
             try
             {
@@ -855,7 +855,7 @@ public sealed partial class AgentGuiTabViewModel
                     extraAccountDirectories: extraDirs,
                     cancellationToken: token).ConfigureAwait(false);
 
-                var lookup = new Dictionary<string, AgentSessionInfo>(StringComparer.OrdinalIgnoreCase);
+                Dictionary<string, AgentSessionInfo> lookup = [with(StringComparer.OrdinalIgnoreCase)];
                 foreach (var item in indexed)
                 {
                     lookup[item.SessionId] = item;
@@ -1036,7 +1036,7 @@ public sealed partial class AgentGuiTabViewModel
 
     private Dictionary<string, string> CollectOctopusLocalTitles()
     {
-        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> map = [with(StringComparer.Ordinal)];
         void CollectFrom(Project project)
         {
             foreach (var item in project.Items)
@@ -1068,8 +1068,8 @@ public sealed partial class AgentGuiTabViewModel
     {
         if (_sessionStats is null || sessionIds.Count == 0)
         {
-            return Task.FromResult<IReadOnlyDictionary<string, Octopus.Core.Usage.SessionStatsRecord>>(
-                new Dictionary<string, Octopus.Core.Usage.SessionStatsRecord>(StringComparer.Ordinal));
+            Dictionary<string, Octopus.Core.Usage.SessionStatsRecord> empty = [with(StringComparer.Ordinal)];
+            return Task.FromResult<IReadOnlyDictionary<string, Octopus.Core.Usage.SessionStatsRecord>>(empty);
         }
         var store = _sessionStats;
         return Task.Run<IReadOnlyDictionary<string, Octopus.Core.Usage.SessionStatsRecord>>(() =>
@@ -1081,7 +1081,8 @@ public sealed partial class AgentGuiTabViewModel
             }
             catch (Exception)
             {
-                return new Dictionary<string, Octopus.Core.Usage.SessionStatsRecord>(StringComparer.Ordinal);
+                Dictionary<string, Octopus.Core.Usage.SessionStatsRecord> fallback = [with(StringComparer.Ordinal)];
+                return fallback;
             }
         }, cancellationToken);
     }

@@ -346,7 +346,7 @@ public static class AcpRegistryAgentConverter
         Dictionary<string, string>? secondary,
         Dictionary<string, string>? tertiary)
     {
-        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> env = [with(StringComparer.Ordinal)];
         foreach (var dict in new[] { tertiary, secondary, primary })
         {
             if (dict is null) continue;

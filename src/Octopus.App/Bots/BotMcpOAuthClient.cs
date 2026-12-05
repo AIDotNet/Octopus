@@ -728,7 +728,7 @@ public sealed partial class BotMcpOAuthClient
 
     internal static IReadOnlyList<string> BuildProtectedResourceCandidates(Uri mcpUri, string? wwwResourceMetadataUrl)
     {
-        var list = new List<string>(4);
+        List<string> list = [with(capacity: 4)];
         if (!string.IsNullOrWhiteSpace(wwwResourceMetadataUrl) && BotConnectorRuntime.TryValidateHttpUrl(wwwResourceMetadataUrl, out var hinted))
         {
             list.Add(hinted.AbsoluteUri);
@@ -747,7 +747,7 @@ public sealed partial class BotMcpOAuthClient
 
     internal static IReadOnlyList<string> BuildAuthServerMetadataCandidates(Uri issuerUri)
     {
-        var list = new List<string>(5);
+        List<string> list = [with(capacity: 5)];
         var origin = issuerUri.GetLeftPart(UriPartial.Authority).TrimEnd('/');
         var path = issuerUri.AbsolutePath.TrimEnd('/');
         if (!string.IsNullOrEmpty(path) && path != "/")
@@ -808,7 +808,7 @@ public sealed partial class BotMcpOAuthClient
 
     internal static Dictionary<string, string> ParseQueryString(string rawQuery)
     {
-        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> result = [with(StringComparer.Ordinal)];
         if (string.IsNullOrEmpty(rawQuery)) return result;
         foreach (var pair in rawQuery.Split('&', StringSplitOptions.RemoveEmptyEntries))
         {

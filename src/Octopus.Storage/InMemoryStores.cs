@@ -338,7 +338,7 @@ public sealed class InMemorySessionStatsStore(
 
     public IReadOnlyDictionary<string, SessionStatsRecord> GetBySessionIds(IEnumerable<string> sessionIds)
     {
-        var result = new Dictionary<string, SessionStatsRecord>(StringComparer.Ordinal);
+        Dictionary<string, SessionStatsRecord> result = [with(StringComparer.Ordinal)];
         lock (_gate)
         {
             foreach (var id in sessionIds)

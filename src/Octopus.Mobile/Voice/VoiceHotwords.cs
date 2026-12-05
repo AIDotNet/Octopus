@@ -19,7 +19,7 @@ public static partial class VoiceHotwords
     public static IReadOnlyList<string> Collect(IEnumerable<string?> names, IEnumerable<string?> paths, IEnumerable<string?> texts)
     {
         var words = new List<string>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
 
         void Add(string? word)
         {

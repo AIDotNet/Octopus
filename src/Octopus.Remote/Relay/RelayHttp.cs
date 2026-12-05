@@ -190,7 +190,7 @@ public static class RelayHttp
     /// </summary>
     public static string DescribeError(Exception error)
     {
-        var parts = new List<string>(4);
+        List<string> parts = [with(capacity: 4)];
         var current = error;
         for (var depth = 0; current is not null && depth < 4; depth++, current = current.InnerException)
         {

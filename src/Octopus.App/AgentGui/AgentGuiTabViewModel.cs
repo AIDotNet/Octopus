@@ -1288,9 +1288,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private (HashSet<string> OwnedDeliveryIds, bool HadAnyCollabWork, List<string> DiscardedOperationIds) DiscardQueuedCollabPromptsAndTakeOwnedOnUi()
     {
-        var owned = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> owned = [with(StringComparer.Ordinal)];
         var discardedOps = new List<string>();
-        var seenOps = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seenOps = [with(StringComparer.Ordinal)];
         var hadAny = false;
         var queueChanged = false;
 
@@ -1703,7 +1703,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         if (!approvalsSame)
         {
-            var nextApprovalRows = new List<CollabBubbledApprovalViewModel>(nextApprovals.Count);
+            List<CollabBubbledApprovalViewModel> nextApprovalRows = [with(capacity: nextApprovals.Count)];
             foreach (var apr in nextApprovals)
             {
                 nextApprovalRows.Add(new CollabBubbledApprovalViewModel(apr, childId => _projects.ActivateItem(childId)));
@@ -1893,7 +1893,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         get
         {
-            var parts = new List<string>(4);
+            List<string> parts = [with(capacity: 4)];
             if (CollabTrayItems.Count > 0)
             {
                 var running = CollabTrayItems.Count(n => n.IsWorking);
@@ -2345,7 +2345,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 : null;
             if (memoryEnv is { Count: > 0 })
             {
-                var combined = new Dictionary<string, string>(StringComparer.Ordinal);
+                Dictionary<string, string> combined = [with(StringComparer.Ordinal)];
                 foreach (var (k, v) in memoryEnv) combined[k] = v;
                 if (mergedLaunchEnv is not null)
                 {
@@ -3486,7 +3486,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             return claimed[0];
         }
 
-        var summaries = new List<string>(claimed.Count);
+        List<string> summaries = [with(capacity: claimed.Count)];
         foreach (var item in claimed)
         {
             var parsed = CollabEnvelope.TryParse(item.Text);
@@ -4594,7 +4594,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         if (exclusiveEndIndex <= 0 || timeline.Count == 0) return null;
         var limit = Math.Min(exclusiveEndIndex, timeline.Count);
-        var entries = new List<string>(limit);
+        List<string> entries = [with(capacity: limit)];
 
         for (var i = 0; i < limit; i++)
         {
@@ -4612,7 +4612,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (entries.Count == 0) return null;
 
         // Keep the most recent turns within MaxEditedContextChars so huge conversations stay bounded.
-        var kept = new List<string>(entries.Count);
+        List<string> kept = [with(capacity: entries.Count)];
         var remaining = MaxEditedContextChars;
         for (var i = entries.Count - 1; i >= 0; i--)
         {
@@ -5628,7 +5628,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     : $"{current}\n{text}";
         }
 
-        var ids = new List<string>(list.Count);
+        List<string> ids = [with(capacity: list.Count)];
         foreach (var att in list)
         {
             AddAttachment(att);
@@ -5696,7 +5696,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private void FilterCommands(string query)
     {
-        var next = new List<SlashCommandSuggestion>(16);
+        List<SlashCommandSuggestion> next = [with(capacity: 16)];
         foreach (var cmd in Composer.AllCommands)
         {
             if (string.IsNullOrEmpty(query)
@@ -6781,8 +6781,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 existingById.TryAdd(existing.Id, existing);
             }
 
-            var desired = new List<WorkflowTaskViewModel>(entries.Count);
-            var desiredIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            List<WorkflowTaskViewModel> desired = [with(capacity: entries.Count)];
+            HashSet<string> desiredIds = [with(StringComparer.OrdinalIgnoreCase)];
             var idx = 1;
             foreach (var entry in entries)
             {
@@ -7103,7 +7103,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 // Keep earliest sequence number and merge non-empty line stats so trailing status-only updates never regress data.
                 var seq = existing.Count > 0 ? existing[0].Sequence : Interlocked.Increment(ref _fileImpactSequence);
-                var merged = new List<RecordedFileImpact>(extracted.Count);
+                List<RecordedFileImpact> merged = [with(capacity: extracted.Count)];
                 foreach (var item in extracted)
                 {
                     var prev = existing.FirstOrDefault(e => string.Equals(e.NormalizedKey, item.NormalizedKey, StringComparison.Ordinal));
@@ -7135,7 +7135,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             else
             {
                 var seq = Interlocked.Increment(ref _fileImpactSequence);
-                var stripped = new List<RecordedFileImpact>(extracted.Count);
+                List<RecordedFileImpact> stripped = [with(capacity: extracted.Count)];
                 foreach (var item in extracted)
                 {
                     MergeImpactTextSnapshotLocked(item.NormalizedKey, seq, item.OriginalText, item.ModifiedText);
@@ -7316,7 +7316,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
 
         var defaultStatus = isDeleteTool ? "D" : isWriteTool ? "A" : "M";
-        var seenInCall = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seenInCall = [with(StringComparer.Ordinal)];
         foreach (var raw in rawPaths)
         {
             var (key, full, rel) = NormalizeImpactedPath(raw);
@@ -7396,7 +7396,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private void NotifyAncestorsImpactedFilesChanged()
     {
-        var visited = new HashSet<string>(StringComparer.Ordinal) { _item.Id };
+        HashSet<string> visited = [with(StringComparer.Ordinal), _item.Id];
         var parentId = _item.ParentItemId;
         while (!string.IsNullOrWhiteSpace(parentId) && visited.Add(parentId))
         {
@@ -7429,7 +7429,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         // Aggregate impacted files from spawned child collab sessions (recursively, cycle-safe).
         if (_collab is not null)
         {
-            var visited = new HashSet<string>(StringComparer.Ordinal) { _item.Id };
+            HashSet<string> visited = [with(StringComparer.Ordinal), _item.Id];
             var queue = new Queue<ProjectItem>();
             foreach (var child in _collab.GetSpawnedChildren(_item.Id))
             {

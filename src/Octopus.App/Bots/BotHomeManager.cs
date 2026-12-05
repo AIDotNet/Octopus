@@ -168,7 +168,7 @@ public sealed class BotHomeManager(
     {
         var mcpPath = GetMcpConfigPath(bot);
         var doc = new BotMcpFileDocument();
-        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> usedNames = [with(StringComparer.OrdinalIgnoreCase)];
 
         foreach (var conn in bot.Connectors)
         {
@@ -264,7 +264,7 @@ public sealed class BotHomeManager(
             return Array.Empty<string>();
         }
 
-        var occupied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> occupied = [with(StringComparer.OrdinalIgnoreCase)];
         List<string> directories;
         try
         {

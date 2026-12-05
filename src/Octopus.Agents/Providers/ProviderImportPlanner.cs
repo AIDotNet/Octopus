@@ -48,7 +48,7 @@ public static class ProviderImportPlanner
             .Where(p => !CoWorkProviderIds.IsCoWorkProvider(p.Id))
             .ToList();
 
-        var plan = new List<ProviderImportPlanItem>(payload.Items.Count);
+        List<ProviderImportPlanItem> plan = [with(capacity: payload.Items.Count)];
         foreach (var item in payload.Items)
         {
             var mergedModels = MergePresetModels(item);
@@ -87,7 +87,7 @@ public static class ProviderImportPlanner
         ArgumentNullException.ThrowIfNull(catalog);
 
         var selected = planItems.Where(p => p.Selected).ToList();
-        var results = new List<ProviderImportCommitItemResult>(selected.Count);
+        List<ProviderImportCommitItemResult> results = [with(capacity: selected.Count)];
         var warnings = new List<string>();
         var existingSnapshot = providers.ListProviders();
         var usedNames = new HashSet<string>(existingSnapshot.Select(p => p.Name), StringComparer.OrdinalIgnoreCase);

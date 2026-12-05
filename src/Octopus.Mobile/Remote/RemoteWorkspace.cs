@@ -169,7 +169,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     /// </summary>
     private async Task ReloadStaleConnectedHostsAsync(bool reloadAllConnected)
     {
-        var dirty = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> dirty = [with(StringComparer.Ordinal)];
         foreach (var hostId in _dirtyHostsWhileBackgrounded.Keys)
         {
             if (_dirtyHostsWhileBackgrounded.TryRemove(hostId, out _)) dirty.Add(hostId);
@@ -1268,7 +1268,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
 
     private static void ApplyProjectGroups(RemoteHost host, IReadOnlyList<ProjectGroupMessage> groupMessages)
     {
-        var target = new List<RemoteProjectGroup>(groupMessages.Count);
+        List<RemoteProjectGroup> target = [with(capacity: groupMessages.Count)];
         foreach (var msg in groupMessages)
         {
             var group = host.ProjectGroups.FirstOrDefault(known => string.Equals(known.Id, msg.Id, StringComparison.Ordinal))
@@ -1285,8 +1285,8 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     private void Apply(HostState state, RemoteHostClient client, IReadOnlyList<ProjectMessage> projects, Dictionary<string, IReadOnlyList<ItemMessage>> items)
     {
         var host = state.Host;
-        var target = new List<RemoteProject>(projects.Count);
-        var activeImages = new HashSet<string>(StringComparer.Ordinal);
+        List<RemoteProject> target = [with(capacity: projects.Count)];
+        HashSet<string> activeImages = [with(StringComparer.Ordinal)];
         foreach (var message in projects)
         {
             var project = host.Projects.FirstOrDefault(known => known.Id == message.Id && known.Name == message.Name && known.Path == message.Path)

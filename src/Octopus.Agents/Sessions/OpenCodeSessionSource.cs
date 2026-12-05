@@ -81,7 +81,7 @@ public sealed class OpenCodeSessionSource : ISessionSource
                 }
             }
 
-            var result = new List<AgentSessionInfo>(rows.Count);
+            List<AgentSessionInfo> result = [with(capacity: rows.Count)];
             foreach (var row in rows)
             {
                 ct.ThrowIfCancellationRequested();

@@ -269,7 +269,7 @@ public sealed partial class BotGroupApprovalItemViewModel : ObservableObject
         WarningMessage = approval.WarningMessage;
         HasWarning = !string.IsNullOrWhiteSpace(approval.WarningMessage);
 
-        var options = new List<BotGroupApprovalOptionViewModel>(approval.Options.Count);
+        List<BotGroupApprovalOptionViewModel> options = [with(capacity: approval.Options.Count)];
         var hasPrimaryAllow = false;
         string? primaryAllowId = null;
         foreach (var opt in approval.Options)
@@ -1444,7 +1444,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
         HasEarlier = page.HasEarlier;
 
         var roomMembers = group.GetRoomMembers(threadId);
-        var memberNames = new List<string>(roomMembers.Count);
+        List<string> memberNames = [with(capacity: roomMembers.Count)];
         for (var i = 0; i < roomMembers.Count; i++)
         {
             var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, roomMembers[i].BotId, StringComparison.Ordinal));
@@ -1641,7 +1641,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
         IReadOnlyList<string> memberNames,
         ref bool anyActiveTurn)
     {
-        var turnVms = new List<BotGroupTurnItemViewModel>(msg.Turns.Count);
+        List<BotGroupTurnItemViewModel> turnVms = [with(capacity: msg.Turns.Count)];
         foreach (var turn in msg.Turns)
         {
             if (turn.Status is BotGroupTurnStatus.Queued or BotGroupTurnStatus.Running)
@@ -1800,7 +1800,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
     private void RebuildLiveMembers(BotGroupDefinition group, string? threadId)
     {
         var roomMembers = group.GetRoomMembers(threadId);
-        var rows = new List<(BotDefinition Bot, string AgentName, BotGroupMemberLiveActivity? Activity)>(roomMembers.Count);
+        List<(BotDefinition Bot, string AgentName, BotGroupMemberLiveActivity? Activity)> rows = [with(capacity: roomMembers.Count)];
         var shown = new System.Text.StringBuilder();
         foreach (var member in roomMembers)
         {
@@ -1822,7 +1822,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
         }
         _liveMembersShown = key;
 
-        var nextMembers = new List<BotGroupLiveMemberViewModel>(rows.Count);
+        List<BotGroupLiveMemberViewModel> nextMembers = [with(capacity: rows.Count)];
         foreach (var (bot, agentName, activity) in rows)
         {
             var avatar = BotGroupUiHelpers.BuildBotAvatar(bot.Id, bot.Name, bot.Color, bot.Icon, bot.Image, _icons);
@@ -2247,7 +2247,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
     private IReadOnlyList<BotGroupNamedMember> ResolveNamedMembers(BotGroupDefinition group, string? threadId)
     {
         var roomMembers = group.GetRoomMembers(threadId);
-        var result = new List<BotGroupNamedMember>(roomMembers.Count);
+        List<BotGroupNamedMember> result = [with(capacity: roomMembers.Count)];
         foreach (var member in roomMembers)
         {
             var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, member.BotId, StringComparison.Ordinal));
@@ -2505,7 +2505,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
         }
         else
         {
-            var next = new List<BotGroupMentionChoiceViewModel>(_allMentionChoices.Count);
+            List<BotGroupMentionChoiceViewModel> next = [with(capacity: _allMentionChoices.Count)];
             List<BotGroupMentionChoiceViewModel>? secondary = null;
             foreach (var choice in _allMentionChoices)
             {

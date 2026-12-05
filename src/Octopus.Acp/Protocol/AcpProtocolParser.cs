@@ -797,7 +797,7 @@ public static partial class AcpProtocolParser
 
         if (TryObj(obj, "requestedSchema") is { } schema && TryObj(schema, "properties") is { } props)
         {
-            var requiredSet = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> requiredSet = [with(StringComparer.Ordinal)];
             if (TryArr(schema, "required") is { } reqArr)
             {
                 foreach (var r in reqArr.EnumerateArray())
@@ -965,7 +965,7 @@ public static partial class AcpProtocolParser
         if (servers is not { Count: > 0 }) return arr;
         var caps = agentCaps ?? new AcpMcpCapabilities();
         var includeStdioType = protocolVersion >= 2;
-        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> seenNames = [with(StringComparer.OrdinalIgnoreCase)];
 
         static bool IsValidHttpUrl(string? url, out string normalized)
         {
@@ -1137,8 +1137,8 @@ public static partial class AcpProtocolParser
 
     private static (List<JsonElement> AllScopes, List<JsonElement> NameSafeScopes) CollectSessionMetadataScopes(JsonElement item, JsonElement? meta)
     {
-        var allScopes = new List<JsonElement>(4) { item };
-        var nameSafeScopes = new List<JsonElement>(4) { item };
+        List<JsonElement> allScopes = [with(capacity: 4), item];
+        List<JsonElement> nameSafeScopes = [with(capacity: 4), item];
         if (meta is { ValueKind: JsonValueKind.Object } metaObj)
         {
             allScopes.Add(metaObj);

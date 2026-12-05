@@ -134,7 +134,7 @@ public sealed class BotConnectorRuntime
     public async Task<IReadOnlyList<AcpMcpServerConfig>> BuildAcpMcpServersAsync(BotDefinition bot, CancellationToken ct = default)
     {
         var result = new List<AcpMcpServerConfig>();
-        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> usedNames = [with(StringComparer.OrdinalIgnoreCase)];
 
         foreach (var conn in bot.Connectors)
         {
@@ -152,7 +152,7 @@ public sealed class BotConnectorRuntime
                 ? "sse"
                 : "http";
 
-            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> headers = [with(StringComparer.OrdinalIgnoreCase)];
             if (conn.HasSecret || string.Equals(conn.AuthMode, "bearer", StringComparison.OrdinalIgnoreCase))
             {
                 var token = await GetTokenAsync(bot.Id, conn.Id, ct).ConfigureAwait(false);
@@ -189,10 +189,10 @@ public sealed class BotConnectorRuntime
             return botServers;
         }
 
-        var merged = new List<AcpMcpServerConfig>(globalServers.Count + botServers.Count);
-        var botNames = new HashSet<string>(
-            botServers.Where(s => !string.IsNullOrWhiteSpace(s.Name)).Select(s => s.Name),
-            StringComparer.OrdinalIgnoreCase);
+        List<AcpMcpServerConfig> merged = [with(capacity: globalServers.Count + botServers.Count)];
+        HashSet<string> botNames = [
+            with(StringComparer.OrdinalIgnoreCase),
+            ..botServers.Where(s => !string.IsNullOrWhiteSpace(s.Name)).Select(s => s.Name)];
 
         foreach (var s in globalServers)
         {

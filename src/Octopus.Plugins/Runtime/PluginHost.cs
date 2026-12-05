@@ -570,7 +570,7 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
     private async Task WriteLogFileAsync()
     {
         var reader = _logFile.Reader;
-        var batch = new List<PluginLogEntry>(16);
+        List<PluginLogEntry> batch = [with(capacity: 16)];
         while (await reader.WaitToReadAsync().ConfigureAwait(false))
         {
             batch.Clear();

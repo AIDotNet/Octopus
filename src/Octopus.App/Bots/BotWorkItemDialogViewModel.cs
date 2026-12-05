@@ -110,7 +110,7 @@ public sealed partial class BotWorkItemDialogViewModel : ObservableObject
     {
         if (string.IsNullOrWhiteSpace(raw)) return [];
         var parts = raw.Split(['\r', '\n', ',', '，'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var list = new List<string>(parts.Length);
+        List<string> list = [with(capacity: parts.Length)];
         foreach (var part in parts)
         {
             if (!string.IsNullOrWhiteSpace(part))

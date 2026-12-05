@@ -215,7 +215,7 @@ internal sealed partial class RemoteWorkspace
 
     private void ApplyBotGroups(RemoteHost host, IReadOnlyList<BotGroupMessageDto> groupMessages)
     {
-        var target = new List<RemoteBotGroup>(groupMessages.Count);
+        List<RemoteBotGroup> target = [with(capacity: groupMessages.Count)];
         foreach (var msg in groupMessages)
         {
             var group = host.BotGroups.FirstOrDefault(known => string.Equals(known.Id, msg.Id, StringComparison.Ordinal))

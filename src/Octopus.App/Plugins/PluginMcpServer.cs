@@ -118,7 +118,7 @@ public sealed class PluginMcpServer : ICollabToolHandler, IDisposable
         CancellationToken ct = default)
     {
         var results = new List<AcpMcpServerConfig>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
 
         foreach (var host in ActiveHosts())
         {
@@ -154,7 +154,7 @@ public sealed class PluginMcpServer : ICollabToolHandler, IDisposable
         CancellationToken ct = default)
     {
         var mcpServers = new List<AcpMcpServerConfig>();
-        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> env = [with(StringComparer.Ordinal)];
         var instructions = new List<string>();
         var suffixes = new List<string>();
 
@@ -395,7 +395,7 @@ public sealed class PluginMcpServer : ICollabToolHandler, IDisposable
     private JsonArray BuildToolSchemas()
     {
         var schemas = new JsonArray();
-        var lookup = new Dictionary<string, (PluginHost, McpToolContribution)>(StringComparer.Ordinal);
+        Dictionary<string, (PluginHost, McpToolContribution)> lookup = [with(StringComparer.Ordinal)];
 
         foreach (var (host, tool) in EnumerateEligibleTools(agentId: null, projectPath: null))
         {

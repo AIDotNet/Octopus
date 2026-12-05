@@ -506,16 +506,34 @@ public class RemoteHostConnections : IDisposable
     /// <summary>Ends every connection and stops asking for the hosts; who is paired is kept. Connecting again starts over.</summary>
     public async Task DisconnectAllAsync()
     {
-        List<(string Id, RemoteHostClient? Client)> links;
+        List<(string Id, RemoteHostClient? Client, Task<RemoteHostClient>? Connecting)> links;
         lock (_gate)
         {
-            links = [.. _links.Select(link => (link.Key, link.Value.Client))];
+            links = new List<(string, RemoteHostClient?, Task<RemoteHostClient>?)>(_links.Count);
+            foreach (var (id, link) in _links)
+            {
+                link.Wanted = false;
+                link.Retrying = false;
+                link.Closed = true;
+                var client = link.Client;
+                link.Client = null;
+                links.Add((id, client, link.Connecting));
+            }
             _links.Clear();
         }
-        foreach (var (id, client) in links)
+        foreach (var (id, _, _) in links) StateChanged?.Invoke(id);
+        foreach (var (_, initialClient, connecting) in links)
         {
+            var client = initialClient;
+            if (client is null && connecting is not null)
+            {
+                try { client = await connecting.ConfigureAwait(false); }
+                catch (Exception e) when (e is IOException or HandshakeException or RemoteException
+                                              or System.Net.WebSockets.WebSocketException or System.Net.Sockets.SocketException
+                                              or OperationCanceledException or ObjectDisposedException)
+                { }
+            }
             if (client is not null) await client.DisposeAsync().ConfigureAwait(false);
-            StateChanged?.Invoke(id);
         }
     }
 

@@ -79,7 +79,7 @@ internal sealed partial class ModelIconStore
             return null;
         }
 
-        var shapes = new List<ModelIconShape>(raw.Paths.Count);
+        List<ModelIconShape> shapes = [with(capacity: raw.Paths.Count)];
         foreach (var p in raw.Paths)
         {
             if (string.IsNullOrWhiteSpace(p.D)) continue;

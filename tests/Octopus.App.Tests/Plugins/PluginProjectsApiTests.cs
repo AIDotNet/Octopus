@@ -44,7 +44,7 @@ public sealed class PluginProjectsApiTests
             (await manager.ExecuteCommandAsync($"{plugin}.read", cancellationToken: ct))!.AsObject();
 
         var initial = await Read();
-        Assert.Equal("2.1.0", initial["engine"]!.GetValue<string>());
+        Assert.Equal(PluginApi.CurrentEngineVersion.ToString(), initial["engine"]!.GetValue<string>());
         Assert.Equal(local.Id, initial["current"]!["id"]!.GetValue<string>());
         Assert.False(initial["current"]!.AsObject().ContainsKey("icon"));
         var all = initial["projects"]!.AsArray();

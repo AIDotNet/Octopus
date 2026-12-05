@@ -551,7 +551,7 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
     {
         get
         {
-            var parts = new List<string>(5);
+            List<string> parts = [with(capacity: 5)];
             if (!string.IsNullOrWhiteSpace(CommandText)) parts.Add($"$ {CommandText}");
             else if (!string.IsNullOrWhiteSpace(InputSummary)) parts.Add(InputSummary!);
             if (DiffLines.Count > 0)
@@ -773,7 +773,7 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
     {
         var isPartial = false;
         var budget = Math.Max(1, maxChars);
-        var parts = new List<string>(5);
+        List<string> parts = [with(capacity: 5)];
 
         void AppendBoundedPart(string text)
         {
@@ -931,7 +931,7 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
     /// </summary>
     public string? ReadFullOutput()
     {
-        var parts = new List<string>(3);
+        List<string> parts = [with(capacity: 3)];
         var fullStdout = ToolOutputSpillStore.ReadAll(_fullStdoutPath) ?? Stdout;
         var fullStderr = ToolOutputSpillStore.ReadAll(_fullStderrPath) ?? Stderr;
         var fullText = ToolOutputSpillStore.ReadAll(_fullOutputTextPath) ?? OutputText;
@@ -1488,7 +1488,7 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
 
     private static string? SummarizeRawInput(System.Text.Json.JsonElement obj)
     {
-        var lines = new List<string>(6);
+        List<string> lines = [with(capacity: 6)];
         foreach (var prop in obj.EnumerateObject())
         {
             if (lines.Count >= 6) break;
@@ -1536,7 +1536,7 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
 
     private static List<string> BuildCompactDiffStrings(List<DiffLineViewModel> lines)
     {
-        var result = new List<string>(lines.Count);
+        List<string> result = [with(capacity: lines.Count)];
         for (var i = 0; i < lines.Count; i++)
         {
             result.Add(lines[i].Prefix + lines[i].Text);
@@ -1683,7 +1683,7 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
 
     private static List<DiffLineViewModel> BuildDiffViewModelsFromRemote(IReadOnlyList<string> lines)
     {
-        var result = new List<DiffLineViewModel>(lines.Count);
+        List<DiffLineViewModel> result = [with(capacity: lines.Count)];
         for (var i = 0; i < lines.Count; i++)
         {
             var raw = lines[i];
@@ -3987,7 +3987,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     /// </summary>
     internal (string? FinalText, List<Octopus.Remote.Protocol.AcpWorkNoteMessage>? Notes) GetRemoteTextAndNotes(int maxChars)
     {
-        var mdIndices = new List<int>(4);
+        List<int> mdIndices = [with(capacity: 4)];
         for (var i = 0; i < Segments.Count; i++)
         {
             if (Segments[i] is MarkdownSegment seg && !string.IsNullOrWhiteSpace(seg.Block.Text))
@@ -4763,9 +4763,9 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
 
         // 2. Tools + intermediate work notes (in order).
         var incomingTools = message.Tools ?? [];
-        var seenToolIds = new HashSet<string>(StringComparer.Ordinal);
-        var orderedToolVms = new List<ToolCallItemViewModel>(incomingTools.Count);
-        var orderedToolSteps = new List<WorkStepViewModel>(incomingTools.Count);
+        HashSet<string> seenToolIds = [with(StringComparer.Ordinal)];
+        List<ToolCallItemViewModel> orderedToolVms = [with(capacity: incomingTools.Count)];
+        List<WorkStepViewModel> orderedToolSteps = [with(capacity: incomingTools.Count)];
         foreach (var toolMsg in incomingTools)
         {
             var id = string.IsNullOrWhiteSpace(toolMsg.Id) ? $"tool-{orderedToolVms.Count + 1}" : toolMsg.Id;
@@ -5063,12 +5063,12 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
             OnPropertyChanged(nameof(HasPlan));
         }
 
-        var nextSegments = new List<AssistantSegment>(blocks.Count);
-        var nextWorkSteps = new List<WorkStepViewModel>(blocks.Count);
-        var seenMarkdownIds = new HashSet<string>(StringComparer.Ordinal);
-        var seenThoughtIds = new HashSet<string>(StringComparer.Ordinal);
-        var seenClusterKeys = new HashSet<string>(StringComparer.Ordinal);
-        var seenImageIds = new HashSet<string>(StringComparer.Ordinal);
+        List<AssistantSegment> nextSegments = [with(capacity: blocks.Count)];
+        List<WorkStepViewModel> nextWorkSteps = [with(capacity: blocks.Count)];
+        HashSet<string> seenMarkdownIds = [with(StringComparer.Ordinal)];
+        HashSet<string> seenThoughtIds = [with(StringComparer.Ordinal)];
+        HashSet<string> seenClusterKeys = [with(StringComparer.Ordinal)];
+        HashSet<string> seenImageIds = [with(StringComparer.Ordinal)];
 
         List<WorkStepViewModel>? pendingClusterSteps = null;
         string? pendingClusterKey = null;
@@ -5491,7 +5491,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
 
     private void SyncRemoteSegments(List<WorkStepViewModel> remoteSteps, bool isStreaming, string duration)
     {
-        var desired = new List<AssistantSegment>(2);
+        List<AssistantSegment> desired = [with(capacity: 2)];
         var hasWork = remoteSteps.Count > 0 || (isStreaming && !_hasMarkdownContent);
         if (hasWork)
         {
@@ -5646,7 +5646,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         if (isStreaming)
         {
             nextTitle = AppLangResources.Get(AppLangResourceKind.AgentGuiWorkAreaLabel);
-            var parts = new List<string>(6);
+            List<string> parts = [with(capacity: 6)];
             if (exec > 0) parts.Add(AppLangResources.Format(AppLangResourceKind.AgentGuiWorkCountExec, exec));
             if (search > 0) parts.Add(AppLangResources.Format(AppLangResourceKind.AgentGuiWorkCountSearch, search));
             if (read > 0) parts.Add(AppLangResources.Format(AppLangResourceKind.AgentGuiWorkCountRead, read));
@@ -5668,7 +5668,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
                 1 => AppLangResources.Get(AppLangResourceKind.AgentGuiWorkCompletedSingleStep),
                 _ => AppLangResources.Format(AppLangResourceKind.AgentGuiWorkCompletedSteps, countedSteps),
             };
-            var parts = new List<string>(6);
+            List<string> parts = [with(capacity: 6)];
             if (exec > 0) parts.Add(AppLangResources.Format(AppLangResourceKind.AgentGuiWorkShortExec, exec));
             if (search > 0) parts.Add(AppLangResources.Format(AppLangResourceKind.AgentGuiWorkShortSearch, search));
             if (read > 0) parts.Add(AppLangResources.Format(AppLangResourceKind.AgentGuiWorkShortRead, read));

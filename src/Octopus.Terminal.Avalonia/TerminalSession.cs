@@ -967,7 +967,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
             evictedCount = link.EvictedManualTurns;
             link.EvictedManualTurns = 0;
             if (link.PendingManualTurns.Count == 0) return;
-            target ??= new List<long>(link.PendingManualTurns.Count);
+            target ??= [with(capacity: link.PendingManualTurns.Count)];
             while (link.PendingManualTurns.Count > 0)
             {
                 target.Add(link.PendingManualTurns.Dequeue());

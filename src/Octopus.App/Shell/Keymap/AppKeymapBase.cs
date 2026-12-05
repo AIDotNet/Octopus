@@ -77,7 +77,7 @@ public abstract class AppKeymapBase : IAppKeymap, IDisposable
     {
         var gestures = GetGestures(command);
         var combos = new List<IReadOnlyList<string>>(gestures.Count);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
         foreach (var gesture in gestures)
         {
             var parts = Parts(gesture);
