@@ -1886,6 +1886,8 @@
     <unit id="ProvidersPreviewMaterialize"><segment><source>Launch Preview</source><target state="translated">物化预览</target></segment></unit>
     <unit id="ProvidersProtocolLabel"><segment><source>API Protocol</source><target state="translated">API 协议格式</target></segment></unit>
     <unit id="ProvidersBaseUrlLabel"><segment><source>Base URL</source><target state="translated">Base URL</target></segment></unit>
+    <unit id="ProvidersModelVendorLabel"><segment><source>Model vendor (optional)</source><target state="translated">模型供应商（可选）</target></segment></unit>
+    <unit id="ProvidersModelVendorHint"><segment><source>For independent judges, enter the actual model vendor, such as openai or anthropic. Leave this blank for unknown or mixed-vendor routes.</source><target state="translated">独立裁判需要实际的模型供应商，例如 openai 或 anthropic。来源未知或混用多家供应商时请留空。</target></segment></unit>
     <unit id="ProvidersApiKeyLabel"><segment><source>API Key</source><target state="translated">API Key</target></segment></unit>
     <unit id="ProvidersApiKeySavedHint"><segment><source>Stored securely in OS Keychain</source><target state="translated">已加密存入系统密钥库</target></segment></unit>
     <unit id="ProvidersIsolateDirLabel"><segment><source>Isolate agent config dir (avoid OAuth conflict)</source><target state="translated">隔离智能体配置目录（避免与官方 OAuth 冲突）</target></segment></unit>

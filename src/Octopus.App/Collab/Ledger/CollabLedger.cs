@@ -2221,6 +2221,98 @@ internal sealed class CollabLedger : IDisposable
         }
     }
 
+    /// <summary>
+    /// One coherent durable transition for a single inbox event: staging (validation + deferred append), the
+    /// inclusion check, persistence and rollback share one <see cref="_persistGate"/> critical section, so no
+    /// concurrent flush can capture a staged event that its own save later rejects. Publication is released only
+    /// when the saved projection provably contains the event; a failed save or a missing projection entry rolls
+    /// the event back before any other flush may persist it.
+    /// </summary>
+    /// <param name="stageLocked">
+    /// Runs under <see cref="Gate"/> inside the persistence critical section. Returning null aborts the transition
+    /// without side effects; otherwise it returns the appended, publication-deferred event.
+    /// </param>
+    public bool TryCommitEventTransition(
+        Func<CollabInboxEvent?> stageLocked,
+        Action<string> rollbackLocked,
+        Action<string>? onCommittedLocked,
+        out bool staged)
+    {
+        staged = false;
+        lock (_persistGate)
+        {
+            CollabLedgerDocument doc;
+            long snapshotVersion;
+            HashSet<string> snapshotBatchIds;
+            string eventId;
+            lock (Gate)
+            {
+                var stagedEvent = stageLocked();
+                if (stagedEvent is null) return true;
+                staged = true;
+                eventId = stagedEvent.EventId;
+
+                if (_store is null)
+                {
+                    onCommittedLocked?.Invoke(eventId);
+                    return true;
+                }
+                if (_disposed || _preserveStoreDocument)
+                {
+                    rollbackLocked(eventId);
+                    return false;
+                }
+
+                snapshotVersion = _dirtyVersion;
+                try
+                {
+                    PruneInMemoryIfOversizedLocked();
+                    doc = ToDocument();
+                    snapshotBatchIds = doc.Batches.Select(b => b.BatchId).ToHashSet(StringComparer.Ordinal);
+                }
+                catch
+                {
+                    rollbackLocked(eventId);
+                    throw;
+                }
+                if (!doc.Inbox.Any(e => string.Equals(e.EventId, eventId, StringComparison.Ordinal)))
+                {
+                    // Publication requires the event in the persisted projection; an aged-out or otherwise
+                    // excluded event must never surface as durable evidence.
+                    rollbackLocked(eventId);
+                    return false;
+                }
+            }
+
+            // Serialize and save outside Gate so concurrent collab operations never stall behind I/O,
+            // while _persistGate prevents any other flush from capturing the staged event before commit or rollback.
+            bool saved;
+            try
+            {
+                saved = _store.Save(stream => JsonSerializer.Serialize(stream, doc, Json.CollabLedgerDocument));
+            }
+            catch
+            {
+                lock (Gate) { rollbackLocked(eventId); }
+                throw;
+            }
+
+            lock (Gate)
+            {
+                if (saved)
+                {
+                    RecordPersistSuccessLocked(snapshotVersion, snapshotBatchIds);
+                    onCommittedLocked?.Invoke(eventId);
+                    return true;
+                }
+
+                rollbackLocked(eventId);
+                RecordPersistFailureLocked(snapshotVersion, isDisposing: false);
+                return false;
+            }
+        }
+    }
+
     private bool FlushCore(bool isDisposing, string? requiredBatchId = null)
     {
         if (_store is null) return true;
@@ -2785,7 +2877,8 @@ internal sealed class CollabLedger : IDisposable
         "fetched_head_sha", "fetched_diff_stat", "fetched_left_uncommitted", "auto_fetch_error",
         "thread_id", "status", "activity", "result", "reported_summary", "delivery_id",
         "result_delivery_id", "outcome", "exit_reason", "artifacts", "modified_files", "account_id",
-        "remote_host", "created", "completed", "seq",
+        "remote_host", "source_snapshot_id", "source_snapshot_fingerprint", "source_snapshot_head", "dedup_key",
+        "created", "completed", "seq",
     ];
 
     private static readonly HashSet<string> ThreadFields =
@@ -2927,6 +3020,10 @@ internal sealed class CollabLedger : IDisposable
                 ModifiedFiles = t.ModifiedFiles.Count > 0 ? [.. t.ModifiedFiles] : null,
                 AccountId = t.AccountId,
                 RemoteHost = t.RemoteHostId,
+                SourceSnapshotId = t.SourceSnapshotId,
+                SourceSnapshotFingerprint = t.SourceSnapshotFingerprint,
+                SourceSnapshotHead = t.SourceSnapshotHead,
+                DedupKey = t.DedupKey,
                 Created = t.CreatedAt,
                 Completed = t.CompletedAt,
                 Seq = t.UpdatedSeq,
@@ -3113,6 +3210,10 @@ internal sealed class CollabLedger : IDisposable
                 ModifiedFiles = t.ModifiedFiles is { Count: > 0 } tm ? [.. tm] : [],
                 AccountId = t.AccountId,
                 RemoteHostId = remoteHostId,
+                SourceSnapshotId = t.SourceSnapshotId,
+                SourceSnapshotFingerprint = t.SourceSnapshotFingerprint,
+                SourceSnapshotHead = t.SourceSnapshotHead,
+                DedupKey = t.DedupKey,
                 CreatedAt = t.Created ?? DateTimeOffset.UtcNow,
                 CompletedAt = t.Completed,
                 UpdatedSeq = t.Seq,

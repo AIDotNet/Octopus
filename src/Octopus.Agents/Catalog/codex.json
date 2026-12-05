@@ -4,6 +4,7 @@
   "name": "Codex CLI",
   "icon": "openai",
   "homepage": "https://github.com/openai/codex",
+  "modelVendor": "openai",
   "verified": true,
   "detect": {
     "executables": ["codex"],

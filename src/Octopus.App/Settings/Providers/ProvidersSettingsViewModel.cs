@@ -398,6 +398,7 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
         Name = record.Name ?? "";
         SelectedProtocol = record.Protocol.ToString();
         BaseUrl = record.BaseUrl ?? "";
+        ModelVendor = record.ModelVendor ?? "";
         AuthEnvPreference = string.IsNullOrWhiteSpace(record.AuthEnvPreference) ? "ANTHROPIC_AUTH_TOKEN" : record.AuthEnvPreference;
         IsEnabled = record.Enabled;
         IsolateConfigDir = record.IsolateConfigDir;
@@ -461,6 +462,7 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
     [ObservableProperty] public partial string Name { get; set; }
     [ObservableProperty] public partial string SelectedProtocol { get; set; }
     [ObservableProperty] public partial string BaseUrl { get; set; }
+    [ObservableProperty] public partial string ModelVendor { get; set; }
     [ObservableProperty] public partial string AuthEnvPreference { get; set; }
     [ObservableProperty] public partial string ApiKeyInput { get; set; } = "";
     [ObservableProperty] public partial bool HasSavedSecret { get; set; }
@@ -715,6 +717,7 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
             Name = (Name ?? "").Trim(),
             Protocol = protocol,
             BaseUrl = (BaseUrl ?? "").Trim().TrimEnd('/'),
+            ModelVendor = string.IsNullOrWhiteSpace(ModelVendor) ? null : ModelVendor.Trim(),
             AuthEnvPreference = protocol == ProviderProtocol.Anthropic ? AuthEnvPreference : null,
             Headers = new Dictionary<string, string>(_headers, StringComparer.Ordinal),
             Enabled = IsEnabled,

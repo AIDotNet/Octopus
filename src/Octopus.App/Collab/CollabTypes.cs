@@ -1,6 +1,8 @@
 using System.Text.Json.Nodes;
 using Octopus.Core.Agents;
+using Octopus.Core.Projects;
 using Octopus.Core.Terminals;
+using Octopus.FileSystem;
 
 namespace Octopus.App.Collab;
 
@@ -193,6 +195,18 @@ public sealed class CollabTaskRecord
     public int? FetchedLeftUncommitted { get; set; }
     /// <summary>Error text when auto_fetch failed on completion (non-fatal; caller can retry fetch_workspace).</summary>
     public string? AutoFetchError { get; set; }
+    /// <summary>Canonical local workspace path approved for artifact reads at delegation; null means no artifact access.</summary>
+    public string? ArtifactWorkspacePath { get; init; }
+    /// <summary>The exact workspace object approved for artifact reads at delegation. In-memory only; restored tasks have none.</summary>
+    public ProjectWorkspace? ArtifactWorkspace { get; init; }
+    public string? ArtifactWorkspaceId { get; init; }
+    public string? ArtifactWorkspaceBranch { get; init; }
+    /// <summary>Filesystem object identity of <see cref="ArtifactWorkspacePath"/> at delegation; null means unverified.</summary>
+    public FileSystemObjectIdentity? ArtifactWorkspaceIdentity { get; init; }
+    /// <summary>True when this delegation was admitted under the independent-judge policy.</summary>
+    public bool IndependentJudgeRequested { get; init; }
+    /// <summary>The immutable dispatch-time independent-judge classification used for idempotent keyed retries.</summary>
+    public string? IndependentJudgeReceiptJson { get; set; }
     public string? ThreadId { get; init; }
     public CollabTaskStatus Status { get; set; } = CollabTaskStatus.Running;
     public string? LatestActivity { get; set; }
@@ -215,6 +229,20 @@ public sealed class CollabTaskRecord
     public string? AccountId { get; init; }
     /// <summary>The paired host or Octopus Cloud device id running this task; null for tasks on this computer.</summary>
     public string? RemoteHostId { get; init; }
+    /// <summary>The exact snapshot receipt this delegation was materialized from; null for ordinary unpinned delegation.</summary>
+    public string? SourceSnapshotId { get; init; }
+    public string? SourceSnapshotFingerprint { get; init; }
+    public string? SourceSnapshotHead { get; init; }
+    /// <summary>The ordered context file names carried in the delegation envelope; part of exact retry identity.</summary>
+    public List<string> ContextFiles { get; init; } = [];
+    /// <summary>Caller-controlled retry correlation key; without one a pinned request intentionally creates a fresh seat.</summary>
+    public string? DedupKey { get; init; }
+    /// <summary>Hash of the full first-prompt and batch context an independent-judge key is bound to; in-memory/ledger metadata for retry equality.</summary>
+    public string? IndependentJudgeContextHash { get; init; }
+    /// <summary>The normalized batch input used when this keyed request was admitted; part of exact retry identity.</summary>
+    public string? BatchId { get; init; }
+    /// <summary>The normalized batch stage input used when this keyed request was admitted; part of exact retry identity.</summary>
+    public string? Stage { get; init; }
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? CompletedAt { get; set; }
 
@@ -360,7 +388,11 @@ public sealed record CollabLaunchEvidence(
     string? AccountId,
     string? BackendRef,
     string? Home = null,
-    bool AccountEnvironmentPresent = false);
+    bool AccountEnvironmentPresent = false,
+    string? ModelVendor = null,
+    string? ModelVendorSource = null,
+    long? Generation = null,
+    string? RuntimeSessionId = null);
 
 /// <summary>What a reporting surface did with a structured result for the mirrored turn.</summary>
 public enum CollabReportPublication
@@ -374,6 +406,14 @@ public enum CollabReportPublication
     /// <summary>The matching turn already ended, so attaching the result would rewrite a finished answer.</summary>
     TurnClosed = 3,
 }
+
+
+/// <summary>Immutable authority captured by the runtime that wrote an independent-judge initial prompt.</summary>
+public sealed record IndependentJudgeWriteAuthority(
+    ICollabSessionBridge Bridge,
+    long Generation,
+    string? RuntimeSessionId,
+    long Claim);
 
 /// <summary>Live collaboration handle implemented by an open ACP GUI tab, terminal bridge, or remote conversation mirror.</summary>
 public interface ICollabSessionBridge
@@ -407,6 +447,14 @@ public interface ICollabSessionBridge
     /// evidence belongs to an older generation. Preferred over reading the four properties separately.
     /// </summary>
     CollabLaunchEvidence? LaunchedEvidence => null;
+
+    /// <summary>
+    /// The live connection runtime generation of this exact bridge instance, read without taking any lock so it is
+    /// safe inside coordinator critical sections. A reconnect on the same session instance increments it, so an
+    /// authority pinned to an earlier generation can never match a retired runtime. Null when the bridge has no
+    /// generation concept.
+    /// </summary>
+    long? CurrentSessionGeneration => null;
 
     /// <summary>True when this bridge tracks which turn is currently running (for example, a live ACP GUI tab).</summary>
     bool TracksActiveTurn => false;
@@ -503,7 +551,10 @@ public sealed record CollabPeerInfo(
     string? ParentItemId,
     string? Isolation,
     string? Summary,
-    string? Host = null);
+    string? Host = null,
+    string? ModelVendor = null,
+    string? ModelVendorSource = null,
+    string? BackendRefKind = null);
 
 /// <summary>Read-only descriptor for one installed agent definition that can be spawned for delegation.</summary>
 public sealed record CollabAvailableAgentInfo(
@@ -511,7 +562,10 @@ public sealed record CollabAvailableAgentInfo(
     string Name,
     bool SupportsAcp,
     string DefaultSurface,
-    string[] Aliases);
+    string[] Aliases,
+    string? ModelVendor = null,
+    string? ModelVendorSource = null,
+    string? BackendRefKind = null);
 
 /// <summary>Descriptor of a structured mention inserted in the composer.</summary>
 public sealed record CollabMentionReference(

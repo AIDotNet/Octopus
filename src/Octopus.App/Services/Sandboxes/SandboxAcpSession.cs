@@ -207,6 +207,13 @@ public sealed class SandboxAcpSession(
         CancellationToken cancellationToken = default) =>
         RequireRuntime().PromptAsync(text, attachments, cancellationToken);
 
+    public Task<AcpPromptResult> PromptWithSubmissionCallbackAsync(
+        string text,
+        IReadOnlyList<AcpPromptAttachment>? attachments,
+        Action? onPromptWritten,
+        CancellationToken cancellationToken = default) =>
+        RequireRuntime().PromptAsync(text, attachments, cancellationToken, onPromptWritten);
+
     public Task CancelAsync() => _runtime?.CancelAsync() ?? Task.CompletedTask;
 
     public Task SetModeAsync(string modeId, CancellationToken cancellationToken = default) =>

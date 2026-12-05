@@ -510,7 +510,8 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     public async Task<AcpPromptResult> PromptAsync(
         string text,
         IReadOnlyList<AcpPromptAttachment>? attachments = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action? onPromptWritten = null)
     {
         var sessionId = RequireSessionId();
         var effectiveText = RewritePromptCommand(text);
@@ -567,7 +568,9 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                     ["prompt"] = blocks.DeepClone(),
                 };
                 Volatile.Write(ref _activeTurnOutputCount, 0);
-                var (responseTask, serverSettled) = _peer.SendRequestWithSettlement("session/prompt", req, timeout: null, cancellationToken);
+                var (responseTask, serverSettled) = _peer.SendRequestWithSettlement(
+                    "session/prompt", req, timeout: null, cancellationToken,
+                    onWritten: attempt == 0 ? onPromptWritten : null);
                 SetCurrentPromptServerSettled(serverSettled);
 
                 AcpPromptResult? parsed = null;

@@ -13,8 +13,7 @@ public sealed partial class CollabCoordinator
     private sealed record ResolvedDelegatedWorkspace(
         Project Project,
         ProjectWorkspace Workspace,
-        CollabTaskRecord? Task,
-        ProjectItem? TargetItem);
+        CollabTaskRecord? Task);
 
     /// <summary>
     /// Resolves a delegated workspace target (<c>task_id</c>, <c>session_id</c>, or <c>workspace_id</c>) and enforces strict
@@ -35,84 +34,85 @@ public sealed partial class CollabCoordinator
             return false;
         }
 
-        CollabTaskRecord? task = null;
-        var workspaceId = target.WorkspaceId;
-        var sessionId = target.SessionId;
-
+        var requestedSession = string.IsNullOrWhiteSpace(target.SessionId) ? null : target.SessionId;
+        var requestedWorkspace = string.IsNullOrWhiteSpace(target.WorkspaceId) ? null : target.WorkspaceId;
+        CollabTaskRecord? task;
         lock (_ledger.Gate)
         {
-            if (target.TaskId is { Length: > 0 } tid)
+            if (!string.IsNullOrWhiteSpace(target.TaskId))
             {
-                if (!_ledger.Tasks.TryGetValue(tid, out task))
+                if (!_ledger.Tasks.TryGetValue(target.TaskId, out task))
                 {
-                    error = $"Delegated task '{tid}' was not found.";
+                    error = $"Delegated task '{target.TaskId}' was not found.";
                     return false;
                 }
-                if (!IsCallerAuthorizedForTaskLocked(callerItemId, task))
-                {
-                    error = $"Forbidden: task '{tid}' is owned by another session.";
-                    return false;
-                }
-                sessionId ??= task.TargetItemId;
-                workspaceId ??= task.WorkspaceId;
             }
-            else if (sessionId is { Length: > 0 } sid)
+            else
             {
                 task = _ledger.Tasks.Values
-                    .Where(t => string.Equals(t.TargetItemId, sid, StringComparison.Ordinal))
+                    .Where(t => requestedSession is not null
+                        ? string.Equals(t.TargetItemId, requestedSession, StringComparison.Ordinal)
+                        : requestedWorkspace is not null && string.Equals(t.WorkspaceId, requestedWorkspace, StringComparison.Ordinal))
                     .OrderByDescending(t => t.CreatedAt)
                     .FirstOrDefault();
-                if (task is not null)
-                {
-                    if (!IsCallerAuthorizedForTaskLocked(callerItemId, task))
-                    {
-                        error = $"Forbidden: session '{sid}' is owned by another session.";
-                        return false;
-                    }
-                    workspaceId ??= task.WorkspaceId;
-                }
             }
-            else if (workspaceId is { Length: > 0 } wid)
+
+            if (task is not null && !IsCallerAuthorizedForTaskLocked(callerProject, callerItemId, task))
             {
-                task = _ledger.Tasks.Values
-                    .Where(t => string.Equals(t.WorkspaceId, wid, StringComparison.Ordinal))
-                    .OrderByDescending(t => t.CreatedAt)
-                    .FirstOrDefault();
-                if (task is not null)
-                {
-                    if (!IsCallerAuthorizedForTaskLocked(callerItemId, task))
-                    {
-                        error = $"Forbidden: workspace '{wid}' is owned by another session.";
-                        return false;
-                    }
-                    sessionId ??= task.TargetItemId;
-                }
+                error = "Forbidden: that delegation is owned by another session.";
+                return false;
             }
         }
 
-        var targetItem = sessionId is { Length: > 0 } ? _index.FindItem(sessionId) : null;
-        if (workspaceId is null && targetItem?.WorkspaceId is { Length: > 0 } itemWsId)
+        const string selectorMismatch = "The task_id, session_id, and workspace_id selectors must identify the same delegation.";
+        if (task is not null && requestedSession is not null
+            && !string.Equals(requestedSession, task.TargetItemId, StringComparison.Ordinal))
         {
-            workspaceId = itemWsId;
+            error = selectorMismatch;
+            return false;
         }
 
-        ProjectWorkspace? workspace = null;
-        if (workspaceId is { Length: > 0 })
+        var sessionId = task?.TargetItemId ?? requestedSession;
+        var targetItem = sessionId is null ? null : callerProject.Items.FirstOrDefault(item =>
+            string.Equals(item.Id, sessionId, StringComparison.Ordinal));
+        var recordedWorkspace = task?.WorkspaceId;
+        ProjectWorkspace? workspace;
+        if (!string.IsNullOrWhiteSpace(recordedWorkspace))
         {
-            workspace = _index.FindWorkspace(callerProject, workspaceId);
+            workspace = _index.FindWorkspace(callerProject, recordedWorkspace);
         }
-        if (workspace is null && task?.WorktreeBranch is { Length: > 0 } branch)
+        else if (task?.WorktreeBranch is { Length: > 0 } branch)
         {
-            workspace = callerProject.Workspaces.FirstOrDefault(w =>
-                w.IsDelegated
-                && string.Equals(w.Branch, branch, StringComparison.Ordinal)
+            // Older tasks can lack a workspace id. Derive the match from recorded Git identity without
+            // letting request selectors choose a different workspace. Require an unambiguous match.
+            var matches = callerProject.Workspaces.Where(candidate =>
+                candidate.IsDelegated && string.Equals(candidate.Branch, branch, StringComparison.Ordinal)
                 && (task.RemoteHostId is null
-                    ? !w.IsOnOtherDevice()
-                    : string.Equals(w.Device?.HostId, task.RemoteHostId, StringComparison.Ordinal)));
+                    ? !candidate.IsOnOtherDevice()
+                        && (task.WorktreePath is null || SameFilesystemPath(candidate.Path, task.WorktreePath))
+                    : string.Equals(candidate.Device?.HostId, task.RemoteHostId, StringComparison.Ordinal)))
+                .Take(2)
+                .ToArray();
+            workspace = matches.Length == 1 ? matches[0] : null;
         }
+        else
+        {
+            // A task for a shared or reused session supplies no workspace authority of its own.
+            // When a session was selected, resolve from its project item, never a separate request id.
+            var workspaceId = sessionId is null ? requestedWorkspace : targetItem?.WorkspaceId;
+            workspace = workspaceId is null ? null : _index.FindWorkspace(callerProject, workspaceId);
+        }
+
         if (workspace is null)
         {
             error = "No delegated branch workspace was found for that target in your project (it may have been shared or already removed).";
+            return false;
+        }
+        if ((requestedWorkspace is not null && !string.Equals(requestedWorkspace, workspace.Id, StringComparison.Ordinal))
+            || (requestedSession is not null && targetItem is not null
+                && !string.Equals(targetItem.WorkspaceId, workspace.Id, StringComparison.Ordinal)))
+        {
+            error = selectorMismatch;
             return false;
         }
         if (!workspace.IsDelegated)
@@ -121,47 +121,45 @@ public sealed partial class CollabCoordinator
             return false;
         }
 
-        // If no task record was found (e.g. looked up by session_id or workspace_id directly), verify structural lineage.
-        if (task is null)
+        // Only a task bound to this workspace can confer its authorization. Old and reused sessions can
+        // fall back to structural lineage, but only through items that actually belong to this workspace.
+        var taskOwnsWorkspace = task is not null
+            && (!string.IsNullOrWhiteSpace(recordedWorkspace)
+                || (task.WorktreeBranch is { Length: > 0 }
+                    && string.Equals(targetItem?.WorkspaceId, workspace.Id, StringComparison.Ordinal)));
+        if (!taskOwnsWorkspace && !callerProject.Items.Any(item =>
+                string.Equals(item.WorkspaceId, workspace.Id, StringComparison.Ordinal)
+                && IsStructuralAncestor(callerProject, callerItemId, item.Id)))
         {
-            var wsItems = callerProject.Items.Where(i => string.Equals(i.WorkspaceId, workspace.Id, StringComparison.Ordinal)).ToList();
-            if (targetItem is not null && !wsItems.Any(i => string.Equals(i.Id, targetItem.Id, StringComparison.Ordinal)))
-            {
-                wsItems.Add(targetItem);
-            }
-            var ownsAny = wsItems.Any(i => IsStructuralAncestor(callerProject, callerItemId, i.Id));
-            if (!ownsAny)
-            {
-                error = $"Forbidden: workspace '{workspace.DisplayName}' does not belong to your session's delegation tree.";
-                return false;
-            }
+            error = $"Forbidden: workspace '{workspace.DisplayName}' does not belong to your session's delegation tree.";
+            return false;
         }
 
-        resolved = new ResolvedDelegatedWorkspace(callerProject, workspace, task, targetItem);
+        resolved = new ResolvedDelegatedWorkspace(callerProject, workspace, taskOwnsWorkspace ? task : null);
         error = null;
         return true;
     }
 
-    private bool IsCallerAuthorizedForTaskLocked(string callerItemId, CollabTaskRecord task)
+    private bool IsCallerAuthorizedForTaskLocked(Project project, string callerItemId, CollabTaskRecord task)
     {
-        if (string.Equals(task.CallerItemId, callerItemId, StringComparison.Ordinal)) return true;
-        // Walk up delegation chain via tasks so an orchestrator can manage grandchild workspaces too.
-        var current = task.CallerItemId;
-        HashSet<string> visited = [with(StringComparer.Ordinal), task.TargetItemId];
-        while (!string.IsNullOrEmpty(current) && visited.Add(current))
+        var current = task;
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        while (visited.Add(current.TaskId))
         {
-            if (string.Equals(current, callerItemId, StringComparison.Ordinal)) return true;
-            var parentTask = _ledger.Tasks.Values
-                .Where(t => string.Equals(t.TargetItemId, current, StringComparison.Ordinal))
-                .OrderByDescending(t => t.CreatedAt)
-                .FirstOrDefault();
-            if (parentTask is not null)
+            if (string.Equals(current.CallerItemId, callerItemId, StringComparison.Ordinal)
+                || IsStructuralAncestor(project, callerItemId, current.CallerItemId))
             {
-                current = parentTask.CallerItemId;
-                continue;
+                return true;
             }
-            var item = _index.FindItem(current);
-            current = item?.ParentItemId;
+            // Only the recorded parent delivery may confer authority. A later task reusing the same
+            // session is not part of this task's ancestry.
+            if (_ledger.GetParentTaskId(current.TaskId) is not { } parentId
+                || !_ledger.Tasks.TryGetValue(parentId, out var parent)
+                || !string.Equals(parent.TargetItemId, current.CallerItemId, StringComparison.Ordinal))
+            {
+                break;
+            }
+            current = parent;
         }
         return false;
     }

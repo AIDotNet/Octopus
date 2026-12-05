@@ -1885,6 +1885,8 @@
     <unit id="ProvidersPreviewMaterialize"><segment><source>Launch Preview</source></segment></unit>
     <unit id="ProvidersProtocolLabel"><segment><source>API Protocol</source></segment></unit>
     <unit id="ProvidersBaseUrlLabel"><segment><source>Base URL</source></segment></unit>
+    <unit id="ProvidersModelVendorLabel"><segment><source>Model vendor (optional)</source></segment></unit>
+    <unit id="ProvidersModelVendorHint"><segment><source>For independent judges, enter the actual model vendor, such as openai or anthropic. Leave this blank for unknown or mixed-vendor routes.</source></segment></unit>
     <unit id="ProvidersApiKeyLabel"><segment><source>API Key</source></segment></unit>
     <unit id="ProvidersApiKeySavedHint"><segment><source>Stored securely in OS Keychain</source></segment></unit>
     <unit id="ProvidersIsolateDirLabel"><segment><source>Isolate agent config dir (avoid OAuth conflict)</source></segment></unit>
