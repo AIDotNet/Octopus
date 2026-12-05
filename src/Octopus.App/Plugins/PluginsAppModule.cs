@@ -48,6 +48,33 @@ internal static class PluginsAppModule
         return OperatingSystem.IsMacOS() && Directory.Exists(bundle) ? bundle : beside;
     }
 
+    /// <summary>True when <paramref name="cwd"/> is the current project folder or a folder inside it.</summary>
+    private static bool IsInsideCurrentProject(IProjectService projects, string cwd)
+    {
+        if (projects.Current?.Path is not { Length: > 0 } root) return false;
+        try
+        {
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var full = RealPath(cwd);
+            var project = RealPath(root);
+            return full.Equals(project, comparison)
+                || full.StartsWith(project + Path.DirectorySeparatorChar, comparison);
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException or IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Full path with symbolic links and junctions resolved, so a link inside the project cannot escape it.</summary>
+    private static string RealPath(string path)
+    {
+        var full = Path.GetFullPath(path);
+        var info = new DirectoryInfo(full);
+        var target = info.ResolveLinkTarget(returnFinalTarget: true);
+        return Path.TrimEndingDirectorySeparator(target?.FullName ?? info.FullName);
+    }
+
     public static void Register(IServiceCollection services)
     {
         services.AddOctopusPlugins(AppVersion(), new PluginCatalogOptions
@@ -99,7 +126,16 @@ internal static class PluginsAppModule
         services.AddSingleton<IPluginApiModule, SystemMetricsModule>();
         services.AddSingleton<IPluginApiModule, GitModule>();
         services.AddSingleton<IPluginApiModule, AgentsListModule>();
-        services.AddSingleton<IPluginApiModule, ProcessModule>();
+        services.AddSingleton<ProcessModule>(p => new ProcessModule(
+            p.GetRequiredService<IExecutableLocator>(),
+            p.GetRequiredService<ILoginEnvironment>(),
+            p.GetService<IPluginSystemService>())
+        {
+            // Plugins may run allow-listed programs in the current project (e.g. git worktrees for isolated agent
+            // runs), never in an arbitrary folder.
+            WorkingDirectoryCheck = (_, cwd) => IsInsideCurrentProject(p.GetRequiredService<IProjectService>(), cwd),
+        });
+        services.AddSingleton<IPluginApiModule>(p => p.GetRequiredService<ProcessModule>());
         services.AddSingleton<IPluginApiModule, NetModule>();
         services.AddSingleton<ChannelsModule>();
         services.AddSingleton<IPluginApiModule>(p => p.GetRequiredService<ChannelsModule>());
