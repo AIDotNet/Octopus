@@ -65,6 +65,7 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private IPluginRuntime? _runtime;
     private long _nextCall;
+    private int _activationVersion;
     private PluginHostState _state = PluginHostState.Inactive;
 
     internal PluginHost(PluginPackage package, PluginGrants grants, IPluginHostOwner owner)
@@ -82,6 +83,9 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
     public PluginGrants Grants { get; internal set; }
     public string? LastError { get; private set; }
     public DateTimeOffset? ActivatedAt { get; private set; }
+
+    /// <summary>Changes each time this host starts a new runtime, including after a crash.</summary>
+    public int ActivationVersion => Volatile.Read(ref _activationVersion);
 
     public PluginHostState State
     {
@@ -114,7 +118,7 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
     // ---------------------------------------------------------------- lifecycle
 
     /// <summary>Loads the code and runs <c>activate()</c>. Safe to call while already running.</summary>
-    internal async Task ActivateAsync(CancellationToken cancellationToken)
+    internal async Task ActivateAsync(CancellationToken cancellationToken, bool onlyIfAvailable = false)
     {
         await _lifecycle.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -123,6 +127,9 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
             {
                 return;
             }
+            // The host can fail or crash while an activation waiter is queued for the lifecycle lock.
+            if (onlyIfAvailable && State is PluginHostState.Failed or PluginHostState.Stopped or PluginHostState.Crashed) return;
+            Interlocked.Increment(ref _activationVersion);
             State = PluginHostState.Activating;
             LastError = null;
             Directory.CreateDirectory(DataDirectory);

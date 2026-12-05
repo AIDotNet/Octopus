@@ -29,8 +29,10 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
     private readonly IProjectService _projects;
     private readonly Border _host = new();
     private PluginHost? _plugin;
+    private int _activationVersion;
     private UiRenderer? _renderer;
     private Control? _rendered;
+    private bool _waitingForProvider;
     private bool _opening;
     private bool _open;
     private bool _closed;
@@ -61,7 +63,7 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
     {
         base.OnAttachedToVisualTree(e);
         SetVisible(true);
-        if (!_open && !_opening && !_closed) _ = OpenAsync();
+        _ = OpenAsync();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -84,89 +86,126 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
 
     private async Task OpenAsync()
     {
+        if (_closed || _open || _opening) return;
         _opening = true;
         try
         {
-            ShowLoading();
-            if (_workbench.FindView(_item.ViewId) is not var (owner, view))
+            do
             {
-                ShowUnavailable(
-                    PluginText.Get("提供这个视图的插件没有安装或已停用。", "The plugin that provides this view is not installed or is disabled."),
-                    _item.ViewId);
-                return;
-            }
-            var plugin = await _workbench.Manager.EnsureActiveAsync(owner.Id);
-            if (_closed) return;
-            if (plugin is null)
-            {
-                ShowError(PluginText.Get($"插件 {PluginWorkbench.NameOf(owner)} 没有运行。", $"The plugin {PluginWorkbench.NameOf(owner)} is not running."), owner.LastError);
-                return;
-            }
-            for (var attempt = 0; attempt < 20 && !plugin.Providers.Contains(("view", view.Id)) && !_closed; attempt++)
-            {
-                await Task.Delay(10);
-            }
-            if (_closed) return;
-            if (!plugin.Providers.Contains(("view", view.Id)))
-            {
-                ShowError(
-                    PluginText.Get("插件没有为这个视图注册实现。", "The plugin did not register this view."),
-                    $"octopus.views.register('{view.Id}', …) was not called in activate().");
-                return;
-            }
-            _plugin = plugin;
-            _renderer = new UiRenderer(_workbench.SinkFor(plugin, InstanceId), plugin.Package.Directory, () => plugin.Grants.Has("net") ? plugin.Grants.Details("net") : []);
-            _workbench.Attach(plugin.Id, InstanceId, this);
-            var context = new JsonObject
-            {
-                ["instanceId"] = InstanceId,
-                ["project"] = new JsonObject
+                var resolution = _workbench.FindView(_item.ViewId);
+                _plugin = resolution?.Host;
+                _activationVersion = _plugin?.ActivationVersion ?? 0;
+                _waitingForProvider = false;
+                if (resolution is not var (owner, view))
                 {
-                    ["id"] = _project.Id,
-                    ["name"] = _project.Name,
-                    ["path"] = _project.Path,
-                    ["deviceKey"] = DeviceKeys.Of(_project),
-                    ["locationKind"] = _project.RemoteHost is { Length: > 0 } ? "remote" : _project.SshHost is { Length: > 0 } ? "ssh" : "local",
-                    ["sshHost"] = _project.SshHost,
-                    ["remoteHost"] = _project.RemoteHost,
-                },
-                ["state"] = PluginWorkbench.ParseState(_item.ViewState),
-                ["visible"] = _visible,
-                ["size"] = SizeOf(Bounds.Size),
-            };
-            if (_closed)
-            {
-                _workbench.Detach(plugin.Id, InstanceId, this);
-                return;
+                    ShowUnavailable(
+                        PluginText.Get("提供这个视图的插件没有安装或已停用。", "The plugin that provides this view is not installed or is disabled."),
+                        _item.ViewId);
+                    return;
+                }
+
+                ShowLoading();
+                await OpenViewAsync(owner, view.Id);
             }
-            var json = await plugin.InvokeAsync("view.open", new JsonArray(JsonValue.Create("view"), JsonValue.Create(view.Id), context), OpenTimeout);
-            var result = JsonNode.Parse(json) as JsonObject;
-            if (_closed)
-            {
-                _workbench.Detach(plugin.Id, InstanceId, this);
-                await PluginWorkbench.InvokeQuietlyAsync(plugin, "view.close", new JsonArray(JsonValue.Create(InstanceId)), TimeSpan.FromSeconds(2));
-                return;
-            }
-            _open = true;
-            Render(result?["tree"]);
-        }
-        catch (PluginInvokeException e)
-        {
-            ShowError(PluginText.Get("视图打开失败。", "The view failed to open."), e.Message);
-        }
-        catch (TimeoutException e)
-        {
-            ShowError(PluginText.Get("视图打开超时。", "The view took too long to open."), e.Message);
-        }
-        catch (JsonException e)
-        {
-            ShowError(PluginText.Get("视图返回的内容无法读取。", "The view returned something that cannot be read."), e.Message);
+            // Host or registration changes may have arrived while the attempt was in flight.
+            while (!_open && ShouldReopen());
         }
         finally
         {
             _opening = false;
         }
     }
+
+    private async Task OpenViewAsync(PluginHost owner, string viewId)
+    {
+        var plugin = await _workbench.Manager.EnsureActiveAsync(owner.Id, waitForActivation: true);
+        if (_closed || !IsCurrentOwner(owner)) return;
+        if (plugin is null)
+        {
+            if (owner.State != PluginHostState.Crashed)
+                ShowError(PluginText.Get($"插件 {PluginWorkbench.NameOf(owner)} 没有运行。", $"The plugin {PluginWorkbench.NameOf(owner)} is not running."), owner.LastError);
+            return;
+        }
+        if (!ReferenceEquals(plugin, owner)) return;
+
+        var activation = _activationVersion = plugin.ActivationVersion;
+        if (!plugin.Providers.Contains(("view", viewId)))
+        {
+            _waitingForProvider = true;
+            ShowError(
+                PluginText.Get("插件没有为这个视图注册实现。", "The plugin did not register this view."),
+                $"octopus.views.register('{viewId}', …) was not called in activate().");
+            return;
+        }
+
+        var context = new JsonObject
+        {
+            ["instanceId"] = InstanceId,
+            ["project"] = new JsonObject
+            {
+                ["id"] = _project.Id,
+                ["name"] = _project.Name,
+                ["path"] = _project.Path,
+                ["deviceKey"] = DeviceKeys.Of(_project),
+                ["locationKind"] = _project.RemoteHost is { Length: > 0 } ? "remote" : _project.SshHost is { Length: > 0 } ? "ssh" : "local",
+                ["sshHost"] = _project.SshHost,
+                ["remoteHost"] = _project.RemoteHost,
+            },
+            ["state"] = PluginWorkbench.ParseState(_item.ViewState),
+            ["visible"] = _visible,
+            ["size"] = SizeOf(Bounds.Size),
+        };
+        _renderer = new UiRenderer(_workbench.SinkFor(plugin, InstanceId), plugin.Package.Directory, () => plugin.Grants.Has("net") ? plugin.Grants.Details("net") : []);
+        _workbench.Attach(plugin.Id, InstanceId, this);
+        Exception? failure = null;
+        try
+        {
+            var json = await plugin.InvokeAsync("view.open", new JsonArray(JsonValue.Create("view"), JsonValue.Create(viewId), context), OpenTimeout);
+            if (!_closed && IsCurrentOwner(plugin) && IsRunningActivation(plugin, activation))
+            {
+                var result = JsonNode.Parse(json) as JsonObject;
+                Render(result?["tree"]);
+                _open = true;
+            }
+        }
+        catch (Exception e) when (e is PluginInvokeException or TimeoutException or JsonException)
+        {
+            failure = e;
+        }
+        finally
+        {
+            if (!_open)
+            {
+                _workbench.Detach(plugin.Id, InstanceId, this);
+                _renderer = null;
+                if (IsRunningActivation(plugin, activation)) await CloseViewAsync(plugin);
+            }
+        }
+
+        if (_closed || _open || !IsCurrentOwner(plugin) || plugin.ActivationVersion != activation) return;
+        if (plugin.State is PluginHostState.Stopped or PluginHostState.Failed)
+        {
+            ShowStopped(plugin);
+        }
+        else if (failure is not null && plugin.State == PluginHostState.Running)
+        {
+            var message = failure switch
+            {
+                TimeoutException => PluginText.Get("视图打开超时。", "The view took too long to open."),
+                JsonException => PluginText.Get("视图返回的内容无法读取。", "The view returned something that cannot be read."),
+                _ => PluginText.Get("视图打开失败。", "The view failed to open."),
+            };
+            ShowError(message, failure.Message);
+        }
+    }
+
+    private bool IsCurrentOwner(PluginHost plugin) => ReferenceEquals(_workbench.FindView(_item.ViewId)?.Host, plugin);
+
+    private static bool IsRunningActivation(PluginHost plugin, int activation) =>
+        plugin.State == PluginHostState.Running && plugin.ActivationVersion == activation;
+
+    private Task<string?> CloseViewAsync(PluginHost plugin) =>
+        PluginWorkbench.InvokeQuietlyAsync(plugin, "view.close", new JsonArray(JsonValue.Create(InstanceId)), TimeSpan.FromSeconds(2));
 
     private static JsonObject SizeOf(Size size) => new()
     {
@@ -204,6 +243,7 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
 
     public void Chrome(JsonObject change)
     {
+        if (_closed || (_opening && _plugin is { } plugin && !IsCurrentOwner(plugin))) return;
         if (change["title"] is JsonValue t && t.TryGetValue<string>(out var title)) _projects.SetItemTitle(_item.Id, title);
         if (change.ContainsKey("badge")) Badge = change["badge"] is JsonValue b && b.TryGetValue<string>(out var badge) ? badge : change["badge"]?.ToJsonString();
         if (change["dirty"] is JsonValue d && d.TryGetValue<bool>(out var dirty)) IsDirty = dirty;
@@ -218,37 +258,37 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
 
     private static bool CanOpen(PluginHostState state) => state is PluginHostState.Inactive or PluginHostState.Activating or PluginHostState.Running;
 
+    private bool ShouldReopen()
+    {
+        if (_closed || !_visible) return false;
+        if (_workbench.FindView(_item.ViewId) is not var (owner, view)) return _plugin is not null;
+        return !ReferenceEquals(owner, _plugin) || (CanOpen(owner.State)
+            && (owner.ActivationVersion != _activationVersion || (_waitingForProvider && owner.Providers.Contains(("view", view.Id)))));
+    }
+
     private void OnHostChanged(object? sender, PluginHost host)
     {
         Dispatcher.UIThread.Post(() =>
         {
             if (_closed) return;
-            var resolution = _workbench.FindView(_item.ViewId);
-            var isCurrentContributor = resolution.HasValue && ReferenceEquals(resolution.Value.Host, host);
-            var isOpenPlugin = ReferenceEquals(_plugin, host);
-            if (!isCurrentContributor && !isOpenPlugin) return;
-            switch (host.State)
+            var owner = _workbench.FindView(_item.ViewId)?.Host;
+            if (!ReferenceEquals(owner, host) && !ReferenceEquals(_plugin, host)) return;
+            if (_open && _plugin is { } plugin && (!ReferenceEquals(owner, plugin) || !IsRunningActivation(plugin, _activationVersion)))
             {
-                case PluginHostState.Crashed or PluginHostState.Stopped or PluginHostState.Failed or PluginHostState.Inactive when _open && isOpenPlugin:
-                    _open = false;
-                    _workbench.Detach(host.Id, InstanceId, this);
-                    if (host.State == PluginHostState.Crashed)
-                    {
-                        // Restarted automatically after a back-off: open again when it is running.
-                        ShowLoading();
-                    }
-                    else
-                    {
-                        ShowError(PluginText.Get("插件已停止。", "The plugin stopped."), host.LastError);
-                    }
-                    if (resolution.HasValue && !ReferenceEquals(resolution.Value.Host, host) && CanOpen(resolution.Value.Host.State) && !_opening && _visible)
-                    {
-                        _ = OpenAsync();
-                    }
-                    break;
-                case PluginHostState.Inactive or PluginHostState.Activating or PluginHostState.Running when !_open && !_opening && _visible && isCurrentContributor:
-                    _ = OpenAsync();
-                    break;
+                _open = false;
+                _workbench.Detach(plugin.Id, InstanceId, this);
+                _renderer = null;
+                if (IsRunningActivation(plugin, _activationVersion)) _ = CloseViewAsync(plugin);
+                ShowLoading();
+            }
+            if (_open || _opening) return;
+            if (ShouldReopen())
+            {
+                _ = OpenAsync();
+            }
+            else if (ReferenceEquals(owner, host) && host.State is (PluginHostState.Stopped or PluginHostState.Failed) && _host.Child is Skeleton)
+            {
+                ShowStopped(host);
             }
         });
     }
@@ -257,9 +297,12 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
     {
         Dispatcher.UIThread.Post(() =>
         {
-            if (_closed || _open || _opening || !_visible) return;
-            if (_workbench.FindView(_item.ViewId) is not var (owner, view) || !ReferenceEquals(owner, host)) return;
-            if (host.Providers.Contains(("view", view.Id))) _ = OpenAsync();
+            if (_closed || !_visible || !_waitingForProvider || _open || _opening || !ReferenceEquals(_plugin, host)) return;
+            if (_workbench.FindView(_item.ViewId) is var (owner, view) && ReferenceEquals(owner, host)
+                && CanOpen(host.State) && host.Providers.Contains(("view", view.Id)))
+            {
+                _ = OpenAsync();
+            }
         });
     }
 
@@ -292,11 +335,12 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
         var retry = new TKCode.Arc.Button { Content = PluginText.Get("重试", "Retry"), Variant = ButtonVariant.Secondary, Size = ControlSize.Small };
         retry.Click += async (_, _) =>
         {
+            if (_closed || _opening || _open) return;
             if (_workbench.FindView(_item.ViewId) is var (owner, _) && owner.State is PluginHostState.Stopped or PluginHostState.Failed)
             {
                 await _workbench.Manager.ReloadAsync(owner.Id);
             }
-            if (!_closed && !_open && !_opening) await OpenAsync();
+            await OpenAsync();
         };
         _host.Child = new StackPanel
         {
@@ -312,6 +356,9 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
         };
     }
 
+    private void ShowStopped(PluginHost plugin) =>
+        ShowError(PluginText.Get("插件已停止。", "The plugin stopped."), plugin.LastError);
+
     // ---------------------------------------------------------------- ITabContent
 
     public Task<bool> HasRunningChildAsync() => Task.FromResult(false);
@@ -320,41 +367,43 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
 
     public async Task CloseAsync()
     {
+        if (_closed) return;
         _closed = true;
         _workbench.Manager.HostChanged -= OnHostChanged;
         _workbench.Manager.RegistrationsChanged -= OnRegistrationsChanged;
-        if (_plugin is { } plugin)
-        {
-            if (_open)
-            {
-                _open = false;
-                var state = await PluginWorkbench.InvokeQuietlyAsync(plugin, "view.getState", new JsonArray(JsonValue.Create(InstanceId)), TimeSpan.FromSeconds(2));
-                if (state is not null && state != "null")
-                {
-                    SaveState(PluginWorkbench.ParseState(state));
-                }
-                await PluginWorkbench.InvokeQuietlyAsync(plugin, "view.close", new JsonArray(JsonValue.Create(InstanceId)), TimeSpan.FromSeconds(2));
-            }
-            _workbench.Detach(plugin.Id, InstanceId, this);
-        }
+        await ReleaseViewAsync();
         UiRenderer.DisposeTree(_rendered);
         _rendered = null;
+        _renderer = null;
         _host.Child = null;
     }
 
     /// <summary>"Restart" on a plugin tab opens the view again (its state is kept).</summary>
     public async Task RestartAsync()
     {
-        if (_plugin is { } plugin && _open)
+        if (_closed || _opening) return;
+        _opening = true;
+        try
         {
-            _open = false;
-            var state = await PluginWorkbench.InvokeQuietlyAsync(plugin, "view.getState", new JsonArray(JsonValue.Create(InstanceId)), TimeSpan.FromSeconds(2));
-            if (state is not null && state != "null") SaveState(PluginWorkbench.ParseState(state));
-            await PluginWorkbench.InvokeQuietlyAsync(plugin, "view.close", new JsonArray(JsonValue.Create(InstanceId)), TimeSpan.FromSeconds(2));
-            _workbench.Detach(plugin.Id, InstanceId, this);
+            await ReleaseViewAsync();
         }
-        _closed = false;
+        finally
+        {
+            _opening = false;
+        }
         await OpenAsync();
+    }
+
+    private async Task ReleaseViewAsync()
+    {
+        if (_plugin is not { } plugin) return;
+        _workbench.Detach(plugin.Id, InstanceId, this);
+        if (!_open) return;
+        _open = false;
+        if (!IsRunningActivation(plugin, _activationVersion)) return;
+        var state = await PluginWorkbench.InvokeQuietlyAsync(plugin, "view.getState", new JsonArray(JsonValue.Create(InstanceId)), TimeSpan.FromSeconds(2));
+        if (state is not null && state != "null") SaveState(PluginWorkbench.ParseState(state));
+        if (IsRunningActivation(plugin, _activationVersion)) await CloseViewAsync(plugin);
     }
 
     public void FocusContent()
