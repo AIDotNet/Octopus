@@ -1869,6 +1869,8 @@
                 <ItemsControl.ItemTemplate>
                     <DataTemplate DataType="ws:ConversationSlashCommand">
                         <Button Classes="optionChip"
+                                Focusable="False"
+                                Click="OnSlashCommandChipClick"
                                 Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).InsertSlashCommandCommand}"
                                 CommandParameter="{Binding}">
                             <StackPanel Spacing="1">
@@ -2411,6 +2413,8 @@
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate DataType="ws:ConversationSlashCommand">
                                     <Button Classes="optionChip"
+                                            Focusable="False"
+                                            Click="OnSlashCommandChipClick"
                                             Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).InsertSlashCommandCommand}"
                                             CommandParameter="{Binding}">
                                         <StackPanel Spacing="1">

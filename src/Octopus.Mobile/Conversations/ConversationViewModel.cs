@@ -814,6 +814,12 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
 
     private void UpdateInlineStrips()
     {
+        if (Voice.IsVoiceMode)
+        {
+            CloseCommandStrip();
+            CloseMentionStrip();
+            return;
+        }
         if (SlashCommandPicker.TryParseLeadingSlashQuery(PromptText, Composer.HasCommands, out var slashQuery))
         {
             CloseMentionStrip();
@@ -1273,6 +1279,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         conversation.Tasks.CollectionChanged += OnTasksChanged;
         conversation.QueuedPrompts.CollectionChanged += OnQueuedPromptsChanged;
         conversation.Composer.PropertyChanged += OnComposerChanged;
+        UpdateInlineStrips();
         WatchTasks();
         OnPropertyChanged(nameof(Conversation));
         NotifyState();

@@ -1,10 +1,16 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.VisualTree;
 using Octopus.Mobile.Conversations;
 using Octopus.Mobile.Demo;
 using Octopus.Mobile.Hosts;
+using Octopus.Mobile.Workspace;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Tests;
+using TKCode.Arc.Mobile;
 using Xunit;
 
 namespace Octopus.Mobile.Tests;
@@ -22,6 +28,176 @@ public class ConversationSlashCommandTests
         Assert.True(Phone.Until(() => phone.Top<ConversationPage>().DataContext is ConversationViewModel { IsLoaded: true }));
         var page = phone.Top<ConversationPage>();
         return (page, (ConversationViewModel)page.DataContext!);
+    }
+
+    private sealed class RealConversationFixture : IAsyncDisposable
+    {
+        private RealConversationFixture(FakeRelay relay, Computer studio, RealPhone device, FakeConversation hostConversation)
+        {
+            Relay = relay;
+            Studio = studio;
+            Device = device;
+            HostConversation = hostConversation;
+        }
+
+        private FakeRelay Relay { get; }
+        private Computer Studio { get; }
+        private RealPhone Device { get; }
+        public FakeConversation HostConversation { get; }
+
+        public static async Task<RealConversationFixture> StartAsync()
+        {
+            var relay = new FakeRelay();
+            var studio = await Computer.StartAsync(relay);
+            var project = studio.Workspace.AddProject("Octopus", "/home/ada/code/Octopus");
+            var item = studio.Workspace.AddItem(project, "接口文档", "claude", surface: ItemSurfaces.Gui);
+            var hostConversation = studio.Workspace.ConversationOf(item.Id);
+            hostConversation.SetCommands(
+                new AcpSlashCommandMessage { Name = "review", Description = "Review the diff", InputHint = "[path]", IsSkill = true },
+                new AcpSlashCommandMessage { Name = "compact", Description = "Compact context" });
+
+            var device = new RealPhone(relay);
+            device.SignIn(relay);
+            device.Pair(studio);
+            device.Model<HostsViewModel>().Online.Single().OpenCommand.Execute(null);
+            Assert.True(Phone.Until(() => device.Shell.Top is HostPage), "the host page opens");
+            return new RealConversationFixture(relay, studio, device, hostConversation);
+        }
+
+        public ConversationViewModel ShowConversation()
+        {
+            var host = Device.Model<HostViewModel>().Host;
+            var session = host.Projects[0].Sessions.Single();
+            Device.Shell.ShowSession(session);
+            return Device.Model<ConversationViewModel>();
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            Device.Dispose();
+            await Studio.DisposeAsync();
+            await Relay.DisposeAsync();
+        }
+    }
+
+    private static Avalonia.Controls.Button WaitForChip(ScrollViewer strip, string name)
+    {
+        Avalonia.Controls.Button? chip = null;
+        Assert.True(Phone.Until(() =>
+        {
+            chip = strip.GetVisualDescendants().OfType<Avalonia.Controls.Button>()
+                .FirstOrDefault(button => button.DataContext is ConversationSlashCommand command && command.Name == name && button.IsEffectivelyVisible);
+            return chip is not null;
+        }), $"the rendered /{name} chip appears");
+        return chip!;
+    }
+
+    private static void Click(Phone phone, Control control)
+    {
+        Point? previous = null;
+        Point point = default;
+        Assert.True(Phone.Until(() =>
+        {
+            var candidate = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), phone.Window);
+            if (candidate is not { } center || !control.IsEffectivelyVisible || !control.IsEffectivelyEnabled ||
+                phone.Window.InputHitTest(center) is not Visual hit || (hit != control && !hit.GetVisualAncestors().Contains(control)))
+            {
+                previous = null;
+                return false;
+            }
+
+            var stable = center == previous;
+            previous = point = center;
+            return stable;
+        }), $"{control.Name ?? control.GetType().Name} never became tappable.");
+        phone.Window.MouseDown(point, MouseButton.Left);
+        phone.Window.MouseUp(point, MouseButton.Left);
+        Phone.Pump();
+    }
+
+    [AvaloniaFact]
+    public void Compact_chip_tap_keeps_prompt_focus_and_immediate_text_input()
+    {
+        using var phone = new Phone();
+        var (page, vm) = OpenDemoConversation(phone);
+        var field = page.FindControl<TextArea>("PromptField")!;
+        var strip = page.FindControl<ScrollViewer>("CommandStrip")!;
+
+        vm.PromptText = "/";
+        vm.PromptCaretIndex = 1;
+        var chip = WaitForChip(strip, "review");
+        field.Focus();
+        Phone.Pump();
+        Assert.True(field.IsFocused);
+
+        Click(phone, chip);
+        Assert.Equal("/review ", vm.PromptText);
+        Assert.True(field.IsFocused, "tapping the compact command chip keeps the composer focused");
+        phone.Window.KeyTextInput("args");
+        Phone.Pump();
+        Assert.Equal("/review args", field.Text);
+        Assert.Equal("/review args", vm.PromptText);
+    }
+
+    [AvaloniaFact]
+    public void Expanded_chip_tap_keeps_prompt_focus_and_immediate_text_input()
+    {
+        using var phone = new Phone();
+        var (page, vm) = OpenDemoConversation(phone);
+        var field = page.FindControl<TextArea>("ExpandedPromptField")!;
+        var strip = page.FindControl<ScrollViewer>("ExpandedCommandStrip")!;
+
+        vm.PromptText = "/";
+        vm.PromptCaretIndex = 1;
+        Assert.True(Phone.Until(() => vm.IsCommandStripOpen));
+        vm.OpenExpandedComposerCommand.Execute(null);
+        Assert.True(Phone.Until(() => page.IsExpandedComposerOpen && field.IsFocused), "the expanded composer opens focused");
+        var chip = WaitForChip(strip, "review");
+
+        Click(phone, chip);
+        Assert.Equal("/review ", vm.PromptText);
+        Assert.True(field.IsFocused, "tapping the expanded command chip keeps the composer focused");
+        phone.Window.KeyTextInput("args");
+        Phone.Pump();
+        Assert.Equal("/review args", field.Text);
+        Assert.Equal("/review args", vm.PromptText);
+    }
+
+    [AvaloniaFact]
+    public async Task Slash_typed_before_attach_opens_the_strip_when_the_initial_commands_arrive()
+    {
+        await using var fixture = await RealConversationFixture.StartAsync();
+        var vm = fixture.ShowConversation();
+
+        Assert.False(vm.IsLoaded);
+        vm.PromptText = "/";
+        vm.PromptCaretIndex = 1;
+        Assert.False(vm.IsCommandStripOpen);
+
+        Assert.True(Phone.Until(() => vm.IsLoaded && vm.Composer.HasCommands), "the initial command snapshot arrives");
+        Assert.True(Phone.Until(() => vm.IsCommandStripOpen), "the slash typed while connecting opens the command strip once commands arrive");
+    }
+
+    [AvaloniaFact]
+    public async Task Voice_mode_keeps_composer_updates_from_reopening_the_slash_strip()
+    {
+        await using var fixture = await RealConversationFixture.StartAsync();
+        var vm = fixture.ShowConversation();
+        Assert.True(Phone.Until(() => vm.IsLoaded && vm.Composer.HasCommands), "the initial command snapshot arrives");
+
+        vm.PromptText = "/";
+        vm.PromptCaretIndex = 1;
+        Assert.True(Phone.Until(() => vm.IsCommandStripOpen));
+        vm.Voice.ToggleVoiceModeCommand.Execute(null);
+        Assert.True(vm.Voice.IsVoiceMode);
+        Assert.False(vm.IsCommandStripOpen);
+
+        fixture.HostConversation.PushCommands(
+            new AcpSlashCommandMessage { Name = "review", Description = "Review the diff", InputHint = "[path]", IsSkill = true },
+            new AcpSlashCommandMessage { Name = "release-notes", Description = "Draft release notes", InputHint = "<version>", IsSkill = true });
+        Assert.True(Phone.Until(() => vm.Composer.Commands.Any(command => command.Name == "release-notes")), "the composer update arrives");
+        Phone.Pump();
+        Assert.False(vm.IsCommandStripOpen);
     }
 
     [AvaloniaFact]

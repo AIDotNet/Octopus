@@ -1944,7 +1944,6 @@ public sealed partial class ConversationChoice(string id, string label, string? 
     [ObservableProperty] public partial bool IsSelected { get; set; }
 }
 
-/// <summary>What can be chosen above the input: model, mode (permissions) and effort, each with the current value.</summary>
 /// <summary>One slash command or skill the host's agent offers in this conversation.</summary>
 public sealed record ConversationSlashCommand(string Name, string Description, string? InputHint = null, bool IsSkill = false)
 {
@@ -1968,6 +1967,7 @@ public static class SlashCommandPicker
             || command.Description.Contains(query, StringComparison.OrdinalIgnoreCase)).Take(16)];
 }
 
+/// <summary>What can be chosen above the input: model, mode (permissions) and effort, each with the current value.</summary>
 public sealed partial class ConversationComposer : ObservableObject
 {
     [ObservableProperty]
