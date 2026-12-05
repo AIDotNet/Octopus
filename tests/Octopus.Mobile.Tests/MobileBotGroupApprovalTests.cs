@@ -46,6 +46,8 @@ public sealed class MobileBotGroupApprovalTests
         var composerBottom = composer.TranslatePoint(new Point(0, composer.Bounds.Height), phone.Window)!.Value.Y;
         Assert.InRange(composerBottom, 1, phone.Window.ClientSize.Height);
         var scroll = Assert.IsType<ScrollViewer>(page.FindControl<ScrollViewer>("ApprovalScroll"));
+        // Keep the touch target stationary between hit-testing and the synthetic tap.
+        scroll.IsScrollInertiaEnabled = false;
         Assert.True(Phone.Until(() => scroll.Viewport.Height > 0 && scroll.ScrollBarMaximum.Y > 0));
         var fullHeight = scroll.Viewport.Height;
         phone.Window.Height = 480;
