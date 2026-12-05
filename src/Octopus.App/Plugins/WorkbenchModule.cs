@@ -862,9 +862,49 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
             Effort = call.String("effort"),
             Prompt = call.String("prompt"),
         };
-        var item = services.GetRequiredService<IItemOpener>().OpenAgent(call.RequiredString("agentId"), options)
+        var item = services.GetRequiredService<IItemOpener>().OpenAgent(
+                call.RequiredString("agentId"),
+                options,
+                workspaceId: null,
+                workingDirectory: WorkingDirectoryOf(call))
             ?? throw new PluginApiException("NotFound", "The agent is not available or no project is open.");
         return PluginReply.Of(item.Id);
+    }
+
+    /// <summary>An optional folder for the session (a per-bug worktree); it must be inside the current project or its
+    /// sibling <c>&lt;project&gt;-worktrees</c> folder, so a plugin cannot start an agent in an arbitrary location.</summary>
+    private string? WorkingDirectoryOf(PluginCall call)
+    {
+        var directory = call.String("workingDirectory");
+        if (string.IsNullOrWhiteSpace(directory)) return null;
+        var full = RealPath(directory);
+        if (!Directory.Exists(full)) throw new PluginApiException("NotFound", $"{directory} does not exist.") { Path = directory };
+        var project = services.GetRequiredService<IProjectService>().Current?.Path;
+        if (project is not { Length: > 0 })
+        {
+            throw PluginApiException.Invalid("Open a project before launching an agent in a working directory.");
+        }
+        var projectFull = RealPath(project);
+        var worktrees = Path.Combine(Path.GetDirectoryName(projectFull)!, Path.GetFileName(projectFull) + "-worktrees");
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!IsUnder(full, projectFull, comparison) && !IsUnder(full, worktrees, comparison))
+        {
+            throw PluginApiException.Invalid(
+                "workingDirectory must be the current project or its <project>-worktrees folder.");
+        }
+        return full;
+    }
+
+    private static bool IsUnder(string path, string root, StringComparison comparison) =>
+        path.Equals(root, comparison) || path.StartsWith(root + Path.DirectorySeparatorChar, comparison);
+
+    /// <summary>Full path with symbolic links and junctions resolved, so a link inside the project cannot escape it.</summary>
+    private static string RealPath(string path)
+    {
+        var full = Path.GetFullPath(path);
+        var info = new DirectoryInfo(full);
+        var target = info.ResolveLinkTarget(returnFinalTarget: true);
+        return Path.TrimEndingDirectorySeparator(target?.FullName ?? info.FullName);
     }
 
     private static AgentSurface RequiredSurface(PluginCall call) => call.String("surface") switch
@@ -914,7 +954,11 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
             Prompt = call.String("prompt"),
             Surface = surface,
         };
-        var item = services.GetRequiredService<IItemOpener>().OpenAgent(agentId, options)
+        var item = services.GetRequiredService<IItemOpener>().OpenAgent(
+                agentId,
+                options,
+                workspaceId: null,
+                workingDirectory: WorkingDirectoryOf(call))
             ?? throw new PluginApiException("NotFound", "The agent is not available or no project is open.");
         return PluginReply.Of(item.Id);
     }

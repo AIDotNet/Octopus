@@ -89,7 +89,7 @@ public sealed class PluginSidebarService
             .ToList();
 
         var sections = activeHosts
-            .SelectMany(h => h.Manifest.Contributes.SidebarSections.Select(s => new PluginSidebarSectionItem(h, s)))
+            .SelectMany(h => h.Manifest.Contributes.SidebarSections.Take(3).Select(s => new PluginSidebarSectionItem(h, s)))
             .OrderBy(i => i.Host.Id, StringComparer.Ordinal)
             .ThenBy(i => i.Id, StringComparer.Ordinal)
             .ToList();

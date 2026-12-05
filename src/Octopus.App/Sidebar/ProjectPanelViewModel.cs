@@ -48,6 +48,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     private readonly ISandboxManager? _sandboxes;
     private readonly IWorkspaceConvergenceService? _convergence;
     private readonly IDialogService? _dialogs;
+    private readonly Octopus.App.Plugins.PluginSidebarService? _pluginSidebar;
+    private readonly HashSet<string> _collapsedPluginSections = new(StringComparer.Ordinal);
     private readonly Remote.RemoteClientRuntime? _remoteRuntime;
     private readonly Remote.RemoteProjects? _remoteProjects;
     private readonly Windows.IDetachedWindowService? _detachedWindows;
@@ -111,7 +113,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         IDialogService? dialogs = null,
         Remote.RemoteClientRuntime? remoteRuntime = null,
         Remote.RemoteProjects? remoteProjects = null,
-        Windows.IDetachedWindowService? detachedWindows = null)
+        Windows.IDetachedWindowService? detachedWindows = null,
+        Octopus.App.Plugins.PluginSidebarService? pluginSidebar = null)
     {
         _subagents = subagents;
         _accounts = accounts;
@@ -150,6 +153,12 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         _catalog = catalog;
         _workspace = workspace;
         _projects.Changed += OnProjectsChanged;
+        _pluginSidebar = pluginSidebar;
+        if (_pluginSidebar is not null)
+        {
+            _pluginSidebar.Changed += OnPluginSectionsChanged;
+            RebuildPluginSections();
+        }
         ArcLanguage.Changed += OnLanguageChanged;
         WeakReferenceMessenger.Default.Register<RenameProjectRequested>(this);
         WeakReferenceMessenger.Default.Register<SubagentPanelClosed>(this);
@@ -157,6 +166,36 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     }
 
     private string _agentProfileSignature = "";
+
+    /// <summary>Plugin-contributed sidebar sections shown below the project list in the classic sidebar
+    /// (<c>contributes.sidebarSections</c>), mirroring the Codex sidebar.</summary>
+    public ObservableCollection<CodexPluginSectionViewModel> PluginSections { get; } = [];
+
+    public bool HasPluginSections => PluginSections.Count > 0;
+
+    private void OnPluginSectionsChanged(object? sender, EventArgs e) => RebuildPluginSections();
+
+    private void RebuildPluginSections()
+    {
+        var sections = _pluginSidebar?.Sections ?? [];
+        PluginSections.Clear();
+        foreach (var section in sections)
+        {
+            PluginSections.Add(new CodexPluginSectionViewModel(
+                section.Id,
+                section.DisplayTitle,
+                section.PluginName,
+                !_collapsedPluginSections.Contains(section.Id),
+                TogglePluginSection));
+        }
+        OnPropertyChanged(nameof(HasPluginSections));
+    }
+
+    private void TogglePluginSection(string id)
+    {
+        if (!_collapsedPluginSections.Remove(id)) _collapsedPluginSections.Add(id);
+        RebuildPluginSections();
+    }
 
     // One delegation raises a burst of these (the caller, the target, everyone in the threads they share), and each
     // badge refresh walks every row: the burst becomes one walk, after input and rendering.
@@ -238,6 +277,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         _activity.Changed -= OnActivityChanged;
         _projects.Changed -= OnProjectsChanged;
         _detachedWindows?.Changed -= OnDetachedWindowChanged;
+        _pluginSidebar?.Changed -= OnPluginSectionsChanged;
         WeakReferenceMessenger.Default.UnregisterAll(this);
     }
 
