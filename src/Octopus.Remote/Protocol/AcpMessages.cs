@@ -472,7 +472,16 @@ public sealed class AcpCustomOptionMessage
     public List<AcpOptionMessage>? Choices { get; set; }
 }
 
-/// <summary>What can be chosen above the input: model, mode, permissions, effort, toggles, and custom options, each with the current value.</summary>
+/// <summary>One slash command or skill the agent offers above the input.</summary>
+public sealed class AcpSlashCommandMessage
+{
+    public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+    public string? InputHint { get; set; }
+    public bool IsSkill { get; set; }
+}
+
+/// <summary>What can be chosen above the input: model, mode, permissions, effort, toggles, custom options, and slash commands, each with the current value.</summary>
 public sealed class AcpComposerMessage
 {
     public List<AcpOptionMessage> Models { get; set; } = [];
@@ -496,6 +505,8 @@ public sealed class AcpComposerMessage
     public bool? ThinkingEnabled { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<AcpCustomOptionMessage>? CustomOptions { get; set; }
+    /// <summary>Slash commands and skills the agent currently offers; null when empty or from an older host.</summary>
+    public List<AcpSlashCommandMessage>? Commands { get; set; }
 }
 
 public sealed class AcpPromptMessage
