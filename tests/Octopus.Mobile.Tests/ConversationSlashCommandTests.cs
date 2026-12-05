@@ -67,6 +67,7 @@ public class ConversationSlashCommandTests
         public ConversationViewModel ShowConversation()
         {
             var host = Device.Model<HostViewModel>().Host;
+            Assert.True(Phone.Until(() => host.Projects.Count == 1 && host.Projects[0].Sessions.Count == 1), "the host session is listed");
             var session = host.Projects[0].Sessions.Single();
             Device.Shell.ShowSession(session);
             return Device.Model<ConversationViewModel>();
@@ -275,6 +276,7 @@ public class ConversationSlashCommandTests
         phone.Model<HostsViewModel>().Online.Single().OpenCommand.Execute(null);
         Assert.True(Phone.Until(() => phone.Shell.Top is HostPage));
         var host = phone.Model<HostViewModel>().Host;
+        Assert.True(Phone.Until(() => host.Projects.Count == 1 && host.Projects[0].Sessions.Count == 1), "the host session is listed");
         var session = host.Projects[0].Sessions.Single();
         phone.Shell.ShowSession(session);
         Assert.True(Phone.Until(() => phone.Shell.Top is ConversationPage));
