@@ -202,6 +202,45 @@ public sealed class CollabWorkspaceLifecycleAndSignalTests
     }
 
     [AvaloniaFact, FreshApp]
+    public async Task Workspace_status_requires_consistent_delegation_selectors()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var hosts = new FakeRemoteHosts(new FakeRemoteHost());
+        var (coordinator, _, _, caller, _) = Setup(hosts);
+        using var lease = coordinator;
+
+        async Task<JsonObject> DelegateAsync(string goal) => Body(await coordinator.CallToolAsync(
+            caller.Id, "delegate_task", new JsonObject
+            {
+                ["target"] = "agy",
+                ["device"] = "cloud-1",
+                ["goal"] = goal,
+            }, ct));
+
+        var first = await DelegateAsync("First workspace");
+        var second = await DelegateAsync("Second workspace");
+        var workspaceId = first["workspace_id"]!.GetValue<string>();
+        var input = new JsonObject
+        {
+            ["task_id"] = first["task_id"]!.DeepClone(),
+            ["session_id"] = first["session_id"]!.DeepClone(),
+            ["workspace_id"] = workspaceId,
+        };
+        var status = await coordinator.CallToolAsync(caller.Id, "workspace_status", input, ct);
+        Assert.Null(status["isError"]);
+        Assert.Equal(workspaceId, Body(status)["workspace_id"]!.GetValue<string>());
+
+        input["workspace_id"] = second["workspace_id"]!.DeepClone();
+        status = await coordinator.CallToolAsync(caller.Id, "workspace_status", input, ct);
+        Assert.True(status["isError"]?.GetValue<bool>());
+
+        input["workspace_id"] = workspaceId;
+        input["session_id"] = second["session_id"]!.DeepClone();
+        status = await coordinator.CallToolAsync(caller.Id, "workspace_status", input, ct);
+        Assert.True(status["isError"]?.GetValue<bool>());
+    }
+
+    [AvaloniaFact, FreshApp]
     public async Task CrossDevice_delegation_defaults_to_full_permission_and_completes_workspace_lifecycle()
     {
         var ct = TestContext.Current.CancellationToken;
