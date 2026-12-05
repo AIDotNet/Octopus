@@ -1790,6 +1790,85 @@ public sealed class CollabDeliveryOwnershipTests
         }
     }
 
+    [AvaloniaFact, FreshApp]
+    public async Task AgentGui_CloseAsync_cancels_queued_collab_and_ops_without_leaking_deliveries_and_is_idempotent_with_Dispose()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(Directory.CreateTempSubdirectory("octopus-slice5-close-idempotent-").FullName);
+        var caller = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Caller", Surface = AgentSurface.Gui };
+        var gui = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Busy GUI", Surface = AgentSurface.Gui };
+        projects.AddItem(project, caller);
+        projects.AddItem(project, gui, activate: false);
+
+        var tabs = AppHost.Get<ITabContentRegistry>();
+        var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        AppHost.Get<FakeAcpSessionFactory>().ConfigureNext = fake =>
+        {
+            fake.PromptHandler = async (_, _, _, token) =>
+            {
+                started.TrySetResult();
+                await Task.Delay(Timeout.Infinite, token);
+                return new AcpPromptResult { StopReason = "cancelled" };
+            };
+        };
+
+        try
+        {
+            var vm = Assert.IsType<AgentGuiTabViewModel>(tabs.GetOrCreate(project, gui).DataContext);
+            await vm.ConnectAsync();
+            Frames.Pump();
+
+            var finishedOps = new List<(string? OpId, bool Cancelled, string? Error)>();
+            vm.TurnFinished += (_, opId, _, cancelled, error) =>
+            {
+                if (!string.IsNullOrWhiteSpace(opId))
+                {
+                    finishedOps.Add((opId, cancelled, error));
+                }
+            };
+
+            vm.InputText = "manual";
+            var manualTurn = vm.SendPromptAsync();
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(4), ct);
+
+            var delegated = await coordinator.CallToolAsync(
+                caller.Id,
+                "delegate_task",
+                new JsonObject { ["target"] = gui.Id, ["goal"] = "queued collab before close" },
+                ct);
+            Assert.Null(delegated["isError"]);
+            var taskId = Body(delegated)["task_id"]!.GetValue<string>();
+            var threadId = Body(delegated)["thread_id"]!.GetValue<string>();
+
+            Assert.True(await vm.DeliverPromptAsync("queued bot turn", opId: "op-queued-close", cancellationToken: ct));
+            Assert.Equal(2, vm.QueuedPrompts.Count);
+
+            await vm.CloseAsync();
+            await manualTurn.WaitAsync(TimeSpan.FromSeconds(4), ct);
+
+            Assert.Empty(vm.QueuedPrompts);
+            Assert.Equal(CollabTaskStatus.Cancelled, coordinator.GetTasksForItem(caller.Id).Single(t => t.TaskId == taskId).Status);
+            Assert.Equal(CollabThreadStatus.Cancelled, coordinator.GetThreadsForItem(caller.Id).Single(th => th.ThreadId == threadId).Status);
+            Assert.Equal(0, coordinator.TrackedDeliveryCount);
+
+            var opEvent = Assert.Single(finishedOps, e => e.OpId == "op-queued-close");
+            Assert.True(opEvent.Cancelled);
+            Assert.Null(opEvent.Error);
+
+            // Subsequent ReleaseAsync/Dispose must be idempotent and not duplicate TurnFinished notifications.
+            await tabs.ReleaseAsync(gui.Id);
+            Assert.Single(finishedOps, e => e.OpId == "op-queued-close");
+            Assert.Equal(0, coordinator.TrackedDeliveryCount);
+        }
+        finally
+        {
+            await tabs.ReleaseAsync(gui.Id);
+            projects.RemoveProject(project.Id);
+        }
+    }
+
     [Fact]
     public void Retirement_handoff_token_outlives_the_cancellation_status_and_ends_when_the_task_reopens()
     {

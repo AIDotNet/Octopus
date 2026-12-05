@@ -1,4 +1,11 @@
+using System.Collections.ObjectModel;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Octopus.Acp.Dialects;
 using Octopus.Acp.Process;
 using Octopus.Agents;
@@ -7,7 +14,9 @@ using Octopus.App.Composition;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using Octopus.Remote.Protocol;
 using Octopus.Storage;
+using StreamMark.Avalonia;
 using StreamMark.Avalonia.Extensions;
 using StreamMark.Avalonia.Rendering;
 using TKCode.Arc;
@@ -102,6 +111,101 @@ public class AgentMarkdownLinksTests
 
         Assert.False(webArgs.Handled);
         Assert.Single(requested);
+    }
+
+    [AvaloniaFact]
+    public async Task ClickingRenderedWindowsMarkdownLinkInTimelineFiresLinkOpenRequestedForClickAndCtrlClick()
+    {
+        var turn = new AssistantTurnItem("opencode", "OpenCode", isReplay: false);
+        turn.SyncFromRemote(new AcpEntryMessage
+        {
+            Id = "a-234",
+            Kind = AcpEntryKinds.Assistant,
+            IsStreaming = false,
+            Blocks =
+            [
+                new AcpBlockMessage
+                {
+                    Id = "a-234-md",
+                    Kind = AcpBlockKinds.Markdown,
+                    Text = "已读完 [README.md](/C:/Users/ZJGC/Downloads/jd-gui-windows-1.6.6/jd-gui-windows-1.6.6/README.md)，主要内容：",
+                    IsStreaming = false,
+                },
+            ],
+        });
+
+        var timeline = new AgentTimelineView
+        {
+            WorkingDirectory = Root,
+            ItemsSource = new ObservableCollection<object> { turn },
+        };
+        var requested = new List<string>();
+        timeline.LinkOpenRequested += (_, path) => requested.Add(path);
+
+        var window = new Window { Width = 720, Height = 320, Content = timeline };
+        window.Show();
+        try
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            TextSegmentView? segment = null;
+            while (DateTime.UtcNow < deadline)
+            {
+                window.UpdateLayout();
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                Dispatcher.UIThread.RunJobs(DispatcherPriority.Background);
+                var mdView = timeline.GetVisualDescendants().OfType<MarkdownView>().FirstOrDefault();
+                if (mdView is { Snapshot.Count: > 0, Bounds.Height: > 0 })
+                {
+                    segment = mdView.GetVisualDescendants().OfType<TextSegmentView>().FirstOrDefault(s => s.Bounds.Width > 0 && s.Bounds.Height > 0);
+                    if (segment is not null) break;
+                }
+                await Task.Delay(20);
+            }
+
+            Assert.NotNull(segment);
+
+            // Scan along the rendered line to locate the exact clickable link span ("README.md").
+            Point? linkPointInWindow = null;
+            var y = segment!.Bounds.Height / 2;
+            for (var x = 4.0; x < segment.Bounds.Width - 2; x += 6.0)
+            {
+                var pt = segment.TranslatePoint(new Point(x, y), window)!.Value;
+                requested.Clear();
+                window.MouseDown(pt, MouseButton.Left);
+                window.MouseUp(pt, MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+                if (requested.Count > 0)
+                {
+                    linkPointInWindow = pt;
+                    break;
+                }
+            }
+
+            Assert.True(linkPointInWindow.HasValue, "Clicking rendered Windows leading-slash Markdown link never fired LinkOpenRequested");
+            Assert.Equal([@"C:\Users\ZJGC\Downloads\jd-gui-windows-1.6.6\jd-gui-windows-1.6.6\README.md"], requested);
+
+            // Ctrl+Left-Click (non-macOS convention) should also open the link when clicked cleanly (not as a double-click).
+            if (!OperatingSystem.IsMacOS())
+            {
+                // Click elsewhere first so Avalonia headless does not treat the next press at the same point as a double-click.
+                var neutralPt = new Point(2, 2);
+                window.MouseDown(neutralPt, MouseButton.Left);
+                window.MouseUp(neutralPt, MouseButton.Left);
+                Dispatcher.UIThread.RunJobs();
+
+                requested.Clear();
+                window.MouseDown(linkPointInWindow.Value, MouseButton.Left, RawInputModifiers.Control);
+                window.MouseUp(linkPointInWindow.Value, MouseButton.Left, RawInputModifiers.Control);
+                Dispatcher.UIThread.RunJobs();
+                Assert.Equal([@"C:\Users\ZJGC\Downloads\jd-gui-windows-1.6.6\jd-gui-windows-1.6.6\README.md"], requested);
+            }
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
     }
 
     [AvaloniaFact]

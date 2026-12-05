@@ -1661,6 +1661,11 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
 
     internal static bool IsSessionNotFoundError(AcpRpcException ex)
     {
+        if (ex.Code == -32002)
+        {
+            return true;
+        }
+
         string? reason = null;
         string? details = null;
         if (ex.ErrorData is { ValueKind: JsonValueKind.Object } data)
@@ -1714,18 +1719,25 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         var direct = AcpProtocolParser.TryStr(data, "details")
             ?? AcpProtocolParser.TryStr(data, "message")
             ?? AcpProtocolParser.TryStr(data, "error")
-            ?? AcpProtocolParser.TryStr(data, "cause")
-            ?? AcpProtocolParser.TryStr(data, "reason");
+            ?? AcpProtocolParser.TryStr(data, "cause");
         if (!string.IsNullOrWhiteSpace(direct))
         {
             return direct;
         }
-        if (data.TryGetProperty("error", out var nestedErr) && nestedErr.ValueKind == JsonValueKind.Object)
+        foreach (var nestedKey in (ReadOnlySpan<string>)["details", "error", "cause"])
         {
-            return AcpProtocolParser.TryStr(nestedErr, "message")
-                ?? AcpProtocolParser.TryStr(nestedErr, "details");
+            if (data.TryGetProperty(nestedKey, out var nested) && nested.ValueKind == JsonValueKind.Object)
+            {
+                var nestedText = AcpProtocolParser.TryStr(nested, "message")
+                    ?? AcpProtocolParser.TryStr(nested, "details")
+                    ?? AcpProtocolParser.TryStr(nested, "error");
+                if (!string.IsNullOrWhiteSpace(nestedText))
+                {
+                    return nestedText;
+                }
+            }
         }
-        return null;
+        return AcpProtocolParser.TryStr(data, "reason");
     }
 
     private static string ExtractDetailedErrorMessage(AcpRpcException ex)

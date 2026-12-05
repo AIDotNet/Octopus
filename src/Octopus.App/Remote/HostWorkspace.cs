@@ -1384,6 +1384,9 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     {
         if (_projects.FindProjectOf(itemId) is { } project && _projects.FindItem(itemId) is { } item && IsSession(item))
         {
+            // Only local projects are exported by HostWorkspace; mirrored remote/SSH project activity must not
+            // be echoed back to peers (which causes bidirectional Working <-> Idle oscillation loops).
+            if (!ProjectLocation.IsOnThisComputer(project)) return;
             ItemChanged?.Invoke(ToMessage(project, item));
             return;
         }

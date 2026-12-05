@@ -381,12 +381,18 @@ internal sealed class FakeHostWorkspace : IHostWorkspace
 
     public Task<IReadOnlyList<AgentMessage>> ListAgentsAsync() => Task.FromResult<IReadOnlyList<AgentMessage>>(Agents);
 
-    public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink)
+    public bool LastAttachSupportsClipboardWrite { get; private set; }
+
+    public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink) =>
+        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom: null, supportsClipboardWrite: false);
+
+    public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink, ulong? resumeFrom, bool supportsClipboardWrite)
     {
         lock (_gate)
         {
             if (_items.All(item => item.Id != itemId)) throw new RemoteException(RemoteMethods.NotFound, "No such item.");
         }
+        LastAttachSupportsClipboardWrite = supportsClipboardWrite;
         return Task.FromResult<ISessionAttachment>(TerminalOf(itemId).Attach(sink, columns, rows, claimSize));
     }
 

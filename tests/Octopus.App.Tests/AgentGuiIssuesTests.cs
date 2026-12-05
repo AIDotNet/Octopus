@@ -9,6 +9,7 @@ using Avalonia.VisualTree;
 using Octopus.Acp.Dialects;
 using Octopus.Acp.Protocol;
 using Octopus.Agents;
+using Octopus.App.Activity;
 using Octopus.App.AgentGui;
 using Octopus.App.Composition;
 using Octopus.App.Services;
@@ -792,6 +793,127 @@ public sealed class AgentGuiIssuesTests
             }
             Dispatcher.UIThread.RunJobs();
             await Task.Delay(15);
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Overlapping_and_cancelled_permission_waits_and_dispose_never_leave_activity_stuck_working()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-issue228-gui-").FullName;
+        var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+        var settings = AppHost.Get<ISettingsStore>();
+        settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+        var projects = AppHost.Get<IProjectService>();
+        var opener = AppHost.Get<IItemOpener>();
+        var registry = AppHost.Get<ITabContentRegistry>();
+        var activity = AppHost.Get<IItemActivityService>();
+        var project = projects.AddProject(tempDir);
+
+        var p1Cts = new CancellationTokenSource();
+        var p3Cts = new CancellationTokenSource();
+        var holdSecondTurn = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var promptIndex = 0;
+
+        fakeFactory.ConfigureNext = session =>
+        {
+            session.PromptHandler = async (s, _, _, ct) =>
+            {
+                var turnNum = Interlocked.Increment(ref promptIndex);
+                if (turnNum == 1)
+                {
+                    // Two overlapping permission requests while the turn is active: cancelling p1 must keep
+                    // State == Waiting until p2 resolves, and resolving p2 must restore State == Working.
+                    var p1Task = s.Callbacks.OnPermissionRequest!(new AcpPermissionRequest
+                    {
+                        RequestId = "perm-1",
+                        SessionId = s.SessionId!,
+                        ToolCall = new AcpToolCallUpdate { ToolCallId = "tc-1", Kind = "execute", Title = "Step 1" },
+                        Options = [new AcpPermissionOption { OptionId = "allow", Name = "Allow", Kind = "allow_once" }],
+                    }, p1Cts.Token);
+                    var p2Task = s.Callbacks.OnPermissionRequest!(new AcpPermissionRequest
+                    {
+                        RequestId = "perm-2",
+                        SessionId = s.SessionId!,
+                        ToolCall = new AcpToolCallUpdate { ToolCallId = "tc-2", Kind = "execute", Title = "Step 2" },
+                        Options = [new AcpPermissionOption { OptionId = "allow", Name = "Allow", Kind = "allow_once" }],
+                    }, ct);
+
+                    await Task.WhenAll(p1Task, p2Task);
+
+                    // A standalone cancelled permission request must restore State from Waiting back to Working.
+                    await s.Callbacks.OnPermissionRequest!(new AcpPermissionRequest
+                    {
+                        RequestId = "perm-3",
+                        SessionId = s.SessionId!,
+                        ToolCall = new AcpToolCallUpdate { ToolCallId = "tc-3", Kind = "execute", Title = "Step 3" },
+                        Options = [new AcpPermissionOption { OptionId = "allow", Name = "Allow", Kind = "allow_once" }],
+                    }, p3Cts.Token);
+
+                    s.Emit(new AcpTextDeltaEvent("assistant", "All done.", null));
+                    return new AcpPromptResult { StopReason = "end_turn" };
+                }
+
+                // Second turn stays active until disposed.
+                return await holdSecondTurn.Task.WaitAsync(ct);
+            };
+        };
+
+        var item = opener.OpenAgent("opencode")!;
+        var view = Assert.IsType<AgentGuiTabView>(registry.GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 960, Height = 640, Content = view };
+        window.Show();
+        try
+        {
+            vm.EnsureStarted();
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready);
+
+            vm.InputText = "Run overlapping approvals";
+            var turn1Task = vm.SendPromptAsync();
+
+            await WaitUntilAsync(() => vm.Timeline.OfType<PermissionCardItem>().Count() == 2);
+            Assert.Equal(AgentGuiState.Waiting, vm.State);
+            Assert.Equal(ItemActivity.Waiting, activity.Of(item.Id));
+
+            // Cancel first request: second is still open, so State must stay Waiting.
+            p1Cts.Cancel();
+            await WaitUntilAsync(() => vm.Timeline.OfType<PermissionCardItem>().Count() == 1);
+            Assert.Equal(AgentGuiState.Waiting, vm.State);
+
+            // Resolve second request: both are now done while turn is still active, so State restores to Working.
+            var remainingCard = vm.Timeline.OfType<PermissionCardItem>().Single();
+            remainingCard.Actions[0].ChooseCommand.Execute(null);
+
+            // Wait for third request, then cancel it: State must restore to Working and turn finishes cleanly to Ready/Idle.
+            await WaitUntilAsync(() => vm.Timeline.OfType<PermissionCardItem>().Any(c => !c.IsResolved));
+            Assert.Equal(AgentGuiState.Waiting, vm.State);
+            p3Cts.Cancel();
+
+            await turn1Task;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(AgentGuiState.Ready, vm.State);
+            Assert.NotEqual(ItemActivity.Working, activity.Of(item.Id));
+            Assert.NotEqual(ItemActivity.Waiting, activity.Of(item.Id));
+
+            // Start a second turn (Working), then Dispose() directly without CloseAsync(): activity must reset to Idle.
+            vm.InputText = "Second turn disposed mid-flight";
+            _ = vm.SendPromptAsync();
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Working && activity.Of(item.Id) == ItemActivity.Working);
+
+            vm.Dispose();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(ItemActivity.Idle, activity.Of(item.Id));
+        }
+        finally
+        {
+            fakeFactory.ConfigureNext = null;
+            p1Cts.Dispose();
+            p3Cts.Dispose();
+            holdSecondTurn.TrySetCanceled();
+            vm.Dispose();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
         }
     }
 }
