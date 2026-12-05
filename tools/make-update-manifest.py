@@ -44,6 +44,8 @@ def main() -> int:
     parser.add_argument("--key", default=os.environ.get("UPDATE_SIGNING_KEY_FILE"), help="PEM private key to sign with")
     parser.add_argument("--published-at", default=None, help="ISO 8601 time; now by default")
     parser.add_argument("--merge-with", default=None, help="an earlier update.json of this release whose other targets are kept")
+    parser.add_argument("--allow-empty", action="store_true", default=os.environ.get("OCTOPUS_ALLOW_EMPTY_MANIFEST", "") not in ("", "0", "false"),
+                        help="a dist with no update packages is not an error (platforms that never self-update, e.g. the HarmonyOS hap)")
     args = parser.parse_args()
 
     if not VERSION.match(args.tag):
@@ -85,9 +87,11 @@ def main() -> int:
             "size": os.path.getsize(path),
             "sha256": sha256(path),
         }
-    if not assets:
+    if not assets and not args.allow_empty:
         print(f"no update packages for {version} in {args.dist}", file=sys.stderr)
         return 1
+    if not assets:
+        print(f"no update packages for {version} in {args.dist} (--allow-empty: only files are published, no manifest entries merge in)")
 
     published = args.published_at or datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     if args.merge_with:

@@ -605,3 +605,4 @@ jobs:
           update-signing-key: ${{ secrets.UPDATE_SIGNING_KEY }}
           octopus-release-token: ${{ secrets.OCTOPUS_RELEASE_TOKEN }}
           octopus-release-server: ${{ vars.OCTOPUS_RELEASE_SERVER || 'https://octoterm.si' }}
+          allow-empty-manifest: "true"
