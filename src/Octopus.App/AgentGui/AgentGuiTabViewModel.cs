@@ -6379,6 +6379,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
             case AcpToolCallEvent tc:
                 HandleToolCallUpdate(tc.Update, tc.SessionId);
+                if (tc.IsTerminalOutput) return true;
                 var activityTitle = tc.Update.Title ?? tc.Update.Kind ?? "tool";
                 var activityKind = tc.Update.Kind ?? "tool";
                 TurnActivity?.Invoke(_item.Id, _activeOperationId, activityKind, activityTitle);

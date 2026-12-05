@@ -23,7 +23,10 @@ public sealed record AcpUserImageEvent(AcpImageContent Image, string? MessageId)
 public sealed record AcpTextDeltaEvent(string Channel, string Text, string? MessageId) : AcpRuntimeEvent;
 public sealed record AcpImageEvent(AcpImageContent Image, string? MessageId) : AcpRuntimeEvent;
 public sealed record AcpAudioEvent(AcpAudioContent Audio, string? MessageId) : AcpRuntimeEvent;
-public sealed record AcpToolCallEvent(AcpToolCallUpdate Update) : AcpRuntimeEvent;
+public sealed record AcpToolCallEvent(AcpToolCallUpdate Update) : AcpRuntimeEvent
+{
+    public bool IsTerminalOutput { get; init; }
+}
 public sealed record AcpPlanEvent(IReadOnlyList<AcpPlanEntry> Entries, string? Markdown = null) : AcpRuntimeEvent;
 public sealed record AcpPlanRemovedEvent() : AcpRuntimeEvent;
 public sealed record AcpUsageEvent(AcpContextUsage Usage) : AcpRuntimeEvent;
@@ -1012,7 +1015,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             StdoutDelta = append ? output : null,
             ExitCode = AcpProtocolParser.TryInt(exitStatus, "exitCode"),
         })
-        { IsReplay = isReplay, SessionId = sessionId });
+        { IsReplay = isReplay, SessionId = sessionId, IsTerminalOutput = true });
     }
 
     private void RequestAgentOwnedTerminalCancel(string? sessionId, string terminalId)

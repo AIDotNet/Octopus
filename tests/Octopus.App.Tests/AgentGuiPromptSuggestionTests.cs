@@ -178,6 +178,51 @@ public class AgentGuiPromptSuggestionTests
     }
 
     [AvaloniaFact]
+    public async Task Terminal_output_updates_the_existing_tool_without_repeating_its_activity()
+    {
+        var turnGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var harness = await CodexGuiHarness.StartAsync(session =>
+        {
+            session.PromptHandler = (_, _, _, token) => turnGate.Task.WaitAsync(token);
+        });
+        var vm = harness.Vm;
+        List<string> activities = [];
+        vm.TurnActivity += (_, _, _, title) => activities.Add(title);
+
+        vm.InputText = "run a test";
+        var pump = vm.SendPromptAsync();
+        await WaitUntilAsync(() => vm.IsTurnActive);
+        var session = harness.Session;
+        try
+        {
+            session.Emit(new AcpToolCallEvent(new AcpToolCallUpdate
+            {
+                ToolCallId = "shell",
+                Kind = "execute",
+                Title = "Run test",
+                Status = "in_progress",
+            }));
+            session.Emit(new AcpToolCallEvent(new AcpToolCallUpdate { ToolCallId = "shell", Stdout = "start " })
+            {
+                IsTerminalOutput = true,
+            });
+            session.Emit(new AcpToolCallEvent(new AcpToolCallUpdate { ToolCallId = "shell", StdoutDelta = "finished" })
+            {
+                IsTerminalOutput = true,
+            });
+
+            await WaitUntilAsync(() => vm.Timeline.OfType<AssistantTurnItem>()
+                .Any(turn => turn.ToolCalls.Any(tool => tool.Stdout == "start finished")));
+            Assert.Equal(["Run test"], activities);
+        }
+        finally
+        {
+            turnGate.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+            await pump.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Late_prompt_suggestion_arriving_while_prompts_are_queued_is_dropped_until_idle()
     {
         var turnStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
