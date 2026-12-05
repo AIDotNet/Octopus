@@ -12,14 +12,14 @@ import { HistoryView, budgetSpendSummary, ensureScanned, onChange as onHistoryCh
 const AGENTS = ['claude', 'codex', 'agy', 'copilot', 'grok', 'cursor', 'opencode', 'devin'];
 const CODEX_INTERVAL = 5 * 60_000;
 const COPILOT_INTERVAL = 5 * 60_000;
-const CURSOR_INTERVAL = 24 * 60 * 60_000;
+const CURSOR_INTERVAL = 5 * 60_000;
 const DEVIN_INTERVAL = 24 * 60 * 60_000;
 // A cached reading younger than this is used as it is: opening the app or tab does not ask again. Slightly under the
 // refresh interval for polled agents, so a scheduled run (which may come a little early) still finds the reading stale.
 const CODEX_FRESH = 3 * 60_000;
 const AGY_FRESH = 5 * 60_000;
 const COPILOT_FRESH = 3 * 60_000;
-const CURSOR_FRESH = 20 * 60 * 60_000;
+const CURSOR_FRESH = 3 * 60_000;
 const DEVIN_FRESH = 20 * 60 * 60_000;
 // API providers: every 10 minutes while the window is visible; a reading younger than 8 minutes is not asked again.
 const API_INTERVAL = 10 * 60_000;
@@ -132,10 +132,9 @@ export async function activate(ctx) {
     ctx.subscriptions.push(scheduler.every(COPILOT_INTERVAL, () => refreshCopilot(), { whenVisible: true, runOnWake: true, jitter: 0.2, backoff: true }));
   }
 
-  // Cursor: only the plan, once a day.
   if (state.get('cursor')?.installed) {
     setTimeout(() => refreshCursor(), 5_000);
-    ctx.subscriptions.push(scheduler.every(CURSOR_INTERVAL, () => refreshCursor(), { whenVisible: true }));
+    ctx.subscriptions.push(scheduler.every(CURSOR_INTERVAL, () => refreshCursor(), { whenVisible: true, runOnWake: true, jitter: 0.2, backoff: true }));
   }
 
   // Devin: only the plan from `devin auth status`, once a day. Its `/usage` answer is interactive text, not a
@@ -290,17 +289,23 @@ async function refreshCopilot({ force = false } = {}) {
 }
 
 async function refreshCursor({ force = false } = {}) {
-  if (!state.get('cursor')?.installed || !permissions.has('agents.probes.cursor.account')) return;
+  if (!state.get('cursor')?.installed) return;
+  const useUsageProbe = permissions.has('agents.probes.cursor.usage');
+  if (!useUsageProbe && !permissions.has('agents.probes.cursor.account')) return;
   if (!force && isFresh('cursor', '', CURSOR_FRESH)) return;
-  const result = await agents.runProbe('cursor', 'account');
+  const result = useUsageProbe ? await agents.runProbe('cursor', 'usage') : await agents.runProbe('cursor', 'account');
   const entry = state.get('cursor');
   if (result.ok) {
     entry.error = undefined;
-    publish('cursor', '', adapters.cursorFromAbout(result.data), result.completedAt);
+    publish('cursor', '', useUsageProbe ? adapters.cursorFromUsage(result.data) : adapters.cursorFromAbout(result.data), result.completedAt);
   } else {
     entry.error = result.message ?? result.error;
-    // `retry`: this is not an answer, so the next start asks again instead of trusting it for a day.
-    publish('cursor', '', { ...adapters.cursorFromAbout(undefined), plan: undefined, retry: true });
+    if (!entry.snapshots.has('')) {
+      const unavailable = useUsageProbe ? adapters.cursorFromUsage(undefined) : adapters.cursorFromAbout(undefined);
+      publish('cursor', '', { ...unavailable, plan: undefined, retry: true });
+    } else {
+      refreshViews();
+    }
   }
 }
 
