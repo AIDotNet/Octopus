@@ -11,7 +11,7 @@ public sealed class ComposerPromptSuggestionState
     {
         if (isReplay) return false;
         var next = suggestions
-            .Select(AcpProtocolParser.NormalizePromptSuggestionText)
+            .Select(AcpProtocolParser.ValidatePromptSuggestionText)
             .FirstOrDefault(text => !string.IsNullOrEmpty(text));
         if (next is not null && !acceptNonEmpty) return false;
         if (string.Equals(Suggestion, next, StringComparison.Ordinal)) return false;

@@ -5,13 +5,14 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Octopus.Acp.Dialects;
 using Octopus.Acp.Protocol;
+using Octopus.Acp.Transport;
 
 namespace Octopus.Acp.Tests;
 
 public class AcpPromptSuggestionsTests
 {
     [Fact]
-    public async Task Codex_initialize_advertises_prompt_suggestions_and_air_meta_only_on_acp_v2()
+    public async Task Codex_initialize_uses_the_matching_schema_and_advertises_suggestions_on_both_versions()
     {
         var ct = TestContext.Current.CancellationToken;
         using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
@@ -28,7 +29,7 @@ public class AcpPromptSuggestionsTests
                 PreferredProtocolVersion = 2,
             });
 
-        var observed = new List<(int Version, JsonElement Capabilities)>();
+        var observed = new List<JsonElement>();
         var serverTask = Task.Run(async () =>
         {
             using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
@@ -38,7 +39,7 @@ public class AcpPromptSuggestionsTests
             using (var firstDoc = JsonDocument.Parse(firstLine!))
             {
                 var init = firstDoc.RootElement.GetProperty("params");
-                observed.Add((init.GetProperty("protocolVersion").GetInt32(), init.GetProperty("clientCapabilities").Clone()));
+                observed.Add(init.Clone());
                 await writer.WriteLineAsync(new JsonObject
                 {
                     ["jsonrpc"] = "2.0",
@@ -55,7 +56,7 @@ public class AcpPromptSuggestionsTests
             using (var secondDoc = JsonDocument.Parse(secondLine!))
             {
                 var init = secondDoc.RootElement.GetProperty("params");
-                observed.Add((init.GetProperty("protocolVersion").GetInt32(), init.GetProperty("clientCapabilities").Clone()));
+                observed.Add(init.Clone());
                 await writer.WriteLineAsync(new JsonObject
                 {
                     ["jsonrpc"] = "2.0",
@@ -73,15 +74,149 @@ public class AcpPromptSuggestionsTests
         await serverTask;
 
         Assert.Equal(1, result.ProtocolVersion);
-        Assert.Equal([2, 1], observed.Select(x => x.Version).ToArray());
-        Assert.True(observed[0].Capabilities.TryGetProperty("promptSuggestions", out _));
-        Assert.True(observed[0].Capabilities.TryGetProperty("_meta", out var v2Meta));
-        Assert.True(v2Meta.TryGetProperty("jetbrains", out var jetbrains));
-        Assert.True(jetbrains.TryGetProperty("air", out _));
-        Assert.False(observed[1].Capabilities.TryGetProperty("promptSuggestions", out _));
-        Assert.False(
-            observed[1].Capabilities.TryGetProperty("_meta", out var v1Meta)
-            && v1Meta.TryGetProperty("jetbrains", out _));
+        Assert.Equal([2, 1], observed.Select(x => x.GetProperty("protocolVersion").GetInt32()).ToArray());
+        Assert.Equal("octopus", observed[0].GetProperty("info").GetProperty("name").GetString());
+        Assert.False(observed[0].TryGetProperty("clientInfo", out _));
+        Assert.False(observed[0].TryGetProperty("clientCapabilities", out _));
+        Assert.Equal("octopus", observed[1].GetProperty("clientInfo").GetProperty("name").GetString());
+        foreach (var caps in new[] { observed[0].GetProperty("capabilities"), observed[1].GetProperty("clientCapabilities") })
+        {
+            Assert.False(caps.TryGetProperty("promptSuggestions", out _));
+            Assert.Equal(JsonValueKind.Object, caps.GetProperty("session").GetProperty("promptSuggestions").ValueKind);
+            Assert.Equal(JsonValueKind.Object, caps.GetProperty("_meta").GetProperty("jetbrains").GetProperty("air").ValueKind);
+        }
+    }
+
+    [Theory]
+    [InlineData("end_turn")]
+    [InlineData("cancelled")]
+    [InlineData("error")]
+    public async Task Codex_v2_parses_session_capabilities_and_waits_for_idle_after_prompt_insertion(string stopReason)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+        var permission = new TaskCompletionSource<AcpPermissionRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var runtime = new AcpSessionRuntime(agentToClientClient, clientToAgentClient, new AcpSessionRuntimeOptions
+        {
+            Dialect = new CodexAdapterDialect(),
+            OnPermissionRequest = (request, _) =>
+            {
+                permission.TrySetResult(request);
+                return Task.FromResult<string?>("deny");
+            },
+        });
+        var events = new ConcurrentQueue<AcpRuntimeEvent>();
+        runtime.EventReceived += events.Enqueue;
+        var releaseIdle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+            async Task ReplyAsync(string method, string result)
+            {
+                using var request = JsonDocument.Parse((await reader.ReadLineAsync(ct))!);
+                Assert.Equal(method, request.RootElement.GetProperty("method").GetString());
+                await writer.WriteLineAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = request.RootElement.GetProperty("id").GetInt32(),
+                    ["result"] = JsonNode.Parse(result),
+                }.ToJsonString());
+            }
+            Task UpdateAsync(string sessionId, string update) => writer.WriteLineAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["method"] = "session/update",
+                ["params"] = new JsonObject { ["sessionId"] = sessionId, ["update"] = JsonNode.Parse(update) },
+            }.ToJsonString());
+
+            await ReplyAsync("initialize", """{"protocolVersion":2,"info":{"name":"codex-acp","version":"2.13.0"},"capabilities":{"session":{"prompt":{"image":{}},"mcp":{"http":{}},"additionalDirectories":{}}},"authMethods":[{"type":"agent","methodId":"api-key","name":"API key"}]}""");
+            await ReplyAsync("auth/login", "{}");
+            await ReplyAsync("session/new", """{"sessionId":"codex-v2"}""");
+            await ReplyAsync("session/prompt", """{"messageId":"inserted"}""");
+            await UpdateAsync("codex-v2", """{"sessionUpdate":"state_update","state":"running"}""");
+            await writer.WriteLineAsync("""
+                {"jsonrpc":"2.0","id":42,"method":"session/request_permission","params":{"sessionId":"codex-v2","title":"Run git status?","description":"Read-only workspace status","subject":{"type":"tool_call","toolCall":{"toolCallId":"check-status","kind":"execute","rawInput":{"command":"git status --short"}}},"options":[{"optionId":"deny","kind":"reject_once","name":"Deny"}]}}
+                """);
+            using (var reply = JsonDocument.Parse((await reader.ReadLineAsync(ct))!))
+            {
+                Assert.Equal(42, reply.RootElement.GetProperty("id").GetInt32());
+                Assert.Equal("deny", reply.RootElement.GetProperty("result").GetProperty("outcome").GetProperty("optionId").GetString());
+            }
+            await UpdateAsync("another-session", """{"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"}""");
+            await UpdateAsync("codex-v2", """{"sessionUpdate":"state_update","state":"idle"}""");
+            await UpdateAsync("codex-v2", """{"sessionUpdate":"tool_call","kind":"execute","toolCallId":"shell","content":[{"type":"terminal","terminalId":"shell"}]}""");
+            await UpdateAsync("codex-v2", """{"sessionUpdate":"terminal_update","terminalId":"shell","output":{"data":"b2xk"}}""");
+            await UpdateAsync("codex-v2", """{"sessionUpdate":"terminal_update","terminalId":"shell","output":{"data":""}}""");
+            await UpdateAsync("codex-v2", """{"sessionUpdate":"terminal_output_chunk","terminalId":"shell","data":"Zm9v"}""");
+            await UpdateAsync("codex-v2", """{"sessionUpdate":"terminal_output_chunk","terminalId":"shell","data":"YmFyCg=="}""");
+            await UpdateAsync("codex-v2", """{"sessionUpdate":"terminal_update","terminalId":"shell","exitStatus":{"exitCode":0}}""");
+            await UpdateAsync("codex-v2", """{"sessionUpdate":"tool_call_update","toolCallId":"edit","kind":"edit","content":[{"type":"diff","changes":[{"operation":"modify","path":"notes.txt"}],"patch":{"format":"git_patch","text":"@@ -1 +1 @@\n-before\n+after\n"}}]}""");
+            await UpdateAsync("codex-v2", """{"sessionUpdate":"agent_message_chunk","messageId":"answer","content":{"type":"text","text":"reply before idle"}}""");
+            await releaseIdle.Task.WaitAsync(ct);
+            var idle = stopReason == "error"
+                ? """{"sessionUpdate":"state_update","state":"idle","stopReason":"error","error":{"code":-32099,"message":"Model request failed"}}"""
+                : $$$"""{"sessionUpdate":"state_update","state":"idle","stopReason":"{{{stopReason}}}","usage":{"totalTokens":7}}""";
+            await UpdateAsync("codex-v2", idle);
+            await UpdateAsync("codex-v2", """{"sessionUpdate":"session_info_update","_meta":{"promptSuggestions":{"suggestions":[{"text":"Run the tests"}]}}}""");
+        }, ct);
+
+        try
+        {
+            var initialized = await runtime.InitializeAsync(ct);
+            Assert.Equal(2, initialized.ProtocolVersion);
+            Assert.Equal("2.13.0", initialized.AgentInfo?.Version);
+            Assert.True(initialized.AgentCapabilities.PromptCapabilities.Image);
+            Assert.True(initialized.AgentCapabilities.McpCapabilities.Http);
+            Assert.True(initialized.AgentCapabilities.SessionCapabilities.SupportsResume);
+            Assert.Equal("api-key", Assert.Single(initialized.AuthMethods).Id);
+            await runtime.AuthenticateAsync("api-key", cancellationToken: ct);
+            await runtime.StartSessionAsync("/tmp/codex-v2", cancellationToken: ct);
+            var prompt = runtime.PromptAsync("Hello", cancellationToken: ct);
+            await WaitUntilAsync(() => events.OfType<AcpTextDeltaEvent>().Any(), ct);
+            Assert.False(prompt.IsCompleted);
+            var request = await permission.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Assert.Equal("check-status", request.ToolCall.ToolCallId);
+            Assert.Equal("execute", request.ToolCall.Kind);
+            Assert.Equal("git status --short", request.ToolCall.RawInput?.GetProperty("command").GetString());
+            Assert.Equal("Run git status?", request.ToolCall.Title);
+            Assert.Equal("Read-only workspace status", request.ActionDetail);
+            var shellEvents = events.OfType<AcpToolCallEvent>().Select(e => e.Update).Where(u => u.ToolCallId == "shell").ToArray();
+            Assert.Equal(["old", ""], shellEvents.Where(u => u.Stdout is not null).Select(u => u.Stdout));
+            Assert.Equal(["foo", "bar\n"], shellEvents.Where(u => u.StdoutDelta is not null).Select(u => u.StdoutDelta));
+            Assert.Equal(0, shellEvents[^1].ExitCode);
+            var edit = Assert.Single(events.OfType<AcpToolCallEvent>().Select(e => e.Update), u => u.ToolCallId == "edit");
+            var diff = Assert.Single(edit.Diffs);
+            Assert.Equal("notes.txt", diff.Path);
+            Assert.Equal("modify", diff.Operation);
+            Assert.Equal("@@ -1 +1 @@\n-before\n+after\n", diff.GitPatch);
+
+            releaseIdle.TrySetResult();
+            if (stopReason == "error")
+            {
+                var error = await Assert.ThrowsAsync<AcpRpcException>(() => prompt.WaitAsync(TimeSpan.FromSeconds(5), ct));
+                Assert.Equal(-32099, error.Code);
+                Assert.Equal("Model request failed", error.Message);
+            }
+            else
+            {
+                var result = await prompt.WaitAsync(TimeSpan.FromSeconds(5), ct);
+                Assert.Equal(stopReason, result.StopReason);
+                Assert.Equal(7L, result.Usage?.TotalTokens);
+            }
+            await WaitUntilAsync(() => events.OfType<AcpPromptSuggestionsUpdatedEvent>().Any(), ct);
+            var suggestion = Assert.Single(events.OfType<AcpPromptSuggestionsUpdatedEvent>());
+            Assert.Equal(["Run the tests"], suggestion.Suggestions);
+            Assert.True(suggestion.AfterV2Idle);
+            await serverTask;
+        }
+        finally
+        {
+            releaseIdle.TrySetResult();
+        }
     }
 
     [Fact]
@@ -229,7 +364,7 @@ public class AcpPromptSuggestionsTests
         await WaitUntilAsync(() => events.OfType<AcpTitleUpdatedEvent>().Any(evt => evt.Title == "Prompt suggestions drained"), ct);
         var promptEvents = events.OfType<AcpPromptSuggestionsUpdatedEvent>().ToArray();
         Assert.Equal(3, promptEvents.Length);
-        Assert.Equal(["refactor the tests"], promptEvents[0].Suggestions);
+        Assert.Equal(["  refactor\n\n the\t tests  "], promptEvents[0].Suggestions);
         Assert.Equal(["explain the bugfix"], promptEvents[1].Suggestions);
         Assert.Empty(promptEvents[2].Suggestions);
         Assert.All(promptEvents, evt => Assert.Equal("codex-sess-1", evt.SessionId));
@@ -271,14 +406,26 @@ public class AcpPromptSuggestionsTests
                 { "prompt": [ { "type": "text", "text": "   " } ] },
                 { "prompt": [ { "type": "text", "text": "second" } ] },
                 { "prompt": [
-                  { "type": "text", "text": "multi-block" },
+                  { "type": "text", "text": "multi-block " },
                   { "type": "text", "text": "suggestion" }
+                ] },
+                { "prompt": [
+                  { "type": "text", "text": "Read " },
+                  { "type": "resource_link", "uri": "file:///tmp/context.txt", "name": "context.txt" }
+                ] },
+                { "prompt": [
+                  { "type": "image", "data": "AA==", "mimeType": "image/png" },
+                  { "type": "text", "text": "Explain this image" }
+                ] },
+                { "prompt": [
+                  { "type": "text", "text": "multi" },
+                  { "type": "text", "text": "line\ncontent" }
                 ] }
               ]
             }
             """);
         Assert.True(AcpProtocolParser.TryParsePromptSuggestionsUpdate(standardDoc.RootElement, out var standard));
-        Assert.Equal(["first suggestion", "second", "multi-block suggestion"], standard);
+        Assert.Equal([" first \n suggestion ", "second", "multi-block suggestion", "multiline\ncontent"], standard);
 
         using var standardClearDoc = JsonDocument.Parse("""{ "suggestions": [] }""");
         Assert.True(AcpProtocolParser.TryParsePromptSuggestionsUpdate(standardClearDoc.RootElement, out var standardCleared));

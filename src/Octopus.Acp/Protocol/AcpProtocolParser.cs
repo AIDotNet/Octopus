@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -15,13 +16,16 @@ public static partial class AcpProtocolParser
 
     public static AcpInitializeResult ParseInitialize(JsonElement root)
     {
+        var protocolVersion = TryInt(root, "protocolVersion") ?? AcpProtocolConstants.ProtocolVersion;
+        var v2Info = TryObj(root, "info");
         var result = new AcpInitializeResult
         {
-            ProtocolVersion = TryInt(root, "protocolVersion") ?? AcpProtocolConstants.ProtocolVersion,
+            ProtocolVersion = protocolVersion,
+            UsesV2WireFormat = protocolVersion >= 2 && v2Info is not null,
             RawMeta = TryClone(root, "_meta"),
         };
 
-        if (TryObj(root, "agentInfo") is { } info)
+        if ((result.UsesV2WireFormat ? v2Info : TryObj(root, "agentInfo")) is { } info)
         {
             result.AgentInfo = new AcpImplementation
             {
@@ -31,7 +35,11 @@ public static partial class AcpProtocolParser
             };
         }
 
-        if (TryObj(root, "agentCapabilities") is { } caps)
+        if (result.UsesV2WireFormat)
+        {
+            result.AgentCapabilities = ParseV2AgentCapabilities(TryObj(root, "capabilities"));
+        }
+        else if (TryObj(root, "agentCapabilities") is { } caps)
         {
             result.AgentCapabilities.LoadSession = TryBool(caps, "loadSession") == true;
             if (TryObj(caps, "promptCapabilities") is { } pc)
@@ -81,7 +89,7 @@ public static partial class AcpProtocolParser
             foreach (var a in auths.EnumerateArray())
             {
                 if (a.ValueKind != JsonValueKind.Object) continue;
-                var id = TryStr(a, "id");
+                var id = TryStr(a, result.UsesV2WireFormat ? "methodId" : "id");
                 if (string.IsNullOrEmpty(id)) continue;
                 var method = new AcpAuthMethod
                 {
@@ -125,6 +133,43 @@ public static partial class AcpProtocolParser
         }
 
         return result;
+    }
+
+    private static AcpAgentCapabilities ParseV2AgentCapabilities(JsonElement? capabilities)
+    {
+        var session = TryObj(capabilities, "session");
+        var prompt = TryObj(session, "prompt");
+        var mcp = TryObj(session, "mcp");
+        var auth = TryObj(capabilities, "auth");
+        return new AcpAgentCapabilities
+        {
+            PromptCapabilities = new AcpPromptCapabilities
+            {
+                Image = TryObj(prompt, "image") is not null,
+                Audio = TryObj(prompt, "audio") is not null,
+                EmbeddedContext = TryObj(prompt, "embeddedContext") is not null,
+            },
+            McpCapabilities = new AcpMcpCapabilities
+            {
+                Http = TryObj(mcp, "http") is not null,
+                Sse = TryObj(mcp, "sse") is not null,
+            },
+            AuthCapabilities = new AcpAuthCapabilities
+            {
+                Logout = auth is not null,
+                Terminal = TryObj(auth, "terminal") is not null,
+            },
+            SessionCapabilities = new AcpSessionCapabilities
+            {
+                SupportsList = true,
+                SupportsClose = true,
+                SupportsResume = true,
+                SupportsDelete = TryObj(session, "delete") is not null,
+                SupportsFork = TryObj(session, "fork") is not null,
+                SupportsArchive = TryObj(session, "archive") is not null,
+                SupportsAdditionalDirectories = TryObj(session, "additionalDirectories") is not null,
+            },
+        };
     }
 
     public static AcpSessionStartResult ParseSessionStart(string kind, string? fallbackSessionId, JsonElement root)
@@ -305,13 +350,7 @@ public static partial class AcpProtocolParser
                 var bType = TryStr(block, "type");
                 if (bType == "diff")
                 {
-                    var path = TryStr(block, "path") ?? "";
-                    tc.Diffs.Add(new AcpToolDiff
-                    {
-                        Path = path,
-                        OldText = TryStr(block, "oldText"),
-                        NewText = TryStr(block, "newText") ?? "",
-                    });
+                    ReadToolDiff(block, tc.Diffs);
                 }
                 else if (bType == "terminal")
                 {
@@ -428,6 +467,25 @@ public static partial class AcpProtocolParser
         ExtractExplicitImageFields(tc, inheritedKind, inheritedName);
         FinalizeDetachedToolPayloads(tc);
         return tc;
+    }
+
+    private static void ReadToolDiff(JsonElement block, List<AcpToolDiff> diffs)
+    {
+        if (TryArr(block, "changes") is { } changes)
+        {
+            var patch = TryObj(block, "patch");
+            var gitPatch = TryStr(patch, "format") == "git_patch" ? TryStr(patch, "text") : null;
+            foreach (var change in changes.EnumerateArray())
+            {
+                if (TryStr(change, "path") is not { Length: > 0 } path) continue;
+                diffs.Add(new AcpToolDiff { Path = path, GitPatch = gitPatch, Operation = TryStr(change, "operation") });
+                gitPatch = null;
+            }
+        }
+        else if (TryStr(block, "path") is { Length: > 0 } path)
+        {
+            diffs.Add(new AcpToolDiff { Path = path, OldText = TryStr(block, "oldText"), NewText = TryStr(block, "newText") ?? "" });
+        }
     }
 
     [System.Text.RegularExpressions.GeneratedRegex(@"task\(task_id=""(ses_[A-Za-z0-9]+)""")]
@@ -737,13 +795,24 @@ public static partial class AcpProtocolParser
         }
     }
 
-    public static AcpPermissionRequest? ParsePermissionRequest(JsonElement? parameters, string requestId, IAcpDialect dialect)
+    public static AcpPermissionRequest? ParsePermissionRequest(JsonElement? parameters, string requestId, IAcpDialect dialect, bool v2 = false)
     {
         if (parameters is not { ValueKind: JsonValueKind.Object } obj) return null;
         var sessionId = TryStr(obj, "sessionId") ?? "";
-        var tc = TryObj(obj, "toolCall") is { } tcEl
-            ? ParseToolCallUpdate(tcEl, dialect)
+        var tool = TryObj(obj, "toolCall");
+        if (v2)
+        {
+            var subject = TryObj(obj, "subject");
+            tool = TryStr(subject, "type") == "tool_call" ? TryObj(subject, "toolCall") : null;
+        }
+        var tc = tool is { } call
+            ? ParseToolCallUpdate(call, dialect)
             : new AcpToolCallUpdate();
+        if (v2)
+        {
+            tc.Title ??= TryStr(obj, "title");
+            if (tool is { } subjectTool) tc.RawInput ??= TryClone(subjectTool, "rawInput") ?? TryClone(subjectTool, "args");
+        }
         List<AcpPermissionOption> options = TryArr(obj, "options") is { } opts
             ? [with(capacity: opts.GetArrayLength())]
             : [];
@@ -784,6 +853,8 @@ public static partial class AcpProtocolParser
             SessionId = sessionId,
             ToolCall = tc,
             Options = options,
+            ActionDetail = v2 ? TryStr(obj, "description") : null,
+            RequireManualApproval = v2 && string.IsNullOrWhiteSpace(tc.ToolCallId),
         };
     }
 
@@ -1355,25 +1426,29 @@ public static partial class AcpProtocolParser
     public static string? NormalizePromptSuggestionText(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
-        var normalized = Regex.Replace(raw.Trim(), @"\s+", " ");
-        if (normalized.Length == 0
-            || normalized.Length > MaxPromptSuggestionChars
-            || string.Equals(normalized, "NO_PREDICTION", StringComparison.OrdinalIgnoreCase))
+        return ValidatePromptSuggestionText(Regex.Replace(raw.Trim(), @"\s+", " "));
+    }
+
+    public static string? ValidatePromptSuggestionText(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || text.Length > MaxPromptSuggestionChars)
         {
             return null;
         }
-        if (normalized[0] is '{' or '[')
+        var prompt = text.AsSpan().Trim();
+        if (prompt.Equals("NO_PREDICTION", StringComparison.OrdinalIgnoreCase)) return null;
+        if (prompt[0] is '{' or '[')
         {
             try
             {
-                using var doc = JsonDocument.Parse(normalized);
+                using var doc = JsonDocument.Parse(text);
                 return null;
             }
             catch (JsonException)
             {
             }
         }
-        return normalized;
+        return text;
     }
 
     public static bool TryParsePromptSuggestionsUpdate(JsonElement obj, out IReadOnlyList<string> suggestions)
@@ -1383,7 +1458,7 @@ public static partial class AcpProtocolParser
         {
             return false;
         }
-        suggestions = ParsePromptSuggestionArray(arr);
+        suggestions = ParsePromptSuggestionArray(arr, allowAdapterText: false);
         return true;
     }
 
@@ -1396,40 +1471,42 @@ public static partial class AcpProtocolParser
             return false;
         }
         suggestions = TryArr(promptSuggestions, "suggestions") is { } arr
-            ? ParsePromptSuggestionArray(arr)
+            ? ParsePromptSuggestionArray(arr, allowAdapterText: true)
             : [];
         return true;
     }
 
-    private static List<string> ParsePromptSuggestionArray(JsonElement arr)
+    private static List<string> ParsePromptSuggestionArray(JsonElement arr, bool allowAdapterText)
     {
         var list = new List<string>();
         foreach (var item in arr.EnumerateArray())
         {
             if (item.ValueKind != JsonValueKind.Object) continue;
-            string? raw = null;
-            if (TryArr(item, "prompt") is { } prompt)
+            var suggestion = item.TryGetProperty("prompt", out var prompt)
+                ? ParseTextOnlySuggestion(prompt)
+                : allowAdapterText ? NormalizePromptSuggestionText(TryStr(item, "text")) : null;
+            if (suggestion is not null)
             {
-                var blocks = new List<string>();
-                foreach (var block in prompt.EnumerateArray())
-                {
-                    if (ExtractContentBlockText(block) is { Length: > 0 } text)
-                    {
-                        blocks.Add(text);
-                    }
-                }
-                raw = string.Join(' ', blocks);
-            }
-            else
-            {
-                raw = TryStr(item, "text");
-            }
-            if (NormalizePromptSuggestionText(raw) is { } normalized)
-            {
-                list.Add(normalized);
+                list.Add(suggestion);
             }
         }
         return list;
+    }
+
+    private static string? ParseTextOnlySuggestion(JsonElement prompt)
+    {
+        if (prompt.ValueKind != JsonValueKind.Array) return null;
+        var result = new StringBuilder();
+        foreach (var block in prompt.EnumerateArray())
+        {
+            if (TryStr(block, "type") != "text" || TryStr(block, "text") is not { } text
+                || text.Length > MaxPromptSuggestionChars - result.Length)
+            {
+                return null;
+            }
+            result.Append(text);
+        }
+        return ValidatePromptSuggestionText(result.ToString());
     }
 
     public static AcpSessionInfoUpdate ParseSessionInfoUpdate(JsonElement obj)

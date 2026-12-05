@@ -138,8 +138,10 @@ public class AgentGuiPromptSuggestionTests
         }
     }
 
-    [AvaloniaFact]
-    public async Task Late_prompt_suggestion_arriving_while_turn_is_active_is_dropped_until_idle()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Suggestion_arriving_before_the_composer_is_ready_uses_v2_idle_evidence(bool afterV2Idle)
     {
         var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var firstGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -160,15 +162,16 @@ public class AgentGuiPromptSuggestionTests
         await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await WaitUntilAsync(() => vm.IsTurnActive);
 
-        session.Emit(new AcpPromptSuggestionsUpdatedEvent(["late suggestion during active turn"]));
+        session.Emit(new AcpPromptSuggestionsUpdatedEvent(["suggestion before the composer is ready"]) { AfterV2Idle = afterV2Idle });
         Dispatcher.UIThread.RunJobs();
+        Assert.False(vm.ShowPromptSuggestion);
 
         firstGate.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
         await pump.WaitAsync(TimeSpan.FromSeconds(5));
         await WaitUntilAsync(() => vm.State == AgentGuiState.Ready && !vm.HasQueuedPrompts);
 
-        Assert.Null(vm.PromptSuggestion);
-        Assert.False(vm.ShowPromptSuggestion);
+        Assert.Equal(afterV2Idle ? "suggestion before the composer is ready" : null, vm.PromptSuggestion);
+        Assert.Equal(afterV2Idle, vm.ShowPromptSuggestion);
 
         EmitFromBackgroundThread(session, new AcpPromptSuggestionsUpdatedEvent(["fresh idle suggestion"]));
         await WaitUntilAsync(() => vm.ShowPromptSuggestion && vm.PromptSuggestion == "fresh idle suggestion");

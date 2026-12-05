@@ -37,14 +37,14 @@ public interface IAcpDialect
     /// <summary>Whether to advertise <c>elicitation.form</c> during <c>initialize</c>.</summary>
     bool AdvertiseFormElicitation => false;
 
-    /// <summary>Extra <c>clientCapabilities._meta</c> keys to send during <c>initialize</c>.</summary>
+    /// <summary>Extra capability metadata to send during <c>initialize</c>.</summary>
     IReadOnlyDictionary<string, JsonNode>? ExtraClientCapabilitiesMeta => null;
 
-    /// <summary>Whether to advertise ACP v2 prompt suggestions during <c>initialize</c>.</summary>
+    /// <summary>Whether to advertise prompt suggestions in the client session capabilities.</summary>
     bool AdvertisePromptSuggestions => false;
 
-    /// <summary><c>clientCapabilities._meta</c> keys appropriate for the negotiated initialize attempt.</summary>
-    IReadOnlyDictionary<string, JsonNode>? GetClientCapabilitiesMeta(int protocolVersion) => ExtraClientCapabilitiesMeta;
+    /// <summary>Whether the agent uses the v2 draft <c>info</c> and <c>capabilities</c> fields.</summary>
+    bool UsesV2InitializeSchema => false;
 
     /// <summary>Optional clientInfo override when a dialect requires a custom ACP client descriptor.</summary>
     AcpImplementation? OverrideClientInfo(string? agentVersion) => null;

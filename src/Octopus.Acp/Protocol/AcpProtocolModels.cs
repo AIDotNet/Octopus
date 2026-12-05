@@ -83,6 +83,7 @@ public sealed class AcpAuthMethod
 public sealed class AcpInitializeResult
 {
     public int ProtocolVersion { get; set; } = AcpProtocolConstants.ProtocolVersion;
+    internal bool UsesV2WireFormat { get; init; }
     public AcpAgentCapabilities AgentCapabilities { get; set; } = new();
     public List<AcpAuthMethod> AuthMethods { get; set; } = [];
     public AcpImplementation? AgentInfo { get; set; }
@@ -188,6 +189,8 @@ public sealed class AcpToolDiff
     public string Path { get; set; } = "";
     public string? OldText { get; set; }
     public string NewText { get; set; } = "";
+    public string? GitPatch { get; init; }
+    public string? Operation { get; init; }
 }
 
 public sealed class AcpToolLocation
@@ -311,6 +314,7 @@ public sealed class AcpToolCallUpdate
     public string? Command { get; set; }
     public string? WorkingDirectory { get; set; }
     public string? Stdout { get; set; }
+    public string? StdoutDelta { get; set; }
     public string? Stderr { get; set; }
     public int? ExitCode { get; set; }
     /// <summary>True when started with <c>run_in_background: true</c> or reported as a background shell/subagent.</summary>
@@ -370,6 +374,7 @@ public sealed class AcpPermissionRequest
     public List<AcpPermissionOption> Options { get; set; } = [];
     public string? WarningMessage { get; set; }
     public string? ActionDetail { get; set; }
+    internal bool RequireManualApproval { get; init; }
     /// <summary>True when this request represents an interactive Plan approval gate (e.g. Claude Code <c>ExitPlanMode</c>).</summary>
     public bool IsPlanApproval { get; set; }
     /// <summary>Structured plan markdown to display inside the Plan Approval gate card.</summary>

@@ -57,6 +57,56 @@ public sealed class TimelineFullOutputTests
     }
 
     [Fact]
+    public void V2_git_patch_keeps_file_identity_inline_changes_and_copy_text()
+    {
+        const string patch = "diff --git a/Program.cs b/Program.cs\n--- a/Program.cs\n+++ b/Program.cs\n@@ -8 +8 @@\n-old\n+new\n";
+        using var tool = new ToolCallItemViewModel("v2-edit");
+        tool.Apply(new AcpToolCallUpdate
+        {
+            ToolCallId = "v2-edit",
+            Kind = "edit",
+            Status = "completed",
+            Diffs = [new AcpToolDiff { Path = "Program.cs", Operation = "modify", GitPatch = patch }],
+        });
+
+        Assert.Equal("Program.cs", tool.PrimaryPath);
+        Assert.Equal(1, tool.AddedLines);
+        Assert.Equal(1, tool.RemovedLines);
+        tool.IsExpanded = true;
+        Assert.Contains(tool.DiffLines, line => line.Prefix == "+" && line.Text == "new");
+        Assert.Contains(tool.DiffLines, line => line.Prefix == "-" && line.Text == "old");
+        Assert.Equal(patch, tool.ReadFullDiff());
+    }
+
+    [Fact]
+    public void V2_terminal_chunks_spill_exactly_and_snapshots_replace_prior_output()
+    {
+        using var tool = new ToolCallItemViewModel("v2-terminal");
+        var firstSnapshot = new string('a', ToolCallItemViewModel.MaxOutputChars + 5);
+        var nextSnapshot = new string('b', ToolCallItemViewModel.MaxOutputChars + 10);
+        var chunks = Enumerable.Range(0, 100).Select(i => $"{i:D3}-" + new string('z', 3000)).ToArray();
+
+        tool.Apply(new AcpToolCallUpdate { ToolCallId = "v2-terminal", Stdout = firstSnapshot });
+        tool.Apply(new AcpToolCallUpdate { ToolCallId = "v2-terminal", StdoutDelta = "old chunk" });
+        tool.Apply(new AcpToolCallUpdate { ToolCallId = "v2-terminal", Stdout = nextSnapshot });
+        foreach (var chunk in chunks)
+        {
+            tool.Apply(new AcpToolCallUpdate { ToolCallId = "v2-terminal", StdoutDelta = chunk });
+        }
+
+        Assert.True(tool.IsOutputTruncated);
+        Assert.True(tool.Stdout!.Length <= ToolCallItemViewModel.MaxOutputChars);
+        Assert.StartsWith("bbbb", tool.Stdout);
+        Assert.EndsWith(chunks[^1], tool.Stdout);
+        Assert.Equal(nextSnapshot + string.Concat(chunks), tool.ReadFullOutput());
+
+        tool.Apply(new AcpToolCallUpdate { ToolCallId = "v2-terminal", Stdout = "reset " });
+        tool.Apply(new AcpToolCallUpdate { ToolCallId = "v2-terminal", StdoutDelta = "🤝\nok" });
+        Assert.False(tool.IsOutputTruncated);
+        Assert.Equal("reset 🤝\nok", tool.ReadFullOutput());
+    }
+
+    [Fact]
     public void Large_stdout_exceeding_32KB_stays_bounded_inline_and_spills_full_content_without_middle_loss()
     {
         var spillDir = Path.Combine(Path.GetTempPath(), "octopus-spill-test-" + Guid.NewGuid().ToString("N"));

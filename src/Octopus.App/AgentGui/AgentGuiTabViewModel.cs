@@ -31,6 +31,7 @@ using Octopus.Core.Agents;
 using Octopus.Core.Common;
 using Octopus.Core.Projects;
 using Octopus.FileSystem;
+using Octopus.Git;
 using Octopus.Platform;
 using Octopus.Remote.Protocol;
 using Octopus.Storage;
@@ -6111,9 +6112,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 return;
             }
             var suggestionEpoch = Volatile.Read(ref _promptSuggestionEpoch);
-            var busyAtArrival = Volatile.Read(ref _isTurnActive) || IsTurnActive || Volatile.Read(ref _queuedPromptCount) > 0;
+            var busyAtArrival = Volatile.Read(ref _queuedPromptCount) > 0
+                || (!suggestionEvt.AfterV2Idle && (Volatile.Read(ref _isTurnActive) || IsTurnActive));
             var hasNonEmpty = suggestionEvt.Suggestions.Count > 0
-                && suggestionEvt.Suggestions.Any(s => AcpProtocolParser.NormalizePromptSuggestionText(s) is not null);
+                && suggestionEvt.Suggestions.Any(s => AcpProtocolParser.ValidatePromptSuggestionText(s) is not null);
             if (hasNonEmpty && (busyAtArrival
                 || sessionGeneration != Volatile.Read(ref _credentialSessionGeneration)
                 || suggestionEpoch != Volatile.Read(ref _promptSuggestionEpoch)))
@@ -6473,7 +6475,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     return false;
                 }
-                var hasNonEmptySuggestion = suggestions.Suggestions.Any(s => AcpProtocolParser.NormalizePromptSuggestionText(s) is not null);
+                var hasNonEmptySuggestion = suggestions.Suggestions.Any(s => AcpProtocolParser.ValidatePromptSuggestionText(s) is not null);
                 if (hasNonEmptySuggestion && queuedEpoch != Volatile.Read(ref _promptSuggestionEpoch))
                 {
                     return false;
@@ -6481,7 +6483,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 if (_promptSuggestion.ApplyUpdate(
                         suggestions.Suggestions,
                         suggestions.IsReplay,
-                        acceptNonEmpty: !IsTurnActive && !Volatile.Read(ref _isTurnActive) && !HasQueuedPrompts))
+                        acceptNonEmpty: !HasQueuedPrompts
+                            && (suggestions.AfterV2Idle || (!IsTurnActive && !Volatile.Read(ref _isTurnActive)))))
                 {
                     OnPropertyChanged(nameof(PromptSuggestion));
                     NotifyPromptSuggestionPresentationChanged();
@@ -7492,12 +7495,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 if (string.IsNullOrWhiteSpace(diff.Path)) continue;
                 var (key, full, rel) = NormalizeImpactedPath(diff.Path);
                 if (key.Length == 0) continue;
-                var (added, removed) = CountSimpleDiffLines(diff.OldText, diff.NewText);
-                var status = isDeleteTool
-                    ? "D"
-                    : string.IsNullOrEmpty(diff.OldText) && !string.IsNullOrEmpty(diff.NewText) && kind != "move"
-                        ? "A"
-                        : "M";
+                var patch = diff.GitPatch is { } gitPatch ? GitDiffParser.Parse(gitPatch) : null;
+                var (added, removed) = patch is null ? CountSimpleDiffLines(diff.OldText, diff.NewText) : (patch.Added, patch.Removed);
+                var status = diff.Operation switch
+                {
+                    "add" => "A",
+                    "delete" => "D",
+                    "move" => "R",
+                    not null => "M",
+                    _ when isDeleteTool => "D",
+                    _ when string.IsNullOrEmpty(diff.OldText) && !string.IsNullOrEmpty(diff.NewText) && kind != "move" => "A",
+                    _ => "M",
+                };
                 // Never pin multi-hundred-KB file contents in _localFileImpactsByToolId across every edit;
                 // only keep small fallback snapshots (<= 64 KB) for non-git/untracked diff previews.
                 var origSnap = diff.OldText is { Length: <= MaxRetainedImpactTextChars } ? diff.OldText
@@ -7514,8 +7523,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     sourceAgentLabel,
                     sourceAgentId,
                     0,
-                    origSnap,
-                    modSnap));
+                    diff.Operation is null ? origSnap : null,
+                    diff.Operation is null ? modSnap : null));
             }
             return results;
         }

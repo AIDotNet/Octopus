@@ -6,7 +6,7 @@ namespace Octopus.App.Tests;
 public class ComposerPromptSuggestionStateTests
 {
     [Fact]
-    public void ApplyUpdate_sanitizes_first_valid_suggestion_and_reports_only_real_changes()
+    public void ApplyUpdate_preserves_the_first_valid_suggestion_and_reports_only_real_changes()
     {
         var state = new ComposerPromptSuggestionState();
 
@@ -14,10 +14,10 @@ public class ComposerPromptSuggestionStateTests
         Assert.Null(state.Suggestion);
 
         Assert.True(state.ApplyUpdate(["NO_PREDICTION", "  refactor\n\n the\t tests  "], isReplay: false));
-        Assert.Equal("refactor the tests", state.Suggestion);
+        Assert.Equal("  refactor\n\n the\t tests  ", state.Suggestion);
 
-        Assert.False(state.ApplyUpdate(["refactor the tests"], isReplay: false));
-        Assert.Equal("refactor the tests", state.Suggestion);
+        Assert.False(state.ApplyUpdate(["  refactor\n\n the\t tests  "], isReplay: false));
+        Assert.Equal("  refactor\n\n the\t tests  ", state.Suggestion);
 
         Assert.True(state.ApplyUpdate(["inspect the diff"], isReplay: false));
         Assert.Equal("inspect the diff", state.Suggestion);
