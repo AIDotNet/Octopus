@@ -127,3 +127,54 @@ exactly (`Directory.Packages.props`) and TKCode.Arc is compiled against that exa
 `hdc install` a HAP whose main view is the real Octopus mobile UI (demo workspace is fine — `DemoWorkspace`
 requires no network), rendering correctly and responding to taps on the emulator, proven by screenshots.
 TLS/relay sign-in, fonts polish, keyboard/IME and lifecycle are follow-ups.
+
+## Addendum (2026-12-05, second round)
+
+### Counter probe data points (from the original toolchain validation)
+
+- Counter on **net9 + vendored OHOS pack** and on **net11 + stock pack** both render and handle touch on this
+  emulator. The net11 stock build is what we use; the vendored .NET 9 pack is NOT needed on API 26.
+- A `linux-musl-arm64` console NativeAOT hello-world pushed to `/data/local/tmp` runs under `hdc shell` and prints
+  output — quick smoke-test loop for runtime features (crypto, networking) without packaging a HAP.
+  NOTE: shell context is not the app sandbox; passing in shell does not prove in-app behavior.
+
+### TLS / libcrypto investigation
+
+- `packaging/ohos/runtime-native/libssl.so.3` is a merged OpenSSL build: it exports the crypto symbols
+  (`EVP_sha256` etc., ~9.5 MB) and its only DT_NEEDED is the already-patched `libc.so`.
+- .NET's OpenSSL shim still `dlopen`s `libcrypto.so.3` **by soname**; shipping a byte-copy of `libssl.so.3` under
+  the name `libcrypto.so.3` satisfies both dlopens (the loader treats them as two libraries — costs ~9.5 MB extra;
+  dedup is a polish item, HAP does not preserve symlinks).
+- `System.Net.Security.Native` is dropped by the cross targets because of missing GSS symbols — verify what this
+  means for SslStream/TLS on .NET 11 before relying on HTTPS (see probe results below when filled in).
+
+### Emulator instability warning
+
+The MateBook Pro 2in1 emulator image lost its hdc forward (port 5555 closed, guest hdcd wedged) after heavy
+parallel hdc usage (multiple agent sessions hammering uinput/snapshot/hilog). Recovery: kill the Emulator process
+and relaunch:
+`nohup /Applications/DevEco-Studio.app/Contents/tools/emulator/Emulator -start "MateBook Pro" -imageRoot ~/Library/Huawei/Sdk -instancePath ~/.Huawei/Emulator/deployed &`
+Installed apps persist (userdata qcow2). Serial hdc usage is safer than parallel.
+
+## TLS / libcrypto 实证结论（2026-12-05，真机验证）
+
+**结论：应用内 TLS 需要 Alpine edge aarch64 的 libcrypto3+libssl3 成对分发，vendored 合并版 libssl.so.3（9.5MB）不可用。**
+
+验证过程（NativeAOT 探针，直接 hdc shell 在模拟器执行）：
+1. vendored 合并版 `libssl.so.3`（来自 ohos_net-opensource，静态合并 crypto）加载后运行时报
+   `Cannot get required symbol OCSP_basic_verify from libssl` 并 SIGABRT —— 静态合并时链接器
+   按 libssl 内部引用裁剪了 OCSP 等 crypto 符号，.NET crypto shim 的 dlsym 找不到。
+2. 改用 Alpine edge aarch64 `libcrypto3-3.5.10-r0.apk` + `libssl3-3.5.10-r0.apk` 中提取的
+   真共享库（libcrypto.so.3 ~4.5MB / libssl.so.3 ~0.85MB），musl loader patch 后：
+   - `runtime init ok`（.NET NativeAOT 运行时正常引导）
+   - `sha256: BA7816BF8F01CFEA` —— EVP_sha256 全套符号解析正确，"abc" 哈希值正确
+3. HTTPS 测试在 hdc shell 上下文报 `Permission denied (octoterm.si:443)` —— 这是 connect()
+   被沙箱拒绝：hdc shell uid 没有 ohos.permission.INTERNET。**不是 TLS 失败**。
+   module.json5 已补 `ohos.permission.INTERNET`（normal 权限，安装时自动授予），
+   应用内 HTTPS 可用性待 relay 登录打通后终验。
+
+操作要点：
+- apk 是 tar.gz，`tar -xzf` 直接解；库在 `usr/lib/` 下
+- 两个库都要跑 prep_graphics.py 同款 musl patch（libc.musl-aarch64.so.1 → libc.so）
+- 替换位置：`packaging/ohos/runtime-native/libcrypto.so.3` + `libssl.so.3`（均已替换，2026-12-05）
+- Alpine 源：`https://dl-cdn.alpinelinux.org/alpine/edge/main/aarch64/`（版本会滚动，锁定 3.5.10-r0 已验证）
