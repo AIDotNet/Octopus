@@ -190,3 +190,28 @@ Installed apps persist (userdata qcow2). Serial hdc usage is safer than parallel
   `toolchains/lib/hap-sign-tool.jar sign-app -mode localSign -compatibleVersion 26` 本地签名。
 - 调试 Profile 绑定了模拟器 UDID（`hdc shell bm get --udid` 获取）；新设备要先进后台"设备"页注册。
 - 实证：签名 HAP 在模拟器安装运行正常，系统弹出"是否将应用自动添加至桌面"（签名应用才有的待遇）。
+
+## seccomp SIGSYS 真机闪退修复（2026-12-06，云真机实证诊断）
+
+**症状**：debug 签名 HAP 在模拟器正常运行，但在华为云真机（真实硬件）上一点就闪退。
+
+**诊断**：云真机 hilog 抓到 `DFX_SignalHandler :: signo(31), si_code(1)`（SIGSYS/SYS_SECCOMP），
+主线程启动即死。关键细节：DFX 在进程内收到了信号，证明 HarmonyOS seccomp 是 TRAP 语义而非
+KILL_PROCESS——但这不影响结论，因为没有任何 handler 时进程照样死。
+
+**根因**：真实设备的应用沙箱 enforce seccomp 白名单（模拟器 API 26 不 enforce）。
+stock linux-musl .NET 运行时 GC 启动时用 `get_mempolicy` 探测 NUMA，该 syscall 不在白名单。
+上游 dotnet/runtime #134670 的修法是 TARGET_OPENHARMONY 编译时裁掉 NUMA（同 Android 待遇），
+但 stock linux-musl arm64 构建没有这一层。同一白名单还杀 rseq(293)/clone3(435)/close_range(436)
+（dotnet/runtime #132953 的真机审计）。
+
+**修复**：`toolchain/seccompfix.c` —— 链接时劫持 libc `syscall()` 符号。NativeAOT 最终链接成
+单个 .so，本对象文件作为普通链接输入（`OpenHarmonyCross.targets` 的 LinkerArg），其 `syscall`
+定义优先于动态 libc.so，.NET 运行时静态库内所有 caller 全部绑定到我们的实现。黑名单 syscall
+直接返回 ENOSYS（musl/.NET 对"不支持"的标准语义，NUMA 自动禁用、rseq/clone3/close_range
+走 fallback），其余原样透传 svc。
+
+**验证方法**（二进制实证，模拟器无法验证 seccomp 本身）：反汇编成品 .so，整个 53MB 二进制
+只有一条 `svc` 指令（证明运行时所有系统调用都经 `syscall()` 单点），其前置逻辑可见
+`sub x8, x0, #235` 位图测试（bit0-2=mbind/get/set_mempolicy，bit58=rseq）与
+`sub x8, x0, #435; cmp x8, #2`（clone3/close_range）及 `mov w19, #38`(ENOSYS) 注入。

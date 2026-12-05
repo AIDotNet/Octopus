@@ -108,8 +108,26 @@
     </PropertyGroup>
   </Target>
 
-  <Target Name="ApplyOpenHarmonyLinkFlags"
+  <!--
+    seccomp workaround: real HarmonyOS devices (unlike the API 26 emulator) enforce the app
+    seccomp whitelist with SIGSYS kills, and the stock linux-musl runtime probes NUMA via
+    get_mempolicy at startup. seccompfix.c interposes syscall() inside the final shared
+    library so whitelisted-out syscalls are emulated as ENOSYS (see the file's header).
+  -->
+  <Target Name="CompileOpenHarmonySeccompFix"
           DependsOnTargets="ValidateOpenHarmonySdk"
+          BeforeTargets="LinkNative"
+          Inputs="$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', 'seccompfix.c'))"
+          Outputs="$(IntermediateOutputPath)ohos-seccompfix.o">
+    <PropertyGroup>
+      <_OhosSeccompFixObj>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'ohos-seccompfix.o'))</_OhosSeccompFixObj>
+    </PropertyGroup>
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(_OhosSeccompFixObj)'))" />
+    <Exec Command="&quot;$(OpenHarmonyClang)&quot; --target=$(OpenHarmonyTargetTriple) --sysroot=&quot;$(OpenHarmonySysroot)&quot; -O2 -fno-stack-protector -ffreestanding -c &quot;$([MSBuild]::NormalizePath('$(MSBuildThisFileDirectory)', 'seccompfix.c'))&quot; -o &quot;$(_OhosSeccompFixObj)&quot;" />
+  </Target>
+
+  <Target Name="ApplyOpenHarmonyLinkFlags"
+          DependsOnTargets="ValidateOpenHarmonySdk;CompileOpenHarmonySeccompFix"
           AfterTargets="SetupOSSpecificProps"
           BeforeTargets="LinkNative">
     <PropertyGroup>
@@ -128,6 +146,8 @@
       <LinkerArg Include="-L&quot;$(OpenHarmonySysroot)/usr/lib&quot;" />
       <LinkerArg Include="-L&quot;$(OpenHarmonySysroot)/usr/lib/$(OpenHarmonyTargetTriple)&quot;" />
       <LinkerArg Include="-lc++_shared" />
+      <!-- Linked as a plain object input: its syscall() definition wins over libc.so for every internal caller. -->
+      <LinkerArg Include="&quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'ohos-seccompfix.o'))&quot;" />
     </ItemGroup>
   </Target>
 
