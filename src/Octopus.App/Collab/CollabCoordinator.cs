@@ -5987,19 +5987,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
             suppressIndividualWake = reportBatch is not null;
 
-            // If the recipient is already blocked in await_events watching this thread/task,
-            // _ledger.SignalWaiters() will deliver the reply inline — skip queueing a duplicate wakeup turn.
-            if (recipientId is not null && dispatch && !suppressIndividualWake)
-            {
-                var taskIds = matchingTasks.Select(m => m.TaskId).ToList();
-                callerActivelyAwaiting = _ledger.Waiters.Any(w =>
-                    !w.IsCancelled && w.CallerItemId == recipientId && w.Matches(threadId, taskIds));
-                // An inline answer reaches the waiter just as a wakeup prompt does: stop showing the question as open.
-                if (callerActivelyAwaiting && !pureConversation)
-                {
-                    MarkNeedsInputAnsweredLocked(threadId, recipientId, responderItemId, expectsResponse);
-                }
-            }
             if (retiredTaskDeliveries is { Count: > 0 })
             {
                 extraRetiredDeliveries = retiredTaskDeliveries;
@@ -6028,8 +6015,36 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         if (!alreadyProjected)
         {
             var settledTaskIds = matchingTasks.Count > 0 ? matchingTasks.Select(m => m.TaskId).ToList() : null;
-            _ledger.SignalWaiters(threadId, settledTaskIds);
+            var signaledWaiters = _ledger.SignalWaiters(threadId, settledTaskIds);
+            // Only skip queueing a wakeup when an active, non-cancelled await_events waiter for the recipient
+            // was actually signaled here — checking earlier (before auto-fetch) races with waiter timeout/cancel
+            // and can drop the wakeup altogether, leaving the parent waiting indefinitely.
+            if (recipientId is not null && dispatch && !suppressIndividualWake)
+            {
+                callerActivelyAwaiting = signaledWaiters.Any(w =>
+                    !w.IsCancelled && string.Equals(w.CallerItemId, recipientId, StringComparison.Ordinal));
+                if (callerActivelyAwaiting && !pureConversation)
+                {
+                    lock (_ledger.Gate)
+                    {
+                        MarkNeedsInputAnsweredLocked(threadId, recipientId, responderItemId, expectsResponse);
+                    }
+                }
+            }
             RaiseChangedForItems(CollabChangeKind.Topology, responderItemId, recipientId);
+        }
+        else if (recipientId is not null && dispatch && !suppressIndividualWake)
+        {
+            var taskIds = matchingTasks.Select(m => m.TaskId).ToList();
+            lock (_ledger.Gate)
+            {
+                callerActivelyAwaiting = _ledger.Waiters.Any(w =>
+                    !w.IsCancelled && w.CallerItemId == recipientId && w.Matches(threadId, taskIds));
+                if (callerActivelyAwaiting && !pureConversation)
+                {
+                    MarkNeedsInputAnsweredLocked(threadId, recipientId, responderItemId, expectsResponse);
+                }
+            }
         }
 
         var batchWakeDelivered = false;
@@ -6293,7 +6308,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         {
             if (claimedPending.ThreadId is { Length: > 0 } claimedThreadId)
             {
-                _ = Task.Run(() => RecordReplyAndWakeAsync(
+                RunBackgroundReplyAndWake(() => RecordReplyAndWakeAsync(
                     itemId,
                     claimedThreadId,
                     summary,
@@ -6328,7 +6343,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         var status = outcome is not null ? CollabResults.StatusFromOutcome(outcome) : _policy.ImplicitReplyStatus;
         if (pending.ThreadId is { } tid)
         {
-            _ = Task.Run(() => RecordReplyAndWakeAsync(
+            RunBackgroundReplyAndWake(() => RecordReplyAndWakeAsync(
                 itemId,
                 tid,
                 summary,
@@ -6363,6 +6378,22 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             RaiseChangedForItems(CollabChangeKind.Topology, pending.CallerItemId, itemId);
             SettleBatchesForTasks([taskId]);
         }
+    }
+
+    private void RunBackgroundReplyAndWake(Func<Task> action)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await action().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[CollabCoordinator] Background turn-completion reply failed: {ex}");
+                _ledger.SignalWaiters();
+            }
+        });
     }
 
     private Task<bool> DeliverEnvelopeAsync(

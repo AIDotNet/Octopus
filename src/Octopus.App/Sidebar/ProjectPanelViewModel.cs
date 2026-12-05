@@ -1364,7 +1364,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 row.Show(_activity.Of(itemId));
                 if (!ReferenceEquals(row, top) && top.HasSpawnedChildren)
                 {
-                    top.NotifyChildrenChanged();
+                    top.RefreshWaitingChild();
                 }
                 return;
             }

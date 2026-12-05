@@ -136,6 +136,7 @@ public sealed class TerminalControl : Decorator
     private string? _key;
     private TerminalInputRouter? _router;
     private TopLevel? _topLevel;
+    private bool _hostVisible = true;
     private readonly Border _searchHost = new()
     {
         HorizontalAlignment = HorizontalAlignment.Right,
@@ -728,7 +729,8 @@ public sealed class TerminalControl : Decorator
 
     public void SetHostVisible(bool visible)
     {
-        _session?.SetVisible(visible && IsOnScreen());
+        _hostVisible = visible;
+        _session?.SetVisible(IsOnScreen());
     }
 
     /// <summary>
@@ -952,7 +954,7 @@ public sealed class TerminalControl : Decorator
         }
     }
 
-    private bool IsOnScreen() => _topLevel is not null && IsEffectivelyVisible;
+    private bool IsOnScreen() => _hostVisible && _topLevel is not null && IsEffectivelyVisible;
 
     private void OnFrame(FrameSnapshot frame)
     {
@@ -1459,6 +1461,9 @@ public sealed class TerminalControl : Decorator
 
     private void OnClipboardWriteRequested(string text)
     {
+        // Ignore OSC 52 writes from hidden/background terminals (inactive tabs or windows hidden to tray)
+        // so background programs cannot silently overwrite the user's clipboard.
+        if (!IsOnScreen()) return;
         // When a remote viewer currently owns this host terminal's size, let that viewer's mirror
         // write to the remote viewer's clipboard rather than clobbering this host desktop's clipboard.
         if (_session is { IsMirror: false, SizeOwner: not null }) return;
@@ -1471,9 +1476,16 @@ public sealed class TerminalControl : Decorator
         {
             await SetClipboardTextAsync(text).ConfigureAwait(true);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.ExternalException or TimeoutException)
+        catch (Exception ex) when (ex is InvalidOperationException
+            or System.Runtime.InteropServices.ExternalException
+            or TimeoutException
+            or NotSupportedException
+            or IOException
+            or UnauthorizedAccessException
+            or OperationCanceledException)
         {
-            // Clipboard access can be transiently unavailable or locked by another app; never crash the UI thread.
+            // Clipboard access can be transiently unavailable, locked, or unsupported in restricted environments;
+            // never crash the UI thread.
         }
     }
 

@@ -3127,4 +3127,67 @@ public sealed class CollabTests
         var body = await res.Content.ReadAsStringAsync(ct);
         return JsonNode.Parse(body)!.AsObject();
     }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Cancelled_await_events_waiter_does_not_suppress_parent_wakeup_when_child_finishes()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var ct = cts.Token;
+        var (parent, parentBridge, coordinator, dir) = await SetUpParentAsync("octopus-collab-waiter-race-");
+
+        var delegated = await DelegateAsync(coordinator, parent.Id, "Waiter race child", ct);
+        var childId = delegated["session_id"]!.GetValue<string>();
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+        var taskId = delegated["task_id"]!.GetValue<string>();
+        var deliveryId = delegated["delivery_id"]!.GetValue<string>();
+        var childBridge = new FakeGuiBridge(childId, "codex", "Waiter race child", dir)
+        {
+            TracksActiveDelivery = true,
+            ActiveTurnDeliveryId = deliveryId,
+        };
+        coordinator.RegisterGuiSession(childBridge);
+
+        // Simulate an await_events waiter that is cancelled right before SignalWaiters executes:
+        // RecordReplyAndWakeAsync must NOT treat it as an active inline delivery and MUST still wake the parent.
+        var ledger = (CollabLedger)typeof(CollabCoordinator)
+            .GetField("_ledger", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(coordinator)!;
+        using var waiterCts = new CancellationTokenSource();
+        waiterCts.Cancel();
+        var cancelledWaiter = new EventWaiter(
+            parent.Id,
+            new HashSet<string>(StringComparer.Ordinal) { threadId, taskId },
+            new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously),
+            waiterCts.Token);
+        lock (ledger.Gate)
+        {
+            ledger.Waiters.Add(cancelledWaiter);
+        }
+
+        try
+        {
+            var replyRes = await coordinator.CallToolAsync(
+                childId,
+                "reply_thread",
+                new JsonObject
+                {
+                    ["thread_id"] = threadId,
+                    ["delivery_id"] = deliveryId,
+                    ["message"] = "Child work completed.",
+                    ["outcome"] = "agreed",
+                },
+                ct);
+            Assert.True(replyRes["isError"] is null, MessageText(replyRes));
+            var replyBody = Body(replyRes);
+            Assert.Equal("delivered", replyBody["delivery"]!.GetValue<string>());
+            Assert.True(parentBridge.HasPromptContaining("Child work completed."));
+        }
+        finally
+        {
+            lock (ledger.Gate)
+            {
+                ledger.Waiters.Remove(cancelledWaiter);
+            }
+        }
+    }
 }

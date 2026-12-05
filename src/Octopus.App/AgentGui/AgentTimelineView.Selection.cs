@@ -377,7 +377,7 @@ public partial class AgentTimelineView
             FocusTimelineForCopy();
         }
 
-        if (IsInsideSelectionBar(e.Source) || IsInsideBlockCopyOverlay(e.Source)) return;
+        if (IsInsideSelectionBar(e.Source) || IsInsideBlockCopyOverlay(e.Source) || (!wasCrossDragging && IsInsideInteractiveNonText(e.Source))) return;
         if (QuoteSelectionCommand is null && SideQuestSelectionCommand is null) return;
 
         var source = e.Source as Visual;
@@ -566,11 +566,15 @@ public partial class AgentTimelineView
     private bool IsInsideSelectionBar(object? source) =>
         source is Visual visual && (ReferenceEquals(visual, SelectionBar) || SelectionBar.IsVisualAncestorOf(visual));
 
+    private static bool IsScrollbarControl(Visual visual) =>
+        visual is ScrollBar or Thumb or Track
+        || visual is Control { TemplatedParent: ScrollArea, Name: "PART_VerticalTrack" or "PART_HorizontalTrack" };
+
     private static bool IsInsideInteractiveNonText(object? source)
     {
         for (var visual = source as Visual; visual is not null; visual = visual.GetVisualParent())
         {
-            if (visual is Avalonia.Controls.Button or TextBox or ScrollBar or ImageReveal or IconButton)
+            if (visual is Avalonia.Controls.Button or TextBox or ImageReveal or IconButton || IsScrollbarControl(visual))
             {
                 return true;
             }
@@ -1290,7 +1294,7 @@ public partial class AgentTimelineView
     {
         if (!root.IsVisible) return;
         if (ReferenceEquals(root, SelectionBar) || ReferenceEquals(root, BlockCopyOverlay)) return;
-        if (root is TextBox or Avalonia.Controls.Button or ScrollBar or IconButton) return;
+        if (root is TextBox or Avalonia.Controls.Button or IconButton || IsScrollbarControl(root)) return;
 
         if (root is SelectableTextBlock textBlock)
         {
