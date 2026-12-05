@@ -1,0 +1,3 @@
+# Large vendored native binaries (re-fetchable from upstream; see PORTING-NOTES.md)
+prebuilt/
+runtime-native/
