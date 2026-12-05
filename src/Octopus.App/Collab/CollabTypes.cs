@@ -205,6 +205,12 @@ public sealed class CollabTaskRecord
     public FileSystemObjectIdentity? ArtifactWorkspaceIdentity { get; init; }
     /// <summary>True when this delegation was admitted under the independent-judge policy.</summary>
     public bool IndependentJudgeRequested { get; init; }
+    /// <summary>True once durable independent-judge prompt-write confirmation has been persisted for this task's lifecycle.</summary>
+    public bool IndependentJudgeConfirmed { get; set; }
+    /// <summary>Event id of the durable confirmation event; used to keep publication deferred until commit completes.</summary>
+    public string? IndependentJudgeConfirmationEventId { get; set; }
+    /// <summary>Durable recovery intent for a successful judge report held while confirmation was in flight.</summary>
+    public CollabHeldJudgeReport? HeldJudgeReport { get; set; }
     /// <summary>The immutable dispatch-time independent-judge classification used for idempotent keyed retries.</summary>
     public string? IndependentJudgeReceiptJson { get; set; }
     public string? ThreadId { get; init; }
@@ -250,6 +256,37 @@ public sealed class CollabTaskRecord
     public long UpdatedSeq { get; set; }
 
     public bool IsFinished => Status is CollabTaskStatus.Completed or CollabTaskStatus.Failed or CollabTaskStatus.Cancelled;
+}
+
+/// <summary>
+/// Durable recovery intent for an automatic or in-flight independent-judge final report withheld until
+/// durable confirmation exists. Persisted on the task record so a restart after confirmation can replay
+/// and settle the report cleanly instead of cancelling the task as interrupted.
+/// </summary>
+public sealed class CollabHeldJudgeReport
+{
+    public required string ResponderItemId { get; init; }
+    public required string ThreadId { get; init; }
+    public required string Message { get; init; }
+    public required string Status { get; init; }
+    public bool IsImplicitFallback { get; init; }
+    public string? Outcome { get; init; }
+    public string? Summary { get; init; }
+    public List<string> Artifacts { get; init; } = [];
+    public List<string> ModifiedFiles { get; init; } = [];
+    public string? ExplicitDeliveryId { get; init; }
+    public string? ResolvedDeliveryId { get; init; }
+    public bool SettlementResolved { get; init; }
+    public string? LinkedCallerItemId { get; init; }
+    public string? LinkedTaskId { get; init; }
+    public string? RecipientOverride { get; init; }
+    public string? ExitReason { get; init; }
+    public bool FromTurnCompletion { get; init; }
+    public string? DurableEventId { get; init; }
+    public string? MessageId { get; init; }
+    public int? ReservedRound { get; init; }
+    public bool Dispatch { get; init; } = true;
+    public bool DeferDurableDeliveryState { get; init; }
 }
 
 public sealed class CollabMessageRecord

@@ -1206,29 +1206,36 @@ public sealed class CollabIndependentJudgeTests
         // serialized with authority validation; this private synthetic hook proves that even a replacement at the
         // latest selected boundary cannot borrow the original bridge's completed write.
         var replacement = new RecordingBridge(childId, "claude", "replacement", fixture.Worktree);
-        var hookProperty = typeof(CollabCoordinator).GetProperty("IndependentJudgeCommitStageForTests", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         var sessionsField = typeof(CollabCoordinator).GetField("_sessions", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-        Assert.NotNull(hookProperty);
         Assert.NotNull(sessionsField);
         var registry = sessionsField!.GetValue(coordinator);
         var register = sessionsField.FieldType.GetMethod("Register");
         Assert.NotNull(register);
         var replacements = 0;
-        Action replaceAtCommitStage = () =>
+        coordinator.IndependentJudgeHooksForTests = new CollabCoordinator.IndependentJudgeTestHooks
         {
-            if (Interlocked.Exchange(ref replacements, 1) == 0)
+            OnCommitStage = () =>
             {
-                register!.Invoke(registry, [replacement]);
-            }
+                if (Interlocked.Exchange(ref replacements, 1) == 0)
+                {
+                    register!.Invoke(registry, [replacement]);
+                }
+            },
         };
-        hookProperty!.SetValue(coordinator, replaceAtCommitStage);
-        session.StoredSubmissionCallback!.Invoke();
-        await WaitUntilAsync(
-            () => coordinator.GetTasksForItem(parent.Id).Any(task => task.TaskId == taskId && task.Status == CollabTaskStatus.Failed),
-            "the revoked confirmation claim to fail its task",
-            ct);
-        Assert.False(ConfirmationVisible(coordinator, parent.Id, taskId, ct));
-        Assert.Equal(1, replacements);
+        try
+        {
+            session.StoredSubmissionCallback!.Invoke();
+            await WaitUntilAsync(
+                () => coordinator.GetTasksForItem(parent.Id).Any(task => task.TaskId == taskId && task.Status == CollabTaskStatus.Failed),
+                "the revoked confirmation claim to fail its task",
+                ct);
+            Assert.False(ConfirmationVisible(coordinator, parent.Id, taskId, ct));
+            Assert.Equal(1, replacements);
+        }
+        finally
+        {
+            coordinator.IndependentJudgeHooksForTests = null;
+        }
     }
 
     [Avalonia.Headless.XUnit.AvaloniaFact, FreshApp]
@@ -1327,23 +1334,30 @@ public sealed class CollabIndependentJudgeTests
         };
         var submission = coordinator.CallToolAsync(childId, "reply_thread", report, ct);
         Assert.False(submission.IsCompleted);
-        var hook = typeof(CollabCoordinator).GetProperty("IndependentJudgeCommitStageForTests",
-            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-        Assert.NotNull(hook);
-        hook.SetValue(coordinator, (Action)(() => throw new InvalidOperationException("Synthetic confirmation fault.")));
-        session.StoredSubmissionCallback!.Invoke();
+        coordinator.IndependentJudgeHooksForTests = new CollabCoordinator.IndependentJudgeTestHooks
+        {
+            OnCommitStage = () => throw new InvalidOperationException("Synthetic confirmation fault."),
+        };
+        try
+        {
+            session.StoredSubmissionCallback!.Invoke();
 
-        var response = Body(await submission.WaitAsync(TimeSpan.FromSeconds(8), ct));
-        Assert.Equal("independent_judge_unavailable", response["error"]?.GetValue<string>());
-        Assert.Null(response["recorded"]);
-        Assert.Contains(coordinator.GetTasksForItem(parent.Id), task => task.TaskId == taskId && task.Status == CollabTaskStatus.Failed);
-        Assert.False(ConfirmationVisible(coordinator, parent.Id, taskId, ct));
-        var retryReport = (JsonObject)report.DeepClone();
-        retryReport["idempotency_key"] = "after-failed-confirmation";
-        var retry = Body(await coordinator.CallToolAsync(childId, "reply_thread", retryReport, ct));
-        Assert.Equal("independent_judge_unavailable", retry["error"]?.GetValue<string>());
-        Assert.Null(retry["recorded"]);
-        Assert.DoesNotContain(coordinator.FindThread(threadId)!.Messages, message => message.Outcome == CollabResults.Agreed);
+            var response = Body(await submission.WaitAsync(TimeSpan.FromSeconds(8), ct));
+            Assert.Equal("independent_judge_unavailable", response["error"]?.GetValue<string>());
+            Assert.Null(response["recorded"]);
+            Assert.Contains(coordinator.GetTasksForItem(parent.Id), task => task.TaskId == taskId && task.Status == CollabTaskStatus.Failed);
+            Assert.False(ConfirmationVisible(coordinator, parent.Id, taskId, ct));
+            var retryReport = (JsonObject)report.DeepClone();
+            retryReport["idempotency_key"] = "after-failed-confirmation";
+            var retry = Body(await coordinator.CallToolAsync(childId, "reply_thread", retryReport, ct));
+            Assert.Equal("independent_judge_unavailable", retry["error"]?.GetValue<string>());
+            Assert.Null(retry["recorded"]);
+            Assert.DoesNotContain(coordinator.FindThread(threadId)!.Messages, message => message.Outcome == CollabResults.Agreed);
+        }
+        finally
+        {
+            coordinator.IndependentJudgeHooksForTests = null;
+        }
     }
 
     [Avalonia.Headless.XUnit.AvaloniaFact, FreshApp]
@@ -1512,9 +1526,10 @@ public sealed class CollabIndependentJudgeTests
         HoldDelegatedGuiTurnsInFlight();
         var settings = AppHost.Get<Octopus.Storage.ISettingsStore>();
         settings.Update(model => model.Agents.DefaultModel = null);
-        var hook = typeof(CollabCoordinator).GetProperty("IndependentJudgeLaunchInputsResolvedForTests", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-        Assert.NotNull(hook);
-        hook!.SetValue(coordinator, new Action(() => settings.Update(model => model.Agents.DefaultModel = "late-default-model")));
+        coordinator.IndependentJudgeHooksForTests = new CollabCoordinator.IndependentJudgeTestHooks
+        {
+            OnLaunchInputsResolved = () => settings.Update(model => model.Agents.DefaultModel = "late-default-model"),
+        };
         try
         {
             var receipt = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", DelegateRequest("cc", "null pinned judge", pin, true), ct));
@@ -1536,7 +1551,7 @@ public sealed class CollabIndependentJudgeTests
         }
         finally
         {
-            hook.SetValue(coordinator, null);
+            coordinator.IndependentJudgeHooksForTests = null;
         }
     }
 
@@ -1599,27 +1614,26 @@ public sealed class CollabIndependentJudgeTests
         HoldDelegatedGuiTurnsInFlight();
         var settings = AppHost.Get<Octopus.Storage.ISettingsStore>();
         settings.Update(model => model.Agents.DefaultModel = "queued-model-1");
-        var resolvedHook = typeof(CollabCoordinator).GetProperty("IndependentJudgeLaunchInputsResolvedForTests", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-        var waitingHook = typeof(CollabCoordinator).GetProperty("DedupAdmissionWaitingForTests", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-        Assert.NotNull(resolvedHook);
-        Assert.NotNull(waitingHook);
         var firstResolved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var secondWaiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resolvedCount = 0;
         var waitingCount = 0;
-        resolvedHook!.SetValue(coordinator, new Action(() =>
+        coordinator.IndependentJudgeHooksForTests = new CollabCoordinator.IndependentJudgeTestHooks
         {
-            if (Interlocked.Increment(ref resolvedCount) == 1)
+            OnLaunchInputsResolved = () =>
             {
-                firstResolved.TrySetResult();
-                releaseFirst.Task.GetAwaiter().GetResult();
-            }
-        }));
-        waitingHook!.SetValue(coordinator, new Action(() =>
-        {
-            if (Interlocked.Increment(ref waitingCount) == 2) secondWaiting.TrySetResult();
-        }));
+                if (Interlocked.Increment(ref resolvedCount) == 1)
+                {
+                    firstResolved.TrySetResult();
+                    releaseFirst.Task.GetAwaiter().GetResult();
+                }
+            },
+            OnDedupAdmissionWaiting = () =>
+            {
+                if (Interlocked.Increment(ref waitingCount) == 2) secondWaiting.TrySetResult();
+            },
+        };
         const string key = "independent-judge-queued-default-drift";
         try
         {
@@ -1643,8 +1657,7 @@ public sealed class CollabIndependentJudgeTests
         finally
         {
             releaseFirst.TrySetResult();
-            resolvedHook.SetValue(coordinator, null);
-            waitingHook.SetValue(coordinator, null);
+            coordinator.IndependentJudgeHooksForTests = null;
         }
     }
 
@@ -1670,25 +1683,26 @@ public sealed class CollabIndependentJudgeTests
             }, cancellationToken: ct);
         }
         project.AgentBackends["claude"] = "provider:queued-route-1";
-        var resolvedHook = typeof(CollabCoordinator).GetProperty("IndependentJudgeLaunchInputsResolvedForTests", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-        var waitingHook = typeof(CollabCoordinator).GetProperty("DedupAdmissionWaitingForTests", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         var firstResolved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var secondWaiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resolvedCount = 0;
         var waitingCount = 0;
-        resolvedHook!.SetValue(coordinator, new Action(() =>
+        coordinator.IndependentJudgeHooksForTests = new CollabCoordinator.IndependentJudgeTestHooks
         {
-            if (Interlocked.Increment(ref resolvedCount) == 1)
+            OnLaunchInputsResolved = () =>
             {
-                firstResolved.TrySetResult();
-                releaseFirst.Task.GetAwaiter().GetResult();
-            }
-        }));
-        waitingHook!.SetValue(coordinator, new Action(() =>
-        {
-            if (Interlocked.Increment(ref waitingCount) == 2) secondWaiting.TrySetResult();
-        }));
+                if (Interlocked.Increment(ref resolvedCount) == 1)
+                {
+                    firstResolved.TrySetResult();
+                    releaseFirst.Task.GetAwaiter().GetResult();
+                }
+            },
+            OnDedupAdmissionWaiting = () =>
+            {
+                if (Interlocked.Increment(ref waitingCount) == 2) secondWaiting.TrySetResult();
+            },
+        };
         const string key = "independent-judge-queued-route-drift";
         try
         {
@@ -1711,9 +1725,388 @@ public sealed class CollabIndependentJudgeTests
         finally
         {
             releaseFirst.TrySetResult();
-            resolvedHook.SetValue(coordinator, null);
-            waitingHook.SetValue(coordinator, null);
+            coordinator.IndependentJudgeHooksForTests = null;
         }
     }
 
+    [Avalonia.Headless.XUnit.AvaloniaFact, FreshApp]
+    public async Task Held_judge_report_recovers_cleanly_after_restart_once_confirmation_is_persisted()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new RepoFixture();
+        var (project, parent, _, coordinator) = await SetUpAsync(fixture, parentAgent: "codex", parentBackend: "account:default");
+        var prepared = await PrepareAsync(coordinator, parent.Id, ct);
+        var pin = prepared["snapshot_id"]!.GetValue<string>();
+        const string verdictText = "Independent verdict: clean and verified across restart.";
+
+        var providers = AppHost.Get<IModelProviderService>();
+        await providers.SaveAsync(new ModelProviderRecord
+        {
+            Id = "judge-route",
+            Name = "judge route",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "http://127.0.0.1:1",
+            ModelVendor = "anthropic",
+        }, cancellationToken: ct);
+        project.AgentBackends["claude"] = "provider:judge-route";
+
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+        factory.ConfigureNext = session =>
+        {
+            session.DeferSubmissionCallback = true;
+            session.PromptHandler = (_, _, _, _) =>
+            {
+                session.Emit(new Octopus.Acp.Protocol.AcpTextDeltaEvent("assistant", verdictText, null));
+                return Task.FromResult(new Octopus.Acp.Protocol.AcpPromptResult { StopReason = "end_turn" });
+            };
+        };
+
+        var replaySuppressed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        coordinator.IndependentJudgeHooksForTests = new CollabCoordinator.IndependentJudgeTestHooks
+        {
+            ShouldStartHeldReportReplay = id =>
+            {
+                replaySuppressed.TrySetResult(id);
+                return false;
+            },
+        };
+
+        var receipt = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", DelegateRequest("cc", "restart recovery judge", pin, true), ct));
+        Assert.Null(receipt["error"]);
+        var taskId = receipt["task_id"]!.GetValue<string>();
+        var threadId = receipt["thread_id"]!.GetValue<string>();
+        await WaitUntilAsync(
+            () => factory.Created.Count > 0 && factory.Created[^1].StoredSubmissionCallback is not null,
+            "judge prompt write callback capture",
+            ct);
+        var session = factory.Created[^1];
+
+        var store = AppHost.Get<CollabStateStore>();
+        // Wait for the fast automatic turn-completion report to be held and persisted as a recovery intent.
+        await WaitUntilAsync(() =>
+        {
+            lock (coordinator.LedgerForTests.Gate)
+            {
+                return coordinator.LedgerForTests.Tasks.TryGetValue(taskId, out var t)
+                    && t.HeldJudgeReport is not null
+                    && !t.IsFinished;
+            }
+        }, "held judge report intent to be staged", ct);
+        await WaitUntilAsync(
+            () => File.Exists(store.FilePath) && File.ReadAllText(store.FilePath).Contains("held_judge_report", StringComparison.Ordinal),
+            "held judge report intent to flush to disk",
+            ct);
+        Assert.DoesNotContain(coordinator.FindThread(threadId)!.Messages, m => m.Text.Contains(verdictText, StringComparison.Ordinal));
+
+        // Commit confirmation to disk, but suppress live replay to simulate process exit before replay finishes.
+        session.StoredSubmissionCallback!.Invoke();
+        Assert.Equal(taskId, await replaySuppressed.Task.WaitAsync(TimeSpan.FromSeconds(8), ct));
+        Assert.True(ConfirmationVisible(coordinator, parent.Id, taskId, ct));
+        Assert.Contains(coordinator.GetTasksForItem(parent.Id), t => t.TaskId == taskId && t.Status == CollabTaskStatus.Running);
+        var persistedBeforeRestart = File.ReadAllText(store.FilePath);
+        Assert.Contains("\"independent_judge_confirmed\":true", persistedBeforeRestart, StringComparison.Ordinal);
+        Assert.Contains("\"held_judge_report\":", persistedBeforeRestart, StringComparison.Ordinal);
+
+        // Simulate process restart with a fresh coordinator reading the same state store.
+        coordinator.Dispose();
+        using var restarted = new CollabCoordinator(
+            AppHost.Get<IProjectService>(),
+            AppHost.Get<Octopus.Agents.IAgentCatalog>(),
+            AppHost.Get<Octopus.Agents.IAgentScanner>(),
+            AppHost.Get<ISettingsStore>(),
+            new CollabMcpServer(),
+            store: store);
+        Assert.True(restarted.Server.Start());
+
+        await WaitUntilAsync(
+            () => restarted.GetTasksForItem(parent.Id).Any(t => t.TaskId == taskId && t.Status == CollabTaskStatus.Completed),
+            "startup recovery to replay and settle the confirmed held judge report",
+            ct);
+
+        var recoveredTask = Assert.Single(restarted.GetTasksForItem(parent.Id), t => t.TaskId == taskId);
+        Assert.Equal(CollabTaskStatus.Completed, recoveredTask.Status);
+        Assert.NotEqual("Interrupted by restart", recoveredTask.LatestActivity);
+        Assert.Contains(verdictText, recoveredTask.ReportedSummary ?? "", StringComparison.Ordinal);
+        Assert.Equal(CollabResults.TentativeImplicitReport, recoveredTask.ExitReason);
+        Assert.Null(recoveredTask.HeldJudgeReport);
+        Assert.True(recoveredTask.IndependentJudgeConfirmed);
+
+        var recoveredThread = restarted.FindThread(threadId);
+        Assert.NotNull(recoveredThread);
+        Assert.Equal(CollabThreadStatus.Agreed, recoveredThread!.Status);
+        Assert.Single(recoveredThread.Messages, m => m.Text.Contains(verdictText, StringComparison.Ordinal));
+
+        // A subsequent restart sees the settled Completed state with no pending held report or duplicate message.
+        restarted.Dispose();
+        using var reloaded = new CollabLedger(store);
+        reloaded.Restore();
+        lock (reloaded.Gate)
+        {
+            var finalTask = reloaded.Tasks[taskId];
+            Assert.Equal(CollabTaskStatus.Completed, finalTask.Status);
+            Assert.Null(finalTask.HeldJudgeReport);
+            Assert.True(finalTask.IndependentJudgeConfirmed);
+            Assert.Single(reloaded.Threads[threadId].Messages, m => m.Text.Contains(verdictText, StringComparison.Ordinal));
+        }
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact, FreshApp]
+    public async Task Unconfirmed_held_judge_report_is_discarded_and_never_replayed_on_restart()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new RepoFixture();
+        var (project, parent, _, coordinator) = await SetUpAsync(fixture, parentAgent: "codex", parentBackend: "account:default");
+        var prepared = await PrepareAsync(coordinator, parent.Id, ct);
+        var pin = prepared["snapshot_id"]!.GetValue<string>();
+        const string verdictText = "Unconfirmed verdict that must never surface.";
+
+        var providers = AppHost.Get<IModelProviderService>();
+        await providers.SaveAsync(new ModelProviderRecord
+        {
+            Id = "judge-route",
+            Name = "judge route",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "http://127.0.0.1:1",
+            ModelVendor = "anthropic",
+        }, cancellationToken: ct);
+        project.AgentBackends["claude"] = "provider:judge-route";
+
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+        factory.ConfigureNext = session =>
+        {
+            session.DeferSubmissionCallback = true;
+            session.PromptHandler = (_, _, _, _) =>
+            {
+                session.Emit(new Octopus.Acp.Protocol.AcpTextDeltaEvent("assistant", verdictText, null));
+                return Task.FromResult(new Octopus.Acp.Protocol.AcpPromptResult { StopReason = "end_turn" });
+            };
+        };
+
+        var receipt = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", DelegateRequest("cc", "unconfirmed restart judge", pin, true), ct));
+        Assert.Null(receipt["error"]);
+        var taskId = receipt["task_id"]!.GetValue<string>();
+        var threadId = receipt["thread_id"]!.GetValue<string>();
+
+        var store = AppHost.Get<CollabStateStore>();
+        await WaitUntilAsync(
+            () => File.Exists(store.FilePath) && File.ReadAllText(store.FilePath).Contains("held_judge_report", StringComparison.Ordinal),
+            "unconfirmed held report intent to flush to disk",
+            ct);
+
+        // Restart without ever confirming the judge write.
+        coordinator.Dispose();
+        using var restarted = new CollabCoordinator(
+            AppHost.Get<IProjectService>(),
+            AppHost.Get<Octopus.Agents.IAgentCatalog>(),
+            AppHost.Get<Octopus.Agents.IAgentScanner>(),
+            AppHost.Get<ISettingsStore>(),
+            new CollabMcpServer(),
+            store: store);
+        Assert.True(restarted.Server.Start());
+
+        var restoredTask = Assert.Single(restarted.GetTasksForItem(parent.Id), t => t.TaskId == taskId);
+        Assert.Equal(CollabTaskStatus.Cancelled, restoredTask.Status);
+        Assert.Equal("Interrupted by restart", restoredTask.LatestActivity);
+        Assert.Null(restoredTask.HeldJudgeReport);
+        Assert.False(restoredTask.IndependentJudgeConfirmed);
+        var restoredThread = restarted.FindThread(threadId);
+        Assert.NotNull(restoredThread);
+        Assert.Equal(CollabThreadStatus.Interrupted, restoredThread!.Status);
+        Assert.DoesNotContain(restoredThread.Messages, m => m.Text.Contains(verdictText, StringComparison.Ordinal));
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact, FreshApp]
+    public async Task Held_judge_report_replay_retries_transient_faults_and_recovers()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new RepoFixture();
+        var (project, parent, parentBridge, coordinator) = await SetUpAsync(fixture, parentAgent: "codex", parentBackend: "account:default");
+        var prepared = await PrepareAsync(coordinator, parent.Id, ct);
+        var pin = prepared["snapshot_id"]!.GetValue<string>();
+        var (receipt, session) = await DelegateJudgeWithCapturedWriteAsync(project, parent, coordinator, pin, "transient replay fault judge", ct);
+        var taskId = receipt["task_id"]!.GetValue<string>();
+        var threadId = receipt["thread_id"]!.GetValue<string>();
+
+        await WaitUntilAsync(() =>
+        {
+            lock (coordinator.LedgerForTests.Gate)
+            {
+                return coordinator.LedgerForTests.Tasks.TryGetValue(taskId, out var t) && t.HeldJudgeReport is not null;
+            }
+        }, "held judge report to be captured", ct);
+
+        var attempts = 0;
+        coordinator.IndependentJudgeHooksForTests = new CollabCoordinator.IndependentJudgeTestHooks
+        {
+            HeldReportReplayRetryDelay = TimeSpan.FromMilliseconds(10),
+            OnHeldReportReplayAttempt = (id, attempt) =>
+            {
+                if (id != taskId) return;
+                Interlocked.Increment(ref attempts);
+                if (attempt == 1) throw new InvalidOperationException("Synthetic transient replay failure.");
+            },
+        };
+        try
+        {
+            session.StoredSubmissionCallback!.Invoke();
+            await WaitUntilAsync(
+                () => coordinator.GetTasksForItem(parent.Id).Any(t => t.TaskId == taskId && t.Status == CollabTaskStatus.Completed),
+                "retry to recover the held judge report after transient failure",
+                ct);
+            Assert.Equal(2, Volatile.Read(ref attempts));
+            var completed = Assert.Single(coordinator.GetTasksForItem(parent.Id), t => t.TaskId == taskId);
+            Assert.Null(completed.HeldJudgeReport);
+            Assert.Equal(CollabThreadStatus.Agreed, coordinator.FindThread(threadId)!.Status);
+            await WaitUntilAsync(() => parentBridge.DeliveredPrompts.Count == 1, "parent wakeup delivery after retry", ct);
+        }
+        finally
+        {
+            coordinator.IndependentJudgeHooksForTests = null;
+        }
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact, FreshApp]
+    public async Task Held_judge_report_replay_permanent_failure_settles_task_as_failed_deterministically()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new RepoFixture();
+        var (project, parent, parentBridge, coordinator) = await SetUpAsync(fixture, parentAgent: "codex", parentBackend: "account:default");
+        var prepared = await PrepareAsync(coordinator, parent.Id, ct);
+        var pin = prepared["snapshot_id"]!.GetValue<string>();
+        var (receipt, session) = await DelegateJudgeWithCapturedWriteAsync(project, parent, coordinator, pin, "permanent replay fault judge", ct);
+        var taskId = receipt["task_id"]!.GetValue<string>();
+        var threadId = receipt["thread_id"]!.GetValue<string>();
+
+        await WaitUntilAsync(() =>
+        {
+            lock (coordinator.LedgerForTests.Gate)
+            {
+                return coordinator.LedgerForTests.Tasks.TryGetValue(taskId, out var t) && t.HeldJudgeReport is not null;
+            }
+        }, "held judge report to be captured", ct);
+
+        var attempts = 0;
+        coordinator.IndependentJudgeHooksForTests = new CollabCoordinator.IndependentJudgeTestHooks
+        {
+            HeldReportReplayRetryDelay = TimeSpan.FromMilliseconds(10),
+            OnHeldReportReplayAttempt = (id, _) =>
+            {
+                if (id != taskId) return;
+                Interlocked.Increment(ref attempts);
+                throw new InvalidOperationException("Synthetic permanent replay failure.");
+            },
+        };
+        try
+        {
+            session.StoredSubmissionCallback!.Invoke();
+            await WaitUntilAsync(
+                () => coordinator.GetTasksForItem(parent.Id).Any(t => t.TaskId == taskId && t.Status == CollabTaskStatus.Failed),
+                "exhausted replay retries to settle the task as Failed",
+                ct);
+            Assert.Equal(3, Volatile.Read(ref attempts));
+            var failedTask = Assert.Single(coordinator.GetTasksForItem(parent.Id), t => t.TaskId == taskId);
+            Assert.Equal(CollabTaskStatus.Failed, failedTask.Status);
+            Assert.Equal("independent_judge_held_report_replay_failed", failedTask.ExitReason);
+            Assert.Contains("Synthetic permanent replay failure.", failedTask.ResultSummary ?? "", StringComparison.Ordinal);
+            Assert.Null(failedTask.HeldJudgeReport);
+            Assert.Equal(CollabThreadStatus.Blocked, coordinator.FindThread(threadId)!.Status);
+            await WaitUntilAsync(() => parentBridge.DeliveredPrompts.Count == 1, "parent failure wakeup after replay exhaustion", ct);
+        }
+        finally
+        {
+            coordinator.IndependentJudgeHooksForTests = null;
+        }
+    }
+
+    [Avalonia.Headless.XUnit.AvaloniaFact, FreshApp]
+    public async Task Confirmation_evidence_survives_inbox_FIFO_pruning_for_final_report_and_idempotent_retry()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var fixture = new RepoFixture();
+        var (project, parent, _, coordinator) = await SetUpAsync(fixture, parentAgent: "codex", parentBackend: "account:default");
+        var prepared = await PrepareAsync(coordinator, parent.Id, ct);
+        var pin = prepared["snapshot_id"]!.GetValue<string>();
+        var (receipt, session) = await DelegateJudgeWithCapturedWriteAsync(project, parent, coordinator, pin, "fifo prune durability judge", ct, holdInFlight: true);
+        var taskId = receipt["task_id"]!.GetValue<string>();
+        var threadId = receipt["thread_id"]!.GetValue<string>();
+        var deliveryId = receipt["delivery_id"]!.GetValue<string>();
+        var childId = receipt["session_id"]!.GetValue<string>();
+
+        session.StoredSubmissionCallback!.Invoke();
+        Assert.True(await PumpUntilAsync(() => ConfirmationVisible(coordinator, parent.Id, taskId, ct), 4000, ct));
+
+        // Flood >1000 subsequent inbox events to trigger both in-memory FIFO pruning and the 500-entry persistence cap.
+        var ledger = coordinator.LedgerForTests;
+        lock (ledger.Gate)
+        {
+            for (var i = 0; i < 1050; i++)
+            {
+                ledger.AppendEvent(
+                    parent.Id,
+                    "noise-worker",
+                    "report",
+                    threadId: null,
+                    taskId: null,
+                    deliveryId: null,
+                    state: "recorded",
+                    payload: $$"""{"seq_noise":{{i}}}""");
+            }
+        }
+        Assert.True(ledger.Flush());
+
+        // Confirm the inbox event itself was FIFO-pruned from both in-memory inbox and await_events.
+        Assert.False(ConfirmationVisible(coordinator, parent.Id, taskId, ct));
+        lock (ledger.Gate)
+        {
+            Assert.DoesNotContain(ledger.Inbox, e => e.Kind == "independent_judge_confirmed" && e.TaskId == taskId);
+            Assert.True(ledger.Tasks[taskId].IndependentJudgeConfirmed);
+        }
+
+        // The judge's final report and its idempotent retry must still succeed using durable task-level evidence.
+        var report = new JsonObject
+        {
+            ["thread_id"] = threadId,
+            ["delivery_id"] = deliveryId,
+            ["message"] = "Final verdict after >1000 inbox events.",
+            ["status"] = "agreed",
+            ["idempotency_key"] = "post-fifo-prune-verdict",
+        };
+        var first = Body(await coordinator.CallToolAsync(childId, "reply_thread", report, ct));
+        Assert.Null(first["error"]);
+        Assert.True(first["recorded"]?.GetValue<bool>());
+        Assert.False(first["deduplicated"]?.GetValue<bool>());
+        Assert.Contains(coordinator.GetTasksForItem(parent.Id), t => t.TaskId == taskId && t.Status == CollabTaskStatus.Completed);
+
+        var retry = Body(await coordinator.CallToolAsync(childId, "reply_thread", report, ct));
+        Assert.Null(retry["error"]);
+        Assert.True(retry["deduplicated"]?.GetValue<bool>());
+
+        // Restart from disk (where inbox holds only the latest 500 events and no confirmation event) and verify
+        // the durable evidence persists across restart and idempotent retry is never falsely rejected.
+        var store = AppHost.Get<CollabStateStore>();
+        Assert.True(ledger.Flush());
+        var persistedJson = File.ReadAllText(store.FilePath);
+        Assert.DoesNotContain("\"independent_judge_confirmed\",\"", persistedJson, StringComparison.Ordinal);
+        Assert.Contains("\"independent_judge_confirmed\":true", persistedJson, StringComparison.Ordinal);
+
+        coordinator.Dispose();
+        using var restarted = new CollabCoordinator(
+            AppHost.Get<IProjectService>(),
+            AppHost.Get<Octopus.Agents.IAgentCatalog>(),
+            AppHost.Get<Octopus.Agents.IAgentScanner>(),
+            AppHost.Get<ISettingsStore>(),
+            new CollabMcpServer(),
+            store: store);
+        Assert.True(restarted.Server.Start());
+
+        lock (restarted.LedgerForTests.Gate)
+        {
+            Assert.DoesNotContain(restarted.LedgerForTests.Inbox, e => e.Kind == "independent_judge_confirmed" && e.TaskId == taskId);
+            Assert.True(restarted.LedgerForTests.Tasks[taskId].IndependentJudgeConfirmed);
+        }
+
+        var postRestartRetry = Body(await restarted.CallToolAsync(childId, "reply_thread", report, ct));
+        Assert.Null(postRestartRetry["error"]);
+        Assert.True(postRestartRetry["deduplicated"]?.GetValue<bool>());
+    }
 }
