@@ -2089,14 +2089,19 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         }
     }
 
-    public void SetItemViewState(string itemId, string? state)
+    public void SetItemViewState(string itemId, string pluginId, string? state)
     {
         var item = FindItem(itemId);
-        if (item is null || item.ViewState == state)
+        if (item?.Kind != ProjectItemKind.Plugin) return;
+        var previous = item.PluginViewState;
+        if (state is null && previous?.PluginId != pluginId) return;
+        var saved = state is null ? null : new PluginViewState(pluginId, state);
+        if (previous == saved && item.ViewState is null)
         {
             return;
         }
-        item.ViewState = state;
+        item.PluginViewState = saved;
+        item.ViewState = null;
         Raise(ProjectChangeKind.Layout, FindProjectOf(itemId));
     }
 

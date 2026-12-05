@@ -174,7 +174,7 @@ public class AgentMarkdownLinksTests
             return new ProjectItem { Kind = ProjectItemKind.File, FilePath = path, Title = Path.GetFileName(path) };
         }
         public Task<ProjectItem?> OpenRemoteFileAsync(string remotePath) => Task.FromResult<ProjectItem?>(null);
-        public ProjectItem? OpenView(string viewId, string title, string? state = null) => null;
+        public ProjectItem? OpenView(string viewId, string title, PluginViewState? state = null) => null;
         public Task<ProjectItem?> PickAndOpenFileAsync(string? workspaceId = null) => Task.FromResult<ProjectItem?>(null);
         public Task<Project?> PickAndAddProjectAsync() => Task.FromResult<Project?>(null);
         public ProjectItem? OpenDefaultAgent(string? workspaceId = null, AgentLaunchOptions? launch = null) => null;

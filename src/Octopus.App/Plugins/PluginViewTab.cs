@@ -151,7 +151,9 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
                 ["sshHost"] = _project.SshHost,
                 ["remoteHost"] = _project.RemoteHost,
             },
-            ["state"] = PluginWorkbench.ParseState(_item.ViewState),
+            ["state"] = _item.PluginViewState is { } saved && saved.PluginId == plugin.Id
+                ? PluginWorkbench.ParseState(saved.Json)
+                : null,
             ["visible"] = _visible,
             ["size"] = SizeOf(Bounds.Size),
         };
@@ -252,7 +254,14 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
 
     public void Error(string message) => _plugin?.Write(PluginLogLevel.Error, $"{InstanceId} render: {message}");
 
-    public void SaveState(JsonNode? state) => _projects.SetItemViewState(_item.Id, PluginWorkbench.StateText(state));
+    public void SaveState(JsonNode? state)
+    {
+        // Workbench routes this notification through the sending package's attached surface.
+        if (!_closed && _plugin is { } plugin && IsCurrentOwner(plugin)) StoreState(plugin, state);
+    }
+
+    private void StoreState(PluginHost plugin, JsonNode? state) =>
+        _projects.SetItemViewState(_item.Id, plugin.Id, PluginWorkbench.StateText(state));
 
     // ---------------------------------------------------------------- plugin state changes
 
@@ -402,7 +411,7 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
         _open = false;
         if (!IsRunningActivation(plugin, _activationVersion)) return;
         var state = await PluginWorkbench.InvokeQuietlyAsync(plugin, "view.getState", new JsonArray(JsonValue.Create(InstanceId)), TimeSpan.FromSeconds(2));
-        if (state is not null && state != "null") SaveState(PluginWorkbench.ParseState(state));
+        if (state is not null && state != "null") StoreState(plugin, PluginWorkbench.ParseState(state));
         if (IsRunningActivation(plugin, _activationVersion)) await CloseViewAsync(plugin);
     }
 

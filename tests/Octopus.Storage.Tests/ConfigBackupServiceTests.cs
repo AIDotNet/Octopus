@@ -137,6 +137,12 @@ public sealed class ConfigBackupServiceTests : IDisposable
                                 Env = new Dictionary<string, string> { ["CLAUDE_CONFIG_DIR"] = "/Users/alice/.claude", ["API_KEY"] = "secret-launch-env" },
                             },
                         },
+                        new ProjectItem
+                        {
+                            Kind = ProjectItemKind.Plugin,
+                            ViewId = "test.backup.view",
+                            PluginViewState = new PluginViewState("test.backup", """{"marker":"plugin-view-state-marker"}"""),
+                        },
                     ],
                 },
                 new Project
@@ -355,6 +361,7 @@ public sealed class ConfigBackupServiceTests : IDisposable
         Assert.DoesNotContain("DEVICE-PRIVATE-KEY-CONTENT", archiveDump);
         Assert.DoesNotContain("secret-acp-session-id", archiveDump);
         Assert.DoesNotContain("secret-launch-session-id", archiveDump);
+        Assert.DoesNotContain("plugin-view-state-marker", archiveDump);
         Assert.DoesNotContain("Secret bot chat transcript", archiveDump);
         Assert.DoesNotContain("bot-secret-session-id", archiveDump);
         Assert.DoesNotContain("Secret group room message", archiveDump);

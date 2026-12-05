@@ -11,6 +11,7 @@ using Octopus.App.Plugins.Rendering;
 using Octopus.App.Services;
 using Octopus.Core.Plugins;
 using Octopus.Core.Projects;
+using Octopus.Platform;
 using Octopus.Plugins;
 using Octopus.Plugins.Runtime;
 using Octopus.Storage;
@@ -297,7 +298,7 @@ public sealed class PluginViewTests
         Assert.True(Frames.Until(() => indicators.Items.Any(i => i.Id == "test.counter.status" && i.Text == "ready")));
 
         await tab.CloseAsync();
-        Assert.Equal("""{"count":1}""", item.ViewState);
+        Assert.Equal(new PluginViewState(host.Id, """{"count":1}"""), item.PluginViewState);
     }
 
     [AvaloniaFact]
@@ -321,6 +322,25 @@ public sealed class PluginViewTests
             open: () => {
               opens++;
               return { render: () => ui.text(`{{marker}} ${opens}`) };
+            },
+          }));
+        }
+        """;
+
+    private static string StatefulViewPlugin(string viewId, string label, bool savesState = true) => $$"""
+        import { ui, views } from 'octopus';
+        export function activate(ctx) {
+          let opens = 0;
+          ctx.subscriptions.push(views.register('{{viewId}}', {
+            open(view) {
+              const text = `{{label}} ${++opens}: ${view.state?.marker ?? 'empty'}`;
+              return {
+                render: () => ui.column({}, [ui.text(text), ui.button({ label: 'Save state', onClick: () => {
+                  view.saveState();
+                  console.log('{{label}} sent state');
+                } })]),
+                getState: () => {{(savesState ? $"({{ marker: '{label} saved' }})" : "null")}},
+              };
             },
           }));
         }
@@ -506,13 +526,13 @@ public sealed class PluginViewTests
     }
 
     [AvaloniaFact]
-    public async Task ViewTab_ContributionMovesToAnotherPlugin_OpensNewOwnerExactlyOnce()
+    public async Task ViewTab_ContributionMovesToAnotherPlugin_KeepsSavedStateWithItsOrigin()
     {
         const string firstId = "test.restore.move";
         const string secondId = "test.restore.move.inner";
         const string viewId = "test.restore.move.inner.main";
-        WritePackage(firstId, CountingViewPlugin(viewId, "move first opened"), ViewContribution(viewId));
-        WritePackage(secondId, CountingViewPlugin(viewId, "move second opened"), ViewContribution(viewId));
+        WritePackage(firstId, StatefulViewPlugin(viewId, "first"), ViewContribution(viewId));
+        WritePackage(secondId, StatefulViewPlugin(viewId, "second", savesState: false), ViewContribution(viewId));
         EnablePackage(firstId);
         EnablePackage(secondId, enabled: false);
         var manager = AppHost.Get<PluginManager>();
@@ -522,44 +542,76 @@ public sealed class PluginViewTests
         var tab = window.Tab;
         window.Show();
         await manager.StartAsync();
-        Assert.True(Frames.Until(() => tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "move first opened 1")), "The first owner did not open.");
+        Assert.True(Frames.Until(() => tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "first 1: empty")), "The first owner did not open.");
+        tab.GetLogicalDescendants().OfType<TKCode.Arc.Button>().Single(b => Equals(b.Content, "Save state"))
+            .RaiseEvent(new RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+        var saved = new PluginViewState(firstId, """{"marker":"first saved"}""");
+        Assert.True(Frames.Until(() => item.PluginViewState == saved), "The first owner did not save its state.");
 
         await manager.SetEnabledAsync(firstId, false);
         await manager.SetEnabledAsync(secondId, true);
 
-        Assert.True(Frames.Until(() => tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "move second opened 1")), "The moved contribution did not open its new owner.");
+        Assert.True(Frames.Until(() => tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text?.StartsWith("second ") == true)), "The moved contribution did not open its new owner.");
+        Assert.Equal("second 1: empty", Assert.Single(tab.GetLogicalDescendants().OfType<TextBlock>()).Text);
         Assert.Null(manager.Find(firstId));
-        Assert.Equal(PluginHostState.Running, manager.Find(secondId)?.State);
-        Assert.Single(tab.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text?.StartsWith("move second opened") == true);
-        Assert.DoesNotContain(tab.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "move second opened 2");
+        var second = Assert.IsType<PluginHost>(manager.Find(secondId));
+        Assert.Equal(PluginHostState.Running, second.State);
+        tab.GetLogicalDescendants().OfType<TKCode.Arc.Button>().Single(b => Equals(b.Content, "Save state"))
+            .RaiseEvent(new RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+        await WaitForLogAsync(second, "second sent state");
+        Frames.Pump();
+        Assert.Equal(saved, item.PluginViewState);
+
+        await tab.RestartAsync();
+        Assert.Contains(tab.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "second 2: empty");
+
+        await manager.SetEnabledAsync(secondId, false);
+        await manager.SetEnabledAsync(firstId, true);
+        Assert.True(Frames.Until(() => tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "first 1: first saved")), "The original owner did not recover its saved state.");
     }
 
     [AvaloniaFact]
-    public async Task ViewTab_ReloadedOwner_ReopensReplacementExactlyOnce()
+    public async Task ViewTab_SamePackage_RestoresStateAfterReloadAndDiskRoundTrip()
     {
         const string pluginId = "test.restore.replace";
         const string viewId = "test.restore.replace.main";
-        WritePackage(pluginId, CountingViewPlugin(viewId, "replacement one opened"), ViewContribution(viewId));
-        EnablePackage(pluginId);
-        var manager = AppHost.Get<PluginManager>();
-        var project = AppHost.Get<IProjectService>().AddProject(Directory.CreateTempSubdirectory("octopus-plugin-project-").FullName);
-        var item = AddRestoredViewItem(project, viewId);
+        var (manager, project) = await InstallAsync(pluginId, StatefulViewPlugin(viewId, "original"), ViewContribution(viewId));
+        var workbench = AppHost.Get<PluginWorkbench>();
+        var (owner, view) = workbench.FindView(viewId)!.Value;
+        var item = workbench.OpenView(owner, view, Node("""{"marker":"launch option"}"""))!;
         await using var window = new ViewTabWindow(project, item);
         var tab = window.Tab;
         window.Show();
-        await manager.StartAsync();
-        Assert.True(Frames.Until(() => tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "replacement one opened 1")), "The first host did not open.");
-        var first = manager.Find(pluginId);
+        Assert.True(Frames.Until(() => tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "original 1: launch option")));
 
-        WritePackage(pluginId, CountingViewPlugin(viewId, "replacement two opened"), ViewContribution(viewId), version: "1.0.1");
+        WritePackage(pluginId, StatefulViewPlugin(viewId, "replacement"), ViewContribution(viewId), version: "1.0.1");
         EnablePackage(pluginId, version: "1.0.1");
         await manager.ReloadAsync(pluginId);
 
-        Assert.True(Frames.Until(() => tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "replacement two opened 1")), "The replacement host did not open.");
-        Assert.NotNull(first);
-        Assert.NotSame(first, manager.Find(pluginId));
-        Assert.Single(tab.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text?.StartsWith("replacement two opened") == true);
-        Assert.DoesNotContain(tab.GetLogicalDescendants().OfType<TextBlock>(), t => t.Text == "replacement two opened 2");
+        Assert.True(Frames.Until(() => tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "replacement 1: launch option")));
+        Assert.NotSame(owner, manager.Find(pluginId));
+        await tab.CloseAsync();
+        var store = new JsonProjectStore(AppHost.Get<IAppPaths>());
+        await store.SaveAsync(new ProjectsDocument { Projects = [project] });
+        var restored = Assert.Single((await store.LoadAsync()).Projects);
+        await using var restoredWindow = new ViewTabWindow(restored, Assert.Single(restored.Items));
+        restoredWindow.Show();
+        Assert.True(Frames.Until(() => restoredWindow.Tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "replacement 2: replacement saved")));
+    }
+
+    [AvaloniaFact]
+    public async Task ViewTab_LegacyStateWithoutPackageOwner_OpensWithoutIt()
+    {
+        const string pluginId = "test.restore.legacy";
+        const string viewId = "test.restore.legacy.main";
+        var (_, project) = await InstallAsync(pluginId, StatefulViewPlugin(viewId, "legacy"), ViewContribution(viewId));
+        var item = AddRestoredViewItem(project, viewId);
+        item.ViewState = """{"marker":"legacy fixture"}""";
+        await using var window = new ViewTabWindow(project, item);
+        window.Show();
+
+        Assert.True(Frames.Until(() => window.Tab.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text?.StartsWith("legacy ") == true)));
+        Assert.Equal("legacy 1: empty", Assert.Single(window.Tab.GetLogicalDescendants().OfType<TextBlock>()).Text);
     }
 
     [AvaloniaFact]

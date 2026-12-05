@@ -79,7 +79,7 @@ public class OnboardingTests
         public ProjectItem? OpenTerminal(string? workspaceId = null, string? workingDirectory = null) => null;
         public ProjectItem? OpenFile(string path) => null;
         public Task<ProjectItem?> OpenRemoteFileAsync(string remotePath) => Task.FromResult<ProjectItem?>(null);
-        public ProjectItem? OpenView(string viewId, string title, string? state = null) => null;
+        public ProjectItem? OpenView(string viewId, string title, PluginViewState? state = null) => null;
         public Task<ProjectItem?> PickAndOpenFileAsync(string? workspaceId = null) => Task.FromResult<ProjectItem?>(null);
         public ProjectItem? OpenDefaultAgent(string? workspaceId = null, AgentLaunchOptions? launch = null) => null;
         public ProjectItem? OpenRunConfiguration(ProjectRunConfiguration configuration, string? workspaceId = null, IReadOnlyDictionary<string, string>? resolvedEnvironment = null) => null;

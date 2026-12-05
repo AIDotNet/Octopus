@@ -269,14 +269,14 @@ public sealed class ItemOpener(
         return best?.Id;
     }
 
-    public ProjectItem? OpenView(string viewId, string title, string? state = null)
+    public ProjectItem? OpenView(string viewId, string title, PluginViewState? state = null)
     {
         var project = projects.Current;
         if (project is null)
         {
             return null;
         }
-        var item = new ProjectItem { Kind = ProjectItemKind.Plugin, ViewId = viewId, Title = title, ViewState = state };
+        var item = new ProjectItem { Kind = ProjectItemKind.Plugin, ViewId = viewId, Title = title, PluginViewState = state };
         projects.AddItem(project, item);
         return item;
     }
