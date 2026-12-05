@@ -1057,13 +1057,14 @@ public sealed class RemoteHostClient : IAsyncDisposable
     /// The terminal of an item on the host, as what a terminal control starts with. Each start attaches to the session
     /// (the launch spec is ignored: the host runs the program); a start after the program ended restarts it there.
     /// </summary>
-    public ITerminalConnectionFactory OpenTerminal(string itemId) => new TerminalFactory(this, itemId, claimSize: true, null);
+    public ITerminalConnectionFactory OpenTerminal(string itemId, bool supportsClipboardWrite = false) =>
+        new TerminalFactory(this, itemId, claimSize: true, supportsClipboardWrite, null);
 
     /// <summary>
     /// A terminal of the host to look at without taking its size (a phone, design/12 §6.5): it is shown at the size it
     /// has, until this view claims the size, or someone types into it here.
     /// </summary>
-    public RemoteTerminalView ViewTerminal(string itemId) => new(this, itemId);
+    public RemoteTerminalView ViewTerminal(string itemId, bool supportsClipboardWrite = false) => new(this, itemId, supportsClipboardWrite);
 
     public ValueTask DisposeAsync() => _connection.DisposeAsync();
 
@@ -1088,7 +1089,7 @@ public sealed class RemoteHostClient : IAsyncDisposable
 
     internal void Unregister(uint channel) => _terminals.TryRemove(channel, out _);
 
-    internal sealed class TerminalFactory(RemoteHostClient client, string itemId, bool claimSize, Action<RemoteTerminalConnection>? started) : ITerminalConnectionFactory
+    internal sealed class TerminalFactory(RemoteHostClient client, string itemId, bool claimSize, bool supportsClipboardWrite, Action<RemoteTerminalConnection>? started) : ITerminalConnectionFactory
     {
         private RemoteTerminalConnection? _last;
 
@@ -1098,7 +1099,7 @@ public sealed class RemoteHostClient : IAsyncDisposable
         {
             // The previous connection saw the program end: starting again means running it again on the host.
             var restart = _last is { ProgramExited: true };
-            var connection = _last = new RemoteTerminalConnection(client, itemId, columns, rows, restart, claimSize);
+            var connection = _last = new RemoteTerminalConnection(client, itemId, columns, rows, restart, claimSize, supportsClipboardWrite);
             started?.Invoke(connection);
             return connection;
         }
@@ -1113,8 +1114,8 @@ public sealed class RemoteTerminalView
 {
     private readonly RemoteHostClient.TerminalFactory _factory;
 
-    internal RemoteTerminalView(RemoteHostClient client, string itemId) =>
-        _factory = new RemoteHostClient.TerminalFactory(client, itemId, claimSize: false, connection => connection.SizeChanged += (columns, rows, owns) => SizeChanged?.Invoke(columns, rows, owns));
+    internal RemoteTerminalView(RemoteHostClient client, string itemId, bool supportsClipboardWrite = false) =>
+        _factory = new RemoteHostClient.TerminalFactory(client, itemId, claimSize: false, supportsClipboardWrite, connection => connection.SizeChanged += (columns, rows, owns) => SizeChanged?.Invoke(columns, rows, owns));
 
     public ITerminalConnectionFactory Factory => _factory;
     /// <summary>True while this view decides the terminal's size.</summary>

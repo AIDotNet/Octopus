@@ -25,7 +25,11 @@ public partial class ItemRowView : UserControl
     private int _offsetGeneration;
     private int _scaleGeneration;
 
-    public ItemRowView() => InitializeComponent();
+    public ItemRowView()
+    {
+        InitializeComponent();
+        Editor.PropertyChanged += OnEditorPropertyChanged;
+    }
 
     internal double CurrentDragOffsetY => _dragTranslate?.Y ?? 0;
 
@@ -218,6 +222,13 @@ public partial class ItemRowView : UserControl
             entries.Add(new(AppLangResources.Get(AppLangResourceKind.Restart), model.RestartCommand, Glyph: ArcIcons.RotateCw));
         }
         entries.Add(new(AppLangResources.Get(AppLangResourceKind.MoveToRightGroup), model.MoveToNewGroupCommand, Glyph: ArcIcons.PanelRight));
+        if (model.CanOpenInNewWindow)
+        {
+            entries.Add(new(
+                model.OpenInNewWindowTooltip,
+                model.OpenInNewWindowCommand,
+                Glyph: Lucide.Geometry(LucideIconKind.ExternalLink)));
+        }
 
         if (model.CanReorder)
         {
@@ -249,9 +260,16 @@ public partial class ItemRowView : UserControl
         if (_model is null) return;
         if (e.PropertyName == nameof(ItemRowViewModel.IsRenaming) && _model.IsRenaming)
         {
-            UiContext.PostToUi(() => Editor.BeginEdit(), DispatcherPriority.Input);
+            var title = _model.Title;
+            UiContext.PostToUi(() =>
+            {
+                if (_model is not { IsRenaming: true }) return;
+                Editor.Value = title;
+                Editor.BeginEdit();
+            }, DispatcherPriority.Input);
         }
         else if (e.PropertyName is nameof(ItemRowViewModel.IsPinned)
+            or nameof(ItemRowViewModel.IsDetachedWindow)
             or nameof(ItemRowViewModel.CanReorder)
             or nameof(ItemRowViewModel.IsManualOrder)
             or nameof(ItemRowViewModel.CanMoveToTop)
@@ -264,6 +282,14 @@ public partial class ItemRowView : UserControl
     private void OnDoubleTapped(object? sender, TappedEventArgs e) => _model?.BeginRenameCommand.Execute(null);
 
     private void OnTextCommitted(object? sender, InlineEditCommittedEventArgs e) => _model?.CommitRename(e.NewValue);
+
+    private void OnEditorPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == InlineEdit.IsEditingProperty && e.GetNewValue<bool>() == false && _model is { IsRenaming: true })
+        {
+            _model.IsRenaming = false;
+        }
+    }
 
     private void OnEditCanceled(object? sender, RoutedEventArgs e)
     {

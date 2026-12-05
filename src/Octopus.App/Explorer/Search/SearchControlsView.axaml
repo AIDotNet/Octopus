@@ -6,7 +6,7 @@
              xmlns:search="using:Octopus.App.Explorer.Search"
              x:Class="Octopus.App.Explorer.Search.SearchControlsView"
              x:DataType="search:FileSearchViewModel">
-    <StackPanel Spacing="6">
+    <StackPanel Spacing="{DynamicResource OctopusExplorerSearchSpacing}">
         <arc:SegmentedControl HorizontalAlignment="Stretch" SelectedValue="{Binding ModeKey, Mode=TwoWay}"
                               AutomationProperties.Name="{l:AppLangResource ExplorerSearchMode}">
             <arc:SegmentedOption Value="name" Label="{l:AppLangResource ExplorerSearchByName}" />

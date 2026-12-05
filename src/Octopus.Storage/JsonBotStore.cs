@@ -318,7 +318,7 @@ public sealed class JsonBotStore(IAppPaths paths) : IBotStore, IDisposable
                     ch.Delivery.GroupStreamMode = ChannelStreamModes.Normalize(ch.Delivery.GroupStreamMode);
                     ch.Delivery.Progress = ChannelProgressModes.Normalize(ch.Delivery.Progress);
                     ch.Delivery.MergeWindowMs = Math.Clamp(ch.Delivery.MergeWindowMs, 0, 10_000);
-                    ch.Settings ??= new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+                    ch.Settings ??= [with(StringComparer.Ordinal)];
                     ch.DailyTurnLimit = Math.Clamp(ch.DailyTurnLimit <= 0 ? 200 : ch.DailyTurnLimit, 1, 100_000);
                     if (chw != i) channels[chw] = ch;
                     chw++;
@@ -437,7 +437,7 @@ public sealed class JsonBotStore(IAppPaths paths) : IBotStore, IDisposable
     /// <summary>Allocates a unique slug against <paramref name="existingSlugs"/> (case-insensitive) without modifying any existing slug.</summary>
     public static string AllocateUniqueSlug(string? raw, string fallbackName, IEnumerable<string> existingSlugs)
     {
-        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> used = [with(StringComparer.OrdinalIgnoreCase)];
         if (existingSlugs is not null)
         {
             foreach (var slug in existingSlugs)

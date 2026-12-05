@@ -157,7 +157,7 @@ public sealed class UiRenderer(IUiEventSink sink, string? packageDirectory = nul
             foreach (var child in old) DisposeTree(child);
             return result;
         }
-        var byKey = new Dictionary<string, Control>(StringComparer.Ordinal);
+        Dictionary<string, Control> byKey = [with(StringComparer.Ordinal)];
         var unkeyed = new Queue<Control>();
         foreach (var child in old)
         {

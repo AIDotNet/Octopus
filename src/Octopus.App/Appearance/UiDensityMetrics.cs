@@ -117,6 +117,15 @@ public sealed record UiDensityMetrics
     public required Thickness AgentGuiComposerMargin { get; init; }
     public required Thickness AgentGuiComposerPadding { get; init; }
     public required double AgentGuiComposerMinHeight { get; init; }
+    public required double AgentGuiComposerLineHeight { get; init; }
+    public required double AgentGuiComposerSectionSpacing { get; init; }
+    public required double AgentGuiComposerToolbarItemSpacing { get; init; }
+    public required double AgentGuiComposerToolbarLineSpacing { get; init; }
+    public required double AgentGuiComposerToolbarColumnSpacing { get; init; }
+    public required double AgentGuiComposerControlHeight { get; init; }
+    public required double AgentGuiComposerCapsuleInnerHeight { get; init; }
+    public required double AgentGuiComposerSendButtonSize { get; init; }
+    public required Thickness AgentGuiComposerFooterMargin { get; init; }
 
     // ---- Arc design & control tokens ----
     public required double ControlSizeSM { get; init; }
@@ -269,8 +278,17 @@ public sealed record UiDensityMetrics
         AgentGuiStreamMargin = new Thickness(12, 8, 12, 10),
         AgentGuiTurnSpacing = 5,
         AgentGuiComposerMargin = new Thickness(12, 4, 12, 8),
-        AgentGuiComposerPadding = new Thickness(8, 6, 8, 5),
+        AgentGuiComposerPadding = new Thickness(10, 8, 10, 8),
         AgentGuiComposerMinHeight = 32,
+        AgentGuiComposerLineHeight = 20,
+        AgentGuiComposerSectionSpacing = 6,
+        AgentGuiComposerToolbarItemSpacing = 4,
+        AgentGuiComposerToolbarLineSpacing = 6,
+        AgentGuiComposerToolbarColumnSpacing = 8,
+        AgentGuiComposerControlHeight = 26,
+        AgentGuiComposerCapsuleInnerHeight = 20,
+        AgentGuiComposerSendButtonSize = 28,
+        AgentGuiComposerFooterMargin = new Thickness(4, 6, 4, 0),
 
         ControlSizeSM = 28,
         ControlSizeMD = 32,
@@ -423,8 +441,17 @@ public sealed record UiDensityMetrics
         AgentGuiStreamMargin = new Thickness(18, 12, 18, 16),
         AgentGuiTurnSpacing = 8,
         AgentGuiComposerMargin = new Thickness(18, 6, 18, 12),
-        AgentGuiComposerPadding = new Thickness(10, 8, 10, 7),
+        AgentGuiComposerPadding = new Thickness(12, 10, 12, 10),
         AgentGuiComposerMinHeight = 40,
+        AgentGuiComposerLineHeight = 22,
+        AgentGuiComposerSectionSpacing = 8,
+        AgentGuiComposerToolbarItemSpacing = 6,
+        AgentGuiComposerToolbarLineSpacing = 6,
+        AgentGuiComposerToolbarColumnSpacing = 10,
+        AgentGuiComposerControlHeight = 30,
+        AgentGuiComposerCapsuleInnerHeight = 24,
+        AgentGuiComposerSendButtonSize = 32,
+        AgentGuiComposerFooterMargin = new Thickness(4, 6, 4, 0),
 
         ControlSizeSM = 36,
         ControlSizeMD = 40,
@@ -661,6 +688,15 @@ public sealed record UiDensityMetrics
         resources["OctopusAgentGuiComposerMargin"] = AgentGuiComposerMargin;
         resources["OctopusAgentGuiComposerPadding"] = AgentGuiComposerPadding;
         resources["OctopusAgentGuiComposerMinHeight"] = AgentGuiComposerMinHeight;
+        resources["OctopusAgentGuiComposerLineHeight"] = AgentGuiComposerLineHeight;
+        resources["OctopusAgentGuiComposerSectionSpacing"] = AgentGuiComposerSectionSpacing;
+        resources["OctopusAgentGuiComposerToolbarItemSpacing"] = AgentGuiComposerToolbarItemSpacing;
+        resources["OctopusAgentGuiComposerToolbarLineSpacing"] = AgentGuiComposerToolbarLineSpacing;
+        resources["OctopusAgentGuiComposerToolbarColumnSpacing"] = AgentGuiComposerToolbarColumnSpacing;
+        resources["OctopusAgentGuiComposerControlHeight"] = AgentGuiComposerControlHeight;
+        resources["OctopusAgentGuiComposerCapsuleInnerHeight"] = AgentGuiComposerCapsuleInnerHeight;
+        resources["OctopusAgentGuiComposerSendButtonSize"] = AgentGuiComposerSendButtonSize;
+        resources["OctopusAgentGuiComposerFooterMargin"] = AgentGuiComposerFooterMargin;
     }
 
     private static string Num(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);

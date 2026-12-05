@@ -427,7 +427,7 @@ public sealed class RemoteLlmProxyHandler : IDisposable
             };
         }
 
-        var responseHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string> responseHeaders = [with(StringComparer.OrdinalIgnoreCase)];
         foreach (var header in response.Headers)
         {
             if (BlockedForwardResponseHeaders.Contains(header.Key)) continue;

@@ -41,7 +41,7 @@ public sealed class PluginGrants
         _isIdentifiedInstalledRecord = IsIdentifiedInstalledRecord(record, manifest, packageSource);
         _declared = new HashSet<string>(manifest.Permissions.Requests.Select(r => r.Key), StringComparer.Ordinal);
         _denied = new HashSet<string>(record?.Denied ?? [], StringComparer.Ordinal);
-        _legacyGrants = new Dictionary<string, string>(StringComparer.Ordinal);
+        _legacyGrants = [with(StringComparer.Ordinal)];
         _scopedByKey = new Dictionary<string, List<PluginPermissionGrant>>(StringComparer.Ordinal);
         _scopedDeniedByKey = new Dictionary<string, List<PluginPermissionGrant>>(StringComparer.Ordinal);
 
@@ -748,7 +748,7 @@ public sealed class PluginGrants
     }
 
     private static bool IsListScopedKey(string key) =>
-        key is "net" or "net.sockets" or "shell.open" or "process.run" or "process.run.devices";
+        key is "net" or "net.sockets" or "shell.open" or "process.run" or "process.run.devices" or "process.binaries" or "process.spawn";
 
     private static bool AccessCovers(string? grantedAccess, string requestedAccess)
     {

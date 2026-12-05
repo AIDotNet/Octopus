@@ -592,7 +592,7 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         {
             pinnedIds = PinnedModelIdsByAgent.TryGetValue(_definition.Id, out var list) ? [.. list] : [];
         }
-        var desired = new List<ComposerChoiceItem>(pinnedIds.Count);
+        List<ComposerChoiceItem> desired = [with(capacity: pinnedIds.Count)];
         foreach (var id in pinnedIds)
         {
             var match = ModelChoices.FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase));
@@ -723,7 +723,7 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
             else if (ModelChoices.Count == 0 || _definition.Capabilities.Model is not null)
             {
                 var combined = new List<(string Id, string Label, string? Description, string? Meta)>();
-                var seen = new HashSet<string>(StringComparer.Ordinal);
+                HashSet<string> seen = [with(StringComparer.Ordinal)];
                 foreach (var item in _discoveredModelItems)
                 {
                     if (seen.Add(item.Id)) combined.Add(item);
@@ -1359,7 +1359,7 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         }
 
         var combined = new List<(string Id, string Label, string? Description, string? Meta)>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
         var sessionIds = _sessionModelItems.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
         var staticIds = (_definition.Capabilities.Model?.Options ?? []).Select(o => o.Id).ToHashSet(StringComparer.Ordinal);
 
@@ -1483,8 +1483,8 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
 
     private void RebuildModelProviderTags()
     {
-        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        var displayNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, int> counts = [with(StringComparer.OrdinalIgnoreCase)];
+        Dictionary<string, string> displayNames = [with(StringComparer.OrdinalIgnoreCase)];
         foreach (var item in ModelChoices)
         {
             if (string.IsNullOrWhiteSpace(item.ProviderTag)) continue;
@@ -1699,7 +1699,7 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
     {
         var query = ModelSearchQuery.Trim();
         var activeTag = SelectedModelProviderTag;
-        var next = new List<ComposerChoiceItem>(ModelChoices.Count);
+        List<ComposerChoiceItem> next = [with(capacity: ModelChoices.Count)];
         foreach (var item in ModelChoices)
         {
             if (activeTag is not null && !string.Equals(item.ProviderTag, activeTag, StringComparison.OrdinalIgnoreCase))
@@ -1791,7 +1791,7 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
 
     private void RebuildCapabilityBadges()
     {
-        var next = new List<string>(8);
+        List<string> next = [with(capacity: 8)];
         if (SupportsSlashCommands) next.Add($"/{AllCommands.Count}");
         if (SupportsImageAttachments) next.Add("Images");
         if (ShowModeSelector) next.Add("Modes");

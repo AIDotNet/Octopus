@@ -19,16 +19,24 @@ namespace Octopus.App.Workspace;
 /// </summary>
 public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCommands
 {
+    internal const int MaxWarmInactiveAgentDocks = 2;
+
     private readonly IProjectService _projects;
     private readonly ITabContentRegistry _registry;
     private readonly IItemOpener _opener;
     private readonly CloseConfirmation _confirmation;
     private readonly Dictionary<string, ProjectDockController> _controllers = [];
     private readonly Dictionary<string, BotDockController> _botControllers = [];
+    /// <summary>Inactive project/bot dock controllers currently holding warm agent GUI views (oldest first).</summary>
+    private readonly List<object> _warmInactiveAgentDocks = [];
     private readonly Activity.IItemActivityService? _activity;
     private readonly IBotService? _bots;
     private readonly IBotGroupService? _botGroups;
     private string? _lastLayoutSubjectId;
+    private bool _isWindowVisible = true;
+
+    /// <summary>Raised when an agent GUI view is detached while the main window is visible.</summary>
+    internal event Action? ForegroundAgentViewDetached;
 
     public WorkspaceViewModel(
         IProjectService projects,
@@ -199,7 +207,9 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         foreach (var gone in _controllers.Keys.Where(id => _projects.Projects.All(p => p.Id != id)).ToList())
         {
             _controllers.Remove(gone, out var controller);
-            var layout = controller!.Layout;
+            _warmInactiveAgentDocks.Remove(controller!);
+            controller!.ForegroundAgentViewDetached -= OnControllerForegroundAgentViewDetached;
+            var layout = controller.Layout;
             controller.Dispose();
             LayoutDisposed?.Invoke(this, layout);
         }
@@ -208,7 +218,9 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
             foreach (var goneBot in _botControllers.Keys.Where(id => _bots.Bots.All(b => b.Id != id)).ToList())
             {
                 _botControllers.Remove(goneBot, out var botController);
-                var layout = botController!.Layout;
+                _warmInactiveAgentDocks.Remove(botController!);
+                botController!.ForegroundAgentViewDetached -= OnControllerForegroundAgentViewDetached;
+                var layout = botController.Layout;
                 botController.Dispose();
                 LayoutDisposed?.Invoke(this, layout);
             }
@@ -222,6 +234,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         {
             foreach (var controller in _controllers.Values) controller.SetActive(false);
             foreach (var controller in _botControllers.Values) controller.SetActive(false);
+            SyncWarmInactiveAgentDocks(activeController: null);
             HasProject = false;
             IsGroupRoomActive = SharedBots?.HasSelectedGroup == true;
             CurrentLayout = null;
@@ -237,6 +250,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
             if (_botGroups?.CurrentGroup is not null && GroupRoom is not null)
             {
                 foreach (var botController in _botControllers.Values) botController.SetActive(false);
+                SyncWarmInactiveAgentDocks(activeController: null);
                 HasProject = true;
                 IsGroupRoomActive = true;
                 LastLayoutSwitchDirection = 0;
@@ -250,6 +264,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
             if (currentBot is null)
             {
                 foreach (var botController in _botControllers.Values) botController.SetActive(false);
+                SyncWarmInactiveAgentDocks(activeController: null);
                 LastLayoutSwitchDirection = 0;
                 _lastLayoutSubjectId = null;
                 CurrentLayout = null;
@@ -276,6 +291,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
             _lastLayoutSubjectId = botSubjectId;
             CurrentLayout = existingBot.Layout;
             existingBot.SetActive(true);
+            SyncWarmInactiveAgentDocks(activeController: existingBot);
             if (botChanged)
             {
                 existingBot.ActivateCurrent();
@@ -291,6 +307,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         if (current is null)
         {
             foreach (var controller in _controllers.Values) controller.SetActive(false);
+            SyncWarmInactiveAgentDocks(activeController: null);
             LastLayoutSwitchDirection = 0;
             _lastLayoutSubjectId = null;
             CurrentLayout = null;
@@ -315,22 +332,191 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         _lastLayoutSubjectId = projectSubjectId;
         CurrentLayout = existing.Layout;
         existing.SetActive(true);
+        SyncWarmInactiveAgentDocks(activeController: existing);
         if (changed)
         {
             existing.ActivateCurrent();
         }
     }
 
-    private ProjectDockController Create(Project project) =>
-        new(project, _projects, _registry, _confirmation, () => _opener.OpenTerminal(), new EmptyProjectView { DataContext = EmptyState }, _activity);
+    private void SyncWarmInactiveAgentDocks(object? activeController)
+    {
+        if (activeController is not null)
+        {
+            _warmInactiveAgentDocks.Remove(activeController);
+        }
 
-    private BotDockController CreateBot(BotDefinition bot) =>
-        new(bot, _bots!, _registry, _confirmation, new EmptyState
+        foreach (var controller in _controllers.Values)
+        {
+            if (ReferenceEquals(controller, activeController)) continue;
+            if (controller.HasLiveAgentViews)
+            {
+                if (!_warmInactiveAgentDocks.Contains(controller))
+                {
+                    _warmInactiveAgentDocks.Add(controller);
+                }
+            }
+            else
+            {
+                _warmInactiveAgentDocks.Remove(controller);
+            }
+        }
+
+        foreach (var botController in _botControllers.Values)
+        {
+            if (ReferenceEquals(botController, activeController)) continue;
+            if (botController.HasLiveAgentViews)
+            {
+                if (!_warmInactiveAgentDocks.Contains(botController))
+                {
+                    _warmInactiveAgentDocks.Add(botController);
+                }
+            }
+            else
+            {
+                _warmInactiveAgentDocks.Remove(botController);
+            }
+        }
+
+        while (_warmInactiveAgentDocks.Count > MaxWarmInactiveAgentDocks)
+        {
+            var evicted = _warmInactiveAgentDocks[0];
+            _warmInactiveAgentDocks.RemoveAt(0);
+            switch (evicted)
+            {
+                case ProjectDockController projectDock:
+                    projectDock.DetachInactiveAgentViewsNow();
+                    break;
+                case BotDockController botDock:
+                    botDock.DetachInactiveAgentViewsNow();
+                    break;
+            }
+        }
+    }
+
+    private void OnControllerForegroundAgentViewDetached()
+    {
+        if (_isWindowVisible)
+        {
+            ForegroundAgentViewDetached?.Invoke();
+        }
+    }
+
+    private ProjectDockController Create(Project project)
+    {
+        var controller = new ProjectDockController(project, _projects, _registry, _confirmation, () => _opener.OpenTerminal(), new EmptyProjectView { DataContext = EmptyState }, _activity);
+        controller.ForegroundAgentViewDetached += OnControllerForegroundAgentViewDetached;
+        if (!_isWindowVisible)
+        {
+            controller.SetWindowVisible(false);
+        }
+        return controller;
+    }
+
+    private BotDockController CreateBot(BotDefinition bot)
+    {
+        var controller = new BotDockController(bot, _bots!, _registry, _confirmation, new EmptyState
         {
             Title = bot.Name,
             Description = AppLangResources.Get(AppLangResourceKind.BotWorkspaceEmptyHint),
             Icon = ArcIcons.Sparkles,
         });
+        controller.ForegroundAgentViewDetached += OnControllerForegroundAgentViewDetached;
+        if (!_isWindowVisible)
+        {
+            controller.SetWindowVisible(false);
+        }
+        return controller;
+    }
+
+    /// <summary>
+    /// Detaches a project item's live control from its <see cref="ProjectDockController"/> into a standalone window,
+    /// leaving <paramref name="placeholder"/> inside the main dock pane.
+    /// </summary>
+    internal Avalonia.Controls.Control? DetachProjectItemToWindow(Project project, ProjectItem item, Avalonia.Controls.Control placeholder)
+    {
+        if (!_controllers.TryGetValue(project.Id, out var controller))
+        {
+            controller = Create(project);
+            controller.SetActive(!IsBotMode && ReferenceEquals(_projects.Current, project));
+            _controllers[project.Id] = controller;
+        }
+        return controller.DetachToWindow(item.Id, placeholder);
+    }
+
+    /// <summary>Re-attaches a project item's live control back into its main-dock pane.</summary>
+    internal void ReattachProjectItemFromWindow(string projectId, string itemId, Avalonia.Controls.Control? content)
+    {
+        if (_controllers.TryGetValue(projectId, out var controller))
+        {
+            controller.ReattachFromWindow(itemId, content);
+        }
+        else if (content is ITabContent tabContent)
+        {
+            tabContent.SetHostVisible(false);
+        }
+    }
+
+    /// <summary>
+    /// Detaches a Bot chat or home file's live control from its <see cref="BotDockController"/> into a standalone window,
+    /// leaving <paramref name="placeholder"/> inside the main dock pane.
+    /// </summary>
+    internal Avalonia.Controls.Control? DetachBotItemToWindow(BotDefinition bot, string itemId, Avalonia.Controls.Control placeholder)
+    {
+        if (_bots is null) return null;
+        if (!_botControllers.TryGetValue(bot.Id, out var controller))
+        {
+            controller = CreateBot(bot);
+            controller.SetActive(IsBotMode && !IsSharedBotMode && _bots.CurrentBot?.Id == bot.Id);
+            _botControllers[bot.Id] = controller;
+        }
+        return controller.DetachToWindow(itemId, placeholder);
+    }
+
+    /// <summary>Re-attaches a Bot item's live control back into its main-dock pane.</summary>
+    internal void ReattachBotItemFromWindow(string botId, string itemId, Avalonia.Controls.Control? content)
+    {
+        if (_botControllers.TryGetValue(botId, out var controller))
+        {
+            controller.ReattachFromWindow(itemId, content);
+        }
+        else if (content is ITabContent tabContent)
+        {
+            tabContent.SetHostVisible(false);
+        }
+    }
+
+    /// <summary>Updates all project and bot dock controllers when the main window hides, minimizes, or returns.</summary>
+    public void SetWindowVisible(bool visible)
+    {
+        if (_isWindowVisible == visible) return;
+        _isWindowVisible = visible;
+        foreach (var controller in _controllers.Values)
+        {
+            controller.SetWindowVisible(visible);
+        }
+        foreach (var controller in _botControllers.Values)
+        {
+            controller.SetWindowVisible(visible);
+        }
+    }
+
+    /// <summary>Detaches heavy tab views across all project and bot docks while the main window is hidden.</summary>
+    public int TrimForBackground(bool includeCleanFiles, bool includeActiveAgentViews = true)
+    {
+        if (_isWindowVisible) return 0;
+        _warmInactiveAgentDocks.Clear();
+        var trimmed = 0;
+        foreach (var controller in _controllers.Values)
+        {
+            trimmed += controller.TrimForBackground(includeCleanFiles, includeActiveAgentViews);
+        }
+        foreach (var controller in _botControllers.Values)
+        {
+            trimmed += controller.TrimForBackground(includeCleanFiles, includeActiveAgentViews);
+        }
+        return trimmed;
+    }
 
     /// <summary>Asks once when programs still run in some tab; true when the app may quit.</summary>
     public Task<bool> ConfirmQuitAsync() => _confirmation.ConfirmQuitAsync(SharedBots?.OpenFiles.Any(f => f.HasUnsavedChanges) == true);
@@ -343,8 +529,10 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         _botGroups?.Changed -= OnBotGroupsChanged;
         SharedBots?.PropertyChanged -= OnSharedBotsChanged;
         SharedBots?.Dispose();
+        _warmInactiveAgentDocks.Clear();
         foreach (var controller in _controllers.Values)
         {
+            controller.ForegroundAgentViewDetached -= OnControllerForegroundAgentViewDetached;
             var layout = controller.Layout;
             controller.Dispose();
             LayoutDisposed?.Invoke(this, layout);
@@ -352,6 +540,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         _controllers.Clear();
         foreach (var controller in _botControllers.Values)
         {
+            controller.ForegroundAgentViewDetached -= OnControllerForegroundAgentViewDetached;
             var layout = controller.Layout;
             controller.Dispose();
             LayoutDisposed?.Invoke(this, layout);
@@ -480,7 +669,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
             primaryError = ExceptionDispatchInfo.Capture(ex);
         }
 
-        var cleanupTasks = new List<Task>(2);
+        List<Task> cleanupTasks = [with(capacity: 2)];
         if (captured is not null)
         {
             try { cleanupTasks.Add(captured()); }
@@ -511,5 +700,96 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         {
             await content.RestartAsync();
         }
+    }
+
+    /// <summary>True when the dock tab with <paramref name="paneId"/> can be popped out into a standalone window.</summary>
+    public bool CanOpenPaneInNewWindow(string paneId)
+    {
+        if (string.IsNullOrWhiteSpace(paneId) || IsSharedBotMode)
+        {
+            return false;
+        }
+        if (IsBotMode && _bots?.CurrentBot is { } bot)
+        {
+            return _bots.FindItem(paneId) is not null || bot.Chats.Any(c => string.Equals(c.Id, paneId, StringComparison.Ordinal));
+        }
+        return !IsBotMode && _projects.FindItem(paneId) is not null;
+    }
+
+    /// <summary>Opens the dock tab with <paramref name="paneId"/> in a standalone detached window.</summary>
+    public void OpenPaneInNewWindow(string paneId)
+    {
+        if (string.IsNullOrWhiteSpace(paneId)) return;
+        if (Composition.AppHost.Services.GetService(typeof(Windows.IDetachedWindowService)) is not Windows.IDetachedWindowService detached) return;
+        if (IsBotMode && !IsSharedBotMode && _bots?.CurrentBot is { } bot)
+        {
+            detached.OpenBotItem(bot.Id, paneId);
+            return;
+        }
+        if (!IsBotMode)
+        {
+            detached.OpenProjectItem(paneId);
+        }
+    }
+
+    /// <summary>True when the dock tab with <paramref name="paneId"/> represents a renameable session or bot chat.</summary>
+    public bool CanRenamePane(string paneId)
+    {
+        if (string.IsNullOrWhiteSpace(paneId))
+        {
+            return false;
+        }
+        if (IsBotMode && !IsSharedBotMode && _bots?.CurrentBot is { } bot)
+        {
+            return bot.Chats.Any(c => string.Equals(c.Id, paneId, StringComparison.Ordinal));
+        }
+        if (!IsBotMode && _projects.Current is { } project)
+        {
+            var item = project.Items.FirstOrDefault(i => string.Equals(i.Id, paneId, StringComparison.Ordinal));
+            return item is { Kind: ProjectItemKind.Agent or ProjectItemKind.Terminal };
+        }
+        return false;
+    }
+
+    /// <summary>Returns the editable title of a renameable pane (without transient workspace branch prefixes).</summary>
+    public string? GetPaneRenameInitialTitle(string paneId)
+    {
+        if (string.IsNullOrWhiteSpace(paneId))
+        {
+            return null;
+        }
+        if (IsBotMode && !IsSharedBotMode && _bots?.CurrentBot is { } bot)
+        {
+            return bot.Chats.FirstOrDefault(c => string.Equals(c.Id, paneId, StringComparison.Ordinal))?.DisplayTitle;
+        }
+        if (!IsBotMode && _projects.Current is { } project)
+        {
+            var item = project.Items.FirstOrDefault(i => string.Equals(i.Id, paneId, StringComparison.Ordinal));
+            return item is { Kind: ProjectItemKind.Agent or ProjectItemKind.Terminal } ? item.DisplayTitle : null;
+        }
+        return null;
+    }
+
+    /// <summary>Commits a manual rename from the top tab bar to the owning store (blank clears custom title).</summary>
+    public bool CommitPaneRename(string paneId, string? newTitle)
+    {
+        if (string.IsNullOrWhiteSpace(paneId))
+        {
+            return false;
+        }
+        if (IsBotMode && !IsSharedBotMode && _bots?.CurrentBot is { } bot
+            && bot.Chats.Any(c => string.Equals(c.Id, paneId, StringComparison.Ordinal)))
+        {
+            _bots.RenameChat(bot.Id, paneId, newTitle);
+            return true;
+        }
+        if (!IsBotMode && _projects.Current is { } project
+            && project.Items.FirstOrDefault(i => string.Equals(i.Id, paneId, StringComparison.Ordinal))
+                is { Kind: ProjectItemKind.Agent or ProjectItemKind.Terminal } item)
+        {
+            _projects.RenameItem(item.Id, newTitle);
+            return true;
+        }
+        return false;
     }
 }

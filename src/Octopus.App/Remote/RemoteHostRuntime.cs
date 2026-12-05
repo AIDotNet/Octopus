@@ -337,7 +337,7 @@ public sealed class RemoteHostRuntime : IDisposable
     /// <summary>What this host tells the relay it offers, for the account's device list.</summary>
     private IReadOnlyList<string> RelayFeatures()
     {
-        var features = new List<string>(4) { RelayHostFeatures.ProtocolV2, RelayHostFeatures.P2p };
+        List<string> features = [with(capacity: 4), RelayHostFeatures.ProtocolV2, RelayHostFeatures.P2p];
         if (QuicMessageTransport.IsSupported) features.Add(RelayHostFeatures.Quic);
         if (AcceptsPassword) features.Add(RelayHostFeatures.PasswordAccess);
         return features;

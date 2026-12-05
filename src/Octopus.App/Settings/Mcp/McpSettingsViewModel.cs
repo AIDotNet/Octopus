@@ -449,7 +449,7 @@ public sealed partial class McpSettingsViewModel : ObservableObject, IDisposable
 
     private static Dictionary<string, string> ParseKeyValues(string raw, char separator)
     {
-        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> map = [with(StringComparer.Ordinal)];
         foreach (var line in raw.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var idx = line.IndexOf(separator);

@@ -277,6 +277,34 @@
         <Style Selector="Button.collapsedTurn:pointerover">
             <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
         </Style>
+
+        <!-- Standalone box copy button & hover-revealed tool row copy (#218) -->
+        <Style Selector="gui|BlockCopyButton.blockCopy">
+            <Setter Property="Padding" Value="5,2" />
+            <Setter Property="MinHeight" Value="22" />
+            <Setter Property="MinWidth" Value="22" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+        </Style>
+        <Style Selector="gui|BlockCopyButton.blockCopy:pointerover">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+        </Style>
+        <Style Selector="gui|BlockCopyButton.blockCopy.copied">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
+        </Style>
+        <Style Selector="gui|BlockCopyButton.blockCopy.copied.partial">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Warning}" />
+        </Style>
+        <Style Selector="Grid.workStepRow > gui|BlockCopyButton.stepQuickCopy">
+            <Setter Property="Opacity" Value="0" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Grid.workStepRow:pointerover > gui|BlockCopyButton.stepQuickCopy, Grid.workStepRow:focus-within > gui|BlockCopyButton.stepQuickCopy, Grid.workStepRow > gui|BlockCopyButton.stepQuickCopy.copied">
+            <Setter Property="Opacity" Value="0.92" />
+        </Style>
     </UserControl.Styles>
 
     <UserControl.DataTemplates>
@@ -323,52 +351,55 @@
 
         <!-- Lazy pure-text tool detail template (mounted ONLY when user clicks a tool step row; zero cards) -->
         <DataTemplate DataType="gui:ToolCallItemViewModel">
-            <StackPanel Spacing="4">
-                <!-- Inline pure-text action strip (script modal / diff / open file / copy) -->
-                <StackPanel Orientation="Horizontal" Spacing="10">
-                    <TextBlock IsVisible="{Binding HasExitCode}"
-                               Text="{Binding ExitCodeText}"
-                               FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                               FontSize="11"
-                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                               VerticalAlignment="Center" />
-                    <TextBlock IsVisible="{Binding ShowLinesBadge}"
-                               Text="{Binding LinesCollapsedText}"
-                               FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                               FontSize="11"
-                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                               VerticalAlignment="Center" />
-                    <Button Classes="textLink accent"
-                            IsVisible="{Binding CanOpenScriptPreview}"
-                            Command="{Binding OpenScriptPreviewCommand}"
-                            Content="{l:AppLangResource AgentGuiBashViewFullScript}" />
-                    <Button Classes="textLink accent"
-                            IsVisible="{Binding CanViewFullOutput}"
-                            Command="{Binding ViewFullOutputCommand}"
-                            Content="{x:Static gui:AgentGuiLabels.ViewFullOutput}" />
-                    <Button Classes="textLink accent"
-                            IsVisible="{Binding CanViewFullDiff}"
-                            Command="{Binding ViewFullDiffCommand}"
-                            Content="{x:Static gui:AgentGuiLabels.ViewFullDiff}" />
-                    <Button Classes="textLink"
-                            IsVisible="{Binding CanExportRaw}"
-                            Command="{Binding ExportRawCommand}"
-                            Content="{x:Static gui:AgentGuiLabels.ExportRaw}" />
-                    <Button Classes="textLink"
-                            IsVisible="{Binding CanOpenDiff}"
-                            Command="{Binding OpenDiffCommand}"
-                            Content="{l:AppLangResource AgentGuiOpenDiff}" />
-                    <Button Classes="textLink"
-                            IsVisible="{Binding CanOpenFile}"
-                            Command="{Binding OpenFileCommand}"
-                            Content="{l:AppLangResource AgentGuiOpenFile}" />
-                    <arc:CopyButton IsIconOnly="True"
-                                    IsVisible="{Binding HasDetails}"
-                                    VerticalAlignment="Center"
-                                    Value="{Binding CopyableOutput}"
-                                    AutomationProperties.Name="{l:AppLangResource AgentGuiCopyOutput}"
-                                    arc:Tooltip.Tip="{l:AppLangResource AgentGuiCopyOutput}" />
-                </StackPanel>
+            <StackPanel Classes="toolDetailBox" Spacing="4">
+                <!-- Inline pure-text action strip (left links + top-right full-output copy button #218) -->
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10">
+                        <TextBlock IsVisible="{Binding HasExitCode}"
+                                   Text="{Binding ExitCodeText}"
+                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                   FontSize="11"
+                                   Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock IsVisible="{Binding ShowLinesBadge}"
+                                   Text="{Binding LinesCollapsedText}"
+                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                   FontSize="11"
+                                   Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                   VerticalAlignment="Center" />
+                        <Button Classes="textLink accent"
+                                IsVisible="{Binding CanOpenScriptPreview}"
+                                Command="{Binding OpenScriptPreviewCommand}"
+                                Content="{l:AppLangResource AgentGuiBashViewFullScript}" />
+                        <Button Classes="textLink accent"
+                                IsVisible="{Binding CanViewFullOutput}"
+                                Command="{Binding ViewFullOutputCommand}"
+                                Content="{x:Static gui:AgentGuiLabels.ViewFullOutput}" />
+                        <Button Classes="textLink accent"
+                                IsVisible="{Binding CanViewFullDiff}"
+                                Command="{Binding ViewFullDiffCommand}"
+                                Content="{x:Static gui:AgentGuiLabels.ViewFullDiff}" />
+                        <Button Classes="textLink"
+                                IsVisible="{Binding CanExportRaw}"
+                                Command="{Binding ExportRawCommand}"
+                                Content="{x:Static gui:AgentGuiLabels.ExportRaw}" />
+                        <Button Classes="textLink"
+                                IsVisible="{Binding CanOpenDiff}"
+                                Command="{Binding OpenDiffCommand}"
+                                Content="{l:AppLangResource AgentGuiOpenDiff}" />
+                        <Button Classes="textLink"
+                                IsVisible="{Binding CanOpenFile}"
+                                Command="{Binding OpenFileCommand}"
+                                Content="{l:AppLangResource AgentGuiOpenFile}" />
+                    </StackPanel>
+                    <gui:BlockCopyButton Grid.Column="1"
+                                         IsVisible="{Binding HasDetails}"
+                                         VerticalAlignment="Center"
+                                         HorizontalAlignment="Right"
+                                         ToolCall="{Binding}"
+                                         AutomationProperties.Name="{Binding CopyOutputTooltip}"
+                                         arc:Tooltip.Tip="{Binding CopyOutputTooltip}" />
+                </Grid>
 
                 <!-- Pure-text command preview (1 line for large scripts, wrapped up to 76px for short commands) -->
                 <TextBlock IsVisible="{Binding IsLargeCommand}"
@@ -440,55 +471,65 @@
         <!-- One pure-text step row inside the expanded unified work area (zero card; lazy-mounts details on click) -->
         <DataTemplate DataType="gui:WorkStepViewModel">
             <StackPanel Spacing="0">
-                <Button Classes="workStep"
-                        Command="{Binding ToggleExpandedCommand}"
-                        IsHitTestVisible="{Binding CanExpand}">
-                    <Grid ColumnDefinitions="14,*,Auto,Auto" ColumnSpacing="7">
-                        <Panel Grid.Column="0" Width="12" Height="12" VerticalAlignment="Center">
-                            <arc:ArcSpinner Width="10" Height="10" IsVisible="{Binding IsRunning}" VerticalAlignment="Center" />
-                            <lucide:LucideIcon Classes="stepMark"
-                                               Classes.failed="{Binding IsFailed}"
-                                               IsVisible="{Binding !IsRunning}"
-                                               Kind="{Binding StatusIconKind}"
-                                               Size="11"
-                                               HorizontalAlignment="Center"
-                                               VerticalAlignment="Center" />
-                        </Panel>
-                        <Grid Grid.Column="1" ColumnDefinitions="Auto,*">
-                            <TextBlock Grid.Column="0"
-                                       Classes="stepVerb"
-                                       Classes.failed="{Binding IsFailed}"
-                                       IsVisible="{Binding HasVerb}"
-                                       Margin="0,0,7,0"
-                                       Text="{Binding Verb}"
-                                       VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="1"
-                                       Classes="stepTarget"
-                                       Classes.thought="{Binding IsProse}"
-                                       Classes.failed="{Binding IsFailed}"
-                                       Text="{Binding Target}"
+                <Grid Classes="workStepRow" ColumnDefinitions="*,Auto" ColumnSpacing="4" Background="Transparent">
+                    <Button Grid.Column="0"
+                            Classes="workStep"
+                            Command="{Binding ToggleExpandedCommand}"
+                            IsHitTestVisible="{Binding CanExpand}">
+                        <Grid ColumnDefinitions="14,*,Auto,Auto" ColumnSpacing="7">
+                            <Panel Grid.Column="0" Width="12" Height="12" VerticalAlignment="Center">
+                                <arc:ArcSpinner Width="10" Height="10" IsVisible="{Binding IsRunning}" VerticalAlignment="Center" />
+                                <lucide:LucideIcon Classes="stepMark"
+                                                   Classes.failed="{Binding IsFailed}"
+                                                   IsVisible="{Binding !IsRunning}"
+                                                   Kind="{Binding StatusIconKind}"
+                                                   Size="11"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                            </Panel>
+                            <Grid Grid.Column="1" ColumnDefinitions="Auto,*">
+                                <TextBlock Grid.Column="0"
+                                           Classes="stepVerb"
+                                           Classes.failed="{Binding IsFailed}"
+                                           IsVisible="{Binding HasVerb}"
+                                           Margin="0,0,7,0"
+                                           Text="{Binding Verb}"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1"
+                                           Classes="stepTarget"
+                                           Classes.thought="{Binding IsProse}"
+                                           Classes.failed="{Binding IsFailed}"
+                                           Text="{Binding Target}"
+                                           VerticalAlignment="Center" />
+                            </Grid>
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <TextBlock IsVisible="{Binding HasAddedStats}"
+                                           Text="{Binding AddedStatsText}"
+                                           FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                           FontSize="11" Foreground="{arc:ArcDesignTokenResource Success}" />
+                                <TextBlock IsVisible="{Binding HasRemovedStats}"
+                                           Text="{Binding RemovedStatsText}"
+                                           FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                           FontSize="11" Foreground="{arc:ArcDesignTokenResource Danger}" />
+                            </StackPanel>
+                            <TextBlock Grid.Column="3"
+                                       IsVisible="{Binding HasMeta}"
+                                       Text="{Binding MetaText}"
+                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                       FontSize="11"
+                                       Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                       Opacity="0.78"
                                        VerticalAlignment="Center" />
                         </Grid>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                            <TextBlock IsVisible="{Binding HasAddedStats}"
-                                       Text="{Binding AddedStatsText}"
-                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                       FontSize="11" Foreground="{arc:ArcDesignTokenResource Success}" />
-                            <TextBlock IsVisible="{Binding HasRemovedStats}"
-                                       Text="{Binding RemovedStatsText}"
-                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                       FontSize="11" Foreground="{arc:ArcDesignTokenResource Danger}" />
-                        </StackPanel>
-                        <TextBlock Grid.Column="3"
-                                   IsVisible="{Binding HasMeta}"
-                                   Text="{Binding MetaText}"
-                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                   FontSize="11"
-                                   Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                   Opacity="0.78"
-                                   VerticalAlignment="Center" />
-                    </Grid>
-                </Button>
+                    </Button>
+                    <gui:BlockCopyButton Grid.Column="1"
+                                         Classes="stepQuickCopy"
+                                         IsVisible="{Binding CanCopyToolOutput}"
+                                         VerticalAlignment="Center"
+                                         ToolCall="{Binding Tool}"
+                                         AutomationProperties.Name="{Binding CopyToolOutputTooltip}"
+                                         arc:Tooltip.Tip="{Binding CopyToolOutputTooltip}" />
+                </Grid>
 
                 <!-- Lazy pure-text detail pane: null when collapsed so zero controls exist until clicked -->
                 <ContentControl Content="{Binding ExpandedDetail}">
@@ -1521,6 +1562,30 @@
                 </ControlTemplate>
             </ItemsControl.Template>
         </ItemsControl>
+
+        <!-- Standalone block copy overlay (#218): top-right copy action for blockquotes, tables, and scrolled code blocks -->
+        <Border x:Name="BlockCopyOverlay"
+                Classes="blockCopyOverlay"
+                IsVisible="False"
+                HorizontalAlignment="Left" VerticalAlignment="Top"
+                Background="{arc:ArcDesignTokenResource Surface}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="4,2"
+                BoxShadow="0 2 8 0 #1A000000">
+            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                <TextBlock x:Name="BlockCopyLanguageLabel"
+                           IsVisible="False"
+                           FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                           FontSize="10.5"
+                           Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                           VerticalAlignment="Center"
+                           Margin="2,0,0,0" />
+                <gui:BlockCopyButton x:Name="BlockCopyOverlayButton"
+                                     VerticalAlignment="Center" />
+            </StackPanel>
+        </Border>
 
         <!-- Selection bar: shown under a text selection in a message; quote reply / new session with the selection -->
         <Border x:Name="SelectionBar"

@@ -4,6 +4,7 @@ using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Common;
+using Octopus.App.Localization;
 using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.Core.Projects;
@@ -756,7 +757,11 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
         if (!CanManageChat || SelectedBot is not { } bot || SelectedChat is not { } chat) return;
         var generation = _hostVersion;
         var selection = _selectionVersion;
-        var name = await _dialogs.AskNameAsync("重命名会话", "名称", chat.Title, "保存");
+        var name = await _dialogs.AskNameAsync(
+            AppLangResources.Get(AppLangResourceKind.BotChatRenameTitle),
+            AppLangResources.Get(AppLangResourceKind.BotDialogNameLabel),
+            chat.Title,
+            AppLangResources.Get(AppLangResourceKind.Save));
         if (name is null || !Current(generation, selection)) return;
         await RunAsync(async (client, _, ct, valid) =>
         {

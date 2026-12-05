@@ -7,7 +7,7 @@
              xmlns:ws="using:Octopus.App.Settings.Workspaces"
              x:Class="Octopus.App.Settings.Workspaces.WorkspaceCleanupPageView"
              x:DataType="ws:WorkspaceCleanupSettingsViewModel">
-    <StackPanel Spacing="18">
+    <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}">
         <!-- Page header -->
         <StackPanel Orientation="Horizontal" Spacing="6">
             <TextBlock Classes="title" Text="{l:AppLangResource SettingsWorkspacesTitle}" VerticalAlignment="Center" />
@@ -21,7 +21,7 @@
                     BorderThickness="1"
                     Background="{arc:ArcDesignTokenResource Surface}"
                     CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
-                    Padding="16,14">
+                    Padding="{DynamicResource OctopusSettingsSurfaceCardPadding}">
                 <StackPanel Spacing="10">
                     <StackPanel Orientation="Horizontal" Spacing="5">
                         <TextBlock Classes="name" Text="{l:AppLangResource WorkspaceDirectoryTitle}" VerticalAlignment="Center" />
@@ -82,7 +82,7 @@
                     BorderThickness="1"
                     Background="{arc:ArcDesignTokenResource Surface}"
                     CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
-                    Padding="16,14">
+                    Padding="{DynamicResource OctopusSettingsSurfaceCardPadding}">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                         <TextBlock Classes="name" Text="{l:AppLangResource WorkspaceCleanupManualTitle}" VerticalAlignment="Center" />
@@ -140,7 +140,7 @@
                     ClipToBounds="True">
                 <StackPanel>
                     <!-- Rule 1: Delete merged workspaces (Recommended) -->
-                    <Border Padding="16,12">
+                    <Border Padding="{DynamicResource OctopusSettingsRowPadding}">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <TextBlock Classes="name" Text="{l:AppLangResource WorkspaceCleanupRuleMergedTitle}" VerticalAlignment="Center" />
@@ -156,7 +156,7 @@
                     </Border>
 
                     <!-- Rule 2: Delete unchanged workspaces -->
-                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="16,12">
+                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="{DynamicResource OctopusSettingsRowPadding}">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                                 <TextBlock Classes="name" Text="{l:AppLangResource WorkspaceCleanupRuleUnchangedTitle}" VerticalAlignment="Center" />
@@ -171,7 +171,7 @@
                     </Border>
 
                     <!-- Rule 3: Delete inactive workspaces -->
-                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="16,12">
+                    <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="{DynamicResource OctopusSettingsRowPadding}">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                                 <TextBlock Classes="name" Text="{l:AppLangResource WorkspaceCleanupRuleInactiveTitle}" VerticalAlignment="Center" />
@@ -281,7 +281,7 @@
                     <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                             BorderThickness="0,1,0,0"
                             Background="{arc:ArcDesignTokenResource SurfaceMuted}"
-                            Padding="16,11">
+                            Padding="{DynamicResource OctopusSettingsRowPadding}">
                         <TextBlock Classes="hint" Text="{Binding BranchNoteText}" />
                     </Border>
                 </StackPanel>
@@ -299,7 +299,7 @@
                     BorderThickness="1"
                     Background="{arc:ArcDesignTokenResource Surface}"
                     CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
-                    Padding="16,12">
+                    Padding="{DynamicResource OctopusSettingsCardPadding}">
                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <lucide:LucideIcon Kind="ShieldCheck" Size="15" VerticalAlignment="Center"
                                        Foreground="{arc:ArcDesignTokenResource Success}" />

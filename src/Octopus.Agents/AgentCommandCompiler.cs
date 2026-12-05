@@ -21,7 +21,7 @@ public sealed class AgentCommandCompiler : IAgentCommandCompiler
         var launch = request.Launch;
         var caps = def.Capabilities;
         var args = new List<string>();
-        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> env = [with(StringComparer.Ordinal)];
 
         // Executable: the profile's command (may carry arguments), else the detected file name, else the first name.
         string executable;

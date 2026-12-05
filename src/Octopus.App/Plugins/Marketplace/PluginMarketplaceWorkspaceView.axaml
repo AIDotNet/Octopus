@@ -69,11 +69,13 @@
                             Background="{DynamicResource OctopusThemeWorkspaceBorder}"
                             IsVisible="False" VerticalAlignment="Center" Margin="0,0,2,0" />
                     <arc:Button Variant="Ghost" Size="Small"
+                                Height="{DynamicResource OctopusIconButtonSize}" MinHeight="0"
+                                VerticalAlignment="Center"
                                 IsVisible="{Binding !ShowOverview}"
                                 Command="{Binding ShowOverviewPageCommand}">
-                        <StackPanel Orientation="Horizontal" Spacing="4">
-                            <lucide:LucideIcon Kind="ArrowLeft" Size="13" />
-                            <TextBlock Text="{Binding BackToOverviewLabel}" />
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <lucide:LucideIcon Kind="ArrowLeft" Size="13" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding BackToOverviewLabel}" VerticalAlignment="Center" />
                         </StackPanel>
                     </arc:Button>
                     <lucide:LucideIcon Kind="Blocks" Size="15" Foreground="{arc:ArcDesignTokenResource AccentStrong}"

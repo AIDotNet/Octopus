@@ -227,7 +227,7 @@ internal sealed class PendingSandboxTerminalConnection : ITerminalConnection
         {
             return ["/bin/bash", "-l"];
         }
-        var cmd = new List<string>(1 + spec.Arguments.Count) { spec.FileName };
+        List<string> cmd = [with(capacity: 1 + spec.Arguments.Count), spec.FileName];
         cmd.AddRange(spec.Arguments);
         return cmd;
     }

@@ -6,7 +6,7 @@
              xmlns:terminal="using:Octopus.App.Settings.Terminal"
              x:Class="Octopus.App.Settings.Terminal.TerminalPageView"
              x:DataType="terminal:TerminalSettingsViewModel">
-    <StackPanel Spacing="16">
+    <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}">
         <StackPanel Orientation="Horizontal" Spacing="6">
             <TextBlock Classes="title" Text="{l:AppLangResource SettingsTerminalTitle}" VerticalAlignment="Center" />
             <settings:SettingHelpTip Tip="{l:AppLangResource SettingsTerminalSubtitle}" />

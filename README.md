@@ -4,9 +4,9 @@
 
 # Octopus
 
-**Cross-Platform Terminal & AI Coding Agent Workbench**
+**Open-Source Agentic Development Environment (ADE) & Native AI Coding Workbench**
 
-Organize terminals, 60+ AI coding agents, files, Git worktrees, SSH tunnels, and remote devices by project — compiled natively with NativeAOT and protected with end-to-end encryption.
+Organize terminals, 61 AI coding agents (Claude Code, Codex CLI, Gemini CLI, OpenCode & more), files, Git worktrees, sandboxes, SSH tunnels, and remote devices by project — compiled natively with NativeAOT and protected with end-to-end encryption.
 
 **English** · [简体中文](README.zh-CN.md)
 
@@ -17,11 +17,15 @@ Organize terminals, 60+ AI coding agents, files, Git worktrees, SSH tunnels, and
 [![Avalonia 12.2](https://img.shields.io/badge/Avalonia-12.2.0-8B44AC?style=flat-square)](https://avaloniaui.net/)
 [![TKCode.Arc 1.3](https://img.shields.io/badge/TKCode.Arc-1.3.1-0EA5E9?style=flat-square)](https://docs.tkcode.si)
 
-[Website](https://octoterm.si/en) · [Downloads](https://github.com/AIDotNet/Octopus/releases) · [Changelog](CHANGELOG.md) · [Issues](https://github.com/AIDotNet/Octopus/issues) · [WeChat Group](#community)
+[Website](https://octoterm.si/en) · [What is an ADE?](https://octoterm.si/en/docs/concepts/ade) · [Docs](https://octoterm.si/en/docs) · [61 Agents](https://octoterm.si/en/agents) · [Downloads](https://octoterm.si/en/download) · [X (@octoterm)](https://x.com/octoterm) · [Changelog](CHANGELOG.md) · [Issues](https://github.com/AIDotNet/Octopus/issues) · [WeChat Group](#community)
 
 </div>
 
 ---
+
+## Why an ADE (Agentic Development Environment)?
+
+Traditional IDEs were designed for one developer editing one file at a time. **Octopus** is an open-source, cross-platform **ADE (Agentic Development Environment)** built for orchestrating multiple AI coding agents in parallel — with **61 built-in agents**, seamless **PTY Terminal ⇄ ACP Visual GUI** switching (49 agents), first-class **Git Worktree & sandbox isolation**, and **end-to-end encrypted iOS/Android remote control**. Read the full [ADE vs IDE architectural guide](https://octoterm.si/en/docs/concepts/ade) or explore [all 61 supported agents](https://octoterm.si/en/agents).
 
 ## At a Glance
 

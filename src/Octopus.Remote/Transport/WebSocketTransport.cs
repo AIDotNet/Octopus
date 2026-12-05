@@ -254,7 +254,7 @@ public sealed class WebSocketListener : IAsyncDisposable
             if (lines.Length == 0) return (null, null);
             var request = lines[0].Split(' ');
             if (request.Length != 3 || request[0] != "GET" || request[1] != WebSocketTransport.Path || request[2] != "HTTP/1.1") return (null, null);
-            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> headers = [with(StringComparer.OrdinalIgnoreCase)];
             foreach (var line in lines.Skip(1))
             {
                 var colon = line.IndexOf(':');

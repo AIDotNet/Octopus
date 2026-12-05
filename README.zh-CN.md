@@ -4,9 +4,9 @@
 
 # Octopus
 
-**跨平台终端管理与 AI 编码智能体工作台**
+**开源跨平台 ADE（智能体开发环境）与原生 AI 编码智能体工作台**
 
-按项目组织终端、61 款 AI 编码智能体、文件、Git 工作树、SSH 隧道与远程设备 —— NativeAOT 原生编译，端到端加密。
+按项目组织终端、61 款 AI 编码智能体（Claude Code、Codex CLI、Gemini CLI、OpenCode 等）、文件、Git 工作树、沙盒隔离、SSH 隧道与远程设备 —— NativeAOT 原生编译，端到端加密。
 
 [English](README.md) · **简体中文**
 
@@ -17,11 +17,15 @@
 [![Avalonia 12.2](https://img.shields.io/badge/Avalonia-12.2.0-8B44AC?style=flat-square)](https://avaloniaui.net/)
 [![TKCode.Arc 1.3](https://img.shields.io/badge/TKCode.Arc-1.3.1-0EA5E9?style=flat-square)](https://docs.tkcode.si)
 
-[官网](https://octoterm.si/) · [下载安装包](https://github.com/AIDotNet/Octopus/releases) · [更新日志](CHANGELOG.md) · [反馈问题](https://github.com/AIDotNet/Octopus/issues) · [交流群](#交流群)
+[官网](https://octoterm.si/) · [什么是 ADE？](https://octoterm.si/docs/concepts/ade) · [文档中心](https://octoterm.si/docs) · [61 款智能体](https://octoterm.si/agents) · [下载安装包](https://octoterm.si/download) · [X (@octoterm)](https://x.com/octoterm) · [更新日志](CHANGELOG.md) · [反馈问题](https://github.com/AIDotNet/Octopus/issues) · [交流群](#交流群)
 
 </div>
 
 ---
+
+## 什么是 ADE（智能体开发环境）？
+
+传统 IDE 为单人逐行写代码而设计，而 **Octopus** 是面向多 AI 智能体并行协作时代打造的开源跨平台 **ADE（Agentic Development Environment，智能体开发环境）** —— 内置 **61 款编码智能体**、**49 款真终端 ⇄ ACP 图形审批双模式**、一键 **Git Worktree 与多后端沙盒隔离**，并支持通过 iOS / Android 端到端加密随时远程接管。查看完整 [ADE 与 IDE 架构对比](https://octoterm.si/docs/concepts/ade) 或浏览 [61 款支持智能体目录](https://octoterm.si/agents)。
 
 ## 核心一览
 

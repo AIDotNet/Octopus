@@ -147,7 +147,7 @@ public sealed partial class CollabCoordinator
         if (string.Equals(task.CallerItemId, callerItemId, StringComparison.Ordinal)) return true;
         // Walk up delegation chain via tasks so an orchestrator can manage grandchild workspaces too.
         var current = task.CallerItemId;
-        var visited = new HashSet<string>(StringComparer.Ordinal) { task.TargetItemId };
+        HashSet<string> visited = [with(StringComparer.Ordinal), task.TargetItemId];
         while (!string.IsNullOrEmpty(current) && visited.Add(current))
         {
             if (string.Equals(current, callerItemId, StringComparison.Ordinal)) return true;
@@ -170,7 +170,7 @@ public sealed partial class CollabCoordinator
     {
         if (string.Equals(ancestorId, itemId, StringComparison.Ordinal)) return false;
         var current = project.Items.FirstOrDefault(i => string.Equals(i.Id, itemId, StringComparison.Ordinal))?.ParentItemId;
-        var visited = new HashSet<string>(StringComparer.Ordinal) { itemId };
+        HashSet<string> visited = [with(StringComparer.Ordinal), itemId];
         while (!string.IsNullOrEmpty(current) && visited.Add(current))
         {
             if (string.Equals(current, ancestorId, StringComparison.Ordinal)) return true;

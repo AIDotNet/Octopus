@@ -1270,8 +1270,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         ApplyQueuedPrompts(snapshot.QueuedPrompts);
         ApplyComposer(snapshot.Composer);
 
-        var nextOrder = new List<string>(snapshot.Entries.Count);
-        var nextItems = new List<AgentTimelineItem>(snapshot.Entries.Count);
+        List<string> nextOrder = [with(capacity: snapshot.Entries.Count)];
+        List<AgentTimelineItem> nextItems = [with(capacity: snapshot.Entries.Count)];
         var nextMap = new Dictionary<string, AgentTimelineItem>(snapshot.Entries.Count, StringComparer.Ordinal);
         foreach (var entry in snapshot.Entries)
         {
@@ -1908,7 +1908,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         var client = await EnsureClientAsync().ConfigureAwait(false);
         if (client is null) return;
         var answers = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        var freeText = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> freeText = [with(StringComparer.Ordinal)];
         foreach (var field in card.Fields)
         {
             var selected = field.Choices.Where(c => c.IsSelected).Select(c => c.Id).ToList();
@@ -1964,7 +1964,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         }
 
         _queuedRemoteIds.Clear();
-        var next = new List<QueuedPrompt>(incoming.Count);
+        List<QueuedPrompt> next = [with(capacity: incoming.Count)];
         for (var i = 0; i < incoming.Count; i++)
         {
             var msg = incoming[i];
@@ -2044,8 +2044,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
             return;
         }
         var known = WorkflowTasks.GroupBy(t => t.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
-        var next = new List<WorkflowTaskViewModel>(incoming.Count);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        List<WorkflowTaskViewModel> next = [with(capacity: incoming.Count)];
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
         for (var i = 0; i < incoming.Count; i++)
         {
             var msg = incoming[i];

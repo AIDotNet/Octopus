@@ -358,7 +358,7 @@ public sealed class JsonBotChannelStore(IAppPaths paths) : IBotChannelStore, IDi
         doc.PluginState ??= new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         doc.AuditLog ??= [];
 
-        var seenConvs = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seenConvs = [with(StringComparer.Ordinal)];
         doc.Conversations.RemoveAll(c => c is null || string.IsNullOrWhiteSpace(c.Key) || !seenConvs.Add(c.Key.Trim()));
         foreach (var conv in doc.Conversations)
         {
@@ -369,11 +369,11 @@ public sealed class JsonBotChannelStore(IAppPaths paths) : IBotChannelStore, IDi
         }
 
         PruneDedup(doc.DedupEntries, ts);
-        var seenDedup = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seenDedup = [with(StringComparer.Ordinal)];
         doc.DedupEntries.RemoveAll(d => d is null || string.IsNullOrWhiteSpace(d.Id) || !seenDedup.Add(d.Id.Trim()));
         TrimDedupCount(doc.DedupEntries);
 
-        var seenOps = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seenOps = [with(StringComparer.Ordinal)];
         doc.PendingOutbound.RemoveAll(p => p is null || string.IsNullOrWhiteSpace(p.OperationId) || !seenOps.Add(p.OperationId.Trim()));
 
         doc.AuditLog.RemoveAll(a => a is null);

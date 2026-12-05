@@ -631,7 +631,7 @@ internal sealed class CollabLedger : IDisposable
     public List<CollabThreadRecord> GetThreadsForParticipant(string itemId)
     {
         if (!_threadsByParticipant.TryGetValue(itemId, out var threadIds) || threadIds.Count == 0) return [];
-        var result = new List<CollabThreadRecord>(threadIds.Count);
+        List<CollabThreadRecord> result = [with(capacity: threadIds.Count)];
         foreach (var threadId in threadIds)
         {
             if (Threads.TryGetValue(threadId, out var thread))
@@ -2605,8 +2605,8 @@ internal sealed class CollabLedger : IDisposable
     private static bool HasSafeBatchValues(JsonElement batches)
     {
         if (batches.ValueKind != JsonValueKind.Array) return false;
-        var batchIds = new HashSet<string>(StringComparer.Ordinal);
-        var memberTaskIds = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> batchIds = [with(StringComparer.Ordinal)];
+        HashSet<string> memberTaskIds = [with(StringComparer.Ordinal)];
         foreach (var batch in batches.EnumerateArray())
         {
             if (!IsNonBlankString(batch, "batch_id") || !IsNonBlankString(batch, "caller")) return false;
@@ -2654,7 +2654,7 @@ internal sealed class CollabLedger : IDisposable
     {
         if (!batch.TryGetProperty("exceptional_rules", out var rules)) return true;
         if (rules.ValueKind != JsonValueKind.Array) return false;
-        var kinds = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> kinds = [with(StringComparer.Ordinal)];
         foreach (var rule in rules.EnumerateArray())
         {
             if (!IsNonBlankString(rule, "on") || !IsNonBlankString(rule, "policy")) return false;
@@ -2773,7 +2773,7 @@ internal sealed class CollabLedger : IDisposable
     {
         maxSeq = 0;
         if (events is null) return true;
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
         var sequences = new List<(long Seq, string EventId)>();
         foreach (var e in events)
         {
@@ -3156,7 +3156,7 @@ internal sealed class CollabLedger : IDisposable
         }
         _eventSeq = Math.Max(_eventSeq, highWater);
 
-        var liveRemoteThreadIds = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> liveRemoteThreadIds = [with(StringComparer.Ordinal)];
         foreach (var t in doc.Tasks)
         {
             if (t.TaskId.Length == 0) continue;
@@ -3274,7 +3274,7 @@ internal sealed class CollabLedger : IDisposable
         }
 
         var restoredEvents = new List<CollabInboxEvent>();
-        var restoredIds = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> restoredIds = [with(StringComparer.Ordinal)];
         foreach (var e in doc.Inbox ?? [])
         {
             // A positive sequence is the pagination cursor. Events without one can never be read after 0, and a

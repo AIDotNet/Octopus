@@ -129,7 +129,7 @@ public sealed class BotService : IBotService
     private void InitializeBackingProjects(bool ensureHomes)
     {
         _loaded = true;
-        var replacedHomes = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> replacedHomes = [with(StringComparer.Ordinal)];
         _store.TryUpdate(document =>
         {
             foreach (var bot in document.Bots)
@@ -838,7 +838,20 @@ public sealed class BotService : IBotService
     public void RenameChat(string botId, string chatId, string? customTitle)
     {
         EnsureLoaded();
-        var normalized = string.IsNullOrWhiteSpace(customTitle) ? null : customTitle.Trim();
+        var bot = FindBot(botId);
+        var chat = bot?.Chats.FirstOrDefault(c => c.Id == chatId);
+        if (bot is null || chat is null) return;
+
+        var collapsed = string.IsNullOrWhiteSpace(customTitle)
+            ? null
+            : string.Join(' ', customTitle.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var normalized = string.IsNullOrWhiteSpace(collapsed) || string.Equals(collapsed, chat.Title, StringComparison.Ordinal)
+            ? null
+            : collapsed;
+        if (string.Equals(chat.CustomTitle, normalized, StringComparison.Ordinal))
+        {
+            return;
+        }
         _store.Update(d =>
         {
             if (d.Bots.FirstOrDefault(b => b.Id == botId)?.Chats.FirstOrDefault(c => c.Id == chatId) is { } targetChat)
@@ -846,13 +859,54 @@ public sealed class BotService : IBotService
                 targetChat.CustomTitle = normalized;
             }
         });
+        ProjectItem? backingItem = null;
         if (_backingProjects.TryGetValue(botId, out var backing)
             && backing.Items.FirstOrDefault(i => i.Id == chatId) is { } item)
         {
             item.CustomTitle = normalized;
+            backingItem = item;
         }
         var updated = FindBot(botId);
-        Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Chats, updated, updated?.Chats.FirstOrDefault(c => c.Id == chatId)));
+        Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Chats, updated, updated?.Chats.FirstOrDefault(c => c.Id == chatId), backingItem));
+    }
+
+    public bool SetChatTitle(string chatId, string title)
+    {
+        EnsureLoaded();
+        var owner = FindBotByChatId(chatId);
+        if (owner is null) return false;
+        var chat = owner.Chats.FirstOrDefault(c => c.Id == chatId);
+        if (chat is null) return false;
+        // Home Chat and specialized chats (Channel / GroupMember / Automation / Connector) keep their structural titles
+        // unless the user manually renames them via RenameChat (CustomTitle).
+        if (chat.Kind != BotChatKind.Chat) return true;
+
+        var normalized = string.IsNullOrWhiteSpace(title) ? null : title.Trim();
+        if (normalized is null || string.Equals(chat.Title, normalized, StringComparison.Ordinal))
+        {
+            return true;
+        }
+        var hasCustomTitle = !string.IsNullOrWhiteSpace(chat.CustomTitle);
+        _store.Update(d =>
+        {
+            if (d.Bots.FirstOrDefault(b => b.Id == owner.Id)?.Chats.FirstOrDefault(c => c.Id == chatId) is { } targetChat)
+            {
+                targetChat.Title = normalized;
+            }
+        });
+        ProjectItem? backingItem = null;
+        if (_backingProjects.TryGetValue(owner.Id, out var backing)
+            && backing.Items.FirstOrDefault(i => i.Id == chatId) is { } item)
+        {
+            item.Title = normalized;
+            backingItem = item;
+        }
+        if (!hasCustomTitle)
+        {
+            var updated = FindBot(owner.Id);
+            Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Chats, updated, updated?.Chats.FirstOrDefault(c => c.Id == chatId), backingItem));
+        }
+        return true;
     }
 
     public void DeleteChat(string botId, string chatId)
@@ -1582,7 +1636,7 @@ public sealed class BotService : IBotService
     private static List<string> NormalizeWorkItemOptions(IReadOnlyList<string>? options)
     {
         if (options is null || options.Count == 0) return [];
-        var list = new List<string>(options.Count);
+        List<string> list = [with(capacity: options.Count)];
         foreach (var opt in options)
         {
             var trimmed = opt?.Trim();
@@ -1851,7 +1905,7 @@ public sealed class BotService : IBotService
 
     private List<string> CollectBotItemIds(BotDefinition bot)
     {
-        var ids = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> ids = [with(StringComparer.Ordinal)];
         foreach (var chat in bot.Chats)
         {
             ids.Add(chat.Id);
@@ -1882,7 +1936,8 @@ public sealed class BotService : IBotService
             return;
         }
 
-        var captured = new List<(string ItemId, Func<Task>? Handle)>(itemIds.Count);
+        List<(string ItemId, Func<Task>? Handle)> captured = [with(capacity: itemIds.Count)];
+
         ExceptionDispatchInfo? primaryError = null;
         try
         {
@@ -1917,7 +1972,7 @@ public sealed class BotService : IBotService
         }
 
         var swallowSync = primaryError is not null;
-        var handled = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> handled = [with(StringComparer.Ordinal)];
         foreach (var (itemId, handle) in captured)
         {
             handled.Add(itemId);

@@ -65,5 +65,27 @@
                 </arc:Button>
             </StackPanel>
         </Grid>
+        <!-- Inline rename overlay positioned directly over the target DockTab in the top tab strip (#230). -->
+        <Border x:Name="TabRenameHost"
+                IsVisible="False"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Top"
+                ZIndex="50"
+                Background="{arc:ArcDesignTokenResource Surface}"
+                BorderBrush="{arc:ArcDesignTokenResource Accent}"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="2,0"
+                BoxShadow="0 4 12 0 #26000000">
+            <TextBox x:Name="TabRenameInput"
+                     BorderThickness="0"
+                     Background="Transparent"
+                     Padding="6,2"
+                     FontSize="12"
+                     MinHeight="24"
+                     VerticalContentAlignment="Center"
+                     KeyDown="OnTabRenameKeyDown"
+                     LostFocus="OnTabRenameLostFocus" />
+        </Border>
     </Grid>
 </UserControl>

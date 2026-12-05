@@ -23,6 +23,7 @@ public sealed partial class ItemRowViewModel : ObservableObject
     private readonly Action? _resetAutoOrder;
     private readonly Func<Task>? _fetchBackWorkspace;
     private readonly Func<Task>? _removeWorkspace;
+    private readonly Action<ItemRowViewModel>? _openInNewWindow;
 
     public ItemRowViewModel(
         ProjectItem item,
@@ -39,7 +40,8 @@ public sealed partial class ItemRowViewModel : ObservableObject
         Action<ItemRowViewModel>? moveToBottom = null,
         Action? resetAutoOrder = null,
         Func<Task>? fetchBackWorkspace = null,
-        Func<Task>? removeWorkspace = null)
+        Func<Task>? removeWorkspace = null,
+        Action<ItemRowViewModel>? openInNewWindow = null)
     {
         Item = item;
         ModelName = modelName;
@@ -56,6 +58,7 @@ public sealed partial class ItemRowViewModel : ObservableObject
         _resetAutoOrder = resetAutoOrder;
         _fetchBackWorkspace = fetchBackWorkspace;
         _removeWorkspace = removeWorkspace;
+        _openInNewWindow = openInNewWindow;
     }
 
     public ProjectItem Item { get; }
@@ -110,6 +113,16 @@ public sealed partial class ItemRowViewModel : ObservableObject
 
     /// <summary>True when this top-level session is pinned to the top of its project's sidebar.</summary>
     [ObservableProperty] public partial bool IsPinned { get; set; }
+
+    /// <summary>True while this session is currently open in a standalone detached window.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(OpenInNewWindowTooltip))]
+    public partial bool IsDetachedWindow { get; set; }
+
+    public bool CanOpenInNewWindow => _openInNewWindow is not null;
+
+    public string OpenInNewWindowTooltip => AppLangResources.Get(
+        IsDetachedWindow ? AppLangResourceKind.FocusDetachedWindow : AppLangResourceKind.OpenInNewWindow);
 
     /// <summary>True when the owning project is currently using manual session ordering.</summary>
     [ObservableProperty]
@@ -274,6 +287,7 @@ public sealed partial class ItemRowViewModel : ObservableObject
     [RelayCommand] private void BeginRename() => IsRenaming = true;
     [RelayCommand] private Task RestartAsync() => _restart(this);
     [RelayCommand] private void MoveToNewGroup() => _moveToNewGroup(this);
+    [RelayCommand] private void OpenInNewWindow() => _openInNewWindow?.Invoke(this);
     [RelayCommand(CanExecute = nameof(CanReorder))] private void TogglePin() => _setPinned?.Invoke(this, !IsPinned);
     [RelayCommand(CanExecute = nameof(CanMoveToTop))] private void MoveToTop() => _moveToTop?.Invoke(this);
     [RelayCommand(CanExecute = nameof(CanMoveToBottom))] private void MoveToBottom() => _moveToBottom?.Invoke(this);

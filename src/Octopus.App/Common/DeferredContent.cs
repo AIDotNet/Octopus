@@ -60,6 +60,27 @@ public sealed class DeferredContent : Control
         return content;
     }
 
+    /// <summary>
+    /// Releases the built content back to the unrealized state so its visual tree, styles, and bindings can be
+    /// reclaimed when the host is idle or hidden. The next <see cref="Realize"/> or <see cref="IsRealized"/> transition
+    /// to true rebuilds it from <see cref="ContentTemplate"/>.
+    /// </summary>
+    public bool Unrealize()
+    {
+        if (Content is not { } content)
+        {
+            return false;
+        }
+        Content = null;
+        VisualChildren.Remove(content);
+        LogicalChildren.Remove(content);
+        InvalidateMeasure();
+        return true;
+    }
+
+    /// <summary>Releases the built content only when <see cref="IsRealized"/> is currently false.</summary>
+    public bool UnrealizeIfInactive() => !IsRealized && Unrealize();
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);

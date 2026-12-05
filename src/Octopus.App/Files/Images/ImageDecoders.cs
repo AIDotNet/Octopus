@@ -194,7 +194,7 @@ public static class ImageDecoders
         }
 
         var decoded = new SKBitmap?[frames.Length];
-        var result = new List<Bitmap>(frames.Length);
+        List<Bitmap> result = [with(capacity: frames.Length)];
         try
         {
             for (var i = 0; i < frames.Length; i++)

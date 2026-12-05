@@ -131,7 +131,7 @@ public sealed partial class AgentGuiTabViewModel
         var doc = MultiAgentTimelineStore.TryLoad(_appPaths.DataDirectory, _item.Id);
         if (doc is null || doc.Entries.Count == 0) return;
 
-        var restored = new List<AgentTimelineItem>(doc.Entries.Count);
+        List<AgentTimelineItem> restored = [with(capacity: doc.Entries.Count)];
         AgentSwitchDividerItem? lastDivider = null;
 
         foreach (var entry in doc.Entries)
@@ -947,7 +947,7 @@ public sealed partial class AgentGuiTabViewModel
         }
 
         var parts = rest.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var queryTokens = new List<string>(parts.Length);
+        List<string> queryTokens = [with(capacity: parts.Length)];
         foreach (var part in parts)
         {
             if (part.Equals("--clean", StringComparison.OrdinalIgnoreCase)

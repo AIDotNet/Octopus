@@ -14,7 +14,7 @@ internal sealed class ContributionReader(string pluginId, string? packageDirecto
     private static readonly string[] KnownKinds =
     [
         "themes", "iconThemes", "agents", "agentFeatures", "prompts", "agentPresets", "terminalProfiles", "terminalLinks",
-        "keybindings", "menus", "configuration", "languages", "layoutPresets", "skills",
+        "keybindings", "menus", "configuration", "languages", "layoutPresets", "skills", "binaries",
         "commands", "views", "editors", "panels", "sidebarSections", "sidebarLayouts", "statusBar", "indicators",
         "usageProviders", "taskProviders", "statusProviders",
         "mcpTools", "mcpServers", "contextProviders", "launchContributors", "approvalHooks", "channels",
@@ -69,6 +69,7 @@ internal sealed class ContributionReader(string pluginId, string? packageDirecto
             LayoutPresets = Each(c, "layoutPresets", ReadLayoutPreset,
                 "id", "title", "description", "showActivityBar", "sidebarMode", "showRightPanel", "showStatusBar", "sidebarSections", "localized"),
             Skills = Each(c, "skills", ReadSkill, "id", "name", "description", "path", "localized"),
+            Binaries = ReadBinaries(c),
             Commands = commands,
             Views = views,
             Editors = Each(c, "editors", ReadEditor, "id", "title", "icon", "selector", "priority", "access", "maxSize", "binary", "localized"),
@@ -677,4 +678,165 @@ internal sealed class ContributionReader(string pluginId, string? packageDirecto
         ConfigurationType.Enum => value.ValueKind == JsonValueKind.String && options.Contains(value.GetString()!),
         _ => value.ValueKind == JsonValueKind.String,
     };
+
+    private static readonly HashSet<string> SupportedBinaryPlatforms = new(StringComparer.Ordinal)
+    {
+        "darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "win32-x64", "win32-arm64",
+    };
+
+    private static readonly Regex BinaryIdPattern = new(@"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", RegexOptions.CultureInvariant);
+
+    private IReadOnlyList<BinaryContribution> ReadBinaries(ManifestObject c)
+    {
+        var list = new List<BinaryContribution>();
+        foreach (var item in c.Objects("binaries"))
+        {
+            item.WarnUnknown("id", "title", "description", "source", "localized");
+            var before = ErrorCount(item);
+            var id = item.String("id", required: true)?.Trim();
+            if (id is not null)
+            {
+                if (!BinaryIdPattern.IsMatch(id) || id.Contains("..", StringComparison.Ordinal))
+                {
+                    item.Log.Error(item.At("id"), $"\"{id}\" is not a valid binary id (letters, digits, '.', '-', '_' only)");
+                    continue;
+                }
+                var qualified = $"binary:{id}";
+                if (!_ids.Add(qualified))
+                {
+                    item.Log.Error(item.At("id"), $"binary \"{id}\" is already declared by this plugin");
+                    continue;
+                }
+            }
+
+            var title = item.String("title") ?? id ?? "";
+            var sourceObj = item.Object("source");
+            if (sourceObj is null)
+            {
+                item.Log.Error(item.At("source"), "is required");
+                continue;
+            }
+            var source = ReadBinarySource(sourceObj.Value);
+            if (ErrorCount(item) == before && source is not null)
+            {
+                list.Add(new BinaryContribution(id!, title, item.String("description"), source, item.Localized()));
+            }
+        }
+        return list;
+    }
+
+    private static BinarySourceSpec? ReadBinarySource(ManifestObject source)
+    {
+        source.WarnUnknown("type", "baseUrl", "versionUrl", "versionField", "version", "checksumFile", "targets", "maxArchiveBytes", "maxUnpackedBytes");
+        var type = (source.String("type") ?? "static").Trim().ToLowerInvariant();
+        if (type is not ("static" or "version-manifest"))
+        {
+            source.Log.Error(source.At("type"), $"\"{type}\" must be \"static\" or \"version-manifest\"");
+            return null;
+        }
+
+        var baseUrl = source.String("baseUrl")?.Trim() ?? "";
+        if (baseUrl.Length > 0 && (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var baseUri) || !string.Equals(baseUri.Scheme, "https", StringComparison.OrdinalIgnoreCase)))
+        {
+            source.Log.Error(source.At("baseUrl"), "must be an https:// URL");
+        }
+
+        var versionUrl = source.String("versionUrl")?.Trim();
+        var versionField = source.String("versionField")?.Trim();
+        var version = source.String("version")?.Trim();
+        var checksumFile = source.String("checksumFile")?.Trim();
+
+        if (type == "version-manifest")
+        {
+            if (string.IsNullOrEmpty(versionUrl) || !Uri.TryCreate(versionUrl, UriKind.Absolute, out var vUri) || !string.Equals(vUri.Scheme, "https", StringComparison.OrdinalIgnoreCase))
+            {
+                source.Log.Error(source.At("versionUrl"), "version-manifest source requires an https:// versionUrl");
+            }
+            if (string.IsNullOrEmpty(versionField))
+            {
+                source.Log.Error(source.At("versionField"), "version-manifest source requires versionField (e.g. \"data.latest_version\")");
+            }
+            if (string.IsNullOrEmpty(baseUrl))
+            {
+                source.Log.Error(source.At("baseUrl"), "version-manifest source requires an https:// baseUrl");
+            }
+            if (string.IsNullOrEmpty(checksumFile))
+            {
+                source.Log.Error(source.At("checksumFile"), "version-manifest source requires checksumFile for mandatory SHA-256 verification");
+            }
+        }
+        else if (string.IsNullOrEmpty(version))
+        {
+            source.Log.Error(source.At("version"), "static binary source requires version");
+        }
+
+        Dictionary<string, BinaryTargetSpec> targets = [with(StringComparer.Ordinal)];
+        if (source.Object("targets") is not { } targetsObj)
+        {
+            source.Log.Error(source.At("targets"), "must declare at least one platform target");
+            return null;
+        }
+
+        foreach (var (platform, _) in targetsObj.Properties())
+        {
+            if (!SupportedBinaryPlatforms.Contains(platform))
+            {
+                targetsObj.Log.Warn(targetsObj.At(platform), $"unknown platform target \"{platform}\"");
+                continue;
+            }
+            if (targetsObj.Object(platform) is not { } t) continue;
+            t.WarnUnknown("archive", "format", "entry", "sha256", "url");
+            var archive = t.String("archive")?.Trim() ?? "";
+            var url = t.String("url")?.Trim();
+            if (string.IsNullOrEmpty(archive) && string.IsNullOrEmpty(url))
+            {
+                t.Log.Error(t.Path, "requires \"archive\" (combined with baseUrl) or \"url\"");
+                continue;
+            }
+            if (!string.IsNullOrEmpty(url) && (!Uri.TryCreate(url, UriKind.Absolute, out var tUri) || !string.Equals(tUri.Scheme, "https", StringComparison.OrdinalIgnoreCase)))
+            {
+                t.Log.Error(t.At("url"), "must be an https:// URL");
+                continue;
+            }
+            if (string.IsNullOrEmpty(url) && string.IsNullOrEmpty(baseUrl))
+            {
+                t.Log.Error(t.At("archive"), "requires source.baseUrl when target.url is omitted");
+                continue;
+            }
+            var format = (t.String("format") ?? "raw").Trim().ToLowerInvariant();
+            if (format is not ("tar.gz" or "zip" or "raw"))
+            {
+                t.Log.Error(t.At("format"), $"\"{format}\" must be \"tar.gz\", \"zip\", or \"raw\"");
+                continue;
+            }
+            var entry = t.String("entry", required: true)?.Trim();
+            if (string.IsNullOrEmpty(entry) || entry.StartsWith('/') || entry.Contains('\\') || entry.Split('/').Any(s => s is "" or "." or ".."))
+            {
+                t.Log.Error(t.At("entry"), "must be a safe relative executable path inside the archive");
+                continue;
+            }
+            var sha256 = t.String("sha256")?.Trim().ToLowerInvariant();
+            if (type == "static" && string.IsNullOrEmpty(checksumFile) && (string.IsNullOrEmpty(sha256) || sha256.Length != 64 || !sha256.All(Uri.IsHexDigit)))
+            {
+                t.Log.Error(t.At("sha256"), "static binary target requires a 64-char hex sha256 (or source.checksumFile)");
+                continue;
+            }
+            if (!string.IsNullOrEmpty(sha256) && (sha256.Length != 64 || !sha256.All(Uri.IsHexDigit)))
+            {
+                t.Log.Error(t.At("sha256"), "must be a 64-character hexadecimal SHA-256 digest");
+                continue;
+            }
+            targets[platform] = new BinaryTargetSpec(archive, format, entry, sha256, url);
+        }
+
+        if (targets.Count == 0)
+        {
+            source.Log.Error(source.At("targets"), "must declare at least one valid platform target");
+            return null;
+        }
+
+        var maxArchive = Math.Clamp(source.Integer("maxArchiveBytes", min: 1024) ?? (128L * 1024 * 1024), 1024, 256L * 1024 * 1024);
+        var maxUnpacked = Math.Clamp(source.Integer("maxUnpackedBytes", min: 1024) ?? (256L * 1024 * 1024), 1024, 512L * 1024 * 1024);
+        return new BinarySourceSpec(type, baseUrl, versionUrl, versionField, version, checksumFile, targets, maxArchive, maxUnpacked);
+    }
 }

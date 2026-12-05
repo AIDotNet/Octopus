@@ -1316,24 +1316,37 @@
                     </ItemsControl.Template>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:BotChatRowViewModel">
-                            <Button Classes="row" Classes.selected="{Binding IsSelected}"
-                                    Padding="8,7" Margin="0,0,0,2"
-                                    Command="{Binding OpenCommand}"
-                                    DataContextChanged="OnChatRowDataContextChanged">
-                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                                    <lucide:LucideIcon Kind="{Binding Icon}" Size="15" VerticalAlignment="Top" Margin="0,2,0,0"
-                                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
-                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                        <TextBlock Classes="body" FontWeight="Medium" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Classes="hint" IsVisible="{Binding HasSubtitle}" Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" />
-                                    </StackPanel>
-                                    <Panel Grid.Column="2" VerticalAlignment="Top" Margin="4,2,0,0">
-                                        <arc:ArcSpinner Width="11" Height="11" IsVisible="{Binding IsWorking}" Foreground="{arc:ArcDesignTokenResource Accent}" />
-                                        <Ellipse Width="7" Height="7" IsVisible="{Binding NeedsYou}" Fill="{arc:ArcDesignTokenResource Warning}" />
-                                        <TextBlock Classes="hint" IsVisible="{Binding ShowTime}" Text="{Binding TimeText}" />
-                                    </Panel>
-                                </Grid>
-                            </Button>
+                            <Grid Margin="0,0,0,2">
+                                <Button Classes="row" Classes.selected="{Binding IsSelected}"
+                                        IsVisible="{Binding !IsRenaming}"
+                                        Padding="8,7"
+                                        Command="{Binding OpenCommand}"
+                                        DoubleTapped="OnChatRowDoubleTapped"
+                                        DataContextChanged="OnChatRowDataContextChanged">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                        <lucide:LucideIcon Kind="{Binding Icon}" Size="15" VerticalAlignment="Top" Margin="0,2,0,0"
+                                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock Classes="body" FontWeight="Medium" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Classes="hint" IsVisible="{Binding HasSubtitle}" Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <Panel Grid.Column="2" VerticalAlignment="Top" Margin="4,2,0,0">
+                                            <arc:ArcSpinner Width="11" Height="11" IsVisible="{Binding IsWorking}" Foreground="{arc:ArcDesignTokenResource Accent}" />
+                                            <Ellipse Width="7" Height="7" IsVisible="{Binding NeedsYou}" Fill="{arc:ArcDesignTokenResource Warning}" />
+                                            <TextBlock Classes="hint" IsVisible="{Binding ShowTime}" Text="{Binding TimeText}" />
+                                        </Panel>
+                                    </Grid>
+                                </Button>
+                                <TextBox Classes="chat-rename-input"
+                                         IsVisible="{Binding IsRenaming}"
+                                         FontSize="12"
+                                         MinHeight="30"
+                                         Padding="8,4"
+                                         VerticalContentAlignment="Center"
+                                         DataContextChanged="OnChatRenameInputDataContextChanged"
+                                         KeyDown="OnChatRenameKeyDown"
+                                         LostFocus="OnChatRenameLostFocus" />
+                            </Grid>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>

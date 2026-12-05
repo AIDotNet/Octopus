@@ -1,18 +1,30 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Data;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Octopus.App.Files;
+using Octopus.App.Localization;
 using TKCode.Arc;
 
 namespace Octopus.App.Bots.Remote;
 
 public partial class SharedBotWorkspaceView : UserControl
 {
+    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)]
+    private static readonly Type? DockTabType = Type.GetType("TKCode.Arc.DockTab, TKCode.Arc.Dock");
+    private static readonly PropertyInfo? DockTabPaneProperty = DockTabType?.GetProperty("Pane");
+
     private SharedBotsViewModel? _model;
     private DockLayout _layout = null!;
+    private MenuSurface? _tabContextMenu;
     private readonly Dictionary<string, DockPane> _panes = new(StringComparer.Ordinal);
     private readonly Dictionary<SharedBotFileDocument, FileTabView> _fileViews = [];
     private readonly RemoteBotConversationView _conversation = new();
@@ -27,6 +39,89 @@ public partial class SharedBotWorkspaceView : UserControl
         DataContextChanged += (_, _) => BindModel();
         AttachedToVisualTree += (_, _) => BindModel();
         DetachedFromVisualTree += (_, _) => UnbindModel();
+        AddHandler(PointerPressedEvent, OnTabPointerPressedTunnel, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(ContextRequestedEvent, OnTabContextRequestedTunnel, RoutingStrategies.Tunnel);
+    }
+
+    private void OnTabPointerPressedTunnel(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.ClickCount != 2
+            || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed
+            || _model is not { CanOperate: true }
+            || e.Source is not Visual source
+            || FindChatForTab(source) is not { } hit)
+        {
+            return;
+        }
+        e.Handled = true;
+        hit.Chat.RenameCommand.Execute(null);
+    }
+
+    private void OnTabContextRequestedTunnel(object? sender, ContextRequestedEventArgs e)
+    {
+        if (e.Handled
+            || _model is not { CanOperate: true }
+            || e.Source is not Visual source
+            || FindChatForTab(source) is not { } hit)
+        {
+            return;
+        }
+        e.Handled = true;
+        _tabContextMenu ??= new MenuSurface { Variant = MenuSurfaceVariant.Context, ClosesOnViewportChange = true };
+        _tabContextMenu.Close(returnFocus: false);
+        _tabContextMenu.Items.Clear();
+
+        var renameRow = new MenuEntry
+        {
+            Header = AppLangResources.Get(AppLangResourceKind.Rename),
+            Icon = ArcIcons.Pencil,
+            Command = hit.Chat.RenameCommand,
+        };
+        _tabContextMenu.Items.Add(renameRow);
+
+        var closeRow = new MenuEntry
+        {
+            Header = AppLangResources.Get(AppLangResourceKind.CloseItem),
+            Icon = ArcIcons.X,
+            IsEnabled = hit.Pane.CanClose && !_layout.IsLocked,
+            HasSeparatorBefore = true,
+        };
+        closeRow.Click += (_, _) => _layout.Close(hit.Pane);
+        _tabContextMenu.Items.Add(closeRow);
+
+        if (e.TryGetPosition(hit.Tab, out var point))
+        {
+            _tabContextMenu.OpenAt(hit.Tab, point, MenuOpenFocus.Surface);
+        }
+        else
+        {
+            _tabContextMenu.Open(hit.Tab, MenuOpenFocus.First);
+        }
+    }
+
+    private (Control Tab, DockPane Pane, SharedBotChatRowViewModel Chat)? FindChatForTab(Visual source)
+    {
+        if (_model is null) return null;
+        for (var v = source; v is not null && !ReferenceEquals(v, this); v = v.GetVisualParent())
+        {
+            if (v is Avalonia.Controls.Button) return null;
+            if (v is Control control
+                && (DockTabType is not null ? control.GetType() == DockTabType : control.GetType().Name == "DockTab"))
+            {
+                if (DockTabPaneProperty?.GetValue(control) is DockPane pane
+                    && pane.Id.StartsWith("chat:", StringComparison.Ordinal))
+                {
+                    var chatId = pane.Id["chat:".Length..];
+                    var chat = _model.Chats.FirstOrDefault(c => string.Equals(c.Id, chatId, StringComparison.Ordinal));
+                    if (chat is not null)
+                    {
+                        return (control, pane, chat);
+                    }
+                }
+                return null;
+            }
+        }
+        return null;
     }
 
     private void BindModel()
@@ -127,7 +222,7 @@ public partial class SharedBotWorkspaceView : UserControl
                 _owner = owner;
                 ResetLayout();
             }
-            var desired = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> desired = [with(StringComparer.Ordinal)];
             foreach (var chat in model.Chats.Where(c => owner is not null && (c.Message.IsOpen || ReferenceEquals(c, model.SelectedChat))))
             {
                 var key = "chat:" + chat.Id;

@@ -402,6 +402,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private bool? _desiredFast;
     private string? _confirmedModelId;
     private bool _reconnectingForModel;
+    private int _pendingConnectorReconnect;
     private bool _hasSyncedInitialPreferences;
     private readonly Dictionary<string, SubagentRunViewModel> _subagentsById = new(StringComparer.Ordinal);
     /// <summary>Child session id → subagent card, for agents that run subagents in their own sessions (OpenCode). Written on the UI thread, read from event-pump threads.</summary>
@@ -476,6 +477,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private readonly PluginAgentBridge? _pluginAgents;
     private readonly Octopus.Storage.ISessionStatsStore? _sessionStats;
     private readonly Octopus.App.Bots.Channels.BotChannelRuntime? _channelRuntime;
+    private readonly IAgentSessionService? _agentSessions;
     private string? _channelBotId;
     private string? _channelBindingId;
     private bool _syncingChannelSetting;
@@ -618,7 +620,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         PluginAgentBridge? pluginAgents = null,
         Octopus.Storage.ISessionStatsStore? sessionStats = null,
         Octopus.App.Bots.Channels.BotChannelRuntime? channelRuntime = null,
-        IAgentCatalog? agentCatalog = null)
+        IAgentCatalog? agentCatalog = null,
+        IAgentSessionService? agentSessions = null)
     {
         _project = project;
         _item = item;
@@ -644,6 +647,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _pluginAgents = pluginAgents;
         _sessionStats = sessionStats;
         _channelRuntime = channelRuntime;
+        _agentSessions = agentSessions;
         _workspaceCommands = workspaceCommands;
         _subagents = subagents;
         _modelDiscovery = modelDiscovery;
@@ -687,6 +691,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         WorkingDirectory = AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
         WorkingDirectoryName = Path.GetFileName(WorkingDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         if (string.IsNullOrEmpty(WorkingDirectoryName)) WorkingDirectoryName = WorkingDirectory;
+        _titledFromPrompt = !SessionName.IsDefaultTitle(_item.Title, AgentName, AgentId);
 
         QuickPrompts =
         [
@@ -732,9 +737,43 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     SetUi(RefreshChannelSessionState);
                 }
+                else if (e.Kind == BotChangeKind.Connectors)
+                {
+                    HandleBotConnectorsChanged(e.Bot?.Id);
+                }
             };
             _bots.Changed += _onBotsChannelChanged;
         }
+    }
+
+    private void HandleBotConnectorsChanged(string? changedBotId)
+    {
+        if (_disposed || !HasStarted || _bots is null) return;
+        var ownerBot = _bots.FindBotByBackingProjectId(_project.Id);
+        if (ownerBot is null) return;
+        if (!string.IsNullOrWhiteSpace(changedBotId) && !string.Equals(changedBotId, ownerBot.Id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        SetUi(() =>
+        {
+            if (_disposed || !HasStarted) return;
+            if (_isTurnActive || IsTurnActive || State == AgentGuiState.Connecting)
+            {
+                // Defer reconnect until the active turn or in-flight connect completes so we never abort live work
+                // and never miss an update that landed after BuildAcpMcpServersAsync already ran.
+                Interlocked.Exchange(ref _pendingConnectorReconnect, 1);
+                return;
+            }
+            if (_session is null || State is AgentGuiState.Disconnected or AgentGuiState.Error || IsAuthRequired)
+            {
+                // Not connected right now; the next ConnectAsync() will automatically inject the updated connectors.
+                return;
+            }
+            Interlocked.Exchange(ref _pendingConnectorReconnect, 0);
+            _ = ConnectAsync();
+        });
     }
 
     private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
@@ -812,8 +851,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public ObservableCollection<BackgroundBashViewModel> BackgroundShells { get; } = [];
     /// <summary>Advertised ACP auth methods surfaced when authentication is required.</summary>
     public ObservableCollection<AuthMethodActionViewModel> AuthMethods { get; } = [];
-    /// <summary>Saved ACP sessions fetched via <c>session/list</c>.</summary>
-    public ObservableCollection<AcpSessionListEntryViewModel> RemoteSessions { get; } = [];
     /// <summary>Collaboration topology nodes (parent, self, direct spawned children, and peer negotiation threads).</summary>
     public ObservableCollection<CollabRibbonNodeViewModel> CollabRibbonNodes { get; } = [];
     /// <summary>Direct spawned child sessions and peer negotiation threads rendered inside the unified bottom Activity Tray.</summary>
@@ -1261,18 +1298,33 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
     }
 
-    private (HashSet<string> OwnedDeliveryIds, bool HadAnyCollabWork) DiscardQueuedCollabPromptsAndTakeOwnedOnUi()
+    private (HashSet<string> OwnedDeliveryIds, bool HadAnyCollabWork, List<string> DiscardedOperationIds) DiscardQueuedCollabPromptsAndTakeOwnedOnUi()
     {
-        var owned = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> owned = [with(StringComparer.Ordinal)];
+        var discardedOps = new List<string>();
+        HashSet<string> seenOps = [with(StringComparer.Ordinal)];
         var hadAny = false;
         var queueChanged = false;
+
+        void RecordOperationId(string? opId)
+        {
+            if (!string.IsNullOrWhiteSpace(opId) && seenOps.Add(opId))
+            {
+                discardedOps.Add(opId);
+            }
+        }
 
         for (var i = QueuedPrompts.Count - 1; i >= 0; i--)
         {
             var q = QueuedPrompts[i];
-            if (!q.HasCollabIdentity) continue;
-            hadAny = true;
-            if (!string.IsNullOrWhiteSpace(q.CollabDeliveryId)) owned.Add(q.CollabDeliveryId);
+            var hasOp = !string.IsNullOrWhiteSpace(q.OperationId);
+            if (!q.HasCollabIdentity && !hasOp) continue;
+            if (q.HasCollabIdentity)
+            {
+                hadAny = true;
+                if (!string.IsNullOrWhiteSpace(q.CollabDeliveryId)) owned.Add(q.CollabDeliveryId);
+            }
+            RecordOperationId(!string.IsNullOrWhiteSpace(q.OperationId) ? q.OperationId : q.CollabTaskId);
             QueuedPrompts.RemoveAt(i);
             queueChanged = true;
         }
@@ -1282,13 +1334,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             var q = _internalCollabQueue[i];
             hadAny = true;
             if (!string.IsNullOrWhiteSpace(q.CollabDeliveryId)) owned.Add(q.CollabDeliveryId);
+            RecordOperationId(!string.IsNullOrWhiteSpace(q.OperationId) ? q.OperationId : q.CollabTaskId);
             _internalCollabQueue.RemoveAt(i);
         }
 
-        if (_urgentPrompt is { HasCollabIdentity: true } urgent)
+        if (_urgentPrompt is { } urgent && (urgent.HasCollabIdentity || !string.IsNullOrWhiteSpace(urgent.OperationId)))
         {
-            hadAny = true;
-            if (!string.IsNullOrWhiteSpace(urgent.CollabDeliveryId)) owned.Add(urgent.CollabDeliveryId);
+            if (urgent.HasCollabIdentity)
+            {
+                hadAny = true;
+                if (!string.IsNullOrWhiteSpace(urgent.CollabDeliveryId)) owned.Add(urgent.CollabDeliveryId);
+            }
+            RecordOperationId(!string.IsNullOrWhiteSpace(urgent.OperationId) ? urgent.OperationId : urgent.CollabTaskId);
             _urgentPrompt = null;
         }
 
@@ -1309,6 +1366,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 hadAny = true;
                 if (!string.IsNullOrWhiteSpace(launch.CollabDeliveryId)) owned.Add(launch.CollabDeliveryId);
+                RecordOperationId(launch.CollabTaskId);
                 _initialPromptSent = true;
                 launch.Prompt = null;
             }
@@ -1328,7 +1386,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             RefreshQueueState();
         }
-        return (owned, hadAny);
+        return (owned, hadAny, discardedOps);
+    }
+
+    private void NotifyDiscardedTurnsFailed(IReadOnlyList<string> discardedOperationIds, string reason, bool cancelled = false)
+    {
+        if (discardedOperationIds.Count == 0) return;
+        foreach (var opId in discardedOperationIds)
+        {
+            TurnFinished?.Invoke(_item.Id, opId, null, cancelled, cancelled ? null : reason);
+        }
     }
 
     private void NotifyCollabSessionAbortedForDiscarded(string reason, HashSet<string> discardedOwnedIds, bool hadAnyCollabWork)
@@ -1648,7 +1715,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         if (!approvalsSame)
         {
-            var nextApprovalRows = new List<CollabBubbledApprovalViewModel>(nextApprovals.Count);
+            List<CollabBubbledApprovalViewModel> nextApprovalRows = [with(capacity: nextApprovals.Count)];
             foreach (var apr in nextApprovals)
             {
                 nextApprovalRows.Add(new CollabBubbledApprovalViewModel(apr, childId => _projects.ActivateItem(childId)));
@@ -1729,13 +1796,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     [ObservableProperty] public partial string InputText { get; set; } = "";
     [ObservableProperty] public partial string? ErrorBanner { get; private set; }
     [ObservableProperty] public partial bool IsAuthRequired { get; private set; }
-    [ObservableProperty] public partial bool IsSessionHistoryOpen { get; set; }
-    [ObservableProperty] public partial bool IsLoadingSessionHistory { get; private set; }
-    [ObservableProperty] public partial bool IsLoadingMoreSessionHistory { get; private set; }
-    [ObservableProperty] public partial string? SessionHistoryNextCursor { get; private set; }
-    [ObservableProperty] public partial string? SessionHistoryError { get; private set; }
-    private int _sessionHistoryEpoch;
-    private bool _sessionHistoryFailedOnLoadMore;
     private ItemActivity? _pendingStateActivityOverride;
     private bool _pendingStateCancelledOverride;
     [ObservableProperty] public partial string SourceLabel { get; private set; } = "";
@@ -1845,7 +1905,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         get
         {
-            var parts = new List<string>(4);
+            List<string> parts = [with(capacity: 4)];
             if (CollabTrayItems.Count > 0)
             {
                 var running = CollabTrayItems.Count(n => n.IsWorking);
@@ -2023,13 +2083,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public bool CanForkSession => _session?.Initialized?.AgentCapabilities.SessionCapabilities.SupportsFork == true
         && !string.IsNullOrWhiteSpace(_session.SessionId)
         && !IsConnecting;
-    public bool CanListSessions => _session?.Initialized?.AgentCapabilities.SessionCapabilities.SupportsList == true
-        && !IsConnecting;
-    public bool HasRemoteSessions => RemoteSessions.Count > 0;
-    public bool HasMoreSessionHistory => !string.IsNullOrWhiteSpace(SessionHistoryNextCursor);
-    public bool CanLoadMoreSessionHistory => HasMoreSessionHistory && !IsLoadingSessionHistory && !IsLoadingMoreSessionHistory;
-    public bool HasSessionHistoryError => !string.IsNullOrWhiteSpace(SessionHistoryError);
-    public bool ShowEmptyRemoteSessions => !IsLoadingSessionHistory && !HasSessionHistoryError && RemoteSessions.Count == 0;
 
     public string EmptyTitle => AppLangResources.Format(AppLangResourceKind.AgentGuiEmptyTitle, AgentName);
     public string ComposerPlaceholder => AppLangResources.Format(AppLangResourceKind.AgentGuiComposerPlaceholder, AgentName);
@@ -2304,7 +2357,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 : null;
             if (memoryEnv is { Count: > 0 })
             {
-                var combined = new Dictionary<string, string>(StringComparer.Ordinal);
+                Dictionary<string, string> combined = [with(StringComparer.Ordinal)];
                 foreach (var (k, v) in memoryEnv) combined[k] = v;
                 if (mergedLaunchEnv is not null)
                 {
@@ -2396,6 +2449,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             var mcpServers = BotConnectorRuntime.MergeMcpServers(agentSettings.AcpMcpServers, userMcpServers);
             if (_bots?.FindBotByBackingProjectId(_project.Id) is { } ownerBot)
             {
+                Interlocked.Exchange(ref _pendingConnectorReconnect, 0);
                 var botMcpServers = await _bots.BuildAcpMcpServersAsync(ownerBot.Id, ct).ConfigureAwait(false);
                 mcpServers = BotConnectorRuntime.MergeMcpServers(mcpServers, botMcpServers);
                 // Bot chats only: the octopus-bot tools (schedules Octopus keeps and fires for any agent).
@@ -2629,6 +2683,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 await ApplyInitialLaunchPreferencesAsync(session, ct).ConfigureAwait(false);
             }
 
+            // If Bot connectors changed while this session was starting up (after BuildAcpMcpServersAsync),
+            // reconnect immediately with the fresh MCP servers/tokens before dispatching any queued prompt.
+            if (!_disposed
+                && IsCurrentConnect(generation, attempt.Cancellation)
+                && Interlocked.Exchange(ref _pendingConnectorReconnect, 0) != 0)
+            {
+                await ConnectAsync().ConfigureAwait(false);
+                return;
+            }
+
             if (!_initialPromptSent && !string.IsNullOrWhiteSpace(_item.Launch?.Prompt))
             {
                 Task? pump = null;
@@ -2734,6 +2798,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             // Keep _session alive for RunAuthMethodAsync when this attempt is still current,
             // and atomically discard queued collab work on UI thread before notifying coordinator.
             HashSet<string> discardedOwned = [];
+            List<string> discardedOps = [];
             var hadCollab = false;
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
@@ -2741,12 +2806,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 PopulateAuthMethods(authEx.AuthMethods.Count > 0 ? authEx.AuthMethods : _session?.Initialized?.AuthMethods);
                 IsAuthRequired = true;
                 State = AgentGuiState.Disconnected;
-                (discardedOwned, hadCollab) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
+                (discardedOwned, hadCollab, discardedOps) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
                 RefreshDiagnostics();
                 OnPropertyChanged(nameof(ShowEmptyState));
             });
+            var authFailMsg = $"{AgentName} needs to be signed in again before it can continue.";
+            NotifyDiscardedTurnsFailed(discardedOps, authFailMsg);
             NotifyCollabSessionAbortedForDiscarded(
-                $"{AgentName} needs to be signed in again before it can continue.",
+                authFailMsg,
                 discardedOwned,
                 hadCollab);
         }
@@ -2757,13 +2824,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             await CleanupFailedSessionAsync(createdSession, createdHandler).ConfigureAwait(false);
             if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
             HashSet<string> discardedOwned = [];
+            List<string> discardedOps = [];
             var hadCollab = false;
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
                 ErrorBanner = ex.Message;
                 State = AgentGuiState.Error;
-                (discardedOwned, hadCollab) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
+                (discardedOwned, hadCollab, discardedOps) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
                 if (!string.IsNullOrEmpty(stderrSnapshot))
                 {
                     DiagnosticsText = stderrSnapshot;
@@ -2776,8 +2844,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 OnPropertyChanged(nameof(HasErrorBanner));
                 OnPropertyChanged(nameof(ShowEmptyState));
             });
+            var connectFailMsg = $"{AgentName} failed to connect: {ex.Message}";
+            NotifyDiscardedTurnsFailed(discardedOps, connectFailMsg);
             NotifyCollabSessionAbortedForDiscarded(
-                $"{AgentName} failed to connect: {ex.Message}",
+                connectFailMsg,
                 discardedOwned,
                 hadCollab);
         }
@@ -3213,6 +3283,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 await pump;
             }
         }
+        else if (_pumpTask is { IsCompleted: false } exitingPump)
+        {
+            await exitingPump;
+        }
 
         // Guard against the narrow window where the previous pump exited just as _urgentPrompt was set.
         if (!_disposed && ReferenceEquals(_urgentPrompt, urgent))
@@ -3222,20 +3296,49 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
     }
 
-    private Task StartPumpAsync(QueuedPrompt? initialPrompt = null)
+    private async Task StartPumpAsync(QueuedPrompt? initialPrompt = null)
     {
-        if (_pumpTask is { IsCompleted: false })
+        if (_pumpTask is { IsCompleted: false } existingPump)
         {
             if (initialPrompt is not null)
             {
-                QueuedPrompts.Insert(0, initialPrompt);
-                RefreshQueueState();
+                if (!IsQueuePaused)
+                {
+                    QueuedPrompts.Insert(0, initialPrompt);
+                    RefreshQueueState();
+                }
+                else
+                {
+                    await existingPump;
+                    if (_disposed || _session is null) return;
+                    await StartPumpAsync(initialPrompt);
+                    return;
+                }
             }
-            return _pumpTask;
+            await existingPump;
+            if (initialPrompt is not null && !_disposed && _session is not null
+                && (_pumpTask is null || _pumpTask.IsCompleted)
+                && QueuedPrompts.Remove(initialPrompt))
+            {
+                RefreshQueueState();
+                await StartPumpAsync(initialPrompt);
+            }
+            return;
         }
 
-        _pumpTask = RunTurnPumpAsync(initialPrompt);
-        return _pumpTask;
+        var pump = RunTurnPumpAsync(initialPrompt);
+        _pumpTask = pump;
+        try
+        {
+            await pump;
+        }
+        finally
+        {
+            if (ReferenceEquals(_pumpTask, pump))
+            {
+                _pumpTask = null;
+            }
+        }
     }
 
     private async Task RunTurnPumpAsync(QueuedPrompt? initialPrompt)
@@ -3323,6 +3426,15 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             if (_urgentPrompt is not null && State is not (AgentGuiState.Disconnected or AgentGuiState.Error))
             {
                 if (State != AgentGuiState.Ready) SetUi(() => State = AgentGuiState.Ready);
+                if (!_disposed && Interlocked.Exchange(ref _pendingConnectorReconnect, 0) != 0)
+                {
+                    var pendingUrgent = _urgentPrompt;
+                    _urgentPrompt = null;
+                    QueuedPrompts.Insert(0, pendingUrgent);
+                    RefreshQueueState();
+                    _ = ConnectAsync();
+                    break;
+                }
                 continue;
             }
 
@@ -3338,6 +3450,21 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         RefreshQueueState();
                     });
                 }
+                if (!_disposed
+                    && State == AgentGuiState.Ready
+                    && Interlocked.Exchange(ref _pendingConnectorReconnect, 0) != 0)
+                {
+                    _ = ConnectAsync();
+                }
+                break;
+            }
+
+            // 3. Reconnect before draining further prompts when Bot connectors changed mid-turn.
+            if (!_disposed
+                && State == AgentGuiState.Ready
+                && Interlocked.Exchange(ref _pendingConnectorReconnect, 0) != 0)
+            {
+                _ = ConnectAsync();
                 break;
             }
 
@@ -3394,7 +3521,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             return claimed[0];
         }
 
-        var summaries = new List<string>(claimed.Count);
+        List<string> summaries = [with(capacity: claimed.Count)];
         foreach (var item in claimed)
         {
             var parsed = CollabEnvelope.TryParse(item.Text);
@@ -3467,6 +3594,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var operationId = !string.IsNullOrWhiteSpace(operationIdOverride) ? operationIdOverride : collabTurn?.TaskId;
         var turnStartedAt = DateTimeOffset.UtcNow;
         var turnSettled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var turnCts = new CancellationTokenSource();
+        var previousTurnCts = _turnCts;
+        _turnCts = turnCts;
+        previousTurnCts?.Dispose();
         var myEpoch = Interlocked.Increment(ref _turnEpochSeq);
         _dropLateTurnEvents = false;
         Volatile.Write(ref _cancelledTurnEpoch, 0);
@@ -3505,14 +3636,15 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
         if (!_titledFromPrompt && text.Length > 0 && !userTurn.IsCollabMessage)
         {
-            _titledFromPrompt = true;
-            var shortTitle = text.Length > 48 ? text[..48] + "…" : text;
-            _projects.SetItemTitle(_item.Id, shortTitle);
+            var shortTitle = SessionName.FromPrompt(text, maxLength: 60);
+            if (shortTitle.Length > 0)
+            {
+                _titledFromPrompt = true;
+                SetAutoTitle(shortTitle);
+            }
         }
 
         State = AgentGuiState.Working;
-        _turnCts?.Dispose();
-        _turnCts = new CancellationTokenSource();
 
         var keepOwnership = false;
         PendingSessionHandoff? deliveredHandoff = null;
@@ -3545,7 +3677,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     if (sep <= 0) continue;
                     var providerId = pm.Path[..sep];
                     var ctxItemId = pm.Path[(sep + 2)..];
-                    var block = await _pluginAgents.ResolveContextAsync(providerId, ctxItemId, WorkingDirectory, AgentId, _turnCts.Token).ConfigureAwait(false);
+                    var block = await _pluginAgents.ResolveContextAsync(providerId, ctxItemId, WorkingDirectory, AgentId, turnCts.Token);
                     if (!string.IsNullOrWhiteSpace(block))
                     {
                         promptToSend += block;
@@ -3575,7 +3707,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 promptWritten = () =>
                     _collab.ConfirmIndependentJudgePromptWritten(_item.Id, submissionTurn.TaskId, submissionTurn.ThreadId, submissionTurn.DeliveryId, writeAuthority);
             }
-            var promptResult = await session.PromptWithSubmissionCallbackAsync(promptToSend, acpAttachments, promptWritten, _turnCts.Token);
+            var promptResult = await session.PromptWithSubmissionCallbackAsync(promptToSend, acpAttachments, promptWritten, turnCts.Token);
             var turnElapsedSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(telemetryStartTs).TotalSeconds;
             var stopNotice = FormatStopReasonNotice(promptResult.StopReason);
             var stopKind = ClassifyStopKind(promptResult.StopReason, _manualStopRequested);
@@ -3806,7 +3938,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 SetUi(() => Composer.SelectedPermissionId = restorePerm);
                 if (!string.IsNullOrWhiteSpace(restorePerm))
                 {
-                    await ApplyPermissionAsync(restorePerm).ConfigureAwait(false);
+                    await ApplyPermissionAsync(restorePerm);
                 }
             }
             if (!keepOwnership && collabTurn is { DeliveryId: { Length: > 0 } delId })
@@ -4194,6 +4326,20 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         });
     }
 
+    /// <summary>Updates the auto-generated title in the owning store. Bot backing items live outside <see cref="IProjectService"/>.</summary>
+    private void SetAutoTitle(string title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return;
+        }
+        if (_bots?.SetChatTitle(_item.Id, title) == true)
+        {
+            return;
+        }
+        _projects.SetItemTitle(_item.Id, title);
+    }
+
     /// <summary>Persists an ACP session id in the owning store. Bot backing items live outside <see cref="IProjectService"/>.</summary>
 
     private void PersistAcpSessionId(string? sessionId)
@@ -4203,6 +4349,28 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             return;
         }
         _projects.SetItemSessionId(_item.Id, sessionId, isAcp: true);
+    }
+
+    /// <summary>
+    /// Clears persisted ACP session identity and disconnects any stale/broken session so the next prompt
+    /// starts cleanly via <c>session/new</c> instead of attempting <c>session/load</c>.
+    /// </summary>
+    public async Task PrepareFreshSessionRetryAsync()
+    {
+        if (_disposed) return;
+        await DisconnectInternalAsync().ConfigureAwait(false);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            if (_disposed) return;
+            _latestSessionCursorId = null;
+            PersistAcpSessionId(null);
+            _item.AcpSessionId = null;
+            _item.Launch?.SessionId = null;
+            ErrorBanner = null;
+            IsAuthRequired = false;
+            State = AgentGuiState.Disconnected;
+            OnPropertyChanged(nameof(HasErrorBanner));
+        });
     }
 
     /// <summary>Starts a clean new ACP session in this tab without carrying the previous session id.</summary>
@@ -4474,7 +4642,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         if (exclusiveEndIndex <= 0 || timeline.Count == 0) return null;
         var limit = Math.Min(exclusiveEndIndex, timeline.Count);
-        var entries = new List<string>(limit);
+        List<string> entries = [with(capacity: limit)];
 
         for (var i = 0; i < limit; i++)
         {
@@ -4492,7 +4660,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (entries.Count == 0) return null;
 
         // Keep the most recent turns within MaxEditedContextChars so huge conversations stay bounded.
-        var kept = new List<string>(entries.Count);
+        List<string> kept = [with(capacity: entries.Count)];
         var remaining = MaxEditedContextChars;
         for (var i = entries.Count - 1; i >= 0; i--)
         {
@@ -4658,10 +4826,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var session = _session;
         if (session is null || (!_isTurnActive && !IsTurnActive)) return;
 
+        RejectAllPendingApprovals();
         if (isManualStop)
         {
             _manualStopRequested = true;
-            RejectAllPendingApprovals();
             if (_urgentPrompt is { } pendingUrgent)
             {
                 _urgentPrompt = null;
@@ -4672,13 +4840,23 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
         var turnSettled = _activeTurnSettled;
         var turnCts = _turnCts;
+        var turnEpoch = Volatile.Read(ref _currentTurnEpoch);
         if (turnSettled is null || turnSettled.Task.IsCompleted) return;
 
         // Clicking Stop a second time on the same active turn forces an immediate local abort.
+        // A concurrent Send Now wait lets the active graceful cancel settle instead of racing the agent.
         if (ReferenceEquals(_cancellingTurn, turnSettled))
         {
-            MarkCurrentTurnCancelled();
-            try { turnCts?.Cancel(); } catch (ObjectDisposedException) { }
+            if (isManualStop)
+            {
+                if (!turnSettled.Task.IsCompleted)
+                {
+                    MarkTurnCancelled(turnEpoch);
+                    try { turnCts?.Cancel(); } catch (ObjectDisposedException) { }
+                }
+                return;
+            }
+            try { await turnSettled.Task.WaitAsync(CancelGraceTimeout); } catch { }
             return;
         }
 
@@ -4702,14 +4880,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 using var graceCts = new CancellationTokenSource();
                 var delayTask = Task.Delay(CancelGraceTimeout, graceCts.Token);
                 var completed = await Task.WhenAny(settledTask, delayTask);
-                if (ReferenceEquals(completed, settledTask))
+                if (ReferenceEquals(completed, settledTask) || settledTask.IsCompleted)
                 {
                     graceCts.Cancel();
                 }
                 else
                 {
                     // Agent did not settle session/prompt within grace window -> force local RPC abort.
-                    MarkCurrentTurnCancelled();
+                    MarkTurnCancelled(turnEpoch);
                     try { turnCts?.Cancel(); } catch (ObjectDisposedException) { }
                     try { await settledTask.WaitAsync(TimeSpan.FromMilliseconds(500)); } catch { }
                 }
@@ -4965,17 +5143,121 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     }
 
     /// <summary>Opens a file referenced by a tool call inside an Octopus code tab.</summary>
-    public void OpenToolFile(string path)
+    /// <summary>Most recent non-fatal file preview open error (e.g. clicking a missing Markdown file link).</summary>
+    public string? LastFileOpenError { get; private set; }
+
+    public void OpenToolFile(string path) => _ = TryOpenToolFile(path, out _);
+
+    internal bool TryOpenToolFile(string path, out string? errorMessage)
     {
-        if (string.IsNullOrWhiteSpace(path)) return;
-        var full = Path.IsPathRooted(path) ? path : Path.Combine(WorkingDirectory, path);
-        if (!File.Exists(full)) return;
+        errorMessage = null;
+        LastFileOpenError = null;
+        if (string.IsNullOrWhiteSpace(path)) return false;
+
+        var normalized = AgentMarkdownLinks.NormalizeLocalPath(path);
+        string? full = null;
+        if (!string.IsNullOrWhiteSpace(normalized))
+        {
+            if (Path.IsPathRooted(normalized) || AgentMarkdownLinks.IsDrivePath(normalized))
+            {
+                full = normalized;
+            }
+            else if (!string.IsNullOrWhiteSpace(WorkingDirectory))
+            {
+                full = AgentMarkdownLinks.NormalizeLocalPath(Path.Combine(WorkingDirectory, normalized));
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(full))
+        {
+            errorMessage = Plugins.PluginText.Get($"无效的文件路径：{path}", $"Invalid file path: {path}");
+            ReportFileOpenFailure(errorMessage, path);
+            return false;
+        }
+
+        if (!File.Exists(full))
+        {
+            // Fallback: handle line/column suffixes appended to file paths (e.g. path/to/file.cs:42 or :42:5).
+            if (TryStripLineColumnSuffix(full, out var stripped) && File.Exists(stripped))
+            {
+                full = stripped;
+            }
+            else
+            {
+                errorMessage = Directory.Exists(full)
+                    ? Plugins.PluginText.Get($"无法预览文件夹：{full}", $"Cannot preview folder: {full}")
+                    : Plugins.PluginText.Get($"找不到文件，无法打开预览：{full}", $"File not found: {full}");
+                ReportFileOpenFailure(errorMessage, full);
+                return false;
+            }
+        }
+
         if (_bots?.FindBotByBackingProjectId(_project.Id) is { } ownerBot)
         {
             _bots.OpenFile(ownerBot.Id, full);
-            return;
+            return true;
         }
-        _opener.OpenFile(full);
+        var opened = _opener.OpenFile(full);
+        if (opened is null)
+        {
+            errorMessage = Plugins.PluginText.Get($"无法打开文件预览：{full}", $"Unable to open file preview: {full}");
+            ReportFileOpenFailure(errorMessage, full);
+            return false;
+        }
+        return true;
+    }
+
+    private static bool TryStripLineColumnSuffix(string path, out string stripped)
+    {
+        stripped = path;
+        var minColonIndex = AgentMarkdownLinks.IsDrivePath(path) ? 2 : 0;
+        var candidate = path;
+        var removed = false;
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var colon = candidate.LastIndexOf(':');
+            if (colon <= minColonIndex || colon >= candidate.Length - 1) break;
+            var tail = candidate[(colon + 1)..];
+            var allDigits = true;
+            for (var i = 0; i < tail.Length; i++)
+            {
+                if (!char.IsAsciiDigit(tail[i]))
+                {
+                    allDigits = false;
+                    break;
+                }
+            }
+            if (!allDigits) break;
+            candidate = candidate[..colon];
+            removed = true;
+        }
+        if (!removed) return false;
+        stripped = candidate;
+        return true;
+    }
+
+    private void ReportFileOpenFailure(string message, string targetPath)
+    {
+        LastFileOpenError = message;
+        SetUi(() =>
+        {
+            try
+            {
+                if (Composition.AppHost.Services.GetService(typeof(IWindowAccessor)) is IWindowAccessor accessor
+                    && accessor.Window is { } window)
+                {
+                    TKCode.Arc.Toast.Show(
+                        window,
+                        Plugins.PluginText.Get("无法打开文件预览", "Unable to open file preview"),
+                        TKCode.Arc.ToastKind.Warning,
+                        targetPath,
+                        null!,
+                        TimeSpan.FromSeconds(5),
+                        null!);
+                }
+            }
+            catch { /* Toast presentation is best-effort in headless/unattached contexts. */ }
+        });
     }
 
     /// <summary>Opens the Style 2 full-script viewer modal for a large/multiline Bash command.</summary>
@@ -5394,7 +5676,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     : $"{current}\n{text}";
         }
 
-        var ids = new List<string>(list.Count);
+        List<string> ids = [with(capacity: list.Count)];
         foreach (var att in list)
         {
             AddAttachment(att);
@@ -5462,7 +5744,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private void FilterCommands(string query)
     {
-        var next = new List<SlashCommandSuggestion>(16);
+        List<SlashCommandSuggestion> next = [with(capacity: 16)];
         foreach (var cmd in Composer.AllCommands)
         {
             if (string.IsNullOrEmpty(query)
@@ -5614,14 +5896,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         });
     }
 
-    private void MarkCurrentTurnCancelled()
+    private void MarkTurnCancelled(long targetEpoch)
     {
-        _dropLateTurnEvents = true;
-        var epoch = Volatile.Read(ref _currentTurnEpoch);
-        if (epoch > 0)
+        if (targetEpoch <= 0 || Volatile.Read(ref _currentTurnEpoch) != targetEpoch)
         {
-            Volatile.Write(ref _cancelledTurnEpoch, epoch);
+            return;
         }
+        _dropLateTurnEvents = true;
+        Volatile.Write(ref _cancelledTurnEpoch, targetEpoch);
     }
 
     private static Task RunOnUiAsync(Action action)
@@ -6002,7 +6284,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             case AcpTitleUpdatedEvent title:
                 if (!string.IsNullOrWhiteSpace(title.Title))
                 {
-                    _projects.SetItemTitle(_item.Id, title.Title);
+                    if (!SessionName.IsDefaultTitle(title.Title, AgentName, AgentId))
+                    {
+                        _titledFromPrompt = true;
+                    }
+                    SetAutoTitle(title.Title);
                 }
                 return false;
 
@@ -6019,13 +6305,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     ErrorBanner = closed.Reason.Message;
                     OnPropertyChanged(nameof(HasErrorBanner));
                 }
-                var (closedOwned, closedHadCollab) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
+                var (closedOwned, closedHadCollab, closedOps) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
                 RefreshDiagnostics();
-                if (closedHadCollab)
+                if (closedHadCollab || closedOps.Count > 0)
                 {
                     var closedMsg = string.IsNullOrWhiteSpace(closed.Reason.Message)
                         ? $"{AgentName} disconnected before finishing queued collaboration work."
                         : $"{AgentName} disconnected: {closed.Reason.Message}";
+                    NotifyDiscardedTurnsFailed(closedOps, closedMsg);
                     NotifyCollabSessionAbortedForDiscarded(closedMsg, closedOwned, closedHadCollab);
                 }
                 return false;
@@ -6542,8 +6829,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 existingById.TryAdd(existing.Id, existing);
             }
 
-            var desired = new List<WorkflowTaskViewModel>(entries.Count);
-            var desiredIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            List<WorkflowTaskViewModel> desired = [with(capacity: entries.Count)];
+            HashSet<string> desiredIds = [with(StringComparer.OrdinalIgnoreCase)];
             var idx = 1;
             foreach (var entry in entries)
             {
@@ -6864,7 +7151,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 // Keep earliest sequence number and merge non-empty line stats so trailing status-only updates never regress data.
                 var seq = existing.Count > 0 ? existing[0].Sequence : Interlocked.Increment(ref _fileImpactSequence);
-                var merged = new List<RecordedFileImpact>(extracted.Count);
+                List<RecordedFileImpact> merged = [with(capacity: extracted.Count)];
                 foreach (var item in extracted)
                 {
                     var prev = existing.FirstOrDefault(e => string.Equals(e.NormalizedKey, item.NormalizedKey, StringComparison.Ordinal));
@@ -6896,7 +7183,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             else
             {
                 var seq = Interlocked.Increment(ref _fileImpactSequence);
-                var stripped = new List<RecordedFileImpact>(extracted.Count);
+                List<RecordedFileImpact> stripped = [with(capacity: extracted.Count)];
                 foreach (var item in extracted)
                 {
                     MergeImpactTextSnapshotLocked(item.NormalizedKey, seq, item.OriginalText, item.ModifiedText);
@@ -7077,7 +7364,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
 
         var defaultStatus = isDeleteTool ? "D" : isWriteTool ? "A" : "M";
-        var seenInCall = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seenInCall = [with(StringComparer.Ordinal)];
         foreach (var raw in rawPaths)
         {
             var (key, full, rel) = NormalizeImpactedPath(raw);
@@ -7157,7 +7444,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private void NotifyAncestorsImpactedFilesChanged()
     {
-        var visited = new HashSet<string>(StringComparer.Ordinal) { _item.Id };
+        HashSet<string> visited = [with(StringComparer.Ordinal), _item.Id];
         var parentId = _item.ParentItemId;
         while (!string.IsNullOrWhiteSpace(parentId) && visited.Add(parentId))
         {
@@ -7190,7 +7477,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         // Aggregate impacted files from spawned child collab sessions (recursively, cycle-safe).
         if (_collab is not null)
         {
-            var visited = new HashSet<string>(StringComparer.Ordinal) { _item.Id };
+            HashSet<string> visited = [with(StringComparer.Ordinal), _item.Id];
             var queue = new Queue<ProjectItem>();
             foreach (var child in _collab.GetSpawnedChildren(_item.Id))
             {
@@ -8311,211 +8598,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         return string.IsNullOrEmpty(source.AgentId) ? source.Title : source.AgentId;
     }
 
-    partial void OnIsSessionHistoryOpenChanged(bool value)
-    {
-        if (value)
-        {
-            _ = RefreshSessionHistoryAsync();
-        }
-    }
-
-    partial void OnSessionHistoryNextCursorChanged(string? value)
-    {
-        OnPropertyChanged(nameof(HasMoreSessionHistory));
-        OnPropertyChanged(nameof(CanLoadMoreSessionHistory));
-        LoadMoreSessionHistoryCommand.NotifyCanExecuteChanged();
-    }
-
-    partial void OnIsLoadingSessionHistoryChanged(bool value)
-    {
-        OnPropertyChanged(nameof(ShowEmptyRemoteSessions));
-        OnPropertyChanged(nameof(CanLoadMoreSessionHistory));
-        LoadMoreSessionHistoryCommand.NotifyCanExecuteChanged();
-    }
-
-    partial void OnIsLoadingMoreSessionHistoryChanged(bool value)
-    {
-        OnPropertyChanged(nameof(CanLoadMoreSessionHistory));
-        LoadMoreSessionHistoryCommand.NotifyCanExecuteChanged();
-    }
-
-    partial void OnSessionHistoryErrorChanged(string? value)
-    {
-        OnPropertyChanged(nameof(HasSessionHistoryError));
-        OnPropertyChanged(nameof(ShowEmptyRemoteSessions));
-    }
-
-    [RelayCommand]
-    public async Task RefreshSessionHistoryAsync()
-    {
-        var session = _session;
-        if (session is null || !CanListSessions || IsLoadingSessionHistory) return;
-        var epoch = ++_sessionHistoryEpoch;
-        SetUi(() =>
-        {
-            IsLoadingSessionHistory = true;
-            IsLoadingMoreSessionHistory = false;
-            SessionHistoryNextCursor = null;
-            SessionHistoryError = null;
-            _sessionHistoryFailedOnLoadMore = false;
-        });
-        try
-        {
-            var result = await session.ListSessionsAsync(WorkingDirectory, cursor: null);
-            var currentId = session.SessionId;
-            var canDelete = session.Initialized?.AgentCapabilities.SessionCapabilities.SupportsDelete == true;
-            SetUi(() =>
-            {
-                if (epoch != _sessionHistoryEpoch || !ReferenceEquals(_session, session)) return;
-                RemoteSessions.Clear();
-                var seen = new HashSet<string>(StringComparer.Ordinal);
-                foreach (var info in result.Sessions)
-                {
-                    if (!seen.Add(info.SessionId)) continue;
-                    RemoteSessions.Add(new AcpSessionListEntryViewModel(
-                        info,
-                        isCurrent: string.Equals(info.SessionId, currentId, StringComparison.Ordinal),
-                        canDelete: canDelete,
-                        onLoad: LoadSessionByIdAsync,
-                        onDelete: DeleteRemoteSessionAsync));
-                }
-                SessionHistoryNextCursor = string.IsNullOrWhiteSpace(result.NextCursor) ? null : result.NextCursor;
-                OnPropertyChanged(nameof(HasRemoteSessions));
-                OnPropertyChanged(nameof(ShowEmptyRemoteSessions));
-            });
-        }
-        catch (Exception ex)
-        {
-            SetUi(() =>
-            {
-                if (epoch != _sessionHistoryEpoch) return;
-                _sessionHistoryFailedOnLoadMore = false;
-                SessionHistoryError = ex.Message;
-            });
-        }
-        finally
-        {
-            SetUi(() =>
-            {
-                if (epoch != _sessionHistoryEpoch) return;
-                IsLoadingSessionHistory = false;
-            });
-        }
-    }
-
-    [RelayCommand(CanExecute = nameof(CanLoadMoreSessionHistory))]
-    public async Task LoadMoreSessionHistoryAsync()
-    {
-        var session = _session;
-        var cursor = SessionHistoryNextCursor;
-        if (session is null || !CanListSessions || IsLoadingSessionHistory || IsLoadingMoreSessionHistory || string.IsNullOrWhiteSpace(cursor))
-        {
-            return;
-        }
-        var epoch = _sessionHistoryEpoch;
-        SetUi(() =>
-        {
-            IsLoadingMoreSessionHistory = true;
-            SessionHistoryError = null;
-            _sessionHistoryFailedOnLoadMore = false;
-        });
-        try
-        {
-            var result = await session.ListSessionsAsync(WorkingDirectory, cursor: cursor);
-            var currentId = session.SessionId;
-            var canDelete = session.Initialized?.AgentCapabilities.SessionCapabilities.SupportsDelete == true;
-            SetUi(() =>
-            {
-                if (epoch != _sessionHistoryEpoch || !ReferenceEquals(_session, session)) return;
-                var seen = new HashSet<string>(RemoteSessions.Select(s => s.SessionId), StringComparer.Ordinal);
-                var added = 0;
-                foreach (var info in result.Sessions)
-                {
-                    if (!seen.Add(info.SessionId)) continue;
-                    added++;
-                    RemoteSessions.Add(new AcpSessionListEntryViewModel(
-                        info,
-                        isCurrent: string.Equals(info.SessionId, currentId, StringComparison.Ordinal),
-                        canDelete: canDelete,
-                        onLoad: LoadSessionByIdAsync,
-                        onDelete: DeleteRemoteSessionAsync));
-                }
-                var nextCursor = string.IsNullOrWhiteSpace(result.NextCursor) ? null : result.NextCursor;
-                if (string.Equals(nextCursor, cursor, StringComparison.Ordinal) && added == 0)
-                {
-                    nextCursor = null;
-                }
-                SessionHistoryNextCursor = nextCursor;
-                OnPropertyChanged(nameof(HasRemoteSessions));
-                OnPropertyChanged(nameof(ShowEmptyRemoteSessions));
-            });
-        }
-        catch (Exception ex)
-        {
-            SetUi(() =>
-            {
-                if (epoch != _sessionHistoryEpoch) return;
-                _sessionHistoryFailedOnLoadMore = true;
-                SessionHistoryError = ex.Message;
-            });
-        }
-        finally
-        {
-            SetUi(() =>
-            {
-                if (epoch != _sessionHistoryEpoch) return;
-                IsLoadingMoreSessionHistory = false;
-            });
-        }
-    }
-
-    [RelayCommand]
-    public Task RetrySessionHistoryAsync() =>
-        _sessionHistoryFailedOnLoadMore && HasMoreSessionHistory
-            ? LoadMoreSessionHistoryAsync()
-            : RefreshSessionHistoryAsync();
-
-    public async Task LoadSessionByIdAsync(string sessionId)
-    {
-        if (string.IsNullOrWhiteSpace(sessionId)) return;
-        IsSessionHistoryOpen = false;
-        if (IsTurnActive || _isTurnActive) await CancelTurnAsync();
-        ClearEditingTurnState(restoreDraft: false);
-        _latestSessionCursorId = null;
-        ResetStatsForNewSession();
-        PersistAcpSessionId(sessionId);
-        _item.AcpSessionId = sessionId;
-        DisposeAndClearTimeline();
-        ResetOrchestrationState();
-        OnPropertyChanged(nameof(ShowEmptyState));
-        OnPropertyChanged(nameof(HasTimeline));
-        await ConnectAsync();
-    }
-
-    private async Task DeleteRemoteSessionAsync(string sessionId)
-    {
-        if (_session is null || string.IsNullOrWhiteSpace(sessionId)) return;
-        try
-        {
-            await _session.DeleteSessionAsync(sessionId);
-            SetUi(() =>
-            {
-                var found = RemoteSessions.FirstOrDefault(s => string.Equals(s.SessionId, sessionId, StringComparison.Ordinal));
-                if (found is not null) RemoteSessions.Remove(found);
-                OnPropertyChanged(nameof(HasRemoteSessions));
-                OnPropertyChanged(nameof(ShowEmptyRemoteSessions));
-            });
-        }
-        catch (Exception ex)
-        {
-            SetUi(() =>
-            {
-                ErrorBanner = ex.Message;
-                OnPropertyChanged(nameof(HasErrorBanner));
-            });
-        }
-    }
-
     /// <summary>Resolves other existing local project directories in the same group when <c>MergeWorkspaces</c> is enabled.</summary>
     private IReadOnlyList<string>? ResolveAdditionalDirectories()
     {
@@ -8819,6 +8901,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     public async Task CloseAsync()
     {
+        CancelPendingSessionFetch();
+        CancelPendingSessionEnrichment();
         StopLiveTickTimer();
         FinalizeSessionStats();
         _activity?.ReportExit(_item.Id);
@@ -9068,6 +9152,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public void Dispose()
     {
         if (_disposed) return;
+        CancelPendingSessionFetch();
+        CancelPendingSessionEnrichment();
         FinalizeSessionStats();
         _projects.Changed -= OnProjectsChanged;
         _budgetGuard?.Tripped -= OnBudgetTripped;
@@ -9152,6 +9238,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         UiContext.Run(() =>
         {
+            var (_, _, disposedOps) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
+            NotifyDiscardedTurnsFailed(disposedOps, $"{AgentName} session was closed.", cancelled: true);
             ClearEditingTurnState(restoreDraft: false);
             DisposeAndClearTimeline(backgroundSpillCleanup: false);
             QueuedPrompts.Clear();

@@ -1623,7 +1623,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         var combinedText = string.Join("\n\n", batch.Select(b => b.Text).Where(t => !string.IsNullOrWhiteSpace(t)));
         if (string.IsNullOrWhiteSpace(combinedText)) return;
 
-        var forwardedOps = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> forwardedOps = [with(StringComparer.Ordinal)];
         var settled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         string? rootMsgId = null;
 

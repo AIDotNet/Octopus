@@ -467,7 +467,7 @@ public sealed partial class RunConfigsViewModel : ObservableObject, IDisposable
         var env = new Dictionary<string, string>(StringComparer.Ordinal);
         var secretKeys = new List<string>();
         var secretUpdates = new Dictionary<string, string?>(StringComparer.Ordinal);
-        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seenKeys = [with(StringComparer.Ordinal)];
 
         foreach (var row in EnvRows)
         {

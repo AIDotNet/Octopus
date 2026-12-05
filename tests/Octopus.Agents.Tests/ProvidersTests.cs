@@ -321,6 +321,143 @@ public sealed class ProvidersTests : IDisposable
     }
 
     [Fact]
+    public async Task Backend_resolver_defaults_to_cowork_when_signed_in_and_a_compatible_provider_is_synced()
+    {
+        await _service.SaveAsync(new ModelProviderRecord
+        {
+            Id = CoWorkProviderIds.Anthropic,
+            Name = "CoWork (Anthropic)",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "http://127.0.0.1:50001",
+            Enabled = true,
+        });
+
+        var cowork = new FakeCoWorkBridge(signedIn: true);
+        var resolver = new AgentBackendResolver(_service, _materializer, cowork: cowork);
+        var claude = _catalog.Find("claude")!;
+        var profile = new AgentProfile();
+
+        Assert.Equal(
+            AgentBackendRefs.Provider(CoWorkProviderIds.Anthropic),
+            resolver.ResolvePreferredBackendRef(claude, profile));
+
+        var resolved = await resolver.ResolveAsync(claude, profile);
+        Assert.True(resolved.IsProvider);
+        Assert.Equal(CoWorkProviderIds.Anthropic, resolved.Provider!.Id);
+        Assert.Equal("http://127.0.0.1:50101", resolved.Environment!["ANTHROPIC_BASE_URL"]);
+        Assert.Equal("octopus-local-cowork-key", resolved.Environment["ANTHROPIC_AUTH_TOKEN"]);
+    }
+
+    [Fact]
+    public async Task Backend_resolver_cowork_default_follows_the_agents_protocol_order()
+    {
+        foreach (var (id, protocol) in new[]
+        {
+            (CoWorkProviderIds.OpenAIResponses, ProviderProtocol.OpenAIResponses),
+            (CoWorkProviderIds.OpenAIChat, ProviderProtocol.OpenAIChat),
+        })
+        {
+            await _service.SaveAsync(new ModelProviderRecord
+            {
+                Id = id,
+                Name = id,
+                Protocol = protocol,
+                BaseUrl = "http://127.0.0.1:50001/v1",
+                Enabled = true,
+            });
+        }
+
+        var resolver = new AgentBackendResolver(_service, _materializer, cowork: new FakeCoWorkBridge(signedIn: true));
+        var codex = _catalog.Find("codex")!;
+
+        Assert.Equal(
+            AgentBackendRefs.Provider(CoWorkProviderIds.OpenAIResponses),
+            resolver.ResolvePreferredBackendRef(codex, new AgentProfile()));
+    }
+
+    [Fact]
+    public async Task Backend_resolver_explicit_backend_choices_win_over_cowork_default()
+    {
+        await _service.SaveAsync(new ModelProviderRecord
+        {
+            Id = CoWorkProviderIds.Anthropic,
+            Name = "CoWork (Anthropic)",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "http://127.0.0.1:50001",
+            Enabled = true,
+        });
+        var custom = await _service.SaveAsync(new ModelProviderRecord
+        {
+            Name = "Custom Gateway",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "https://gateway.example",
+            Enabled = true,
+        }, "sk-custom");
+
+        var resolver = new AgentBackendResolver(_service, _materializer, cowork: new FakeCoWorkBridge(signedIn: true));
+        var claude = _catalog.Find("claude")!;
+        var profile = new AgentProfile { DefaultBackend = AgentBackendRefs.Provider(custom.Id) };
+
+        Assert.Equal(AgentBackendRefs.Provider(custom.Id), resolver.ResolvePreferredBackendRef(claude, profile));
+
+        var resolved = await resolver.ResolveAsync(
+            claude,
+            new AgentProfile(),
+            launch: new AgentLaunchOptions { BackendRef = AgentBackendRefs.Provider(custom.Id) });
+        Assert.Equal(custom.Id, resolved.Provider!.Id);
+        Assert.Equal("https://gateway.example", resolved.Environment!["ANTHROPIC_BASE_URL"]);
+        Assert.Equal("sk-custom", resolved.Environment["ANTHROPIC_AUTH_TOKEN"]);
+    }
+
+    [Fact]
+    public async Task Backend_resolver_empty_launch_backend_choice_opts_out_of_cowork_default()
+    {
+        await _service.SaveAsync(new ModelProviderRecord
+        {
+            Id = CoWorkProviderIds.Anthropic,
+            Name = "CoWork (Anthropic)",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "http://127.0.0.1:50001",
+            Enabled = true,
+        });
+
+        var resolver = new AgentBackendResolver(_service, _materializer, cowork: new FakeCoWorkBridge(signedIn: true));
+        var claude = _catalog.Find("claude")!;
+        var resolved = await resolver.ResolveAsync(
+            claude,
+            new AgentProfile(),
+            launch: new AgentLaunchOptions { BackendRef = "" });
+
+        Assert.False(resolved.IsProvider);
+        Assert.Equal(AgentBackendRefs.Account(AgentAccountRecord.DefaultId), resolved.BackendRef);
+    }
+
+    [Fact]
+    public async Task Backend_resolver_does_not_default_to_cowork_when_signed_out_or_unsupported()
+    {
+        await _service.SaveAsync(new ModelProviderRecord
+        {
+            Id = CoWorkProviderIds.Anthropic,
+            Name = "CoWork (Anthropic)",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "http://127.0.0.1:50001",
+            Enabled = true,
+        });
+
+        var claude = _catalog.Find("claude")!;
+        var signedOut = new AgentBackendResolver(_service, _materializer, cowork: new FakeCoWorkBridge(signedIn: false));
+        Assert.Equal(
+            AgentBackendRefs.Account(AgentAccountRecord.DefaultId),
+            signedOut.ResolvePreferredBackendRef(claude, new AgentProfile()));
+
+        var signedIn = new AgentBackendResolver(_service, _materializer, cowork: new FakeCoWorkBridge(signedIn: true));
+        var gemini = _catalog.Find("gemini")!;
+        Assert.Equal(
+            AgentBackendRefs.Account(AgentAccountRecord.DefaultId),
+            signedIn.ResolvePreferredBackendRef(gemini, new AgentProfile()));
+    }
+
+    [Fact]
     public void ParseModels_filters_non_chat_models_for_openai_and_gemini_protocols()
     {
         const string geminiJson = """
@@ -571,6 +708,80 @@ public sealed class ProvidersTests : IDisposable
         Assert.Contains("api_format = \"openai-chat\"", vtText);
         Assert.Contains("api_key_env = \"OCTOPUS_PROVIDER_KEY\"", vtText);
         Assert.DoesNotContain(secret, vtText);
+    }
+
+    [Fact]
+    public void Materialize_codex_honors_selected_model_and_prefers_openai_model_for_cowork_default()
+    {
+        var codex = _catalog.Find("codex")!;
+        var coworkProvider = new ModelProviderRecord
+        {
+            Id = CoWorkProviderIds.OpenAIResponses,
+            Name = "CoWork (OpenAI Responses)",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            BaseUrl = "http://127.0.0.1:50101/v1",
+            Models =
+            [
+                new ManagedModelSpec { Id = "deepseek-v4.1-flash", DisplayName = "DeepSeek V4.1 Flash", Enabled = true },
+                new ManagedModelSpec { Id = "gpt-5.4", DisplayName = "GPT-5.4", Enabled = true },
+            ],
+        };
+
+        // Without an explicit selection, CoWork Codex defaults to the first native OpenAI model instead of DeepSeek.
+        var defaultResult = _materializer.Materialize(codex, coworkProvider, "oct-cw-secret", selectedModelId: null);
+        var defaultToml = File.ReadAllText(Path.Combine(defaultResult.Environment["CODEX_HOME"], "config.toml"));
+        Assert.Contains("model = \"gpt-5.4\"", defaultToml);
+
+        // With an explicit custom selection, both config.toml and catalog.json include that selected model.
+        var customResult = _materializer.Materialize(codex, coworkProvider, "oct-cw-secret", selectedModelId: "gpt-6.2-sol");
+        var customHome = customResult.Environment["CODEX_HOME"];
+        var customToml = File.ReadAllText(Path.Combine(customHome, "config.toml"));
+        Assert.Contains("model = \"gpt-6.2-sol\"", customToml);
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(customHome, "catalog.json")));
+        var slugs = doc.RootElement.GetProperty("models").EnumerateArray().Select(e => e.GetProperty("slug").GetString()).ToList();
+        Assert.Contains("gpt-6.2-sol", slugs);
+    }
+
+    [Fact]
+    public async Task Backend_resolver_defaults_codex_to_cowork_openai_responses_with_isolated_codex_home()
+    {
+        await _service.SaveAsync(new ModelProviderRecord
+        {
+            Id = CoWorkProviderIds.OpenAIResponses,
+            Name = "CoWork (OpenAI Responses)",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            BaseUrl = "http://127.0.0.1:43117/v1",
+            Enabled = true,
+            Models =
+            [
+                new ManagedModelSpec { Id = "deepseek-v4.1-flash", Enabled = true },
+                new ManagedModelSpec { Id = "gpt-5.4", Enabled = true },
+            ],
+        });
+
+        var resolver = new AgentBackendResolver(_service, _materializer, cowork: new FakeCoWorkBridge(signedIn: true));
+        var codex = _catalog.Find("codex")!;
+
+        var resolved = await resolver.ResolveAsync(codex, new AgentProfile(), new Project(), new AgentLaunchOptions { Surface = AgentSurface.Gui });
+
+        Assert.True(resolved.IsProvider);
+        Assert.Equal(AgentBackendRefs.Provider(CoWorkProviderIds.OpenAIResponses), resolved.BackendRef);
+        Assert.NotNull(resolved.Environment);
+        Assert.True(resolved.Environment!.TryGetValue("CODEX_HOME", out var codexHome));
+        Assert.Equal("octopus-local-cowork-key", resolved.Environment[ProviderMaterializer.ProviderKeyEnvName]);
+        var toml = File.ReadAllText(Path.Combine(codexHome!, "config.toml"));
+        Assert.Contains("base_url = \"http://127.0.0.1:50101\"", toml);
+        Assert.Contains("model = \"gpt-5.4\"", toml);
+    }
+
+    private sealed class FakeCoWorkBridge(bool signedIn) : ICoWorkProviderBridge
+    {
+        public bool IsSignedIn => signedIn;
+
+        public Task<CoWorkRuntimeEndpoint?> ResolveRuntimeEndpointAsync(ProviderProtocol protocol, CancellationToken cancellationToken = default) =>
+            Task.FromResult<CoWorkRuntimeEndpoint?>(signedIn
+                ? new CoWorkRuntimeEndpoint("http://127.0.0.1:50101", "octopus-local-cowork-key")
+                : null);
     }
 
     private sealed class TestAppPaths(string dir) : IAppPaths

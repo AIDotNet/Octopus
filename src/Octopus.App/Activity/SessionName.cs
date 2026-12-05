@@ -89,8 +89,15 @@ public static class SessionName
     /// A title from a prompt: its first non-empty line, whitespace collapsed, cut at <see cref="MaxPromptLength"/>.
     /// Empty for slash commands and for prompts with no text.
     /// </summary>
-    public static string FromPrompt(string? prompt)
+    public static string FromPrompt(string? prompt) => FromPrompt(prompt, MaxPromptLength);
+
+    /// <summary>
+    /// A title from a prompt: its first non-empty line, whitespace collapsed, cut at <paramref name="maxLength"/>.
+    /// Empty for slash commands and for prompts with no text.
+    /// </summary>
+    public static string FromPrompt(string? prompt, int maxLength)
     {
+        var limit = Math.Max(1, maxLength);
         var line = (prompt ?? "").Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
         if (line.Length == 0 || line[0] == '/')
         {
@@ -109,13 +116,37 @@ public static class SessionName
             }
         }
         var result = text.ToString().Trim();
-        if (result.Length <= MaxPromptLength)
+        if (result.Length <= limit)
         {
             return result;
         }
-        var cut = MaxPromptLength;
+        var cut = limit;
         if (char.IsHighSurrogate(result[cut - 1])) cut--;
         return result[..cut].TrimEnd() + "…";
+    }
+
+    /// <summary>
+    /// True when <paramref name="title"/> is empty or still one of the default placeholder titles assigned at session
+    /// creation (e.g. <c>Pi</c>, <c>Pi Chat</c>, <c>Claude Code</c>, <c>Chat</c>).
+    /// </summary>
+    public static bool IsDefaultTitle(string? title, string? agentName, string? agentId)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return true;
+        var trimmed = title.Trim();
+        if (string.Equals(trimmed, "Chat", StringComparison.OrdinalIgnoreCase)) return true;
+        if (!string.IsNullOrWhiteSpace(agentName)
+            && (string.Equals(trimmed, agentName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, $"{agentName} Chat", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+        if (!string.IsNullOrWhiteSpace(agentId)
+            && (string.Equals(trimmed, agentId, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmed, $"{agentId} Chat", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+        return false;
     }
 
     /// <summary>The latest <c>ai-title</c> in the end of a Claude Code transcript; null when there is none or it cannot be read.</summary>

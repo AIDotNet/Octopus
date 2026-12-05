@@ -524,6 +524,8 @@
     <unit id="TrayQuit"><segment><source>Quit Octopus</source><target state="translated">退出 Octopus</target></segment></unit>
     <unit id="SettingsLaunchAtLogin"><segment><source>Launch at login</source><target state="translated">开机自启动</target></segment></unit>
     <unit id="SettingsLaunchAtLoginHint"><segment><source>Automatically start Octopus when you sign in to your computer.</source><target state="translated">登录系统后自动启动 Octopus。</target></segment></unit>
+    <unit id="SettingsStartInTray"><segment><source>Start minimized to tray</source><target state="translated">启动时静默到托盘</target></segment></unit>
+    <unit id="SettingsStartInTrayHint"><segment><source>Keep Octopus in the system tray on startup without creating the main window until you open it, lowering background memory usage.</source><target state="translated">启动时不创建主窗口，仅在系统托盘常驻后台服务，待点击托盘图标时再加载界面，显著降低后台内存占用。</target></segment></unit>
     <unit id="SettingsRestoreAgents"><segment><source>Restore agents on startup</source><target state="translated">启动时恢复智能体</target></segment></unit>
     <unit id="SettingsRestoreAgentsHint"><segment><source>Keep open agent tabs in the sidebar across restarts. Background tabs start when you switch to them.</source><target state="translated">重启后保留侧边栏中打开的智能体列表；后台标签仅在切到时启动。</target></segment></unit>
     <unit id="SettingsResumeAgents"><segment><source>Continue agent sessions on restart</source><target state="translated">重启时继续智能体会话</target></segment></unit>
@@ -2332,5 +2334,66 @@
     <unit id="AgentGuiSwitchDeltaPending"><segment><source>Resumed session · delta sync ready ({0} turns)</source><target state="translated">已恢复原会话 · 待同步离开期间增量（{0} 轮）</target></segment></unit>
     <unit id="AgentGuiSwitchDeltaDelivered"><segment><source>Resumed session · delta synced ({0} turns)</source><target state="translated">已恢复原会话 · 已同步离开期间增量（{0} 轮）</target></segment></unit>
     <unit id="AgentGuiSwitchDeltaBanner"><segment><source>Resumed {0} · next message syncs interim delta from {1}</source><target state="translated">已恢复 {0} · 下条消息将同步 {1} 接手期间的增量变更</target></segment></unit>
+    <unit id="AgentGuiCopied"><segment><source>Copied</source><target state="translated">已复制</target></segment></unit>
+    <unit id="AgentGuiCopiedPartialOutput"><segment><source>Copied (partial output only)</source><target state="translated">已复制（仅保留部分输出）</target></segment></unit>
+    <unit id="AgentGuiCopyCode"><segment><source>Copy code</source><target state="translated">复制代码</target></segment></unit>
+    <unit id="AgentGuiCopyQuote"><segment><source>Copy quote</source><target state="translated">复制引用</target></segment></unit>
+    <unit id="AgentGuiCopyTable"><segment><source>Copy table</source><target state="translated">复制表格</target></segment></unit>
+    <unit id="AgentGuiCopyTableTip"><segment><source>Copy table (TSV &amp; rich HTML for spreadsheets)</source><target state="translated">复制表格（支持直接粘贴到表格软件）</target></segment></unit>
+    <unit id="AgentGuiCopyFullOutput"><segment><source>Copy full output</source><target state="translated">复制完整输出</target></segment></unit>
+    <unit id="AgentGuiCopyPartialOutputTip"><segment><source>Only partial output was retained; click to copy available output</source><target state="translated">仅保留了部分输出，点击复制当前保留内容</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryTitle"><segment><source>Session history</source><target state="translated">代理会话历史</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryScopeWorkspace"><segment><source>Workspace</source><target state="translated">工作区</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryScopeProject"><segment><source>Project</source><target state="translated">项目</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryScopeAll"><segment><source>All</source><target state="translated">全部</target></segment></unit>
+    <unit id="AgentGuiSessionHistorySearchPlaceholder"><segment><source>Search sessions…</source><target state="translated">搜索会话…</target></segment></unit>
+    <unit id="AgentGuiSessionHistorySortUpdated"><segment><source>Last updated</source><target state="translated">最后更新</target></segment></unit>
+    <unit id="AgentGuiSessionHistorySortTitle"><segment><source>Title</source><target state="translated">按标题</target></segment></unit>
+    <unit id="AgentGuiSessionHistorySortMessages"><segment><source>Most messages</source><target state="translated">消息最多</target></segment></unit>
+    <unit id="AgentGuiSessionHistorySortTip"><segment><source>Sort sessions</source><target state="translated">切换排序方式</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryRefreshedAt"><segment><source>History refreshed · {0}</source><target state="translated">历史记录已刷新 · {0}</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryRefreshing"><segment><source>Refreshing history…</source><target state="translated">正在刷新历史记录…</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryEnriching"><segment><source>Loading titles &amp; summaries…</source><target state="translated">正在补全标题与摘要…</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryCount"><segment><source>{0} sessions</source><target state="translated">{0} 个会话</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryFilteredCount"><segment><source>{0} / {1} sessions</source><target state="translated">{0} / {1} 个会话</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryMessageCount"><segment><source>{0} messages</source><target state="translated">{0} 条消息</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryUntitled"><segment><source>Untitled session</source><target state="translated">未命名会话</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryAssistantPrefix"><segment><source>Agent: {0}</source><target state="translated">代理: {0}</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryUserPrefix"><segment><source>You: {0}</source><target state="translated">用户: {0}</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryCurrentBadge"><segment><source>Current</source><target state="translated">当前</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryCurrentWorkspaceBadge"><segment><source>Current</source><target state="translated">当前</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryOtherWorkspace"><segment><source>Other workspace</source><target state="translated">其他工作区</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryEmptyProject"><segment><source>No saved sessions found in this project.</source><target state="translated">当前项目暂无可恢复的会话。</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryEmptyAll"><segment><source>No saved sessions found.</source><target state="translated">暂未找到可恢复的会话历史。</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryNoMatch"><segment><source>No sessions match your search.</source><target state="translated">没有匹配当前搜索条件的会话。</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryClearSearch"><segment><source>Clear search</source><target state="translated">清除搜索</target></segment></unit>
+    <unit id="AgentGuiSessionHistorySwitchToAll"><segment><source>Show all workspaces</source><target state="translated">查看全部工作区</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryScopeFallbackNotice"><segment><source>This agent does not support cross-workspace listing; showing local and workspace sessions.</source><target state="translated">当前代理不支持跨目录列举，已自动降级展示本地与当前工作区会话。</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryResume"><segment><source>Resume session</source><target state="translated">恢复此会话</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryCopyId"><segment><source>Copy session ID</source><target state="translated">复制会话 ID</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryCopyPath"><segment><source>Copy workspace path</source><target state="translated">复制工作区路径</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryMoreActions"><segment><source>More actions</source><target state="translated">更多操作</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryCopiedId"><segment><source>Copied</source><target state="translated">已复制</target></segment></unit>
+    <unit id="AgentGuiSessionHistoryMissingWorkspace"><segment><source>Cannot resume session: workspace directory no longer exists ({0}).</source><target state="translated">无法恢复会话：目标工作目录已不存在（{0}）。</target></segment></unit>
+    <unit id="TabMenuCloseOthers"><segment><source>Close others</source><target state="translated">关闭其他</target></segment></unit>
+    <unit id="TabMenuCloseAll"><segment><source>Close all</source><target state="translated">关闭全部</target></segment></unit>
+    <unit id="TabMenuMoveTo"><segment><source>Move to</source><target state="translated">移到</target></segment></unit>
+    <unit id="TabMenuNewGroupLeft"><segment><source>New group on the left</source><target state="translated">左侧新分组</target></segment></unit>
+    <unit id="TabMenuNewGroupRight"><segment><source>New group on the right</source><target state="translated">右侧新分组</target></segment></unit>
+    <unit id="TabMenuNewGroupAbove"><segment><source>New group above</source><target state="translated">上方新分组</target></segment></unit>
+    <unit id="TabMenuNewGroupBelow"><segment><source>New group below</source><target state="translated">下方新分组</target></segment></unit>
+    <unit id="OpenInNewWindow"><segment><source>Open in New Window</source><target state="translated">在独立窗口中打开</target></segment></unit>
+    <unit id="FocusDetachedWindow"><segment><source>Focus Window</source><target state="translated">聚焦独立窗口</target></segment></unit>
+    <unit id="DetachedWindowBadge"><segment><source>Window</source><target state="translated">独立窗</target></segment></unit>
+    <unit id="DetachedPlaceholderTitle"><segment><source>Open in a separate window</source><target state="translated">已在独立窗口中打开</target></segment></unit>
+    <unit id="DetachedPlaceholderDescription"><segment><source>This session is running in its own window. Close that window to bring it back here.</source><target state="translated">此会话正在独立窗口中运行，关闭该窗口后将自动回到此处。</target></segment></unit>
+    <unit id="DetachedPinWindowTip"><segment><source>Always on top</source><target state="translated">窗口置顶</target></segment></unit>
+    <unit id="DetachedUnpinWindowTip"><segment><source>Unpin from top</source><target state="translated">取消置顶</target></segment></unit>
+    <unit id="DetachedMiniCapsuleTip"><segment><source>Floating mini capsule</source><target state="translated">收起为悬浮迷你胶囊</target></segment></unit>
+    <unit id="DetachedExpandCapsuleTip"><segment><source>Expand window</source><target state="translated">展开窗口</target></segment></unit>
+    <unit id="DetachedQuickApprove"><segment><source>Approve</source><target state="translated">允许</target></segment></unit>
+    <unit id="DetachedWaitingApproval"><segment><source>Approval needed</source><target state="translated">等待审批</target></segment></unit>
+    <unit id="DetachedWorking"><segment><source>Working…</source><target state="translated">运行中…</target></segment></unit>
+    <unit id="DetachedCloseWindowTip"><segment><source>Close window</source><target state="translated">关闭窗口</target></segment></unit>
   </file>
 </xliff>

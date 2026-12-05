@@ -59,7 +59,7 @@ internal static partial class GitBranchGraphBuilder
         }
 
         // BranchGraph expects commits oldest first and renders the newest on top.
-        var result = new List<BranchGraphCommit>(commits.Count);
+        List<BranchGraphCommit> result = [with(capacity: commits.Count)];
         for (var i = commits.Count - 1; i >= 0; i--)
         {
             var commit = commits[i];

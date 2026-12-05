@@ -5,6 +5,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Octopus.App.Common;
 using Octopus.App.Services;
 using Octopus.App.Workspace;
@@ -27,11 +28,13 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         // Expose the shared timeline DataTemplates on AgentGuiTabView too (zero extra controls; preserves template discovery).
         DataTemplates.AddRange(TimelineView.DataTemplates);
         _richPaste = new ComposerRichPaste(ComposerInput);
+        ComposerLayoutHelper.Attach(ComposerCard, ComposerFooterCaption);
         ComposerInput.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnTabKeyDown, RoutingStrategies.Tunnel);
         ModelSearchBox.AddHandler(KeyDownEvent, OnModelSearchKeyDown, RoutingStrategies.Tunnel);
         ModelPickerPopover.PropertyChanged += OnModelPopoverPropertyChanged;
         AgentPickerPopover.PropertyChanged += OnAgentPopoverPropertyChanged;
+        SessionHistoryPopover.PropertyChanged += OnSessionHistoryPopoverPropertyChanged;
         TimelineView.LinkOpenRequested += OnTimelineLinkOpenRequested;
         TimelineView.PlanPreviewRequested += OnTimelinePlanPreviewRequested;
         MarkdownServices.SetServices(PlanPreviewModal, MarkdownImageCacheService.TryCurrent?.AgentServices ?? AgentMarkdownLinks.Services);
@@ -115,6 +118,12 @@ public partial class AgentGuiTabView : UserControl, ITabContent
             _model.IsImpactedFilesOpen = false;
             return;
         }
+        if (_model.IsSessionHistoryOpen)
+        {
+            e.Handled = true;
+            _model.IsSessionHistoryOpen = false;
+            return;
+        }
         if (_model.IsExportMenuOpen)
         {
             e.Handled = true;
@@ -135,6 +144,22 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         if (e.Property == TKCode.Arc.Popover.IsOpenProperty && e.GetNewValue<bool>() && AgentSearchBox.IsVisible)
         {
             Dispatcher.UIThread.Post(() => AgentSearchBox.Focus(), DispatcherPriority.Input);
+        }
+    }
+
+    private void OnSessionHistoryPopoverPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == TKCode.Arc.Popover.IsOpenProperty && e.GetNewValue<bool>())
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!SessionHistoryPopover.IsOpen) return;
+                if (SessionHistoryPopover.Content is Visual contentVisual
+                    && contentVisual.GetVisualDescendants().OfType<TKCode.Arc.SearchField>().FirstOrDefault() is { IsVisible: true } searchBox)
+                {
+                    searchBox.Focus();
+                }
+            }, DispatcherPriority.Input);
         }
     }
 
@@ -174,6 +199,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         {
             _model.ScrollToBottomRequested -= OnScrollToBottom;
             _model.FocusComposerRequested -= OnFocusComposerRequested;
+            _model.CopyTextRequested -= OnCopyTextRequested;
             _model.PropertyChanged -= OnModelPropertyChanged;
         }
         _model = DataContext as AgentGuiTabViewModel;
@@ -182,6 +208,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
             SyncWorkingDirectoryBase();
             _model.ScrollToBottomRequested += OnScrollToBottom;
             _model.FocusComposerRequested += OnFocusComposerRequested;
+            _model.CopyTextRequested += OnCopyTextRequested;
             _model.PropertyChanged += OnModelPropertyChanged;
             if (_isAttached)
             {
@@ -193,6 +220,15 @@ public partial class AgentGuiTabView : UserControl, ITabContent
                     PinAndScrollToBottomOnEntry();
                 }
             }
+        }
+    }
+
+    private void OnCopyTextRequested(object? sender, string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+        {
+            _ = RichClipboardWriter.WritePlainTextAsync(clipboard, text);
         }
     }
 
@@ -265,6 +301,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
             _model.IsCommandPopupOpen = false;
             _model.IsFilePopupOpen = false;
             _model.IsImpactedFilesOpen = false;
+            _model.IsSessionHistoryOpen = false;
             if (_model.PlanPreview.IsOpen) _model.PlanPreview.Close();
             if (_model.ScriptPreview.IsOpen) _model.ScriptPreview.Close();
         }

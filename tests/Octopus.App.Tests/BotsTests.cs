@@ -709,19 +709,24 @@ public sealed class BotsTests
         Assert.Equal(6, botMenu.Items.Count);
         Assert.True(Assert.IsType<MenuEntry>(botMenu.Items[5]).IsDestructive);
 
-        // Chat context menu: regular chat has Open + destructive Delete chat; Home chat has Open only.
+        // Chat context menu: regular chat has Open, Open in New Window, Rename, and destructive Delete chat; Home chat has Open, Open in New Window, and Rename.
         var extraRow = node.Chats.Single(c => c.ChatId == extraChat.Id);
         var chatButton = new Avalonia.Controls.Button();
         BotContextMenus.AttachChatMenu(chatButton, extraRow);
         var chatMenu = Assert.IsType<MenuSurface>(TKCode.Arc.ContextMenu.GetMenu(chatButton));
-        Assert.Equal(2, chatMenu.Items.Count);
-        Assert.True(Assert.IsType<MenuEntry>(chatMenu.Items[1]).IsDestructive);
+        Assert.Equal(4, chatMenu.Items.Count);
+        Assert.Equal(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.BotChatOpen), Assert.IsType<MenuEntry>(chatMenu.Items[0]).Header);
+        Assert.Equal(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.OpenInNewWindow), Assert.IsType<MenuEntry>(chatMenu.Items[1]).Header);
+        Assert.Equal(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.Rename), Assert.IsType<MenuEntry>(chatMenu.Items[2]).Header);
+        Assert.True(Assert.IsType<MenuEntry>(chatMenu.Items[3]).IsDestructive);
 
         var homeRow = node.Chats.Single(c => c.IsHome);
         var homeButton = new Avalonia.Controls.Button();
         BotContextMenus.AttachChatMenu(homeButton, homeRow);
         var homeMenu = Assert.IsType<MenuSurface>(TKCode.Arc.ContextMenu.GetMenu(homeButton));
-        Assert.Single(homeMenu.Items);
+        Assert.Equal(3, homeMenu.Items.Count);
+        Assert.Equal(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.OpenInNewWindow), Assert.IsType<MenuEntry>(homeMenu.Items[1]).Header);
+        Assert.Equal(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.Rename), Assert.IsType<MenuEntry>(homeMenu.Items[2]).Header);
 
         // Copy path emits the Bot's home folder path.
         string? copied = null;

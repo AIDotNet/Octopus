@@ -41,18 +41,20 @@ internal sealed class RemoteTerminalConnection : ITerminalMirrorConnection
     private readonly record struct Incoming(IncomingKind Kind, FrameType Type = default, byte[]? Payload = null, int? ExitCode = null);
 
     private readonly bool _claimOnAttach;
+    private readonly bool _supportsClipboardWrite;
     private bool _hasScreen;
     private ulong _lastPosition;
     // The next attach takes a fresh snapshot even though there is a screen to resume.
     private bool _freshNext;
 
     /// <param name="claimOnAttach">False: only look, at whatever size the terminal has; the size is taken by typing or by <see cref="ClaimSizeAsync"/>.</param>
-    public RemoteTerminalConnection(RemoteHostClient client, string itemId, int columns, int rows, bool restart, bool claimOnAttach = true)
+    public RemoteTerminalConnection(RemoteHostClient client, string itemId, int columns, int rows, bool restart, bool claimOnAttach = true, bool supportsClipboardWrite = false)
     {
         _client = client;
         _itemId = itemId;
         _restart = restart;
         _claimOnAttach = claimOnAttach;
+        _supportsClipboardWrite = supportsClipboardWrite;
         (_columns, _rows) = (columns, rows);
         _channel = client.Register(this);
     }
@@ -268,6 +270,7 @@ internal sealed class RemoteTerminalConnection : ITerminalMirrorConnection
             Snapshot = _client.NativeSnapshots ? SnapshotFormats.Native : SnapshotFormats.Vt,
             ClaimSize = claim,
             ResumeFrom = resumeFrom,
+            SupportsClipboardWrite = _supportsClipboardWrite,
         }, RemoteJsonContext.Default.AttachMessage, RemoteJsonContext.Default.AttachedMessage, cancellationToken).ConfigureAwait(false);
         ApplySize(call, attached.Columns, attached.Rows, attached.OwnsSize);
         return attached;

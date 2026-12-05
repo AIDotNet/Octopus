@@ -86,7 +86,7 @@ public sealed partial class AgentGuiTabViewModel
             return;
         }
 
-        var parts = new List<string>(2);
+        List<string> parts = [with(capacity: 2)];
         var currentTps = FormatTelemetryTps(snap.CurrentTps, snap.IsTpsEstimated);
         if (currentTps is not null)
         {
@@ -122,7 +122,7 @@ public sealed partial class AgentGuiTabViewModel
         SessionTelemetrySnapshot snap,
         string? currentTps)
     {
-        var subtitleParts = new List<string>(2);
+        List<string> subtitleParts = [with(capacity: 2)];
         if (!string.IsNullOrWhiteSpace(snap.AgentName)) subtitleParts.Add(snap.AgentName);
         if (!string.IsNullOrWhiteSpace(snap.ModelId)) subtitleParts.Add(snap.ModelId);
         var headerSubtitle = string.Join(" · ", subtitleParts);
@@ -249,7 +249,7 @@ public sealed partial class AgentGuiTabViewModel
         SessionTelemetrySnapshot snap,
         ComposerFooterTelemetryDetails details)
     {
-        var lines = new List<string>(6);
+        List<string> lines = [with(capacity: 6)];
         if (details.HasHeaderSubtitle)
         {
             lines.Add(details.HeaderSubtitle);

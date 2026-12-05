@@ -57,7 +57,7 @@ public sealed class AgentCatalog : IAgentCatalog
     {
         var (builtInList, builtInErrors) = CachedBuiltIns.Value;
         var errors = new List<string>(builtInErrors);
-        var list = new List<AgentDefinition>(builtInList.Count + 8);
+        List<AgentDefinition> list = [with(capacity: builtInList.Count + 8)];
         var builtIns = new Dictionary<string, AgentDefinition>(builtInList.Count, StringComparer.OrdinalIgnoreCase);
 
         foreach (var def in builtInList)
@@ -152,7 +152,7 @@ public sealed class AgentCatalog : IAgentCatalog
     private static (IReadOnlyList<AgentDefinition> Definitions, IReadOnlyList<string> Errors) LoadBuiltInOnce()
     {
         var errors = new List<string>();
-        var list = new List<AgentDefinition>(BuiltInOrder.Length);
+        List<AgentDefinition> list = [with(capacity: BuiltInOrder.Length)];
         var assembly = typeof(AgentCatalog).Assembly;
         foreach (var name in assembly.GetManifestResourceNames().Order(StringComparer.Ordinal))
         {

@@ -152,12 +152,25 @@ public sealed class FileSearchService : IFileSearchService
         var matcher = CompileMatcher(query, options);
         var includeGlobs = ParseGlobs(options.IncludeGlob);
         var excludeGlobs = ParseGlobs(options.ExcludeGlob);
-        var targetSet = targetFiles is { Count: > 0 }
-            ? new HashSet<string>(targetFiles, PathGlob.PlatformIgnoresCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
-            : null;
-        var dirtySet = dirtyFiles is { Count: > 0 }
-            ? new HashSet<string>(dirtyFiles, PathGlob.PlatformIgnoresCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
-            : null;
+        var comparer = PathGlob.PlatformIgnoresCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        HashSet<string>? targetSet = null;
+        if (targetFiles is { Count: > 0 })
+        {
+            targetSet =
+            [
+                with(comparer),
+                ..targetFiles,
+            ];
+        }
+        HashSet<string>? dirtySet = null;
+        if (dirtyFiles is { Count: > 0 })
+        {
+            dirtySet =
+            [
+                with(comparer),
+                ..dirtyFiles,
+            ];
+        }
 
         return Task.Run(() =>
         {

@@ -174,7 +174,7 @@ public sealed partial class MobileUpdater : ObservableObject
         get
         {
             if (_offer is null) return "";
-            var parts = new List<string>(3) { OfferedKindText };
+            List<string> parts = [with(capacity: 3), OfferedKindText];
             if (_offer.PublishedAt is { } published)
             {
                 var local = published.ToLocalTime();

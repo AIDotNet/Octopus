@@ -137,7 +137,7 @@ public sealed class WorkspaceCleanupService : IWorkspaceCleanupService
         var now = _time.GetUtcNow();
         var results = new List<WorkspaceCleanupCandidate>();
         var prCache = new Dictionary<string, IReadOnlyList<PullRequestMergeInfo>>(StringComparer.Ordinal);
-        var fetchedRepos = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> fetchedRepos = [with(StringComparer.Ordinal)];
 
         foreach (var (project, workspaces) in snapshots)
         {
@@ -253,7 +253,7 @@ public sealed class WorkspaceCleanupService : IWorkspaceCleanupService
         try
         {
             var cfg = _settings.Current.WorkspaceCleanup;
-            var results = new List<WorkspaceCleanupRemovalResult>(selections.Count);
+            List<WorkspaceCleanupRemovalResult> results = [with(capacity: selections.Count)];
             var prCache = new Dictionary<string, IReadOnlyList<PullRequestMergeInfo>>(StringComparer.Ordinal);
 
             foreach (var selection in selections)

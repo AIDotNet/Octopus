@@ -303,4 +303,6 @@ public partial class TerminalTabView : UserControl, ITabContent
             Terminal.InvalidateVisual();
         }
     }
+
+    internal void TrimVisualCaches() => Terminal.TrimVisualCaches();
 }

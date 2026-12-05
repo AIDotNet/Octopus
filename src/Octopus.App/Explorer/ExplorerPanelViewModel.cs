@@ -1121,6 +1121,47 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         }
     }
 
+    /// <summary>
+    /// Releases cached off-screen repository Git and file-tree snapshots while the window is hidden in the background.
+    /// When <paramref name="clearAll"/> is false, the active project's cached entries are preserved; when true, all
+    /// LRU caches (including resolved real-path cache) are cleared and rebuilt on demand.
+    /// </summary>
+    public void TrimCaches(bool clearAll = false)
+    {
+        var keep = clearAll ? null : ProjectPath;
+        TrimLruCache(_gitCache, _gitCacheOrder, keep);
+        TrimLruCache(_fileTreeCache, _fileTreeCacheOrder, keep);
+        if (clearAll)
+        {
+            _realPathCache.Clear();
+        }
+    }
+
+    private static void TrimLruCache<T>(
+        Dictionary<string, LinkedListNode<(string Key, T Value)>> map,
+        LinkedList<(string Key, T Value)> order,
+        string? keepKey)
+    {
+        if (map.Count == 0) return;
+        if (string.IsNullOrEmpty(keepKey))
+        {
+            map.Clear();
+            order.Clear();
+            return;
+        }
+        var node = order.First;
+        while (node is not null)
+        {
+            var next = node.Next;
+            if (!string.Equals(node.Value.Key, keepKey, StringComparison.Ordinal))
+            {
+                order.Remove(node);
+                map.Remove(node.Value.Key);
+            }
+            node = next;
+        }
+    }
+
     private Task WatchLocalAsync(string folder, int version) =>
         IsGitRepository
             ? Task.WhenAll(StartTreeWatchAsync(folder, version), StartGitWatchesAsync(folder, _gitDirectories, version))

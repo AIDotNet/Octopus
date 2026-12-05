@@ -308,8 +308,8 @@ public sealed class ConversationTimeline
             return;
         }
         var known = target.GroupBy(t => t.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
-        var next = new List<ConversationWorkflowTask>(incoming.Count);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        List<ConversationWorkflowTask> next = [with(capacity: incoming.Count)];
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
         for (var i = 0; i < incoming.Count; i++)
         {
             var msg = incoming[i];
@@ -335,8 +335,8 @@ public sealed class ConversationTimeline
             return;
         }
         var known = target.GroupBy(q => q.Id, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
-        var next = new List<ConversationQueuedPrompt>(incoming.Count);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        List<ConversationQueuedPrompt> next = [with(capacity: incoming.Count)];
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
         for (var i = 0; i < incoming.Count; i++)
         {
             var msg = incoming[i];
@@ -374,7 +374,7 @@ public sealed class ConversationTimeline
             if (target.Tasks.Count > 0) target.Tasks.Clear();
             return;
         }
-        var mapped = new List<AcpWorkflowTaskMessage>(latest.Plan.Count);
+        List<AcpWorkflowTaskMessage> mapped = [with(capacity: latest.Plan.Count)];
         for (var i = 0; i < latest.Plan.Count; i++)
         {
             mapped.Add(new AcpWorkflowTaskMessage

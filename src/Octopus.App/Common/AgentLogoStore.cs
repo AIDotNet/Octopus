@@ -76,7 +76,7 @@ internal sealed partial class AgentLogoStore
             return null;
         }
 
-        var shapes = new List<AgentLogoShape>(raw.Paths.Count);
+        List<AgentLogoShape> shapes = [with(capacity: raw.Paths.Count)];
         foreach (var p in raw.Paths)
         {
             if (string.IsNullOrWhiteSpace(p.D))

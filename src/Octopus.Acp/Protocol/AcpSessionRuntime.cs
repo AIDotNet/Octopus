@@ -53,10 +53,18 @@ public sealed class AcpSessionRuntimeOptions
     public bool EnableClientFileSystem { get; init; }
     public bool EnableClientTerminal { get; init; }
     public bool EnableTerminalAuth { get; init; } = true;
+    /// <summary>Opt-in wire-level JSON-RPC trace logging (also enabled when <c>OCTOPUS_ACP_WIRE_LOG=1</c>).</summary>
+    public bool EnableWireLogging { get; init; }
+    /// <summary>Optional sink for sanitized wire-log lines (in addition to <see cref="AcpDiagnosticEvent"/>).</summary>
+    public Action<string>? OnWireLog { get; init; }
     public string? AgentVersion { get; init; }
     public TimeSpan InitializeTimeout { get; init; } = TimeSpan.FromSeconds(60);
     /// <summary>Retry delays when <c>session/load</c> fails because another client/process still holds an active writer lock.</summary>
     public IReadOnlyList<TimeSpan>? SessionBusyRetryDelays { get; init; }
+    /// <summary>Maximum time a new prompt waits for a locally-aborted prior prompt's server response before sending anyway.</summary>
+    public TimeSpan PriorPromptSettleTimeout { get; init; } = TimeSpan.FromSeconds(5);
+    /// <summary>Retry delays when a prompt sent right after cancellation receives a spurious zero-output cancel or busy response.</summary>
+    public IReadOnlyList<TimeSpan>? PostCancelRetryDelays { get; init; }
     public IReadOnlyDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
     public IReadOnlyList<AcpMcpServerConfig> McpServers { get; init; } = [];
     public IAcpFileSystemHandler? FileSystemHandler { get; init; }
@@ -99,6 +107,11 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     private readonly HashSet<string> _terminalCancelRequests = [];
     private readonly Dictionary<string, (string? Kind, string? Name)> _knownToolCalls = new(StringComparer.Ordinal);
     private int _nextTurnEpoch;
+    private Task? _previousPromptServerSettled;
+    private long _lastCancelTimestamp;
+    private CancellationTokenSource? _activeTurnCancelSignal;
+    private int _activeTurnOutputCount;
+    private volatile bool _suppressingPriorTurnEvents;
 
     private sealed class AgentOwnedTerminalState
     {
@@ -114,6 +127,8 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     public AcpSessionRuntime(IAcpTransport transport, AcpSessionRuntimeOptions? options = null)
     {
         _options = options ?? new AcpSessionRuntimeOptions();
+        var wireEnabled = _options.EnableWireLogging || IsWireLoggingEnvEnabled();
+        var wireFile = wireEnabled ? Environment.GetEnvironmentVariable("OCTOPUS_ACP_WIRE_LOG_FILE") : null;
         _peer = new AcpJsonRpcPeer(transport, new AcpPeerHandlers
         {
             OnRequest = HandleIncomingRequestAsync,
@@ -122,6 +137,9 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             OnResponse = method => { if (method == "session/load") _isLoadingHistory = false; },
             OnOtherLine = line => Emit(new AcpDiagnosticEvent(line)),
             OnDiagnostic = msg => Emit(new AcpDiagnosticEvent(msg)),
+            OnWireTrace = wireEnabled
+                ? (direction, json) => EmitWireTrace(direction, json, wireFile)
+                : null,
             OnClose = err => Emit(new AcpClosedEvent(err)),
         });
     }
@@ -232,7 +250,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         var init = await InitializeAsync(cancellationToken).ConfigureAwait(false);
-        var mcpServers = AcpProtocolParser.SerializeMcpServers(_options.McpServers, init.AgentCapabilities.McpCapabilities);
+        var mcpServers = AcpProtocolParser.SerializeMcpServers(_options.McpServers, init.AgentCapabilities.McpCapabilities, init.ProtocolVersion);
 
         async Task<AcpSessionStartResult> OpenAsync()
         {
@@ -286,15 +304,28 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                             }
                             if (IsNonFallbackLoadError(ex))
                             {
-                                throw EnrichRpcError(ex);
+                                var nonFallback = EnrichRpcError(ex);
+                                Emit(new AcpDiagnosticEvent($"session/load failed for '{resumeSessionId}' (code {nonFallback.Code}): {nonFallback.Message}"));
+                                throw nonFallback;
                             }
 
                             var detail = ExtractDetailedErrorMessage(ex);
+                            if (_peer.IsClosed)
+                            {
+                                var closedRpc = EnrichRpcError(ex);
+                                Emit(new AcpDiagnosticEvent($"session/load failed for '{resumeSessionId}' (code {closedRpc.Code}: {detail}) and peer closed; cannot fall back to session/new."));
+                                throw closedRpc;
+                            }
+
+                            var isStaleSession = IsSessionNotFoundError(ex);
                             resumeFallbackReason = detail;
-                            Emit(new AcpDiagnosticEvent($"session/load failed for '{resumeSessionId}' ({detail}); falling back."));
+                            Emit(new AcpDiagnosticEvent(
+                                isStaleSession
+                                    ? $"session/load reported stale/missing session '{resumeSessionId}' (code {ex.Code}: {detail}); falling back to fresh session/new."
+                                    : $"session/load failed for '{resumeSessionId}' (code {ex.Code}: {detail}); falling back."));
                             // Only try session/resume when the agent rejected the method itself; a missing/stale session id
                             // would fail session/resume as well and should start fresh via session/new.
-                            tryResumeAfterLoad = ex.Code == -32601;
+                            tryResumeAfterLoad = ex.Code == -32601 && !isStaleSession;
                             break;
                         }
                         finally { _isLoadingHistory = false; }
@@ -311,18 +342,30 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                     }
                     catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
                     {
-                        if (IsSessionBusyError(ex) || IsNonFallbackLoadError(ex))
+                        if (IsSessionBusyError(ex) || IsNonFallbackLoadError(ex) || _peer.IsClosed)
                         {
-                            throw EnrichRpcError(ex);
+                            var enrichedResume = EnrichRpcError(ex);
+                            Emit(new AcpDiagnosticEvent($"session/resume failed for '{resumeSessionId}' (code {enrichedResume.Code}): {enrichedResume.Message}"));
+                            throw enrichedResume;
                         }
                         var detail = ExtractDetailedErrorMessage(ex);
                         resumeFallbackReason = detail;
-                        Emit(new AcpDiagnosticEvent($"session/resume failed for '{resumeSessionId}' ({detail}); falling back to session/new."));
+                        Emit(new AcpDiagnosticEvent($"session/resume failed for '{resumeSessionId}' (code {ex.Code}: {detail}); falling back to session/new."));
                     }
                 }
             }
 
-            var created = await _peer.RequestAsync("session/new", baseParams, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
+            JsonElement created;
+            try
+            {
+                created = await _peer.RequestAsync("session/new", baseParams, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
+            }
+            catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
+            {
+                var enriched = EnrichRpcError(ex);
+                Emit(new AcpDiagnosticEvent($"session/new failed (code {enriched.Code}, mcpServers={mcpServers.Count}): {enriched.Message}"));
+                throw enriched;
+            }
             var startedNew = AcpProtocolParser.ParseSessionStart("new", null, created);
             startedNew.ResumeFallbackReason = resumeFallbackReason;
             return startedNew;
@@ -406,7 +449,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         var req = new JsonObject
         {
             ["sessionId"] = sourceId,
-            ["mcpServers"] = AcpProtocolParser.SerializeMcpServers(_options.McpServers, init.AgentCapabilities.McpCapabilities),
+            ["mcpServers"] = AcpProtocolParser.SerializeMcpServers(_options.McpServers, init.AgentCapabilities.McpCapabilities, init.ProtocolVersion),
         };
         if (!string.IsNullOrWhiteSpace(workingDirectory)) req["cwd"] = workingDirectory;
         if (!string.IsNullOrWhiteSpace(cursorId)) req["cursorId"] = cursorId;
@@ -484,38 +527,152 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             audioSupported,
             embeddedSupported);
 
-        var req = new JsonObject
-        {
-            ["sessionId"] = sessionId,
-            ["prompt"] = blocks,
-        };
-
-        var turnEpoch = BeginTurnTracking();
+        using var turnCancelSignal = new CancellationTokenSource();
+        using var combinedCancel = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, turnCancelSignal.Token);
+        var (turnEpoch, priorServerSettled, hadRecentCancel) = BeginTurnTracking(turnCancelSignal);
         try
         {
-            var raw = await _peer.RequestAsync("session/prompt", req, timeout: null, cancellationToken, onPromptWritten).ConfigureAwait(false);
-            return AcpProtocolParser.ParsePromptResult(raw);
+            // If a previous locally-aborted prompt has not yet received its server reply, wait briefly
+            // so we don't send an overlapping session/prompt while the agent is still unwinding Turn 1.
+            if (priorServerSettled is { IsCompleted: false } && _options.PriorPromptSettleTimeout > TimeSpan.Zero)
+            {
+                Emit(new AcpDiagnosticEvent("Waiting for previous cancelled prompt to settle on ACP agent before sending next prompt."));
+                _suppressingPriorTurnEvents = true;
+                try
+                {
+                    await priorServerSettled.WaitAsync(_options.PriorPromptSettleTimeout, combinedCancel.Token).ConfigureAwait(false);
+                    hadRecentCancel = true;
+                }
+                catch (TimeoutException)
+                {
+                    Emit(new AcpDiagnosticEvent("Previous cancelled prompt did not settle within timeout; proceeding with next prompt."));
+                    hadRecentCancel = true;
+                }
+                catch (OperationCanceledException) when (turnCancelSignal.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                {
+                    return new AcpPromptResult { StopReason = "cancelled" };
+                }
+                finally
+                {
+                    _suppressingPriorTurnEvents = false;
+                }
+            }
+
+            var retryDelays = _options.PostCancelRetryDelays ?? DefaultPostCancelRetryDelays;
+            var attempt = 0;
+            while (true)
+            {
+                var req = new JsonObject
+                {
+                    ["sessionId"] = sessionId,
+                    ["prompt"] = blocks.DeepClone(),
+                };
+                Volatile.Write(ref _activeTurnOutputCount, 0);
+                var (responseTask, serverSettled) = _peer.SendRequestWithSettlement(
+                    "session/prompt", req, timeout: null, cancellationToken,
+                    onWritten: attempt == 0 ? onPromptWritten : null);
+                SetCurrentPromptServerSettled(serverSettled);
+
+                AcpPromptResult? parsed = null;
+                AcpRpcException? rpcError = null;
+                try
+                {
+                    var raw = await responseTask.ConfigureAwait(false);
+                    parsed = AcpProtocolParser.ParsePromptResult(raw);
+                }
+                catch (AcpAuthRequiredException)
+                {
+                    throw;
+                }
+                catch (AcpRpcException ex) when (_options.Dialect.IsAuthenticationRequired(ex))
+                {
+                    throw new AcpAuthRequiredException(ex.Message, _initialized?.AuthMethods, ex.ErrorData);
+                }
+                catch (AcpRpcException ex)
+                {
+                    rpcError = ex;
+                }
+
+                var sawOutput = Volatile.Read(ref _activeTurnOutputCount) > 0;
+                var turnWasCancelled = cancellationToken.IsCancellationRequested
+                    || turnCancelSignal.IsCancellationRequested
+                    || IsTurnEpochCancelled(turnEpoch);
+
+                var isSpuriousCancelled = parsed is { StopReason: "cancelled" } && !turnWasCancelled && !sawOutput;
+                var isSpuriousCancelledRpc = rpcError is { Code: -32800 } && !turnWasCancelled && !sawOutput;
+                var isPromptBusyRpc = rpcError is not null && !turnWasCancelled && !sawOutput && IsPromptBusyError(rpcError);
+
+                if ((isSpuriousCancelled || isSpuriousCancelledRpc || isPromptBusyRpc)
+                    && hadRecentCancel)
+                {
+                    if (attempt < retryDelays.Count && !_peer.IsClosed)
+                    {
+                        var delay = retryDelays[attempt++];
+                        var reason = parsed is not null
+                            ? $"stopReason={parsed.StopReason}"
+                            : $"{rpcError!.Code}: {rpcError.Message}";
+                        Emit(new AcpDiagnosticEvent(
+                            $"ACP prompt right after cancel returned transient {reason} with no output; retrying ({attempt}/{retryDelays.Count})..."));
+                        if (delay > TimeSpan.Zero)
+                        {
+                            try
+                            {
+                                await Task.Delay(delay, combinedCancel.Token).ConfigureAwait(false);
+                            }
+                            catch (OperationCanceledException) when (turnCancelSignal.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                            {
+                                return new AcpPromptResult { StopReason = "cancelled" };
+                            }
+                        }
+                        if (cancellationToken.IsCancellationRequested || turnCancelSignal.IsCancellationRequested || IsTurnEpochCancelled(turnEpoch))
+                        {
+                            return new AcpPromptResult { StopReason = "cancelled" };
+                        }
+                        continue;
+                    }
+
+                    if (isSpuriousCancelled || isSpuriousCancelledRpc)
+                    {
+                        throw rpcError is not null
+                            ? new AcpException($"ACP agent cancelled the follow-up prompt right after interrupting the previous turn ({rpcError.Message}).", rpcError)
+                            : new AcpException("ACP agent cancelled the follow-up prompt right after interrupting the previous turn.");
+                    }
+                }
+
+                if (rpcError is not null)
+                {
+                    if (_options.Dialect.FormatPromptError(rpcError) is { Length: > 0 } formatted
+                        && !string.Equals(formatted, rpcError.Message, StringComparison.Ordinal))
+                    {
+                        throw new AcpRpcException(rpcError.Code, formatted, rpcError.ErrorData);
+                    }
+                    throw rpcError;
+                }
+
+                if (parsed!.StopReason == "cancelled" || turnWasCancelled)
+                {
+                    RecordCancelTimestamp();
+                }
+                else
+                {
+                    ClearCancelTimestamp();
+                }
+                return parsed;
+            }
         }
-        catch (AcpAuthRequiredException)
+        catch (OperationCanceledException)
         {
+            RecordCancelTimestamp();
             throw;
         }
-        catch (AcpRpcException ex) when (_options.Dialect.IsAuthenticationRequired(ex))
+        catch (AcpRpcException ex) when (ex.Code == -32800)
         {
-            throw new AcpAuthRequiredException(ex.Message, _initialized?.AuthMethods, ex.ErrorData);
-        }
-        catch (AcpRpcException ex)
-        {
-            if (_options.Dialect.FormatPromptError(ex) is { Length: > 0 } formatted
-                && !string.Equals(formatted, ex.Message, StringComparison.Ordinal))
-            {
-                throw new AcpRpcException(ex.Code, formatted, ex.ErrorData);
-            }
+            RecordCancelTimestamp();
             throw;
         }
         finally
         {
-            EndTurnTracking(turnEpoch);
+            EndTurnTracking(turnEpoch, turnCancelSignal);
         }
     }
 
@@ -523,44 +680,104 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     {
         if (_started is null) return Task.CompletedTask;
         List<string> cancellableNow;
+        bool hasActiveTurn;
+        bool hasUnsettledPriorPrompt;
+        CancellationTokenSource? activeTurnCancelSignal;
         lock (_terminalTrackingGate)
         {
+            hasActiveTurn = _activeTurnEpochs.Count > 0;
+            hasUnsettledPriorPrompt = _previousPromptServerSettled is { IsCompleted: false };
             foreach (var epoch in _activeTurnEpochs)
             {
                 _cancelledTurnEpochs.Add(epoch);
             }
             cancellableNow = CancellableCancelledTurnTerminalsLocked();
+            activeTurnCancelSignal = _activeTurnCancelSignal;
+            if (hasActiveTurn || hasUnsettledPriorPrompt)
+            {
+                _lastCancelTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+            }
         }
 
+        try { activeTurnCancelSignal?.Cancel(); } catch (ObjectDisposedException) { }
+        var hadIncoming = _peer.HasIncomingRequests;
         _peer.CancelIncomingRequests();
         foreach (var terminalId in cancellableNow)
         {
             RequestAgentOwnedTerminalCancel(_started.SessionId, terminalId);
         }
+
+        // Do not emit an orphan session/cancel when no prompt turn is active or awaiting server settlement:
+        // an unattached session/cancel sent right after Turn 1 already replied can race and cancel Turn 2.
+        if (!hasActiveTurn && !hadIncoming && !hasUnsettledPriorPrompt)
+        {
+            return Task.CompletedTask;
+        }
         return _peer.NotifyAsync("session/cancel", new JsonObject { ["sessionId"] = _started.SessionId });
     }
 
-    private int BeginTurnTracking()
+    private (int Epoch, Task? PriorServerSettled, bool HadRecentCancel) BeginTurnTracking(CancellationTokenSource turnCancelSignal)
     {
         lock (_terminalTrackingGate)
         {
             var epoch = ++_nextTurnEpoch;
+            var priorSettled = _previousPromptServerSettled;
+            var hadRecentCancel = (_lastCancelTimestamp != 0
+                    && System.Diagnostics.Stopwatch.GetElapsedTime(_lastCancelTimestamp) <= PostCancelGuardWindow)
+                || priorSettled is { IsCompleted: false };
             _activeTurnEpochs.Add(epoch);
+            _activeTurnCancelSignal = turnCancelSignal;
             _turnTerminalIds[epoch] = [];
             foreach (var staleEpoch in _turnTerminalIds.Keys.Where(epochKey =>
                 !_activeTurnEpochs.Contains(epochKey) && !_cancelledTurnEpochs.Contains(epochKey)).ToArray())
             {
                 _turnTerminalIds.Remove(staleEpoch);
             }
-            return epoch;
+            return (epoch, priorSettled, hadRecentCancel);
         }
     }
 
-    private void EndTurnTracking(int epoch)
+    private void EndTurnTracking(int epoch, CancellationTokenSource turnCancelSignal)
     {
         lock (_terminalTrackingGate)
         {
             _activeTurnEpochs.Remove(epoch);
+            if (ReferenceEquals(_activeTurnCancelSignal, turnCancelSignal))
+            {
+                _activeTurnCancelSignal = null;
+            }
+        }
+    }
+
+    private void SetCurrentPromptServerSettled(Task serverSettled)
+    {
+        lock (_terminalTrackingGate)
+        {
+            _previousPromptServerSettled = serverSettled;
+        }
+    }
+
+    private bool IsTurnEpochCancelled(int epoch)
+    {
+        lock (_terminalTrackingGate)
+        {
+            return _cancelledTurnEpochs.Contains(epoch);
+        }
+    }
+
+    private void RecordCancelTimestamp()
+    {
+        lock (_terminalTrackingGate)
+        {
+            _lastCancelTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
+    }
+
+    private void ClearCancelTimestamp()
+    {
+        lock (_terminalTrackingGate)
+        {
+            _lastCancelTimestamp = 0;
         }
     }
 
@@ -816,6 +1033,18 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
 
     private async Task<JsonNode?> HandleIncomingRequestAsync(string method, JsonElement? parameters, AcpRequestContext context)
     {
+        if (_suppressingPriorTurnEvents)
+        {
+            if (method == "session/request_permission")
+            {
+                return AcpPermissionCoordinator.BuildCancelledReply();
+            }
+            if (method == "elicitation/create")
+            {
+                return new JsonObject { ["action"] = "decline" };
+            }
+        }
+
         // 1. Dialect custom request / override hook (questions, Cursor plan, Qwen queue drain, security warnings).
         var dialectHandled = _options.Dialect.TryHandleRequest(method, parameters, context.RawId);
         if (dialectHandled is not null)
@@ -824,16 +1053,29 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             {
                 if (!string.IsNullOrWhiteSpace(dialectHandled.PlanMarkdown))
                 {
-                    Emit(new AcpPlanEvent([], dialectHandled.PlanMarkdown) { SessionId = _started?.SessionId });
+                    if (!_suppressingPriorTurnEvents)
+                    {
+                        Interlocked.Increment(ref _activeTurnOutputCount);
+                        Emit(new AcpPlanEvent([], dialectHandled.PlanMarkdown) { SessionId = _started?.SessionId });
+                    }
                 }
                 if (dialectHandled.ToolCallUpdate is not null)
                 {
-                    Emit(new AcpToolCallEvent(dialectHandled.ToolCallUpdate) { SessionId = _started?.SessionId });
+                    if (!_suppressingPriorTurnEvents)
+                    {
+                        Interlocked.Increment(ref _activeTurnOutputCount);
+                        Emit(new AcpToolCallEvent(dialectHandled.ToolCallUpdate) { SessionId = _started?.SessionId });
+                    }
                 }
                 return dialectHandled.ImmediateReply;
             }
             if (dialectHandled.Question is not null && dialectHandled.BuildQuestionReply is not null)
             {
+                if (_suppressingPriorTurnEvents)
+                {
+                    return dialectHandled.BuildQuestionReply(null);
+                }
+                Interlocked.Increment(ref _activeTurnOutputCount);
                 IReadOnlyDictionary<string, IReadOnlyList<string>>? answers = null;
                 if (_options.OnFormElicitationRequest is not null)
                 {
@@ -851,6 +1093,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         // 2. Standard ACP elicitation (form & url modes, never auto-approved).
         if (method == "elicitation/create")
         {
+            Interlocked.Increment(ref _activeTurnOutputCount);
             if (AcpProtocolParser.ParseUrlElicitation(parameters, context.RawId) is { } urlReq)
             {
                 if (!_options.EnableUrlElicitation || _options.OnUrlElicitationRequest is null)
@@ -880,6 +1123,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         // 3. Standard ACP permission request.
         if (method == "session/request_permission")
         {
+            Interlocked.Increment(ref _activeTurnOutputCount);
             var req = AcpProtocolParser.ParsePermissionRequest(parameters, context.RawId, _options.Dialect)
                 ?? throw new AcpRpcException(-32602, "Invalid ACP permission request.");
             if (_started is not null && !string.IsNullOrEmpty(req.SessionId) && req.SessionId != _started.SessionId)
@@ -1088,6 +1332,15 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         var isReplay = _isLoadingHistory
             || AcpProtocolParser.TryBool(AcpProtocolParser.TryObj(env, "_meta"), "isReplay") == true;
 
+        if (!isReplay && IsTurnScopedSessionUpdate(kind))
+        {
+            if (_suppressingPriorTurnEvents)
+            {
+                return;
+            }
+            Interlocked.Increment(ref _activeTurnOutputCount);
+        }
+
         switch (kind)
         {
             case "user_message_chunk" when isReplay:
@@ -1290,12 +1543,63 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         }
     }
 
+    private static readonly TimeSpan PostCancelGuardWindow = TimeSpan.FromSeconds(15);
+
+    private static readonly TimeSpan[] DefaultPostCancelRetryDelays =
+    [
+        TimeSpan.FromMilliseconds(150),
+        TimeSpan.FromMilliseconds(350),
+        TimeSpan.FromMilliseconds(700),
+        TimeSpan.FromMilliseconds(1200),
+    ];
+
     private static readonly TimeSpan[] DefaultSessionBusyRetryDelays =
     [
         TimeSpan.FromMilliseconds(400),
         TimeSpan.FromMilliseconds(800),
         TimeSpan.FromMilliseconds(1200),
     ];
+
+    private static bool IsTurnScopedSessionUpdate(string kind) => kind is
+        "agent_message_chunk"
+        or "agent_thought_chunk"
+        or "tool_call"
+        or "tool_call_update"
+        or "image_generation_begin"
+        or "image_generation_partial"
+        or "image_generation_update"
+        or "image_generation_end"
+        or "plan"
+        or "plan_update"
+        or "plan_removed"
+        or "compaction_update"
+        or "compaction_summary_chunk";
+
+    private static bool IsPromptBusyError(AcpRpcException ex)
+    {
+        if (IsSessionBusyError(ex))
+        {
+            return true;
+        }
+        var combined = ExtractDetailedErrorMessage(ex);
+        return combined.Contains("already has an active prompt", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("already has an active turn", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("prompt already in progress", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("turn already in progress", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("session is busy", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("another prompt is", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("concurrent prompt", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("already processing", StringComparison.OrdinalIgnoreCase)
+            || (combined.Contains("in progress", StringComparison.OrdinalIgnoreCase)
+                && (combined.Contains("prompt", StringComparison.OrdinalIgnoreCase)
+                    || combined.Contains("turn", StringComparison.OrdinalIgnoreCase)
+                    || combined.Contains("cancel", StringComparison.OrdinalIgnoreCase)))
+            || ((combined.Contains("cancelling", StringComparison.OrdinalIgnoreCase)
+                    || combined.Contains("canceling", StringComparison.OrdinalIgnoreCase))
+                && (combined.Contains("session", StringComparison.OrdinalIgnoreCase)
+                    || combined.Contains("prompt", StringComparison.OrdinalIgnoreCase)
+                    || combined.Contains("turn", StringComparison.OrdinalIgnoreCase)));
+    }
 
     private static bool IsSessionBusyError(AcpRpcException ex)
     {
@@ -1332,6 +1636,10 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
 
     private static bool IsNonFallbackLoadError(AcpRpcException ex)
     {
+        if (IsSessionNotFoundError(ex))
+        {
+            return false;
+        }
         string? details = null;
         if (ex.ErrorData is { ValueKind: JsonValueKind.Object } data)
         {
@@ -1340,30 +1648,104 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             {
                 return true;
             }
-            details = AcpProtocolParser.TryStr(data, "details");
+            details = ExtractErrorDataText(data);
+        }
+        else if (ex.ErrorData is { ValueKind: JsonValueKind.String } strData)
+        {
+            details = strData.GetString();
         }
         var combined = string.IsNullOrEmpty(details) ? ex.Message : $"{ex.Message} {details}";
         return combined.Contains("model provider", StringComparison.OrdinalIgnoreCase)
             && combined.Contains("no longer configured", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string ExtractDetailedErrorMessage(AcpRpcException ex)
+    internal static bool IsSessionNotFoundError(AcpRpcException ex)
     {
+        string? reason = null;
+        string? details = null;
         if (ex.ErrorData is { ValueKind: JsonValueKind.Object } data)
         {
-            var details = AcpProtocolParser.TryStr(data, "details");
+            reason = AcpProtocolParser.TryStr(data, "reason") ?? AcpProtocolParser.TryStr(data, "code");
+            details = ExtractErrorDataText(data);
+        }
+        else if (ex.ErrorData is { ValueKind: JsonValueKind.String } strData)
+        {
+            details = strData.GetString();
+        }
+
+        if (!string.IsNullOrWhiteSpace(reason)
+            && (string.Equals(reason, "session_not_found", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(reason, "session-not-found", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(reason, "not_found", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        var combined = string.IsNullOrEmpty(details) ? ex.Message : $"{ex.Message} {details}";
+        return combined.Contains("session not found", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("no session found", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("unknown session", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("session does not exist", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("session doesn't exist", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("session_not_found", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("session-not-found", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("no rollout found", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("rollout not found", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("conversation not found", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("thread not found", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("session expired", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("invalid session", StringComparison.OrdinalIgnoreCase)
+            || (combined.Contains("session", StringComparison.OrdinalIgnoreCase)
+                && (combined.Contains("not found", StringComparison.OrdinalIgnoreCase)
+                    || combined.Contains("enoent", StringComparison.OrdinalIgnoreCase)
+                    || combined.Contains("no such file", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    private static string? ExtractErrorDataText(JsonElement data)
+    {
+        if (data.ValueKind == JsonValueKind.String)
+        {
+            return data.GetString();
+        }
+        if (data.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+        var direct = AcpProtocolParser.TryStr(data, "details")
+            ?? AcpProtocolParser.TryStr(data, "message")
+            ?? AcpProtocolParser.TryStr(data, "error")
+            ?? AcpProtocolParser.TryStr(data, "cause")
+            ?? AcpProtocolParser.TryStr(data, "reason");
+        if (!string.IsNullOrWhiteSpace(direct))
+        {
+            return direct;
+        }
+        if (data.TryGetProperty("error", out var nestedErr) && nestedErr.ValueKind == JsonValueKind.Object)
+        {
+            return AcpProtocolParser.TryStr(nestedErr, "message")
+                ?? AcpProtocolParser.TryStr(nestedErr, "details");
+        }
+        return null;
+    }
+
+    private static string ExtractDetailedErrorMessage(AcpRpcException ex)
+    {
+        if (ex.ErrorData is { } data)
+        {
+            var details = ExtractErrorDataText(data);
             if (!string.IsNullOrWhiteSpace(details))
             {
+                var trimmed = details.Trim();
                 if (string.IsNullOrWhiteSpace(ex.Message)
                     || string.Equals(ex.Message, "Internal error", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(ex.Message, "Invalid request", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(ex.Message, "ACP RPC error", StringComparison.OrdinalIgnoreCase))
                 {
-                    return details.Trim();
+                    return trimmed;
                 }
-                if (!ex.Message.Contains(details, StringComparison.OrdinalIgnoreCase))
+                if (!ex.Message.Contains(trimmed, StringComparison.OrdinalIgnoreCase))
                 {
-                    return $"{ex.Message} ({details.Trim()})";
+                    return $"{ex.Message} ({trimmed})";
                 }
             }
         }
@@ -1377,6 +1759,106 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             ? ex
             : new AcpRpcException(ex.Code, detailed, ex.ErrorData);
     }
+
+    private static bool IsWireLoggingEnvEnabled()
+    {
+        var val = Environment.GetEnvironmentVariable("OCTOPUS_ACP_WIRE_LOG");
+        return !string.IsNullOrWhiteSpace(val)
+            && (val.Equals("1", StringComparison.OrdinalIgnoreCase)
+                || val.Equals("true", StringComparison.OrdinalIgnoreCase)
+                || val.Equals("yes", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void EmitWireTrace(string direction, string rawJson, string? wireFile)
+    {
+        var line = $"[ACP {direction}] {SanitizeWireMessage(rawJson)}";
+        try { _options.OnWireLog?.Invoke(line); } catch { }
+        if (!string.IsNullOrWhiteSpace(wireFile))
+        {
+            try
+            {
+                File.AppendAllText(wireFile, $"{DateTimeOffset.UtcNow:O} {line}{Environment.NewLine}");
+            }
+            catch { /* Opt-in file logging cannot break protocol traffic. */ }
+        }
+        Emit(new AcpDiagnosticEvent(line));
+    }
+
+    internal static string SanitizeWireMessage(string rawJson, int maxLength = 2048)
+    {
+        if (string.IsNullOrEmpty(rawJson)) return "";
+        string sanitized;
+        try
+        {
+            var node = JsonNode.Parse(rawJson);
+            if (node is not null)
+            {
+                RedactSensitiveJson(node);
+                sanitized = node.ToJsonString();
+            }
+            else
+            {
+                sanitized = rawJson;
+            }
+        }
+        catch
+        {
+            sanitized = rawJson;
+        }
+        if (sanitized.Length > maxLength)
+        {
+            return sanitized[..maxLength] + $"… ({sanitized.Length} chars)";
+        }
+        return sanitized;
+    }
+
+    private static void RedactSensitiveJson(JsonNode node)
+    {
+        if (node is JsonObject obj)
+        {
+            // Redact ACP EnvVariable / HttpHeader entries: { "name": "Authorization", "value": "Bearer ..." }
+            if (obj["name"] is JsonValue nameVal
+                && nameVal.TryGetValue<string>(out var entryName)
+                && IsSensitiveKey(entryName)
+                && obj.ContainsKey("value"))
+            {
+                obj["value"] = "[REDACTED]";
+            }
+
+            foreach (var key in obj.Select(kv => kv.Key).ToList())
+            {
+                if (IsSensitiveKey(key))
+                {
+                    obj[key] = "[REDACTED]";
+                    continue;
+                }
+                if (obj[key] is { } child)
+                {
+                    RedactSensitiveJson(child);
+                }
+            }
+        }
+        else if (node is JsonArray arr)
+        {
+            foreach (var item in arr)
+            {
+                if (item is not null)
+                {
+                    RedactSensitiveJson(item);
+                }
+            }
+        }
+    }
+
+    private static bool IsSensitiveKey(string key) =>
+        key.Contains("authorization", StringComparison.OrdinalIgnoreCase)
+        || key.Contains("token", StringComparison.OrdinalIgnoreCase)
+        || key.Contains("secret", StringComparison.OrdinalIgnoreCase)
+        || key.Contains("api_key", StringComparison.OrdinalIgnoreCase)
+        || key.Contains("api-key", StringComparison.OrdinalIgnoreCase)
+        || key.Contains("apikey", StringComparison.OrdinalIgnoreCase)
+        || key.Contains("password", StringComparison.OrdinalIgnoreCase)
+        || key.Contains("cookie", StringComparison.OrdinalIgnoreCase);
 
     private void Emit(AcpRuntimeEvent evt)
     {

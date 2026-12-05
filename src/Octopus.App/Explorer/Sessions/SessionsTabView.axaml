@@ -176,7 +176,7 @@
 
         <!-- ============ Page 2: one agent's sessions, by account ============ -->
         <Grid RowDefinitions="Auto,Auto,Auto,*" IsVisible="{Binding IsSessionsPage}">
-            <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="6" Margin="6,0,8,2" Height="{DynamicResource OctopusExplorerHeaderHeight}">
+            <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="6" Margin="{DynamicResource OctopusExplorerHeaderMargin}" Height="{DynamicResource OctopusExplorerHeaderHeight}">
                 <arc:Button Classes="ex-icon" Variant="Ghost" Command="{Binding BackCommand}"
                             AutomationProperties.Name="{l:AppLangResource SessionsBack}"
                             arc:Tooltip.Tip="{l:AppLangResource SessionsBack}">

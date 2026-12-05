@@ -217,7 +217,7 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:BotWorkItemRowViewModel">
-                                <Border Classes="surfaceCard" Padding="12,10">
+                                <Border Classes="surfaceCard">
                                     <StackPanel Spacing="7">
                                         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
                                             <TextBlock Classes="muted" Text="{Binding NumberText}" VerticalAlignment="Center" />
@@ -256,7 +256,7 @@
                 <!-- SOUL.md summary -->
                 <StackPanel Spacing="6" Margin="16,0" IsVisible="{Binding HasSoul}">
                     <TextBlock Classes="sectionHeader" Text="{l:MobileLangResource BotsHomeSoulHeader}" />
-                    <Border Classes="surfaceCard" Padding="12,10">
+                    <Border Classes="surfaceCard">
                         <TextBlock Classes="secondary" Text="{Binding SoulSummary}" TextWrapping="Wrap" TextTrimming="None" />
                     </Border>
                 </StackPanel>

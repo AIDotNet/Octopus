@@ -604,9 +604,9 @@ public sealed class RemoteProjects : IDisposable
                 .ToList()
             : null;
 
-        var projectSnapshots = new List<RemoteProjectSnapshot>(remoteProjects.Count);
+        List<RemoteProjectSnapshot> projectSnapshots = [with(capacity: remoteProjects.Count)];
         var missingIcons = new List<(string RemoteProjectId, string RemoteImageKey, string LocalFileName)>();
-        var activeLocalImages = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> activeLocalImages = [with(StringComparer.Ordinal)];
 
         foreach (var rp in remoteProjects)
         {
@@ -1308,7 +1308,7 @@ public sealed class RemoteProjects : IDisposable
                 return new Unavailable(runtime.HostName(hostId) + ": " + why);
             }
             // The client's own factory knows that a start after the program ended means "run it again": kept per connection.
-            if (!ReferenceEquals(client, _client)) (_client, _inner) = (client, client.OpenTerminal(itemId));
+            if (!ReferenceEquals(client, _client)) (_client, _inner) = (client, client.OpenTerminal(itemId, supportsClipboardWrite: true));
             return _inner!.Start(spec, columns, rows);
         }
 

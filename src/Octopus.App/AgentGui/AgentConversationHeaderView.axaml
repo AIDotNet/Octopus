@@ -14,42 +14,52 @@
                 BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                 BorderThickness="0,0,0,1">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Grid Grid.Column="0" ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*" VerticalAlignment="Center">
                     <!-- Lightweight back-to-parent breadcrumb for spawned child sessions -->
-                    <Button Classes="parentCrumb"
-                            IsVisible="{Binding HasCollabParent}"
-                            Command="{Binding CollabParentNode.ActivateCommand, FallbackValue={x:Null}}"
-                            AutomationProperties.Name="{Binding CollabParentNode.BackToParentTooltip, FallbackValue=''}"
-                            arc:Tooltip.Tip="{Binding CollabParentNode.BackToParentTooltip, FallbackValue=''}"
-                            VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                            <lucide:LucideIcon Kind="ArrowUp" Size="11"
-                                               Foreground="{arc:ArcDesignTokenResource AccentStrong}"
-                                               VerticalAlignment="Center" />
-                            <TextBlock Text="{Binding CollabParentNode.Label, FallbackValue=''}"
-                                       FontSize="11" MaxWidth="150"
-                                       TextTrimming="CharacterEllipsis"
-                                       VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                    <TextBlock Classes="hint" Text="/" IsVisible="{Binding HasCollabParent}" VerticalAlignment="Center" Opacity="0.55" />
-                    <common:AgentIcon AgentId="{Binding AgentId}" AgentName="{Binding AgentName}" Size="15" VerticalAlignment="Center" />
-                    <TextBlock Text="{Binding AgentName}" FontSize="{arc:ArcDesignTokenResource TypeSM}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    <Border Padding="5,0" CornerRadius="4" Background="{arc:ArcDesignTokenResource SurfaceMuted}" VerticalAlignment="Center"
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" Margin="0,0,6,0"
+                                IsVisible="{Binding HasCollabParent}" VerticalAlignment="Center">
+                        <Button Classes="parentCrumb"
+                                Command="{Binding CollabParentNode.ActivateCommand, FallbackValue={x:Null}}"
+                                AutomationProperties.Name="{Binding CollabParentNode.BackToParentTooltip, FallbackValue=''}"
+                                arc:Tooltip.Tip="{Binding CollabParentNode.BackToParentTooltip, FallbackValue=''}"
+                                VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <lucide:LucideIcon Kind="ArrowUp" Size="11"
+                                                   Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                   VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding CollabParentNode.Label, FallbackValue=''}"
+                                           FontSize="11" MaxWidth="150"
+                                           TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <TextBlock Classes="hint" Text="/" VerticalAlignment="Center" Opacity="0.55" />
+                    </StackPanel>
+                    <common:AgentIcon Grid.Column="1" AgentId="{Binding AgentId}" AgentName="{Binding AgentName}" Size="15"
+                                      Margin="0,0,6,0" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="{Binding AgentName}" FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                               FontWeight="SemiBold" MaxWidth="160" TextTrimming="CharacterEllipsis"
+                               Margin="0,0,6,0" VerticalAlignment="Center" />
+                    <Border Grid.Column="3" Padding="5,0" CornerRadius="4" Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                            Margin="0,0,6,0" VerticalAlignment="Center"
                             arc:Tooltip.Tip="{Binding SourceLabel}">
                         <TextBlock Text="{Binding AcpProtocolBadgeText}" FontSize="10" FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
                     </Border>
-                    <TextBlock Classes="hint" Text="·" VerticalAlignment="Center" />
-                    <TextBlock Classes="hint" Text="{Binding WorkingDirectoryName}" VerticalAlignment="Center"
-                               arc:Tooltip.Tip="{Binding WorkingDirectory}" />
-                    <TextBlock Classes="hint" Text="·" VerticalAlignment="Center" />
-                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                        <arc:ArcSpinner Width="10" Height="10" IsVisible="{Binding IsBusy}" VerticalAlignment="Center" />
-                        <TextBlock Classes="hint" Text="{Binding StatusText}" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" Margin="0,0,6,0" VerticalAlignment="Center">
+                        <TextBlock Classes="hint" Text="·" VerticalAlignment="Center" />
+                        <TextBlock Classes="hint" Text="{Binding WorkingDirectoryName}" MaxWidth="160"
+                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                   arc:Tooltip.Tip="{Binding WorkingDirectory}" />
                     </StackPanel>
-                </StackPanel>
+                    <Grid Grid.Column="5" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="4" VerticalAlignment="Center">
+                        <TextBlock Grid.Column="0" Classes="hint" Text="·" Margin="0,0,2,0" VerticalAlignment="Center" />
+                        <arc:ArcSpinner Grid.Column="1" Width="10" Height="10" IsVisible="{Binding IsBusy}" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="2" Classes="hint" Text="{Binding StatusText}"
+                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </Grid>
+                </Grid>
 
-                <ContentControl Grid.Column="1" Content="{Binding Actions, ElementName=HeaderRoot}" />
+                <ContentControl Grid.Column="1" VerticalAlignment="Center" Content="{Binding Actions, ElementName=HeaderRoot}" />
             </Grid>
         </Border>
 </UserControl>

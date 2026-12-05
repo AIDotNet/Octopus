@@ -458,6 +458,8 @@ internal static class PermissionText
             "net" => PluginText.Get($"访问网络：{List(details)}", $"Network: {List(details)}"),
             "shell.open" => PluginText.Get($"在浏览器中打开 {List(details)}", $"Open {List(details)} in the browser"),
             "process.run" => PluginText.Get($"运行程序：{List(details)}", $"Run programs: {List(details)}"),
+            "process.binaries" => PluginText.Get($"下载并运行托管二进制：{List(details)}", $"Download and run managed binaries: {List(details)}"),
+            "process.spawn" => PluginText.Get($"启动并管理后台常驻进程：{List(details)}", $"Spawn and supervise background processes: {List(details)}"),
             "process.run.devices" => PluginText.Get($"在以下设备上运行已允许的程序：{List(details)}", $"Run allowed programs on devices: {List(details)}"),
             "agents.launch" => PluginText.Get("启动智能体", "Launch agents"),
             "agents.launchHooks" => PluginText.Get("在智能体启动前注入 MCP、环境变量或附加指令", "Augment agent launches with MCP servers, env vars, or instructions"),

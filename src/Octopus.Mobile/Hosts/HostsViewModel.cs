@@ -970,7 +970,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         if (_disposed) return;
         var incoming = results.SelectMany(list => list).ToList();
         var existingByKey = PendingApprovals.ToDictionary(c => c.Key, StringComparer.Ordinal);
-        var next = new List<InboxApprovalCardViewModel>(incoming.Count);
+        List<InboxApprovalCardViewModel> next = [with(capacity: incoming.Count)];
         foreach (var approval in incoming)
         {
             var key = $"{approval.Host.Id}\0{approval.ItemId}\0{approval.EntryId}";
@@ -1233,7 +1233,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ActiveWorkspaceHostIcon));
         OnPropertyChanged(nameof(ActiveWorkspaceHostSubtitle));
 
-        var nextSwitchers = new List<DeviceSwitcherRowViewModel>(switcherHosts.Count);
+        List<DeviceSwitcherRowViewModel> nextSwitchers = [with(capacity: switcherHosts.Count)];
         var seenSwitchers = new HashSet<RemoteHost>();
         foreach (var h in switcherHosts)
         {
@@ -1258,7 +1258,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         }
 
         var nextChips = new List<WorkspaceQuickChipViewModel>();
-        var seenChips = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seenChips = [with(StringComparer.Ordinal)];
         if (chosen is not null)
         {
             foreach (var group in chosen.ProjectGroups)

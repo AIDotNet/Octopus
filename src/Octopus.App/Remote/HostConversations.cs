@@ -373,7 +373,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                             ItemId = pair.Item.Id,
                             ProjectId = pair.Project.Id,
                             ProjectName = pair.Project.Name,
-                            SessionTitle = pair.Item.Title,
+                            SessionTitle = pair.Item.DisplayTitle,
                             AgentId = pair.Item.AgentId,
                             EntryId = IdOf(card),
                             Kind = "permission",
@@ -389,7 +389,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                             ItemId = pair.Item.Id,
                             ProjectId = pair.Project.Id,
                             ProjectName = pair.Project.Name,
-                            SessionTitle = pair.Item.Title,
+                            SessionTitle = pair.Item.DisplayTitle,
                             AgentId = pair.Item.AgentId,
                             EntryId = IdOf(plan),
                             Kind = "plan",
@@ -1509,7 +1509,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
     /// </summary>
     internal static string? JoinedTail(string? first, string? second, string? third, int max)
     {
-        var parts = new List<string>(3);
+        List<string> parts = [with(capacity: 3)];
         if (!string.IsNullOrWhiteSpace(first)) parts.Add(first);
         if (!string.IsNullOrWhiteSpace(second)) parts.Add(second);
         if (!string.IsNullOrWhiteSpace(third)) parts.Add(third);

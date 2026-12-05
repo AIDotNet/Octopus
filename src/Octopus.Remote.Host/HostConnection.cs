@@ -705,8 +705,8 @@ internal sealed class HostConnection : IAsyncDisposable
             List<AcpEntryMessage> v1Upserts;
             if (update.LegacyFallbackUpserts is { Count: > 0 } fallbacks)
             {
-                v1Upserts = new List<AcpEntryMessage>(update.Upserts.Count + fallbacks.Count);
-                var seen = new HashSet<string>(StringComparer.Ordinal);
+                v1Upserts = [with(capacity: update.Upserts.Count + fallbacks.Count)];
+                HashSet<string> seen = [with(StringComparer.Ordinal)];
                 foreach (var entry in update.Upserts)
                 {
                     if (seen.Add(entry.Id)) v1Upserts.Add(StripBlocks(entry));
@@ -750,7 +750,7 @@ internal sealed class HostConnection : IAsyncDisposable
                 }
             }
             if (!hasAnyBlocks) return entries;
-            var copy = new List<AcpEntryMessage>(entries.Count);
+            List<AcpEntryMessage> copy = [with(capacity: entries.Count)];
             for (var i = 0; i < entries.Count; i++) copy.Add(StripBlocks(entries[i]));
             return copy;
         }
@@ -787,7 +787,7 @@ internal sealed class HostConnection : IAsyncDisposable
         {
             // The library's own snapshot only between two builds of the same terminal library (design/12 §4.3).
             var native = request.Snapshot == SnapshotFormats.Native && _theirs?.TerminalBuild is { Length: > 0 } theirs && theirs == _hello.TerminalBuild;
-            var attachment = await _workspace.AttachAsync(request.ItemId, request.Columns, request.Rows, native, request.ClaimSize, subscriber, request.ResumeFrom).ConfigureAwait(false);
+            var attachment = await _workspace.AttachAsync(request.ItemId, request.Columns, request.Rows, native, request.ClaimSize, subscriber, request.ResumeFrom, request.SupportsClipboardWrite).ConfigureAwait(false);
             var snapshotLength = attachment.SnapshotLength;
             var resumed = attachment.Resumed;
             subscriber.Begin(attachment);

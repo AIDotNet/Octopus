@@ -125,7 +125,7 @@ public static partial class SessionTranscriptExporter
                     break;
 
                 case AssistantTurnItem assistant:
-                    var toolCalls = new List<SessionExportToolCall>(assistant.ToolCalls.Count);
+                    List<SessionExportToolCall> toolCalls = [with(capacity: assistant.ToolCalls.Count)];
                     foreach (var tool in assistant.ToolCalls)
                     {
                         var fullOut = includeFullToolOutput ? tool.ReadFullOutput() : null;
@@ -377,7 +377,7 @@ public static partial class SessionTranscriptExporter
             CostAmount: m.CostAmount,
             CostCurrency: S(m.CostCurrency));
 
-        var cleanTurns = new List<SessionExportTurn>(doc.Turns.Count);
+        List<SessionExportTurn> cleanTurns = [with(capacity: doc.Turns.Count)];
         foreach (var t in doc.Turns)
         {
             List<SessionExportToolCall>? cleanTools = null;
@@ -754,7 +754,7 @@ public static partial class SessionTranscriptExporter
 
     private static string? FormatTokensAndCost(SessionExportMetadata m)
     {
-        var parts = new List<string>(2);
+        List<string> parts = [with(capacity: 2)];
         if (m.ContextUsedTokens.HasValue || m.ContextSizeTokens.HasValue)
         {
             if (m.ContextUsedTokens.HasValue && m.ContextSizeTokens is > 0)
@@ -780,7 +780,7 @@ public static partial class SessionTranscriptExporter
 
     private static string? BuildToolOutputSummary(ToolCallItemViewModel tool)
     {
-        var parts = new List<string>(3);
+        List<string> parts = [with(capacity: 3)];
         if (!string.IsNullOrWhiteSpace(tool.Stdout)) parts.Add(TruncateSummary(tool.Stdout, SummaryOutputMaxChars));
         if (!string.IsNullOrWhiteSpace(tool.Stderr)) parts.Add(TruncateSummary(tool.Stderr, SummaryOutputMaxChars));
         if (!string.IsNullOrWhiteSpace(tool.OutputText)) parts.Add(TruncateSummary(tool.OutputText, SummaryOutputMaxChars));
@@ -853,7 +853,7 @@ public static partial class SessionTranscriptExporter
         var trimmed = home.TrimEnd('/', '\\');
         if (trimmed.Length <= 1) return text;
 
-        var candidates = new List<string>(2) { trimmed };
+        List<string> candidates = [with(capacity: 2), trimmed];
         var alt = trimmed.Replace('\\', '/');
         if (!string.Equals(alt, trimmed, StringComparison.Ordinal))
         {

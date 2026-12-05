@@ -99,6 +99,8 @@ public sealed class AcpSessionCallbacks
     public bool EnableClientFileSystem { get; init; }
     public bool EnableClientTerminal { get; init; }
     public bool EnableTerminalAuth { get; init; } = true;
+    public bool EnableWireLogging { get; init; }
+    public Action<string>? OnWireLog { get; init; }
     public IReadOnlyList<AcpMcpServerConfig> McpServers { get; init; } = [];
     public IReadOnlyList<string>? AllowedFileSystemRoots { get; init; }
     public Func<string, string?>? TryReadUnsavedBuffer { get; init; }
@@ -135,6 +137,7 @@ public sealed class AcpProcessSession : IAcpSession
     private readonly IAcpDialect _dialect;
     private readonly AcpSessionCallbacks _callbacks;
     private readonly StringBuilder _stderr = new();
+    private readonly StringBuilder _diagnostics = new();
     private readonly object _stderrGate = new();
     private readonly TaskCompletionSource _processExited = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private System.Diagnostics.Process? _process;
@@ -169,7 +172,31 @@ public sealed class AcpProcessSession : IAcpSession
     {
         lock (_stderrGate)
         {
+            if (_diagnostics.Length == 0) return _stderr.ToString();
+            if (_stderr.Length == 0) return _diagnostics.ToString();
+            return $"{_stderr}\n--- ACP Diagnostics ---\n{_diagnostics}";
+        }
+    }
+
+    private string GetProcessStderrOnly()
+    {
+        lock (_stderrGate)
+        {
             return _stderr.ToString();
+        }
+    }
+
+    private void AppendDiagnostic(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return;
+        lock (_stderrGate)
+        {
+            if (_diagnostics.Length > 0) _diagnostics.Append('\n');
+            _diagnostics.Append(message);
+            if (_diagnostics.Length > MaxStderrChars)
+            {
+                _diagnostics.Remove(0, _diagnostics.Length - MaxStderrChars);
+            }
         }
     }
 
@@ -238,6 +265,8 @@ public sealed class AcpProcessSession : IAcpSession
                 EnableClientFileSystem = _callbacks.EnableClientFileSystem,
                 EnableClientTerminal = _callbacks.EnableClientTerminal,
                 EnableTerminalAuth = _callbacks.EnableTerminalAuth,
+                EnableWireLogging = _callbacks.EnableWireLogging,
+                OnWireLog = _callbacks.OnWireLog,
                 AgentVersion = _plan.AgentVersion,
                 InitializeTimeout = _plan.InitializeTimeout ?? TimeSpan.FromSeconds(60),
                 Environment = _plan.Environment,
@@ -251,7 +280,11 @@ public sealed class AcpProcessSession : IAcpSession
                 OnFormElicitationRequest = _callbacks.OnFormElicitationRequest,
                 OnUrlElicitationRequest = _callbacks.OnUrlElicitationRequest,
             });
-        runtime.EventReceived += evt => EventReceived?.Invoke(evt);
+        runtime.EventReceived += evt =>
+        {
+            if (evt is AcpDiagnosticEvent diag) AppendDiagnostic(diag.Message);
+            EventReceived?.Invoke(evt);
+        };
         _runtime = runtime;
 
         try
@@ -262,7 +295,7 @@ public sealed class AcpProcessSession : IAcpSession
         {
             await DisposeAsync().ConfigureAwait(false);
             try { await stderrTask.WaitAsync(TimeSpan.FromMilliseconds(200)).ConfigureAwait(false); } catch { }
-            var stderr = GetStderrSnapshot().Trim();
+            var stderr = GetProcessStderrOnly().Trim();
             if (!string.IsNullOrWhiteSpace(stderr) && !ex.Message.Contains(stderr, StringComparison.Ordinal) && ex is not AcpAuthRequiredException)
             {
                 var tail = string.Join("\n", stderr.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).TakeLast(6));
@@ -526,6 +559,8 @@ public sealed class AcpRemoteSession : IAcpSession
     private readonly IAcpDialect _dialect;
     private readonly AcpSessionCallbacks _callbacks;
     private readonly TaskCompletionSource _processExited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly StringBuilder _diagnostics = new();
+    private readonly object _diagGate = new();
     private IAcpTransport? _transport;
     private AcpSessionRuntime? _runtime;
     private AcpTerminalHandler? _terminalHandler;
@@ -551,7 +586,27 @@ public sealed class AcpRemoteSession : IAcpSession
     public IAcpDialect Dialect => _dialect;
     public string SourceLabel => _plan.SourceLabel;
 
-    public string GetStderrSnapshot() => "";
+    public string GetStderrSnapshot()
+    {
+        lock (_diagGate)
+        {
+            return _diagnostics.ToString();
+        }
+    }
+
+    private void AppendDiagnostic(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return;
+        lock (_diagGate)
+        {
+            if (_diagnostics.Length > 0) _diagnostics.Append('\n');
+            _diagnostics.Append(message);
+            if (_diagnostics.Length > 64 * 1024)
+            {
+                _diagnostics.Remove(0, _diagnostics.Length - (64 * 1024));
+            }
+        }
+    }
 
     public AcpTerminalSnapshot? TryGetTerminalSnapshot(string terminalId) =>
         _terminalHandler?.TryGetSnapshot(terminalId);
@@ -605,6 +660,8 @@ public sealed class AcpRemoteSession : IAcpSession
                 EnableClientFileSystem = _callbacks.EnableClientFileSystem,
                 EnableClientTerminal = _callbacks.EnableClientTerminal,
                 EnableTerminalAuth = _callbacks.EnableTerminalAuth,
+                EnableWireLogging = _callbacks.EnableWireLogging,
+                OnWireLog = _callbacks.OnWireLog,
                 AgentVersion = _plan.AgentVersion,
                 InitializeTimeout = _plan.InitializeTimeout ?? TimeSpan.FromSeconds(60),
                 Environment = _plan.Environment,
@@ -620,6 +677,10 @@ public sealed class AcpRemoteSession : IAcpSession
             });
         runtime.EventReceived += evt =>
         {
+            if (evt is AcpDiagnosticEvent diag)
+            {
+                AppendDiagnostic(diag.Message);
+            }
             if (evt is AcpClosedEvent)
             {
                 _processExited.TrySetResult();

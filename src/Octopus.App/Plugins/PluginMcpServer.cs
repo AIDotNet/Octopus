@@ -118,7 +118,7 @@ public sealed class PluginMcpServer : ICollabToolHandler, IDisposable
         CancellationToken ct = default)
     {
         var results = new List<AcpMcpServerConfig>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
 
         foreach (var host in ActiveHosts())
         {
@@ -154,7 +154,7 @@ public sealed class PluginMcpServer : ICollabToolHandler, IDisposable
         CancellationToken ct = default)
     {
         var mcpServers = new List<AcpMcpServerConfig>();
-        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> env = [with(StringComparer.Ordinal)];
         var instructions = new List<string>();
         var suffixes = new List<string>();
 
@@ -395,7 +395,7 @@ public sealed class PluginMcpServer : ICollabToolHandler, IDisposable
     private JsonArray BuildToolSchemas()
     {
         var schemas = new JsonArray();
-        var lookup = new Dictionary<string, (PluginHost, McpToolContribution)>(StringComparer.Ordinal);
+        Dictionary<string, (PluginHost, McpToolContribution)> lookup = [with(StringComparer.Ordinal)];
 
         foreach (var (host, tool) in EnumerateEligibleTools(agentId: null, projectPath: null))
         {
@@ -572,12 +572,12 @@ public sealed class PluginMcpServer : ICollabToolHandler, IDisposable
 
     private static AcpMcpServerConfig ToAcpConfig(McpServerContribution c) => new()
     {
-        Name = c.Name,
-        Transport = c.Transport,
-        Command = c.Command,
+        Name = c.Name.Trim(),
+        Transport = McpTransportKinds.Normalize(c.Transport),
+        Command = string.IsNullOrWhiteSpace(c.Command) ? null : c.Command.Trim(),
         Args = [.. c.Args],
         Env = new Dictionary<string, string>(c.Env, StringComparer.Ordinal),
-        Url = c.Url,
+        Url = string.IsNullOrWhiteSpace(c.Url) ? null : c.Url.Trim(),
         Headers = new Dictionary<string, string>(c.Headers, StringComparer.OrdinalIgnoreCase),
         Enabled = true,
     };
@@ -601,13 +601,27 @@ public sealed class PluginMcpServer : ICollabToolHandler, IDisposable
         {
             return null;
         }
-        var name = obj["name"]?.GetValue<string>() ?? defaults?.Name;
+        var name = (obj["name"]?.GetValue<string>() ?? defaults?.Name)?.Trim();
         if (string.IsNullOrWhiteSpace(name)) return null;
-        var transport = (obj["transport"]?.GetValue<string>() ?? defaults?.Transport ?? McpTransportKinds.Stdio).Trim().ToLowerInvariant();
-        var command = obj["command"]?.GetValue<string>() ?? defaults?.Command;
-        var url = obj["url"]?.GetValue<string>() ?? defaults?.Url;
+        var rawTransport = (obj["transport"]?.GetValue<string>()
+            ?? obj["type"]?.GetValue<string>()
+            ?? defaults?.Transport)?.Trim().ToLowerInvariant();
+        var command = (obj["command"]?.GetValue<string>() ?? defaults?.Command)?.Trim();
+        var url = (obj["url"]?.GetValue<string>() ?? defaults?.Url)?.Trim();
+        var transport = string.IsNullOrWhiteSpace(rawTransport)
+            ? (!string.IsNullOrWhiteSpace(command) ? McpTransportKinds.Stdio : !string.IsNullOrWhiteSpace(url) ? McpTransportKinds.Http : McpTransportKinds.Stdio)
+            : rawTransport;
+        if (transport is not (McpTransportKinds.Stdio or McpTransportKinds.Http or McpTransportKinds.Sse or "auto"))
+        {
+            return null;
+        }
         if (transport == McpTransportKinds.Stdio && string.IsNullOrWhiteSpace(command)) return null;
-        if (transport is McpTransportKinds.Http or McpTransportKinds.Sse && string.IsNullOrWhiteSpace(url)) return null;
+        if (transport is McpTransportKinds.Http or McpTransportKinds.Sse
+            && (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)))
+        {
+            return null;
+        }
+        if (transport == "auto" && string.IsNullOrWhiteSpace(command) && string.IsNullOrWhiteSpace(url)) return null;
 
         var args = new List<string>(defaults?.Args ?? []);
         if (obj["args"] is JsonArray argArr)

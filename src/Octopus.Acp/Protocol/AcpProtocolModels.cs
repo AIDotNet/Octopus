@@ -201,6 +201,13 @@ public sealed class AcpSessionInfo
     public string SessionId { get; set; } = "";
     public string? Cwd { get; set; }
     public string? Title { get; set; }
+    public string? Summary { get; set; }
+    /// <summary>Optional role of <see cref="Summary"/> (<c>assistant</c> or <c>user</c>).</summary>
+    public string? SummaryRole { get; set; }
+    public string? Model { get; set; }
+    public int? MessageCount { get; set; }
+    public string? GitBranch { get; set; }
+    public DateTimeOffset? CreatedAt { get; set; }
     public DateTimeOffset? UpdatedAt { get; set; }
     public JsonElement? Meta { get; set; }
 }

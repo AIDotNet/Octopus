@@ -415,7 +415,7 @@ public sealed class ModelProviderService : IModelProviderService
             }
 
             var list = new List<ManagedModelSpec>();
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> seen = [with(StringComparer.Ordinal)];
             foreach (var item in modelsEl.EnumerateArray())
             {
                 if (item.ValueKind != JsonValueKind.Object) continue;

@@ -47,7 +47,7 @@ public sealed class ProviderMaterializer
         return cap.Strategy switch
         {
             ProviderMaterializeStrategies.CodexHomeOverlay =>
-                MaterializeCodexHome(definition, cap, provider, apiKey, effectiveBaseUrl, dirKey),
+                MaterializeCodexHome(definition, cap, provider, apiKey, selectedModelId, effectiveBaseUrl, dirKey),
             ProviderMaterializeStrategies.OpenCodeConfigOverlay =>
                 MaterializeOpenCodeOverlay(cap, provider, apiKey, effectiveBaseUrl),
             ProviderMaterializeStrategies.KimiHomeOverlay =>
@@ -102,7 +102,7 @@ public sealed class ProviderMaterializer
         string effectiveBaseUrl,
         string dirKey)
     {
-        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> env = [with(StringComparer.Ordinal)];
         var unsets = new List<string>(cap.UnsetEnv);
         var protoKey = ProviderProtocolNames.ToConfigName(provider.Protocol);
 
@@ -210,6 +210,7 @@ public sealed class ProviderMaterializer
         AgentProviderCapability cap,
         ModelProviderRecord provider,
         string? apiKey,
+        string? selectedModelId,
         string effectiveBaseUrl,
         string dirKey)
     {
@@ -219,8 +220,8 @@ public sealed class ProviderMaterializer
         var catalogPath = Path.Combine(isolatedDir, "catalog.json");
         var configPath = Path.Combine(isolatedDir, "config.toml");
 
-        WriteCodexCatalog(catalogPath, provider);
-        WriteCodexConfig(configPath, provider, effectiveBaseUrl, catalogPath);
+        WriteCodexCatalog(catalogPath, provider, selectedModelId);
+        WriteCodexConfig(configPath, provider, selectedModelId, effectiveBaseUrl, catalogPath);
 
         var env = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -719,7 +720,7 @@ public sealed class ProviderMaterializer
         var configPath = Path.Combine(isolatedDir, "config.yaml");
         File.WriteAllText(configPath, sb.ToString(), Utf8NoBom);
 
-        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> env = [with(StringComparer.Ordinal)];
         if (!string.IsNullOrEmpty(apiKey))
         {
             env[ProviderKeyEnvName] = apiKey;
@@ -784,7 +785,7 @@ public sealed class ProviderMaterializer
         var configPath = Path.Combine(isolatedDir, "vtcode.toml");
         File.WriteAllText(configPath, sb.ToString(), Utf8NoBom);
 
-        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        Dictionary<string, string> env = [with(StringComparer.Ordinal)];
         if (!string.IsNullOrEmpty(apiKey))
         {
             env[ProviderKeyEnvName] = apiKey;
@@ -922,11 +923,11 @@ public sealed class ProviderMaterializer
     private const string CodexCatalogBaseInstructions =
         "You are Codex, a coding agent running in the Codex CLI. Work in the user's workspace, use the available tools to read, edit and run code, and report results concisely.";
 
-    private void WriteCodexCatalog(string catalogPath, ModelProviderRecord provider)
+    private void WriteCodexCatalog(string catalogPath, ModelProviderRecord provider, string? selectedModelId)
     {
         var modelsArr = new JsonArray();
         var priority = 1;
-        foreach (var m in provider.Models.Where(m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id)))
+        foreach (var m in ResolveEffectiveModels(provider, selectedModelId))
         {
             var levels = new JsonArray();
             var efforts = m.SupportedEfforts is { Count: > 0 } ? m.SupportedEfforts : ["low", "medium", "high"];
@@ -960,7 +961,7 @@ public sealed class ProviderMaterializer
         File.WriteAllText(catalogPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), Utf8NoBom);
     }
 
-    private void WriteCodexConfig(string configPath, ModelProviderRecord provider, string baseUrl, string catalogPath)
+    private void WriteCodexConfig(string configPath, ModelProviderRecord provider, string? selectedModelId, string baseUrl, string catalogPath)
     {
         var wireApi = provider.Protocol == ProviderProtocol.OpenAIResponses ? "responses" : "chat";
         var sb = new StringBuilder();
@@ -968,10 +969,10 @@ public sealed class ProviderMaterializer
         sb.AppendLine("cli_auth_credentials_store = \"file\"");
         sb.AppendLine("model_provider = \"octopus\"");
         sb.AppendLine($"model_catalog_json = \"{EscapeToml(catalogPath)}\"");
-        var firstModel = provider.Models.FirstOrDefault(m => m.Enabled)?.Id;
-        if (!string.IsNullOrWhiteSpace(firstModel))
+        var defaultModel = ResolveCodexDefaultModel(provider, selectedModelId);
+        if (!string.IsNullOrWhiteSpace(defaultModel))
         {
-            sb.AppendLine($"model = \"{EscapeToml(firstModel)}\"");
+            sb.AppendLine($"model = \"{EscapeToml(defaultModel)}\"");
         }
         sb.AppendLine();
         sb.AppendLine("[model_providers.octopus]");
@@ -1003,6 +1004,38 @@ public sealed class ProviderMaterializer
 
         File.WriteAllText(configPath, sb.ToString(), Utf8NoBom);
     }
+
+    private static string? ResolveCodexDefaultModel(ModelProviderRecord provider, string? selectedModelId)
+    {
+        if (!string.IsNullOrWhiteSpace(selectedModelId))
+        {
+            return selectedModelId.Trim();
+        }
+
+        var enabled = provider.Models.Where(m => m.Enabled && !string.IsNullOrWhiteSpace(m.Id)).ToList();
+        if (enabled.Count == 0)
+        {
+            return null;
+        }
+
+        if (CoWorkProviderIds.IsCoWorkProvider(provider.Id))
+        {
+            var nativeOpenAi = enabled.FirstOrDefault(m => IsNativeOpenAiModel(m.Id));
+            if (nativeOpenAi is not null)
+            {
+                return nativeOpenAi.Id;
+            }
+        }
+
+        return enabled[0].Id;
+    }
+
+    private static bool IsNativeOpenAiModel(string id) =>
+        id.StartsWith("gpt", StringComparison.OrdinalIgnoreCase)
+        || id.StartsWith("o1", StringComparison.OrdinalIgnoreCase)
+        || id.StartsWith("o3", StringComparison.OrdinalIgnoreCase)
+        || id.StartsWith("o4", StringComparison.OrdinalIgnoreCase)
+        || id.Contains("codex", StringComparison.OrdinalIgnoreCase);
 
     private static string ExtractCodexSafeSections(string nativeConfigPath)
     {

@@ -107,6 +107,8 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
     public event EventHandler<PluginLogEntry>? Logged;
 
     public string DataDirectory => _owner.Paths.DataDirectoryOf(Id);
+    public string FilesDirectory => _owner.Paths.FilesDirectoryOf(Id);
+    public string BinariesDirectory => _owner.Paths.BinariesDirectoryOf(Id);
     public string TempDirectory => _owner.Paths.TempDirectoryOf(Id);
 
     // ---------------------------------------------------------------- lifecycle
@@ -568,7 +570,7 @@ public sealed class PluginHost : IPluginRuntimeSink, IAsyncDisposable
     private async Task WriteLogFileAsync()
     {
         var reader = _logFile.Reader;
-        var batch = new List<PluginLogEntry>(16);
+        List<PluginLogEntry> batch = [with(capacity: 16)];
         while (await reader.WaitToReadAsync().ConfigureAwait(false))
         {
             batch.Clear();

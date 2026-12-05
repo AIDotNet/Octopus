@@ -282,4 +282,24 @@ public sealed class CloudProviderSelectionTests
             try { Directory.Delete(tempDir, recursive: true); } catch (IOException) { }
         }
     }
+
+    [Fact]
+    public void CoWork_FilterModels_OrdersNativeModelsBeforeDomesticModels()
+    {
+        var all = new List<ManagedModelSpec>
+        {
+            new() { Id = "deepseek-v4.1-flash", Enabled = true },
+            new() { Id = "kimi-k3.1-pro", Enabled = true },
+            new() { Id = "gpt-5.4", Enabled = true },
+            new() { Id = "claude-sonnet-5-5", Enabled = true },
+            new() { Id = "o3-mini", Enabled = true },
+            new() { Id = "claude-opus-5", Enabled = true },
+        };
+
+        var openAi = CoWorkIntegrationService.FilterModels(all, isOpenAi: true);
+        Assert.Equal(["gpt-5.4", "o3-mini", "deepseek-v4.1-flash", "kimi-k3.1-pro"], openAi.Select(m => m.Id).ToArray());
+
+        var anthropic = CoWorkIntegrationService.FilterModels(all, isAnthropic: true);
+        Assert.Equal(["claude-sonnet-5-5", "claude-opus-5", "deepseek-v4.1-flash", "kimi-k3.1-pro"], anthropic.Select(m => m.Id).ToArray());
+    }
 }

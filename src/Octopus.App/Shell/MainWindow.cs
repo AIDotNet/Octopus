@@ -33,12 +33,16 @@ public class MainWindow : ArcWindow
     private readonly ThemeService _theme;
     private readonly IWindowGlass _windowGlass;
     private readonly ShellViewModel _shell;
+    private readonly ShellView _shellView;
     private readonly IAppKeymap _keymap;
+    private readonly BackgroundMemoryTrimService _memoryTrim;
     private bool _closing;
     private bool _shutDown;
     private bool _userCloseRequested;
     private bool _updatingGlass;
     private (bool Native, bool Active, bool ReduceTransparency, bool ReduceMotion)? _pushedGlassRuntime;
+
+    internal bool IsShutDown => _shutDown;
 
     public MainWindow()
     {
@@ -60,6 +64,9 @@ public class MainWindow : ArcWindow
 
         _theme = AppHost.Get<ThemeService>();
         _windowGlass = AppHost.Get<IWindowGlass>();
+        _shell = AppHost.Get<ShellViewModel>();
+        _keymap = AppHost.Get<IAppKeymap>();
+        _memoryTrim = AppHost.Get<BackgroundMemoryTrimService>();
         // No Arc title bar: the content reaches the window's top edge. The system buttons are centered in the top row band.
         IsTitleBarVisible = false;
         ExtendClientAreaTitleBarHeightHint = _theme.Metrics.TopRowHeight;
@@ -70,14 +77,21 @@ public class MainWindow : ArcWindow
             StartupTrace.Log("window:closed");
             _theme.DensityChanged -= OnDensityChanged;
             PluginThemes.ActiveEffectsChanged -= OnThemeEffectsChanged;
+            _memoryTrim.AttachShellView(null);
+            _memoryTrim.NotifyWindowVisible(true);
             Workspace.ProjectDockController.SetWindowSpinState(visible: true, active: true);
             Common.CalmActivityIndicator.SetWindowState(visible: true, active: true);
+            var accessor = AppHost.Get<IWindowAccessor>();
+            if (ReferenceEquals(accessor.Window, this))
+            {
+                accessor.Window = null;
+            }
         };
 
         AppHost.Get<IWindowAccessor>().Window = this;
-        _shell = AppHost.Get<ShellViewModel>();
-        _keymap = AppHost.Get<IAppKeymap>();
-        Content = new ShellView { DataContext = _shell };
+        _shellView = new ShellView { DataContext = _shell };
+        _memoryTrim.AttachShellView(_shellView);
+        Content = _shellView;
 
         // Tunnel phase: the shortcuts work while a terminal has the focus.
         AddHandler(KeyDownEvent, OnKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
@@ -240,6 +254,7 @@ public class MainWindow : ArcWindow
         var visible = IsVisible && WindowState != WindowState.Minimized;
         Workspace.ProjectDockController.SetWindowSpinState(visible: visible, active: IsActive);
         Common.CalmActivityIndicator.SetWindowState(visible: visible, active: IsActive);
+        _memoryTrim.NotifyWindowVisible(visible);
     }
 
     private static void TrimGraphicsCaches()

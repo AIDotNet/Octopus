@@ -121,6 +121,88 @@ public sealed class BotGroupLocalDispatchTests
         await fixture.Tabs.ReleaseAllAsync();
     }
 
+    [AvaloniaFact]
+    public async Task Pre_spawn_session_establishment_failure_marks_bot_group_turn_failed_instead_of_processing_forever()
+    {
+        using var fixture = new Fixture();
+        fixture.Factory.ConfigureNext = session =>
+        {
+            session.StartException = new Octopus.Acp.Transport.AcpRpcException(-32603, "session/new rejected by omp");
+        };
+
+        await fixture.Groups.SendMessageAsync(
+            fixture.Group.Id,
+            fixture.Group.Revision,
+            "@Local trigger session establishment failure",
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(
+            await UntilAsync(() => fixture.LocalTurn()?.Status == BotGroupTurnStatus.Failed),
+            fixture.Diagnostic());
+        var turn = Assert.IsType<BotGroupTurn>(fixture.LocalTurn());
+        Assert.Equal(BotGroupTurnStatus.Failed, turn.Status);
+        Assert.Contains("session/new rejected by omp", turn.Error ?? "", StringComparison.Ordinal);
+        await fixture.Tabs.ReleaseAllAsync();
+    }
+
+    [AvaloniaFact]
+    public async Task Retry_failed_bot_group_turn_with_fresh_session_clears_stale_session_id_and_completes()
+    {
+        using var fixture = new Fixture();
+        var member = fixture.Group.Members.Single(m => m.BotId == fixture.Local.Id);
+        fixture.Bots.SetChatSessionId(member.ChatId, "stale-omp-session-id", isAcp: true);
+
+        var observedResumeIds = new List<string?>();
+        var attempt = 0;
+        fixture.Factory.ConfigureNext = session =>
+        {
+            var currentAttempt = Interlocked.Increment(ref attempt);
+            session.StartHandler = (_, resumeId) => observedResumeIds.Add(resumeId);
+            if (currentAttempt == 1)
+            {
+                session.StartException = new Octopus.Acp.Transport.AcpRpcException(-32603, "Internal error: stale session");
+            }
+            else
+            {
+                session.SessionId = "fresh-omp-session-2";
+                session.PromptHandler = (s, _, _, _) =>
+                {
+                    s.Emit(new AcpTextDeltaEvent("assistant", "Recovered on fresh session", null));
+                    return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+                };
+            }
+        };
+
+        var msg = await fixture.Groups.SendMessageAsync(
+            fixture.Group.Id,
+            fixture.Group.Revision,
+            "@Local recover from stale session",
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.True(
+            await UntilAsync(() => fixture.LocalTurn()?.Status == BotGroupTurnStatus.Failed),
+            fixture.Diagnostic());
+        var failedTurn = Assert.IsType<BotGroupTurn>(fixture.LocalTurn());
+        Assert.Equal(["stale-omp-session-id"], observedResumeIds);
+
+        var retried = await fixture.Groups.RetryTurnAsync(
+            fixture.Group.Id,
+            msg.Id,
+            failedTurn.OperationId,
+            freshSession: true,
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(retried);
+
+        Assert.True(
+            await UntilAsync(() => fixture.LocalTurn()?.Status == BotGroupTurnStatus.Completed),
+            fixture.Diagnostic());
+        var completedTurn = Assert.IsType<BotGroupTurn>(fixture.LocalTurn());
+        Assert.Equal("Recovered on fresh session", completedTurn.Reply);
+        Assert.Null(completedTurn.Error);
+        Assert.Equal(["stale-omp-session-id", null], observedResumeIds);
+        await fixture.Tabs.ReleaseAllAsync();
+    }
+
     private static async Task<bool> UntilAsync(Func<bool> done)
     {
         var deadline = DateTime.UtcNow.AddSeconds(4);

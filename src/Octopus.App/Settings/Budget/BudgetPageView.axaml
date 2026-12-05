@@ -6,7 +6,7 @@
              xmlns:vm="using:Octopus.App.Settings.Budget"
              x:Class="Octopus.App.Settings.Budget.BudgetPageView"
              x:DataType="vm:BudgetSettingsViewModel">
-    <StackPanel Spacing="16">
+    <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}">
         <StackPanel Spacing="4">
             <StackPanel Orientation="Horizontal" Spacing="8">
                 <TextBlock Classes="title" Text="{Binding PageTitle}" VerticalAlignment="Center" />
@@ -17,7 +17,7 @@
 
         <arc:Alert Tone="Info" Title="{Binding DisclaimerTitle}" Content="{Binding DisclaimerBody}" />
 
-        <Border Padding="12" CornerRadius="8"
+        <Border Padding="{DynamicResource OctopusSettingsCardPadding}" CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
                 Background="{arc:ArcDesignTokenResource SurfaceMuted}"
                 BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
             <StackPanel Spacing="6">

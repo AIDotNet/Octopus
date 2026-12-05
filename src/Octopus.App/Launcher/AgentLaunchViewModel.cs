@@ -408,7 +408,11 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
     /// </summary>
     public AgentLaunchOptions BuildOptions(AgentSurface? surface = null)
     {
-        var backendRef = HasBackends && !string.IsNullOrWhiteSpace(SelectedBackendRef) ? SelectedBackendRef : null;
+        var backendRef = HasBackends
+            ? _isRemoteHostProject
+                ? (string.IsNullOrWhiteSpace(SelectedBackendRef) ? null : SelectedBackendRef)
+                : SelectedBackendRef ?? ""
+            : null;
         string? accountId = null;
         if (backendRef is not null && AgentBackendRefs.TryParseAccount(backendRef, out var parsedAcc))
         {
@@ -540,8 +544,8 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
         // Cluster models by provider tag in first-seen provider order so discovered third-party models keep priority
         // while models from the same provider stay grouped together (#48).
         var entries = new List<(int Index, AgentOption Option, string Label, string? Note, string? Tag)>(_known.Count);
-        var tagOrder = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        var tagCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, int> tagOrder = [with(StringComparer.OrdinalIgnoreCase)];
+        Dictionary<string, int> tagCounts = [with(StringComparer.OrdinalIgnoreCase)];
         var orderedTags = new List<string>();
         var untaggedCount = 0;
 
@@ -827,7 +831,7 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
             {
                 if (gen != _discoverGeneration || ActiveProvider() is not null) return;
                 _known.Clear();
-                var seen = new HashSet<string>(StringComparer.Ordinal);
+                HashSet<string> seen = [with(StringComparer.Ordinal)];
                 foreach (var option in found)
                 {
                     if (seen.Add(option.Id)) _known.Add(option);

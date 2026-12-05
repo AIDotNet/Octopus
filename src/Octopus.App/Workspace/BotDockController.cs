@@ -26,12 +26,43 @@ public sealed class BotDockController : IDisposable
     private readonly HashSet<string> _diffKeys = new(StringComparer.Ordinal);
     private readonly HashSet<string> _approvedClose = new(StringComparer.Ordinal);
     private readonly HashSet<Func<Task>> _pendingReleases = [];
+    private readonly HashSet<string> _deferredPaneIds = new(StringComparer.Ordinal);
+    private readonly List<string> _warmHiddenAgentIds = [];
+    private readonly Dictionary<string, Control> _detachedPlaceholders = new(StringComparer.Ordinal);
+    private const int MaxWarmHiddenAgentViews = 2;
+    private static readonly TimeSpan InactiveBotDetachDelay = TimeSpan.FromSeconds(60);
+    private DispatcherTimer? _inactiveDetachTimer;
     private bool _syncing;
     private bool _resyncNeeded;
     private bool _active = true;
+    private bool _windowVisible = true;
     private bool _disposed;
     private int _activateVersion;
     private readonly bool _loading;
+
+    private bool IsEffectivelyActive => _active && _windowVisible;
+
+    /// <summary>Raised when an agent GUI view is detached while the main window is visible.</summary>
+    internal event Action? ForegroundAgentViewDetached;
+
+    /// <summary>True while this bot dock currently hosts at least one live detachable agent GUI view.</summary>
+    internal bool HasLiveAgentViews
+    {
+        get
+        {
+            foreach (var (id, pane) in _panes)
+            {
+                if (!_detachedPlaceholders.ContainsKey(id) && IsDetachableAgentView(pane.Content))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    private static bool IsDetachableAgentView(object? content) =>
+        content is AgentGuiTabView or RemoteAgentGuiTabView;
 
     public BotDockController(
         BotDefinition bot,
@@ -53,13 +84,13 @@ public sealed class BotDockController : IDisposable
             FloatingMode = DockFloatingMode.Disabled,
             EmptyDocumentContent = emptyContent,
             Workspace = new DockWorkspace { Root = new DockDocumentArea() },
-            PaneResolver = id => _backing.Items.FirstOrDefault(i => i.Id == id) is { } item ? PaneOf(item) : null,
+            PaneResolver = id => _backing.Items.FirstOrDefault(i => i.Id == id) is { } item ? PaneOf(item, deferContent: _loading) : null,
         };
 
         _loading = true;
         foreach (var item in _backing.Items)
         {
-            PaneOf(item);
+            PaneOf(item, deferContent: true);
         }
         if (_backing.DockLayout is { Length: > 0 } json)
         {
@@ -73,6 +104,7 @@ public sealed class BotDockController : IDisposable
         {
             Layout.ActivePane = activePane;
         }
+        HydrateVisiblePanes();
         _loading = false;
 
         Layout.LayoutChanged += OnLayoutChanged;
@@ -85,6 +117,63 @@ public sealed class BotDockController : IDisposable
     public DockLayout Layout { get; }
     public DockGroup? NewTabGroup { get; set; }
 
+    /// <summary>
+    /// Hands <paramref name="itemId"/>'s live control to a standalone detached window and installs
+    /// <paramref name="placeholder"/> inside its main-dock pane.
+    /// </summary>
+    internal Control? DetachToWindow(string itemId, Control placeholder)
+    {
+        if (_disposed) return null;
+        var item = _backing.Items.FirstOrDefault(i => string.Equals(i.Id, itemId, StringComparison.Ordinal));
+        if (item is null) return null;
+
+        _detachedPlaceholders[itemId] = placeholder;
+        _deferredPaneIds.Remove(itemId);
+        _warmHiddenAgentIds.Remove(itemId);
+
+        Control? existing = null;
+        if (_panes.TryGetValue(itemId, out var pane))
+        {
+            if (pane.Content is Control ctrl && !ReferenceEquals(ctrl, placeholder) && ctrl is not Windows.DetachedSessionPlaceholderView)
+            {
+                existing = ctrl;
+            }
+            pane.Content = placeholder;
+        }
+
+        var control = existing ?? _registry.GetOrCreate(_backing, item);
+        if (control is ITabContent tabContent)
+        {
+            tabContent.SetHostVisible(true);
+        }
+        return control;
+    }
+
+    /// <summary>Re-attaches a live control back into its main-dock pane when its standalone window closes.</summary>
+    internal void ReattachFromWindow(string itemId, Control? content)
+    {
+        _detachedPlaceholders.Remove(itemId);
+        if (_disposed) return;
+
+        var item = _backing.Items.FirstOrDefault(i => string.Equals(i.Id, itemId, StringComparison.Ordinal));
+        if (item is null || !_panes.TryGetValue(itemId, out var pane))
+        {
+            if (content is ITabContent hiddenContent)
+            {
+                hiddenContent.SetHostVisible(false);
+            }
+            return;
+        }
+
+        var restored = content ?? _registry.GetOrCreate(_backing, item);
+        pane.Content = restored;
+        var visible = IsEffectivelyActive && (IsPaneVisibleInGroup(pane) || ReferenceEquals(pane, Layout.ActivePane));
+        if (restored is ITabContent tabContent)
+        {
+            tabContent.SetHostVisible(visible);
+        }
+    }
+
     public void SetActive(bool active)
     {
         if (_active == active) return;
@@ -93,16 +182,253 @@ public sealed class BotDockController : IDisposable
         {
             ++_activateVersion;
         }
-        SyncPaneHostVisibility();
+        if (active)
+        {
+            StopInactiveDetachTimer();
+            if (_windowVisible)
+            {
+                HydrateVisiblePanes();
+            }
+            SyncPaneHostVisibility();
+        }
+        else
+        {
+            var hasAgentViews = false;
+            foreach (var pane in _panes.Values)
+            {
+                if (_detachedPlaceholders.ContainsKey(pane.Id)) continue;
+                if (!_deferredPaneIds.Contains(pane.Id))
+                {
+                    _registry.Find(pane.Id)?.SetHostVisible(false);
+                    if (IsDetachableAgentView(pane.Content))
+                    {
+                        hasAgentViews = true;
+                    }
+                }
+            }
+            if (hasAgentViews)
+            {
+                ScheduleInactiveDetach();
+            }
+        }
+    }
+
+    public void SetWindowVisible(bool visible)
+    {
+        if (_windowVisible == visible || _disposed) return;
+        _windowVisible = visible;
+        if (visible)
+        {
+            if (_active)
+            {
+                HydrateVisiblePanes();
+            }
+            SyncPaneHostVisibility();
+        }
+        else
+        {
+            foreach (var id in _panes.Keys)
+            {
+                if (_detachedPlaceholders.ContainsKey(id)) continue;
+                if (!_deferredPaneIds.Contains(id))
+                {
+                    _registry.Find(id)?.SetHostVisible(false);
+                }
+            }
+        }
+    }
+
+    public int TrimForBackground(bool includeCleanFiles, bool includeActiveAgentViews = true)
+    {
+        if (_disposed || _windowVisible) return 0;
+        StopInactiveDetachTimer();
+        _warmHiddenAgentIds.Clear();
+        var trimmed = 0;
+        foreach (var id in _panes.Keys.ToList())
+        {
+            if (_detachedPlaceholders.ContainsKey(id)) continue;
+            if (!_panes.TryGetValue(id, out var pane) || pane.Content is null) continue;
+            if (IsDetachableAgentView(pane.Content))
+            {
+                if (!includeActiveAgentViews && _active && (IsPaneVisibleInGroup(pane) || ReferenceEquals(pane, Layout.ActivePane)))
+                {
+                    continue;
+                }
+                DetachAgentView(id, allowActive: true);
+                trimmed++;
+            }
+            else if (includeCleanFiles
+                && !_diffKeys.Contains(id)
+                && pane.Content is FileTabView { Model: { HasUnsavedChanges: false } })
+            {
+                pane.Content = null;
+                _deferredPaneIds.Add(id);
+                if (_registry.CaptureForRelease(id) is { } release)
+                {
+                    ScheduleRelease(release);
+                }
+                trimmed++;
+            }
+        }
+        return trimmed;
+    }
+
+    private static bool IsPaneVisibleInGroup(DockPane pane) =>
+        pane.Group is null || ReferenceEquals(pane.Group.ActivePane, pane);
+
+    private void HydrateVisiblePanes()
+    {
+        foreach (var pane in _panes.Values)
+        {
+            if (IsPaneVisibleInGroup(pane) || ReferenceEquals(pane, Layout.ActivePane))
+            {
+                EnsurePaneContent(pane);
+            }
+        }
+    }
+
+    private void EnsurePaneContent(DockPane pane)
+    {
+        if (_detachedPlaceholders.TryGetValue(pane.Id, out var placeholder))
+        {
+            _deferredPaneIds.Remove(pane.Id);
+            if (!ReferenceEquals(pane.Content, placeholder))
+            {
+                pane.Content = placeholder;
+            }
+            return;
+        }
+        _warmHiddenAgentIds.Remove(pane.Id);
+        if (!_deferredPaneIds.Remove(pane.Id))
+        {
+            return;
+        }
+        var item = _backing.Items.FirstOrDefault(i => i.Id == pane.Id);
+        if (item is null)
+        {
+            return;
+        }
+        var content = _registry.GetOrCreate(_backing, item);
+        if (content is ITabContent tabContent)
+        {
+            tabContent.SetHostVisible(IsEffectivelyActive && IsPaneVisibleInGroup(pane));
+        }
+        pane.Content = content;
     }
 
     private void SyncPaneHostVisibility()
     {
         foreach (var pane in _panes.Values)
         {
-            var visible = _active && (ReferenceEquals(pane, Layout.ActivePane)
-                || (pane.Group is { } group && ReferenceEquals(group.ActivePane, pane)));
-            _registry.Find(pane.Id)?.SetHostVisible(visible);
+            if (_detachedPlaceholders.ContainsKey(pane.Id)) continue;
+            var isVisibleSlot = IsPaneVisibleInGroup(pane) || ReferenceEquals(pane, Layout.ActivePane);
+            if (isVisibleSlot)
+            {
+                if (_windowVisible)
+                {
+                    EnsurePaneContent(pane);
+                }
+                if (!_deferredPaneIds.Contains(pane.Id))
+                {
+                    _registry.Find(pane.Id)?.SetHostVisible(IsEffectivelyActive);
+                }
+            }
+            else if (!_deferredPaneIds.Contains(pane.Id))
+            {
+                _registry.Find(pane.Id)?.SetHostVisible(false);
+                if (IsDetachableAgentView(pane.Content))
+                {
+                    TrackHiddenAgentView(pane.Id);
+                }
+            }
+        }
+        EvictOverflowHiddenAgentViews();
+    }
+
+    private void TrackHiddenAgentView(string id)
+    {
+        _warmHiddenAgentIds.Remove(id);
+        _warmHiddenAgentIds.Add(id);
+    }
+
+    private void EvictOverflowHiddenAgentViews()
+    {
+        while (_warmHiddenAgentIds.Count > MaxWarmHiddenAgentViews)
+        {
+            var oldestId = _warmHiddenAgentIds[0];
+            _warmHiddenAgentIds.RemoveAt(0);
+            DetachAgentView(oldestId);
+        }
+    }
+
+    private void DetachAgentView(string id, bool allowActive = false)
+    {
+        if (_detachedPlaceholders.ContainsKey(id))
+        {
+            return;
+        }
+        if (!_panes.TryGetValue(id, out var pane) || !IsDetachableAgentView(pane.Content))
+        {
+            return;
+        }
+        if (!allowActive && IsEffectivelyActive && (IsPaneVisibleInGroup(pane) || ReferenceEquals(pane, Layout.ActivePane)))
+        {
+            return;
+        }
+        pane.Content = null;
+        _deferredPaneIds.Add(id);
+        _registry.Detach(id);
+        if (_windowVisible)
+        {
+            ForegroundAgentViewDetached?.Invoke();
+        }
+    }
+
+    /// <summary>Immediately detaches all detachable agent GUI views in this inactive bot dock (e.g. cross-project LRU eviction).</summary>
+    internal int DetachInactiveAgentViewsNow()
+    {
+        if (_disposed || _active) return 0;
+        StopInactiveDetachTimer();
+        _warmHiddenAgentIds.Clear();
+        var detached = 0;
+        foreach (var id in _panes.Keys.ToList())
+        {
+            if (_detachedPlaceholders.ContainsKey(id)) continue;
+            if (!_panes.TryGetValue(id, out var pane) || !IsDetachableAgentView(pane.Content)) continue;
+            DetachAgentView(id, allowActive: true);
+            detached++;
+        }
+        return detached;
+    }
+
+    private void ScheduleInactiveDetach()
+    {
+        if (_disposed) return;
+        if (_inactiveDetachTimer is null)
+        {
+            _inactiveDetachTimer = new DispatcherTimer { Interval = InactiveBotDetachDelay };
+            _inactiveDetachTimer.Tick += OnInactiveDetachTick;
+        }
+        _inactiveDetachTimer.Stop();
+        _inactiveDetachTimer.Start();
+    }
+
+    private void StopInactiveDetachTimer()
+    {
+        if (_inactiveDetachTimer is null) return;
+        _inactiveDetachTimer.Stop();
+        _inactiveDetachTimer.Tick -= OnInactiveDetachTick;
+        _inactiveDetachTimer = null;
+    }
+
+    private void OnInactiveDetachTick(object? sender, EventArgs e)
+    {
+        StopInactiveDetachTimer();
+        if (_active || _disposed) return;
+        _warmHiddenAgentIds.Clear();
+        foreach (var id in _panes.Keys.ToList())
+        {
+            DetachAgentView(id);
         }
     }
 
@@ -200,6 +526,7 @@ public sealed class BotDockController : IDisposable
         _disposed = true;
         _active = false;
         ++_activateVersion;
+        StopInactiveDetachTimer();
         Layout.LayoutChanged -= OnLayoutChanged;
         Layout.ActivePaneChanged -= OnActivePaneChanged;
         Layout.PaneClosing -= OnPaneClosing;
@@ -218,6 +545,9 @@ public sealed class BotDockController : IDisposable
         }
         _panes.Clear();
         _diffKeys.Clear();
+        _deferredPaneIds.Clear();
+        _warmHiddenAgentIds.Clear();
+        _detachedPlaceholders.Clear();
         _pendingReleases.Clear();
     }
 
@@ -246,6 +576,14 @@ public sealed class BotDockController : IDisposable
 
     private void OnActivePaneChanged(object? sender, EventArgs e)
     {
+        if (!_disposed && Layout.ActivePane is { } changedPane)
+        {
+            if (_windowVisible)
+            {
+                EnsurePaneContent(changedPane);
+            }
+            SyncPaneHostVisibility();
+        }
         if (_syncing || _loading || _disposed || !_active || Layout.ActivePane is not { } pane) return;
         if (!_diffKeys.Contains(pane.Id))
         {
@@ -253,10 +591,9 @@ public sealed class BotDockController : IDisposable
             try { _bots.ActivateBackingItem(_botId, pane.Id); }
             finally { _syncing = false; }
         }
-        SyncPaneHostVisibility();
         Dispatcher.UIThread.Post(() =>
         {
-            if (_active && !_disposed && ReferenceEquals(Layout.ActivePane, pane))
+            if (IsEffectivelyActive && !_disposed && ReferenceEquals(Layout.ActivePane, pane))
             {
                 _registry.Find(pane.Id)?.FocusContent();
             }
@@ -319,6 +656,8 @@ public sealed class BotDockController : IDisposable
         var id = e.Pane.Id;
         var isDiff = _diffKeys.Remove(id);
         _panes.Remove(id);
+        _deferredPaneIds.Remove(id);
+        _warmHiddenAgentIds.Remove(id);
         e.Pane.Content = null;
         e.Pane.Icon = null;
         Func<Task>? release = null;
@@ -378,16 +717,28 @@ public sealed class BotDockController : IDisposable
         // Sync titles, reconcile replaced controls, and open new items
         foreach (var item in _backing.Items)
         {
-            var currentContent = _registry.GetOrCreate(_backing, item);
+            var shouldDefer = item.Id != _backing.ActiveItemId && !_panes.ContainsKey(item.Id);
             if (_panes.TryGetValue(item.Id, out var existing))
             {
                 if (existing.Title != item.DisplayTitle) existing.Title = item.DisplayTitle;
-                if (!ReferenceEquals(existing.Content, currentContent)) existing.Content = currentContent;
+                if (_detachedPlaceholders.TryGetValue(item.Id, out var detachedPlaceholder))
+                {
+                    if (!ReferenceEquals(existing.Content, detachedPlaceholder)) existing.Content = detachedPlaceholder;
+                    if (detachedPlaceholder is Windows.DetachedSessionPlaceholderView placeholderView)
+                    {
+                        placeholderView.UpdateTitle(item.DisplayTitle);
+                    }
+                }
+                else if (!_deferredPaneIds.Contains(item.Id))
+                {
+                    var currentContent = _registry.GetOrCreate(_backing, item);
+                    if (!ReferenceEquals(existing.Content, currentContent)) existing.Content = currentContent;
+                }
                 if (existing.Group is null) OpenPane(existing);
             }
             else
             {
-                OpenPane(PaneOf(item, currentContent));
+                OpenPane(PaneOf(item, deferContent: shouldDefer));
             }
         }
 
@@ -404,6 +755,8 @@ public sealed class BotDockController : IDisposable
                 stale.Icon = null;
             }
             _panes.Remove(staleId);
+            _deferredPaneIds.Remove(staleId);
+            _warmHiddenAgentIds.Remove(staleId);
             ScheduleRelease(_registry.CaptureForRelease(staleId));
         }
 
@@ -413,6 +766,11 @@ public sealed class BotDockController : IDisposable
         {
             Focus(activePane);
         }
+        if (_windowVisible)
+        {
+            HydrateVisiblePanes();
+        }
+        SyncPaneHostVisibility();
     }
 
     private void OpenPane(DockPane pane)
@@ -430,7 +788,25 @@ public sealed class BotDockController : IDisposable
 
     private void Focus(DockPane pane)
     {
-        var targetContent = _active && !_disposed ? _registry.Find(pane.Id) : null;
+        if (_detachedPlaceholders.ContainsKey(pane.Id))
+        {
+            _syncing = true;
+            try
+            {
+                if (pane.Group is { } detachedGroup)
+                {
+                    detachedGroup.ActivePane = pane;
+                }
+                Layout.ActivePane = pane;
+            }
+            finally { _syncing = false; }
+            return;
+        }
+        if (_windowVisible)
+        {
+            EnsurePaneContent(pane);
+        }
+        var targetContent = IsEffectivelyActive && !_disposed ? _registry.Find(pane.Id) : null;
         _syncing = true;
         try
         {
@@ -448,21 +824,49 @@ public sealed class BotDockController : IDisposable
             }
         }
         finally { _syncing = false; }
+        SyncPaneHostVisibility();
         if (targetContent is not null && !_disposed)
         {
             targetContent.FocusContent();
         }
     }
 
-    private DockPane PaneOf(ProjectItem item, Control? content = null)
+    private DockPane PaneOf(ProjectItem item, Control? content = null, bool deferContent = false)
     {
-        if (_panes.TryGetValue(item.Id, out var existing)) return existing;
+        if (_panes.TryGetValue(item.Id, out var existing))
+        {
+            if (!deferContent)
+            {
+                EnsurePaneContent(existing);
+            }
+            return existing;
+        }
+        var resolved = content;
+        if (resolved is null)
+        {
+            if (_detachedPlaceholders.TryGetValue(item.Id, out var detachedPlaceholder))
+            {
+                resolved = detachedPlaceholder;
+            }
+            else if (deferContent)
+            {
+                _deferredPaneIds.Add(item.Id);
+            }
+            else
+            {
+                resolved = _registry.GetOrCreate(_backing, item);
+                if (resolved is ITabContent tabContent)
+                {
+                    tabContent.SetHostVisible(IsEffectivelyActive);
+                }
+            }
+        }
         var pane = new DockPane
         {
             Id = item.Id,
             Title = item.DisplayTitle,
             CanFloat = false,
-            Content = content ?? _registry.GetOrCreate(_backing, item),
+            Content = resolved,
         };
         _panes[item.Id] = pane;
         return pane;

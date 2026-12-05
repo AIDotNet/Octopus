@@ -136,7 +136,7 @@ public sealed class WorkspaceConvergenceService(
             ? await ResolveDefaultTargetBranchAsync(project, cancellationToken).ConfigureAwait(false)
             : baseRefOverride.Trim();
 
-        var results = new List<WorktreeReviewSnapshot>(project.Workspaces.Count);
+        List<WorktreeReviewSnapshot> results = [with(capacity: project.Workspaces.Count)];
         foreach (var ws in project.Workspaces)
         {
             cancellationToken.ThrowIfCancellationRequested();

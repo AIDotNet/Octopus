@@ -274,7 +274,7 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
     {
         var prevAgentId = SelectedAgentId;
         var options = new List<SelectOption>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
         string? preferredDefault = null;
 
         if (SelectedHostKey.StartsWith("remote:", StringComparison.Ordinal) && _remoteHosts is not null && _remoteHosts.ClientOf(SelectedHostKey["remote:".Length..])?.SupportsBots == true)
@@ -467,7 +467,7 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         var follow = AppLangResources.Get(AppLangResourceKind.BotSettingsModelFollowAgent);
         if (!string.IsNullOrWhiteSpace(agent?.DefaultModel)) follow += " (" + agent.DefaultModel + ")";
         var result = new List<SelectOption> { new("", follow) };
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
         foreach (var model in agent?.Models ?? [])
         {
             if (!string.IsNullOrWhiteSpace(model.Id) && seen.Add(model.Id))
@@ -497,7 +497,7 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
             new("", AppLangResources.Get(AppLangResourceKind.BotSettingsModelFollowAgent)),
         };
         var collected = new List<(int Order, SelectOption Option)>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
         var order = 0;
 
         void AddModel(string id, string label, string? providerTag, string? meta = null)
@@ -638,8 +638,8 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
 
     internal static Dictionary<string, string> BuildDiscoveryEnvironmentOverrides(AgentDefinition definition, AgentProfile? profile)
     {
-        var env = new Dictionary<string, string>(
-            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        Dictionary<string, string> env = [
+            with(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)];
         if (profile is null)
         {
             return env;

@@ -256,7 +256,7 @@ public sealed class SandboxAcpSession(
     internal static IReadOnlyList<string> BuildContainerCommand(AcpLaunchPlan plan)
     {
         var exe = ResolveContainerExecutableName(plan.Executable);
-        var cmd = new List<string>(1 + plan.Arguments.Count) { exe };
+        List<string> cmd = [with(capacity: 1 + plan.Arguments.Count), exe];
         cmd.AddRange(plan.Arguments);
         return cmd;
     }

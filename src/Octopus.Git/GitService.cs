@@ -60,7 +60,7 @@ public sealed partial class GitService(IProcessRunner runner, IExecutableLocator
     public async Task<IReadOnlyList<GitCommit>> GetLogPageAsync(string repositoryRoot, int count, int skip, CancellationToken cancellationToken = default)
     {
         if (count <= 0) return [];
-        var args = new List<string>(8) { "-C", repositoryRoot, "log" };
+        List<string> args = [with(capacity: 8), "-C", repositoryRoot, "log"];
         if (skip > 0) args.Add("--skip=" + skip.ToString(CultureInfo.InvariantCulture));
         args.Add("-n");
         args.Add(count.ToString(CultureInfo.InvariantCulture));

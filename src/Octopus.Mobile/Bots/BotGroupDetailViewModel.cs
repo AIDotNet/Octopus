@@ -768,7 +768,7 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
     {
         MemberChoices.Clear();
         var activeIds = _group.Members.Select(m => m.BotId).ToHashSet(StringComparer.Ordinal);
-        var added = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> added = [with(StringComparer.Ordinal)];
 
         foreach (var bot in _group.Host.Bots)
         {

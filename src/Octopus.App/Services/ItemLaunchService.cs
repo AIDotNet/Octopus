@@ -433,7 +433,7 @@ public sealed class ItemLaunchService(
                 var detachedCommand = baseArgs.Count > 0 || baseEnv.Count > 0
                     ? compiler.Compile(request with { Signals = new SignalAttachment(baseArgs, baseEnv) })
                     : command;
-                var attachedArgs = new List<string>(baseArgs.Count + collab.Arguments.Count);
+                List<string> attachedArgs = [with(capacity: baseArgs.Count + collab.Arguments.Count)];
                 attachedArgs.AddRange(baseArgs);
                 attachedArgs.AddRange(collab.Arguments);
                 var attachedEnv = new Dictionary<string, string>(baseEnv, StringComparer.Ordinal);
@@ -783,7 +783,7 @@ public sealed class ItemLaunchService(
 
     private static string FormatPosixCommand(string executable, IReadOnlyList<string> arguments)
     {
-        var parts = new List<string>(1 + arguments.Count) { QuotePosix(executable) };
+        List<string> parts = [with(capacity: 1 + arguments.Count), QuotePosix(executable)];
         foreach (var arg in arguments)
         {
             parts.Add(QuotePosix(arg));

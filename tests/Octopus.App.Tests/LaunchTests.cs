@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Avalonia.Headless.XUnit;
 using Octopus.Agents;
+using Octopus.Agents.Providers;
 using Octopus.App.Composition;
 using Octopus.App.Launcher;
 using Octopus.App.Services;
@@ -330,6 +331,34 @@ public class LaunchTests
             new AgentCompileRequest(definition, new AgentProfile { Model = "opus", Effort = "high" }, options, "default", null));
         Assert.DoesNotContain("--model", command.Arguments);
         Assert.DoesNotContain("--effort", command.Arguments);
+    }
+
+    [AvaloniaFact]
+    public void Agent_default_backend_choice_is_an_explicit_empty_backend_ref()
+    {
+        AppHost.Reset();
+        var definition = AppHost.Get<IAgentCatalog>().Find("claude")!;
+        var provider = new ModelProviderRecord
+        {
+            Id = CoWorkProviderIds.Anthropic,
+            Name = "CoWork (Anthropic)",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "http://127.0.0.1:50101",
+        };
+        var panel = new AgentLaunchViewModel(
+            definition,
+            new AgentProfile(),
+            "default",
+            AppHost.Get<IAgentCommandCompiler>(),
+            AppHost.Get<IModelDiscovery>(),
+            null,
+            _ => { },
+            compatibleProviders: [provider],
+            preferredBackendRef: AgentBackendRefs.Provider(provider.Id));
+
+        Assert.Equal(AgentBackendRefs.Provider(provider.Id), panel.SelectedBackendRef);
+        panel.SelectedBackendRef = "";
+        Assert.Equal("", panel.BuildOptions().BackendRef);
     }
 
     [AvaloniaFact]

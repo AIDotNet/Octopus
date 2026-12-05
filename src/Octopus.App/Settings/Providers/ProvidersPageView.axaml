@@ -15,7 +15,7 @@
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
             <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
             <Setter Property="BorderThickness" Value="0,1,0,0" />
-            <Setter Property="Padding" Value="16,13" />
+            <Setter Property="Padding" Value="{DynamicResource OctopusSettingsRowPadding}" />
             <Setter Property="Cursor" Value="Hand" />
         </Style>
         <Style Selector="Border.provider-row:pointerover">
@@ -27,7 +27,7 @@
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
             <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
             <Setter Property="BorderThickness" Value="0,1,0,0" />
-            <Setter Property="Padding" Value="12,9" />
+            <Setter Property="Padding" Value="{DynamicResource OctopusSettingsRowPadding}" />
         </Style>
 
         <!-- Subtle ghost danger button -->
@@ -39,8 +39,8 @@
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
             <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="10" />
-            <Setter Property="Padding" Value="14" />
+            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusControl}" />
+            <Setter Property="Padding" Value="{DynamicResource OctopusSettingsSurfaceCardPadding}" />
             <Setter Property="Margin" Value="5" />
             <Setter Property="Cursor" Value="Hand" />
         </Style>
@@ -52,8 +52,8 @@
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource Background}" />
             <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="10" />
-            <Setter Property="Padding" Value="14,12" />
+            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusControl}" />
+            <Setter Property="Padding" Value="{DynamicResource OctopusSettingsSurfaceCardPadding}" />
             <Setter Property="Cursor" Value="Hand" />
         </Style>
         <Style Selector="Border.template-blank-card:pointerover">
@@ -64,7 +64,7 @@
 
     <Panel>
         <!-- ==================== VIEW 0: MAIN PROVIDERS LIST ==================== -->
-        <StackPanel Spacing="18" Margin="0,0,0,28" IsVisible="{Binding ShowMainList}">
+        <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}" Margin="0,0,0,28" IsVisible="{Binding ShowMainList}">
             <!-- Calm single-row header (subtitle tucked into HelpTip) -->
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -100,7 +100,7 @@
                     BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                     BorderThickness="1"
                     CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
-                    Padding="15,12">
+                    Padding="{DynamicResource OctopusSettingsCardPadding}">
                 <StackPanel Spacing="10">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <StackPanel Spacing="3" VerticalAlignment="Center">
@@ -405,8 +405,8 @@
                     Background="{arc:ArcDesignTokenResource Surface}"
                     BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                     BorderThickness="1"
-                    CornerRadius="10"
-                    Padding="12,10">
+                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                    Padding="{DynamicResource OctopusSettingsCardPadding}">
                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
                     <Border Width="34" Height="34"
                             CornerRadius="8"
@@ -445,8 +445,8 @@
                     <Border Background="{arc:ArcDesignTokenResource Surface}"
                             BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                             BorderThickness="1"
-                            CornerRadius="10"
-                            Padding="16">
+                            CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                            Padding="{DynamicResource OctopusSettingsSurfaceCardPadding}">
                         <StackPanel Spacing="12">
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -510,8 +510,8 @@
                     <Border Background="{arc:ArcDesignTokenResource Surface}"
                             BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                             BorderThickness="1"
-                            CornerRadius="10"
-                            Padding="16">
+                            CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                            Padding="{DynamicResource OctopusSettingsSurfaceCardPadding}">
                         <StackPanel Spacing="10">
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -592,8 +592,8 @@
                     <Border Background="{arc:ArcDesignTokenResource Surface}"
                             BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                             BorderThickness="1"
-                            CornerRadius="10"
-                            Padding="14,11">
+                            CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                            Padding="{DynamicResource OctopusSettingsSurfaceCardPadding}">
                         <StackPanel Spacing="10">
                             <arc:Button Variant="Ghost"
                                         Size="Small"
@@ -653,8 +653,8 @@
                     <Border Background="{arc:ArcDesignTokenResource Surface}"
                             BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                             BorderThickness="1"
-                            CornerRadius="10"
-                            Padding="13">
+                            CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                            Padding="{DynamicResource OctopusSettingsSurfaceCardPadding}">
                         <StackPanel Spacing="8">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <lucide:LucideIcon Kind="CheckCircle2" Size="14" Foreground="{arc:ArcDesignTokenResource Success}" VerticalAlignment="Center" />
@@ -681,8 +681,8 @@
                             Background="{arc:ArcDesignTokenResource Surface}"
                             BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                             BorderThickness="1"
-                            CornerRadius="10"
-                            Padding="13">
+                            CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                            Padding="{DynamicResource OctopusSettingsSurfaceCardPadding}">
                         <StackPanel Spacing="8">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <lucide:LucideIcon Kind="Star" Size="14" Foreground="{arc:ArcDesignTokenResource Warning}" VerticalAlignment="Center" />
@@ -700,8 +700,8 @@
                     <Border Background="{arc:ArcDesignTokenResource Surface}"
                             BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                             BorderThickness="1"
-                            CornerRadius="10"
-                            Padding="13">
+                            CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                            Padding="{DynamicResource OctopusSettingsSurfaceCardPadding}">
                         <StackPanel Spacing="8">
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -734,8 +734,8 @@
             <Border Background="{arc:ArcDesignTokenResource Surface}"
                     BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                     BorderThickness="1"
-                    CornerRadius="10"
-                    Padding="12,10">
+                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                    Padding="{DynamicResource OctopusSettingsCardPadding}">
                 <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
                     <arc:Button Variant="Secondary" Size="Small"
                                 IsEnabled="{Binding !IsBusy}"
@@ -762,12 +762,12 @@
         </StackPanel>
 
         <!-- ==================== VIEW 2: STEP 1 TEMPLATE GALLERY (SCHEME B) ==================== -->
-        <StackPanel Spacing="14" IsVisible="{Binding ShowTemplateGallery}">
+        <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}" IsVisible="{Binding ShowTemplateGallery}">
             <!-- Wizard Top Bar -->
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-                <arc:Button Variant="Ghost" Size="Small" Command="{Binding CancelWizardCommand}">
-                    <StackPanel Orientation="Horizontal" Spacing="4">
-                        <lucide:LucideIcon Kind="ArrowLeft" Size="14" />
+                <arc:Button Variant="Ghost" Size="Small" VerticalAlignment="Center" Command="{Binding CancelWizardCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <lucide:LucideIcon Kind="ArrowLeft" Size="14" VerticalAlignment="Center" />
                         <TextBlock Text="{l:AppLangResource ProvidersWizardBackToList}" VerticalAlignment="Center" />
                     </StackPanel>
                 </arc:Button>
@@ -841,7 +841,7 @@
                     Background="{arc:ArcDesignTokenResource Surface}"
                     BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                     BorderThickness="1"
-                    CornerRadius="10"
+                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
                     Padding="24,26">
                 <StackPanel Spacing="6" HorizontalAlignment="Center">
                     <lucide:LucideIcon Kind="Search" Size="22"

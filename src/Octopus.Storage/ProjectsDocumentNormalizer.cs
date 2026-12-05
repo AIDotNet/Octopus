@@ -36,7 +36,7 @@ internal static class ProjectsDocumentNormalizer
             project.Workspaces.RemoveAll(w => string.IsNullOrWhiteSpace(w.Path) && workspaceIds.Remove(w.Id));
             // One binding per host; incomplete ones are dropped.
             project.DeviceRepos ??= [];
-            var repoHosts = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> repoHosts = [with(StringComparer.Ordinal)];
             project.DeviceRepos.RemoveAll(b => b is null
                 || string.IsNullOrWhiteSpace(b.HostId)
                 || string.IsNullOrWhiteSpace(b.RemoteProjectId)
@@ -58,7 +58,7 @@ internal static class ProjectsDocumentNormalizer
                 project.AgentAccounts.Remove(key);
             }
             project.RunConfigurations ??= [];
-            var runConfigIds = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> runConfigIds = [with(StringComparer.Ordinal)];
             project.RunConfigurations.RemoveAll(c => c is null || string.IsNullOrWhiteSpace(c.Id) || !runConfigIds.Add(c.Id));
             foreach (var config in project.RunConfigurations)
             {

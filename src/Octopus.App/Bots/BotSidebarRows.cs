@@ -43,11 +43,16 @@ public interface IBotSidebarChatRow : INotifyPropertyChanged
     LucideIconKind Icon { get; }
     bool HostOnline { get; }
     bool IsSelected { get; }
+    bool IsRenaming { get; }
     bool NeedsYou { get; }
     bool IsWorking { get; }
     bool ShowTime { get; }
     string TimeText { get; }
     ICommand OpenCommand { get; }
+    bool IsDetachedWindow => false;
+    bool CanOpenInNewWindow => false;
+    string OpenInNewWindowTooltip => "";
+    ICommand? OpenInNewWindowCommand => null;
 }
 
 public interface IBotSidebarGroup : INotifyPropertyChanged
@@ -86,4 +91,5 @@ public sealed partial class BotChatRowViewModel : IBotSidebarChatRow
 {
     public bool HostOnline => true;
     ICommand IBotSidebarChatRow.OpenCommand => OpenCommand;
+    ICommand? IBotSidebarChatRow.OpenInNewWindowCommand => OpenInNewWindowCommand;
 }

@@ -5604,7 +5604,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             }
             else
             {
-                var known = new HashSet<string>(StringComparer.Ordinal);
+                HashSet<string> known = [with(StringComparer.Ordinal)];
                 foreach (var task in _ledger.Tasks.Values)
                 {
                     if (string.Equals(task.CallerItemId, callerItemId, StringComparison.Ordinal)) known.Add(task.TaskId);
@@ -5637,7 +5637,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 }
                 else
                 {
-                    var allowedFilter = new HashSet<string>(StringComparer.Ordinal);
+                    HashSet<string> allowedFilter = [with(StringComparer.Ordinal)];
                     foreach (var id in watched)
                     {
                         if (known.Contains(id)) allowedFilter.Add(id);
@@ -5742,7 +5742,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         List<(string, long)> reported = [];
         var observedThreads = new Dictionary<string, long>(StringComparer.Ordinal);
         var observedTasks = new Dictionary<string, long>(StringComparer.Ordinal);
-        var matchedIds = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> matchedIds = [with(StringComparer.Ordinal)];
         var tasksArr = new JsonArray();
         var threadsArr = new JsonArray();
 
@@ -9058,7 +9058,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         List<string> delegated;
         lock (_ledger.Gate)
         {
-            var ids = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> ids = [with(StringComparer.Ordinal)];
             if (turn is { TaskId: { Length: > 0 } parentTaskId })
             {
                 foreach (var childId in _ledger.GetUnfinishedChildTaskIds(parentTaskId))
@@ -9177,7 +9177,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
     private void NotifyTerminalLinkStopped(string itemId, string stoppedLinkId)
     {
-        var links = new HashSet<string>(StringComparer.Ordinal) { stoppedLinkId };
+        HashSet<string> links = [with(StringComparer.Ordinal), stoppedLinkId];
         AbortTasksForTarget(
             itemId,
             "The terminal link stopped before it answered.",
@@ -9347,7 +9347,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 }
 
                 // Close the thread(s) the target owed a reply on, recording why, so the other side sees the outcome.
-                var threadIds = new HashSet<string>(StringComparer.Ordinal);
+                HashSet<string> threadIds = [with(StringComparer.Ordinal)];
                 foreach (var p in drained)
                 {
                     if (p.ThreadId is { } pendingThread) threadIds.Add(pendingThread);
@@ -9438,7 +9438,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             reason);
         FlushReadyDeferredTurns();
         _ledger.SignalWaiters();
-        var affectedItems = new HashSet<string>(StringComparer.Ordinal) { targetItemId };
+        HashSet<string> affectedItems = [with(StringComparer.Ordinal), targetItemId];
         foreach (var n in notify) affectedItems.Add(n.CallerId);
         RaiseChangedForItems(CollabChangeKind.Topology, affectedItems);
 
@@ -9505,8 +9505,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         List<string> unstoppedLegacyHosts = [];
         var queue = new Queue<(string TaskId, string Reason)>();
         queue.Enqueue((rootTaskId, reason));
-        var visited = new HashSet<string>(StringComparer.Ordinal);
-        var affectedItems = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> visited = [with(StringComparer.Ordinal)];
+        HashSet<string> affectedItems = [with(StringComparer.Ordinal)];
         List<string> cancelledTaskIds = [];
 
         try
@@ -9643,7 +9643,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         List<CollabTurnRef> targets = [];
         if (removedDeliveryIds.Count > 0)
         {
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> seen = [with(StringComparer.Ordinal)];
             foreach (var deliveryId in removedDeliveryIds)
             {
                 if (!string.IsNullOrWhiteSpace(deliveryId) && seen.Add(deliveryId))
@@ -9806,7 +9806,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
     private int ComputeDelegationDepth(string itemId)
     {
         var depth = 0;
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
         var cur = _index.FindItem(itemId);
         while (cur?.ParentItemId is { Length: > 0 } parentId && seen.Add(parentId) && depth < 16)
         {
@@ -10497,7 +10497,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
     private void RaiseChangedForItems(CollabChangeKind kind, params string?[] itemIds)
     {
-        var unique = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> unique = [with(StringComparer.Ordinal)];
         foreach (var id in itemIds)
         {
             if (!string.IsNullOrWhiteSpace(id)) unique.Add(id);
@@ -10515,7 +10515,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             return;
         }
 
-        var targets = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> targets = [with(StringComparer.Ordinal)];
         foreach (var id in itemIds)
         {
             CollectRelatedObservers(id, targets);
@@ -10561,7 +10561,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
     private void NotifyRelatedItemObservers(string changedItemId, CollabChangeKind kind)
     {
-        var targets = new HashSet<string>(StringComparer.Ordinal);
+        HashSet<string> targets = [with(StringComparer.Ordinal)];
         CollectRelatedObservers(changedItemId, targets);
         List<Action<string?, CollabChangeKind>> callbacks = [];
         lock (_observerGate)

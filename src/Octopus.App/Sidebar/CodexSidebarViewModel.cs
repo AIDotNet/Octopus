@@ -18,6 +18,8 @@ namespace Octopus.App.Sidebar;
 /// <summary>One chat/session row inside a project node or the Recent section of the Codex single-column tree sidebar.</summary>
 public sealed partial class CodexSessionItemViewModel : ObservableObject
 {
+    private readonly Action<string, string?>? _rename;
+
     public CodexSessionItemViewModel(
         string projectId,
         string projectName,
@@ -25,7 +27,8 @@ public sealed partial class CodexSessionItemViewModel : ObservableObject
         string title,
         ProjectItemKind kind,
         bool isActive,
-        Action<string, string> activate)
+        Action<string, string> activate,
+        Action<string, string?>? rename = null)
     {
         ProjectId = projectId;
         ProjectName = projectName;
@@ -33,15 +36,22 @@ public sealed partial class CodexSessionItemViewModel : ObservableObject
         Title = title;
         Kind = kind;
         IsActive = isActive;
+        _rename = rename;
         ActivateCommand = new RelayCommand(() => activate(ProjectId, ItemId));
+        BeginRenameCommand = new RelayCommand(() =>
+        {
+            if (CanRename) IsRenaming = true;
+        });
     }
 
     public string ProjectId { get; }
     public string ProjectName { get; }
     public string ItemId { get; }
-    public string Title { get; }
+    [ObservableProperty] public partial string Title { get; set; }
     public ProjectItemKind Kind { get; }
+    public bool CanRename => _rename is not null && Kind is ProjectItemKind.Agent or ProjectItemKind.Terminal;
     [ObservableProperty] public partial bool IsActive { get; set; }
+    [ObservableProperty] public partial bool IsRenaming { get; set; }
     public LucideIconKind IconKind => Kind switch
     {
         ProjectItemKind.Terminal => LucideIconKind.Terminal,
@@ -51,6 +61,16 @@ public sealed partial class CodexSessionItemViewModel : ObservableObject
     };
 
     public IRelayCommand ActivateCommand { get; }
+    public IRelayCommand BeginRenameCommand { get; }
+
+    public void CommitRename(string? newTitle)
+    {
+        if (!IsRenaming) return;
+        IsRenaming = false;
+        _rename?.Invoke(ItemId, newTitle);
+    }
+
+    public void CancelRename() => IsRenaming = false;
 }
 
 /// <summary>One project row with its collapsible chat children in the Codex single-column tree sidebar.</summary>
@@ -530,6 +550,11 @@ public sealed partial class CodexSidebarViewModel : ObservableObject, IDisposabl
                 RefreshSelectionInPlace();
                 return;
             }
+            if (e.Kind == ProjectChangeKind.ItemTitle && SearchText.Trim().Length == 0 && e.Item is { } renamed)
+            {
+                RefreshSessionTitleInPlace(renamed.Id, renamed.DisplayTitle);
+                return;
+            }
             Rebuild();
         });
     }
@@ -555,6 +580,30 @@ public sealed partial class CodexSidebarViewModel : ObservableObject, IDisposabl
                 && string.Equals(session.ItemId, activeItemId, StringComparison.Ordinal);
         }
     }
+
+    private void RefreshSessionTitleInPlace(string itemId, string title)
+    {
+        foreach (var node in VisibleProjects)
+        {
+            foreach (var session in node.Sessions)
+            {
+                if (string.Equals(session.ItemId, itemId, StringComparison.Ordinal)) session.Title = title;
+            }
+        }
+        foreach (var node in HiddenProjects)
+        {
+            foreach (var session in node.Sessions)
+            {
+                if (string.Equals(session.ItemId, itemId, StringComparison.Ordinal)) session.Title = title;
+            }
+        }
+        foreach (var session in RecentSessions)
+        {
+            if (string.Equals(session.ItemId, itemId, StringComparison.Ordinal)) session.Title = title;
+        }
+    }
+
+    private void RenameSession(string itemId, string? newTitle) => _projects.RenameItem(itemId, newTitle);
 
     private static void UpdateNodeSelection(CodexProjectNodeViewModel node, string? currentId, string? activeItemId)
     {
@@ -615,11 +664,11 @@ public sealed partial class CodexSidebarViewModel : ObservableObject, IDisposabl
                 }
                 var isActive = string.Equals(currentId, project.Id, StringComparison.Ordinal)
                     && string.Equals(project.ActiveItemId, item.Id, StringComparison.Ordinal);
-                var vm = new CodexSessionItemViewModel(project.Id, project.Name, item.Id, item.DisplayTitle, item.Kind, isActive, ActivateSession);
+                var vm = new CodexSessionItemViewModel(project.Id, project.Name, item.Id, item.DisplayTitle, item.Kind, isActive, ActivateSession, RenameSession);
                 sessions.Add(vm);
                 if (!project.IsHidden && recent.Count < 8)
                 {
-                    recent.Add(vm);
+                    recent.Add(new CodexSessionItemViewModel(project.Id, project.Name, item.Id, item.DisplayTitle, item.Kind, isActive, ActivateSession, RenameSession));
                 }
             }
 

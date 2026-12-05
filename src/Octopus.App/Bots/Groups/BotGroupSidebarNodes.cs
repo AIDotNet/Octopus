@@ -12,6 +12,7 @@ public sealed partial class BotGroupRoomRowViewModel : ObservableObject
 {
     private readonly Action<BotGroupRoomRowViewModel> _open;
     private readonly Func<BotGroupRoomRowViewModel, Task>? _delete;
+    private readonly Action<BotGroupRoomRowViewModel>? _openInNewWindow;
 
     public BotGroupRoomRowViewModel(
         string groupId,
@@ -21,7 +22,9 @@ public sealed partial class BotGroupRoomRowViewModel : ObservableObject
         bool isSelected,
         int pendingApprovalCount,
         Action<BotGroupRoomRowViewModel> open,
-        Func<BotGroupRoomRowViewModel, Task>? delete = null)
+        Func<BotGroupRoomRowViewModel, Task>? delete = null,
+        Action<BotGroupRoomRowViewModel>? openInNewWindow = null,
+        bool isDetachedWindow = false)
     {
         GroupId = groupId;
         ThreadId = threadId;
@@ -32,6 +35,8 @@ public sealed partial class BotGroupRoomRowViewModel : ObservableObject
         Icon = isMainRoom ? LucideIconKind.MessagesSquare : LucideIconKind.Hash;
         _open = open;
         _delete = delete;
+        _openInNewWindow = openInNewWindow;
+        IsDetachedWindow = isDetachedWindow;
     }
 
     public string GroupId { get; }
@@ -49,8 +54,20 @@ public sealed partial class BotGroupRoomRowViewModel : ObservableObject
 
     [ObservableProperty] public partial bool IsSelected { get; set; }
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(OpenInNewWindowTooltip))]
+    public partial bool IsDetachedWindow { get; set; }
+
+    public bool CanOpenInNewWindow => _openInNewWindow is not null;
+
+    public string OpenInNewWindowTooltip => AppLangResources.Get(
+        IsDetachedWindow ? AppLangResourceKind.FocusDetachedWindow : AppLangResourceKind.OpenInNewWindow);
+
     [RelayCommand]
     private void Open() => _open(this);
+
+    [RelayCommand]
+    private void OpenInNewWindow() => _openInNewWindow?.Invoke(this);
 
     [RelayCommand]
     private Task DeleteAsync() => CanDelete && _delete is not null ? _delete(this) : Task.CompletedTask;
@@ -64,6 +81,7 @@ public sealed partial class BotGroupTreeNodeViewModel : ObservableObject
     private readonly Func<BotGroupTreeNodeViewModel, Task> _manageMembers;
     private readonly Func<BotGroupTreeNodeViewModel, Task> _rename;
     private readonly Func<BotGroupTreeNodeViewModel, Task> _delete;
+    private readonly Action<BotGroupTreeNodeViewModel>? _openInNewWindow;
 
     public BotGroupTreeNodeViewModel(
         BotGroupDefinition group,
@@ -78,7 +96,8 @@ public sealed partial class BotGroupTreeNodeViewModel : ObservableObject
         Func<BotGroupTreeNodeViewModel, Task> newThread,
         Func<BotGroupTreeNodeViewModel, Task> manageMembers,
         Func<BotGroupTreeNodeViewModel, Task> rename,
-        Func<BotGroupTreeNodeViewModel, Task> delete)
+        Func<BotGroupTreeNodeViewModel, Task> delete,
+        Action<BotGroupTreeNodeViewModel>? openInNewWindow = null)
     {
         GroupId = group.Id;
         GroupRevision = group.Revision;
@@ -104,6 +123,7 @@ public sealed partial class BotGroupTreeNodeViewModel : ObservableObject
         _manageMembers = manageMembers;
         _rename = rename;
         _delete = delete;
+        _openInNewWindow = openInNewWindow;
     }
 
     public string GroupId { get; }
@@ -157,6 +177,11 @@ public sealed partial class BotGroupTreeNodeViewModel : ObservableObject
 
     [RelayCommand]
     private Task RenameAsync() => _rename(this);
+
+    public bool CanOpenInNewWindow => _openInNewWindow is not null;
+
+    [RelayCommand]
+    private void OpenInNewWindow() => _openInNewWindow?.Invoke(this);
 
     [RelayCommand]
     private Task DeleteAsync() => _delete(this);

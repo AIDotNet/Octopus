@@ -50,6 +50,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     private readonly IDialogService? _dialogs;
     private readonly Remote.RemoteClientRuntime? _remoteRuntime;
     private readonly Remote.RemoteProjects? _remoteProjects;
+    private readonly Windows.IDetachedWindowService? _detachedWindows;
     /// <summary>Per item, outliving the rows: a rebuild (a filter, a new tab) keeps what the user opened.</summary>
     private readonly Dictionary<string, SubagentListViewModel> _subagentLists = [];
     private readonly Dictionary<string, bool> _childrenCollapsed = [];
@@ -109,7 +110,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         IWorkspaceConvergenceService? convergence = null,
         IDialogService? dialogs = null,
         Remote.RemoteClientRuntime? remoteRuntime = null,
-        Remote.RemoteProjects? remoteProjects = null)
+        Remote.RemoteProjects? remoteProjects = null,
+        Windows.IDetachedWindowService? detachedWindows = null)
     {
         _subagents = subagents;
         _accounts = accounts;
@@ -127,6 +129,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         _dialogs = dialogs;
         _remoteRuntime = remoteRuntime;
         _remoteProjects = remoteProjects;
+        _detachedWindows = detachedWindows;
+        _detachedWindows?.Changed += OnDetachedWindowChanged;
         _sandboxes?.BindingChanged += OnSandboxBindingChanged;
         _collab?.Changed += OnCollabChanged;
         _devices?.Changed += OnDevicesChanged;
@@ -233,8 +237,22 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         }
         _activity.Changed -= OnActivityChanged;
         _projects.Changed -= OnProjectsChanged;
+        _detachedWindows?.Changed -= OnDetachedWindowChanged;
         WeakReferenceMessenger.Default.UnregisterAll(this);
     }
+
+    private void OnDetachedWindowChanged(object? sender, string key) => UiContext.Run(() =>
+    {
+        if (_disposed) return;
+        var isDetached = _detachedWindows?.IsDetached(key) == true;
+        foreach (var row in Items)
+        {
+            if (row.FindRecursive(key) is { } match)
+            {
+                match.IsDetachedWindow = isDetached;
+            }
+        }
+    });
 
     private readonly BatchObservableCollection<ItemRowViewModel> _items = [];
     private readonly BatchObservableCollection<ItemRowViewModel> _flatItems = [];
@@ -701,7 +719,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         if (project is not null)
         {
             var filter = Filter.Trim();
-            var rowsById = new Dictionary<string, ItemRowViewModel>(StringComparer.Ordinal);
+            Dictionary<string, ItemRowViewModel> rowsById = [with(StringComparer.Ordinal)];
             var orderedRows = new List<ItemRowViewModel>();
 
             var sessionItems = ProjectLocation.IsOnRemoteHost(project)
@@ -722,7 +740,14 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                     item,
                     SubtitleOf(project, item),
                     item.Id == project.ActiveItemId,
-                    r => _projects.ActivateItem(r.Id),
+                    r =>
+                    {
+                        if (_detachedWindows?.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(r.Id)) == true)
+                        {
+                            return;
+                        }
+                        _projects.ActivateItem(r.Id);
+                    },
                     (r, title) => _projects.RenameItem(r.Id, title),
                     r => _workspace.RestartItemAsync(r.Id),
                     r => _workspace.MoveToNewGroup(r.Id),
@@ -737,7 +762,9 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                         : null,
                     removeWorkspace: itemWs is not null && IsDelegatedWorkspace(itemWs) && _workspaces is not null
                         ? () => _workspaces.RemoveWithConfirmAsync(project, itemWs)
-                        : null);
+                        : null,
+                    openInNewWindow: _detachedWindows is not null ? r => _detachedWindows.OpenProjectItem(r.Id) : null);
+                row.IsDetachedWindow = _detachedWindows?.IsDetached(Windows.DetachedWindowKeys.ForItem(item.Id)) == true;
                 row.IsChildrenExpanded = !_childrenCollapsed.GetValueOrDefault(item.Id, false);
                 row.Show(_activity.Of(item.Id));
                 row.Subagents = _subagentLists.GetValueOrDefault(item.Id);
@@ -778,7 +805,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             }
 
             // Nest spawned child agents directly underneath the parent agent that created them (Scheme C).
-            var nestedWorkspaceIds = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> nestedWorkspaceIds = [with(StringComparer.Ordinal)];
             foreach (var row in orderedRows)
             {
                 var nested = !string.IsNullOrEmpty(row.Item.ParentItemId)
@@ -1151,7 +1178,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             IReadOnlyList<(string Id, string Path)> snapshots,
             string? repoProjectPath)
         {
-            var issues = new Dictionary<string, WorkspacePathIssue>(StringComparer.Ordinal);
+            Dictionary<string, WorkspacePathIssue> issues = [with(StringComparer.Ordinal)];
             foreach (var (id, wsPath) in snapshots)
             {
                 var issue = WorktreeHealth.Check(wsPath, repoProjectPath);
@@ -1504,7 +1531,12 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         var definition = _catalog.Find(item.AgentId);
         if (definition is null) return null;
         var profile = _settings.Current.Agents.ProfileOf(definition.Id);
-        if (_backends is not null && ExecutionTargets.For(project, item).IsLocal)
+        var isLocal = ExecutionTargets.For(project, item).IsLocal;
+        if (!isLocal)
+        {
+            return null;
+        }
+        if (_backends is not null)
         {
             var preferredRef = !string.IsNullOrWhiteSpace(item.Launch?.BackendRef)
                 ? item.Launch!.BackendRef

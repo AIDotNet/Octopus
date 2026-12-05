@@ -175,6 +175,8 @@ public sealed class CoWorkGatewayProxyTests
 
     private sealed class FakeCoWorkBridge(string baseUrl, string localKey) : ICoWorkProviderBridge
     {
+        public bool IsSignedIn => true;
+
         public Task<CoWorkRuntimeEndpoint?> ResolveRuntimeEndpointAsync(ProviderProtocol protocol, CancellationToken cancellationToken = default) =>
             Task.FromResult<CoWorkRuntimeEndpoint?>(new CoWorkRuntimeEndpoint(baseUrl, localKey));
     }
