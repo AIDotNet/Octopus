@@ -447,6 +447,7 @@ public sealed class AgentUsagePluginTests
         await Harness.WaitUntil(() => harness.Usage.Get("cursor")?.Snapshot["windows"]?.AsArray().Count > 0, 10_000);
         var snapshot = harness.Usage.Get("cursor")!.Snapshot;
         Assert.Equal("Ultra", snapshot["plan"]!.GetValue<string>());
+        Assert.Equal("cli", snapshot["credentialSource"]!.GetValue<string>());
         Assert.Contains("cursor:usage:", agents.ProbeRequests);
         Assert.DoesNotContain("cursor:account:", agents.ProbeRequests);
         var windows = snapshot["windows"]!.AsArray();
@@ -469,18 +470,21 @@ public sealed class AgentUsagePluginTests
         Assert.Contains("7d Other", text);
         Assert.Contains("7d On-demand", text);
         Assert.Contains("7d Plan", text);
+        Assert.Contains("Cursor CLI", text);
     }
 
-    [Fact]
-    public async Task Cursor_UnavailableProbe_BecomesALocalizedDashboardHintAndPopover()
+    [Theory]
+    [InlineData("staleToken")]
+    [InlineData("encryptedDesktopUnsupported")]
+    public async Task Cursor_UnavailableProbe_BecomesALocalizedDashboardHintAndPopover(string failureKind)
     {
         var (harness, manager, agents) = await StartAsync((_, a) =>
-            a.CursorUsageData = JsonNode.Parse("""{"status":"unavailable","failureKind":"staleToken","isUnlimited":false,"windows":[]}"""));
+            a.CursorUsageData = JsonNode.Parse($$"""{"status":"unavailable","failureKind":"{{failureKind}}","isUnlimited":false,"windows":[]}"""));
         await using var _ = harness;
 
         await Harness.WaitUntil(() => harness.Usage.Get("cursor")?.Snapshot["unavailable"] is not null, 10_000);
         var snapshot = harness.Usage.Get("cursor")!.Snapshot;
-        Assert.Equal("staleToken", snapshot["unavailable"]!["reason"]!.GetValue<string>());
+        Assert.Equal(failureKind, snapshot["unavailable"]!["reason"]!.GetValue<string>());
         Assert.True(snapshot["retry"]!.GetValue<bool>());
         Assert.Equal("https://cursor.com/dashboard?tab=usage", snapshot["unavailable"]!["action"]!["url"]!.GetValue<string>());
         Assert.Empty(snapshot["windows"]!.AsArray());
@@ -494,6 +498,34 @@ public sealed class AgentUsagePluginTests
         var tree = JsonNode.Parse(await plugin.InvokeAsync("view.render", [instance], TimeSpan.FromSeconds(5), cancellationToken: TestContext.Current.CancellationToken))!;
         var text = tree.ToJsonString(new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         Assert.True(text.Contains("Open dashboard") || text.Contains("打开控制台"), text);
+        if (failureKind == "encryptedDesktopUnsupported")
+        {
+            Assert.Contains("Windows", text);
+            Assert.Contains("Cursor CLI", text);
+        }
+    }
+
+    [Fact]
+    public async Task Cursor_new_account_with_a_timeout_discards_the_previous_accounts_quota()
+    {
+        var (harness, manager, agents) = await StartAsync();
+        await using var _ = harness;
+
+        await Harness.WaitUntil(() => harness.Usage.Get("cursor")?.Snapshot["windows"]?.AsArray().Count > 0, 10_000);
+        agents.CursorUsageError = "Timeout";
+        agents.CursorUsageData = JsonNode.Parse("""{"credentialSource":"cli","credentialSubjectHash":"0123456789abcdef"}""");
+        await manager.ExecuteCommandAsync("octopus.agent-usage.refresh", cancellationToken: TestContext.Current.CancellationToken);
+        Assert.NotEmpty(harness.Usage.Get("cursor")!.Snapshot["windows"]!.AsArray());
+
+        agents.CursorUsageData = JsonNode.Parse("""{"credentialSource":"desktop","credentialSubjectHash":"fedcba9876543210"}""");
+        await manager.ExecuteCommandAsync("octopus.agent-usage.refresh", cancellationToken: TestContext.Current.CancellationToken);
+        await Harness.WaitUntil(() => harness.Usage.Get("cursor")?.Snapshot["credentialSource"]?.GetValue<string>() == "desktop", 10_000);
+
+        var snapshot = harness.Usage.Get("cursor")!.Snapshot;
+        Assert.Empty(snapshot["windows"]!.AsArray());
+        Assert.Null(snapshot["plan"]);
+        Assert.Equal("usageUnavailable", snapshot["unavailable"]!["reason"]!.GetValue<string>());
+        Assert.True(snapshot["retry"]!.GetValue<bool>());
     }
 
     [Fact]
@@ -1576,6 +1608,7 @@ public sealed class AgentUsagePluginTests
         public ConcurrentQueue<string> ProbeRequests { get; } = new();
 
         public JsonNode? CursorUsageData { get; set; }
+        public string? CursorUsageError { get; set; }
 
         /// <summary>Agent ids whose next probe should fail once, then succeed normally.</summary>
         public ConcurrentDictionary<string, bool> FailNextProbes { get; } = new();
@@ -1623,7 +1656,7 @@ public sealed class AgentUsagePluginTests
                 var futureWeekIso = DateTimeOffset.UtcNow.AddDays(5).ToString("O");
                 var futureMs = DateTimeOffset.UtcNow.AddDays(5).ToUnixTimeMilliseconds();
                 var cursorUsageData = CursorUsageData?.DeepClone() ?? JsonNode.Parse($$"""
-                    { "status": "ok", "plan": "unified_ultra", "isUnlimited": false, "windows": [
+                    { "status": "ok", "plan": "unified_ultra", "isUnlimited": false, "credentialSource": "cli", "credentialSubjectHash": "0123456789abcdef", "windows": [
                       { "id": "cursor_models", "name": "Cursor Models", "usedPercent": 42, "windowMinutes": 10080, "resetsAt": {{futureMs}} },
                       { "id": "other_models", "name": "Other Models", "usedPercent": 12, "windowMinutes": 10080, "resetsAt": {{futureMs}} },
                       { "id": "on_demand", "name": "On-demand", "usedPercent": 8, "windowMinutes": 10080, "resetsAt": {{futureMs}} },
@@ -1675,7 +1708,8 @@ public sealed class AgentUsagePluginTests
                     },
                     "cursor" when probe == "usage" => new JsonObject
                     {
-                        ["ok"] = true,
+                        ["ok"] = CursorUsageError is null,
+                        ["error"] = CursorUsageError,
                         ["account"] = "",
                         ["completedAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                         ["data"] = cursorUsageData,

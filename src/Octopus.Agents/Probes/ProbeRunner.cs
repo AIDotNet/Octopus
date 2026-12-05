@@ -114,7 +114,9 @@ public sealed partial class ProbeRunner : IProbeRunner, IDisposable
             }
             if (state.RetryAt is { } retryAt && now < retryAt)
             {
-                return Immediate(request, account, ProbeErrorKind.BackingOff, state.LastFailure?.Message ?? "failed recently") with { RetryAt = retryAt };
+                return Immediate(request, account, ProbeErrorKind.BackingOff, state.LastFailure?.Message ?? "failed recently")
+                    with
+                { RetryAt = retryAt, Json = state.LastFailure?.Json };
             }
             if (state.InFlight is null)
             {
@@ -213,7 +215,7 @@ public sealed partial class ProbeRunner : IProbeRunner, IDisposable
             state.InFlight = null;
             if (result.Success)
             {
-                state.LastSuccess = outcome.Cacheable ? result : null;
+                state.LastSuccess = result;
                 state.Failures = 0;
                 state.RetryAt = null;
                 state.LastFailure = null;

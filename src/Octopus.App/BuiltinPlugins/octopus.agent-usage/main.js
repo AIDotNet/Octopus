@@ -295,14 +295,26 @@ async function refreshCursor({ force = false } = {}) {
   if (!force && isFresh('cursor', '', CURSOR_FRESH)) return;
   const result = useUsageProbe ? await agents.runProbe('cursor', 'usage') : await agents.runProbe('cursor', 'account');
   const entry = state.get('cursor');
+  const snapshot = useUsageProbe ? adapters.cursorFromUsage(result.data) : adapters.cursorFromAbout(result.data);
+  const previous = entry.snapshots.get('')?.snapshot;
+  if (previous && snapshot.credentialSubjectHash && snapshot.credentialSubjectHash !== previous.credentialSubjectHash) {
+    entry.snapshots.delete('');
+    let changed = false;
+    for (const key of notices.keys()) {
+      if (key.startsWith('cursor::')) {
+        notices.delete(key);
+        changed = true;
+      }
+    }
+    if (changed) saveNotices();
+  }
   if (result.ok) {
     entry.error = undefined;
-    publish('cursor', '', useUsageProbe ? adapters.cursorFromUsage(result.data) : adapters.cursorFromAbout(result.data), result.completedAt);
+    publish('cursor', '', snapshot, result.completedAt);
   } else {
     entry.error = result.message ?? result.error;
     if (!entry.snapshots.has('')) {
-      const unavailable = useUsageProbe ? adapters.cursorFromUsage(undefined) : adapters.cursorFromAbout(undefined);
-      publish('cursor', '', { ...unavailable, plan: undefined, retry: true });
+      publish('cursor', '', { ...snapshot, plan: undefined, retry: true });
     } else {
       refreshViews();
     }

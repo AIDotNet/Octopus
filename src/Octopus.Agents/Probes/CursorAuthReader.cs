@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -8,7 +7,7 @@ using Octopus.Platform;
 
 namespace Octopus.Agents.Probes;
 
-internal enum CursorAuthReadStatus { Missing, Error, Ok }
+internal enum CursorAuthReadStatus { Missing, Error, Ok, EncryptedDesktopUnsupported }
 internal enum CursorAuthSource { Keychain, Cli, Desktop }
 internal enum CursorAuthPlatform { MacOS, Windows, Linux }
 
@@ -50,7 +49,6 @@ internal sealed class CursorAuthReader : ICursorAuthReader
     private const string DpapiError = "Unable to decrypt the Cursor CLI login";
     private const string IdeKeyError = "Unable to read the Cursor IDE encryption key";
 
-    private static readonly ConcurrentDictionary<string, Lazy<Task<TokenReadResult>>> LinuxKeyringCache = new(StringComparer.Ordinal);
     private readonly IProcessRunner _processes;
     private readonly CursorAuthReaderOptions _options;
 
@@ -87,7 +85,7 @@ internal sealed class CursorAuthReader : ICursorAuthReader
         }
         else if (platform == CursorAuthPlatform.Linux && cliFile.Status == TokenReadStatus.InKeyring)
         {
-            var keyring = await ReadLinuxKeyringAsync(cliAuthPath, environment, cancellationToken).ConfigureAwait(false);
+            var keyring = await ReadLinuxKeyringAsync(environment, cancellationToken).ConfigureAwait(false);
             if (keyring.Status == TokenReadStatus.Error && keyring.Message is { } error) errors.Add(error);
             if (keyring.Status == TokenReadStatus.Ok && LiveOrExpired(keyring.Token, CursorAuthSource.Keychain) is { } keyringSession) return CursorAuthReadResult.OkResult(keyringSession);
         }
@@ -103,7 +101,12 @@ internal sealed class CursorAuthReader : ICursorAuthReader
         var desktop = await ReadDesktopRowsAsync(desktopDbPath, cancellationToken).ConfigureAwait(false);
         if (desktop.AccessToken is { Length: > 0 } storedToken)
         {
-            var decoded = platform == CursorAuthPlatform.Windows && storedToken.StartsWith(SafeStoragePrefix, StringComparison.Ordinal)
+            var isEncrypted = storedToken.StartsWith(SafeStoragePrefix, StringComparison.Ordinal);
+            if (isEncrypted && platform != CursorAuthPlatform.Windows)
+            {
+                return new CursorAuthReadResult(CursorAuthReadStatus.EncryptedDesktopUnsupported, null, null);
+            }
+            var decoded = isEncrypted
                 ? DecodeWindowsIdeToken(storedToken, desktopDbPath)
                 : new TokenReadResult(TokenReadStatus.Ok, storedToken, null);
             if (decoded.Status == TokenReadStatus.Error && decoded.Message is { } ideError) return CursorAuthReadResult.ErrorResult(ideError);
@@ -132,24 +135,7 @@ internal sealed class CursorAuthReader : ICursorAuthReader
         return new TokenReadResult(TokenReadStatus.Error, null, KeychainError);
     }
 
-    private async Task<TokenReadResult> ReadLinuxKeyringAsync(string authPath, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
-    {
-        DateTime mtime;
-        try
-        {
-            if (!File.Exists(authPath)) return new TokenReadResult(TokenReadStatus.Missing, null, null);
-            mtime = File.GetLastWriteTimeUtc(authPath);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return new TokenReadResult(TokenReadStatus.Missing, null, null);
-        }
-        var key = authPath + '\0' + mtime.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var lazy = LinuxKeyringCache.GetOrAdd(key, _ => new Lazy<Task<TokenReadResult>>(() => ReadLinuxKeyringUncachedAsync(environment, cancellationToken), LazyThreadSafetyMode.ExecutionAndPublication));
-        return await lazy.Value.ConfigureAwait(false);
-    }
-
-    private async Task<TokenReadResult> ReadLinuxKeyringUncachedAsync(IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
+    private async Task<TokenReadResult> ReadLinuxKeyringAsync(IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
     {
         var result = await _processes.RunAsync("secret-tool", ["search", "service", "cursor-credentials", "account", "cursor-user"],
             environment, null, TimeSpan.FromSeconds(10), cancellationToken).ConfigureAwait(false);

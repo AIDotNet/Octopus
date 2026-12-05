@@ -84,13 +84,12 @@ public sealed class CursorUsageProbeTests
     }
 
     [Fact]
-    public async Task Missing_credentials_are_structured_unavailable_and_not_cacheable()
+    public async Task Missing_credentials_are_structured_unavailable()
     {
         var probe = new CursorUsageProbe(new FakeAuth(CursorAuthReadResult.MissingResult()), _ => throw new InvalidOperationException("no HTTP expected"));
 
         var outcome = await probe.RunAsync(new AgentProbe(), new Dictionary<string, string>(), CancellationToken.None);
 
-        Assert.False(outcome.Cacheable);
         using var json = OutcomeJson(outcome);
         Assert.Equal("unavailable", json.RootElement.GetProperty("status").GetString());
         Assert.Equal("missingCredentials", json.RootElement.GetProperty("failureKind").GetString());
@@ -127,10 +126,11 @@ public sealed class CursorUsageProbeTests
 
         var outcome = await probe.RunAsync(new AgentProbe(), new Dictionary<string, string>(), CancellationToken.None);
 
-        Assert.True(outcome.Cacheable);
         using var json = OutcomeJson(outcome);
         Assert.Equal("ok", json.RootElement.GetProperty("status").GetString());
         Assert.Equal("pro", json.RootElement.GetProperty("plan").GetString());
+        Assert.Equal("cli", json.RootElement.GetProperty("credentialSource").GetString());
+        Assert.Matches("^[a-f0-9]{16}$", json.RootElement.GetProperty("credentialSubjectHash").GetString()!);
         var windows = json.RootElement.GetProperty("windows").EnumerateArray().ToArray();
         Assert.Equal(["cursor_models", "other_models", "on_demand", "plan"], windows.Select(w => w.GetProperty("id").GetString()!).ToArray());
         Assert.Equal(42, windows[0].GetProperty("usedPercent").GetDouble());
@@ -195,7 +195,7 @@ public sealed class CursorUsageProbeTests
     }
 
     [Fact]
-    public async Task Summary_401_is_structured_stale_token_and_not_cacheable()
+    public async Task Summary_401_is_structured_stale_token()
     {
         var handler = new FakeHttpMessageHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = new StringContent("{}") }));
         var raw = Jwt("auth0|user_123");
@@ -203,7 +203,6 @@ public sealed class CursorUsageProbeTests
 
         var outcome = await probe.RunAsync(new AgentProbe(), new Dictionary<string, string>(), CancellationToken.None);
 
-        Assert.False(outcome.Cacheable);
         using var json = OutcomeJson(outcome);
         Assert.Equal("unavailable", json.RootElement.GetProperty("status").GetString());
         Assert.Equal("staleToken", json.RootElement.GetProperty("failureKind").GetString());
@@ -313,6 +312,19 @@ public sealed class CursorUsageProbeTests
     }
 
     [Fact]
+    public void Default_http_handler_never_inherits_a_proxy_from_the_process_or_os()
+    {
+        using var noProxy = (HttpClientHandler)CursorUsageProbe.CreateDefaultHandler(new Dictionary<string, string>());
+        Assert.False(noProxy.UseProxy);
+        Assert.Null(noProxy.Proxy);
+
+        using var invalidProxy = (HttpClientHandler)CursorUsageProbe.CreateDefaultHandler(
+            new Dictionary<string, string> { ["HTTPS_PROXY"] = "file:///not-a-proxy" });
+        Assert.False(invalidProxy.UseProxy);
+        Assert.Null(invalidProxy.Proxy);
+    }
+
+    [Fact]
     public void Default_http_handler_handles_wildcard_no_proxy_without_throwing()
     {
         using var bypassAll = (HttpClientHandler)CursorUsageProbe.CreateDefaultHandler(new Dictionary<string, string>
@@ -347,7 +359,6 @@ public sealed class CursorUsageProbeTests
 
         var outcome = await probe.RunAsync(new AgentProbe(), new Dictionary<string, string>(), CancellationToken.None);
 
-        Assert.True(outcome.Cacheable);
         using var json = OutcomeJson(outcome);
         var window = Assert.Single(json.RootElement.GetProperty("windows").EnumerateArray());
         Assert.Equal("plan", window.GetProperty("id").GetString());
@@ -380,13 +391,13 @@ public sealed class CursorUsageProbeTests
     }
 
     [Fact]
-    public async Task Runner_accepts_cursor_usage_without_an_executable_and_only_cacheable_results_use_min_interval()
+    public async Task Runner_reuses_missing_credentials_until_the_next_probe_interval()
     {
         var outcomes = new Queue<ProbeOutcome>(
         [
-            new ProbeOutcome(ProbeErrorKind.None, null, """{"status":"unavailable","failureKind":"missingCredentials","isUnlimited":false,"windows":[]}""", Cacheable: false),
-            new ProbeOutcome(ProbeErrorKind.None, null, """{"status":"ok","isUnlimited":false,"windows":[]}""", Cacheable: true),
-            new ProbeOutcome(ProbeErrorKind.None, null, """{"status":"ok","isUnlimited":false,"windows":[]}""", Cacheable: true),
+            new ProbeOutcome(ProbeErrorKind.None, null, """{"status":"unavailable","failureKind":"missingCredentials","isUnlimited":false,"windows":[]}"""),
+            new ProbeOutcome(ProbeErrorKind.None, null, """{"status":"ok","isUnlimited":false,"windows":[]}"""),
+            new ProbeOutcome(ProbeErrorKind.None, null, """{"status":"ok","isUnlimited":false,"windows":[]}"""),
         ]);
         var usage = new ScriptedCursorUsageProbe(() => outcomes.Dequeue());
         var time = new ManualTime(Now);
@@ -404,12 +415,50 @@ public sealed class CursorUsageProbeTests
 
         Assert.True(first.Success);
         Assert.True(second.Success);
+        Assert.True(second.FromCache);
+        Assert.Equal(first.Json, second.Json);
         Assert.True(cached.FromCache);
-        Assert.Equal(2, usage.Calls);
+        Assert.Equal(1, usage.Calls);
 
-        time.Advance(TimeSpan.FromSeconds(61));
-        await runner.RunAsync(new ProbeRequest(definition, "usage", "", environment));
-        Assert.Equal(3, usage.Calls);
+        time.Advance(TimeSpan.FromSeconds(60));
+        var refreshed = await runner.RunAsync(new ProbeRequest(definition, "usage", "", environment));
+        Assert.False(refreshed.FromCache);
+        Assert.Contains("\"status\":\"ok\"", refreshed.Json);
+        Assert.Equal(2, usage.Calls);
+    }
+
+    [Theory]
+    [InlineData("/api/usage-summary")]
+    [InlineData("/api/dashboard/get-current-period-usage")]
+    [InlineData("/api/usage")]
+    public async Task Response_body_timeout_is_recorded_as_timeout_and_enters_backoff(string timedOutPath)
+    {
+        var calls = 0;
+        var handler = new FakeHttpMessageHandler(request =>
+        {
+            calls++;
+            if (request.RequestUri!.AbsolutePath == timedOutPath)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingResponseStream()) });
+            }
+            return Task.FromResult(JsonResponse(timedOutPath.Contains("period", StringComparison.Ordinal)
+                ? """{"membershipType":"unified_pro"}"""
+                : """{"membershipType":"pro"}"""));
+        });
+        using var runner = new ProbeRunner(null, new ManualTime(Now),
+            new CursorUsageProbe(new FakeAuth(CursorAuthReadResult.OkResult(Session(Jwt("synthetic-timeout-subject")))), _ => handler));
+        var definition = new AgentDefinition
+        {
+            Id = "cursor",
+            Probes = new() { ["usage"] = new AgentProbe { Kind = ProbeKinds.CursorUsage, TimeoutMs = 300, MinIntervalSec = 60 } },
+        };
+        var request = new ProbeRequest(definition, "usage", "", new Dictionary<string, string>());
+        var result = await runner.RunAsync(request);
+        Assert.Equal(ProbeErrorKind.Timeout, result.Error);
+        Assert.Equal(Now.AddMinutes(1), result.RetryAt);
+        var previousCalls = calls;
+        Assert.Equal(ProbeErrorKind.BackingOff, (await runner.RunAsync(request)).Error);
+        Assert.Equal(previousCalls, calls);
     }
 
     [Fact]
@@ -435,20 +484,37 @@ public sealed class CursorUsageProbeTests
     }
 
     [Fact]
+    public async Task Linux_keyring_unlock_and_account_change_are_visible_without_rewriting_cli_metadata()
+    {
+        using var directory = new TempDir();
+        var authPath = Path.Combine(directory.Path, "auth.json");
+        await File.WriteAllTextAsync(authPath, """{"storedIn":"os-secret-store"}""");
+        var unlockedSubject = "";
+        var processes = new FakeProcessRunner((_, _) => unlockedSubject.Length == 0
+            ? new ProcessResult(1, "", "", false)
+            : new ProcessResult(0, $$"""secret = {"accessToken":"{{Jwt(unlockedSubject)}}"}""", "", false));
+        var auth = new CursorAuthReader(processes, new CursorAuthReaderOptions
+        {
+            Platform = CursorAuthPlatform.Linux,
+            CliAuthPath = authPath,
+            DesktopStateDbPath = Path.Combine(directory.Path, "missing.vscdb"),
+        });
+        var environment = new Dictionary<string, string>();
+
+        Assert.Equal(CursorAuthReadStatus.Error, (await auth.ReadAsync(environment)).Status);
+        unlockedSubject = "fixture-first";
+        Assert.Equal("fixture-first", (await auth.ReadAsync(environment)).Session?.Token.Subject);
+        unlockedSubject = "fixture-second";
+        Assert.Equal("fixture-second", (await auth.ReadAsync(environment)).Session?.Token.Subject);
+    }
+
+    [Fact]
     public async Task Auth_reader_reads_the_desktop_database_read_only_for_token_and_membership()
     {
         using var directory = new TempDir();
         var dbPath = Path.Combine(directory.Path, "state.vscdb");
         var raw = Jwt("auth0|desktop");
-        var connectionString = new SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false }.ToString();
-        using (var connection = new SqliteConnection(connectionString))
-        {
-            connection.Open();
-            using var command = connection.CreateCommand();
-            command.CommandText = "CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT); INSERT INTO ItemTable VALUES ('cursorAuth/accessToken', $token), ('cursorAuth/stripeMembershipType', 'pro'), ('cursorAuth/stripeSubscriptionStatus', 'active');";
-            command.Parameters.AddWithValue("$token", raw);
-            command.ExecuteNonQuery();
-        }
+        WriteDesktopFixture(dbPath, raw);
         var processes = new FakeProcessRunner((_, _) => new ProcessResult(44, "", "could not be found", false));
         var reader = new CursorAuthReader(processes, new CursorAuthReaderOptions
         {
@@ -464,6 +530,27 @@ public sealed class CursorUsageProbeTests
         Assert.Equal("auth0|desktop", result.Session.Token.Subject);
         Assert.Equal("pro", result.Session.MembershipType);
         Assert.Equal("active", result.Session.SubscriptionStatus);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Encrypted_desktop_only_sign_in_gets_an_explicit_non_windows_limitation(bool macOS)
+    {
+        using var directory = new TempDir();
+        var dbPath = Path.Combine(directory.Path, "state.vscdb");
+        WriteDesktopFixture(dbPath, "cursor-safe-storage:v1:placeholder");
+        var processes = new FakeProcessRunner((_, _) => new ProcessResult(44, "", "could not be found", false));
+        var auth = new CursorAuthReader(processes, new CursorAuthReaderOptions
+        {
+            Platform = macOS ? CursorAuthPlatform.MacOS : CursorAuthPlatform.Linux,
+            CliAuthPath = Path.Combine(directory.Path, "missing-auth.json"),
+            DesktopStateDbPath = dbPath,
+        });
+        var probe = new CursorUsageProbe(auth, _ => throw new InvalidOperationException("no HTTP expected"));
+
+        using var json = OutcomeJson(await probe.RunAsync(new AgentProbe(), new Dictionary<string, string>(), CancellationToken.None));
+        Assert.Equal("encryptedDesktopUnsupported", json.RootElement.GetProperty("failureKind").GetString());
     }
 
     [Fact]
@@ -492,6 +579,26 @@ public sealed class CursorUsageProbeTests
     {
         Content = new StringContent(json, Encoding.UTF8, "application/json"),
     };
+
+    private static void WriteDesktopFixture(string dbPath, string token)
+    {
+        var connectionString = new SqliteConnectionStringBuilder { DataSource = dbPath, Pooling = false }.ToString();
+        using var connection = new SqliteConnection(connectionString);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT); INSERT INTO ItemTable VALUES ('cursorAuth/accessToken', $token), ('cursorAuth/stripeMembershipType', 'pro'), ('cursorAuth/stripeSubscriptionStatus', 'active');";
+        command.Parameters.AddWithValue("$token", token);
+        command.ExecuteNonQuery();
+    }
+
+    private sealed class StallingResponseStream : MemoryStream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+    }
 
     private sealed class FakeAuth(CursorAuthReadResult result) : ICursorAuthReader
     {

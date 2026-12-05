@@ -10,7 +10,7 @@ using Octopus.Platform;
 namespace Octopus.Agents.Probes;
 
 /// <summary>What one execution produced, before caching and back-off.</summary>
-internal sealed record ProbeOutcome(ProbeErrorKind Error, string? Message, string? Json, bool Cacheable = true, TimeSpan? RetryAfter = null)
+internal sealed record ProbeOutcome(ProbeErrorKind Error, string? Message, string? Json, TimeSpan? RetryAfter = null)
 {
     public static ProbeOutcome Fail(ProbeErrorKind error, string message, TimeSpan? retryAfter = null) => new(error, message, null, RetryAfter: retryAfter);
 }

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -139,6 +140,8 @@ internal class CursorUsageProbe
     private static readonly Uri SummaryUri = new("https://cursor.com/api/usage-summary");
     private static readonly Uri PeriodUri = new("https://cursor.com/api/dashboard/get-current-period-usage");
     private static readonly Uri LegacyUri = new("https://cursor.com/api/usage");
+    // The UI can compare accounts during a run without storing a cross-install account identifier.
+    private static readonly byte[] SubjectHashKey = RandomNumberGenerator.GetBytes(32);
 
     private readonly ICursorAuthReader _auth;
     private readonly Func<IReadOnlyDictionary<string, string>, HttpMessageHandler>? _handlerFactory;
@@ -157,65 +160,62 @@ internal class CursorUsageProbe
 
     internal virtual async Task<ProbeOutcome> RunAsync(AgentProbe probe, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
     {
+        CursorAuthSession? session = null;
+        ProbeOutcome outcome;
         try
         {
-            return await RunCoreAsync(environment, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // Details can name a user's file or proxy; the failure state is enough for the plugin to offer retry.
-            return ProbeOutcome.Fail(ProbeErrorKind.InvalidOutput, "Cursor usage could not be read");
-        }
-    }
+            var auth = await _auth.ReadAsync(environment, cancellationToken).ConfigureAwait(false);
+            if (auth.Status == CursorAuthReadStatus.EncryptedDesktopUnsupported)
+                return Structured("unavailable", "encryptedDesktopUnsupported");
+            if (auth.Status == CursorAuthReadStatus.Error)
+                return Structured("error", "missingCredentials", message: auth.Message);
+            if (auth.Session is not { } selected)
+                return Structured("unavailable", "missingCredentials");
 
-    private async Task<ProbeOutcome> RunCoreAsync(IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
-    {
-        var auth = await _auth.ReadAsync(environment, cancellationToken).ConfigureAwait(false);
-        if (auth.Status == CursorAuthReadStatus.Missing) return Structured("unavailable", "missingCredentials", cacheable: false);
-        if (auth.Status == CursorAuthReadStatus.Error) return Structured("error", "missingCredentials", cacheable: false, message: auth.Message);
-        if (auth.Session is null) return Structured("unavailable", "missingCredentials", cacheable: false);
-        if (auth.Session.Token.IsExpired(_time.GetUtcNow())) return Structured("unavailable", "staleToken", cacheable: false);
-
-        using var client = CreateClient(environment);
-        HttpResponseMessage summaryResponse;
-        try
-        {
-            summaryResponse = await SendAsync(client, HttpMethod.Get, SummaryUri, auth.Session.Token, null, cancellationToken).ConfigureAwait(false);
+            session = selected;
+            outcome = session.Token.IsExpired(_time.GetUtcNow())
+                ? Structured("unavailable", "staleToken")
+                : await ReadUsageAsync(session, environment, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-            return ProbeOutcome.Fail(ProbeErrorKind.Timeout, "Cursor usage did not answer in time");
+            outcome = ProbeOutcome.Fail(ProbeErrorKind.Timeout, "Cursor usage did not answer in time");
         }
         catch (HttpRequestException)
         {
-            return ProbeOutcome.Fail(ProbeErrorKind.InvalidOutput, "Cursor usage could not be reached");
+            outcome = ProbeOutcome.Fail(ProbeErrorKind.InvalidOutput, "Cursor usage could not be reached");
         }
-        using (summaryResponse)
+        catch (Exception)
         {
-            if (summaryResponse.StatusCode == HttpStatusCode.Unauthorized) return Structured("unavailable", "staleToken", cacheable: false);
-            if (summaryResponse.StatusCode == HttpStatusCode.TooManyRequests) return RateLimited(summaryResponse);
-            if (!summaryResponse.IsSuccessStatusCode) return ProbeOutcome.Fail(ProbeErrorKind.InvalidOutput, $"Cursor usage returned HTTP {(int)summaryResponse.StatusCode}");
-            var summaryBody = await ReadBoundedStringAsync(summaryResponse.Content, cancellationToken).ConfigureAwait(false);
-            if (summaryBody is null) return ProbeOutcome.Fail(ProbeErrorKind.OutputTooLarge, $"Cursor usage response passed {ProbeRunner.MaxOutputBytes} bytes");
-            CursorUsageMapped mapped;
-            JsonElement root;
-            try
-            {
-                using var document = JsonDocument.Parse(summaryBody);
-                root = document.RootElement.Clone();
-                if (root.ValueKind != JsonValueKind.Object)
-                {
-                    using var empty = JsonDocument.Parse("{}");
-                    root = empty.RootElement.Clone();
-                }
-                mapped = CursorUsageMapper.MapSummary(root);
-            }
-            catch (JsonException)
-            {
-                return ProbeOutcome.Fail(ProbeErrorKind.InvalidOutput, "Cursor usage returned invalid JSON");
-            }
-            return await FinishAsync(client, auth.Session.Token, mapped, auth.Session.MembershipType, cancellationToken).ConfigureAwait(false);
+            // Details can name a user's file or proxy; the failure state is enough for the plugin to offer retry.
+            outcome = ProbeOutcome.Fail(ProbeErrorKind.InvalidOutput, "Cursor usage could not be read");
         }
+
+        return session is null ? outcome : WithCredentialProvenance(outcome, session);
+    }
+
+    private async Task<ProbeOutcome> ReadUsageAsync(CursorAuthSession session, IReadOnlyDictionary<string, string> environment, CancellationToken cancellationToken)
+    {
+        using var client = CreateClient(environment);
+        using var summaryResponse = await SendAsync(client, HttpMethod.Get, SummaryUri, session.Token, null, cancellationToken).ConfigureAwait(false);
+        if (summaryResponse.StatusCode == HttpStatusCode.Unauthorized) return Structured("unavailable", "staleToken");
+        if (summaryResponse.StatusCode == HttpStatusCode.TooManyRequests) return RateLimited(summaryResponse);
+        if (!summaryResponse.IsSuccessStatusCode) return ProbeOutcome.Fail(ProbeErrorKind.InvalidOutput, $"Cursor usage returned HTTP {(int)summaryResponse.StatusCode}");
+        var summaryBody = await ReadBoundedStringAsync(summaryResponse.Content, cancellationToken).ConfigureAwait(false);
+        if (summaryBody is null) return ProbeOutcome.Fail(ProbeErrorKind.OutputTooLarge, $"Cursor usage response passed {ProbeRunner.MaxOutputBytes} bytes");
+        CursorUsageMapped mapped;
+        try
+        {
+            using var document = JsonDocument.Parse(summaryBody);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+                return ProbeOutcome.Fail(ProbeErrorKind.InvalidOutput, "Cursor usage returned an invalid summary");
+            mapped = CursorUsageMapper.MapSummary(document.RootElement);
+        }
+        catch (JsonException)
+        {
+            return ProbeOutcome.Fail(ProbeErrorKind.InvalidOutput, "Cursor usage returned invalid JSON");
+        }
+        return await FinishAsync(client, session.Token, mapped, session.MembershipType, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<ProbeOutcome> FinishAsync(HttpClient client, CursorSessionToken token, CursorUsageMapped summary, string? membershipType, CancellationToken cancellationToken)
@@ -248,13 +248,13 @@ internal class CursorUsageProbe
                             var windows = period.Buckets.ToList();
                             if (summary.Buckets.FirstOrDefault(b => b.Id == "on_demand") is { } onDemand) windows.Add(onDemand);
                             if (period.Monthly is not null) windows.Add(period.Monthly);
-                            return Structured("ok", null, cacheable: true, plan: planType, windows: windows);
+                            return Structured("ok", null, plan: planType, windows: windows);
                         }
                     }
                 }
                 else if (unified && response.StatusCode is not (HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented))
                 {
-                    if (response.StatusCode == HttpStatusCode.Unauthorized) return Structured("unavailable", "staleToken", cacheable: false);
+                    if (response.StatusCode == HttpStatusCode.Unauthorized) return Structured("unavailable", "staleToken");
                     if (response.StatusCode == HttpStatusCode.TooManyRequests) return RateLimited(response);
                     return ProbeOutcome.Fail(ProbeErrorKind.InvalidOutput, $"Cursor period usage returned HTTP {(int)response.StatusCode}");
                 }
@@ -263,76 +263,69 @@ internal class CursorUsageProbe
             {
                 // A retired or changed period endpoint leaves the monthly summary usable.
             }
-            catch (OperationCanceledException)
-            {
-                if (unified) return ProbeOutcome.Fail(ProbeErrorKind.Timeout, "Cursor period usage did not answer in time");
-            }
             catch (HttpRequestException)
             {
                 if (unified) return ProbeOutcome.Fail(ProbeErrorKind.InvalidOutput, "Cursor period usage could not be reached");
             }
         }
 
-        if (summary.IsUnlimited) return Structured("ok", null, cacheable: true, plan: planType, isUnlimited: true);
+        if (summary.IsUnlimited) return Structured("ok", null, plan: planType, isUnlimited: true);
         if (summary.Monthly is not null || summary.Buckets.Count > 0)
         {
             var windows = summary.Buckets.ToList();
             if (summary.Monthly is not null) windows.Add(summary.Monthly);
-            return Structured("ok", null, cacheable: true, plan: planType, windows: windows);
+            return Structured("ok", null, plan: planType, windows: windows);
         }
 
         var legacyOutcome = await LegacyAsync(client, token, planType, cancellationToken).ConfigureAwait(false);
-        return legacyOutcome ?? Structured("unavailable", "noAllowance", cacheable: false, plan: planType);
+        return legacyOutcome ?? Structured("unavailable", "noAllowance", plan: planType);
     }
 
     private async Task<ProbeOutcome?> LegacyAsync(HttpClient client, CursorSessionToken token, string? planType, CancellationToken cancellationToken)
     {
-        try
-        {
-            var uri = new Uri(LegacyUri, "?user=" + Uri.EscapeDataString(token.Subject));
-            using var response = await SendAsync(client, HttpMethod.Get, uri, token, null, cancellationToken).ConfigureAwait(false);
-            if (response.StatusCode == HttpStatusCode.Unauthorized) return Structured("unavailable", "staleToken", cacheable: false);
-            if (response.StatusCode == HttpStatusCode.TooManyRequests) return RateLimited(response);
-            if (!response.IsSuccessStatusCode) return null;
-            var body = await ReadBoundedStringAsync(response.Content, cancellationToken).ConfigureAwait(false);
-            if (body is null) return ProbeOutcome.Fail(ProbeErrorKind.OutputTooLarge, $"Cursor legacy usage response passed {ProbeRunner.MaxOutputBytes} bytes");
-            using var document = JsonDocument.Parse(body);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) return null;
-            JsonElement? chosen = null;
-            var largest = double.NegativeInfinity;
-            foreach (var property in root.EnumerateObject())
-            {
-                if (property.Value.ValueKind != JsonValueKind.Object
-                    || CursorUsageMapper.Number(property.Value, "maxRequestUsage") is not { } maximum
-                    || maximum <= 0
-                    || CursorUsageMapper.Number(property.Value, "numRequests") is null)
-                {
-                    continue;
-                }
-                if (property.Name == "gpt-4")
-                {
-                    chosen = property.Value;
-                    break;
-                }
-                if (maximum > largest)
-                {
-                    largest = maximum;
-                    chosen = property.Value;
-                }
-            }
-            if (chosen is not { } quota) return null;
-            var used = CursorUsageMapper.Number(quota, "numRequests") ?? 0;
-            var maximumRequests = CursorUsageMapper.Number(quota, "maxRequestUsage") ?? 0;
-            if (maximumRequests <= 0) return null;
-            long? resetsAt = CursorUsageMapper.TimestampMs(root, "startOfMonth") is { } startMs ? AddOneMonthUtc(startMs) : null;
-            var window = new CursorUsageWindow("plan", "Plan", Math.Clamp(used / maximumRequests * 100, 0, 100), CursorUsageMapper.DefaultWindowMinutes, resetsAt);
-            return Structured("ok", null, cacheable: true, plan: planType, windows: [window]);
-        }
-        catch (Exception ex) when (ex is JsonException or HttpRequestException or TaskCanceledException or OperationCanceledException)
-        {
+        var uri = new Uri(LegacyUri, "?user=" + Uri.EscapeDataString(token.Subject));
+        using var response = await SendAsync(client, HttpMethod.Get, uri, token, null, cancellationToken).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.Unauthorized) return Structured("unavailable", "staleToken");
+        if (response.StatusCode == HttpStatusCode.TooManyRequests) return RateLimited(response);
+        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone or HttpStatusCode.MethodNotAllowed or HttpStatusCode.NotImplemented)
             return null;
+        if (!response.IsSuccessStatusCode)
+            return ProbeOutcome.Fail(ProbeErrorKind.InvalidOutput, $"Cursor legacy usage returned HTTP {(int)response.StatusCode}");
+        var body = await ReadBoundedStringAsync(response.Content, cancellationToken).ConfigureAwait(false);
+        if (body is null) return ProbeOutcome.Fail(ProbeErrorKind.OutputTooLarge, $"Cursor legacy usage response passed {ProbeRunner.MaxOutputBytes} bytes");
+        using var document = JsonDocument.Parse(body);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object)
+            return ProbeOutcome.Fail(ProbeErrorKind.InvalidOutput, "Cursor legacy usage returned invalid JSON");
+        JsonElement? chosen = null;
+        var largest = double.NegativeInfinity;
+        foreach (var property in root.EnumerateObject())
+        {
+            if (property.Value.ValueKind != JsonValueKind.Object
+                || CursorUsageMapper.Number(property.Value, "maxRequestUsage") is not { } maximum
+                || maximum <= 0
+                || CursorUsageMapper.Number(property.Value, "numRequests") is null)
+            {
+                continue;
+            }
+            if (property.Name == "gpt-4")
+            {
+                chosen = property.Value;
+                break;
+            }
+            if (maximum > largest)
+            {
+                largest = maximum;
+                chosen = property.Value;
+            }
         }
+        if (chosen is not { } quota) return null;
+        var used = CursorUsageMapper.Number(quota, "numRequests") ?? 0;
+        var maximumRequests = CursorUsageMapper.Number(quota, "maxRequestUsage") ?? 0;
+        if (maximumRequests <= 0) return null;
+        long? resetsAt = CursorUsageMapper.TimestampMs(root, "startOfMonth") is { } startMs ? AddOneMonthUtc(startMs) : null;
+        var window = new CursorUsageWindow("plan", "Plan", Math.Clamp(used / maximumRequests * 100, 0, 100), CursorUsageMapper.DefaultWindowMinutes, resetsAt);
+        return Structured("ok", null, plan: planType, windows: [window]);
     }
 
     private static long AddOneMonthUtc(long epochMs)
@@ -356,29 +349,24 @@ internal class CursorUsageProbe
 
     internal static HttpMessageHandler CreateDefaultHandler(IReadOnlyDictionary<string, string> environment)
     {
-        var handler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
-        var proxyText = Lookup(environment, "HTTPS_PROXY") ?? Lookup(environment, "https_proxy") ?? Lookup(environment, "HTTP_PROXY") ?? Lookup(environment, "http_proxy");
-        if (proxyText is not null && Uri.TryCreate(proxyText, UriKind.Absolute, out var proxy))
+        var handler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false };
+        var proxyText = Lookup(environment, "HTTPS_PROXY") ?? Lookup(environment, "https_proxy")
+            ?? Lookup(environment, "ALL_PROXY") ?? Lookup(environment, "all_proxy")
+            ?? Lookup(environment, "HTTP_PROXY") ?? Lookup(environment, "http_proxy");
+        if (!Uri.TryCreate(proxyText, UriKind.Absolute, out var proxy) || string.IsNullOrEmpty(proxy.Host)
+            || proxy.Scheme is not ("http" or "https" or "socks4" or "socks4a" or "socks5"))
         {
-            var noProxyEntries = (Lookup(environment, "NO_PROXY") ?? Lookup(environment, "no_proxy"))
-                ?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
-            if (noProxyEntries.Any(entry => entry == "*"))
-            {
-                handler.UseProxy = false;
-            }
-            else
-            {
-                var webProxy = new WebProxy(proxy);
-                if (noProxyEntries.Length > 0)
-                {
-                    webProxy.BypassList = noProxyEntries
-                        .Select(entry => Regex.Escape(entry).Replace("\\*", ".*", StringComparison.Ordinal))
-                        .ToArray();
-                }
-                handler.Proxy = webProxy;
-                handler.UseProxy = true;
-            }
+            return handler;
         }
+        var noProxyEntries = (Lookup(environment, "NO_PROXY") ?? Lookup(environment, "no_proxy"))
+            ?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) ?? [];
+        if (noProxyEntries.Contains("*")) return handler;
+
+        handler.Proxy = new WebProxy(proxy)
+        {
+            BypassList = noProxyEntries.Select(entry => Regex.Escape(entry).Replace("\\*", ".*", StringComparison.Ordinal)).ToArray(),
+        };
+        handler.UseProxy = true;
         return handler;
     }
 
@@ -427,10 +415,24 @@ internal class CursorUsageProbe
         return delay > cap ? cap : delay;
     }
 
+    private static ProbeOutcome WithCredentialProvenance(ProbeOutcome outcome, CursorAuthSession session)
+    {
+        var root = outcome.Json is { } json ? JsonNode.Parse(json)!.AsObject() : new JsonObject();
+        root["credentialSource"] = session.Source switch
+        {
+            CursorAuthSource.Keychain => "cliKeyring",
+            CursorAuthSource.Cli => "cli",
+            CursorAuthSource.Desktop => "desktop",
+            _ => throw new ArgumentOutOfRangeException(nameof(session)),
+        };
+        var hash = HMACSHA256.HashData(SubjectHashKey, Encoding.UTF8.GetBytes(session.Token.Subject));
+        root["credentialSubjectHash"] = Convert.ToHexStringLower(hash.AsSpan(0, 8));
+        return outcome with { Json = root.ToJsonString() };
+    }
+
     private static ProbeOutcome Structured(
         string status,
         string? failureKind,
-        bool cacheable,
         string? message = null,
         string? plan = null,
         bool isUnlimited = false,
@@ -455,6 +457,6 @@ internal class CursorUsageProbe
             array.Add((JsonNode)entry);
         }
         root["windows"] = array;
-        return new ProbeOutcome(ProbeErrorKind.None, null, root.ToJsonString(), cacheable);
+        return new ProbeOutcome(ProbeErrorKind.None, null, root.ToJsonString());
     }
 }
