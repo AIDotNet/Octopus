@@ -10,6 +10,9 @@ namespace Octopus.Acp.Protocol;
 /// <summary>Zero-reflection <see cref="JsonElement"/> parsers and request builders for ACP schema-v1.21.0 + v2 preview.</summary>
 public static partial class AcpProtocolParser
 {
+    private const string CodexUserInputOtherOption = "None of the above";
+    private const string CodexUserInputOtherDescription = "Provide a different answer in the note field.";
+
     public static AcpInitializeResult ParseInitialize(JsonElement root)
     {
         var result = new AcpInitializeResult
@@ -842,6 +845,23 @@ public static partial class AcpProtocolParser
                 {
                     ReadSchemaEnumOptions(arrItems, item.Options);
                 }
+                var isCodexOther = TryObj(prop.Value, "_meta") is { } meta
+                    && TryObj(meta, "codex") is { } codexMeta
+                    && TryBool(codexMeta, "isOther") == true;
+                if (isCodexOther
+                    && item.Options.Count > 0
+                    && !item.MultiSelect
+                    && !item.Options.Any(o =>
+                        string.Equals(o.Id, CodexUserInputOtherOption, StringComparison.Ordinal)
+                        || string.Equals(o.Label, CodexUserInputOtherOption, StringComparison.Ordinal)))
+                {
+                    item.Options.Add(new AcpQuestionOption
+                    {
+                        Id = CodexUserInputOtherOption,
+                        Label = CodexUserInputOtherOption,
+                        Description = CodexUserInputOtherDescription,
+                    });
+                }
                 if (type == "boolean" && item.Options.Count == 0)
                 {
                     item.Options.Add(new AcpQuestionOption { Id = "true", Label = "Yes" });
@@ -1328,6 +1348,88 @@ public static partial class AcpProtocolParser
             return model;
         }
         return $"{provider.Trim()}/{model}";
+    }
+
+    private const int MaxPromptSuggestionChars = 1000;
+
+    public static string? NormalizePromptSuggestionText(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var normalized = Regex.Replace(raw.Trim(), @"\s+", " ");
+        if (normalized.Length == 0
+            || normalized.Length > MaxPromptSuggestionChars
+            || string.Equals(normalized, "NO_PREDICTION", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        if (normalized[0] is '{' or '[')
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(normalized);
+                return null;
+            }
+            catch (JsonException)
+            {
+            }
+        }
+        return normalized;
+    }
+
+    public static bool TryParsePromptSuggestionsUpdate(JsonElement obj, out IReadOnlyList<string> suggestions)
+    {
+        suggestions = [];
+        if (TryArr(obj, "suggestions") is not { } arr)
+        {
+            return false;
+        }
+        suggestions = ParsePromptSuggestionArray(arr);
+        return true;
+    }
+
+    public static bool TryExtractPromptSuggestionsFromMeta(JsonElement? meta, out IReadOnlyList<string> suggestions)
+    {
+        suggestions = [];
+        if (meta is not { ValueKind: JsonValueKind.Object } obj
+            || !obj.TryGetProperty("promptSuggestions", out var promptSuggestions))
+        {
+            return false;
+        }
+        suggestions = TryArr(promptSuggestions, "suggestions") is { } arr
+            ? ParsePromptSuggestionArray(arr)
+            : [];
+        return true;
+    }
+
+    private static List<string> ParsePromptSuggestionArray(JsonElement arr)
+    {
+        var list = new List<string>();
+        foreach (var item in arr.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            string? raw = null;
+            if (TryArr(item, "prompt") is { } prompt)
+            {
+                var blocks = new List<string>();
+                foreach (var block in prompt.EnumerateArray())
+                {
+                    if (ExtractContentBlockText(block) is { Length: > 0 } text)
+                    {
+                        blocks.Add(text);
+                    }
+                }
+                raw = string.Join(' ', blocks);
+            }
+            else
+            {
+                raw = TryStr(item, "text");
+            }
+            if (NormalizePromptSuggestionText(raw) is { } normalized)
+            {
+                list.Add(normalized);
+            }
+        }
+        return list;
     }
 
     public static AcpSessionInfoUpdate ParseSessionInfoUpdate(JsonElement obj)

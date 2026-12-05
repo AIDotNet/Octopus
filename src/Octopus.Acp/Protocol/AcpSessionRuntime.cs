@@ -34,6 +34,7 @@ public sealed record AcpConfigOptionsUpdatedEvent(IReadOnlyList<AcpSessionConfig
 public sealed record AcpModelsUpdatedEvent(AcpSessionModelState Models) : AcpRuntimeEvent;
 public sealed record AcpTitleUpdatedEvent(string Title) : AcpRuntimeEvent;
 public sealed record AcpSessionInfoUpdatedEvent(AcpSessionInfoUpdate Info) : AcpRuntimeEvent;
+public sealed record AcpPromptSuggestionsUpdatedEvent(IReadOnlyList<string> Suggestions) : AcpRuntimeEvent;
 public sealed record AcpElicitationCompletedEvent(string ElicitationId) : AcpRuntimeEvent;
 public sealed record AcpCompactionEvent(AcpCompactionUpdate Update) : AcpRuntimeEvent;
 public sealed record AcpCursorUpdatedEvent(AcpCursorUpdate Cursor) : AcpRuntimeEvent;
@@ -185,16 +186,6 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         {
             clientCaps["auth"] = new JsonObject { ["terminal"] = true };
         }
-        if (_options.Dialect.ExtraClientCapabilitiesMeta is { Count: > 0 } extraMeta)
-        {
-            var metaObj = new JsonObject();
-            foreach (var (k, v) in extraMeta)
-            {
-                metaObj[k] = v.DeepClone();
-            }
-            clientCaps["_meta"] = metaObj;
-        }
-
         var clientInfo = _options.Dialect.OverrideClientInfo(_options.AgentVersion)
             ?? new AcpImplementation { Name = "octopus", Title = "Octopus", Version = "1.0.0" };
 
@@ -203,17 +194,34 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             AcpProtocolConstants.MinSupportedVersion,
             AcpProtocolConstants.MaxSupportedVersion);
 
-        JsonObject BuildInitializeRequest(int version) => new()
+        JsonObject BuildInitializeRequest(int version)
         {
-            ["protocolVersion"] = version,
-            ["clientCapabilities"] = clientCaps.DeepClone(),
-            ["clientInfo"] = new JsonObject
+            var capabilities = (JsonObject)clientCaps.DeepClone();
+            if (version >= 2 && _options.Dialect.AdvertisePromptSuggestions)
             {
-                ["name"] = clientInfo.Name,
-                ["title"] = clientInfo.Title ?? clientInfo.Name,
-                ["version"] = clientInfo.Version,
-            },
-        };
+                capabilities["promptSuggestions"] = new JsonObject();
+            }
+            if (_options.Dialect.GetClientCapabilitiesMeta(version) is { Count: > 0 } extraMeta)
+            {
+                var metaObj = new JsonObject();
+                foreach (var (k, v) in extraMeta)
+                {
+                    metaObj[k] = v.DeepClone();
+                }
+                capabilities["_meta"] = metaObj;
+            }
+            return new JsonObject
+            {
+                ["protocolVersion"] = version,
+                ["clientCapabilities"] = capabilities,
+                ["clientInfo"] = new JsonObject
+                {
+                    ["name"] = clientInfo.Name,
+                    ["title"] = clientInfo.Title ?? clientInfo.Name,
+                    ["version"] = clientInfo.Version,
+                },
+            };
+        }
 
         JsonElement raw;
         try
@@ -1512,6 +1520,14 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 }
                 break;
             }
+            case "prompt_suggestions_update":
+            {
+                if (AcpProtocolParser.TryParsePromptSuggestionsUpdate(upd, out var suggestions))
+                {
+                    Emit(new AcpPromptSuggestionsUpdatedEvent(suggestions) { IsReplay = isReplay, SessionId = sessionId });
+                }
+                break;
+            }
             case "session_info_update":
             {
                 var info = AcpProtocolParser.ParseSessionInfoUpdate(upd);
@@ -1519,6 +1535,10 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 if (!string.IsNullOrWhiteSpace(info.Title))
                 {
                     Emit(new AcpTitleUpdatedEvent(info.Title.Trim()) { SessionId = sessionId });
+                }
+                if (AcpProtocolParser.TryExtractPromptSuggestionsFromMeta(info.Meta, out var metaSuggestions))
+                {
+                    Emit(new AcpPromptSuggestionsUpdatedEvent(metaSuggestions) { IsReplay = isReplay, SessionId = sessionId });
                 }
                 break;
             }

@@ -40,6 +40,12 @@ public interface IAcpDialect
     /// <summary>Extra <c>clientCapabilities._meta</c> keys to send during <c>initialize</c>.</summary>
     IReadOnlyDictionary<string, JsonNode>? ExtraClientCapabilitiesMeta => null;
 
+    /// <summary>Whether to advertise ACP v2 prompt suggestions during <c>initialize</c>.</summary>
+    bool AdvertisePromptSuggestions => false;
+
+    /// <summary><c>clientCapabilities._meta</c> keys appropriate for the negotiated initialize attempt.</summary>
+    IReadOnlyDictionary<string, JsonNode>? GetClientCapabilitiesMeta(int protocolVersion) => ExtraClientCapabilitiesMeta;
+
     /// <summary>Optional clientInfo override when a dialect requires a custom ACP client descriptor.</summary>
     AcpImplementation? OverrideClientInfo(string? agentVersion) => null;
 
