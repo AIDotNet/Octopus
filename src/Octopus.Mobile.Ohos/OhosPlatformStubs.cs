@@ -89,6 +89,7 @@ internal static class OhosPlatform
 
         OhosDiagnosticsPlatform.Install(dataDirectory, launcher, storageProvider, report);
         MobilePreferences.Current.Load(dataDirectory);
+        Shell.MobileNavigationStack.UsesSystemBackGesture = true;
         ConfigureTlsTrust(report);
 
         if (IsDemoModeEnabled())

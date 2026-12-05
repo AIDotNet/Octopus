@@ -65,7 +65,10 @@
             <arcm:ListItem ShowChevron="True" Command="{Binding OpenCommand}">
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="11" Margin="0,5">
                     <Panel Grid.Column="0" VerticalAlignment="Top" Margin="0,2,0,0">
-                        <Border Classes="badge" Background="{Binding Tint}" IsVisible="{Binding IsAgent}">
+                        <Border Classes="badge"
+                                Classes.tinted="{Binding Tint, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                Background="{Binding Tint}"
+                                IsVisible="{Binding IsAgent}">
                             <TextBlock Text="{Binding Initial}" />
                         </Border>
                         <Border Classes="badge" IsVisible="{Binding IsTerminal}">
@@ -876,7 +879,10 @@
                                                             </StackPanel>
                                                         </arcm:ListItem.Trailing>
                                                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="0,3">
-                                                            <Border Grid.Column="0" Classes="badge" Background="{Binding AgentTint}">
+                                                            <Border Grid.Column="0"
+                                                                    Classes="badge"
+                                                                    Classes.tinted="{Binding AgentTint, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                                                    Background="{Binding AgentTint}">
                                                                 <TextBlock Text="{Binding AgentInitial}" />
                                                             </Border>
                                                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
@@ -1676,7 +1682,10 @@
                             <DataTemplate x:DataType="bots:BotGroupMemberToggleViewModel">
                                 <arcm:ListCell>
                                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="0,3">
-                                        <Border Grid.Column="0" Classes="badge" Background="{Binding AvatarBrush}">
+                                        <Border Grid.Column="0"
+                                                Classes="badge"
+                                                Classes.tinted="{Binding AvatarBrush, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                                Background="{Binding AvatarBrush}">
                                             <TextBlock Text="{Binding Initial}" />
                                         </Border>
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">

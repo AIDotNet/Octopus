@@ -219,7 +219,10 @@
                                             <Border Classes="surfaceCard">
                                                 <StackPanel Spacing="8">
                                                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                                                        <Border Grid.Column="0" Classes="badge" Background="{Binding AvatarBrush}">
+                                                        <Border Grid.Column="0"
+                                                                Classes="badge"
+                                                                Classes.tinted="{Binding AvatarBrush, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                                                Background="{Binding AvatarBrush}">
                                                             <TextBlock Text="{Binding Initial}" />
                                                         </Border>
                                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
@@ -511,7 +514,10 @@
                             <DataTemplate x:DataType="vm:BotGroupMemberToggleViewModel">
                                 <arcm:ListCell>
                                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="0,3">
-                                        <Border Grid.Column="0" Classes="badge" Background="{Binding AvatarBrush}">
+                                        <Border Grid.Column="0"
+                                                Classes="badge"
+                                                Classes.tinted="{Binding AvatarBrush, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                                Background="{Binding AvatarBrush}">
                                             <TextBlock Text="{Binding Initial}" />
                                         </Border>
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">

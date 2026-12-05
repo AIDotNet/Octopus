@@ -129,7 +129,7 @@ public class SessionPagesTests
     }
 
     [AvaloniaFact]
-    public void Holding_a_session_row_opens_its_menu_without_opening_the_session()
+    public async Task Holding_a_session_row_opens_its_menu_without_opening_the_session()
     {
         using var phone = new Phone();
         var mac = phone.Workspace.Hosts[0];
@@ -142,7 +142,8 @@ public class SessionPagesTests
         // A real long press (a held mouse button counts, as in the desktop preview), then the release.
         var point = row.TranslatePoint(new Point(row.Bounds.Width / 2, row.Bounds.Height / 2), phone.Window)!.Value;
         phone.Window.MouseDown(point, MouseButton.Left);
-        Phone.Settle(900);
+        await Task.Delay(700);
+        Phone.Pump();
         phone.Window.MouseUp(point, MouseButton.Left);
         Phone.Settle(300);
 

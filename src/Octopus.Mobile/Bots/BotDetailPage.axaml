@@ -134,7 +134,10 @@
                                     </StackPanel>
                                 </arcm:ListItem.Trailing>
                                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="0,3">
-                                    <Border Grid.Column="0" Classes="badge" Background="{Binding AgentTint}">
+                                    <Border Grid.Column="0"
+                                            Classes="badge"
+                                            Classes.tinted="{Binding AgentTint, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                            Background="{Binding AgentTint}">
                                         <TextBlock Text="{Binding AgentInitial}" />
                                     </Border>
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
@@ -171,7 +174,10 @@
                                 </arcm:ListItem.Trailing>
                                 <Border Classes="botChatRowClosed">
                                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="0,3">
-                                        <Border Grid.Column="0" Classes="badge" Background="{Binding AgentTint}">
+                                        <Border Grid.Column="0"
+                                                Classes="badge"
+                                                Classes.tinted="{Binding AgentTint, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                                Background="{Binding AgentTint}">
                                             <TextBlock Text="{Binding AgentInitial}" />
                                         </Border>
                                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
@@ -194,7 +200,9 @@
             <StackPanel Name="BotHomeTab" Spacing="14" IsVisible="{Binding IsHomeTab}">
                 <Border Classes="surfaceCard" Margin="16,0">
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-                        <Border Classes="badge large" Background="{Binding BotAvatarBrush}">
+                        <Border Classes="badge large"
+                                Classes.tinted="{Binding BotAvatarBrush, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                Background="{Binding BotAvatarBrush}">
                             <TextBlock Text="{Binding BotInitial}" />
                         </Border>
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
@@ -285,7 +293,10 @@
                                     <arcm:Switch IsChecked="{Binding IsEnabled, Mode=TwoWay}" />
                                 </arcm:ListItem.Trailing>
                                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="0,3">
-                                    <Border Grid.Column="0" Classes="badge" Background="{Binding BadgeBrush}">
+                                    <Border Grid.Column="0"
+                                            Classes="badge"
+                                            Classes.tinted="{Binding BadgeBrush, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                            Background="{Binding BadgeBrush}">
                                         <TextBlock Text="{Binding BadgeText}" FontSize="11" />
                                     </Border>
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
