@@ -8,11 +8,22 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 OHOS_DIR="$(cd "${SCRIPT_DIR}/.." && pwd -P)"
 REPO_ROOT="$(cd "${OHOS_DIR}/../.." && pwd -P)"
 
-DEVECO_ROOT="${DEVECO_ROOT:-/Applications/DevEco-Studio.app/Contents}"
-OHOS_SDK_ROOT="${OHOS_SDK_ROOT:-${DEVECO_ROOT}/sdk/default}"
+# Two toolchain layouts are supported:
+#  - DevEco Studio (developer machines): DEVECO_ROOT=/Applications/DevEco-Studio.app/Contents
+#  - standalone Command Line Tools (CI, Linux): OHOS_CLT_ROOT=<command-line-tools dir>, with bin/ (hvigorw, ohpm),
+#    tool/node/bin and sdk/ inside. CI must export OHOS_CLT_ROOT; JAVA_HOME comes from the runner (setup-java).
+if [[ -n "${OHOS_CLT_ROOT:-}" ]]; then
+  DEVECO_ROOT="${DEVECO_ROOT:-}"
+  OHOS_SDK_ROOT="${OHOS_SDK_ROOT:-${OHOS_CLT_ROOT}/sdk/default}"
+else
+  DEVECO_ROOT="${DEVECO_ROOT:-/Applications/DevEco-Studio.app/Contents}"
+  OHOS_SDK_ROOT="${OHOS_SDK_ROOT:-${DEVECO_ROOT}/sdk/default}"
+fi
 OHOS_NATIVE_ROOT="${OHOS_NATIVE_ROOT:-${OHOS_SDK_ROOT}/openharmony/native}"
 HDC="${HDC:-${OHOS_SDK_ROOT}/openharmony/toolchains/hdc}"
-JAVA_HOME="${JAVA_HOME:-${DEVECO_ROOT}/jbr/Contents/Home}"
+if [[ -z "${JAVA_HOME:-}" && -n "${DEVECO_ROOT}" ]]; then
+  JAVA_HOME="${DEVECO_ROOT}/jbr/Contents/Home"
+fi
 NUGET_ROOT="${NUGET_PACKAGES:-${HOME}/.nuget/packages}"
 
 API_LEVEL="${OHOS_API_LEVEL:-26}"
@@ -70,9 +81,16 @@ if [[ "${SKIP_DOTNET}" -eq 0 ]]; then
   rm -rf "${REPO_ROOT}/src/Octopus.Mobile.Ohos/bin" "${REPO_ROOT}/src/Octopus.Mobile.Ohos/obj" "${PUBLISH_DIR}"
 
   echo "==> [2/5] Publishing Octopus.Mobile.Ohos as NativeAOT ${RID} shared library"
+  VERSION_ARGS=()
+  if [[ -n "${OCTOPUS_VERSION:-}" ]]; then
+    # CI sets this because the workflow's VERSION env would otherwise leak into MSBuild as $(Version)
+    # (the same pitfall the android job documents); locally the repo's own version props win.
+    VERSION_ARGS=(-p:Version="${OCTOPUS_VERSION}")
+  fi
   dotnet publish "${APP_PROJ}" \
     -c Release \
     -r "${RID}" \
+    "${VERSION_ARGS[@]}" \
     -o "${PUBLISH_DIR}" \
     -p:OpenHarmonyBuild=true \
     -p:OpenHarmonyApiLevel="${API_LEVEL}" \
@@ -119,7 +137,8 @@ for sym in "${REQUIRED_EXPORTS[@]}"; do
     exit 1
   fi
 done
-echo "Verified $(stat -f '%z' "${APP_SO}") bytes, AArch64 ELF, all ${#REQUIRED_EXPORTS[@]} avaoh_* exports present."
+size_of() { stat -c '%s' "$1" 2>/dev/null || stat -f '%z' "$1"; }
+echo "Verified $(size_of "${APP_SO}") bytes, AArch64 ELF, all ${#REQUIRED_EXPORTS[@]} avaoh_* exports present."
 
 echo "==> [3/5] Staging HAP project at ${HAP_DIR}"
 rm -rf "${HAP_DIR}"
@@ -155,11 +174,30 @@ if [[ -f "${OHOS_DIR}/ghostty/dist/libghostty-vt.so" ]]; then
 fi
 
 echo "==> [4/5] Building HAP via ohpm + hvigorw (buildMode=${BUILD_MODE})"
-export DEVECO_SDK_HOME="${DEVECO_ROOT}/sdk"
+if [[ -n "${OHOS_CLT_ROOT:-}" ]]; then
+  export DEVECO_SDK_HOME="${OHOS_CLT_ROOT}/sdk"
+else
+  export DEVECO_SDK_HOME="${DEVECO_ROOT}/sdk"
+fi
 export JAVA_HOME
 export HVIGOR_USER_HOME="${CACHE_DIR}/hvigor"
 export OHPM_HOME="${CACHE_DIR}/ohpm"
-export PATH="${DEVECO_ROOT}/tools/node/bin:${DEVECO_ROOT}/tools/ohpm/bin:${DEVECO_ROOT}/tools/hvigor/bin:${JAVA_HOME}/bin:${PATH}"
+EXTRA_PATH=""
+if [[ -n "${OHOS_CLT_ROOT:-}" ]]; then
+  for cand in "${OHOS_CLT_ROOT}/tool/node/bin" "${OHOS_CLT_ROOT}/tools/node/bin"; do
+    if [[ -d "${cand}" ]]; then
+      EXTRA_PATH="${cand}:"
+      break
+    fi
+  done
+  EXTRA_PATH="${EXTRA_PATH}${OHOS_CLT_ROOT}/bin"
+else
+  EXTRA_PATH="${DEVECO_ROOT}/tools/node/bin:${DEVECO_ROOT}/tools/ohpm/bin:${DEVECO_ROOT}/tools/hvigor/bin"
+fi
+if [[ -n "${JAVA_HOME:-}" ]]; then
+  EXTRA_PATH="${EXTRA_PATH}:${JAVA_HOME}/bin"
+fi
+export PATH="${EXTRA_PATH}:${PATH}"
 
 (
   cd "${HAP_DIR}"
@@ -172,21 +210,24 @@ HAP_OUT="${UNSIGNED_HAP}"
 
 # Sign with hap-sign-tool when local materials exist (~/.octopus/ohos-sign; passwords stay out of git).
 # hvigor's own signingConfigs path expects IDE-encrypted passwords, so we sign post-build instead.
-SIGN_DIR="${HOME}/.octopus/ohos-sign"
-if [[ -f "${UNSIGNED_HAP}" && -f "${SIGN_DIR}/octopus-debug.p7b" ]]; then
-  if [[ "${BUILD_MODE}" == "release" && -f "${SIGN_DIR}/octopus-release.p7b" ]]; then
-    SIGN_CERT="${SIGN_DIR}/octopus-release.cer"
-    SIGN_P7B="${SIGN_DIR}/octopus-release.p7b"
-    SIGN_P12="${SIGN_DIR}/octopus-ohos-release.p12"
-    SIGN_ALIAS="octopus-ohos-release"
-    SIGN_PASS_FILE="${SIGN_DIR}/.storepass-release"
-  else
-    SIGN_CERT="${SIGN_DIR}/octopus-debug.cer"
-    SIGN_P7B="${SIGN_DIR}/octopus-debug.p7b"
-    SIGN_P12="${SIGN_DIR}/octopus-ohos.p12"
-    SIGN_ALIAS="octopus-ohos"
-    SIGN_PASS_FILE="${SIGN_DIR}/.storepass"
-  fi
+SIGN_DIR="${OHOS_SIGN_DIR:-${HOME}/.octopus/ohos-sign}"
+# Pick the material set matching the build mode: release mode uses the release profile when present
+# (CI only writes the release set), otherwise fall back to the debug set (local emulator installs).
+SIGN_CERT="" SIGN_P7B="" SIGN_P12="" SIGN_ALIAS="" SIGN_PASS_FILE=""
+if [[ "${BUILD_MODE}" == "release" && -f "${SIGN_DIR}/octopus-release.p7b" ]]; then
+  SIGN_CERT="${SIGN_DIR}/octopus-release.cer"
+  SIGN_P7B="${SIGN_DIR}/octopus-release.p7b"
+  SIGN_P12="${SIGN_DIR}/octopus-ohos-release.p12"
+  SIGN_ALIAS="octopus-ohos-release"
+  SIGN_PASS_FILE="${SIGN_DIR}/.storepass-release"
+elif [[ -f "${SIGN_DIR}/octopus-debug.p7b" ]]; then
+  SIGN_CERT="${SIGN_DIR}/octopus-debug.cer"
+  SIGN_P7B="${SIGN_DIR}/octopus-debug.p7b"
+  SIGN_P12="${SIGN_DIR}/octopus-ohos.p12"
+  SIGN_ALIAS="octopus-ohos"
+  SIGN_PASS_FILE="${SIGN_DIR}/.storepass"
+fi
+if [[ -f "${UNSIGNED_HAP}" && -n "${SIGN_CERT}" ]]; then
   if [[ -f "${SIGN_PASS_FILE}" && -f "${SIGN_CERT}" && -f "${SIGN_P12}" ]]; then
     SIGNED_HAP_PATH="${HAP_DIR}/entry/build/default/outputs/default/entry-default-signed.hap"
     echo "==> Signing HAP with hap-sign-tool (cert=${SIGN_CERT##*/}, alias=${SIGN_ALIAS})"
@@ -209,7 +250,7 @@ if [[ ! -f "${HAP_OUT}" ]]; then
   echo "ERROR: expected HAP not produced at ${HAP_OUT}" >&2
   exit 1
 fi
-echo "Built HAP: ${HAP_OUT} ($(stat -f '%z' "${HAP_OUT}") bytes)"
+echo "Built HAP: ${HAP_OUT} ($(size_of "${HAP_OUT}") bytes)"
 
 if [[ "${DO_INSTALL}" -eq 1 ]]; then
   echo "==> [5/5] Installing HAP on emulator via hdc"

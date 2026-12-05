@@ -215,3 +215,25 @@ stock linux-musl .NET 运行时 GC 启动时用 `get_mempolicy` 探测 NUMA，�
 只有一条 `svc` 指令（证明运行时所有系统调用都经 `syscall()` 单点），其前置逻辑可见
 `sub x8, x0, #235` 位图测试（bit0-2=mbind/get/set_mempolicy，bit58=rseq）与
 `sub x8, x0, #435; cmp x8, #2`（clone3/close_range）及 `mov w19, #38`(ENOSYS) 注入。
+
+## CI 发布流水线（2026-12-06）
+
+`.github/workflows/release.yml` 的 `ohos` job 在 ubuntu-latest 上端到端构建并发布签名 HAP。
+要点与坑：
+
+1. **工具链**：华为 command-line-tools 26.0.0.821（含 API 26 SDK + hvigorw + ohpm + node），
+   从 ErBWs/ohos-sdk 镜像下载（官方包的 repack，分卷 .aa+.ab 合并，sha256 pin 在 workflow env）。
+   actions/cache 按版本缓存 `~/command-line-tools`（解压后数 GB，只随 API 版本失效）。
+   `build-ohos.sh` 通过 `OHOS_CLT_ROOT` 环境变量识别 command-line-tools 布局
+   （bin/ + tool/node/bin + sdk/），不传则走 macOS DevEco Studio 布局。
+2. **大二进制资产不入库**：`prebuilt/`（musl 图形库）、`runtime-native/`（Alpine libcrypto/libssl/icu）、
+   `ghostty/dist/libghostty-vt.so` 镜像在本仓库 release `ohos-native-assets-v1`（sha256 pin 在 workflow）。
+   更新资产时重新打包这三个目录、新建 assets release、更新 workflow 里的 sha256。
+3. **签名**：四个仓库 secret —— `OHOS_KEYSTORE`（base64 的 release .p12）、`OHOS_KEYSTORE_PASSWORD`、
+   `OHOS_CERTIFICATE`（base64 .cer）、`OHOS_PROFILE`（base64 .p7b）。CI 把它们写进临时目录
+   并用 `OHOS_SIGN_DIR` 指给 build-ohos.sh。tag 发布 fail-closed：签不出 signed.hap 就直接失败，
+   不会静默发布 unsigned 包。本地材料仍在 `~/.octopus/ohos-sign/`。
+4. **发布产物**：`Octopus-<v>-ohos-arm64.hap`，进 GitHub release 和 octoterm.si 文件托管，
+   但**不进 update.json**（OHOS 端还没实现自更新；make-update-manifest.py 的 pattern 也不匹配它）。
+5. **VERSION 环境变量陷阱**（与 android job 相同）：workflow 的 VERSION 会被 MSBuild 当成 $(Version)，
+   CI 里通过 `OCTOPUS_VERSION` 显式传 `-p:Version`。
