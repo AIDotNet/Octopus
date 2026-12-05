@@ -2,15 +2,18 @@ using Avalonia.Media;
 
 namespace Octopus.App.Appearance;
 
-/// <summary>Enumerates locally installed font family names available for interface font customization.</summary>
+/// <summary>Enumerates locally installed font families for interface and terminal customization.</summary>
 public interface ISystemFontCatalog
 {
     IReadOnlyList<string> GetInstalledFontFamilies();
+    IReadOnlyList<string> GetMonospacedFontFamilies() => GetInstalledFontFamilies();
 }
 
 /// <summary>Reads locally installed font families from Avalonia's <see cref="FontManager"/>.</summary>
 public sealed class SystemFontCatalog : ISystemFontCatalog
 {
+    private readonly Lazy<IReadOnlyList<string>> _monospacedFonts = new(ReadMonospacedFontFamilies);
+
     /// <summary>
     /// Trims, removes blank entries and macOS private dot-prefixed system families, deduplicates case-insensitively,
     /// and sorts alphabetically.
@@ -50,6 +53,30 @@ public sealed class SystemFontCatalog : ISystemFontCatalog
                 return [];
             }
             return FilterAndSort(fonts.Select(f => f.Name));
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>Lists only fixed-pitch families, leaving the interface font catalog unrestricted.</summary>
+    public IReadOnlyList<string> GetMonospacedFontFamilies() => _monospacedFonts.Value;
+
+    private static IReadOnlyList<string> ReadMonospacedFontFamilies()
+    {
+        try
+        {
+            var manager = FontManager.Current;
+            if (manager is null)
+            {
+                return [];
+            }
+            return FilterAndSort(manager.SystemFonts.Where(font =>
+            {
+                var typeface = new Typeface(font);
+                return manager.TryGetGlyphTypeface(typeface, out var glyph) && glyph.Metrics.IsFixedPitch;
+            }).Select(font => font.Name));
         }
         catch (Exception)
         {
