@@ -590,6 +590,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             composer.ModeChoices.CollectionChanged += OnComposerChoicesChanged;
             composer.PermissionChoices.CollectionChanged += OnComposerChoicesChanged;
             composer.EffortChoices.CollectionChanged += OnComposerChoicesChanged;
+            composer.AllCommands.CollectionChanged += OnComposerChoicesChanged;
             composer.CustomConfigOptions.CollectionChanged += OnCustomConfigOptionsChanged;
         }
 
@@ -601,6 +602,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             c.ModeChoices.CollectionChanged -= OnComposerChoicesChanged;
             c.PermissionChoices.CollectionChanged -= OnComposerChoicesChanged;
             c.EffortChoices.CollectionChanged -= OnComposerChoicesChanged;
+            c.AllCommands.CollectionChanged -= OnComposerChoicesChanged;
             c.CustomConfigOptions.CollectionChanged -= OnCustomConfigOptionsChanged;
             _watchedComposer = null;
         }
@@ -1189,6 +1191,16 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                         Choices = o.IsBoolean ? null : [.. o.Choices.Select(Option)],
                     }),
                 ];
+            }
+            if (composer.AllCommands.Count > 0)
+            {
+                message.Commands = [.. composer.AllCommands.Select(command => new AcpSlashCommandMessage
+                {
+                    Name = command.Name,
+                    Description = command.Description,
+                    InputHint = Blank(command.InputHint),
+                    IsSkill = command.IsSkill,
+                })];
             }
             return message;
         }
