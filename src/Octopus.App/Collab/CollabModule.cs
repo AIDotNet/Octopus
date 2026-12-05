@@ -15,6 +15,7 @@ internal static class CollabModule
     public static void Register(IServiceCollection services)
     {
         services.AddSingleton<CollabMcpServer>();
+        services.AddSingleton<Snapshots.ICollabSourceSnapshotService>(sp => new Snapshots.CollabSourceSnapshotService(sp.GetRequiredService<Octopus.Git.IGitService>()));
         services.AddSingleton<CollabCliMcpInjector>();
         services.AddSingleton<CollabStateStore>();
         services.AddSingleton<ICollabPolicy, DefaultCollabPolicy>();
@@ -47,6 +48,8 @@ internal static class CollabModule
             sp.GetService<Octopus.Acp.Process.AcpLaunchResolver>(),
             sp.GetService<Octopus.Platform.ITerminalEnvironment>(),
             () => sp.GetService<IWorkspaceCleanupService>(),
+            sp.GetService<Snapshots.ICollabSourceSnapshotService>(),
+            sp.GetService<Octopus.Agents.Providers.IModelProviderService>(),
             sp.GetService<Octopus.Git.IGitService>()));
         services.AddSingleton<ICollabCoordinator>(sp => sp.GetRequiredService<CollabCoordinator>());
     }

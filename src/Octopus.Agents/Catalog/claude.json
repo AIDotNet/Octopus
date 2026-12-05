@@ -4,6 +4,7 @@
   "name": "Claude Code",
   "icon": "claude",
   "homepage": "https://claude.com/claude-code",
+  "modelVendor": "anthropic",
   "verified": true,
   "detect": {
     "executables": ["claude"],

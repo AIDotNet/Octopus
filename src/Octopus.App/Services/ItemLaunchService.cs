@@ -189,6 +189,9 @@ public sealed class ItemLaunchService(
         {
             Model = !string.IsNullOrWhiteSpace(budgetModelOverride) ? budgetModelOverride : item.Launch?.Model,
             Effort = item.Launch?.Effort,
+            ModelPinned = item.Launch?.ModelPinned == true,
+            EffortPinned = item.Launch?.EffortPinned == true,
+            BackendPinned = item.Launch?.BackendPinned == true,
             Fast = item.Launch?.Fast,
             Permission = item.Launch?.Permission,
             AccountId = item.Launch?.AccountId,

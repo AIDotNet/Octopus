@@ -1921,6 +1921,8 @@ public enum AppLangResourceKind
     ProvidersPreviewMaterialize,
     ProvidersProtocolLabel,
     ProvidersBaseUrlLabel,
+    ProvidersModelVendorLabel,
+    ProvidersModelVendorHint,
     ProvidersApiKeyLabel,
     ProvidersApiKeySavedHint,
     ProvidersIsolateDirLabel,

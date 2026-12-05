@@ -257,6 +257,74 @@ public sealed class CollabTests
     }
 
     [AvaloniaFact, FreshApp]
+    public async Task Existing_session_delivery_accepts_a_valid_permission_without_changing_the_session()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (parent, _, coordinator, dir) = await SetUpParentAsync("octopus-collab-existing-permission-");
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.FindProjectOf(parent.Id)!;
+        var peer = new ProjectItem
+        {
+            Kind = ProjectItemKind.Agent,
+            AgentId = "codex",
+            Title = "Peer Codex",
+            Surface = AgentSurface.Gui,
+            Launch = new AgentLaunchOptions { Permission = PermissionModes.Plan },
+        };
+        projects.AddItem(project, peer, activate: false);
+        var peerBridge = new FakeGuiBridge(peer.Id, "codex", peer.Title, dir);
+        coordinator.RegisterGuiSession(peerBridge);
+
+        var result = await coordinator.CallToolAsync(parent.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = peer.Id,
+            ["goal"] = "Review the current diff.",
+            ["surface"] = "gui",
+            ["permission"] = "default",
+        }, ct);
+
+        Assert.Null(result["isError"]);
+        var receipt = Body(result);
+        Assert.True(receipt["reused_existing_session"]!.GetValue<bool>());
+        Assert.Single(peerBridge.DeliveredPrompts);
+        Assert.Equal(PermissionModes.Plan, peer.Launch?.Permission);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Ordinary_unkeyed_retry_reuses_the_same_goal_when_context_and_launch_selectors_differ()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (parent, _, coordinator, _) = await SetUpParentAsync("octopus-collab-ordinary-retry-");
+        HoldDelegatedGuiTurnsInFlight();
+        var first = Body(await coordinator.CallToolAsync(parent.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = "codex",
+            ["title"] = "Ordinary retry",
+            ["goal"] = "Inspect the ordinary retry behavior.",
+            ["surface"] = "gui",
+        }, ct));
+        Assert.Null(first["error"]);
+
+        var retryResult = await coordinator.CallToolAsync(parent.Id, "delegate_task", new JsonObject
+        {
+            ["target"] = "codex",
+            ["title"] = "Ordinary retry with another title",
+            ["goal"] = "Inspect the ordinary retry behavior.",
+            ["surface"] = "gui",
+            ["permission"] = "plan",
+            ["model"] = "retry-model",
+            ["effort"] = "low",
+            ["context_files"] = new JsonArray("updated-context.md"),
+        }, ct);
+
+        Assert.Null(retryResult["isError"]);
+        var retry = Body(retryResult);
+        Assert.True(retry["deduplicated"]!.GetValue<bool>());
+        Assert.Equal(first["task_id"]!.GetValue<string>(), retry["task_id"]!.GetValue<string>());
+        Assert.Equal(first["delivery_id"]!.GetValue<string>(), retry["delivery_id"]!.GetValue<string>());
+    }
+
+    [AvaloniaFact, FreshApp]
     public async Task Thread_only_same_turn_progress_and_final_use_the_admitted_delivery()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -2374,6 +2442,8 @@ public sealed class CollabTests
         Assert.Contains("workspace_status", names);
         Assert.Contains("fetch_workspace", names);
         Assert.Contains("remove_workspace", names);
+        Assert.Contains("prepare_source_snapshot", names);
+        Assert.Contains("read_delegated_artifact", names);
         Assert.Contains("echo", names);
         Assert.Single(names, n => n == "read_session");
 
@@ -3126,5 +3196,68 @@ public sealed class CollabTests
         res.EnsureSuccessStatusCode();
         var body = await res.Content.ReadAsStringAsync(ct);
         return JsonNode.Parse(body)!.AsObject();
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Cancelled_await_events_waiter_does_not_suppress_parent_wakeup_when_child_finishes()
+    {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var ct = cts.Token;
+        var (parent, parentBridge, coordinator, dir) = await SetUpParentAsync("octopus-collab-waiter-race-");
+
+        var delegated = await DelegateAsync(coordinator, parent.Id, "Waiter race child", ct);
+        var childId = delegated["session_id"]!.GetValue<string>();
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+        var taskId = delegated["task_id"]!.GetValue<string>();
+        var deliveryId = delegated["delivery_id"]!.GetValue<string>();
+        var childBridge = new FakeGuiBridge(childId, "codex", "Waiter race child", dir)
+        {
+            TracksActiveDelivery = true,
+            ActiveTurnDeliveryId = deliveryId,
+        };
+        coordinator.RegisterGuiSession(childBridge);
+
+        // Simulate an await_events waiter that is cancelled right before SignalWaiters executes:
+        // RecordReplyAndWakeAsync must NOT treat it as an active inline delivery and MUST still wake the parent.
+        var ledger = (CollabLedger)typeof(CollabCoordinator)
+            .GetField("_ledger", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(coordinator)!;
+        using var waiterCts = new CancellationTokenSource();
+        waiterCts.Cancel();
+        var cancelledWaiter = new EventWaiter(
+            parent.Id,
+            new HashSet<string>(StringComparer.Ordinal) { threadId, taskId },
+            new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously),
+            waiterCts.Token);
+        lock (ledger.Gate)
+        {
+            ledger.Waiters.Add(cancelledWaiter);
+        }
+
+        try
+        {
+            var replyRes = await coordinator.CallToolAsync(
+                childId,
+                "reply_thread",
+                new JsonObject
+                {
+                    ["thread_id"] = threadId,
+                    ["delivery_id"] = deliveryId,
+                    ["message"] = "Child work completed.",
+                    ["outcome"] = "agreed",
+                },
+                ct);
+            Assert.True(replyRes["isError"] is null, MessageText(replyRes));
+            var replyBody = Body(replyRes);
+            Assert.Equal("delivered", replyBody["delivery"]!.GetValue<string>());
+            Assert.True(parentBridge.HasPromptContaining("Child work completed."));
+        }
+        finally
+        {
+            lock (ledger.Gate)
+            {
+                ledger.Waiters.Remove(cancelledWaiter);
+            }
+        }
     }
 }

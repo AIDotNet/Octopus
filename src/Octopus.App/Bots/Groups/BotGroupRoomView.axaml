@@ -831,10 +831,10 @@
                                                                                      LineHeight="21"
                                                                                      Text="{Binding StreamingPlainText}" />
 
-                                                                <Border IsVisible="{Binding HasError}" Padding="8,6" CornerRadius="6"
+                                                                <Border IsVisible="{Binding ShowErrorBanner}" Padding="8,6" CornerRadius="6"
                                                                         Background="{arc:ArcDesignTokenResource DangerSubtle}" BorderBrush="{arc:ArcDesignTokenResource Danger}" BorderThickness="1">
                                                                     <StackPanel Spacing="6">
-                                                                        <SelectableTextBlock FontSize="12" TextWrapping="Wrap"
+                                                                        <SelectableTextBlock IsVisible="{Binding HasError}" FontSize="12" TextWrapping="Wrap"
                                                                                              Foreground="{arc:ArcDesignTokenResource Danger}"
                                                                                              Text="{Binding ErrorText}" />
                                                                         <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding ShowErrorRetryActions}">
@@ -853,6 +853,21 @@
                                                                         </StackPanel>
                                                                     </StackPanel>
                                                                 </Border>
+
+                                                                <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding ShowStoppedRetryActions}">
+                                                                    <Button Classes="turn-action" Command="{Binding RetryCommand}">
+                                                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                                                            <lucide:LucideIcon Kind="RotateCw" Size="11" VerticalAlignment="Center" />
+                                                                            <TextBlock FontSize="11" Text="{Binding RetryLabel}" VerticalAlignment="Center" />
+                                                                        </StackPanel>
+                                                                    </Button>
+                                                                    <Button Classes="turn-action" Command="{Binding RetryFreshSessionCommand}">
+                                                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                                                            <lucide:LucideIcon Kind="RefreshCw" Size="11" VerticalAlignment="Center" />
+                                                                            <TextBlock FontSize="11" Text="{Binding RetryFreshSessionLabel}" VerticalAlignment="Center" />
+                                                                        </StackPanel>
+                                                                    </Button>
+                                                                </StackPanel>
                                                             </StackPanel>
                                                         </StackPanel>
 

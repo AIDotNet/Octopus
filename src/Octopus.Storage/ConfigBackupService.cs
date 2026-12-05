@@ -693,6 +693,7 @@ public sealed class ConfigBackupService : IConfigBackupService
             {
                 item.AcpSessionId = null;
                 item.ViewState = null;
+                item.PluginViewState = null;
                 if (item.Launch is not null)
                 {
                     item.Launch.SessionId = null;

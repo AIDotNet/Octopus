@@ -228,13 +228,17 @@ public sealed class PluginManager : IPluginHostOwner, IAsyncDisposable, IDisposa
     // ---------------------------------------------------------------- activation
 
     /// <summary>Activates a plugin if needed; returns its host once running, null when it cannot run.</summary>
-    public async Task<PluginHost?> EnsureActiveAsync(string id, CancellationToken cancellationToken = default)
+    public Task<PluginHost?> EnsureActiveAsync(string id, CancellationToken cancellationToken = default) =>
+        EnsureActiveAsync(id, waitForActivation: false, cancellationToken);
+
+    /// <summary>Optionally waits for <c>activate()</c> to finish. Reentrant callers use the overload that only waits for the runtime.</summary>
+    public async Task<PluginHost?> EnsureActiveAsync(string id, bool waitForActivation, CancellationToken cancellationToken = default)
     {
         if (!_hosts.TryGetValue(id, out var host)) return null;
         if (host.State is PluginHostState.Stopped or PluginHostState.Failed) return null;
-        if (host.State != PluginHostState.Running)
+        if (waitForActivation || host.State != PluginHostState.Running)
         {
-            await host.ActivateAsync(cancellationToken).ConfigureAwait(false);
+            await host.ActivateAsync(cancellationToken, onlyIfAvailable: waitForActivation).ConfigureAwait(false);
         }
         return host.State == PluginHostState.Running ? host : null;
     }

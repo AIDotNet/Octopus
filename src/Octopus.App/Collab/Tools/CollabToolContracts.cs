@@ -28,7 +28,8 @@ public interface ICollabTool
 public interface ICollabOperations
 {
     IReadOnlyList<CollabPeerInfo> ListPeers(string callerItemId, string scope = "group");
-    IReadOnlyList<CollabAvailableAgentInfo> ListAvailableAgents();
+    IReadOnlyList<CollabAvailableAgentInfo> ListAvailableAgents(string? callerItemId = null);
+    Task<JsonObject> ReadDelegatedArtifactAsync(string callerItemId, string taskId, string path, int? maxBytes, CancellationToken ct);
     /// <summary>Projects on paired computers that agents may delegate into (empty when remote hosts are off).</summary>
     IReadOnlyList<CollabRemoteProjectInfo> ListRemoteProjects();
     /// <summary>Paired computers whose agents may be delegated to (their switch is on); empty when none.</summary>
@@ -37,6 +38,9 @@ public interface ICollabOperations
 
     Task<JsonObject> ReadSessionAsync(string callerItemId, string targetSessionId, int maxTurns, CancellationToken ct);
     Task<JsonObject> DelegateTaskAsync(string callerItemId, CollabDelegateRequest request, CancellationToken ct);
+    /// <summary>Pins the caller's local git HEAD and opted-in working-state bytes for later verified delegation.</summary>
+    Task<JsonObject> PrepareSourceSnapshotAsync(string callerItemId, bool includeUncommitted, CancellationToken ct);
+    Task<JsonObject> ReleaseSourceSnapshotAsync(string callerItemId, string snapshotId, CancellationToken ct);
     Task<JsonObject> SendMessageAsync(string callerItemId, CollabSendRequest request, CancellationToken ct);
     Task<JsonObject> ReplyThreadAsync(string callerItemId, CollabReplyRequest request, CancellationToken ct);
     Task<JsonObject> AwaitEventsAsync(string callerItemId, IReadOnlyCollection<string> ids, int timeoutSeconds, CancellationToken ct, long? afterSeq = null);
@@ -110,6 +114,8 @@ public sealed record CollabDelegateRequest(string Target, string Goal)
     public IReadOnlyList<string> RemoteGuarantees { get; init; } = [];
     /// <summary>An account id from the agent's configured accounts; null keeps the user's default selection.</summary>
     public string? Account { get; init; }
+    /// <summary>When true, require this fresh local read-only snapshot delegate to be a cross-vendor independent judge.</summary>
+    public bool ExpectIndependentJudge { get; init; }
     /// <summary>An opt-in local batch opened by this caller; the task becomes one of its members.</summary>
     public string? BatchId { get; init; }
     /// <summary>Optional batch-member stage label, used only by milestone batches.</summary>
@@ -118,6 +124,12 @@ public sealed record CollabDelegateRequest(string Target, string Goal)
     public string? Permission { get; init; }
     /// <summary>When delegating to another computer (<c>device</c>), automatically fetch commits on completion (default follows settings: true).</summary>
     public bool? AutoFetch { get; init; }
+    /// <summary>An in-run opaque snapshot id from prepare_source_snapshot; valid only for new local worktree/read_only delegates.</summary>
+    public string? SourceSnapshotId { get; init; }
+    /// <summary>True when the tool JSON explicitly supplied source_snapshot_id, even when null; omission stays ordinary fallback.</summary>
+    public bool SourceSnapshotSpecified { get; init; }
+    /// <summary>Optional caller-controlled retry correlation key. Without it a pinned request intentionally gets a fresh parallel seat.</summary>
+    public string? DedupKey { get; init; }
 }
 
 /// <summary>Selects a delegated workspace by task, session, or workspace id.</summary>
@@ -415,7 +427,10 @@ public sealed class CollabToolRegistry
     [
         new ListPeersTool(),
         new ReadSessionTool(),
+        new ReadDelegatedArtifactTool(),
         new DelegateTaskTool(),
+        new PrepareSourceSnapshotTool(),
+        new ReleaseSourceSnapshotTool(),
         new SendMessageTool(),
         new ReplyThreadTool(),
         new AwaitEventsTool(),

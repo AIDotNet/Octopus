@@ -75,6 +75,7 @@ public sealed class SandboxAcpSession(
 
     private readonly object _stderrGate = new();
     private readonly StringBuilder _stderr = new();
+    private readonly StringBuilder _diagnostics = new();
     private readonly TaskCompletionSource _processExited = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private ISandboxStdioConnection? _connection;
     private SandboxAcpTransport? _transport;
@@ -98,7 +99,23 @@ public sealed class SandboxAcpSession(
     {
         lock (_stderrGate)
         {
-            return _stderr.ToString();
+            if (_diagnostics.Length == 0) return _stderr.ToString();
+            if (_stderr.Length == 0) return _diagnostics.ToString();
+            return $"{_stderr}\n--- ACP Diagnostics ---\n{_diagnostics}";
+        }
+    }
+
+    private void AppendDiagnostic(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return;
+        lock (_stderrGate)
+        {
+            if (_diagnostics.Length > 0) _diagnostics.Append('\n');
+            _diagnostics.Append(message);
+            if (_diagnostics.Length > MaxStderrChars)
+            {
+                _diagnostics.Remove(0, _diagnostics.Length - MaxStderrChars);
+            }
         }
     }
 
@@ -143,6 +160,8 @@ public sealed class SandboxAcpSession(
                 EnableClientFileSystem = false,
                 EnableClientTerminal = false,
                 EnableTerminalAuth = callbacks.EnableTerminalAuth,
+                EnableWireLogging = callbacks.EnableWireLogging,
+                OnWireLog = callbacks.OnWireLog,
                 AgentVersion = plan.AgentVersion,
                 InitializeTimeout = plan.InitializeTimeout ?? TimeSpan.FromSeconds(60),
                 Environment = env,
@@ -155,6 +174,10 @@ public sealed class SandboxAcpSession(
             });
         runtime.EventReceived += evt =>
         {
+            if (evt is AcpDiagnosticEvent diag)
+            {
+                AppendDiagnostic(diag.Message);
+            }
             if (evt is AcpClosedEvent)
             {
                 _processExited.TrySetResult();
@@ -183,6 +206,13 @@ public sealed class SandboxAcpSession(
         IReadOnlyList<AcpPromptAttachment>? attachments = null,
         CancellationToken cancellationToken = default) =>
         RequireRuntime().PromptAsync(text, attachments, cancellationToken);
+
+    public Task<AcpPromptResult> PromptWithSubmissionCallbackAsync(
+        string text,
+        IReadOnlyList<AcpPromptAttachment>? attachments,
+        Action? onPromptWritten,
+        CancellationToken cancellationToken = default) =>
+        RequireRuntime().PromptAsync(text, attachments, cancellationToken, onPromptWritten);
 
     public Task CancelAsync() => _runtime?.CancelAsync() ?? Task.CompletedTask;
 

@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using Avalonia;
+using Avalonia.Threading;
 using Octopus.Agents;
 using Octopus.Agents.Sessions;
 using Octopus.Agents.Signals;
@@ -13,7 +16,7 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
     private readonly IProjectService _projects;
     private readonly IAgentCatalog _catalog;
     private readonly IDisposable? _subscription;
-    private readonly Dictionary<string, ItemActivity> _activity = [];
+    private readonly ConcurrentDictionary<string, ItemActivity> _activity = new(StringComparer.Ordinal);
     /// <summary>Whether the last title of the item carried a spinner: only a change of it counts as news.</summary>
     private readonly Dictionary<string, bool> _titleWorking = [];
     /// <summary>Items the session itself has named (a terminal title other than the agent's name, or a stored title).</summary>
@@ -77,12 +80,26 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
     public event EventHandler<string>? Changed;
     public event EventHandler<string>? TurnCancelled;
 
+    private static void RunOnUi(Action action)
+    {
+        if (Application.Current is null || Dispatcher.UIThread.CheckAccess())
+        {
+            action();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(action);
+        }
+    }
+
     public ItemActivity Of(string itemId) => _activity.GetValueOrDefault(itemId);
 
-    public void ReportTitle(string itemId, string? rawTitle)
+    public void ReportTitle(string itemId, string? rawTitle) => RunOnUi(() => ReportTitleCore(itemId, rawTitle));
+
+    private void ReportTitleCore(string itemId, string? rawTitle)
     {
         var item = FindAnyItem(itemId);
-        if (item is null || item.Kind is not (ProjectItemKind.Agent or ProjectItemKind.Terminal))
+        if (item is null || item.Kind is not (ProjectItemKind.Agent or ProjectItemKind.Terminal) || item.Surface == AgentSurface.Gui)
         {
             return;
         }
@@ -111,7 +128,7 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
         }
     }
 
-    public void ReportExit(string itemId)
+    public void ReportExit(string itemId) => RunOnUi(() =>
     {
         _titleWorking.Remove(itemId);
         _sessionNamed.Remove(itemId);
@@ -121,7 +138,7 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
         _titleReadAt.Remove(itemId);
         // A program that ended leaves nothing to look at, whatever it was doing.
         Set(itemId, ItemActivity.Idle, finished: false);
-    }
+    });
 
     private string? AgentName(ProjectItem item) =>
         item.AgentId is { } id && _catalog.Find(id) is { Name.Length: > 0 } definition ? definition.Name : null;
@@ -230,7 +247,10 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
 
     private void OnSignal(AgentSignal signal)
     {
-        if (signal.ItemId.Length == 0 || FindAnyItem(signal.ItemId) is not { } item || _catalog.Find(signal.AgentId) is not { } definition)
+        if (signal.ItemId.Length == 0
+            || FindAnyItem(signal.ItemId) is not { } item
+            || item.Surface == AgentSurface.Gui
+            || _catalog.Find(signal.AgentId) is not { } definition)
         {
             return;
         }
@@ -281,7 +301,7 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
     private void Forget(string itemId)
     {
         _titleWorking.Remove(itemId);
-        _activity.Remove(itemId);
+        _activity.TryRemove(itemId, out _);
         _sessionNamed.Remove(itemId);
         _promptTitled.Remove(itemId);
         _sessionIds.Remove(itemId);
@@ -290,23 +310,23 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
         _signals?.ForgetItem(itemId);
     }
 
-    public void ReportRemote(string itemId, ItemActivity activity) => Set(itemId, activity, touchActivity: false);
+    public void ReportRemote(string itemId, ItemActivity activity) => RunOnUi(() => Set(itemId, activity, touchActivity: false));
 
-    public void ReportStatus(string itemId, ItemActivity activity) => Set(itemId, activity);
+    public void ReportStatus(string itemId, ItemActivity activity) => RunOnUi(() => Set(itemId, activity));
 
-    public void ReportCancelled(string itemId)
+    public void ReportCancelled(string itemId) => RunOnUi(() =>
     {
         TurnCancelled?.Invoke(this, itemId);
         Set(itemId, ItemActivity.Idle, finished: false);
-    }
+    });
 
-    public void MarkSeen(string itemId)
+    public void MarkSeen(string itemId) => RunOnUi(() =>
     {
         if (Of(itemId) == ItemActivity.Done)
         {
             Set(itemId, ItemActivity.Idle, finished: false);
         }
-    }
+    });
 
     /// <param name="finished">Going from working to idle is a finished turn, unless the item is on screen.</param>
     private void Set(string itemId, ItemActivity activity, bool finished = true, bool touchActivity = true)

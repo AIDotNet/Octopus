@@ -45,11 +45,14 @@ public sealed class ListPeersTool : ICollabTool
                 ["summary"] = p.Summary,
             };
             if (p.Host is not null) peer["host"] = p.Host;
+            peer["model_vendor"] = p.ModelVendor;
+            peer["model_vendor_source"] = p.ModelVendorSource;
+            peer["backend_ref_kind"] = p.BackendRefKind;
             peersArr.Add((JsonNode)peer);
         }
 
         var agentsArr = new JsonArray();
-        foreach (var a in ops.ListAvailableAgents())
+        foreach (var a in ops.ListAvailableAgents(callerItemId))
         {
             var aliasArr = new JsonArray();
             foreach (var al in a.Aliases) aliasArr.Add((JsonNode)JsonValue.Create(al));
@@ -60,6 +63,9 @@ public sealed class ListPeersTool : ICollabTool
                 ["supports_acp"] = a.SupportsAcp,
                 ["default_surface"] = a.DefaultSurface,
                 ["aliases"] = aliasArr,
+                ["model_vendor"] = a.ModelVendor,
+                ["model_vendor_source"] = a.ModelVendorSource,
+                ["backend_ref_kind"] = a.BackendRefKind,
             });
         }
 

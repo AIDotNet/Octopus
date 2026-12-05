@@ -213,8 +213,27 @@ public class CatalogTests
         Assert.Equal(builtIn.Probes?.Keys, devin.Probes?.Keys);
         Assert.Equal(builtIn.Signals is not null, devin.Signals is not null);
         Assert.Equal(builtIn.Accounts is not null, devin.Accounts is not null);
+        Assert.NotNull(builtIn.ModelVendor);
+        Assert.Equal(builtIn.ModelVendor, devin.ModelVendor);
         Assert.NotNull(devin.Probes);
         Assert.Contains("account", devin.Probes);
+    }
+
+    [Fact]
+    public void User_replacement_can_override_or_opt_out_of_the_built_in_vendor()
+    {
+        using var dir = new TempDir();
+        var agents = Path.Combine(dir.Path, "data", "agents");
+        Directory.CreateDirectory(agents);
+        File.WriteAllText(Path.Combine(agents, "devin.json"),
+            """{ "id": "devin", "name": "My Devin", "modelVendor": "" }""");
+        File.WriteAllText(Path.Combine(agents, "claude.json"),
+            """{ "id": "claude", "name": "My Claude", "modelVendor": "openai" }""");
+
+        var catalog = new AgentCatalog(new TestPaths(dir.Path));
+
+        Assert.Equal("", catalog.Find("devin")!.ModelVendor);
+        Assert.Equal("openai", catalog.Find("claude")!.ModelVendor);
     }
 
     [Fact]

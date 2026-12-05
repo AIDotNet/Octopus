@@ -123,6 +123,8 @@ public sealed class WorkspaceManager(
     ISandboxManager? sandboxes = null,
     IDeviceWorkspaceOperations? devices = null) : IWorkspaceManager
 {
+    internal IGitService GitForOwnershipChecks => git;
+
     public string HomeDirectory => string.IsNullOrWhiteSpace(options?.HomeDirectory)
         ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
         : options.HomeDirectory;
