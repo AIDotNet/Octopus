@@ -58,12 +58,25 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
     [ObservableProperty] public partial string? BranchesNotice { get; private set; }
     [ObservableProperty] public partial bool IsRemoveWorkspaceConfirmOpen { get; set; }
     [ObservableProperty] public partial bool IsRemovingWorkspace { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RemoveWorkspaceConfirmBody))]
+    public partial bool IsForceRemoveWorkspaceRequired { get; private set; }
     private RemoteBranchWorkspace? _pendingRemoveWorkspace;
+    private RemoteWorkspaceStatus? _pendingRemoveStatus;
+    private string? _pendingRemoveWarning;
+    private Task<RemoteWorkspaceStatus?>? _pendingRemovePreflightTask;
 
     public bool HasBranchesNotice => !string.IsNullOrWhiteSpace(BranchesNotice);
-    public string RemoveWorkspaceConfirmBody => _pendingRemoveWorkspace is { } ws
-        ? MobileLangResources.Format(MobileLangResourceKind.WorkspaceRemoveConfirmBody, ws.DisplayName)
-        : "";
+    public string RemoveWorkspaceConfirmBody
+    {
+        get
+        {
+            if (_pendingRemoveWorkspace is not { } ws) return "";
+            if (!string.IsNullOrWhiteSpace(_pendingRemoveWarning)) return _pendingRemoveWarning!;
+            if (HasPreflightRisk(ws, _pendingRemoveStatus)) return Remote.RemoteWorkspace.DescribeBlockedRemoval(ws, _pendingRemoveStatus);
+            return MobileLangResources.Format(MobileLangResourceKind.WorkspaceRemoveConfirmBody, ws.DisplayName);
+        }
+    }
 
     // Top bar status & context (updated by Session or page-specific state such as ConversationState / Terminal size).
     [ObservableProperty] public partial bool IsWorking { get; private set; }
@@ -235,6 +248,16 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
     private void BrowseFiles()
     {
         IsPopoverOpen = false;
+        if (CurrentWorkspace is { IsOnOtherDevice: true } remoteWs)
+        {
+            if (!TryResolveWorkspaceTarget(remoteWs, out var targetProject, out var targetPath, out var error))
+            {
+                if (!string.IsNullOrWhiteSpace(error)) Actions.ShowNotice(error);
+                return;
+            }
+            _navigator.ShowFiles(targetProject, targetPath);
+            return;
+        }
         _navigator.ShowFiles(Session.Project, RemoteFolders.WorkspacePathOf(Session));
     }
 
@@ -242,6 +265,16 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
     private void ViewChanges()
     {
         IsPopoverOpen = false;
+        if (CurrentWorkspace is { IsOnOtherDevice: true } remoteWs)
+        {
+            if (!TryResolveWorkspaceTarget(remoteWs, out var targetProject, out var targetPath, out var error))
+            {
+                if (!string.IsNullOrWhiteSpace(error)) Actions.ShowNotice(error);
+                return;
+            }
+            _navigator.ShowChanges(targetProject, targetPath);
+            return;
+        }
         _navigator.ShowChanges(Session.Project, RemoteFolders.WorkspacePathOf(Session));
     }
 
@@ -326,33 +359,93 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
         }
     }
 
+    partial void OnIsRemoveWorkspaceConfirmOpenChanged(bool value)
+    {
+        if (!value) ClearPendingRemoveState();
+    }
+
+    private void ClearPendingRemoveState()
+    {
+        _pendingRemoveWorkspace = null;
+        _pendingRemoveStatus = null;
+        _pendingRemoveWarning = null;
+        _pendingRemovePreflightTask = null;
+        IsForceRemoveWorkspaceRequired = false;
+    }
+
+    private static bool HasUnfetchedRisk(RemoteBranchWorkspace ws, RemoteWorkspaceStatus? status) =>
+        status is { HasAheadCommits: true }
+        || (ws.IsOnOtherDevice && ws.ParsedSyncState is WorkspaceSyncState.Unfetched or WorkspaceSyncState.Active);
+
+    private static bool HasPreflightRisk(RemoteBranchWorkspace ws, RemoteWorkspaceStatus? status) =>
+        status is { HasSafetyRisks: true }
+        || (ws.IsOnOtherDevice && ws.ParsedSyncState is WorkspaceSyncState.Unfetched or WorkspaceSyncState.Active);
+
     [RelayCommand]
     private void CancelRemoveWorkspace()
     {
         IsRemoveWorkspaceConfirmOpen = false;
-        _pendingRemoveWorkspace = null;
+        ClearPendingRemoveState();
     }
 
     [RelayCommand]
     private async Task ConfirmRemoveWorkspaceAsync()
     {
-        if (IsRemovingWorkspace || _pendingRemoveWorkspace is not { } ws) return;
+        if (_disposed || IsRemovingWorkspace || _pendingRemoveWorkspace is not { } ws) return;
         IsRemovingWorkspace = true;
         BranchesNotice = null;
         OnPropertyChanged(nameof(HasBranchesNotice));
         try
         {
-            await _workspace.RemoveWorkspaceAsync(Session.Project, ws, force: true, deleteBranch: ws.IsDelegated);
+            if (!IsForceRemoveWorkspaceRequired)
+            {
+                if (_pendingRemovePreflightTask is { } preflight)
+                {
+                    await preflight;
+                    _pendingRemovePreflightTask = null;
+                }
+                if (_disposed || !ReferenceEquals(_pendingRemoveWorkspace, ws)) return;
+
+                if (HasUnfetchedRisk(ws, _pendingRemoveStatus))
+                {
+                    var warning = Remote.RemoteWorkspace.DescribeBlockedRemoval(ws, _pendingRemoveStatus);
+                    _pendingRemoveWarning = warning;
+                    IsForceRemoveWorkspaceRequired = true;
+                    BranchesNotice = warning;
+                    OnPropertyChanged(nameof(HasBranchesNotice));
+                    OnPropertyChanged(nameof(RemoveWorkspaceConfirmBody));
+                    return;
+                }
+
+                await _workspace.RemoveWorkspaceAsync(Session.Project, ws, force: false, deleteBranch: ws.IsDelegated);
+            }
+            else
+            {
+                await _workspace.RemoveWorkspaceAsync(Session.Project, ws, force: true, deleteBranch: ws.IsDelegated);
+            }
             IsRemoveWorkspaceConfirmOpen = false;
-            _pendingRemoveWorkspace = null;
+            ClearPendingRemoveState();
             RebuildWorkspaceBranches();
+        }
+        catch (WorkspaceRemovalBlockedException e)
+        {
+            _pendingRemoveStatus = e.Status ?? _pendingRemoveStatus;
+            var warning = string.IsNullOrWhiteSpace(e.Message)
+                ? Remote.RemoteWorkspace.DescribeBlockedRemoval(ws, _pendingRemoveStatus)
+                : e.Message;
+            _pendingRemoveWarning = warning;
+            IsForceRemoveWorkspaceRequired = true;
+            BranchesNotice = warning;
+            OnPropertyChanged(nameof(HasBranchesNotice));
+            IsRemoveWorkspaceConfirmOpen = true;
+            OnPropertyChanged(nameof(RemoveWorkspaceConfirmBody));
         }
         catch (IOException e)
         {
             BranchesNotice = e.Message;
             OnPropertyChanged(nameof(HasBranchesNotice));
             IsRemoveWorkspaceConfirmOpen = false;
-            _pendingRemoveWorkspace = null;
+            ClearPendingRemoveState();
         }
         finally
         {
@@ -363,8 +456,30 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
     private void RequestRemoveWorkspace(RemoteBranchWorkspace ws)
     {
         _pendingRemoveWorkspace = ws;
+        _pendingRemoveStatus = null;
+        _pendingRemoveWarning = null;
+        IsForceRemoveWorkspaceRequired = false;
         OnPropertyChanged(nameof(RemoveWorkspaceConfirmBody));
         IsRemoveWorkspaceConfirmOpen = true;
+        _pendingRemovePreflightTask = PreflightRemoveWorkspaceAsync(ws);
+    }
+
+    private async Task<RemoteWorkspaceStatus?> PreflightRemoveWorkspaceAsync(RemoteBranchWorkspace ws)
+    {
+        try
+        {
+            var status = await _workspace.GetWorkspaceStatusAsync(Session.Project, ws);
+            if (!_disposed && ReferenceEquals(_pendingRemoveWorkspace, ws))
+            {
+                _pendingRemoveStatus = status;
+                OnPropertyChanged(nameof(RemoveWorkspaceConfirmBody));
+            }
+            return status;
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException)
+        {
+            return null;
+        }
     }
 
     private async Task FetchBackWorkspaceAsync(SessionBranchItemViewModel row, RemoteBranchWorkspace ws)
@@ -378,7 +493,9 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
             var result = await _workspace.FetchBackWorkspaceAsync(Session.Project, ws, commitDirty: true);
             BranchesNotice = result.Succeeded
                 ? $"{MobileLangResources.Get(MobileLangResourceKind.WorkspaceFetchedBadge)}: {result.LocalBranch ?? ws.DisplayName}"
-                : result.Error ?? "Fetch back failed.";
+                : !string.IsNullOrWhiteSpace(result.Error)
+                    ? result.Error
+                    : $"{MobileLangResources.Get(MobileLangResourceKind.WorkspaceFetchBackAction)}: {MobileLangResources.Get(MobileLangResourceKind.StatusError)}";
             OnPropertyChanged(nameof(HasBranchesNotice));
         }
         finally
@@ -453,10 +570,10 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
                 isCurrent: isCurrent,
                 taskKey: ws.TaskKey,
                 sessionCountText: MobileLangResources.Format(MobileLangResourceKind.ProjectSessionCount, wsSessions),
-                canBrowseFiles: CanBrowseFiles,
-                canViewChanges: CanViewChanges,
-                openFiles: () => OpenWorkspaceFiles(captured.Path),
-                openChanges: () => OpenWorkspaceChanges(captured.Path),
+                canBrowseFiles: CanBrowseFiles || ws.IsOnOtherDevice,
+                canViewChanges: CanViewChanges || ws.IsOnOtherDevice,
+                openFiles: () => OpenWorkspaceFiles(captured),
+                openChanges: () => OpenWorkspaceChanges(captured),
                 isDelegated: ws.IsDelegated,
                 deviceName: ws.DeviceHostName,
                 deviceIsCloud: ws.DeviceIsCloud,
@@ -534,6 +651,76 @@ public sealed partial class SessionWorkspaceViewModel : ObservableObject, IDispo
     {
         IsBranchesSheetOpen = false;
         _navigator.ShowChanges(Session.Project, workspacePath);
+    }
+
+    private void OpenWorkspaceFiles(RemoteBranchWorkspace ws)
+    {
+        if (!TryResolveWorkspaceTarget(ws, out var targetProject, out var targetPath, out var error))
+        {
+            BranchesNotice = error;
+            OnPropertyChanged(nameof(HasBranchesNotice));
+            return;
+        }
+        BranchesNotice = null;
+        OnPropertyChanged(nameof(HasBranchesNotice));
+        IsBranchesSheetOpen = false;
+        _navigator.ShowFiles(targetProject, targetPath);
+    }
+
+    private void OpenWorkspaceChanges(RemoteBranchWorkspace ws)
+    {
+        if (!TryResolveWorkspaceTarget(ws, out var targetProject, out var targetPath, out var error))
+        {
+            BranchesNotice = error;
+            OnPropertyChanged(nameof(HasBranchesNotice));
+            return;
+        }
+        BranchesNotice = null;
+        OnPropertyChanged(nameof(HasBranchesNotice));
+        IsBranchesSheetOpen = false;
+        _navigator.ShowChanges(targetProject, targetPath);
+    }
+
+    private bool TryResolveWorkspaceTarget(
+        RemoteBranchWorkspace ws,
+        out RemoteProject targetProject,
+        out string targetPath,
+        out string? errorMessage)
+    {
+        targetPath = ws.Path;
+        if (!ws.IsOnOtherDevice)
+        {
+            targetProject = Session.Project;
+            errorMessage = null;
+            return true;
+        }
+
+        var targetHost = _workspace.Hosts.FirstOrDefault(h => string.Equals(h.Id, ws.DeviceHostId, StringComparison.Ordinal));
+        var hostLabel = !string.IsNullOrWhiteSpace(ws.DeviceHostName) ? ws.DeviceHostName! : (targetHost?.Name ?? ws.DeviceHostId!);
+        if (targetHost is null || !targetHost.IsOnline || !targetHost.IsPaired)
+        {
+            targetProject = Session.Project;
+            errorMessage = targetHost switch
+            {
+                { IsCloudHibernated: true } => $"{hostLabel} · {MobileLangResources.Get(MobileLangResourceKind.CloudHibernatedHint)}",
+                { IsCloudTransitioning: true } => $"{hostLabel} · {MobileLangResources.Get(MobileLangResourceKind.CloudStateStarting)}",
+                { IsOnline: true, IsPaired: false } => $"{hostLabel} · {MobileLangResources.Get(MobileLangResourceKind.Pair)}",
+                _ => $"{hostLabel} · {MobileLangResources.Get(MobileLangResourceKind.LinkOffline)}",
+            };
+            return false;
+        }
+
+        targetProject = targetHost.Projects.FirstOrDefault(p => p.Workspaces.Any(w =>
+                string.Equals(w.Path, ws.Path, StringComparison.Ordinal)
+                || (!string.IsNullOrWhiteSpace(ws.Branch) && string.Equals(w.Branch, ws.Branch, StringComparison.Ordinal))))
+            ?? targetHost.Projects.FirstOrDefault(p => string.Equals(p.Name, Session.Project.Name, StringComparison.OrdinalIgnoreCase))
+            ?? new RemoteProject(targetHost, Session.Project.Id, Session.Project.Name, ws.Path)
+            {
+                IsGitRepository = Session.Project.IsGitRepository,
+                DefaultBranch = ws.Branch ?? Session.Project.DefaultBranch,
+            };
+        errorMessage = null;
+        return true;
     }
 
     private void RebuildProjectSessions()

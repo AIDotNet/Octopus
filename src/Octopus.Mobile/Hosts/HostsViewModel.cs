@@ -256,6 +256,10 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool IsCloudBusy { get; private set; }
     [ObservableProperty] public partial string? CloudErrorText { get; private set; }
     [ObservableProperty] public partial bool IsCloudCoWorkRequired { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasApprovalError))]
+    public partial string? ApprovalErrorText { get; private set; }
+    public bool HasApprovalError => !string.IsNullOrWhiteSpace(ApprovalErrorText);
 
     // Cloud Port Preview sheet (wires existing IRemoteWorkspace.CreateCloudPreviewAsync into mobile UI)
     [ObservableProperty] public partial bool IsCloudPreviewOpen { get; set; }
@@ -569,7 +573,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void OpenDeviceSwitcher()
     {
-        if (Online.Count > 1) IsDeviceSwitcherOpen = true;
+        if (DeviceSwitcherRows.Count > 1) IsDeviceSwitcherOpen = true;
         else if (ActiveWorkspaceHost is { } host) _navigator.ShowHost(host);
     }
 
@@ -754,6 +758,12 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         CloudErrorText = coworkRequired
             ? MobileLangResources.Get(MobileLangResourceKind.CloudCoWorkRequired)
             : MobileLangResources.Format(MobileLangResourceKind.CloudActionFailed, e.Message);
+    }
+
+    internal void ShowCloudError(string message)
+    {
+        IsCloudCoWorkRequired = message.Contains("cowork_required", StringComparison.OrdinalIgnoreCase);
+        CloudErrorText = message;
     }
 
     [RelayCommand]
@@ -989,10 +999,11 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
 
     private async Task RespondPendingApprovalAsync(RemotePendingApproval approval, string optionId)
     {
+        var key = $"{approval.Host.Id}\0{approval.ItemId}\0{approval.EntryId}";
+        ApprovalErrorText = null;
         try
         {
             await _workspace.RespondPendingApprovalAsync(approval, optionId);
-            var key = $"{approval.Host.Id}\0{approval.ItemId}\0{approval.EntryId}";
             for (var i = PendingApprovals.Count - 1; i >= 0; i--)
             {
                 if (string.Equals(PendingApprovals[i].Key, key, StringComparison.Ordinal))
@@ -1003,8 +1014,19 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(HasPendingApprovals));
             RebuildActivity();
         }
-        catch (IOException)
+        catch (IOException e)
         {
+            var message = string.IsNullOrWhiteSpace(e.Message)
+                ? MobileLangResources.Get(MobileLangResourceKind.StatusError)
+                : e.Message;
+            ApprovalErrorText = message;
+            foreach (var card in PendingApprovals)
+            {
+                if (string.Equals(card.Key, key, StringComparison.Ordinal))
+                {
+                    card.ErrorText = message;
+                }
+            }
         }
     }
 
@@ -1278,7 +1300,8 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
                 if (!_quickChips.TryGetValue(key, out var chip))
                 {
                     var targetHost = chosen;
-                    chip = new WorkspaceQuickChipViewModel(key, group.Name, color, activeCount, isGroup: true, () => _navigator.ShowHost(targetHost));
+                    var groupId = group.Id;
+                    chip = new WorkspaceQuickChipViewModel(key, group.Name, color, activeCount, isGroup: true, () => OpenHostGroup(targetHost, groupId));
                     _quickChips[key] = chip;
                 }
                 else
@@ -1317,6 +1340,12 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
             _quickChips.Remove(key);
         }
         OnPropertyChanged(nameof(HasWorkspaceQuickChips));
+    }
+
+    private void OpenHostGroup(RemoteHost host, string groupId)
+    {
+        if (_navigator is MobileShell shell) shell.ShowHost(host, groupId);
+        else _navigator.ShowHost(host);
     }
 
     private static string LinkNameOf(HostLink link) => MobileLangResources.Get(link switch

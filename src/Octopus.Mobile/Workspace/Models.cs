@@ -180,6 +180,31 @@ public sealed record RemoteWorkspaceFetchResult(
     string? DiffStat = null,
     string? Error = null);
 
+/// <summary>Live git and running-session safety status of a branch workspace (<see cref="IRemoteWorkspace.GetWorkspaceStatusAsync"/>).</summary>
+public sealed record RemoteWorkspaceStatus(
+    bool Exists,
+    string? Branch = null,
+    string? HeadSha = null,
+    int ChangedFiles = 0,
+    int Ahead = 0,
+    int RunningItems = 0,
+    bool IsSupported = true)
+{
+    public bool HasUncommittedChanges => Exists && ChangedFiles > 0;
+    public bool HasRunningSessions => RunningItems > 0;
+    public bool HasAheadCommits => Exists && Ahead > 0;
+    public bool HasSafetyRisks => HasUncommittedChanges || HasRunningSessions || HasAheadCommits;
+}
+
+/// <summary>
+/// Thrown when a non-forced branch workspace removal is rejected by safety checks (uncommitted changes, running
+/// sessions, or unfetched commits) and requires explicit user confirmation before retrying with <c>force: true</c>.
+/// </summary>
+public sealed class WorkspaceRemovalBlockedException(string message, RemoteWorkspaceStatus? status = null) : IOException(message)
+{
+    public RemoteWorkspaceStatus? Status { get; } = status;
+}
+
 public sealed record RemoteBranchOption(string Name, bool IsRemote, bool IsCurrent, string? OccupiedBy)
 {
     public bool IsOccupied => !string.IsNullOrEmpty(OccupiedBy);

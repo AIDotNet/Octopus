@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Runtime.CompilerServices;
 using Avalonia.Threading;
+using Octopus.Core.Projects;
 using Octopus.Core.Terminals;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Diagnostics;
@@ -522,13 +523,43 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         }
     }
 
+    public async Task<RemoteWorkspaceStatus?> GetWorkspaceStatusAsync(RemoteProject project, RemoteBranchWorkspace workspace, CancellationToken cancellationToken = default)
+    {
+        var hostId = project.Host.Id;
+        try
+        {
+            var client = _connections.ClientOf(hostId) ?? await _connections.ConnectAsync(hostId).ConfigureAwait(false);
+            if (!client.SupportsWorkspacesV2)
+            {
+                return null;
+            }
+            var status = await client.GetWorkspaceStatusAsync(project.Id, workspace.Id, cancellationToken).ConfigureAwait(false);
+            return new RemoteWorkspaceStatus(
+                Exists: status.Exists,
+                Branch: status.Branch,
+                HeadSha: status.HeadSha,
+                ChangedFiles: status.ChangedFiles,
+                Ahead: status.Ahead,
+                RunningItems: status.RunningItems,
+                IsSupported: true);
+        }
+        catch (RemoteException e) when (e.Code == RemoteProtocol.MethodNotFound)
+        {
+            return null;
+        }
+        catch (RemoteException e)
+        {
+            throw new IOException(e.Message, e);
+        }
+    }
+
     public async Task RemoveWorkspaceAsync(RemoteProject project, RemoteBranchWorkspace workspace, bool force = false, bool deleteBranch = false, CancellationToken cancellationToken = default)
     {
         var hostId = project.Host.Id;
         try
         {
             var client = _connections.ClientOf(hostId) ?? await _connections.ConnectAsync(hostId).ConfigureAwait(false);
-            if (!client.SupportsWorkspaces)
+            if (!client.SupportsWorkspacesV2)
             {
                 throw new IOException(MobileLangResources.Get(MobileLangResourceKind.WorkspaceUnsupportedHost));
             }
@@ -538,11 +569,21 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
                 WorkspaceId = workspace.Id,
                 Force = force,
                 DeleteBranch = deleteBranch,
-                ForceDeleteBranch = workspace.IsDelegated || force,
+                ForceDeleteBranch = force,
             }, cancellationToken).ConfigureAwait(false);
             if (!result.Removed)
             {
-                throw new IOException("Workspace could not be removed because it still has running sessions or uncommitted changes.");
+                var status = result.Status is { } s
+                    ? new RemoteWorkspaceStatus(
+                        Exists: s.Exists,
+                        Branch: s.Branch,
+                        HeadSha: s.HeadSha,
+                        ChangedFiles: s.ChangedFiles,
+                        Ahead: s.Ahead,
+                        RunningItems: s.RunningItems,
+                        IsSupported: true)
+                    : null;
+                throw new WorkspaceRemovalBlockedException(DescribeBlockedRemoval(workspace, status), status);
             }
             await UiAsync(() =>
             {
@@ -557,6 +598,31 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         {
             throw new IOException(e.Message, e);
         }
+    }
+
+    internal static string DescribeBlockedRemoval(RemoteBranchWorkspace workspace, RemoteWorkspaceStatus? status)
+    {
+        var reasons = new List<string>(3);
+        if (status is { HasUncommittedChanges: true })
+        {
+            reasons.Add(MobileLangResources.Format(MobileLangResourceKind.ChangesCount, status.ChangedFiles));
+        }
+        if (status is { HasRunningSessions: true })
+        {
+            reasons.Add(MobileLangResources.Format(MobileLangResourceKind.ProjectSessionCount, status.RunningItems));
+        }
+        if (status is { HasAheadCommits: true })
+        {
+            reasons.Add($"+{status.Ahead} {MobileLangResources.Get(MobileLangResourceKind.WorkspacePendingFetchBadge)}");
+        }
+        else if (workspace.IsOnOtherDevice && workspace.ParsedSyncState is WorkspaceSyncState.Unfetched or WorkspaceSyncState.Active)
+        {
+            reasons.Add(MobileLangResources.Get(MobileLangResourceKind.WorkspacePendingFetchBadge));
+        }
+        var summary = reasons.Count > 0
+            ? string.Join(" · ", reasons)
+            : MobileLangResources.Get(MobileLangResourceKind.WorkspacePendingFetchBadge);
+        return $"{MobileLangResources.Format(MobileLangResourceKind.WorkspaceRemoveConfirmBody, workspace.DisplayName)}\n({summary})";
     }
 
     public async Task<RemoteWorkspaceFetchResult> FetchBackWorkspaceAsync(RemoteProject project, RemoteBranchWorkspace workspace, bool commitDirty = true, CancellationToken cancellationToken = default)

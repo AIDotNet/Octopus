@@ -1,5 +1,6 @@
 using System.Reflection;
 using Octopus.Core;
+using Octopus.Mobile.Common;
 using Octopus.Mobile.Workspace;
 using Octopus.Remote.Client;
 using Octopus.Remote.Protocol;
@@ -68,7 +69,7 @@ public sealed class MobileRemote : IDisposable
         MinProtocol = RemoteProtocol.Version,
         MaxProtocol = RemoteProtocol.LatestVersion,
         AppVersion = typeof(MobileRemote).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "",
-        Capabilities = [RemoteMethods.CapabilityWorkspace, RemoteMethods.CapabilityNativeSnapshot, RemoteMethods.CapabilitySizeRelease, RemoteMethods.CapabilityWorkspaces, RemoteMethods.CapabilityBrowse,
+        Capabilities = [RemoteMethods.CapabilityWorkspace, RemoteMethods.CapabilityNativeSnapshot, RemoteMethods.CapabilitySizeRelease, RemoteMethods.CapabilityWorkspaces, RemoteMethods.CapabilityWorkspacesV2, RemoteMethods.CapabilityBrowse,
             RemoteMethods.CapabilityAcpGui, RemoteMethods.CapabilityAcpV2, RemoteMethods.CapabilityAcpMentions,
             // Looking at the projects' files and their uncommitted changes (Files/).
             RemoteMethods.CapabilityFiles, RemoteMethods.CapabilityGit,
@@ -176,12 +177,25 @@ internal sealed class MobileSettings
 
     private static void Write(string file, string text)
     {
+        string? temp = null;
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            File.WriteAllText(file, text);
+            var directory = Path.GetDirectoryName(file)!;
+            Directory.CreateDirectory(directory);
+            temp = Path.Combine(directory, $".{Path.GetFileName(file)}.{Guid.NewGuid():N}.tmp");
+            File.WriteAllText(temp, text);
+            File.Move(temp, file, overwrite: true);
+            temp = null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        finally
+        {
+            if (temp is not null)
+            {
+                try { File.Delete(temp); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+        }
     }
 }
 
@@ -290,7 +304,7 @@ internal sealed class RelayAccountSession : IAccountSession
     public Task DeleteAccountAsync(CancellationToken cancellationToken = default) =>
         _session.DeleteAccountAsync(cancellationToken);
 
-    public void SignOut() => _ = _session.SignOutAsync();
+    public void SignOut() => _session.SignOutAsync().SafeFireAndForget("AUTH");
 
     public void UseLocalOnly() { }
 

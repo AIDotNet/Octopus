@@ -79,8 +79,12 @@ public sealed partial class InboxApprovalCardViewModel : ObservableObject
             : MobileLangResourceKind.InboxApprovalPermBadge);
     public string? Detail => Approval.Detail;
     public bool HasDetail => !string.IsNullOrWhiteSpace(Approval.Detail);
-    public string? Warning => Approval.Warning;
-    public bool HasWarning => !string.IsNullOrWhiteSpace(Approval.Warning);
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Warning), nameof(HasWarning), nameof(HasError))]
+    public partial string? ErrorText { get; set; }
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
+    public string? Warning => !string.IsNullOrWhiteSpace(ErrorText) ? ErrorText : Approval.Warning;
+    public bool HasWarning => !string.IsNullOrWhiteSpace(Warning);
     public IReadOnlyList<InboxApprovalOptionViewModel> Options { get; }
     [ObservableProperty] public partial bool IsBusy { get; set; }
 
@@ -88,6 +92,7 @@ public sealed partial class InboxApprovalCardViewModel : ObservableObject
     {
         if (IsBusy) return;
         IsBusy = true;
+        ErrorText = null;
         try
         {
             await _respond(Approval, option.Id);
@@ -354,13 +359,19 @@ public sealed partial class QuickSearchViewModel : ObservableObject
                 if (hits.Count >= maxTotal) break;
                 if (!Matches(group.Name, host.Name)) continue;
                 var h = host;
+                var groupId = group.Id;
                 hits.Add(new QuickSearchHitViewModel(
                     MobileLangResources.Get(MobileLangResourceKind.GlobalSearchGroupsHeader),
                     group.Name,
                     host.Name,
                     MobileLangResources.Get(MobileLangResourceKind.GlobalSearchGroupsHeader),
                     group.Color,
-                    () => { IsOpen = false; _navigator.ShowHost(h); }));
+                    () =>
+                    {
+                        IsOpen = false;
+                        if (_navigator is MobileShell shell) shell.ShowHost(h, groupId);
+                        else _navigator.ShowHost(h);
+                    }));
             }
         }
 

@@ -12,12 +12,13 @@ namespace Octopus.Mobile.Hosts;
 /// host's home; the path is shown as tappable parts, home and the drives sit above the list, and a new empty folder
 /// can be made on the way.
 /// </summary>
-public sealed partial class FolderPickerViewModel : ObservableObject
+public sealed partial class FolderPickerViewModel : ObservableObject, IDisposable
 {
     private readonly IRemoteWorkspace _workspace;
     private readonly INavigator _navigator;
     private readonly Action<RemoteProject>? _created;
     private int _loads;
+    private bool _disposed;
 
     /// <param name="created">Runs once the project exists on the host (the page has left by then).</param>
     public FolderPickerViewModel(RemoteHost host, IRemoteWorkspace workspace, INavigator navigator, Action<RemoteProject>? created = null)
@@ -59,6 +60,7 @@ public sealed partial class FolderPickerViewModel : ObservableObject
     /// <summary>Reads the folder (null: the host's home; empty: its drives).</summary>
     public async Task LoadAsync(string? path = null)
     {
+        if (_disposed) return;
         var load = ++_loads;
         IsLoading = true;
         ErrorText = null;
@@ -66,7 +68,7 @@ public sealed partial class FolderPickerViewModel : ObservableObject
         try
         {
             var listing = await _workspace.BrowseFolderAsync(Host, path);
-            if (load != _loads) return;
+            if (_disposed || load != _loads) return;
             Path = listing.Path;
             Replace(Folders, listing.Folders.Select(entry => new FolderRowViewModel(entry.Name, entry.Path, entry.Kind, entry.IsProject, Open)));
             var roots = listing.Roots.Select(entry => new FolderRowViewModel(RootName(entry, listing.Home), entry.Path, entry.Kind, false, Open)).ToList();
@@ -78,11 +80,11 @@ public sealed partial class FolderPickerViewModel : ObservableObject
         }
         catch (IOException e)
         {
-            if (load == _loads) ErrorText = e.Message;
+            if (!_disposed && load == _loads) ErrorText = e.Message;
         }
         finally
         {
-            if (load == _loads)
+            if (!_disposed && load == _loads)
             {
                 IsLoading = false;
                 Refresh();
@@ -111,18 +113,19 @@ public sealed partial class FolderPickerViewModel : ObservableObject
     [RelayCommand]
     private async Task CreateFolderAsync()
     {
-        if (!CanChoose || string.IsNullOrWhiteSpace(NewFolderName) || IsBusy) return;
+        if (_disposed || !CanChoose || string.IsNullOrWhiteSpace(NewFolderName) || IsBusy) return;
         IsBusy = true;
         NewFolderError = null;
         try
         {
             var created = await _workspace.CreateFolderAsync(Host, Path, NewFolderName);
+            if (_disposed) return;
             IsNewFolderOpen = false;
             await LoadAsync(created);
         }
         catch (IOException e)
         {
-            NewFolderError = e.Message;
+            if (!_disposed) NewFolderError = e.Message;
         }
         finally
         {
@@ -134,23 +137,33 @@ public sealed partial class FolderPickerViewModel : ObservableObject
     [RelayCommand]
     private async Task ChooseAsync()
     {
-        if (!CanChoose || IsBusy) return;
+        if (_disposed || !CanChoose || IsBusy) return;
         IsBusy = true;
         try
         {
             var project = await _workspace.CreateProjectAsync(Host, Path);
+            if (_disposed) return;
             _navigator.Back();
             _created?.Invoke(project);
         }
         catch (IOException e)
         {
-            ErrorText = e.Message;
-            Refresh();
+            if (!_disposed)
+            {
+                ErrorText = e.Message;
+                Refresh();
+            }
         }
         finally
         {
             IsBusy = false;
         }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _loads++;
     }
 
     private void Refresh()

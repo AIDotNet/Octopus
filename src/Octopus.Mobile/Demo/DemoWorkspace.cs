@@ -195,6 +195,37 @@ public sealed partial class DemoWorkspace : IRemoteWorkspace, IMobileMarkdownSer
         return Task.FromResult(workspace);
     }
 
+    public Task<RemoteWorkspaceStatus?> GetWorkspaceStatusAsync(RemoteProject project, RemoteBranchWorkspace workspace, CancellationToken cancellationToken = default)
+    {
+        var exists = project.Workspaces.Any(w => string.Equals(w.Id, workspace.Id, StringComparison.Ordinal));
+        var running = project.Sessions.Count(s => string.Equals(s.WorkspaceId, workspace.Id, StringComparison.Ordinal));
+        return Task.FromResult<RemoteWorkspaceStatus?>(new RemoteWorkspaceStatus(
+            Exists: exists,
+            Branch: workspace.Branch,
+            ChangedFiles: 0,
+            Ahead: 0,
+            RunningItems: running,
+            IsSupported: true));
+    }
+
+    public Task RemoveWorkspaceAsync(RemoteProject project, RemoteBranchWorkspace workspace, bool force = false, bool deleteBranch = false, CancellationToken cancellationToken = default)
+    {
+        var running = project.Sessions.Count(s => string.Equals(s.WorkspaceId, workspace.Id, StringComparison.Ordinal));
+        if (!force && running > 0)
+        {
+            var status = new RemoteWorkspaceStatus(Exists: true, Branch: workspace.Branch, RunningItems: running, IsSupported: true);
+            throw new WorkspaceRemovalBlockedException(Remote.RemoteWorkspace.DescribeBlockedRemoval(workspace, status), status);
+        }
+        for (var i = project.Workspaces.Count - 1; i >= 0; i--)
+        {
+            if (string.Equals(project.Workspaces[i].Id, workspace.Id, StringComparison.Ordinal))
+            {
+                project.Workspaces.RemoveAt(i);
+            }
+        }
+        return Task.CompletedTask;
+    }
+
     public Task RenameSessionAsync(RemoteSession session, string? title, CancellationToken cancellationToken = default)
     {
         if (!string.IsNullOrWhiteSpace(title)) session.Title = title.Trim();

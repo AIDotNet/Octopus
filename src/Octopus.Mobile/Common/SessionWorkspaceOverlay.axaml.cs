@@ -14,23 +14,27 @@ namespace Octopus.Mobile.Common;
 public partial class SessionWorkspaceOverlay : UserControl
 {
     private const double TopBarOffset = 54;
+    private readonly Control[] _overlayOrder;
     private ArcPage? _page;
     private SessionWorkspaceViewModel? _vm;
-    private bool _popoverMounted;
-    private bool _branchesMounted;
-    private bool _sessionsMounted;
-    private bool _removeDialogMounted;
 
     public SessionWorkspaceOverlay()
     {
         InitializeComponent();
+        _overlayOrder =
+        [
+            PopoverOverlay,
+            BranchesSheet,
+            SessionsSheet,
+            RemoveWorkspaceConfirmDialog,
+        ];
         // Detach hidden overlay subtrees (preserving XAML NameScope for FindControl/tests) until first opened.
         OverlayStagingHost.Children.Clear();
     }
 
-    public bool IsPopoverOpen => _popoverMounted && PopoverOverlay.IsVisible;
-    public bool IsBranchesOpen => _branchesMounted && BranchesSheet.IsOpen;
-    public bool IsSessionsOpen => _sessionsMounted && SessionsSheet.IsOpen;
+    public bool IsPopoverOpen => PopoverOverlay.Parent is not null && PopoverOverlay.IsVisible;
+    public bool IsBranchesOpen => BranchesSheet.Parent is not null && BranchesSheet.IsOpen;
+    public bool IsSessionsOpen => SessionsSheet.Parent is not null && SessionsSheet.IsOpen;
 
     protected override void OnDataContextChanged(EventArgs e)
     {
@@ -86,27 +90,13 @@ public partial class SessionWorkspaceOverlay : UserControl
     private void SyncLazyMounts()
     {
         if (_vm is null) return;
-        if (!_popoverMounted && _vm.IsPopoverOpen)
+        if (_vm.IsPopoverOpen && LazyOverlay.EnsureMounted(ActiveOverlayHost, PopoverOverlay, _overlayOrder))
         {
-            _popoverMounted = true;
-            ActiveOverlayHost.Children.Add(PopoverOverlay);
             UpdatePopoverOffset();
         }
-        if (!_branchesMounted && _vm.IsBranchesSheetOpen)
-        {
-            _branchesMounted = true;
-            ActiveOverlayHost.Children.Add(BranchesSheet);
-        }
-        if (!_sessionsMounted && _vm.IsSessionsSheetOpen)
-        {
-            _sessionsMounted = true;
-            ActiveOverlayHost.Children.Add(SessionsSheet);
-        }
-        if (!_removeDialogMounted && _vm.IsRemoveWorkspaceConfirmOpen)
-        {
-            _removeDialogMounted = true;
-            ActiveOverlayHost.Children.Add(RemoveWorkspaceConfirmDialog);
-        }
+        if (_vm.IsBranchesSheetOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, BranchesSheet, _overlayOrder);
+        if (_vm.IsSessionsSheetOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, SessionsSheet, _overlayOrder);
+        if (_vm.IsRemoveWorkspaceConfirmOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, RemoveWorkspaceConfirmDialog, _overlayOrder);
     }
 
     private void OnPagePropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
