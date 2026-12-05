@@ -1945,6 +1945,29 @@ public sealed partial class ConversationChoice(string id, string label, string? 
 }
 
 /// <summary>What can be chosen above the input: model, mode (permissions) and effort, each with the current value.</summary>
+/// <summary>One slash command or skill the host's agent offers in this conversation.</summary>
+public sealed record ConversationSlashCommand(string Name, string Description, string? InputHint = null, bool IsSkill = false)
+{
+    public string DisplayName => "/" + Name;
+}
+
+/// <summary>The leading-slash query rule shared with the desktop composer, and its small filtered result.</summary>
+public static class SlashCommandPicker
+{
+    public static bool TryParseLeadingSlashQuery(string text, bool hasCommands, out string query)
+    {
+        query = "";
+        if (!hasCommands || !text.StartsWith('/') || text.IndexOfAny([' ', '\n', '\r', '\t']) >= 0) return false;
+        query = text[1..];
+        return true;
+    }
+
+    public static IReadOnlyList<ConversationSlashCommand> Filter(IReadOnlyList<ConversationSlashCommand> commands, string query) =>
+        [.. commands.Where(command => query.Length == 0
+            || command.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || command.Description.Contains(query, StringComparison.OrdinalIgnoreCase)).Take(16)];
+}
+
 public sealed partial class ConversationComposer : ObservableObject
 {
     [ObservableProperty]
@@ -1963,12 +1986,16 @@ public sealed partial class ConversationComposer : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasEfforts), nameof(EffortLabel), nameof(HasChoices))]
     public partial IReadOnlyList<ConversationOption> Efforts { get; set; } = [];
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasCommands))]
+    public partial IReadOnlyList<ConversationSlashCommand> Commands { get; set; } = [];
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(EffortLabel))]
     public partial string? Effort { get; set; }
 
     public bool HasModels => Models.Count > 0;
     public bool HasModes => Modes.Count > 0;
     public bool HasEfforts => Efforts.Count > 0;
+    public bool HasCommands => Commands.Count > 0;
     public bool HasChoices => HasModels || HasModes || HasEfforts;
     public string ModelLabel => LabelOf(Models, Model);
     public string ModeLabel => LabelOf(Modes, Mode);

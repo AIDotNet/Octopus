@@ -298,6 +298,12 @@ public sealed class ConversationTimeline
         var efforts = Options(message.Efforts);
         if (!composer.Efforts.SequenceEqual(efforts)) composer.Efforts = efforts;
         composer.Effort = message.Effort;
+        var commands = (message.Commands ?? []).Select(command => new ConversationSlashCommand(
+            command.Name,
+            command.Description,
+            NullIfEmpty(command.InputHint),
+            command.IsSkill)).ToList();
+        if (!composer.Commands.SequenceEqual(commands)) composer.Commands = commands;
     }
 
     private static void ApplyTasks(ObservableCollection<ConversationWorkflowTask> target, IReadOnlyList<AcpWorkflowTaskMessage> incoming)

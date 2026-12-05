@@ -1855,6 +1855,37 @@
             </StackPanel>
         </Border>
 
+        <!-- / command and skill suggestions for a leading query, floating right above the glass capsule. -->
+        <ScrollViewer Name="CommandStrip"
+                      HorizontalScrollBarVisibility="Hidden"
+                      VerticalScrollBarVisibility="Disabled"
+                      IsVisible="{Binding IsCommandStripOpen}">
+            <ItemsControl ItemsSource="{Binding CommandSuggestions}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" Spacing="6" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="ws:ConversationSlashCommand">
+                        <Button Classes="optionChip"
+                                Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).InsertSlashCommandCommand}"
+                                CommandParameter="{Binding}">
+                            <StackPanel Spacing="1">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="SemiBold" />
+                                    <Border Padding="4,1" CornerRadius="4" Background="{arc:ArcDesignTokenResource AccentSubtle}" IsVisible="{Binding IsSkill}">
+                                        <TextBlock Text="skill" FontSize="10" FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource Accent}" />
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Text="{Binding Description}" Classes="secondary" FontSize="11" MaxWidth="180" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                        </Button>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+
         <!-- @ suggestions for the query before the caret, floating right above the glass capsule; a tap writes the token. -->
         <ScrollViewer Name="MentionStrip"
                       HorizontalScrollBarVisibility="Hidden"
@@ -2365,9 +2396,39 @@
                         IsOpen="{Binding IsExpandedComposerOpen, Mode=TwoWay}"
                         MaxHeightFraction="0.88"
                         Title="{l:MobileLangResource ConversationExpandComposer}">
-                <Grid RowDefinitions="*,Auto" Margin="16,4,16,18" RowSpacing="12">
+                <Grid RowDefinitions="Auto,*,Auto" Margin="16,4,16,18" RowSpacing="12">
+                    <ScrollViewer Name="ExpandedCommandStrip"
+                                  Grid.Row="0"
+                                  HorizontalScrollBarVisibility="Hidden"
+                                  VerticalScrollBarVisibility="Disabled"
+                                  IsVisible="{Binding IsCommandStripOpen}">
+                        <ItemsControl ItemsSource="{Binding CommandSuggestions}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" Spacing="6" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="ws:ConversationSlashCommand">
+                                    <Button Classes="optionChip"
+                                            Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).InsertSlashCommandCommand}"
+                                            CommandParameter="{Binding}">
+                                        <StackPanel Spacing="1">
+                                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                                <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="SemiBold" />
+                                                <Border Padding="4,1" CornerRadius="4" Background="{arc:ArcDesignTokenResource AccentSubtle}" IsVisible="{Binding IsSkill}">
+                                                    <TextBlock Text="skill" FontSize="10" FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource Accent}" />
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock Text="{Binding Description}" Classes="secondary" FontSize="11" MaxWidth="180" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
                     <arcm:TextArea Name="ExpandedPromptField"
-                                   Grid.Row="0"
+                                   Grid.Row="1"
                                    Text="{Binding PromptText, Mode=TwoWay}"
                                    CaretIndex="{Binding PromptCaretIndex, Mode=TwoWay}"
                                    mentions:MentionEditing.Tokens="{Binding MentionTokens}"
@@ -2388,7 +2449,7 @@
                                    Padding="14,12"
                                    ScrollViewer.VerticalScrollBarVisibility="Auto"
                                    ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
-                    <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                    <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
                         <Button Name="CollapseComposerButton"
                                 Grid.Column="0"
                                 Classes="composerExpandBtn"

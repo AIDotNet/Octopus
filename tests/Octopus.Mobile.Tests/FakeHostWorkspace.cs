@@ -881,6 +881,7 @@ internal sealed class FakeConversation(string itemId)
     private string _state = AcpStates.Waiting;
     private string? _statusDetail = "等待确认";
     private string _selectedModel = "opus-5";
+    private List<AcpSlashCommandMessage> _commands = [];
     private int _nextId = 2;
 
     public ConcurrentQueue<AcpPromptMessage> Prompts { get; } = new();
@@ -1017,6 +1018,25 @@ internal sealed class FakeConversation(string itemId)
         foreach (var l in listeners) l(update);
     }
 
+    public void SetCommands(params AcpSlashCommandMessage[] commands)
+    {
+        lock (_gate) _commands = [.. commands];
+    }
+
+    public void PushCommands(params AcpSlashCommandMessage[] commands)
+    {
+        AcpComposerMessage composer;
+        Action<AcpUpdateMessage>[] listeners;
+        lock (_gate)
+        {
+            _commands = [.. commands];
+            composer = BuildComposer();
+            listeners = [.. _listeners];
+        }
+        var update = new AcpUpdateMessage { ItemId = itemId, Composer = composer };
+        foreach (var listener in listeners) listener(update);
+    }
+
     public void SetOption(AcpSetOptionMessage option)
     {
         OptionChanges.Enqueue(option);
@@ -1036,6 +1056,7 @@ internal sealed class FakeConversation(string itemId)
     {
         Models = [new() { Id = "opus-5", Label = "Opus 5.5" }, new() { Id = "sonnet-5", Label = "Sonnet 5.5" }],
         Model = _selectedModel,
+        Commands = _commands.Count > 0 ? [.. _commands] : null,
     };
 
     private sealed class Attachment(FakeConversation owner, Action<AcpUpdateMessage> listener, AcpSnapshotMessage snapshot) : IAcpAttachment
