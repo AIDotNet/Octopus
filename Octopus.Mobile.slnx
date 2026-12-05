@@ -5,6 +5,7 @@
     <Project Path="src/Octopus.Mobile.Android/Octopus.Mobile.Android.csproj" />
     <Project Path="src/Octopus.Mobile.Desktop/Octopus.Mobile.Desktop.csproj" />
     <Project Path="src/Octopus.Mobile.iOS/Octopus.Mobile.iOS.csproj" />
+    <Project Path="src/Octopus.Mobile.Ohos/Octopus.Mobile.Ohos.csproj" />
     <Project Path="src/Octopus.Mobile/Octopus.Mobile.csproj" />
   </Folder>
   <Folder Name="/tests/">
