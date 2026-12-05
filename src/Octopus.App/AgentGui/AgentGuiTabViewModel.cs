@@ -8871,10 +8871,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         await DisconnectInternalAsync();
         await RunOnUiAsync(() =>
         {
-            var (closedOwned, closedHadCollab, closedOps) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
-            var closeMsg = $"{AgentName} session was closed.";
-            NotifyDiscardedTurnsFailed(closedOps, closeMsg, cancelled: true);
-            NotifyCollabSessionAbortedForDiscarded(closeMsg, closedOwned, closedHadCollab);
+            var (closedOwned, _, closedOps) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
+            _collab?.UnregisterGuiSession(this, closedOwned.Count > 0 ? closedOwned : null);
+            NotifyDiscardedTurnsFailed(closedOps, $"{AgentName} session was closed.", cancelled: true);
         });
         await DisposeToolSpillStoreAsync();
     }
