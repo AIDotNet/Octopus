@@ -1,6 +1,6 @@
 {
   "app": {
-    "bundleName": "si.octoterm.ohos.dev",
+    "bundleName": "si.octoterm.app",
     "vendor": "Octopus",
     "versionCode": 1000000,
     "versionName": "1.0.0",

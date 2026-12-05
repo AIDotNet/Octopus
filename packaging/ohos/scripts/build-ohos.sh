@@ -19,7 +19,7 @@ API_LEVEL="${OHOS_API_LEVEL:-26}"
 ABI="arm64-v8a"
 RID="linux-musl-arm64"
 BUILD_MODE="${OHOS_BUILD_MODE:-debug}"
-BUNDLE_NAME="si.octoterm.ohos.dev"
+BUNDLE_NAME="si.octoterm.app"
 ABILITY_NAME="EntryAbility"
 
 DO_INSTALL=1
@@ -167,7 +167,44 @@ export PATH="${DEVECO_ROOT}/tools/node/bin:${DEVECO_ROOT}/tools/ohpm/bin:${DEVEC
   hvigorw assembleHap --mode module -p product=default -p module=entry@default -p "buildMode=${BUILD_MODE}" --no-daemon
 )
 
-HAP_OUT="${HAP_DIR}/entry/build/default/outputs/default/entry-default-unsigned.hap"
+UNSIGNED_HAP="${HAP_DIR}/entry/build/default/outputs/default/entry-default-unsigned.hap"
+HAP_OUT="${UNSIGNED_HAP}"
+
+# Sign with hap-sign-tool when local materials exist (~/.octopus/ohos-sign; passwords stay out of git).
+# hvigor's own signingConfigs path expects IDE-encrypted passwords, so we sign post-build instead.
+SIGN_DIR="${HOME}/.octopus/ohos-sign"
+if [[ -f "${UNSIGNED_HAP}" && -f "${SIGN_DIR}/octopus-debug.p7b" ]]; then
+  if [[ "${BUILD_MODE}" == "release" && -f "${SIGN_DIR}/octopus-release.p7b" ]]; then
+    SIGN_CERT="${SIGN_DIR}/octopus-release.cer"
+    SIGN_P7B="${SIGN_DIR}/octopus-release.p7b"
+    SIGN_P12="${SIGN_DIR}/octopus-ohos-release.p12"
+    SIGN_ALIAS="octopus-ohos-release"
+    SIGN_PASS_FILE="${SIGN_DIR}/.storepass-release"
+  else
+    SIGN_CERT="${SIGN_DIR}/octopus-debug.cer"
+    SIGN_P7B="${SIGN_DIR}/octopus-debug.p7b"
+    SIGN_P12="${SIGN_DIR}/octopus-ohos.p12"
+    SIGN_ALIAS="octopus-ohos"
+    SIGN_PASS_FILE="${SIGN_DIR}/.storepass"
+  fi
+  if [[ -f "${SIGN_PASS_FILE}" && -f "${SIGN_CERT}" && -f "${SIGN_P12}" ]]; then
+    SIGNED_HAP_PATH="${HAP_DIR}/entry/build/default/outputs/default/entry-default-signed.hap"
+    echo "==> Signing HAP with hap-sign-tool (cert=${SIGN_CERT##*/}, alias=${SIGN_ALIAS})"
+    "${JAVA_HOME}/bin/java" -jar "${OHOS_SDK_ROOT}/openharmony/toolchains/lib/hap-sign-tool.jar" sign-app \
+      -mode localSign \
+      -keyAlias "${SIGN_ALIAS}" \
+      -keyPwd "$(cat "${SIGN_PASS_FILE}")" \
+      -appCertFile "${SIGN_CERT}" \
+      -profileFile "${SIGN_P7B}" \
+      -inFile "${UNSIGNED_HAP}" \
+      -signAlg SHA256withECDSA \
+      -keystoreFile "${SIGN_P12}" \
+      -keystorePwd "$(cat "${SIGN_PASS_FILE}")" \
+      -outFile "${SIGNED_HAP_PATH}" \
+      -compatibleVersion 26
+    HAP_OUT="${SIGNED_HAP_PATH}"
+  fi
+fi
 if [[ ! -f "${HAP_OUT}" ]]; then
   echo "ERROR: expected HAP not produced at ${HAP_OUT}" >&2
   exit 1

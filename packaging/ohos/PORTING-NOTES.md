@@ -178,3 +178,15 @@ Installed apps persist (userdata qcow2). Serial hdc usage is safer than parallel
 - 两个库都要跑 prep_graphics.py 同款 musl patch（libc.musl-aarch64.so.1 → libc.so）
 - 替换位置：`packaging/ohos/runtime-native/libcrypto.so.3` + `libssl.so.3`（均已替换，2026-12-05）
 - Alpine 源：`https://dl-cdn.alpinelinux.org/alpine/edge/main/aarch64/`（版本会滚动，锁定 3.5.10-r0 已验证）
+
+## 签名打包（2026-12-05 实证）
+
+完整链路已通：华为后台（APP ID `6917623662312681749` / 包名 `si.octoterm.app` / 调试+发布证书 / 调试+发布 Profile / 模拟器 UDID 注册）全部由 CDP 浏览器自动化完成。
+
+- **包名不能含 "ohos"**（华为保留字符），所以是 `si.octoterm.app` 不是 `si.octoterm.ohos`。
+- 签名材料在 `~/.octopus/ohos-sign/`（.cer 链 + .p12 私钥 + .p7b profile + 密码文件，不入库）。
+- **hvigor 的 signingConfigs 要求 IDE 加密的密码**，明文会静默跳过签名（SignHap 1ms 完成、产出仍是 unsigned）。
+  所以 `build-ohos.sh` 走 post-sign：hvigor 出 unsigned HAP 后用 SDK 自带
+  `toolchains/lib/hap-sign-tool.jar sign-app -mode localSign -compatibleVersion 26` 本地签名。
+- 调试 Profile 绑定了模拟器 UDID（`hdc shell bm get --udid` 获取）；新设备要先进后台"设备"页注册。
+- 实证：签名 HAP 在模拟器安装运行正常，系统弹出"是否将应用自动添加至桌面"（签名应用才有的待遇）。
