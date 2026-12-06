@@ -3,6 +3,7 @@ using Avalonia.Headless.XUnit;
 using Octopus.Agents;
 using Octopus.App.Activity;
 using Octopus.App.Collab;
+using Octopus.App.Collab.Ledger;
 using Octopus.App.Composition;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
@@ -65,7 +66,24 @@ public sealed class CollabRestartRecoveryTests
 
     private sealed class TempPaths(string root) : IAppPaths, IDisposable
     {
-        public string DataDirectory { get; set; } = Path.Combine(root, "data");
+        private string _dataDirectory = Path.Combine(root, "data");
+
+        /// <summary>One-shot injected storage failure, consumed by the next path lookup inside the state store.</summary>
+        public int FailNextDataRead;
+
+        public string DataDirectory
+        {
+            get
+            {
+                if (Interlocked.Exchange(ref FailNextDataRead, 0) != 0)
+                {
+                    throw new IOException("injected storage failure");
+                }
+                return _dataDirectory;
+            }
+            set => _dataDirectory = value;
+        }
+
         public string CacheDirectory => Path.Combine(root, "cache");
 
         public void Dispose()
@@ -985,38 +1003,77 @@ public sealed class CollabRestartRecoveryTests
     }
 
     [AvaloniaFact, FreshApp]
-    public async Task Saturated_event_sequence_restores_and_wakes_without_wrapping()
+    public async Task Preoccupied_maximum_sequence_with_two_interrupted_tasks_stays_readable_across_two_restores()
     {
         var ct = TestContext.Current.CancellationToken;
-        var w = CreateWorkspace(1);
+        var w = CreateWorkspace(2);
         using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-saturated-store-").FullName);
         var store = new CollabStateStore(paths);
 
-        string taskId;
+        string firstTaskId;
         using (var coordinator = NewCoordinator(store))
         {
             coordinator.Server.Start();
             coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
             coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
-            var delegated = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "Long-running work.", batchId: null, ct);
-            taskId = delegated["task_id"]!.GetValue<string>();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[1]));
+            var first = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "First interrupted task.", batchId: null, ct);
+            await DelegateAsync(coordinator, w.Parent, w.Workers[1], "Second interrupted task.", batchId: null, ct);
+            firstTaskId = first["task_id"]!.GetValue<string>();
         }
 
+        // A retained event already owns the last positive sequence; no newer positive sequence exists for a receipt.
         var document = JsonNode.Parse(File.ReadAllText(store.FilePath))!.AsObject();
         document["event_seq"] = long.MaxValue;
+        document["inbox"]!.AsArray().Add(new JsonObject
+        {
+            ["event_id"] = "occupied_max",
+            ["seq"] = long.MaxValue,
+            ["owner"] = w.Parent.Id,
+            ["actor"] = w.Workers[0].Id,
+            ["tool"] = "reply_thread",
+            ["kind"] = "report",
+            ["state"] = "delivered",
+            ["payload"] = "{}",
+        });
         File.WriteAllText(store.FilePath, document.ToJsonString());
 
-        using var restarted = NewCoordinator(store);
-        restarted.Server.Start();
-        var fired = Body(await AwaitFromZeroAsync(restarted, w.Parent, taskId, ct));
-        var interrupted = SingleInterruptedEvent(fired);
-        Assert.Equal("task_interrupted", interrupted["kind"]!.GetValue<string>());
-        Assert.Equal(long.MaxValue, interrupted["seq"]!.GetValue<long>());
+        using (var first = NewCoordinator(store))
+        {
+            first.Server.Start();
+            var read = Body(await first.CallToolAsync(
+                w.Parent.Id,
+                "await_events",
+                new JsonObject { ["after_seq"] = 0, ["timeout_seconds"] = 0 },
+                ct));
+            Assert.DoesNotContain(read["events"]!.AsArray(), e => e!["kind"]!.GetValue<string>() == "task_interrupted");
 
-        var freshParent = NewBridge(w, w.Parent);
-        restarted.RegisterGuiSession(freshParent);
-        await WaitUntilAsync(() => freshParent.Prompts().Count > 0, ct);
-        Assert.Contains("restarted", Assert.Single(freshParent.Prompts()), StringComparison.Ordinal);
+            var parent = NewBridge(w, w.Parent);
+            first.RegisterGuiSession(parent);
+            await Task.Delay(400, ct);
+            Assert.Empty(parent.Prompts());
+        }
+
+        using (var second = NewCoordinator(store))
+        {
+            second.Server.Start();
+            var parent = NewBridge(w, w.Parent);
+            second.RegisterGuiSession(parent);
+            await Task.Delay(400, ct);
+            Assert.Empty(parent.Prompts());
+            var read = Body(await AwaitFromZeroAsync(second, w.Parent, firstTaskId, ct));
+            Assert.Empty(read["events"]!.AsArray());
+        }
+
+        using var ledger = new CollabLedger(store);
+        ledger.Restore();
+        Assert.False(ledger.IsStorePreserved);
+        lock (ledger.Gate)
+        {
+            Assert.Equal(long.MaxValue, ledger.LatestEventSeq);
+            Assert.DoesNotContain(ledger.Inbox, e => e.Kind == "task_interrupted");
+            Assert.All(ledger.Tasks.Values, task => Assert.Equal(CollabTaskStatus.Cancelled, task.Status));
+        }
     }
 
     [AvaloniaFact, FreshApp]
@@ -1045,5 +1102,387 @@ public sealed class CollabRestartRecoveryTests
         await Task.Delay(500, ct);
         Assert.Empty(parent.Prompts());
         Assert.Equal("recorded", StateOf(PersistedInbox(store), taskId));
+    }
+
+    private static string? BatchWakeState(CollabStateStore store, string batchId) =>
+        JsonNode.Parse(File.ReadAllText(store.FilePath))!["batches"]!.AsArray()
+            .FirstOrDefault(b => b!["batch_id"]!.GetValue<string>() == batchId)?["wake_delivery_state"]?.GetValue<string>();
+
+    [AvaloniaFact, FreshApp]
+    public async Task Reopened_keyed_batch_member_still_records_interruption_and_settles_after_restart()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(2);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-reopened-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        string batchId;
+        string reopenedTaskId;
+        string reopenedDeliveryId;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[1]));
+            batchId = await OpenBatchAsync(coordinator, w.Parent, "all", ct);
+            var first = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "First half.", batchId, ct);
+            await DelegateAsync(coordinator, w.Parent, w.Workers[1], "Second half.", batchId, ct);
+            await SealAsync(coordinator, w.Parent, batchId, ct);
+            reopenedTaskId = first["task_id"]!.GetValue<string>();
+            reopenedDeliveryId = first["delivery_id"]!.GetValue<string>();
+            var threadId = first["thread_id"]!.GetValue<string>();
+            await ReportAsync(coordinator, w.Workers[0], threadId, "First half done.", ct, idempotencyKey: "first-half");
+
+            // The accepted follow-up reopens the completed member for a new turn.
+            var followUp = Body(await coordinator.CallToolAsync(
+                w.Parent.Id,
+                "send_message",
+                new JsonObject
+                {
+                    ["target_session_id"] = w.Workers[0].Id,
+                    ["thread_id"] = threadId,
+                    ["message"] = "One more pass.",
+                    ["expect_reply"] = true,
+                },
+                ct));
+            Assert.False(followUp.ContainsKey("error"), followUp.ToJsonString());
+        }
+
+        // A reopened turn no longer names the earlier result, while the report receipt stays recorded for the batch.
+        var document = JsonNode.Parse(File.ReadAllText(store.FilePath))!.AsObject();
+        var task = document["tasks"]!.AsArray()
+            .Single(t => t!["task_id"]!.GetValue<string>() == reopenedTaskId)!.AsObject();
+        Assert.Equal("Running", task["status"]!.GetValue<string>());
+        Assert.Equal(reopenedDeliveryId, task["delivery_id"]!.GetValue<string>());
+        task["result_delivery_id"] = null;
+        File.WriteAllText(store.FilePath, document.ToJsonString());
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+        var interrupted = Body(await restarted.CallToolAsync(
+            w.Parent.Id,
+            "await_events",
+            new JsonObject { ["after_seq"] = 0, ["timeout_seconds"] = 0 },
+            ct));
+        var reopenedEvent = Assert.Single(
+            interrupted["events"]!.AsArray(),
+            e => e!["task_id"]!.GetValue<string>() == reopenedTaskId
+                && e["kind"]!.GetValue<string>() == "task_interrupted");
+        Assert.Equal("recorded", reopenedEvent!["state"]!.GetValue<string>());
+
+        var parent = NewBridge(w, w.Parent);
+        restarted.RegisterGuiSession(parent);
+        await WaitUntilAsync(() => parent.Prompts().Count > 0, ct);
+        var prompt = Assert.Single(parent.Prompts());
+        Assert.StartsWith("[Octopus Collab Batch", prompt, StringComparison.Ordinal);
+        Assert.Contains("0/2 tasks settled", prompt, StringComparison.Ordinal);
+        Assert.Contains("cancelled", prompt, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Stale_seen_on_an_unchanged_paused_budget_thread_does_not_suppress_the_wake()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(1);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-paused-seen-store-").FullName);
+        var store = new CollabStateStore(paths);
+        AppHost.Get<ISettingsStore>().Update(s => s.Agents.Collab.MaxNegotiationHops = 2);
+
+        string threadId;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            var delegated = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "Long-running work.", batchId: null, ct);
+            threadId = delegated["thread_id"]!.GetValue<string>();
+            await ReportAsync(coordinator, w.Workers[0], threadId, "Round one.", ct, status: "continue", idempotencyKey: "round-1");
+            await ReportAsync(coordinator, w.Workers[0], threadId, "Round two.", ct, status: "continue", idempotencyKey: "round-2");
+
+            // The legacy poll stores the thread's current sequence without an after_seq cursor.
+            await coordinator.CallToolAsync(
+                w.Parent.Id,
+                "await_events",
+                new JsonObject { ["ids"] = new JsonArray(threadId), ["timeout_seconds"] = 0 },
+                ct);
+        }
+
+        var threadStatus = JsonNode.Parse(File.ReadAllText(store.FilePath))!["threads"]!.AsArray()
+            .Single(t => t!["thread_id"]!.GetValue<string>() == threadId)!["status"]!.GetValue<string>();
+        Assert.Equal("paused_budget", threadStatus);
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+        var parent = NewBridge(w, w.Parent);
+        restarted.RegisterGuiSession(parent);
+        await WaitUntilAsync(() => parent.Prompts().Count > 0, ct);
+        Assert.Contains("restarted", Assert.Single(parent.Prompts()), StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Fast_reconnect_to_a_replacement_bridge_hands_the_standalone_wake_off()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(1);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-handoff-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        string taskId;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            var delegated = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "Long-running work.", batchId: null, ct);
+            taskId = delegated["task_id"]!.GetValue<string>();
+        }
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+        var reached = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = new RecordingBridge(w.Parent.Id, w.Parent.AgentId ?? "", w.Parent.Title, w.Directory)
+        {
+            BeforeDeliver = _ =>
+            {
+                reached.TrySetResult(true);
+                return release.Task;
+            },
+        };
+        restarted.RegisterGuiSession(first);
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        var replacement = NewBridge(w, w.Parent);
+        restarted.RegisterGuiSession(replacement);
+        release.SetResult(true);
+
+        await WaitUntilAsync(() => replacement.Prompts().Count > 0, ct);
+        Assert.Empty(first.Prompts());
+        Assert.Contains("restarted", Assert.Single(replacement.Prompts()), StringComparison.Ordinal);
+        await WaitUntilAsync(() => StateOf(PersistedInbox(store), taskId) == "delivered", ct);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Fast_reconnect_to_a_replacement_bridge_hands_the_batch_wake_off()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(1);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-handoff-batch-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        string batchId;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            batchId = await OpenBatchAsync(coordinator, w.Parent, "all", ct);
+            await DelegateAsync(coordinator, w.Parent, w.Workers[0], "Batch work.", batchId, ct);
+            await SealAsync(coordinator, w.Parent, batchId, ct);
+        }
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+        var reached = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = new RecordingBridge(w.Parent.Id, w.Parent.AgentId ?? "", w.Parent.Title, w.Directory)
+        {
+            BeforeDeliver = _ =>
+            {
+                reached.TrySetResult(true);
+                return release.Task;
+            },
+        };
+        restarted.RegisterGuiSession(first);
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        var replacement = NewBridge(w, w.Parent);
+        restarted.RegisterGuiSession(replacement);
+        release.SetResult(true);
+
+        await WaitUntilAsync(() => replacement.Prompts().Count > 0, ct);
+        Assert.Empty(first.Prompts());
+        var prompt = Assert.Single(replacement.Prompts());
+        Assert.StartsWith("[Octopus Collab Batch", prompt, StringComparison.Ordinal);
+        Assert.Contains(batchId, prompt, StringComparison.Ordinal);
+        await WaitUntilAsync(() => BatchWakeState(store, batchId) == "delivered", ct);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Bridge_local_cancellation_marks_the_event_ambiguous_and_delivers_later_ones()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(3);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-local-cancel-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            for (var i = 0; i < w.Workers.Length; i++)
+            {
+                coordinator.RegisterGuiSession(NewBridge(w, w.Workers[i]));
+                await DelegateAsync(coordinator, w.Parent, w.Workers[i], $"Work {i + 1}.", batchId: null, ct);
+            }
+        }
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+        var all = Body(await restarted.CallToolAsync(
+            w.Parent.Id,
+            "await_events",
+            new JsonObject { ["after_seq"] = 0, ["timeout_seconds"] = 0 },
+            ct));
+        var events = all["events"]!.AsArray().Select(e => e!.AsObject()).ToList();
+        Assert.Equal(3, events.Count);
+        var firstTaskId = events[0]["task_id"]!.GetValue<string>();
+        var firstThreadId = events[0]["thread_id"]!.GetValue<string>();
+        var laterTaskIds = events.Skip(1).Select(e => e["task_id"]!.GetValue<string>()).ToList();
+
+        var parent = new RecordingBridge(w.Parent.Id, w.Parent.AgentId ?? "", w.Parent.Title, w.Directory)
+        {
+            FailWhen = prompt => prompt.Contains($"Thread #{firstThreadId}", StringComparison.Ordinal)
+                ? new OperationCanceledException("bridge-local cancellation")
+                : null,
+        };
+        restarted.RegisterGuiSession(parent);
+        await WaitUntilAsync(
+            () => StateOf(PersistedInbox(store), firstTaskId) == "ambiguous"
+                && laterTaskIds.All(id => StateOf(PersistedInbox(store), id) == "delivered"),
+            ct);
+        Assert.Equal(2, parent.Prompts().Count);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Batch_delivery_exception_with_a_live_owner_records_an_ambiguous_wake()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(1);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-batch-throw-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        string batchId;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            batchId = await OpenBatchAsync(coordinator, w.Parent, "all", ct);
+            await DelegateAsync(coordinator, w.Parent, w.Workers[0], "Batch work.", batchId, ct);
+            await SealAsync(coordinator, w.Parent, batchId, ct);
+        }
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+        var parent = new RecordingBridge(w.Parent.Id, w.Parent.AgentId ?? "", w.Parent.Title, w.Directory)
+        {
+            FailWhen = _ => new InvalidOperationException("batch wake failed"),
+        };
+        restarted.RegisterGuiSession(parent);
+        await WaitUntilAsync(() => BatchWakeState(store, batchId) == "ambiguous", ct);
+        Assert.Empty(parent.Prompts());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Concurrent_successful_save_after_a_failed_claim_redrives_the_deferred_wake()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(2);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-recovery-race-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[1]));
+            await DelegateAsync(coordinator, w.Parent, w.Workers[0], "First work.", batchId: null, ct);
+            await DelegateAsync(coordinator, w.Parent, w.Workers[1], "Second work.", batchId: null, ct);
+        }
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+        var reached = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var parent = new RecordingBridge(w.Parent.Id, w.Parent.AgentId ?? "", w.Parent.Title, w.Directory)
+        {
+            BeforeDeliver = _ =>
+            {
+                reached.TrySetResult(true);
+                return release.Task;
+            },
+        };
+
+        // The first claim's save fails; the second claim's save succeeds while the recovery pass is still running.
+        paths.FailNextDataRead = 1;
+        restarted.RegisterGuiSession(parent);
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        release.SetResult(true);
+
+        await WaitUntilAsync(() => parent.Prompts().Count == 2, ct);
+        await WaitUntilAsync(
+            () => PersistedInbox(store).All(e => e!["state"]!.GetValue<string>() == "delivered"),
+            ct);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Non_string_report_payload_does_not_break_restore()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(1);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-bad-payload-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        string taskId;
+        string deliveryId;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            var delegated = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "Long-running work.", batchId: null, ct);
+            taskId = delegated["task_id"]!.GetValue<string>();
+            deliveryId = delegated["delivery_id"]!.GetValue<string>();
+        }
+
+        var document = JsonNode.Parse(File.ReadAllText(store.FilePath))!.AsObject();
+        var inbox = document["inbox"]!.AsArray();
+        var nextSeq = (document["event_seq"]?.GetValue<long>() ?? 0) + 1;
+        inbox.Add(new JsonObject
+        {
+            ["event_id"] = "malformed_outcome",
+            ["seq"] = nextSeq,
+            ["owner"] = w.Parent.Id,
+            ["actor"] = w.Workers[0].Id,
+            ["tool"] = "reply_thread",
+            ["kind"] = "report",
+            ["task_id"] = taskId,
+            ["delivery_id"] = deliveryId,
+            ["state"] = "recorded",
+            ["payload"] = """{"outcome": 7}""",
+        });
+        inbox.Add(new JsonObject
+        {
+            ["event_id"] = "malformed_status",
+            ["seq"] = nextSeq + 1,
+            ["owner"] = w.Parent.Id,
+            ["actor"] = w.Workers[0].Id,
+            ["tool"] = "reply_thread",
+            ["kind"] = "report",
+            ["task_id"] = taskId,
+            ["delivery_id"] = deliveryId,
+            ["state"] = "recorded",
+            ["payload"] = """{"status": {"value": "agreed"}, "delivery": 3}""",
+        });
+        document["event_seq"] = nextSeq + 1;
+        File.WriteAllText(store.FilePath, document.ToJsonString());
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+        var read = Body(await AwaitFromZeroAsync(restarted, w.Parent, taskId, ct));
+        Assert.Contains(read["events"]!.AsArray(), e => e!["kind"]!.GetValue<string>() == "task_interrupted");
     }
 }

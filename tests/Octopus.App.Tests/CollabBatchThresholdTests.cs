@@ -579,7 +579,8 @@ public sealed class CollabBatchThresholdTests
                 // restart-interruption receipt the new recovery contract requires.
                 var afterReportCursor = check.ReadEventsAfter(f.Parent.Id, seq, 20);
                 Assert.DoesNotContain(afterReportCursor, e => e.EventId == eventId);
-                Assert.All(afterReportCursor, e => Assert.Equal("task_interrupted", e.Kind));
+                var interrupted = Assert.Single(afterReportCursor);
+                Assert.Equal("task_interrupted", interrupted.Kind);
             }
         }
 
@@ -626,7 +627,8 @@ public sealed class CollabBatchThresholdTests
                 Assert.Contains(restored.ReadEventsAfter(f.Parent.Id, 0, 20), e => e.EventId == eventId);
                 var afterReportCursor = restored.ReadEventsAfter(f.Parent.Id, seq, 20);
                 Assert.DoesNotContain(afterReportCursor, e => e.EventId == eventId);
-                Assert.All(afterReportCursor, e => Assert.Equal("task_interrupted", e.Kind));
+                var interrupted = Assert.Single(afterReportCursor);
+                Assert.Equal("task_interrupted", interrupted.Kind);
                 Assert.DoesNotContain(restored.ReadEventsAfter(peer.Id, 0, 20), e => e.EventId == eventId);
             }
         }

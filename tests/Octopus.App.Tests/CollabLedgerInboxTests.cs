@@ -1238,19 +1238,8 @@ public sealed class CollabLedgerInboxTests
                     Assert.Equal("five", ledger.FindIdempotentEvent("W", "reply", "old")!.EventId);
                     Assert.Equal("five", ledger.AppendEvent(
                         "A", "W", "report", null, null, null, "recorded", "retry", "reply", "old").EventId);
-                    var visible = ledger.ReadEventsAfter("A", 4, 10);
-                    if (active)
-                    {
-                        // The interrupted task publishes its recovery receipt at the saturated sequence.
-                        Assert.Equal(2, visible.Count);
-                        Assert.Equal(5L, visible[0].Seq);
-                        Assert.Equal("task_interrupted", visible[1].Kind);
-                        Assert.Equal(max, visible[1].Seq);
-                    }
-                    else
-                    {
-                        Assert.Equal(5L, Assert.Single(visible).Seq);
-                    }
+                    Assert.Equal(5L, Assert.Single(ledger.ReadEventsAfter("A", 4, 10)).Seq);
+                    Assert.DoesNotContain(ledger.ReadEventsAfter("A", 0, 10), e => e.Kind == "task_interrupted");
                     Assert.Empty(ledger.ReadEventsAfter("A", max, 10));
 
                     Assert.Throws<InvalidOperationException>(() =>
@@ -1291,6 +1280,140 @@ public sealed class CollabLedgerInboxTests
             Assert.True(reopened.Flush());
             Assert.Equal(afterClose, File.ReadAllText(store.FilePath));
         }
+    }
+
+    [Fact]
+    public void Preoccupied_maximum_sequence_with_two_interrupted_tasks_stays_readable_across_restores()
+    {
+        const long max = long.MaxValue;
+        using var paths = NewPaths();
+        var store = new CollabStateStore(paths);
+        WriteDocument(store, $$"""
+            {
+              "version": 1,
+              "event_seq": {{max}},
+              "tasks": [
+                { "task_id": "first", "caller": "A", "target": "W", "agent": "codex", "goal": "g", "status": "Running", "seq": {{max}} },
+                { "task_id": "second", "caller": "A", "target": "W", "agent": "codex", "goal": "g", "status": "Running", "seq": {{max}} }
+              ],
+              "threads": [],
+              "seen": {},
+              "inbox": [
+                { "event_id": "occupied_max", "seq": {{max}}, "owner": "B", "actor": "W", "kind": "report", "state": "delivered", "payload": "{}" }
+              ]
+            }
+            """);
+
+        using (var ledger = new CollabLedger(store))
+        {
+            ledger.Restore();
+            lock (ledger.Gate)
+            {
+                Assert.False(ledger.IsStorePreserved);
+                Assert.Equal(max, ledger.LatestEventSeq);
+                Assert.DoesNotContain(ledger.Inbox, e => e.Kind == "task_interrupted");
+                Assert.All(ledger.Tasks.Values, task => Assert.Equal(CollabTaskStatus.Cancelled, task.Status));
+            }
+            Assert.True(ledger.Flush());
+        }
+
+        using var reopened = new CollabLedger(store);
+        reopened.Restore();
+        Assert.False(reopened.IsStorePreserved);
+        lock (reopened.Gate)
+        {
+            Assert.Equal(max, reopened.LatestEventSeq);
+            Assert.DoesNotContain(reopened.Inbox, e => e.Kind == "task_interrupted");
+            Assert.Equal("occupied_max", Assert.Single(reopened.Inbox).EventId);
+        }
+    }
+
+    [Fact]
+    public void Persisted_tail_exclusion_keeps_a_restore_deferred_event_unpublished()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var paths = NewPaths();
+        var store = new CollabStateStore(paths);
+        var events = new JsonArray();
+        for (var i = 1; i <= 10; i++)
+        {
+            events.Add(new JsonObject
+            {
+                ["event_id"] = $"old_{i}",
+                ["seq"] = i,
+                ["owner"] = "B",
+                ["actor"] = "W",
+                ["kind"] = "note",
+                ["state"] = "delivered",
+            });
+        }
+        WriteDocument(store, new JsonObject
+        {
+            ["version"] = 1,
+            ["event_seq"] = 10,
+            ["tasks"] = new JsonArray(new JsonObject
+            {
+                ["task_id"] = "task",
+                ["caller"] = "A",
+                ["target"] = "W",
+                ["agent"] = "codex",
+                ["goal"] = "g",
+                ["status"] = "Running",
+                ["seq"] = 10,
+            }),
+            ["threads"] = new JsonArray(),
+            ["seen"] = new JsonObject(),
+            ["inbox"] = events,
+        }.ToJsonString());
+
+        SetCollabDirectoryWritable(store, writable: false);
+        var deferredId = "";
+        using (var ledger = new CollabLedger(store))
+        {
+            try
+            {
+                ledger.Restore();
+                lock (ledger.Gate)
+                {
+                    deferredId = ledger.Inbox.Single(e => e.Kind == "task_interrupted").EventId;
+                    Assert.True(ledger.IsEventPublicationDeferred(deferredId));
+                }
+            }
+            finally
+            {
+                SetCollabDirectoryWritable(store, writable: true);
+            }
+
+            for (var i = 0; i < 500; i++)
+            {
+                ledger.AppendEvent("A", "W", "note", null, null, null, "delivered", null);
+            }
+            Assert.True(ledger.Flush());
+
+            lock (ledger.Gate)
+            {
+                // The event is still in memory but retention excluded it from the saved snapshot.
+                Assert.NotNull(ledger.FindEvent(deferredId));
+                Assert.True(ledger.IsEventPublicationDeferred(deferredId));
+                Assert.Empty(ledger.ReadEventsAfter("A", 0, 2000));
+            }
+        }
+
+        var saved = JsonNode.Parse(File.ReadAllText(store.FilePath))!["inbox"]!.AsArray();
+        Assert.Equal(500, saved.Count);
+        Assert.DoesNotContain(saved, e => e!["event_id"]!.GetValue<string>() == deferredId);
+    }
+
+    private static void SetCollabDirectoryWritable(CollabStateStore store, bool writable)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var directory = Path.GetDirectoryName(store.FilePath)!;
+        Directory.CreateDirectory(directory);
+        File.SetUnixFileMode(
+            directory,
+            writable
+                ? UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+                : UnixFileMode.UserRead | UnixFileMode.UserExecute);
     }
 
     [Fact]
