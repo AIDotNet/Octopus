@@ -252,7 +252,7 @@ public class ConversationSlashCommandTests
         Assert.False(vm.IsCommandStripOpen);
         Assert.True(Phone.Until(() => vm.IsMentionStripOpen));
 
-        vm.PromptText = "check /review";
+        vm.PromptText = "check /compact";
         vm.PromptCaretIndex = vm.PromptText.Length;
         Assert.False(vm.IsCommandStripOpen);
         Assert.False(vm.IsMentionStripOpen);
@@ -302,4 +302,95 @@ public class ConversationSlashCommandTests
         vm.SendCommand.Execute(null);
         Assert.True(Phone.Until(() => hostConversation.Prompts.TryDequeue(out var prompt) && prompt.Text == "/release-notes v1.2"));
     }
+    [AvaloniaFact]
+    public void Mobile_composer_inserts_multiple_skills_inline_and_restores_focus()
+    {
+        using var phone = new Phone();
+        var (_, vm) = OpenDemoConversation(phone);
+        Assert.NotEmpty(vm.Composer.Commands);
+
+        vm.PromptText = "/";
+        vm.PromptCaretIndex = 1;
+        Assert.True(Phone.Until(() => vm.IsCommandStripOpen));
+        Assert.Contains(vm.CommandSuggestions, c => !c.IsSkill);
+
+        vm.PromptText = "use /rev";
+        vm.PromptCaretIndex = vm.PromptText.Length;
+        Assert.True(Phone.Until(() => vm.IsCommandStripOpen));
+        Assert.All(vm.CommandSuggestions, c => Assert.True(c.IsSkill));
+        var focusCount = 0;
+        vm.ComposerFocusRequested += () => focusCount++;
+        vm.InsertSlashCommandCommand.Execute(vm.CommandSuggestions.First(c => c.Name == "review"));
+        Assert.Equal("use /review ", vm.PromptText);
+        Assert.Equal(vm.PromptText.Length, vm.PromptCaretIndex);
+        Assert.Equal(1, focusCount);
+
+        vm.PromptText += "then /test";
+        vm.PromptCaretIndex = vm.PromptText.Length;
+        Assert.True(Phone.Until(() => vm.IsCommandStripOpen && vm.CommandSuggestions.Any(c => c.Name == "test-skill")));
+        vm.InsertSlashCommandCommand.Execute(vm.CommandSuggestions.First(c => c.Name == "test-skill"));
+        Assert.Equal("use /review then /test-skill ", vm.PromptText);
+        Assert.Equal(2, vm.MentionTokens.Count(t => t.Kind == Octopus.App.Common.Mentions.MentionText.SkillKind));
+
+        vm.PromptText = "open src/foo";
+        vm.PromptCaretIndex = vm.PromptText.Length;
+        Assert.True(Phone.Until(() => !vm.IsCommandStripOpen));
+    }
+
+    [AvaloniaFact]
+    public void Mobile_codex_dollar_skills_insert_without_a_slash_and_shell_variables_do_not_trigger()
+    {
+        using var phone = new Phone();
+        var (_, vm) = OpenDemoConversation(phone);
+        vm.Composer.Commands =
+        [
+            new ConversationSlashCommand("compact", "Compact context", IsSkill: false, Prefix: "/"),
+            new ConversationSlashCommand("review-skill", "Review the change", IsSkill: true, Prefix: "$"),
+        ];
+
+        vm.PromptText = "use $rev";
+        vm.PromptCaretIndex = vm.PromptText.Length;
+        Assert.True(Phone.Until(() => vm.IsCommandStripOpen && vm.CommandSuggestions.Any(c => c.Name == "review-skill")));
+        Assert.All(vm.CommandSuggestions, c => Assert.True(c.IsSkill));
+        vm.InsertSlashCommandCommand.Execute(vm.CommandSuggestions.First(c => c.Name == "review-skill"));
+        Assert.Equal("use $review-skill ", vm.PromptText);
+        Assert.Contains(vm.MentionTokens, t => t.Text == "$review-skill");
+
+        vm.PromptText = "echo $HOME";
+        vm.PromptCaretIndex = vm.PromptText.Length;
+        Assert.True(Phone.Until(() => !vm.IsCommandStripOpen));
+
+        vm.PromptText = "/";
+        vm.PromptCaretIndex = 1;
+        Assert.True(Phone.Until(() => vm.IsCommandStripOpen && vm.CommandSuggestions.Any(c => c.Name == "compact")));
+    }
+
+    [AvaloniaFact]
+    public void Mobile_slash_trigger_inside_a_path_does_not_open_the_command_strip()
+    {
+        using var phone = new Phone();
+        var (_, vm) = OpenDemoConversation(phone);
+
+        vm.PromptText = "open /review/file";
+        vm.PromptCaretIndex = vm.PromptText.IndexOf("/file", StringComparison.Ordinal);
+        Phone.Pump();
+
+        Assert.False(vm.IsCommandStripOpen);
+    }
+
+    [AvaloniaFact]
+    public void Mobile_second_skill_inserted_at_mid_prompt_caret_preserves_both_sides_and_both_pills()
+    {
+        using var phone = new Phone();
+        var (_, vm) = OpenDemoConversation(phone);
+
+        vm.PromptText = "use /review and /test-sk then finish";
+        vm.PromptCaretIndex = vm.PromptText.IndexOf(" then", StringComparison.Ordinal);
+        Assert.True(Phone.Until(() => vm.IsCommandStripOpen && vm.CommandSuggestions.Any(c => c.Name == "test-skill")));
+        vm.InsertSlashCommandCommand.Execute(vm.CommandSuggestions.First(c => c.Name == "test-skill"));
+
+        Assert.Equal("use /review and /test-skill then finish", vm.PromptText);
+        Assert.Equal(2, vm.MentionTokens.Count(t => t.Kind == Octopus.App.Common.Mentions.MentionText.SkillKind));
+    }
+
 }

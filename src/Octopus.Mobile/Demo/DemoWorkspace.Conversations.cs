@@ -55,9 +55,10 @@ public sealed partial class DemoWorkspace
                 Effort = "high",
                 Commands =
                 [
-                    new() { Name = "review", Description = "Review the current diff", InputHint = "[path]", IsSkill = true },
-                    new() { Name = "compact", Description = "Compact the conversation context" },
-                    new() { Name = "release-notes", Description = "Draft release notes", InputHint = "<version>", IsSkill = true },
+                    new() { Name = "review", Description = "Review the current diff", InputHint = "[path]", IsSkill = true, Prefix = "/" },
+                    new() { Name = "compact", Description = "Compact the conversation context", Prefix = "/" },
+                    new() { Name = "release-notes", Description = "Draft release notes", InputHint = "<version>", IsSkill = true, Prefix = "/" },
+                    new() { Name = "test-skill", Description = "Run tests", IsSkill = true, Prefix = "/" },
                 ],
             };
             _entries = session.Title == "接口文档整理" ? History() : [];

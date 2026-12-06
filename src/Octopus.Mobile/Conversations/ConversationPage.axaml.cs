@@ -67,6 +67,7 @@ public partial class ConversationPage : Page, IClosablePage
         viewModel.OptionPickerRequested += OnOptionPickerRequested;
         viewModel.AttachPickerRequested += OnAttachPickerRequested;
         viewModel.ComposerOptionsSynced += SyncEffortSliderMarks;
+        viewModel.ComposerFocusRequested += OnComposerFocusRequested;
         viewModel.TimelineChanged += OnTimelineChanged;
         viewModel.ScrollToBottomRequested += ScrollToBottomOnEntry;
         viewModel.LoadingEarlierVisible += OnLoadingEarlierVisible;
@@ -106,6 +107,16 @@ public partial class ConversationPage : Page, IClosablePage
         if (viewModel.IsLoaded) ScrollToBottomOnEntry();
     }
 
+    private void OnComposerFocusRequested()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            var field = IsExpandedComposerOpen ? ExpandedPromptField : PromptField;
+            field.Focus();
+            field.CaretIndex = _viewModel.PromptCaretIndex;
+        }, DispatcherPriority.Input);
+    }
+
     /// <summary>True while the model/mode/effort picker sheet is open, for tests.</summary>
     public bool IsOptionSheetOpen => OptionSheet.IsOpen;
 
@@ -134,6 +145,7 @@ public partial class ConversationPage : Page, IClosablePage
         _viewModel.OptionPickerRequested -= OnOptionPickerRequested;
         _viewModel.AttachPickerRequested -= OnAttachPickerRequested;
         _viewModel.ComposerOptionsSynced -= SyncEffortSliderMarks;
+        _viewModel.ComposerFocusRequested -= OnComposerFocusRequested;
         _viewModel.TimelineChanged -= OnTimelineChanged;
         _viewModel.ScrollToBottomRequested -= ScrollToBottomOnEntry;
         _viewModel.LoadingEarlierVisible -= OnLoadingEarlierVisible;

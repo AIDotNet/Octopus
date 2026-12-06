@@ -264,14 +264,16 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     /// <summary>What the suggestion strip above the keyboard offers for the <c>@</c> query being typed.</summary>
     public ObservableCollection<ConversationMentionTarget> MentionSuggestions => _mentionSuggestions;
 
-    /// <summary>What the suggestion strip above the keyboard offers for the leading <c>/</c> query being typed.</summary>
-    public ObservableCollection<ConversationSlashCommand> CommandSuggestions { get; } = [];
+    /// <summary>What the suggestion strip above the keyboard offers for the slash command or skill query being typed.</summary>
+    private readonly BatchObservableCollection<ConversationSlashCommand> _commandSuggestions = [];
+    public ObservableCollection<ConversationSlashCommand> CommandSuggestions => _commandSuggestions;
 
     /// <summary>The suggestion strip shows: an <c>@</c> query is being typed and something matches it.</summary>
     [ObservableProperty] public partial bool IsMentionStripOpen { get; private set; }
 
-    /// <summary>The slash command strip shows: a leading <c>/</c> query is being typed and something matches it.</summary>
+    /// <summary>The slash command strip shows: a slash command or skill query is being typed and something matches it.</summary>
     [ObservableProperty] public partial bool IsCommandStripOpen { get; private set; }
+    public event Action? ComposerFocusRequested;
 
     /// <summary>The host takes @mentions: the <c>@</c> button shows.</summary>
     public bool SupportsMentions => _conversation?.SupportsMentions == true;
@@ -815,7 +817,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         var delta = value.Length - _lastPromptLength;
         _lastPromptLength = value.Length;
         _mentionCaret = Math.Clamp(PromptCaretIndex + delta, 0, value.Length);
-        _mentionSpans = MentionText.Scan(value, _draftMentions);
+        SyncSkillMentions(value);
         UpdateInlineStrips();
     }
 
@@ -838,14 +840,25 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         UpdateMentionStrip();
     }
 
-    /// <summary>Writes the chosen slash command as the whole leading command token, ready for its arguments.</summary>
+    /// <summary>Writes the chosen slash command or skill in place of the trigger query at the caret.</summary>
     [RelayCommand]
     private void InsertSlashCommand(ConversationSlashCommand? command)
     {
-        if (command is null) return;
-        CloseCommandStrip();
-        PromptText = $"/{command.Name} ";
-        PromptCaretIndex = PromptText.Length;
+        if (command is null || !Composer.Commands.Contains(command)) return;
+        var text = PromptText;
+        var caret = Math.Clamp(_mentionCaret, 0, text.Length);
+        var sigil = Composer.Commands.Any(c => c.Prefix == "$") ? '$' : (char?)null;
+        if (SlashCommandText.FindQuery(text, caret, _mentionSpans, sigil) is not { } query) return;
+        if (command.IsSkill && !_draftMentions.Any(m => m.Kind == MentionText.SkillKind && m.TargetId == command.Name))
+        {
+            _draftMentions.Add(new MentionToken(MentionText.SkillKind, command.Name, command.InsertToken));
+            PublishMentions();
+        }
+        var inserted = SlashCommandText.ApplyInsertion(text, caret, query, command.InsertToken, [command.Name]);
+        IsCommandStripOpen = false;
+        PromptText = inserted.Text;
+        PromptCaretIndex = inserted.Caret;
+        ComposerFocusRequested?.Invoke();
     }
 
     /// <summary>Writes the chosen target's token in place of the <c>@</c> query.</summary>
@@ -876,20 +889,35 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
             CloseMentionStrip();
             return;
         }
-        if (SlashCommandPicker.TryParseLeadingSlashQuery(PromptText, Composer.HasCommands, out var slashQuery))
+        var sigil = Composer.Commands.Any(c => c.Prefix == "$") ? '$' : (char?)null;
+        var slash = Composer.HasCommands ? SlashCommandText.FindQuery(PromptText, _mentionCaret, _mentionSpans, sigil) : null;
+        var mentionQuery = MentionText.FindQuery(PromptText, _mentionCaret, _mentionSpans);
+        if (slash is { } slashQuery && (mentionQuery is not { } mention || slashQuery.Start >= mention.Start))
         {
             CloseMentionStrip();
             FilterCommandSuggestions(slashQuery);
             return;
         }
         CloseCommandStrip();
-        UpdateMentionStrip();
+        UpdateMentionStrip(mentionQuery);
     }
 
-    private void FilterCommandSuggestions(string query)
+    private void FilterCommandSuggestions(SlashTriggerQuery query)
     {
-        CommandSuggestions.Clear();
-        foreach (var command in SlashCommandPicker.Filter(Composer.Commands, query)) CommandSuggestions.Add(command);
+        var q = query.Query.StartsWith("skill:", StringComparison.Ordinal) ? query.Query[6..] : query.Query;
+        List<(int Rank, ConversationSlashCommand Command)> scored = [with(capacity: 12)];
+        foreach (var command in Composer.Commands)
+        {
+            if (!query.IsLeading && !command.IsSkill) continue;
+            var rank = q.Length == 0 ? 0
+                : string.Equals(command.Name, q, StringComparison.OrdinalIgnoreCase) ? 0
+                : command.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase) ? 1
+                : command.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ? 2
+                : command.Description.Contains(q, StringComparison.OrdinalIgnoreCase) ? 3
+                : -1;
+            if (rank >= 0) scored.Add((rank, command));
+        }
+        _commandSuggestions.ReplaceAll(scored.OrderBy(static c => c.Rank).Take(12).Select(static c => c.Command).ToList());
         IsCommandStripOpen = CommandSuggestions.Count > 0;
     }
 
@@ -899,9 +927,9 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         if (CommandSuggestions.Count > 0) CommandSuggestions.Clear();
     }
 
-    private void UpdateMentionStrip()
+    private void UpdateMentionStrip(MentionQuery? mentionQuery = null)
     {
-        if (!SupportsMentions || MentionText.FindQuery(PromptText, _mentionCaret, _mentionSpans) is not { } query)
+        if (!SupportsMentions || (mentionQuery ?? MentionText.FindQuery(PromptText, _mentionCaret, _mentionSpans)) is not { } query)
         {
             CloseMentionStrip();
             return;
@@ -964,9 +992,23 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
 
     private void PublishMentions()
     {
+        SyncSkillMentions(PromptText);
+    }
+
+    private void SyncSkillMentions(string text)
+    {
+        var known = Composer.Commands
+            .Where(c => c.IsSkill)
+            .Select(c => new MentionToken(MentionText.SkillKind, c.Name, c.InsertToken));
+        var synced = MentionText.SyncSkillTokens(text, _draftMentions, known);
+        if (!_draftMentions.SequenceEqual(synced))
+        {
+            _draftMentions.Clear();
+            foreach (var token in synced) _draftMentions.Add(token);
+        }
         MentionTokens = _draftMentions.ToArray();
         OnPropertyChanged(nameof(MentionTokens));
-        _mentionSpans = MentionText.Scan(PromptText, _draftMentions);
+        _mentionSpans = MentionText.Scan(text, _draftMentions);
     }
 
     private void ClearMentions()
@@ -1501,7 +1543,9 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private void OnComposerChanged(object? sender, PropertyChangedEventArgs e)
     {
         SyncComposerSheetState();
-        if (e.PropertyName is null or nameof(ConversationComposer.Commands) or nameof(ConversationComposer.HasCommands)) UpdateInlineStrips();
+        if (e.PropertyName is not (null or nameof(ConversationComposer.Commands) or nameof(ConversationComposer.HasCommands))) return;
+        SyncSkillMentions(PromptText);
+        UpdateInlineStrips();
     }
 
     private void OnVoicePropertyChanged(object? sender, PropertyChangedEventArgs e)
