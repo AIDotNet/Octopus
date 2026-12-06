@@ -28,6 +28,7 @@
         <Compile Include="../Octopus.App/AgentGui/WorkTickerViewport.cs" Link="Conversations/WorkTickerViewport.cs" />
         <!-- Inline @session / @agent tokens: the same plain-text rules and TextBox behaviour as the desktop composer. -->
         <Compile Include="../Octopus.App/Common/Mentions/MentionText.cs" Link="Common/Mentions/MentionText.cs" />
+        <Compile Include="../Octopus.App/Common/Mentions/SlashCommandText.cs" Link="Common/Mentions/SlashCommandText.cs" />
         <Compile Include="../Octopus.App/Common/Mentions/MentionEditing.cs" Link="Common/Mentions/MentionEditing.cs" />
         <Compile Include="../Octopus.App/Common/Mentions/QuoteText.cs" Link="Common/Mentions/QuoteText.cs" />
     </ItemGroup>

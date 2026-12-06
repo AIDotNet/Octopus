@@ -184,6 +184,7 @@ public sealed class OpenCodeAcpDialect : IAcpDialect
 public sealed partial class AntigravityAcpDialect : IAcpDialect
 {
     public string Id => "antigravity";
+    public AcpSkillProfile SkillProfile { get; } = new('/', [".agents/skills", ".gemini/skills", ".gemini/config/skills", ".gemini/antigravity/skills"]);
     public bool AdvertiseFormElicitation => true;
     public bool ReactiveWakeups => true;
     public IReadOnlyCollection<string> WithheldCommands { get; } = ["logout"];
@@ -296,6 +297,7 @@ public sealed partial class CursorAcpDialect : IAcpDialect
     private static readonly HashSet<string> ReportMethods = ["cursor/update_todos", "cursor/task"];
 
     public string Id => "cursor";
+    public AcpSkillProfile SkillProfile { get; } = new('/', [".cursor/skills", ".agents/skills", ".claude/skills", ".codex/skills"]);
     public string FastConfigId => "fast";
     public string ThinkingConfigId => "thinking";
     public IReadOnlyDictionary<string, JsonNode> ExtraClientCapabilitiesMeta { get; } = new Dictionary<string, JsonNode>
@@ -848,6 +850,7 @@ public sealed class OmpAcpDialect : IAcpDialect
 public sealed class DevinAcpDialect : IAcpDialect
 {
     public string Id => "devin";
+    public AcpSkillProfile SkillProfile { get; } = new('/', [".devin/skills", ".agents/skills"]);
     public IReadOnlyCollection<string> WithheldCommands { get; } = ["login", "logout", "mode"];
 
     public AcpRuntimeEvent? TryTranslateNotification(string method, JsonElement? parameters)
@@ -1059,6 +1062,7 @@ public sealed class ClaudeAdapterDialect : IAcpDialect
 public sealed class CodexAdapterDialect : IAcpDialect
 {
     public string Id => "codex-acp";
+    public AcpSkillProfile SkillProfile { get; } = new('$', [".codex/skills", ".agents/skills"]);
     public bool AdvertiseFormElicitation => true;
     public bool AdvertisePromptSuggestions => true;
     public bool UsesV2InitializeSchema => true;

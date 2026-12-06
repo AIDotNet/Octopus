@@ -1945,26 +1945,10 @@ public sealed partial class ConversationChoice(string id, string label, string? 
 }
 
 /// <summary>One slash command or skill the host's agent offers in this conversation.</summary>
-public sealed record ConversationSlashCommand(string Name, string Description, string? InputHint = null, bool IsSkill = false)
+public sealed record ConversationSlashCommand(string Name, string Description, string? InputHint = null, bool IsSkill = false, string Prefix = "/")
 {
-    public string DisplayName => "/" + Name;
-}
-
-/// <summary>The leading-slash query rule shared with the desktop composer, and its small filtered result.</summary>
-public static class SlashCommandPicker
-{
-    public static bool TryParseLeadingSlashQuery(string text, bool hasCommands, out string query)
-    {
-        query = "";
-        if (!hasCommands || !text.StartsWith('/') || text.IndexOfAny([' ', '\n', '\r', '\t']) >= 0) return false;
-        query = text[1..];
-        return true;
-    }
-
-    public static IReadOnlyList<ConversationSlashCommand> Filter(IReadOnlyList<ConversationSlashCommand> commands, string query) =>
-        [.. commands.Where(command => query.Length == 0
-            || command.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
-            || command.Description.Contains(query, StringComparison.OrdinalIgnoreCase)).Take(16)];
+    public string InsertToken => (string.IsNullOrEmpty(Prefix) ? "/" : Prefix) + Name;
+    public string DisplayName => InsertToken;
 }
 
 /// <summary>What can be chosen above the input: model, mode (permissions) and effort, each with the current value.</summary>

@@ -145,6 +145,10 @@ public class RemoteAgentGuiTests
         var fakes = AppHost.Get<FakeAcpSessionFactory>();
         fakes.ConfigureNext = session =>
         {
+            session.MutableCommands =
+            [
+                new AcpAvailableCommand { Name = "review", Description = "Review the diff", IsSkill = true },
+            ];
             session.Models = new AcpSessionModelState
             {
                 CurrentModelId = "claude-sonnet-4",
@@ -233,6 +237,31 @@ public class RemoteAgentGuiTests
         var opus = vm.ModelChoices.Single(c => c.Id == "claude-opus-4");
         opus.SelectCommand.Execute(null);
         await Until(() => fakes.Created[^1].SetModels.Contains("claude-opus-4"), "model switch reached host ACP session");
+
+        // Keep editing the paired desktop draft as the host publishes a new skill catalog.
+        var editor = view.FindControl<TextBox>("ComposerInput")!;
+        editor.Text = "please /rev then test";
+        editor.CaretIndex = "please /rev".Length;
+        await Until(() => vm.IsCommandPopupOpen && vm.FilteredCommands.Any(c => c.Name == "review"), "the initial host skill is selectable");
+        var session = fakes.Created[^1];
+        session.MutableCommands =
+        [
+            new AcpAvailableCommand { Name = "review-pr", Description = "Review the pull request", IsSkill = true },
+        ];
+        var pickerClosed = false;
+        void WatchPicker(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(vm.IsCommandPopupOpen) && !vm.IsCommandPopupOpen) pickerClosed = true;
+        }
+        vm.PropertyChanged += WatchPicker;
+        session.Emit(new AcpCommandsUpdatedEvent(session.AvailableCommands));
+        await Until(() => vm.IsCommandPopupOpen && vm.FilteredCommands.Any(c => c.Name == "review-pr"), "the open picker shows the live host catalog");
+        vm.PropertyChanged -= WatchPicker;
+        Assert.False(pickerClosed);
+        vm.InsertSlashCommandCommand.Execute(Assert.Single(vm.FilteredCommands));
+        Assert.Equal("please /review-pr then test", editor.Text);
+        await Wait(vm.SendPromptAsync());
+        await Until(() => session.SentPrompts.Any(p => p.Text == "please /review-pr then test"), "the selected skill reaches the host ACP session");
 
         await Wait(tabs.ReleaseAsync(remoteItem.Id));
     }
@@ -476,7 +505,7 @@ public class RemoteAgentGuiTests
         Assert.Equal(vm.InputText.Length, vm.ComposerCaretIndex);
         Assert.False(vm.IsCommandPopupOpen);
 
-        vm.InputText = "check /review";
+        vm.InputText = "check /compact";
         Assert.False(vm.IsCommandPopupOpen);
 
         vm.InputText = "/";
@@ -499,6 +528,115 @@ public class RemoteAgentGuiTests
         Assert.Equal(vm.InputText.Length, vm.ComposerCaretIndex);
         Assert.False(vm.IsCommandPopupOpen);
     }
+
+    [AvaloniaFact]
+    public void Remote_slash_picker_reopens_after_retyping_a_dismissed_trigger()
+    {
+        using var vm = OpenRemoteSkillComposer();
+        vm.InputText = "use /rev";
+        Assert.True(vm.IsCommandPopupOpen);
+        vm.DismissInlinePickers();
+        vm.InputText = "use /revi";
+        Assert.False(vm.IsCommandPopupOpen);
+        vm.InputText = "use ";
+        vm.InputText = "use /rev";
+        Assert.True(vm.IsCommandPopupOpen);
+
+        vm.InputText = "use /rev ";
+        Assert.False(vm.IsCommandPopupOpen);
+        vm.InputText = "use /rev";
+        Assert.True(vm.IsCommandPopupOpen);
+    }
+
+    [AvaloniaFact]
+    public void Remote_picker_can_reopen_when_typing_resumes_after_hiding_the_tab()
+    {
+        using var vm = OpenRemoteSkillComposer();
+        var view = new RemoteAgentGuiTabView { DataContext = vm };
+        vm.InputText = "use /re";
+        Assert.True(vm.IsCommandPopupOpen);
+
+        view.SetHostVisible(false);
+        Assert.False(vm.IsCommandPopupOpen);
+        view.SetHostVisible(true);
+        vm.InputText += "v";
+
+        Assert.True(vm.IsCommandPopupOpen);
+        Assert.Equal("review", Assert.Single(vm.FilteredCommands).Name);
+    }
+
+    [AvaloniaFact]
+    public void Remote_slash_toolbar_can_insert_into_an_empty_draft()
+    {
+        using var vm = OpenRemoteSkillComposer();
+        var view = new RemoteAgentGuiTabView { DataContext = vm };
+        var button = view.FindControl<Button>("SlashCommandsButton");
+        Assert.NotNull(button);
+        Assert.True(button.IsVisible);
+        Assert.NotNull(button.Command);
+        button.Command.Execute(button.CommandParameter);
+        Assert.True(vm.IsCommandPopupOpen);
+        vm.InsertSlashCommandCommand.Execute(Assert.Single(vm.FilteredCommands));
+        Assert.Equal("/review ", vm.InputText);
+        Assert.False(vm.IsCommandPopupOpen);
+    }
+
+    [AvaloniaFact]
+    public void Remote_model_changes_keep_the_open_catalog_selection()
+    {
+        using var vm = OpenRemoteSkillComposer();
+        vm.InputText = "use /rev";
+        var existing = Assert.Single(vm.FilteredCommands);
+        Assert.True(vm.ApplyUpdate(new AcpUpdateMessage
+        {
+            ItemId = "remote-slash",
+            Sequence = 2,
+            Composer = new AcpComposerMessage { Model = "next-model", Commands = [ReviewSkill()] },
+        }));
+        Assert.True(vm.IsCommandPopupOpen);
+        Assert.Same(existing, Assert.Single(vm.FilteredCommands));
+    }
+
+    [AvaloniaFact]
+    public void Remote_skill_insertion_keeps_the_editing_caret_before_the_remaining_prompt()
+    {
+        using var vm = OpenRemoteSkillComposer();
+        var view = new RemoteAgentGuiTabView { DataContext = vm };
+        var editor = view.FindControl<TextBox>("ComposerInput")!;
+        vm.InputText = "use /rev then test";
+        vm.ComposerCaretIndex = "use /rev".Length;
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(vm.IsCommandPopupOpen);
+
+        vm.InsertSlashCommandCommand.Execute(Assert.Single(vm.FilteredCommands));
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal("use /review then test", editor.Text);
+        Assert.Equal("use /review ".Length, editor.CaretIndex);
+    }
+
+    private static RemoteAgentGuiTabViewModel OpenRemoteSkillComposer()
+    {
+        var runtime = AppHost.Get<RemoteClientRuntime>();
+        var project = new Project { Name = "Cloud", Path = "/repo", RemoteHost = "cloud-1", RemoteId = "p1" };
+        var item = new ProjectItem { Id = "remote-slash", Kind = ProjectItemKind.Agent, AgentId = "codex", Surface = AgentSurface.Gui };
+        var vm = new RemoteAgentGuiTabViewModel(project, item, runtime, isCloudHost: true);
+        Assert.True(vm.ApplySnapshot(new AcpSnapshotMessage
+        {
+            ItemId = item.Id,
+            Sequence = 1,
+            State = AcpStates.Ready,
+            Composer = new AcpComposerMessage { Commands = [ReviewSkill()] },
+        }));
+        return vm;
+    }
+
+    private static AcpSlashCommandMessage ReviewSkill() => new()
+    {
+        Name = "review",
+        Description = "Review changes",
+        IsSkill = true,
+    };
 
     private sealed class DirectRemoteHostAdapter : ICollabRemoteHost
     {
@@ -1226,4 +1364,32 @@ public class RemoteAgentGuiTests
         Assert.True(composer.IsPermissionDanger);
         Assert.Equal([(AcpOptionKinds.Mode, PermissionModes.Full)], sent);
     }
+    [AvaloniaFact]
+    public void Remote_composer_offers_and_inserts_inline_skill_tokens()
+    {
+        var runtime = AppHost.Get<RemoteClientRuntime>();
+        var project = new Project { Name = "Cloud", Path = "/repo", RemoteHost = "cloud-1", RemoteId = "p1" };
+        var item = new ProjectItem { Id = "item-skill-remote", Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Codex", Surface = AgentSurface.Gui };
+        using var vm = new RemoteAgentGuiTabViewModel(project, item, runtime, isCloudHost: true);
+        Assert.True(vm.ApplySnapshot(new AcpSnapshotMessage
+        {
+            ItemId = item.Id,
+            Sequence = 1,
+            Composer = new AcpComposerMessage
+            {
+                Commands = [new AcpSlashCommandMessage { Name = "test-skill", Description = "Test", IsSkill = true, Prefix = "$" }],
+            },
+        }));
+
+        vm.InputText = "please run $tes";
+        vm.ComposerCaretIndex = vm.InputText.Length;
+
+        Assert.True(vm.IsCommandPopupOpen);
+        var suggestion = Assert.Single(vm.FilteredCommands);
+        Assert.Equal("$test-skill", suggestion.InsertToken);
+        vm.InsertSlashCommandCommand.Execute(suggestion);
+        Assert.Equal("please run $test-skill ", vm.InputText);
+        Assert.Contains(vm.MentionTokens, t => t.Kind == Octopus.App.Common.Mentions.MentionText.SkillKind && t.TargetId == "test-skill");
+    }
+
 }

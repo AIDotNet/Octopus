@@ -320,42 +320,6 @@
                 <!-- Shared Docked Queued Prompts Tray -->
                 <gui:AgentQueuedPromptsTrayView />
 
-                <!-- Inline '/' Slash Commands Picker -->
-                <common:SmoothCollapse IsExpanded="{Binding IsCommandPopupOpen}" LazyData="{Binding}">
-                    <common:SmoothCollapse.ContentTemplate>
-                        <DataTemplate x:DataType="gui:RemoteAgentGuiTabViewModel">
-                            <Border Margin="0,6,0,0"
-                                    Background="{arc:ArcDesignTokenResource Surface}"
-                                    BorderBrush="{arc:ArcDesignTokenResource Border}"
-                                    BorderThickness="1"
-                                    CornerRadius="8"
-                                    Padding="4"
-                                    MaxHeight="170">
-                                <arc:ScrollArea Orientation="Vertical" FadeLength="0">
-                                    <ItemsControl ItemsSource="{Binding FilteredCommands}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate x:DataType="gui:SlashCommandSuggestion">
-                                                <Button Classes="row" Classes.selected="{Binding IsSelected}" Padding="7,4"
-                                                        Command="{Binding $parent[gui:RemoteAgentGuiTabView].((gui:RemoteAgentGuiTabViewModel)DataContext).InsertSlashCommandCommand}"
-                                                        CommandParameter="{Binding}">
-                                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                                                        <TextBlock Text="{Binding DisplayName}"
-                                                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                                   FontSize="12" FontWeight="SemiBold"
-                                                                   Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
-                                                        <TextBlock Grid.Column="1" Classes="hint" Text="{Binding Description}"
-                                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                    </Grid>
-                                                </Button>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </arc:ScrollArea>
-                            </Border>
-                        </DataTemplate>
-                    </common:SmoothCollapse.ContentTemplate>
-                </common:SmoothCollapse>
-
                 <!-- Inline '@' Mention Picker -->
                 <common:SmoothCollapse IsExpanded="{Binding IsMentionPopupOpen}" LazyData="{Binding}">
                     <common:SmoothCollapse.ContentTemplate>
@@ -395,6 +359,38 @@
                         </DataTemplate>
                     </common:SmoothCollapse.ContentTemplate>
                 </common:SmoothCollapse>
+
+                <!-- Inline slash command and skill picker -->
+                <common:SmoothCollapse IsExpanded="{Binding IsCommandPopupOpen}" LazyData="{Binding}">
+                    <common:SmoothCollapse.ContentTemplate>
+                        <DataTemplate x:DataType="gui:RemoteAgentGuiTabViewModel">
+                            <Border Margin="0,5,0,0" Background="{arc:ArcDesignTokenResource Surface}"
+                                    BorderBrush="{arc:ArcDesignTokenResource Border}" BorderThickness="1"
+                                    CornerRadius="8" Padding="4" MaxHeight="170">
+                                <arc:ScrollArea Orientation="Vertical" FadeLength="0">
+                                    <ItemsControl ItemsSource="{Binding FilteredCommands}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="gui:SlashCommandSuggestion">
+                                                <Button Classes="row" Classes.selected="{Binding IsSelected}" Padding="7,4"
+                                                        Command="{Binding $parent[gui:RemoteAgentGuiTabView].((gui:RemoteAgentGuiTabViewModel)DataContext).InsertSlashCommandCommand}"
+                                                        CommandParameter="{Binding}">
+                                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                                        <TextBlock Text="{Binding DisplayName}" FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                                   FontSize="12" FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                                                        <TextBlock Grid.Column="1" Classes="hint" Text="{Binding Description}"
+                                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                    </Grid>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </arc:ScrollArea>
+                            </Border>
+                        </DataTemplate>
+                    </common:SmoothCollapse.ContentTemplate>
+                </common:SmoothCollapse>
+
+                <!-- Prompt Input -->
 
                 <!-- Floating Composer Card -->
                 <Panel ClipToBounds="False" Margin="0,4,0,0">
@@ -500,12 +496,11 @@
                                 </Grid>
                             </Border>
 
-                            <!-- Prompt Input -->
                             <TextBox x:Name="ComposerInput"
                                      Classes="composerInput"
                                      Text="{Binding InputText, Mode=TwoWay}"
                                      CaretIndex="{Binding ComposerCaretIndex, Mode=TwoWay}"
-                                     mentions:MentionEditing.Tokens="{Binding MentionTokens}"
+                                     mentions:MentionEditing.DraftSpans="{Binding MentionSpans}"
                                      mentions:MentionEditing.HighlightBrush="{arc:ArcDesignTokenResource AccentSubtle}"
                                      PlaceholderText="{Binding ComposerPlaceholder}"
                                      AutomationProperties.Name="{Binding ComposerPlaceholder}" />
@@ -519,6 +514,14 @@
                                            VerticalAlignment="Center"
                                            ItemSpacing="{DynamicResource OctopusAgentGuiComposerToolbarItemSpacing}"
                                            LineSpacing="{DynamicResource OctopusAgentGuiComposerToolbarLineSpacing}">
+                                    <arc:Button x:Name="SlashCommandsButton"
+                                                Classes="icon composerIcon" Variant="Ghost"
+                                                IsVisible="{Binding Composer.SupportsSlashCommands}"
+                                                Command="{Binding ToggleCommandPopupCommand}"
+                                                AutomationProperties.Name="{l:AppLangResource AgentGuiSlashCommands}"
+                                                arc:Tooltip.Tip="{l:AppLangResource AgentGuiSlashCommands}">
+                                        <lucide:LucideIcon Kind="Slash" Size="14" />
+                                    </arc:Button>
                                     <arc:Button x:Name="ImageAttachButton"
                                                 Classes="icon composerIcon" Variant="Ghost"
                                                 IsVisible="{Binding Composer.SupportsImageAttachments}"

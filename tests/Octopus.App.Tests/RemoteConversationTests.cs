@@ -250,6 +250,22 @@ public class RemoteConversationTests
             await Until(() => mirror.State == AcpStates.Ready, "the conversation becomes ready on the device");
             await Until(() => mirror.Composer.Models.Count == 2 && mirror.Composer.Model == "claude-sonnet-4", "the device sees the models above the input");
 
+            var acp = fakes.Created[^1];
+            acp.MutableCommands = Enumerable.Range(0, AcpLimits.ComposerCommands + 5)
+                .Select(n => new AcpAvailableCommand
+                {
+                    Name = $"cmd-{n:00}",
+                    Description = n == 1 ? new string('d', AcpLimits.ComposerCommandDescriptionChars + 20) : $"Command {n}",
+                    IsSkill = n == 2,
+                })
+                .ToList();
+            acp.Emit(new AcpCommandsUpdatedEvent(acp.AvailableCommands));
+            await Until(() => mirror.Composer.Commands?.Count == AcpLimits.ComposerCommands, "slash commands stream to the device bounded to the wire cap");
+            Assert.Equal("cmd-00", mirror.Composer.Commands![0].Name);
+            Assert.True(mirror.Composer.Commands[2].IsSkill);
+            Assert.Equal("/", mirror.Composer.Commands[2].Prefix);
+            Assert.All(mirror.Composer.Commands, c => Assert.True(c.Description.Length <= AcpLimits.ComposerCommandDescriptionChars));
+
             // The person at the computer is typing something of their own meanwhile.
             model.InputText = "my own draft";
             await Wait(client.SendPromptAsync(item.Id, "Say hello"));

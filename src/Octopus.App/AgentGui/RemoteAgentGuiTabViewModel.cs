@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Windows.Input;
 using Avalonia.Threading;
@@ -130,6 +131,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
                 : SendSetOptionAsync(AcpOptionKinds.Custom, value ? "true" : "false", configId));
         Composer.UpdateFromRemote(new AcpComposerMessage(), supportsUpload: false, promoteLegacyPermissions: true);
         Composer.PropertyChanged += OnComposerPropertyChanged;
+        Composer.AllCommands.CollectionChanged += OnComposerCommandsChanged;
 
         ScriptPreview.PropertyChanged += (_, e) =>
         {
@@ -288,8 +290,6 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     public ObservableCollection<ComposerQuoteViewModel> Quotes { get; } = [];
     public bool HasQuotes => Quotes.Count > 0;
     public ObservableCollection<FileMentionSuggestion> MentionSuggestions { get; } = [];
-    public ObservableCollection<SlashCommandSuggestion> AllCommands { get; } = [];
-    public ObservableCollection<SlashCommandSuggestion> FilteredCommands { get; } = [];
     public ObservableCollection<AgentSwitchChoiceViewModel> SwitchableAgents { get; } = [];
 
     [ObservableProperty] public partial bool IsAgentPickerOpen { get; set; }
@@ -337,8 +337,16 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     [ObservableProperty] public partial string InputText { get; set; } = "";
     [ObservableProperty] public partial int ComposerCaretIndex { get; set; }
     [ObservableProperty] public partial IReadOnlyList<MentionToken> MentionTokens { get; private set; } = [];
+    public IReadOnlyList<MentionSpan> MentionSpans => _mentionSpans;
     [ObservableProperty] public partial bool IsMentionPopupOpen { get; set; }
+    public ObservableCollection<SlashCommandSuggestion> FilteredCommands { get; } = [];
     [ObservableProperty] public partial bool IsCommandPopupOpen { get; set; }
+    private string? _lastCommandFilterQuery;
+    private bool _lastCommandFilterIsLeading;
+    private string? _dismissedSlashTriggerKey;
+    private string? _dismissedSlashTriggerText;
+    private int _lastInputLength;
+    private int _caretForPickers;
     [ObservableProperty] public partial bool IsPinnedToBottom { get; set; } = true;
     [ObservableProperty] public partial bool IsTasksExpanded { get; set; }
     [ObservableProperty] public partial bool IsQueueExpanded { get; set; } = true;
@@ -387,7 +395,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     }
     public bool ShowCollapsedActiveTaskPreview => HasWorkflowTasks && !IsTasksExpanded && !string.IsNullOrWhiteSpace(ActiveWorkflowTaskTitle);
 
-    public bool SupportsSlashCommands => AllCommands.Count > 0;
+    public bool SupportsSlashCommands => Composer.SupportsSlashCommands;
     public bool SupportsUpload => _client?.SupportsUpload == true;
     public bool SupportsMentions => _client?.SupportsAcpGui == true && RemoteHello.Shared(_client.OwnHello, _client.HostHello).Contains(RemoteMethods.CapabilityAcpMentions);
 
@@ -426,7 +434,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     bool IAgentComposerContext.HasSessionMention => false;
     bool IAgentComposerContext.IsDirectRelayMode => false;
     string IAgentComposerContext.RouteModeLabel => "";
-    ICommand IAgentComposerContext.ToggleCommandPopupCommand => NoOpCommand;
+    ICommand IAgentComposerContext.ToggleCommandPopupCommand => ToggleCommandPopupCommand;
     ICommand IAgentComposerContext.ToggleFilePopupCommand => NoOpCommand;
     ICommand IAgentComposerContext.ToggleRouteModeCommand => NoOpCommand;
     ICommand IAgentComposerContext.PickImageCommand => PickImageCommand;
@@ -536,6 +544,9 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
                 return;
             }
         }
+        var delta = newValue.Length - _lastInputLength;
+        _lastInputLength = newValue.Length;
+        _caretForPickers = Math.Clamp(_caretForPickers + delta, 0, newValue.Length);
         RefreshMentions(newValue);
         NotifyComposerActionChanged();
         UpdateInlinePickers();
@@ -552,7 +563,13 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
                 return;
             }
         }
-        if (IsMentionPopupOpen || IsCommandPopupOpen) UpdateInlinePickers();
+        var caret = Math.Clamp(newValue, 0, InputText.Length);
+        if (_caretForPickers != caret)
+        {
+            _caretForPickers = caret;
+            RefreshMentions(InputText);
+        }
+        UpdateInlinePickers();
     }
 
     /// <summary>Begins connecting to the remote host and attaching to this GUI conversation (idempotent).</summary>
@@ -634,7 +651,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     {
         if (!CanSend) return;
         var text = InputText.Trim();
-        var mentions = MentionText.DistinctInOrder(_mentionSpans).Where(static m => m.Kind != MentionText.ImageKind).ToList();
+        var mentions = MentionText.DistinctInOrder(_mentionSpans).Where(static m => !MentionText.IsNonCollabKind(m.Kind)).ToList();
         var remoteAttachments = _pendingAttachments.Select(a => a.RemotePath).ToList();
         if (text.Length == 0 && remoteAttachments.Count == 0 && Quotes.Count == 0) return;
         var prompt = QuoteText.Compose(Quotes.Select(static q => q.Text), text);
@@ -668,8 +685,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         _applyingHistory = true;
         InputText = "";
         _draftMentions.Clear();
-        _mentionSpans = [];
-        MentionTokens = [];
+        RefreshMentions(InputText);
         IsMentionPopupOpen = false;
         IsCommandPopupOpen = false;
         _applyingHistory = false;
@@ -872,13 +888,13 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     {
         if (IsCommandPopupOpen && FilteredCommands.Count > 0)
         {
-            var currentCommand = -1;
+            var commandCurrent = -1;
             for (var i = 0; i < FilteredCommands.Count; i++)
             {
-                if (FilteredCommands[i].IsSelected) { currentCommand = i; break; }
+                if (FilteredCommands[i].IsSelected) { commandCurrent = i; break; }
             }
-            var nextCommand = currentCommand < 0 ? 0 : (currentCommand + delta + FilteredCommands.Count) % FilteredCommands.Count;
-            for (var i = 0; i < FilteredCommands.Count; i++) FilteredCommands[i].IsSelected = i == nextCommand;
+            var commandNext = commandCurrent < 0 ? 0 : (commandCurrent + delta + FilteredCommands.Count) % FilteredCommands.Count;
+            for (var i = 0; i < FilteredCommands.Count; i++) FilteredCommands[i].IsSelected = i == commandNext;
             return true;
         }
         if (!IsMentionPopupOpen || MentionSuggestions.Count == 0) return false;
@@ -896,62 +912,13 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     {
         if (IsCommandPopupOpen && FilteredCommands.Count > 0)
         {
-            var command = FilteredCommands.FirstOrDefault(s => s.IsSelected) ?? FilteredCommands[0];
-            InsertSlashCommand(command);
+            InsertSlashCommand(FilteredCommands.FirstOrDefault(s => s.IsSelected) ?? FilteredCommands[0]);
             return true;
         }
         if (!IsMentionPopupOpen || MentionSuggestions.Count == 0) return false;
         var chosen = MentionSuggestions.FirstOrDefault(s => s.IsSelected) ?? MentionSuggestions[0];
         InsertMention(chosen);
         return true;
-    }
-
-    [RelayCommand]
-    private void InsertSlashCommand(SlashCommandSuggestion? command)
-    {
-        if (command is null) return;
-        InputText = $"/{command.Name} ";
-        ComposerCaretIndex = InputText.Length;
-        IsCommandPopupOpen = false;
-        FocusComposerRequested?.Invoke(this, EventArgs.Empty);
-    }
-
-    private void UpdateInlinePickers()
-    {
-        if (TrySlashQuery(InputText, out var slashQuery))
-        {
-            _mentionCts?.Cancel();
-            IsMentionPopupOpen = false;
-            FilterCommands(slashQuery);
-            IsCommandPopupOpen = FilteredCommands.Count > 0;
-            return;
-        }
-        IsCommandPopupOpen = false;
-        UpdateMentionPopup();
-    }
-
-    private static bool TrySlashQuery(string text, out string query)
-    {
-        query = "";
-        if (!text.StartsWith('/') || text.IndexOfAny([' ', '\n', '\r', '\t']) >= 0) return false;
-        query = text[1..];
-        return true;
-    }
-
-    private void FilterCommands(string query)
-    {
-        FilteredCommands.Clear();
-        foreach (var command in AllCommands)
-        {
-            if (query.Length == 0
-                || command.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || command.Description.Contains(query, StringComparison.OrdinalIgnoreCase))
-            {
-                FilteredCommands.Add(command);
-                if (FilteredCommands.Count >= 16) break;
-            }
-        }
-        for (var i = 0; i < FilteredCommands.Count; i++) FilteredCommands[i].IsSelected = i == 0;
     }
 
     [RelayCommand]
@@ -976,6 +943,123 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         RefreshMentions(repaired.Text);
         IsMentionPopupOpen = false;
         FocusComposerRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    [RelayCommand]
+    private void ToggleCommandPopup()
+    {
+        if (IsCommandPopupOpen)
+        {
+            DismissInlinePickers();
+            return;
+        }
+
+        _dismissedSlashTriggerKey = null;
+        var text = InputText;
+        var caret = Math.Clamp(_caretForPickers, 0, text.Length);
+        if (SlashCommandText.FindQuery(text, caret, _mentionSpans, Composer.SkillSigil) is null)
+        {
+            var lead = caret > 0 && !char.IsWhiteSpace(text[caret - 1]) ? " " : "";
+            var trail = caret < text.Length && !char.IsWhiteSpace(text[caret]) ? " " : "";
+            InputText = string.Concat(text.AsSpan(0, caret), lead + "/" + trail, text.AsSpan(caret));
+            ComposerCaretIndex = caret + lead.Length + 1;
+        }
+        UpdateInlinePickers();
+        FocusComposerRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    [RelayCommand]
+    public void InsertSlashCommand(SlashCommandSuggestion? command)
+    {
+        if (command is null || !Composer.AllCommands.Any(c => ReferenceEquals(c, command))) return;
+        var caret = Math.Clamp(_caretForPickers, 0, InputText.Length);
+        if (SlashCommandText.FindQuery(InputText, caret, _mentionSpans, Composer.SkillSigil) is not { } query) return;
+        var inserted = SlashCommandText.ApplyInsertion(InputText, caret, query, command.InsertToken, [command.Name]);
+        _applyingHistory = true;
+        InputText = inserted.Text;
+        ComposerCaretIndex = inserted.Caret;
+        _applyingHistory = false;
+        RefreshMentions(inserted.Text);
+        IsCommandPopupOpen = false;
+        _dismissedSlashTriggerKey = null;
+        _dismissedSlashTriggerText = null;
+        FocusComposerRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void DismissInlinePickers()
+    {
+        if (IsCommandPopupOpen)
+        {
+            var caret = Math.Clamp(_caretForPickers, 0, InputText.Length);
+            if (SlashCommandText.FindQuery(InputText, caret, _mentionSpans, Composer.SkillSigil) is { } query)
+            {
+                _dismissedSlashTriggerKey = query.TriggerKey;
+                _dismissedSlashTriggerText = InputText;
+            }
+        }
+        CloseInlinePickers();
+    }
+
+    internal void CloseInlinePickers()
+    {
+        if (!_disposed) _mentionCts?.Cancel();
+        IsCommandPopupOpen = false;
+        IsMentionPopupOpen = false;
+    }
+
+    private void UpdateInlinePickers()
+    {
+        var caret = Math.Clamp(_caretForPickers, 0, InputText.Length);
+        var slash = Composer.AllCommands.Count > 0 ? SlashCommandText.FindQuery(InputText, caret, _mentionSpans, Composer.SkillSigil) : null;
+        var mentionQuery = MentionText.FindQuery(InputText, caret, _mentionSpans);
+        if (slash is { } slashQuery && (mentionQuery is not { } mention || slashQuery.Start >= mention.Start))
+        {
+            _mentionCts?.Cancel();
+            IsMentionPopupOpen = false;
+            if (_dismissedSlashTriggerKey != slashQuery.TriggerKey) FilterCommands(slashQuery.Query, slashQuery.IsLeading);
+            else IsCommandPopupOpen = false;
+            return;
+        }
+        if (slash is null && InputText != _dismissedSlashTriggerText) _dismissedSlashTriggerKey = null;
+        IsCommandPopupOpen = false;
+        UpdateMentionPopup();
+    }
+
+    private void FilterCommands(string query, bool isLeading)
+    {
+        if (IsCommandPopupOpen && _lastCommandFilterQuery == query && _lastCommandFilterIsLeading == isLeading) return;
+        _lastCommandFilterQuery = query;
+        _lastCommandFilterIsLeading = isLeading;
+        var q = query.StartsWith("skill:", StringComparison.Ordinal) ? query[6..] : query;
+        List<(int Rank, SlashCommandSuggestion Command)> scored = [with(capacity: 12)];
+        foreach (var command in Composer.AllCommands)
+        {
+            if (!isLeading && !command.IsSkill) continue;
+            var rank = q.Length == 0 ? 0
+                : string.Equals(command.Name, q, StringComparison.OrdinalIgnoreCase) ? 0
+                : command.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase) ? 1
+                : command.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ? 2
+                : command.Description.Contains(q, StringComparison.OrdinalIgnoreCase) ? 3
+                : -1;
+            if (rank >= 0) scored.Add((rank, command));
+        }
+        FilteredCommands.Clear();
+        foreach (var item in scored.OrderBy(static c => c.Rank).Take(12).Select(static c => c.Command))
+        {
+            item.IsSelected = FilteredCommands.Count == 0;
+            FilteredCommands.Add(item);
+        }
+        IsCommandPopupOpen = FilteredCommands.Count > 0;
+    }
+
+    private void OnComposerCommandsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_disposed) return;
+        OnPropertyChanged(nameof(SupportsSlashCommands));
+        RefreshMentions(InputText);
+        if (!IsCommandPopupOpen) return;
+        _lastCommandFilterQuery = "\u0000";
+        UpdateInlinePickers();
     }
 
     private void UpdateMentionPopup()
@@ -1024,13 +1108,24 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         }
         catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
         {
-            if (!ct.IsCancellationRequested) Ui(() => IsMentionPopupOpen = false);
+            Ui(() =>
+            {
+                if (!ct.IsCancellationRequested && !_disposed) IsMentionPopupOpen = false;
+            });
         }
     }
 
     private void RefreshMentions(string text)
     {
-        _mentionSpans = MentionText.Scan(text, _draftMentions);
+        var knownSkills = Composer.AllCommands.Where(static c => c.IsSkill)
+            .Select(static c => new MentionToken(MentionText.SkillKind, c.Name, c.InsertToken));
+        var (synced, spans) = MentionText.SyncSkillTokens(text, _draftMentions, knownSkills, _caretForPickers, _mentionSpans);
+        if (!_draftMentions.SequenceEqual(synced))
+        {
+            _draftMentions.Clear();
+            foreach (var token in synced) _draftMentions.Add(token);
+        }
+        if (!_mentionSpans.SequenceEqual(spans)) SetProperty(ref _mentionSpans, spans, nameof(MentionSpans));
         var active = MentionText.DistinctInOrder(_mentionSpans);
         MentionTokens = active;
     }
@@ -2004,34 +2099,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     private void ApplyComposer(AcpComposerMessage message)
     {
         Composer.UpdateFromRemote(message, supportsUpload: SupportsUpload, promoteLegacyPermissions: true);
-        SyncSlashCommands(message.Commands ?? []);
-        OnPropertyChanged(nameof(SupportsSlashCommands));
         UpdateInlinePickers();
-    }
-
-    private void SyncSlashCommands(IReadOnlyList<AcpSlashCommandMessage> incoming)
-    {
-        var same = AllCommands.Count == incoming.Count;
-        if (same)
-        {
-            for (var i = 0; i < incoming.Count; i++)
-            {
-                if (!string.Equals(AllCommands[i].Name, incoming[i].Name, StringComparison.Ordinal)
-                    || !string.Equals(AllCommands[i].Description, incoming[i].Description, StringComparison.Ordinal)
-                    || !string.Equals(AllCommands[i].InputHint, incoming[i].InputHint, StringComparison.Ordinal)
-                    || AllCommands[i].IsSkill != incoming[i].IsSkill)
-                {
-                    same = false;
-                    break;
-                }
-            }
-        }
-        if (same) return;
-        AllCommands.Clear();
-        foreach (var command in incoming)
-        {
-            AllCommands.Add(new SlashCommandSuggestion(command.Name, command.Description, command.InputHint, command.IsSkill));
-        }
     }
 
     private async Task SendSetOptionAsync(string kind, string value, string? configId = null)
@@ -2272,6 +2340,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         _runtime.StateChanged -= OnHostStateChanged;
         _projects?.Changed -= OnProjectsChanged;
         Composer.PropertyChanged -= OnComposerPropertyChanged;
+        Composer.AllCommands.CollectionChanged -= OnComposerCommandsChanged;
         _mentionCts?.Cancel();
         _mentionCts?.Dispose();
         var client = _client;

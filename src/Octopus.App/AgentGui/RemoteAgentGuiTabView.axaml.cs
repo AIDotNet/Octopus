@@ -181,8 +181,7 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
         DropOverlay.IsVisible = false;
         if (_model is not null)
         {
-            _model.IsMentionPopupOpen = false;
-            _model.IsCommandPopupOpen = false;
+            _model.CloseInlinePickers();
             if (_model.PlanPreview.IsOpen) _model.PlanPreview.Close();
             if (_model.ScriptPreview.IsOpen) _model.ScriptPreview.Close();
         }
@@ -213,8 +212,9 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
     {
         Dispatcher.UIThread.Post(() =>
         {
+            var caret = _model?.ComposerCaretIndex ?? ComposerInput.CaretIndex;
             ComposerInput.Focus();
-            ComposerInput.CaretIndex = ComposerInput.Text?.Length ?? 0;
+            ComposerInput.CaretIndex = Math.Clamp(caret, 0, ComposerInput.Text?.Length ?? 0);
         }, DispatcherPriority.Input);
     }
 
@@ -261,8 +261,7 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
             if (pickerOpen)
             {
                 e.Handled = true;
-                _model.IsMentionPopupOpen = false;
-                _model.IsCommandPopupOpen = false;
+                _model.DismissInlinePickers();
                 return;
             }
             if (_model.IsTurnActive)
@@ -393,7 +392,7 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
         {
             if (_model is not null)
             {
-                _model.IsMentionPopupOpen = false;
+                _model.CloseInlinePickers();
                 if (_model.PlanPreview.IsOpen) _model.PlanPreview.Close();
                 if (_model.ScriptPreview.IsOpen) _model.ScriptPreview.Close();
             }

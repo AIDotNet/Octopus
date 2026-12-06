@@ -365,7 +365,8 @@ public sealed class ConversationTimeline
             command.Name,
             command.Description,
             NullIfEmpty(command.InputHint),
-            command.IsSkill)).ToList();
+            command.IsSkill,
+            string.IsNullOrEmpty(command.Prefix) ? "/" : command.Prefix)).ToList();
         if (!composer.Commands.SequenceEqual(commands)) composer.Commands = commands;
     }
 

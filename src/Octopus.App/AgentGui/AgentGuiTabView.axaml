@@ -2119,7 +2119,7 @@
                                      Classes="composerInput"
                                      Text="{Binding InputText, Mode=TwoWay}"
                                      CaretIndex="{Binding ComposerCaretIndex, Mode=TwoWay}"
-                                     mentions:MentionEditing.Tokens="{Binding MentionTokens}"
+                                     mentions:MentionEditing.DraftSpans="{Binding MentionSpans}"
                                      mentions:MentionEditing.HighlightBrush="{arc:ArcDesignTokenResource AccentSubtle}"
                                      PlaceholderText="{Binding EffectiveComposerPlaceholder}"
                                      AutomationProperties.Name="{Binding ComposerPlaceholder}" />
