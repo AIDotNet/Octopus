@@ -916,7 +916,9 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     {
         var sessionId = RequireSessionId();
         // Prefer configOptions category == "mode" if present, else session/set_mode.
-        var modeOpt = _configOptions.FirstOrDefault(c => c.Category == "mode" || c.Id == "mode");
+        var modeOpt = _configOptions.FirstOrDefault(c =>
+            string.Equals(c.Category, "mode", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(c.Id, "mode", StringComparison.OrdinalIgnoreCase));
         if (modeOpt is not null)
         {
             await SetConfigOptionAsync(modeOpt.Id, modeId, cancellationToken).ConfigureAwait(false);
@@ -986,6 +988,11 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         if (AcpProtocolParser.TryArr(raw, "configOptions") is { } arr)
         {
             _configOptions = AcpProtocolParser.ParseConfigOptions(arr);
+            Emit(new AcpConfigOptionsUpdatedEvent(_configOptions));
+        }
+        else if (_configOptions.FirstOrDefault(c => string.Equals(c.Id, configId, StringComparison.OrdinalIgnoreCase)) is { } opt)
+        {
+            opt.CurrentValue = mapped;
             Emit(new AcpConfigOptionsUpdatedEvent(_configOptions));
         }
     }
