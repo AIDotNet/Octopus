@@ -1392,8 +1392,6 @@ public sealed class CollabLedgerInboxTests
 
             lock (ledger.Gate)
             {
-                // Retention excluded the receipt from the saved snapshot. Retiring it keeps it unpublished without
-                // letting it act as a cursor barrier that hides every newer saved event from its owner.
                 Assert.Null(ledger.FindEvent(deferredId));
                 Assert.False(ledger.IsEventPublicationDeferred(deferredId));
                 var readable = ledger.ReadEventsAfter("A", 0, 2000);
@@ -1437,7 +1435,6 @@ public sealed class CollabLedgerInboxTests
             };
             ledger.Add(task);
 
-            // A reopened delivery D2 reported progress: the task anchors D2 and the thread holds its non-terminal message.
             task.ResultDeliveryId = "dlv_2";
             task.Outcome = "continue";
             ledger.AppendMessage(thread, new CollabMessageRecord
@@ -1462,7 +1459,6 @@ public sealed class CollabLedgerInboxTests
                 "recorded",
                 """{"outcome":"agreed","status":"agreed","message_id":"msg_final","round":3}""");
 
-            // The final report ends the turn, so the earlier progress on the same delivery cannot stand in for it.
             Assert.True(ledger.HasUnconfirmedReportForTask("task"));
 
             ledger.AppendMessage(thread, new CollabMessageRecord
@@ -1530,7 +1526,6 @@ public sealed class CollabLedgerInboxTests
                 "recorded",
                 """{"outcome":"agreed","status":"agreed","message_id":"msg_final","round":3}""");
 
-            // Unrelated traffic can advance the thread past the report's round without projecting this final.
             Assert.True(ledger.HasUnconfirmedReportForTask("task"));
         }
     }

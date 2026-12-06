@@ -463,7 +463,6 @@ public sealed class CollabKeyedReportConcurrencyTests
 
         var leadWakes = f.ParentBridge.DeliveredPrompts.Count;
         f.Restart();
-        // The reconnect publishes exactly one restart-interruption wake for the still-running owner task.
         for (var i = 0; i < 250 && f.ParentBridge.DeliveredPrompts.Count == leadWakes; i++) await Task.Delay(20, ct);
         var wakesAfterRestart = f.ParentBridge.DeliveredPrompts.Count;
         Assert.Equal(leadWakes + 1, wakesAfterRestart);

@@ -29,13 +29,10 @@ public sealed class CollabRestartRecoveryTests
         private readonly object _gate = new();
         private readonly List<string> _prompts = [];
 
-        /// <summary>Runs before the bridge decides whether to accept, so a test can hold a delivery in flight.</summary>
         public Func<string, Task>? BeforeDeliver { get; set; }
 
-        /// <summary>Runs with the caller's cancellation token, so a test can observe a close-time cancellation.</summary>
         public Func<string, CancellationToken, Task>? BeforeDeliverWithCancellation { get; set; }
 
-        /// <summary>Returns an exception to throw for a matching prompt, simulating an uncertain delivery attempt.</summary>
         public Func<string, Exception?>? FailWhen { get; set; }
 
         public string ItemId => itemId;
@@ -78,7 +75,6 @@ public sealed class CollabRestartRecoveryTests
         private int _reads;
         private int _blockNextRead;
 
-        /// <summary>One-shot injected storage failure, consumed by the next path lookup inside the state store.</summary>
         public int FailNextDataRead;
 
         public ManualResetEventSlim BlockEntered { get; } = new(false);
@@ -103,7 +99,6 @@ public sealed class CollabRestartRecoveryTests
             set => _dataDirectory = value;
         }
 
-        /// <summary>Holds the n-th path lookup inside a save so a test can act while that save is in flight.</summary>
         public void BlockNextDataRead(int number = 1)
         {
             BlockEntered.Reset();
@@ -203,7 +198,6 @@ public sealed class CollabRestartRecoveryTests
     private static async Task SealAsync(CollabCoordinator coordinator, ProjectItem parent, string batchId, CancellationToken ct) =>
         Body(await coordinator.CallToolAsync(parent.Id, "batch_seal", new JsonObject { ["batch_id"] = batchId }, ct));
 
-    /// <summary>A seal retry whose returned payload matters to the test.</summary>
     private static async Task<JsonObject> SealResultAsync(
         CollabCoordinator coordinator,
         ProjectItem parent,
@@ -279,7 +273,6 @@ public sealed class CollabRestartRecoveryTests
         JsonNode.Parse(File.ReadAllText(store.FilePath))!["tasks"]!.AsArray()
             .Single(t => t!["task_id"]!.GetValue<string>() == taskId)!["status"]!.GetValue<string>();
 
-    /// <summary>Records a durable report that could not project its task, so no replay will ever restore it.</summary>
     private static void MarkReportProjectionBlocked(CollabStateStore store, string idempotencyKey)
     {
         var document = JsonNode.Parse(File.ReadAllText(store.FilePath))!.AsObject();
@@ -295,9 +288,6 @@ public sealed class CollabRestartRecoveryTests
         File.WriteAllText(store.FilePath, document.ToJsonString());
     }
 
-    /// <summary>
-    /// Makes a task a remote one, which keeps running across this desktop's restart instead of being interrupted.
-    /// </summary>
     private static void MarkTaskRemote(CollabStateStore store, string taskId)
     {
         var document = JsonNode.Parse(File.ReadAllText(store.FilePath))!.AsObject();
@@ -347,7 +337,6 @@ public sealed class CollabRestartRecoveryTests
             secondTaskId = second["task_id"]!.GetValue<string>();
         }
 
-        // Restart: providers are registered, but the parent GUI session has not reconnected yet.
         using (var restarted = NewCoordinator(store))
         {
             restarted.Server.Start();
@@ -363,7 +352,6 @@ public sealed class CollabRestartRecoveryTests
             Assert.Contains("restarted", firstEvent["payload"]!["result"]!.GetValue<string>(), StringComparison.Ordinal);
             Assert.Equal(batchId, firstEvent["payload"]!["batch_id"]!.GetValue<string>());
 
-            // The owner recovers both interrupted members; a different session sees neither.
             var ownerAll = Body(await restarted.CallToolAsync(
                 w.Parent.Id,
                 "await_events",
@@ -396,7 +384,6 @@ public sealed class CollabRestartRecoveryTests
                 });
         }
 
-        // Second restart: the batch is already settled and the events are already durable.
         using (var third = NewCoordinator(store))
         {
             third.Server.Start();
@@ -608,7 +595,6 @@ public sealed class CollabRestartRecoveryTests
             var ownerRead = Body(await AwaitFromZeroAsync(restarted, w.Parent, taskId, ct));
             var events = ownerRead["events"]!.AsArray().Select(e => e!.AsObject()).ToList();
             Assert.Contains(events, e => e["kind"]!.GetValue<string>() == "task_interrupted");
-            // The progress receipts stay readable beside the interruption; neither suppresses it.
             Assert.Equal(2, events.Count(e => e["kind"]!.GetValue<string>() == "report"));
 
             var freshParent = NewBridge(w, w.Parent);
@@ -635,7 +621,6 @@ public sealed class CollabRestartRecoveryTests
             var delegated = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "Long-running work.", batchId: null, ct);
             taskId = delegated["task_id"]!.GetValue<string>();
 
-            // The legacy poll stores the current sequence for both the task and its thread without any after_seq cursor.
             var legacy = Body(await coordinator.CallToolAsync(
                 w.Parent.Id,
                 "await_events",
@@ -920,7 +905,6 @@ public sealed class CollabRestartRecoveryTests
             taskId = delegated["task_id"]!.GetValue<string>();
         }
 
-        // Restore and the automatic wake both write the ledger; keep storage unwritable long enough for the claim to fail.
         using (var restarted = NewCoordinator(store))
         {
             restarted.Server.Start();
@@ -1093,7 +1077,6 @@ public sealed class CollabRestartRecoveryTests
             firstTaskId = first["task_id"]!.GetValue<string>();
         }
 
-        // A retained event already owns the last positive sequence; no newer positive sequence exists for a receipt.
         var document = JsonNode.Parse(File.ReadAllText(store.FilePath))!.AsObject();
         document["event_seq"] = long.MaxValue;
         document["inbox"]!.AsArray().Add(new JsonObject
@@ -1179,7 +1162,6 @@ public sealed class CollabRestartRecoveryTests
         JsonNode.Parse(File.ReadAllText(store.FilePath))!["batches"]!.AsArray()
             .FirstOrDefault(b => b!["batch_id"]!.GetValue<string>() == batchId)?["wake_delivery_state"]?.GetValue<string>();
 
-    /// <summary>The owners whose recovery is deferred until storage recovers.</summary>
     private static HashSet<string> DeferredRecoveryItems(CollabCoordinator coordinator) =>
         (HashSet<string>)typeof(CollabCoordinator)
             .GetField("_restartRecoveryDeferred", BindingFlags.NonPublic | BindingFlags.Instance)!
@@ -1216,7 +1198,6 @@ public sealed class CollabRestartRecoveryTests
             var threadId = first["thread_id"]!.GetValue<string>();
             await ReportAsync(coordinator, w.Workers[0], threadId, "First half done.", ct, idempotencyKey: "first-half");
 
-            // The accepted follow-up reopens the completed member for a new turn.
             var followUp = Body(await coordinator.CallToolAsync(
                 w.Parent.Id,
                 "send_message",
@@ -1282,7 +1263,6 @@ public sealed class CollabRestartRecoveryTests
             await ReportAsync(coordinator, w.Workers[0], threadId, "Round one.", ct, status: "continue", idempotencyKey: "round-1");
             await ReportAsync(coordinator, w.Workers[0], threadId, "Round two.", ct, status: "continue", idempotencyKey: "round-2");
 
-            // The legacy poll stores the thread's current sequence without an after_seq cursor.
             await coordinator.CallToolAsync(
                 w.Parent.Id,
                 "await_events",
@@ -1499,8 +1479,6 @@ public sealed class CollabRestartRecoveryTests
         restarted.RegisterGuiSession(closing);
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
 
-        // Closing the owner cancels the in-flight prompt. It may already have reached the agent, so the receipt must
-        // stay ambiguous instead of returning to the retryable state a replacement would deliver again.
         restarted.UnregisterGuiSession(closing);
         await WaitUntilAsync(() => StateOf(PersistedInbox(store), taskId) == "ambiguous", ct);
         Assert.Empty(closing.Prompts());
@@ -1586,7 +1564,6 @@ public sealed class CollabRestartRecoveryTests
             restarted.RegisterGuiSession(closing);
             Assert.True(await Task.Run(() => paths.BlockEntered.Wait(TimeSpan.FromSeconds(5))));
 
-            // Close the owner while the claim's save is still held. The failed save must not re-defer the closed owner.
             await Task.Run(() => restarted.UnregisterGuiSession(closing)).WaitAsync(TimeSpan.FromSeconds(5), ct);
             paths.BlockRelease.Set();
 
@@ -1607,8 +1584,6 @@ public sealed class CollabRestartRecoveryTests
                 ct);
             await Task.Delay(100, ct);
 
-            // The outer pass itself must not retain the closed owner. A retained owner would be re-driven by the
-            // next unrelated persistence recovery.
             Assert.Empty(DeferredRecoveryItems(restarted));
         }
         finally
@@ -1657,7 +1632,6 @@ public sealed class CollabRestartRecoveryTests
             },
         };
 
-        // The first claim's save fails; the second claim's save succeeds while the recovery pass is still running.
         paths.FailNextDataRead = 1;
         restarted.RegisterGuiSession(parent);
         await reached.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
@@ -1727,11 +1701,6 @@ public sealed class CollabRestartRecoveryTests
         Assert.Contains(read["events"]!.AsArray(), e => e!["kind"]!.GetValue<string>() == "task_interrupted");
     }
 
-    /// <summary>
-    /// Rewrites a completed batch member report into the state left by a crash after its durable receipt was saved and
-    /// before any projection or settlement was persisted: the task is running, the thread has no report message, and
-    /// the owning batch is still sealed and untriggered.
-    /// </summary>
     private static void RevertReportToCrashBeforeProjection(
         CollabStateStore store,
         string idempotencyKey,
@@ -1801,10 +1770,6 @@ public sealed class CollabRestartRecoveryTests
         File.WriteAllText(store.FilePath, document.ToJsonString());
     }
 
-    /// <summary>
-    /// Replaces a thread's retained tail with 40 unrelated messages whose rounds are all newer than a replay's reserved
-    /// round, so the report message has provably aged out of the persisted window.
-    /// </summary>
     private static void ReplaceThreadWithAgedOutTail(
         CollabStateStore store,
         string threadId,
@@ -1863,8 +1828,6 @@ public sealed class CollabRestartRecoveryTests
         using var restarted = NewCoordinator(store);
         restarted.Server.Start();
 
-        // The worker retries its durable receipt before the parent reconnects. The replay restores the member and task
-        // but dispatches nothing itself, so the batch is ready yet still untriggered when the parent arrives.
         var replay = await ReportAsync(restarted, w.Workers[0], threadId, "Recovered final result.", ct, idempotencyKey: "recovered-final");
         Assert.True(replay["deduplicated"]!.GetValue<bool>());
 
@@ -1908,8 +1871,6 @@ public sealed class CollabRestartRecoveryTests
         var parent = NewBridge(w, w.Parent);
         restarted.RegisterGuiSession(parent);
 
-        // Retrying the seal before the receipt is replayed must not settle the batch with the restart cancellation as
-        // the member's result; it stays sealed until the durable terminal report is projected.
         var earlySeal = await SealResultAsync(restarted, w.Parent, batchId, ct);
         Assert.False(earlySeal["triggered"]!.GetValue<bool>());
         Assert.Equal("sealed", earlySeal["state"]!.GetValue<string>());
@@ -1957,8 +1918,6 @@ public sealed class CollabRestartRecoveryTests
         using var restarted = NewCoordinator(store);
         restarted.Server.Start();
 
-        // The report's round is older than every retained message, which used to look like an already projected
-        // replay. The interrupted task still needs its recovered result and member state.
         var replay = await ReportAsync(restarted, w.Workers[0], threadId, "Recovered final result.", ct, idempotencyKey: "recovered-final");
         Assert.True(replay["deduplicated"]!.GetValue<bool>());
 
@@ -1996,8 +1955,6 @@ public sealed class CollabRestartRecoveryTests
         var first = NewBridge(w, w.Parent);
         var replacement = NewBridge(w, w.Parent);
 
-        // The real outer recovery pass holds its claim save in flight while the replacement takes ownership. The save
-        // then fails, so the pass must hand the wake to the live replacement instead of keeping the replaced owner.
         paths.BlockNextDataRead(1);
         SetCollabDirectoryWritable(store, false);
         try
@@ -2023,7 +1980,6 @@ public sealed class CollabRestartRecoveryTests
             SetCollabDirectoryWritable(store, true);
         }
 
-        // A successful save after the failure re-drives the deferred work for the session that owns the item now.
         Assert.True(ledger.Flush());
 
         await WaitUntilAsync(() => replacement.Prompts().Count > 0, ct);
@@ -2065,7 +2021,6 @@ public sealed class CollabRestartRecoveryTests
         using var restarted = NewCoordinator(store);
         restarted.Server.Start();
 
-        // await_events materializes and trims the payload, and a keyed retry reads its stored summary and status.
         var reread = Body(await AwaitFromZeroAsync(restarted, w.Parent, threadId, ct));
         var recovered = Assert.Single(reread["events"]!.AsArray(), e => e!["kind"]!.GetValue<string>() == "report");
         Assert.Equal("last", recovered!["payload"]!["summary"]!.GetValue<string>());
@@ -2102,7 +2057,6 @@ public sealed class CollabRestartRecoveryTests
             await ReportAsync(coordinator, w.Workers[0], threadId, "Recovered final result.", ct, idempotencyKey: "member-a-final");
         }
 
-        // Member A's terminal receipt survived the crash before its projection; member B was still running.
         RevertReportToCrashBeforeProjection(store, "member-a-final", replayedTaskId, threadId, w.Workers[0].Id);
         Assert.Equal("Running", TaskStatusOf(store, interruptedTaskId));
 
@@ -2111,12 +2065,9 @@ public sealed class CollabRestartRecoveryTests
         var parent = NewBridge(w, w.Parent);
         restarted.RegisterGuiSession(parent);
 
-        // The reconnect pass skips the batch: member A's final is unconfirmed and member B is interrupted.
         await Task.Delay(300, ct);
         Assert.Empty(parent.Prompts());
 
-        // Member A's replay restores it. Member B still depends on restart recovery, so the already-connected owner
-        // gets the one aggregate wake without a second reconnect or a manual seal.
         var replay = await ReportAsync(restarted, w.Workers[0], threadId, "Recovered final result.", ct, idempotencyKey: "member-a-final");
         Assert.True(replay["deduplicated"]!.GetValue<bool>());
 
@@ -2158,7 +2109,6 @@ public sealed class CollabRestartRecoveryTests
         }
 
         RevertReportToCrashBeforeProjection(store, "member-a-final", unconfirmedTaskId, unconfirmedThreadId, w.Workers[0].Id);
-        // Member B ran on a paired computer, so this desktop's restart did not interrupt its turn.
         MarkTaskRemote(store, reportingTaskId);
 
         using var restarted = NewCoordinator(store);
@@ -2166,8 +2116,6 @@ public sealed class CollabRestartRecoveryTests
         var parent = NewBridge(w, w.Parent);
         restarted.RegisterGuiSession(parent);
 
-        // Member B's new keyed final restores B, but member A's different receipt is still unprojected: the batch must
-        // stay sealed instead of permanently recording A as cancelled by the restart.
         await ReportAsync(restarted, w.Workers[1], reportingThreadId, "Second final.", ct, idempotencyKey: "member-b-final");
 
         var ledger = LedgerOf(restarted);
@@ -2180,7 +2128,6 @@ public sealed class CollabRestartRecoveryTests
         await Task.Delay(300, ct);
         Assert.Empty(parent.Prompts());
 
-        // Member A's replay supplies its recovered final; sealing now settles with both results intact.
         var replay = await ReportAsync(restarted, w.Workers[0], unconfirmedThreadId, "First final.", ct, idempotencyKey: "member-a-final");
         Assert.True(replay["deduplicated"]!.GetValue<bool>());
         var sealedResult = await SealResultAsync(restarted, w.Parent, batchId, ct);
@@ -2219,8 +2166,6 @@ public sealed class CollabRestartRecoveryTests
         using var restarted = NewCoordinator(store);
         restarted.Server.Start();
 
-        // The aged-out progress receipt looks already projected, and the restart-interrupted task must not be used as
-        // an excuse to replay it: an old hop would be appended again and the thread status rewritten.
         var replay = await ReportAsync(restarted, w.Workers[0], threadId, "Still working.", ct, status: "continue", idempotencyKey: "progress-1");
         Assert.True(replay["deduplicated"]!.GetValue<bool>());
 
@@ -2256,8 +2201,6 @@ public sealed class CollabRestartRecoveryTests
             await ReportAsync(coordinator, w.Workers[0], blockedThreadId, "Blocked final.", ct, idempotencyKey: "blocked-final");
         }
 
-        // The receipt survives the crash, but its payload says the task projection was blocked, so no replay can ever
-        // restore the member. The restart interruption is the authoritative record of how that task ended.
         RevertReportToCrashBeforeProjection(store, "blocked-final", blockedTaskId, blockedThreadId, w.Workers[0].Id);
         MarkReportProjectionBlocked(store, "blocked-final");
 

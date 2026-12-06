@@ -829,7 +829,6 @@ public sealed class CollabBatchSameKeyOwnershipTests
         var restartedParent = new FakeBridge(parent.Id, "claude", parent.Title, dir);
         restarted.RegisterGuiSession(restartedParent);
 
-        // Restore cancelled both members: the second is a restart interruption, the first still owes its unprojected final.
         Assert.Equal(CollabTaskStatus.Cancelled, restarted.GetTasksForItem(first.Id).Single(t => t.TaskId == firstTaskId).Status);
         Assert.Equal(CollabTaskStatus.Cancelled, restarted.GetTasksForItem(second.Id).Single(t => t.TaskId == secondTaskId).Status);
         Assert.DoesNotContain(
@@ -847,7 +846,6 @@ public sealed class CollabBatchSameKeyOwnershipTests
         Assert.Equal("agreed", firstTask.Outcome);
         Assert.Equal("Recovered final report", firstTask.ReportedSummary);
 
-        // The already-connected owner gets the single aggregate wake once the replay restores the member.
         await WaitUntilAsync(() => restartedParent.Prompts().Count > 0, ct);
         var prompt = Assert.Single(restartedParent.Prompts());
         Assert.StartsWith("[Octopus Collab Batch", prompt, StringComparison.Ordinal);
@@ -857,7 +855,6 @@ public sealed class CollabBatchSameKeyOwnershipTests
         Assert.Contains("completed", recoveredLine, StringComparison.Ordinal);
         Assert.DoesNotContain("cancelled", recoveredLine, StringComparison.Ordinal);
 
-        // A later seal is idempotent: the batch already settled and sends no second wake.
         var seal = Body(await restarted.CallToolAsync(parent.Id, "batch_seal", new JsonObject { ["batch_id"] = batchId }, ct));
         Assert.Equal("settled", seal["state"]!.GetValue<string>());
         await Task.Delay(200, ct);
@@ -938,7 +935,6 @@ public sealed class CollabBatchSameKeyOwnershipTests
             var recovered = Body(await restarted.CallToolAsync(first.Id, "reply_thread", report.DeepClone().AsObject(), ct));
             Assert.True(recovered["deduplicated"]!.GetValue<bool>());
 
-            // The connected owner already receives the aggregate wake once the replay restores the member.
             await WaitUntilAsync(() => restartedParent.Prompts().Count > 0, ct);
             var prompt = Assert.Single(restartedParent.Prompts());
             Assert.StartsWith("[Octopus Collab Batch", prompt, StringComparison.Ordinal);
@@ -949,7 +945,6 @@ public sealed class CollabBatchSameKeyOwnershipTests
             Assert.DoesNotContain("cancelled", recoveredLine, StringComparison.Ordinal);
         }
 
-        // A later reconnect never sends a second wake for the already settled batch.
         using var reconnected = NewCoordinator(crashStore);
         var reconnectedParent = new FakeBridge(parent.Id, "claude", parent.Title, dir);
         reconnected.RegisterGuiSession(reconnectedParent);

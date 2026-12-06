@@ -406,7 +406,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
     private readonly CancellationTokenSource _lifecycleCts = new();
     // Captured before any Dispose can run, so scheduling work after shutdown never reads a disposed source.
     private readonly CancellationToken _lifecycleToken;
-    // Items whose restart recovery was aborted by a failed save; storage recovery re-drives them.
     private readonly object _restartRecoveryGate = new();
     private readonly HashSet<string> _restartRecoveryDeferred = new(StringComparer.Ordinal);
     private readonly HashSet<string> _resumingRemoteTasks = new(StringComparer.Ordinal);
@@ -471,7 +470,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         _ledger = new CollabLedger(store);
         // Subscribe before Restore: restart cancellation settles restored tasks while the ledger is being loaded.
         _ledger.TaskSettled += OnTaskSettled;
-        // A transient save failure can abort the deferred restore/recovery writes; re-drive them once storage returns.
         _ledger.PersistenceRecovered += OnLedgerPersistenceRecovered;
 
         // Providers must exist before Restore so a deferred restart-recovery delivery can reach a GUI session that
@@ -741,7 +739,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         }
     }
 
-    /// <summary>True while this exact registered instance, rather than a replacement or a closed tab, owns the item.</summary>
     private bool IsCurrentBridge(ICollabSessionBridge bridge) =>
         ReferenceEquals(_sessions.Find(bridge.ItemId), bridge);
 
@@ -774,10 +771,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         ScheduleRestartRecoveryWake(current);
     }
 
-    /// <summary>
-    /// A wake that could not be accepted because its exact bridge was replaced is handed to the live replacement so
-    /// that replacement's recovery pass delivers the remaining work.
-    /// </summary>
     private void HandOffRestartRecovery(ICollabSessionBridge bridge)
     {
         if (_disposed || _lifecycleToken.IsCancellationRequested) return;
@@ -787,10 +780,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         }
     }
 
-    /// <summary>
-    /// Storage recovered after a failed save. Any recovery work that could not be persisted is re-driven for the
-    /// sessions that are still registered; an owner that re-registers schedules its own recovery.
-    /// </summary>
     private void OnLedgerPersistenceRecovered()
     {
         if (_disposed) return;
@@ -822,7 +811,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             if (_disposed || ct.IsCancellationRequested) return;
             if (_sessions.Find(itemId) is not { } bridge)
             {
-                // The owner closed while its recovery was deferred; its next registration schedules a fresh pass.
                 ClearRestartRecoveryDeferred(itemId);
                 continue;
             }
@@ -830,11 +818,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         }
     }
 
-    /// <summary>
-    /// Sealed batches that are ready to settle were left behind by the restart: either their interrupted members were
-    /// recovered by a report replay, or the settlement that was due was never saved. They are settled now that their
-    /// owner is reachable. A batch with an unconfirmed report is left for that report's retry.
-    /// </summary>
     private async Task SettleRestartInterruptedBatchesAsync(ICollabSessionBridge bridge, CancellationToken ct)
     {
         List<CollabBatchRecord> ready = [];
@@ -843,8 +826,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             foreach (var batch in _ledger.Batches.Values)
             {
                 if (!string.Equals(batch.CallerItemId, bridge.ItemId, StringComparison.Ordinal)) continue;
-                // A manual batch never triggers itself, an already-triggered batch owns its one wake, and an open
-                // batch has not finished accepting members.
                 if (batch.State != CollabBatchState.Sealed || batch.Paused || batch.Triggered) continue;
                 if (batch.Members.Any(m => _ledger.HasUnconfirmedReportForTask(m.TaskId))) continue;
                 if (!_ledger.EvaluateBatch(batch).ShouldTrigger) continue;
@@ -874,7 +855,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 }
                 else if (!settlement.Triggered && !IsCurrentBridge(bridge))
                 {
-                    // Nothing was delivered; the replacement must attempt this batch itself.
                     HandOffRestartRecovery(bridge);
                     return;
                 }
@@ -992,7 +972,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 }
                 if (!delivered && !attempted)
                 {
-                    // Nothing reached the bridge, so a retry cannot duplicate a prompt.
                     ReleaseRestartWakeClaim(evt.EventId);
                     if (!IsCurrentBridge(bridge))
                     {
@@ -1017,7 +996,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     ReleaseRestartWakeClaim(evt.EventId);
                     return;
                 }
-                // Coordinator shutdown after the attempt started: acceptance is uncertain and must never be resent.
                 SetDurableEventState(evt.EventId, "ambiguous");
                 return;
             }
@@ -1073,7 +1051,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         return committed ? RestartWakeClaim.Claimed : RestartWakeClaim.StorageFailed;
     }
 
-    /// <summary>Puts an undelivered claim back to recorded before another session can pick it up.</summary>
     private void ReleaseRestartWakeClaim(string eventId)
     {
         _ledger.TryCommitEventTransition(
@@ -1190,7 +1167,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             allOpenTasks: false,
             wakeCaller: false,
             onlyDeliveryIds: scopedDeliveries);
-        // A closed owner keeps no deferred recovery: its next registration schedules a fresh pass.
         if (_sessions.Find(itemId) is null) ClearRestartRecoveryDeferred(itemId);
         RaiseChanged(itemId);
     }
@@ -5906,8 +5882,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
     /// <summary>
     /// Builds an event payload with last-write-wins properties. Constructing a <see cref="JsonObject"/> straight from
-    /// the document throws on duplicate property names as soon as a property is removed or replaced, which made a
-    /// readable receipt fail its own replay.
+    /// the document throws on duplicate property names as soon as a property is removed or replaced.
     /// </summary>
     private static JsonObject EventObjectFromElement(JsonElement element)
     {
@@ -5921,7 +5896,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         JsonValueKind.Object => EventObjectFromElement(element),
         JsonValueKind.Array => new JsonArray([.. element.EnumerateArray().Select(EventElementToNode).ToArray<JsonNode?>()]),
         JsonValueKind.Null or JsonValueKind.Undefined => null,
-        // A scalar has no duplicate names to reconcile; parsing its raw text keeps the exact number or string value.
         _ => JsonNode.Parse(element.GetRawText()),
     };
 
@@ -6989,7 +6963,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         string? wakeNote = null) =>
         TrySettleBatchCoreAsync(batch, durableReportEventId, ct, force, forcedReason, wakeNote, forceSilent: false);
 
-    /// <summary>Settles a batch only through the exact bridge its owner re-registered, never a resurrected tab.</summary>
     private Task<BatchSettlementResult> TrySettleBatchForExistingOwnerAsync(
         CollabBatchRecord batch,
         string? durableReportEventId,
@@ -7056,7 +7029,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             }
             if (requiredExistingBridge is not null && !IsCurrentBridge(requiredExistingBridge))
             {
-                // The owner closed before this settlement could start; leave the batch eligible for its next session.
                 return new BatchSettlementResult(false, false, false, false, null, evaluation, false);
             }
 
@@ -7203,7 +7175,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         }
     }
 
-    /// <summary>Returns a committed one-shot settlement to its prior state when its owner vanished before acceptance.</summary>
     private void RollbackBatchTriggerForMissingOwner(CollabBatchRecord batch, CollabBatchState previousState)
     {
         lock (_ledger.Gate)
@@ -7325,7 +7296,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             onUncertainDelivery: () => uncertain = true).ConfigureAwait(false);
         if (uncertain)
         {
-            // The owner closed after the aggregate reached the bridge; never resend or roll back an uncertain wake.
             return new BatchDeliveryResult(false, false, Uncertain: true);
         }
         if (!delivered && TryDeferBatchWake(batch.CallerItemId, wakeDeliveryId, envelope))
@@ -9120,7 +9090,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         {
             if (inFlight.IsCancelled || !lifetime.IsActive(capturedGen)) return false;
             if (wakeup is not null && wakeup.Revoked) return false;
-            // A recovery wake belongs to the exact bridge its owner re-registered; a replacement must receive it.
             if (requiredExistingBridge is not null
                 && !ReferenceEquals(_sessions.Find(targetItemId), requiredExistingBridge))
             {

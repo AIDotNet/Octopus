@@ -164,7 +164,6 @@ internal sealed class CollabLedger : IDisposable
     /// of its append; a later successful save releases the event. Hold <see cref="Gate"/> to read or mutate.
     /// </summary>
     private readonly Dictionary<string, long> _restoreDeferredPublications = new(StringComparer.Ordinal);
-    /// <summary>True after a save failed and before the next save succeeds, so recovery can be re-driven once storage returns.</summary>
     private bool _persistFailureSinceLastSuccess;
     /// <summary>
     /// The store held a shape this build cannot round-trip (a newer version or unknown fields). Its bytes are never
@@ -414,7 +413,6 @@ internal sealed class CollabLedger : IDisposable
 
     private static bool IsTerminalOutcome(string? outcome) => outcome is "agreed" or "blocked";
 
-    /// <summary>A report whose payload already settles its task (agreed or blocked), as opposed to progress.</summary>
     private static bool IsTerminalReportPayload(JsonElement? payload)
     {
         if (TryGetStringProperty(payload, "outcome", out var outcome) && !string.IsNullOrWhiteSpace(outcome))
@@ -2609,8 +2607,6 @@ internal sealed class CollabLedger : IDisposable
         {
             foreach (var eventId in retire)
             {
-                // Removing the event clears its publication deferral and idempotency keys. A pruned event is already
-                // absent from memory, so its bookkeeping is cleared directly.
                 if (!RemoveEvent(eventId))
                 {
                     _publicationDeferredEventIds.Remove(eventId);
@@ -3713,9 +3709,6 @@ internal sealed class CollabLedger : IDisposable
             {
                 continue;
             }
-            // Only an unprojected terminal report for the current turn is the authoritative record of the task's end.
-            // Progress (continue/needs_input), already-projected reports from an earlier turn, and batched members
-            // keep the task running, so the interruption must still be published beside them.
             if (HasUnconfirmedReportForTask(task.TaskId))
             {
                 continue;
