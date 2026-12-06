@@ -4335,6 +4335,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 if (overrideApplied && !string.IsNullOrWhiteSpace(previousPermissionId))
                 {
                     var restorePerm = previousPermissionId;
+                    var activeOverridePerm = _activeTurnOverridePermission;
                     if (!session.IsConnected || !ReferenceEquals(_session, session) || !IsCurrentSessionReady())
                     {
                         if (!_disposed && ReferenceEquals(_session, session))
@@ -4342,7 +4343,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                             await RunOnUiAsync(() =>
                             {
                                 if (_disposed || !ReferenceEquals(_session, session)) return;
-                                Composer.SyncPermissionSelectionSilently(restorePerm);
+                                if (string.IsNullOrEmpty(activeOverridePerm)
+                                    || string.Equals(Composer.SelectedPermissionId, activeOverridePerm, StringComparison.Ordinal))
+                                {
+                                    Composer.SyncPermissionSelectionSilently(restorePerm);
+                                }
                             });
                         }
                     }
@@ -4364,7 +4369,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                                 await RunOnUiAsync(() =>
                                 {
                                     if (_disposed || !ReferenceEquals(_session, session)) return;
-                                    Composer.SyncPermissionSelectionSilently(restorePerm);
+                                    if (string.IsNullOrEmpty(activeOverridePerm)
+                                        || string.Equals(Composer.SelectedPermissionId, activeOverridePerm, StringComparison.Ordinal))
+                                    {
+                                        Composer.SyncPermissionSelectionSilently(restorePerm);
+                                    }
                                 });
                             }
                         }
@@ -5441,7 +5450,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             collabExpectReply: parsedCollab?.ExpectsReply ?? false,
             collabCallerLabel: parsedCollab?.FromLabel,
             collabCallerDevice: string.IsNullOrWhiteSpace(collabSenderDevice) ? null : collabSenderDevice.Trim());
-        if (State == AgentGuiState.Connecting || Volatile.Read(ref _turnPermissionOverrideActive) != 0 || _permissionRestoreBlocked || !IsCurrentSessionReady())
+        if (State == AgentGuiState.Connecting || _permissionRestoreBlocked || !IsCurrentSessionReady())
         {
             QueuedPrompts.Add(prompt);
             RefreshQueueState();
@@ -5456,6 +5465,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
             QueuedPrompts.Add(prompt);
             Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
+            RefreshQueueState();
+            return true;
+        }
+        if (Volatile.Read(ref _turnPermissionOverrideActive) != 0)
+        {
+            QueuedPrompts.Add(prompt);
             RefreshQueueState();
             return true;
         }
@@ -6770,6 +6785,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     var preservePerm = (currentGeneration > 0
                             && Volatile.Read(ref _startupPermissionPendingGeneration) == currentGeneration)
                         || Volatile.Read(ref _turnPermissionOverrideActive) != 0
+                        || !_session.IsConnected
+                        || State is AgentGuiState.Disconnected or AgentGuiState.Error
                         || (Composer.SelectedPermissionId == PermissionModes.Full
                             && _definition.Acp?.FullAccessArgs is { Count: > 0 });
                     Composer.UpdateFromSession(
@@ -9941,12 +9958,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 });
                 return;
             }
-            _permissionRestoreBlocked = false;
             if (wasRestoreBlocked)
             {
                 SetUi(() =>
                 {
-                    if (_disposed || !ReferenceEquals(_session, session) || seq != Volatile.Read(ref _permissionWriteSeq)) return;
+                    if (_disposed
+                        || !ReferenceEquals(_session, session)
+                        || seq != Volatile.Read(ref _permissionWriteSeq)
+                        || Volatile.Read(ref _turnPermissionOverrideActive) != 0)
+                    {
+                        return;
+                    }
+                    _permissionRestoreBlocked = false;
                     ErrorBanner = null;
                     OnPropertyChanged(nameof(HasErrorBanner));
                     RefreshQueueState();
@@ -9954,7 +9977,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         && State == AgentGuiState.Ready
                         && !_isTurnActive
                         && !IsTurnActive
-                        && Volatile.Read(ref _turnPermissionOverrideActive) == 0
                         && ((!IsQueuePaused && QueuedPrompts.Count > 0) || _internalCollabQueue.Count > 0))
                     {
                         _ = StartPumpAsync();
